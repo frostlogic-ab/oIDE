@@ -31,6 +31,24 @@ Spawn: button, or Ctrl/Cmd+Enter anywhere in the dialog (keymap `composer.send`,
 summaries go into the agents store at once, Settings `models.lastUsedStrategy` is saved, and the
 router returns to the Wall (back if it came from there, else replace) with `highlightTiles(ids)`.
 
+## Validation
+
+When **Spawn agent** or **Save as schedule…** finds a problem, the dialog (which scrolls) takes the person to
+the first field in form order that has an error: goal, context, project, Work in, account, mode, models
+(focus / strategy), parallel attempts (`revealFirstError` in `Spawn/index.tsx`). It scrolls that field's
+wrapper into view (`block: 'nearest'`, so the error text under the control shows too) and focuses its control:
+the select or the goal box, the checked card of a radio group (Mode, Models), or the first enabled button
+(Parallel attempts). A field that is not shown is skipped. Only a failed Spawn / Save as schedule moves focus;
+typing clears the field's error and moves nothing.
+
+Every field error is tied to its control: `Select` and `TextArea` set `aria-invalid` and `aria-describedby`
+themselves; the Mode and Models radiogroups (`CardRadioGroup` `describedBy` / `invalid`) and the Parallel
+attempts group do the same, so the error is read when focus lands. A strategy error shows under Models (the
+model select for Antigravity / Codex), no longer as a second notice at the bottom. A context error (no single
+control) and the form-level line (`errors.form`: "Attachments are not saved with a schedule…", "Each scheduled
+run is one agent in a new worktree…", "Could not spawn: …") are `role="alert"`; the form-level line is scrolled
+into view and focus stays on the button that was pressed.
+
 ## Save as schedule
 
 **Save as schedule…** (a secondary button next to Spawn) checks the form as Spawn would (`buildSpec`),
@@ -118,11 +136,12 @@ section without `mcp-config`.
 Bypass refusals, required fields, custom model, preset matching, versions, summaries, CLI gating) and
 `screens/Spawn/Spawn.test.tsx` (jsdom: context chips from params, 3 routed attempts → `agents.spawn` →
 Wall with highlighted tiles, Ctrl+Enter, empty goal, Bypass with the project folder, Allow Bypass off,
-Custom focus on slot change).
+Custom focus on slot change, first-error focus: goal, Mode on Save as schedule with Bypass, goal before
+mode, the attachments alert scrolled into view).
 
 `SpawnAntigravity.test.tsx` (jsdom): no Agent CLI picker while only Claude Code is found; an Antigravity spawn
 sends `provider`, the picked agy slug as a single strategy, no account or custom model; the project folder is
-disabled and left when switching; Settings › Agents › Agent CLI for new agents preselects Antigravity with its
+disabled and left when switching; a Work in error (project folder held anyway) focuses Work in, described by its error; Settings › Agents › Agent CLI for new agents preselects Antigravity with its
 default model; `buildSpec` checks Bypass against Settings › Antigravity, refuses the project folder, sends
 `default` for agy's own model, and ignores a removed Claude Code account.
 

@@ -9,7 +9,7 @@
  * to the previous screen; AppFrame's SpawnHost keeps this component mounted, hidden, so the draft
  * survives until the tab restores it (or opening Spawn again does).
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type InstalledExtension, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
@@ -118,6 +118,22 @@ export default function SpawnScreen() {
   /** The chosen project's effective defaults (`settings.forProject`: its `.oide/config.json` under trust). */
   const [projectDefaults, setProjectDefaults] = useState<{ projectId: string; defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [errors, setErrors] = useState<Partial<Record<SpawnField, string>>>({});
+  /** Each field's wrapper (control plus its error text), and the form-level error line: the first error is brought into view. */
+  const fieldEls = useRef<Partial<Record<SpawnField, HTMLElement | null>>>({});
+  const fieldEl = (field: SpawnField) => (el: HTMLElement | null) => {
+    fieldEls.current[field] = el;
+  };
+  /** Set by `showErrors`: the next render takes the person to the first error (typing in a field never does). */
+  const revealPending = useRef(false);
+  const showErrors = (next: Partial<Record<SpawnField, string>>) => {
+    revealPending.current = true;
+    setErrors(next);
+  };
+  useEffect(() => {
+    if (!revealPending.current) return;
+    revealPending.current = false;
+    revealFirstError(errors, fieldEls.current);
+  }, [errors]);
   const [busy, setBusy] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [techOpen, setTechOpen] = useState(false);
@@ -320,8 +336,7 @@ export default function SpawnScreen() {
     if (busy || atts.busy || pendingLeave || scheduleSpec) return;
     const res = buildSpec(form, { allowBypass, agyAllowBypass, codexAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
-      setErrors(res.errors);
-      if (res.errors.goal) goalRef.current?.focus();
+      showErrors(res.errors);
       return;
     }
     setBusy(true);
@@ -348,7 +363,7 @@ export default function SpawnScreen() {
       closeToWall();
       highlightTiles(created.map((a) => a.id));
     } catch (err) {
-      setErrors({ form: `Could not spawn: ${ipcErrorMessage(err)}` });
+      showErrors({ form: `Could not spawn: ${ipcErrorMessage(err)}` });
       setBusy(false);
     }
   };
@@ -358,20 +373,19 @@ export default function SpawnScreen() {
     if (busy || atts.busy || pendingLeave) return;
     const res = buildSpec(form, { allowBypass, agyAllowBypass, codexAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
-      setErrors(res.errors);
-      if (res.errors.goal) goalRef.current?.focus();
+      showErrors(res.errors);
       return;
     }
     if (res.spec.mode === 'bypassPermissions') {
-      setErrors({ mode: 'A schedule never runs in Bypass: it runs with nobody watching. Pick another mode.' });
+      showErrors({ mode: 'A schedule never runs in Bypass: it runs with nobody watching. Pick another mode.' });
       return;
     }
     if (atts.attachments.length) {
-      setErrors({ form: 'Attachments are not saved with a schedule. Remove them, or put what the agent needs in the goal.' });
+      showErrors({ form: 'Attachments are not saved with a schedule. Remove them, or put what the agent needs in the goal.' });
       return;
     }
     if (res.spec.workIn !== 'worktree-from-main' || (res.spec.attempts ?? 1) > 1 || res.spec.baseRef) {
-      setErrors({ form: 'Each scheduled run is one agent in a new worktree from main. Set Work in to a new worktree from main and Parallel attempts to 1.' });
+      showErrors({ form: 'Each scheduled run is one agent in a new worktree from main. Set Work in to a new worktree from main and Parallel attempts to 1.' });
       return;
     }
     const { provider, projectId, title, autoTitle, goal, context, mode, strategy, customModel, accountId, techniques: tech, extensions: ext } = res.spec;
@@ -413,6 +427,9 @@ export default function SpawnScreen() {
   const stratLbl = useId();
   const parLbl = useId();
   const toolsLbl = useId();
+  const modeErr = useId();
+  const strategyErr = useId();
+  const attemptsErr = useId();
 
   const spawnLabel = form.attempts === 1 ? 'Spawn agent' : `Spawn ${form.attempts} agents`;
   const projectFolder = form.workIn === 'project-folder';
@@ -486,7 +503,7 @@ export default function SpawnScreen() {
           )}
 
           {/* Goal + context */}
-          <div className="flex flex-col gap-2" {...atts.dropProps}>
+          <div ref={fieldEl('goal')} className="flex flex-col gap-2" {...atts.dropProps}>
             <TextArea
               ref={goalRef}
               onPaste={atts.onPaste}
@@ -501,6 +518,12 @@ export default function SpawnScreen() {
               error={errors.goal}
             />
             <ContextChips value={form.context} onChange={(context) => update({ context })} projectId={form.projectId} attachments={atts} />
+            {/* No single control holds the chips, so this one is announced as it appears. */}
+            {errors.context && (
+              <FieldError elRef={fieldEl('context')} alert>
+                {errors.context}
+              </FieldError>
+            )}
           </div>
 
           {/* Agent CLI (ADR 0030, ADR 0040): shown once a second CLI (Antigravity's agy, Codex) was found. */}
@@ -527,16 +550,24 @@ export default function SpawnScreen() {
 
           {/* Project + Work in */}
           <div className="grid grid-cols-2 gap-3.5">
-            <Select
-              label="Project"
-              size={36}
-              surface="chrome"
-              value={form.projectId}
-              onChange={(e) => update({ projectId: e.target.value })}
-              options={noProjects ? [{ value: '', label: 'No projects open' }] : projects.map((p) => ({ value: p.id, label: p.name }))}
-              error={errors.projectId}
-            />
-            <div ref={workInRef} className="min-w-0">
+            <div ref={fieldEl('projectId')} className="min-w-0">
+              <Select
+                label="Project"
+                size={36}
+                surface="chrome"
+                value={form.projectId}
+                onChange={(e) => update({ projectId: e.target.value })}
+                options={noProjects ? [{ value: '', label: 'No projects open' }] : projects.map((p) => ({ value: p.id, label: p.name }))}
+                error={errors.projectId}
+              />
+            </div>
+            <div
+              ref={(el) => {
+                workInRef.current = el;
+                fieldEls.current.workIn = el;
+              }}
+              className="min-w-0"
+            >
               <Select
                 label="Work in"
                 size={36}
@@ -563,7 +594,7 @@ export default function SpawnScreen() {
 
           {/* Account: only with two or more Claude Code accounts, and not for a custom model (no Claude plan). */}
           {showAccount && settings && (
-            <div className="grid grid-cols-2 gap-3.5">
+            <div ref={fieldEl('account')} className="grid grid-cols-2 gap-3.5">
               <Select
                 label="Account"
                 size={36}
@@ -578,7 +609,7 @@ export default function SpawnScreen() {
           )}
 
           {/* Mode */}
-          <div className="flex flex-col gap-2">
+          <div ref={fieldEl('mode')} className="flex flex-col gap-2">
             <div className="flex items-baseline gap-2.5">
               <span id={modeLbl} className={cn(LBL, 'flex-1')}>
                 Mode
@@ -587,6 +618,8 @@ export default function SpawnScreen() {
             </div>
             <CardRadioGroup
               labelledBy={modeLbl}
+              describedBy={errors.mode ? modeErr : undefined}
+              invalid={!!errors.mode}
               value={form.mode}
               onChange={(mode) => update({ mode })}
               options={MODE_OPTIONS.filter((m) => modes.includes(m.mode)).map((m) => {
@@ -607,12 +640,12 @@ export default function SpawnScreen() {
                 </span>
               </div>
             )}
-            {errors.mode && <FieldError>{errors.mode}</FieldError>}
+            {errors.mode && <FieldError id={modeErr}>{errors.mode}</FieldError>}
           </div>
 
           {/* Models: Antigravity agents pick one agy model (its slug carries the thinking level). */}
           {antigravity ? (
-            <div className="flex flex-col gap-2">
+            <div ref={fieldEl('strategy')} className="flex flex-col gap-2">
               <div className="flex items-baseline gap-2.5 flex-wrap">
                 <span className={cn(LBL, 'flex-1')}>Model</span>
                 <NavLink onClick={() => leave(() => navigate('settings', { section: 'antigravity' }))}>Antigravity settings</NavLink>
@@ -634,7 +667,7 @@ export default function SpawnScreen() {
               />
             </div>
           ) : codexAgent ? (
-            <div className="flex flex-col gap-2">
+            <div ref={fieldEl('strategy')} className="flex flex-col gap-2">
               <div className="flex items-baseline gap-2.5 flex-wrap">
                 <span className={cn(LBL, 'flex-1')}>Model</span>
                 <NavLink onClick={() => leave(() => navigate('settings', { section: 'codex' }))}>Codex settings</NavLink>
@@ -656,7 +689,7 @@ export default function SpawnScreen() {
               />
             </div>
           ) : (
-          <div className="flex flex-col gap-2">
+          <div ref={fieldEl('strategy')} className="flex flex-col gap-2">
             <div className="flex items-baseline gap-2.5 flex-wrap">
               <span id={focusLbl} className={LBL}>
                 Models
@@ -666,6 +699,8 @@ export default function SpawnScreen() {
             </div>
             <CardRadioGroup
               labelledBy={focusLbl}
+              describedBy={errors.strategy ? strategyErr : undefined}
+              invalid={!!errors.strategy}
               size="sm"
               value={focus}
               onChange={(id) => {
@@ -687,6 +722,7 @@ export default function SpawnScreen() {
               ]}
               columns={Math.min(4, presets.length + 1)}
             />
+            {errors.strategy && <FieldError id={strategyErr}>{errors.strategy}</FieldError>}
 
             <button
               type="button"
@@ -758,11 +794,17 @@ export default function SpawnScreen() {
           )}
 
           {/* Parallel attempts */}
-          <div className="flex flex-col gap-2">
+          <div ref={fieldEl('attempts')} className="flex flex-col gap-2">
             <span id={parLbl} className={LBL}>
               Parallel attempts
             </span>
-            <div role="group" aria-labelledby={parLbl} className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-labelledby={parLbl}
+              aria-describedby={errors.attempts ? attemptsErr : undefined}
+              aria-invalid={errors.attempts ? true : undefined}
+              className="flex items-center gap-2"
+            >
               <button
                 type="button"
                 aria-label="Fewer attempts"
@@ -786,7 +828,7 @@ export default function SpawnScreen() {
               </button>
               <span className="text-[12px] text-ink-3 leading-[1.4]">{form.attempts === 1 ? 'One agent' : `${form.attempts} agents try the same goal in separate worktrees; keep the best`}</span>
             </div>
-            {errors.attempts && <FieldError>{errors.attempts}</FieldError>}
+            {errors.attempts && <FieldError id={attemptsErr}>{errors.attempts}</FieldError>}
           </div>
 
           {/* Tools from extensions */}
@@ -830,8 +872,11 @@ export default function SpawnScreen() {
             </div>
           )}
 
-          {errors.form && <Notice tone="bad">{errors.form}</Notice>}
-          {errors.strategy && <Notice tone="bad">{errors.strategy}</Notice>}
+          {errors.form && (
+            <Notice tone="bad" elRef={fieldEl('form')}>
+              {errors.form}
+            </Notice>
+          )}
         </form>
       </Dialog>
       <ScheduleDialog
@@ -895,17 +940,46 @@ function pick(rec: Record<string, boolean>, ids: string[]): Record<string, boole
   return Object.fromEntries(ids.filter((id) => id in rec).map((id) => [id, rec[id]!]));
 }
 
-function FieldError({ children }: { children: ReactNode }) {
+/**
+ * The error under a field without a Select / TextArea of its own (Mode, Models, Parallel attempts). The control
+ * points at it with `aria-describedby`, so it is read when the control gets focus; `alert` announces it instead
+ * where no control can (the context chips).
+ */
+function FieldError({ id, elRef, alert, children }: { id?: string; elRef?: Ref<HTMLSpanElement>; alert?: boolean; children: ReactNode }) {
   return (
-    <span className="text-[12px] text-bad" role="alert">
+    <span ref={elRef} id={id} className="text-[12px] text-bad" role={alert ? 'alert' : undefined}>
       {children}
     </span>
   );
 }
 
-function Notice({ tone, children }: { tone: 'warn' | 'bad'; children: ReactNode }) {
+/** Spawn's field order: Spawn agent and Save as schedule… take the person to the first of these with an error. */
+const FIELD_ORDER: readonly SpawnField[] = ['goal', 'context', 'projectId', 'workIn', 'account', 'mode', 'strategy', 'attempts', 'form'];
+/** What gets focus in a field's wrapper: its select or text box, the checked card of a radio group, the first enabled button. */
+const FOCUSABLE = 'textarea, select, input, button:not(:disabled):not([tabindex="-1"]), [tabindex="0"]';
+
+/**
+ * Scroll the first field with an error into view (its wrapper, so the error text under it shows too) and focus
+ * its control, where the error is read through `aria-describedby`. A form-level error is only scrolled to: it is
+ * an alert, announced as it appears, and focus stays on the button the person pressed.
+ */
+function revealFirstError(errors: Partial<Record<SpawnField, string>>, els: Partial<Record<SpawnField, HTMLElement | null>>): SpawnField | undefined {
+  // A field that is not shown (an Account error with a custom model, say) is skipped for the next one.
+  const field = FIELD_ORDER.find((f) => errors[f] && els[f]?.isConnected);
+  const el = field && els[field];
+  if (!field || !el) return undefined;
+  el.scrollIntoView?.({ block: 'nearest' });
+  if (field !== 'form') {
+    const control = el.matches(FOCUSABLE) ? el : el.querySelector<HTMLElement>(FOCUSABLE);
+    control?.focus({ preventScroll: true });
+  }
+  return field;
+}
+
+function Notice({ tone, elRef, children }: { tone: 'warn' | 'bad'; elRef?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
     <div
+      ref={elRef}
       role="alert"
       className={cn(
         'px-3 py-2.5 rounded-lg border text-[12.5px] leading-[1.45]',
