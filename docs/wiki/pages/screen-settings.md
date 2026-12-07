@@ -25,7 +25,9 @@ description holds every word (`findSettingsRow`): it opens the collapsed Setting
 sits in (`data-project-panel`, `useProjectPanels`), scrolls it to the middle (smoothly unless
 `prefers-reduced-motion`), focuses it and outlines it in the accent for 1.6 s (`data-found`, a fading
 outline, no fade under reduced motion). It looks once a frame for about a second, as the anchor links do,
-since a section can draw its rows after a load; no matching row leaves the section at the top.
+since a section can draw its rows after a load; no matching row leaves the section at the top. In the dev mock,
+`?settings=cli&landing=demo&settingsSearch=main%20push` types the query and presses Enter (billing-api's
+panel opens on "And push main").
 
 `settings.loadErrors` (bad JSON or schema errors in the settings document or a project's `.oide/*.json`)
 shows as an amber banner at the top of every section, and per project under Projects.
