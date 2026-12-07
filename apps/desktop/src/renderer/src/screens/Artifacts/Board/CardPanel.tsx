@@ -296,7 +296,7 @@ function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard;
     <section aria-label="Approval" className={cn('flex items-center gap-2 flex-wrap rounded-lg border px-3 py-2 text-[12.5px]', ok ? 'border-ok-line bg-ok-bg' : 'border-warn-line bg-warn-bg')}>
       <Icon name={ok ? 'check' : 'warning'} size={14} className={ok ? 'text-ok' : 'text-warn'} />
       <span ref={lineRef} className={cn('flex-1 min-w-0', ok ? 'text-ink-2' : 'text-warn')}>{approvalText(approval ?? undefined, approvedDate)}</span>
-      <OnceTip id="board.queue-approves" anchorRef={lineRef} when={ok} placement="bottom" title={APPROVAL_TIPS.approved.title}>
+      <OnceTip id="board.queue-approves" anchorRef={lineRef} when={ok && approval?.by !== 'setting'} placement="bottom" title={APPROVAL_TIPS.approved.title}>
         {APPROVAL_TIPS.approved.body}
       </OnceTip>
       <OnceTip id="board.changed-since-approved" anchorRef={approveRef} when={approval?.state === 'changed' && !!onApprove} placement="bottom" title={APPROVAL_TIPS.changed.title}>

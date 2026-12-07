@@ -74,7 +74,7 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     await h.services.autopilot.evaluate();
     const st = await h.call('autopilot.status', { boardId: board.id });
     expect(st.boards.find((b) => b.boardId === board.id)?.enabled).toBe(false);
-    expect(h.services.store.settings.get().agents.autopilot).toEqual({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false });
+    expect(h.services.store.settings.get().agents.autopilot).toEqual({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {} });
     expect((await h.call('agents.list', undefined)).filter((a) => a.autopilot)).toEqual([]);
   });
 

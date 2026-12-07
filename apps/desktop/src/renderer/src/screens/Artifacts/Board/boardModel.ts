@@ -3,7 +3,7 @@
  * card shows, search, roles and approvals. No React, no bridge. (The goal of a card's agent,
  * `goalForCard`, lives in @oide/protocol: main builds the same text for Autopilot.)
  */
-import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, MAIN_FIX_APPROVAL_TEXT, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 
 /**
@@ -146,8 +146,11 @@ export function setRoleOp(board: KanbanBoard, columnId: string, role: BoardRole 
   return op;
 }
 
-/** When a person approved a card (from `artifacts.boardApprovals`). */
-export type CardApproval = { at: number; state: 'approved' | 'changed' };
+/**
+ * When a person approved a card (from `artifacts.boardApprovals`). `by: 'setting'`: oIDE's fixer card for a
+ * failing main, approved by Fix main on its own (ADR 0037 amendment 2026-12-07).
+ */
+export type CardApproval = { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting' };
 
 /**
  * The approvals as main will have them after the user's own batch (shown at once, replaced by main's
@@ -191,6 +194,7 @@ export function blockerCandidates(board: KanbanBoard, card: BoardCard, query: st
 /** What a card's approval reads like, for a card in the queue column. */
 export function approvalText(a: CardApproval | undefined, date: (ts: number) => string): string {
   if (!a) return APPROVAL_TIPS.none.chip;
+  if (a.by === 'setting') return a.state === 'approved' ? MAIN_FIX_APPROVAL_TEXT : 'Changed since oIDE wrote it: approve it yourself';
   return a.state === 'approved' ? `Approved by you · ${date(a.at)}` : APPROVAL_TIPS.changed.chip;
 }
 

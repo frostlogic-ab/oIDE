@@ -56,6 +56,8 @@ interface Opts {
   cardClosed?: string[];
   /** The project declares accepted checks (default true). */
   hasChecks?: boolean;
+  /** Agents that fix a failing main (Fix main on its own). */
+  fixers?: string[];
 }
 
 async function setup(opts: Opts = {}) {
@@ -180,6 +182,7 @@ async function setup(opts: Opts = {}) {
     return now === v.fingerprint ? v.fingerprint : undefined;
   };
   const statuses: LocalLandingStatus[] = [];
+  const mergedHook: string[] = [];
   const landing: LocalLandingService = new LocalLandingService({
     settings: () => settings,
     kv: kvApi,
@@ -190,6 +193,8 @@ async function setup(opts: Opts = {}) {
     needsPerson: async (id) => (opts.needsPerson ?? []).includes(id),
     cardClosed: async (id) => (opts.cardClosed ?? []).includes(id),
     hasChecks: async () => opts.hasChecks ?? true,
+    fixesMain: (id) => (opts.fixers ?? []).includes(id),
+    onMerged: (_projectId, agentId) => void mergedHook.push(agentId),
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
@@ -228,7 +233,7 @@ async function setup(opts: Opts = {}) {
     await git.dispose();
   };
   disposers.push(dispose);
-  return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, sent, checkedTrees, statuses, mainLog, onOrigin, dispose };
+  return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, dispose };
 }
 
 describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, () => {
@@ -249,6 +254,15 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(t.notices.every((n) => n.revert?.mergeId)).toBe(true);
     // Never a rebase: a2's own commit is still on its branch, under the merge of main.
     expect(run(t.main, 'log', '--format=%s', 'oide/a2').split('\n')).toContain('a2 work');
+    await t.dispose();
+  });
+
+  it('a fixer of a failing main merges first, ahead of older Verified work, and each merge is reported', async () => {
+    const t = await setup({ fixers: ['a2'] });
+    t.landing.start();
+    await vi.waitFor(() => expect(t.notices).toHaveLength(2), WAIT);
+    expect(t.merged).toEqual(['a2', 'a1']);
+    expect(t.mergedHook).toEqual(['a2', 'a1']);
     await t.dispose();
   });
 
