@@ -268,6 +268,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.maxTokens',
   'agents.autopilot.maxHours',
   'agents.autopilot.budgetHandStarted',
+  'agents.autopilot.fixMain',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
@@ -953,6 +954,12 @@ export const TELEMETRY_EVENTS = {
       kind: z.enum(['started', 'ended', 'check_again']),
       outcome: z.enum(['passing', 'tip_moved', 'list_changed', 'failing', 'unknown', 'none']).optional(),
     }),
+  }),
+  main_fix: def({
+    from: 'main',
+    question:
+      'Main fails: does Autopilot fix main on its own (autopilot.md › Fix main on its own)? How often does oIDE start a fixer agent, does its fix land, does it fail (the gate gave up, its budget ran out, it errored or was discarded), or does it wait for a person to land it? Sent once per step of a fixer; never the project, the check, the commit or the agent.',
+    props: z.object({ outcome: z.enum(['started', 'landed', 'failed', 'waiting_person']) }),
   }),
   autopilot_budget_hit: def({
     from: 'main',

@@ -22,6 +22,7 @@ import {
   type BoardOp,
   type KanbanBoard,
   type MainCheckOutcome,
+  type MainFixStatus,
   type MainUnknownWhy,
   type ModelStrategy,
   type PermissionMode,
@@ -30,6 +31,7 @@ import {
   type TelemetryEventProps,
 } from '@oide/protocol';
 import { AccountGovernor } from './governor.js';
+import { MAIN_FIX_GOAL } from './main-fix.js';
 
 /**
  * Autopilot dispatch (ADR 0039): the board is the queue. With Autopilot on for a board (on this
@@ -48,6 +50,11 @@ import { AccountGovernor } from './governor.js';
  * 60 second safety net, never a tight loop. A start spends the card's approval first (under the
  * board's lock, only if the card still reads as the goal was built from), so a crash or a restart can
  * never start a second agent for the same approval.
+ *
+ * Fix main on its own (ADR 0039 amendment 2026-12-07): oIDE's fixer card for a project whose main fails a
+ * check (`MainFixService`) is approved by the person's setting while it reads as oIDE wrote it. It starts
+ * before every other card and despite the `main_failing` hold; Pause, the usage ceiling and the account lines
+ * still apply, the daily cap and the review limit do not, and it is not counted in the starts of the day.
  */
 
 /** Per-board state kept in oIDE's own database (ui_state): never in a repository. */
@@ -116,6 +123,16 @@ export interface AutopilotDeps {
   mainFailing?(projectId: string): { check: string; unknown?: MainUnknownWhy } | undefined;
   /** Check main again (BaseChecksService.checkNow): `none` when nothing holds. */
   checkMain?(projectId: string): Promise<MainCheckOutcome>;
+  /** Fix main on its own (MainFixService). */
+  mainFix?: {
+    /** The fixer card waiting on this board, approved by the setting, and the content it was approved as. */
+    fixerFor(projectId: string, boardId: string): { cardId: string; hash: string; at: number } | undefined;
+    /** Spend the setting's approval (one start). */
+    spend(projectId: string, cardId: string): boolean;
+    started(projectId: string, agent: AgentSummary): void;
+    startFailed(projectId: string): void;
+    status(projectId: string): MainFixStatus | undefined;
+  };
   /** What Spawn starts with for this project and CLI: the default mode and model strategy. */
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
@@ -214,6 +231,8 @@ interface BoardEval {
   eligible: BoardCard[];
   /** When a person approved each eligible card (for the flow numbers). */
   approvedAt?: Record<string, number>;
+  /** The fixer card of a failing main, eligible on the person's setting: first in `eligible`. */
+  fixer?: string;
 }
 
 export class AutopilotService {
@@ -458,31 +477,56 @@ export class AutopilotService {
     let unapproved = 0;
     let blocked = 0;
     let withAgent = 0;
+    // Fix main on its own: oIDE's fixer card, approved by the setting while it reads as oIDE wrote it.
+    const fix = project?.trusted && meta.projectId ? this.d.mainFix?.fixerFor(meta.projectId, meta.id) : undefined;
+    let fixer: BoardCard | undefined;
     for (const c of inQueue) {
+      // No live agent linked to it, nor a live Autopilot agent started for it (a link batch that failed).
+      const busy = c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
+      if (fix && c.id === fix.cardId && cardContentHash(c) === fix.hash) {
+        if (isBlocked(board, c)) blocked++;
+        else if (busy) withAgent++;
+        else fixer = c;
+        continue;
+      }
       const approved = approvals[c.id]?.state === 'approved';
       if (!approved) {
         unapproved++;
         continue;
       }
-      // No live agent linked to it, nor a live Autopilot agent started for it (a link batch that failed).
-      const busy = c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
       if (isBlocked(board, c)) blocked++;
       else if (busy) withAgent++;
       else eligible.push(c);
     }
     const ordered = orderQueue(board, eligible);
-    const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, blocked, busy: withAgent, ...(ordered[0] ? { next: ordered[0].id } : {}) };
-    const mainFailing = project?.trusted && ordered.length && meta.projectId && this.d.settings().agents.autopilot.holdWhileMainFails !== false ? this.d.mainFailing?.(meta.projectId) : undefined;
+    const all = fixer ? [fixer, ...ordered] : ordered;
+    const fixStatus = meta.projectId ? this.d.mainFix?.status(meta.projectId) : undefined;
+    const status: AutopilotBoardStatus = {
+      ...base,
+      eligible: all.length,
+      waiting: inQueue.length - all.length,
+      unapproved,
+      blocked,
+      busy: withAgent,
+      ...(all[0] ? { next: all[0].id } : {}),
+      ...(fixStatus ? { mainFix: fixStatus } : {}),
+    };
+    const holdOn = this.d.settings().agents.autopilot.holdWhileMainFails !== false;
+    const mainFailing = project?.trusted && meta.projectId && holdOn && (all.length || fixStatus) ? this.d.mainFailing?.(meta.projectId) : undefined;
     if (!project?.trusted) status.holding = 'untrusted';
-    else if (!ordered.length) status.holding = 'nothing_eligible';
-    else if (mainFailing) {
+    else if (fixer) {
+      // The fixer starts despite the hold (the only card that does); the others wait for its fix.
+      if (mainFailing) status.mainFailing = mainFailing.check.slice(0, 100);
+    } else if (mainFailing) {
       // The gate found one of the project's checks failing on main: a new agent would start from a broken base.
       status.holding = 'main_failing';
       status.mainFailing = mainFailing.check.slice(0, 100);
       if (mainFailing.unknown) status.mainUnknown = mainFailing.unknown;
-    }
+    } else if (!all.length) status.holding = 'nothing_eligible';
     const approvedAt = Object.fromEntries(ordered.flatMap((c) => (approvals[c.id]?.at !== undefined ? [[c.id, approvals[c.id]!.at!]] : [])));
-    return { meta, board, status, eligible: project?.trusted ? ordered : [], approvedAt };
+    // While main fails (and the hold is on), only the fixer may start.
+    const startable = project?.trusted ? (fixer && mainFailing ? [fixer] : all) : [];
+    return { meta, board, status, eligible: startable, approvedAt, ...(fixer ? { fixer: fixer.id } : {}) };
   }
 
   /**
@@ -531,20 +575,23 @@ export class AutopilotService {
       : autopilotAgents.filter(waitsForPerson).length >= s.agents.autopilot.reviewWip
         ? 'review_wip'
         : undefined;
-    const account = global ? undefined : this.accountHold();
+    // A fixer of a failing main goes past the review limit and the daily cap, never past Pause or the account's lines.
+    const fixerFirst = (ev: BoardEval) => !!ev.fixer && ev.eligible[0]?.id === ev.fixer;
+    const account = this.state.paused || (global && !evals.some(fixerFirst)) ? undefined : this.accountHold();
     const cap = s.agents.autopilot.startsPerDay;
     for (const ev of evals) {
       if (ev.status.holding === 'untrusted') continue;
-      if (global) ev.status.holding = global;
-      else if (ev.status.holding) continue; // nothing eligible
-      else if (ev.status.startsToday >= cap) ev.status.holding = 'daily_cap';
+      if (global && !(global === 'review_wip' && fixerFirst(ev))) ev.status.holding = global;
+      else if (ev.status.holding) continue; // nothing eligible, or main fails
+      else if (ev.status.startsToday >= cap && !fixerFirst(ev)) ev.status.holding = 'daily_cap';
       else if (account) {
         ev.status.holding = account.reason;
         if (account.usage !== undefined) ev.status.usage = account.usage;
       }
     }
     // One start per evaluation: the board with the fewest starts today goes first (then the switch order).
-    const ready = evals.filter((ev) => !ev.status.holding && ev.eligible.length).sort((a, b) => a.status.startsToday - b.status.startsToday);
+    // A fixer of a failing main goes first, whatever board it is on.
+    const ready = evals.filter((ev) => !ev.status.holding && ev.eligible.length).sort((a, b) => Number(fixerFirst(b)) - Number(fixerFirst(a)) || a.status.startsToday - b.status.startsToday);
     let started = false;
     const pick = dispatch ? ready[0] : undefined;
     if (pick) {
@@ -591,23 +638,37 @@ export class AutopilotService {
     if (!this.d.project(projectId)?.trusted) return false;
     const plan = await this.startPlan(projectId);
     const techniques = await this.d.defaultTechniques(projectId);
-    const goal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true });
+    const isFix = ev.fixer === card.id && !!this.d.mainFix;
+    const cardGoal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true });
+    // The fixer's goal: its card (what oIDE wrote), and how to fix main without undoing other people's work.
+    const goal = isFix ? `${cardGoal.replace('a person approved this card for work', "the person's setting Fix main on its own approved this card")}\n\n${MAIN_FIX_GOAL}` : cardGoal;
     // Pause, the switch and trust are checked again after the awaits: Pause stops starts at once.
     if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id) || !this.d.project(projectId)?.trusted) return false;
+    if (isFix) {
+      // The setting approves only the card as oIDE wrote it: read it again right before spending its one start.
+      const fresh = (await this.d.readBoard(meta.id).catch(() => undefined))?.board.cards.find((c) => c.id === card.id);
+      const fix = this.d.mainFix!.fixerFor(projectId, meta.id);
+      if (!fresh || !fix || fix.cardId !== card.id || cardContentHash(fresh) !== fix.hash || cardContentHash(fresh) !== cardContentHash(card)) return false;
+      if (!this.d.mainFix!.spend(projectId, card.id)) return false;
+    }
     // One approval, one start: spend it first, under the board's lock, only if the card still reads
     // as the goal above was built from. A crash after this never starts the card again.
-    if (!(await this.d.consumeApproval(meta.id, card.id, cardContentHash(card)))) return false;
+    else if (!(await this.d.consumeApproval(meta.id, card.id, cardContentHash(card)))) return false;
     // Paused, switched off or quitting while the approval was being spent: nothing starts. The approval
     // is spent (one approval, one start, even an abandoned one), so the person is told.
     if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id)) {
-      this.d.notify?.('info', `Autopilot did not start "${titleOf(card.title)}": it was paused or switched off just then. Approve the card again to start it.`);
+      if (isFix) this.d.mainFix!.startFailed(projectId);
+      else this.d.notify?.('info', `Autopilot did not start "${titleOf(card.title)}": it was paused or switched off just then. Approve the card again to start it.`);
       return false;
     }
     const now = this.now;
     // Counted before the spawn, so a failing start still keeps the pace (no tight retry).
     this.state.lastStart[plan.account] = now;
-    const from = dayStart(now) - 24 * 60 * 60 * 1000;
-    this.state.starts[meta.id] = [...(this.state.starts[meta.id] ?? []).filter((t) => t >= from), now].slice(-500);
+    // The fixer is not counted in the board's starts of the day (the daily cap does not apply to it).
+    if (!isFix) {
+      const from = dayStart(now) - 24 * 60 * 60 * 1000;
+      this.state.starts[meta.id] = [...(this.state.starts[meta.id] ?? []).filter((t) => t >= from), now].slice(-500);
+    }
     this.save();
     let agent: AgentSummary | undefined;
     try {
@@ -624,14 +685,19 @@ export class AutopilotService {
         context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }],
         techniques,
         extensions: [],
-        autopilot: { boardId: meta.id, cardId: card.id, cardTitle: card.title.slice(0, 500) },
+        autopilot: { boardId: meta.id, cardId: card.id, cardTitle: card.title.slice(0, 500), ...(isFix ? { mainFix: true as const } : {}) },
       });
     } catch (err) {
       this.d.log?.('autopilot: the agent could not be started', err);
+      if (isFix) this.d.mainFix!.startFailed(projectId);
       this.d.notify?.('warning', `Autopilot could not start an agent for "${titleOf(card.title)}": ${(err as Error).message} The card stays in the queue; approve it again to retry.`);
       return false;
     }
-    if (!agent) return false;
+    if (!agent) {
+      if (isFix) this.d.mainFix!.startFailed(projectId);
+      return false;
+    }
+    if (isFix) this.d.mainFix!.started(projectId, agent);
     this.d.track?.('autopilot_start', { outcome: 'started' });
     // Flow (Usage › Flow): the card it started on and when the person approved it (the approval is spent now).
     try {

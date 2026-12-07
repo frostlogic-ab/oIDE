@@ -840,11 +840,13 @@ export const Commands = {
   /**
    * A person's approvals of the cards in the board's queue column (ADR 0037). Kept in oIDE's database,
    * never in board.json. Cards without an approval are left out; `changed` means the title, body or
-   * blockers changed after the approval (it no longer holds until the person approves again).
+   * blockers changed after the approval (it no longer holds until the person approves again). `by: 'setting'`:
+   * oIDE's own fixer card for a failing main, approved by the person's Fix main on its own setting, not by a
+   * move (ADR 0037 amendment 2026-12-07); unset means a person.
    */
   'artifacts.boardApprovals': cmd(
     z.object({ id: Id }),
-    z.object({ cards: z.record(z.string(), z.object({ at: z.number(), state: z.enum(['approved', 'changed']) })) }),
+    z.object({ cards: z.record(z.string(), z.object({ at: z.number(), state: z.enum(['approved', 'changed']), by: z.enum(['person', 'setting']).optional() })) }),
   ),
   /**
    * The Approve button: the user approves a card in the queue column as it is now (refused unless the

@@ -15,6 +15,7 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
+import { MainFixService } from './main-fix.js';
 import { AccountGovernor } from './governor.js';
 import { ScheduleService } from './schedules.js';
 import { IssueSyncService } from './issue-sync.js';
@@ -90,6 +91,8 @@ export interface Services {
   cardChanges: CardChangeService;
   /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
   autopilot: AutopilotService;
+  /** Fix main on its own: the fixer card of a project whose main fails a check. */
+  mainFix: MainFixService;
   /** Local landing: the merge queue for Verified work (ADR 0038 amendment 2026-12-02). */
   localLanding: LocalLandingService;
   /** Schedules: saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). */
@@ -422,7 +425,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -592,7 +595,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       resume: (id, o) => agents.resume(id, o),
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
-    archiveMerged: async (id, o) => void (await agents.archiveAgent(id, { reason: 'merged', ...o })),
+    archiveMerged: async (id, o) => {
+      const projectId = agents.supervisor.get(id)?.projectId;
+      await agents.archiveAgent(id, { reason: 'merged', ...o });
+      // Work merged into main (a PR merged on the forge, or a merge here): while main fails a check, look at
+      // its tip at once (fetch first), so a fix ends Autopilot's hold without waiting for the next look.
+      if (projectId && baseChecks.mainFailing(projectId)) void baseChecks.lookNow(projectId).catch((err: unknown) => ctx.log.debug('looking at main after a merge failed', (err as Error).message));
+    },
     removeWorktreeOf: (id, o) => agents.removeWorktreeOf(id, o),
     watch: platform.background ? (opts.watch ?? parcelWatch) : opts.watch,
     background: platform.background,
@@ -629,8 +638,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
     // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
     machine: { cpuLoad },
-    // A hold that starts or ends: Autopilot evaluates at once (the next approved card starts, no restart).
-    onMainChanged: () => late.autopilot?.poke(),
+    // A hold that starts or ends: Autopilot evaluates at once (the next approved card starts, no restart), and
+    // Fix main on its own adds its fixer card (or ends the fixer).
+    onMainChanged: (projectId) => {
+      late.autopilot?.poke();
+      void late.mainFix?.mainChanged(projectId);
+    },
     // While a project holds: only its default branch, every HOLD_LOOK_MS, also with the background fetch off.
     fetchMain: (projectId, branch) => git.fetchBranch(projectId, branch),
     onHold: (e) => ctx.telemetry?.service.track('autopilot_main_hold', e.kind === 'started' ? { kind: 'started' } : { kind: 'ended', outcome: e.why }),
@@ -916,6 +929,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return baseChecks.mainHold(projectId);
     },
     checkMain: (projectId) => baseChecks.checkNow(projectId),
+    mainFix: {
+      fixerFor: (projectId, boardId) => mainFix.fixerFor(projectId, boardId),
+      spend: (projectId, cardId) => mainFix.spend(projectId, cardId),
+      started: (projectId, agent) => mainFix.started(projectId, agent),
+      startFailed: (projectId) => mainFix.startFailed(projectId),
+      status: (projectId) => mainFix.status(projectId),
+    },
     defaults: agentDefaults,
     defaultTechniques: async (projectId) => {
       const p = projects.require(projectId);
@@ -943,6 +963,33 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
   });
   late.autopilot = autopilot;
+  // Fix main on its own (autopilot.md): main failing a check adds a fixer card that Autopilot starts despite the hold.
+  const mainFix = new MainFixService({
+    settings: () => settings.get(),
+    kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key) },
+    project: (id) => projects.get(id),
+    main: {
+      failing: (projectId) => baseChecks.mainFailing(projectId),
+      takeExcerpt: (projectId, sha, checkId) => baseChecks.takeExcerpt(projectId, sha, checkId),
+      lastPassing: (projectId, checkId) => baseChecks.lastPassing(projectId, checkId),
+    },
+    checks: (projectId) => checks.forProject(projectId),
+    merges: (cwd, from, to, max) => firstParentCommits(cwd, from, to, max),
+    boards: () => artifacts.list({ kind: 'board' }),
+    readBoard: (id) => artifacts.readBoard(id),
+    updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
+    autopilotOn: (id) => autopilot.watches(id),
+    notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
+    track: (outcome) => void ctx.telemetry?.service.track('main_fix', { outcome }),
+    changed: () => autopilot.poke(),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  late.mainFix = mainFix;
+  agents.supervisor.on('summary', (s) => mainFix.observe(s));
+  agents.supervisor.on('archived', (s) => mainFix.archived(s));
+  agents.supervisor.on('removed', (id) => {
+    for (const p of projects.list()) mainFix.removed(id, p.id);
+  });
   // GitHub issues as cards (kanban-boards.md › Sources): after each background fetch, and on Sync now.
   const issueSync = new IssueSyncService({
     boards: () => artifacts.list({ kind: 'board' }),
@@ -970,23 +1017,24 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   late.issueSync = issueSync;
   // Main stays green (autopilot.md): a failing CI run on the default branch becomes a card; auto-merge waits.
+  const firstParentCommits = async (cwd: string, from: string, to: string, max: number): Promise<MainCiCommit[] | undefined> => {
+    if (!/^[0-9a-f]{7,64}$/.test(from) || !/^[0-9a-f]{7,64}$/.test(to)) return undefined;
+    const r = await new Git({ cwd }).run(['log', '--first-parent', '--format=%H%x1f%s', '-n', String(max), `${from}..${to}`], { okExitCodes: [0, 128] }).catch(() => undefined);
+    if (!r || r.exitCode !== 0) return undefined;
+    return r.stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => {
+        const [sha = '', subject = ''] = l.split('\x1f');
+        return { sha, subject };
+      });
+  };
   const mainCi = new MainCiWatcher({
     projects: () => projects.list().map((p) => ({ id: p.id, path: p.path, trusted: p.trusted })),
     hasRemote: (id) => git.hasRemote(id),
     defaultBranch: (id) => git.defaultBranch(id),
     gh: git.gh,
-    commits: async (cwd, from, to, max): Promise<MainCiCommit[] | undefined> => {
-      if (!/^[0-9a-f]{7,64}$/.test(from) || !/^[0-9a-f]{7,64}$/.test(to)) return undefined;
-      const r = await new Git({ cwd }).run(['log', '--first-parent', '--format=%H%x1f%s', '-n', String(max), `${from}..${to}`], { okExitCodes: [0, 128] }).catch(() => undefined);
-      if (!r || r.exitCode !== 0) return undefined;
-      return r.stdout
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((l) => {
-          const [sha = '', subject = ''] = l.split('\x1f');
-          return { sha, subject };
-        });
-    },
+    commits: firstParentCommits,
     boards: () => artifacts.list({ kind: 'board' }),
     readBoard: (id) => artifacts.readBoard(id),
     updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
@@ -1015,7 +1063,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Before the round's PR poll, so the auto-merge in it sees this round's main CI.
   git.mainCiPoll = () => mainCi.pollAll();
-  git.mainCiHold = (projectId, base) => mainCi.holding(projectId, base);
+  // A fixer of a failing main (Fix main on its own) is asked for even while main's CI is red: it is the fix.
+  git.mainCiHold = (projectId, base, agentId) => !MainFixService.isFixer(agents.supervisor.spec(agentId)) && mainCi.holding(projectId, base);
   // A pull request for an agent started from a card imported from a GitHub issue ends with "Closes #<n>".
   git.issueLink = async (a) => {
     for (const m of await artifacts.list({ kind: 'board' })) {
@@ -1239,6 +1288,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
     },
     onNotBranch: (id) => agents.noteFlow(id, 'not_branch', { value: 1 }),
+    // A fixer of a failing main: its failed checks are always its own (never `base-failing`).
+    fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     // Re-verify on its own: only main merged in cleanly since `from` keeps the reviewer's pass.
     mergedMainOnly: async (id, from, now) => {
       const s = agents.supervisor.get(id);
@@ -1416,6 +1467,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     verified: (id) => git.landing!.verified(id),
     needsPerson: (id) => git.landing!.needsPerson(id),
     cardClosed: (id) => git.landing!.cardClosed!(id),
+    // A fixer of a failing main merges first; any merge has main looked at again at once (the hold may end).
+    fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
+    onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
     // "Checks pass" means the project's own checks, declared and accepted here, pass on the merged tree.
     hasChecks: async (projectId) => {
       const c = await checks.forProject(projectId);
@@ -1636,6 +1690,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     boardFollow,
     cardChanges,
     autopilot,
+    mainFix,
     localLanding,
     schedules,
     issueSync,
@@ -1688,6 +1743,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cleanupScheduler.stop();
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
+      mainFix.dispose();
       schedules.dispose();
       await localLanding.dispose();
       powerOff?.();

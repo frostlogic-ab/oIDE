@@ -87,7 +87,16 @@ export const ModelStrategy = z.discriminatedUnion('kind', [
 export type ModelStrategy = z.infer<typeof ModelStrategy>;
 
 /** The board card an Autopilot agent was started for (ADR 0039); the title as it was when it started. */
-export const AutopilotMark = z.object({ boardId: Id, cardId: z.string().min(1).max(64), cardTitle: z.string().max(500).optional() });
+export const AutopilotMark = z.object({
+  boardId: Id,
+  cardId: z.string().min(1).max(64),
+  cardTitle: z.string().max(500).optional(),
+  /**
+   * The card is oIDE's own fixer card for a failing main (ADR 0039 amendment 2026-12-07): its gate never ends
+   * `base-failing`, and landing lets it through the holds on a red main. Set by main only, like the mark.
+   */
+  mainFix: z.literal(true).optional(),
+});
 export type AutopilotMark = z.infer<typeof AutopilotMark>;
 
 export const ContextChip = z.discriminatedUnion('kind', [

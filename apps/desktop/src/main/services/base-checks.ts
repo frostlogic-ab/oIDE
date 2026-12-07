@@ -3,7 +3,7 @@ import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
 import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
-import { hasCodeFailure, hasLoadSymptom } from './check-failures.js';
+import { failingExcerpt, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
 import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } from './checks.js';
 
 /**
@@ -39,7 +39,10 @@ import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } fr
  * what failed on the commit it names: once the tip moves, a check the new tip does not fail (or gives no
  * answer for) is dropped, so a fix on main ends the hold without a restart. A hold's start and end are
  * logged at info (project, ref, commit, check names, why it ended). Only ids, commits and check names;
- * output is matched in memory and never kept.
+ * output is matched in memory and never kept, except (Fix main on its own) the first `FAILING_EXCERPT_MAX`
+ * characters of the failing part of a check that failed, in memory only, until oIDE's fixer card takes it
+ * (`takeExcerpt`) or `MAX_EXCERPTS` newer ones push it out. The last commit each check passed on is kept the
+ * same way (`lastPassing`), so the card can list the merges since.
  */
 
 export type BaseCheckResult = 'failing' | 'passing' | 'unknown';
@@ -48,6 +51,8 @@ export type BaseCheckResult = 'failing' | 'passing' | 'unknown';
 export interface BaseAnswer {
   r: BaseCheckResult;
   why?: MainUnknownWhy;
+  /** With `failing`: the failing part of the output (`failingExcerpt`), for a fixer card only. */
+  excerpt?: string;
 }
 
 export interface BaseComparison {
@@ -140,6 +145,8 @@ export const HOLD_LOOK_MS = 90_000;
 export const UNANSWERED_SAY_AFTER = 2;
 /** Output kept in memory per base command, to tell load from a code failure. */
 const OUTPUT_KEEP = 64 * 1024;
+/** Failing excerpts kept in memory at most (the oldest go first). */
+const MAX_EXCERPTS = 20;
 const SHA = /^[0-9a-f]{7,64}$/i;
 
 function safeSegment(id: string): string {
@@ -218,6 +225,10 @@ export class BaseChecksService {
   private readonly results = new Map<string, { r: Exclude<BaseCheckResult, 'unknown'>; at: number }>();
   private readonly pending = new Map<string, Promise<BaseAnswer>>();
   private readonly main = new Map<string, MainFailing>();
+  /** `project|sha|check` → the failing part of its output (memory only, for a fixer card). */
+  private readonly excerpts = new Map<string, string>();
+  /** `project|check` → the last commit it passed on. */
+  private readonly passedOn = new Map<string, string>();
   private readonly pokes = new Map<string, ReturnType<typeof setTimeout>>();
   /** While a project holds: the look every `HOLD_LOOK_MS` (`lookWhileHolding`). */
   private holdTimer: ReturnType<typeof setInterval> | undefined;
@@ -291,6 +302,33 @@ export class BaseChecksService {
     if (!rec || !first) return undefined;
     const u = rec.unanswered?.[first.id];
     return { check: first.name, ...(u && u.times >= UNANSWERED_SAY_AFTER ? { unknown: u.why } : {}) };
+  }
+
+  /**
+   * The failing part of a check's output on `sha`, handed over once (oIDE's fixer card quotes it): it is
+   * not kept after that.
+   */
+  takeExcerpt(projectId: string, sha: string, checkId: string): string | undefined {
+    const k = `${projectId}|${sha}|${checkId}`;
+    const e = this.excerpts.get(k);
+    this.excerpts.delete(k);
+    return e;
+  }
+
+  /** The last commit a check was seen passing on (main or an agent's merge-base with it), if any. */
+  lastPassing(projectId: string, checkId: string): string | undefined {
+    return this.passedOn.get(`${projectId}|${checkId}`);
+  }
+
+  /**
+   * Main just moved here (a fix merged into main, locally or on the forge): fetch the default branch and look
+   * at its tip at once, without waiting for the debounce or the hold's own look. Nothing while main passes.
+   */
+  async lookNow(projectId: string): Promise<void> {
+    const rec = this.main.get(projectId);
+    if (!rec || this.ctrl.signal.aborted) return;
+    await this.fetchMain(projectId, rec.ref, false);
+    await this.refresh(projectId);
   }
 
   /** Check main again is running for this project. */
@@ -587,6 +625,13 @@ export class BaseChecksService {
     const set = (id: string, a: BaseAnswer) => {
       out[id] = a.r;
       if (a.r === 'unknown') why[id] = a.why ?? 'error';
+      if (a.r === 'passing') this.passedOn.set(`${projectId}|${id}`, sha);
+      if (a.r === 'failing' && a.excerpt) {
+        const k = `${projectId}|${sha}|${id}`;
+        this.excerpts.delete(k);
+        this.excerpts.set(k, a.excerpt);
+        while (this.excerpts.size > MAX_EXCERPTS) this.excerpts.delete(this.excerpts.keys().next().value!);
+      }
     };
     const waits: Array<Promise<void>> = [];
     const missing: ProjectCheck[] = [];
@@ -594,7 +639,7 @@ export class BaseChecksService {
       const k = this.key(projectId, sha, hash, c.id);
       const known = this.known(k);
       const running = this.pending.get(k);
-      if (known) out[c.id] = known;
+      if (known) set(c.id, { r: known });
       else if (running) waits.push(running.then((a) => set(c.id, a)));
       else missing.push(c);
     }
@@ -709,7 +754,8 @@ export class BaseChecksService {
         if (signal.aborted) break;
         const r = await this.runCommand(dir, c.command, c.timeoutSec * 1000, signal);
         if (signal.aborted) break;
-        out.set(c.id, baseAnswer(r, { setup: hadSetup }));
+        const a = baseAnswer(r, { setup: hadSetup });
+        out.set(c.id, a.r === 'failing' ? { ...a, excerpt: failingExcerpt(r.output) } : a);
       }
       this.o.log?.debug('base checks ran', { project: projectId, checks: checks.length, failing: [...out.values()].filter((a) => a.r === 'failing').length, unknown: [...out.values()].filter((a) => a.r === 'unknown').length, ms: this.now - started });
     } catch (err) {

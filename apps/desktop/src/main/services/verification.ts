@@ -265,6 +265,11 @@ export interface VerificationOptions {
    * (BaseChecksService). `failing`: the ids that fail there too. Undefined when it cannot tell.
    */
   base?: { compare(agentId: string, checkIds: string[]): Promise<BaseCompare | undefined> };
+  /**
+   * The agent fixes a failing main (Fix main on its own): its failed checks are always its own. No base
+   * comparison, so it never ends `base-failing`: for this card the failing check must pass on the branch.
+   */
+  fixesMain?(agentId: string): boolean;
   /** A round on check failures not caused by the branch (Usage › Flow): main's, or a no-change answer. */
   onNotBranch?(agentId: string): void;
   /** The agent's Claude Code (or agy) account is rate-limited now. */
@@ -1449,7 +1454,7 @@ export class VerificationService {
    * the gate moved on).
    */
   private async compareBase(g: Gate, token: number, failed: readonly FailedCheck[]): Promise<BaseCompare | undefined> {
-    if (!this.o.base) return undefined;
+    if (!this.o.base || this.o.fixesMain?.(g.agentId)) return undefined;
     g.reason = COMPARING_NOTE;
     this.publish(g, 'checking');
     const cmp = await this.o.base.compare(g.agentId, failed.map((c) => c.id)).catch((err) => {
@@ -1505,12 +1510,9 @@ export class VerificationService {
     // Say only what oIDE knows: which checks passed on main, and which it could not run there.
     const unknown = own.filter((c) => !cmp || cmp.unknown?.includes(c.id)).map((c) => c.name.slice(0, 100) || c.id);
     const passing = own.filter((c) => cmp && !cmp.unknown?.includes(c.id)).map((c) => c.name.slice(0, 100) || c.id);
-    const why = [
-      passing.length ? `${names(passing)} ${passing.length === 1 ? 'passes' : 'pass'} on main` : '',
-      unknown.length ? `oIDE could not run ${names(unknown)} on main` : '',
-    ]
-      .filter(Boolean)
-      .join(', and ');
+    const why = this.o.fixesMain?.(g.agentId)
+      ? `${names(own.map((c) => c.name.slice(0, 100) || c.id))} must pass on the branch of a fix for main`
+      : [passing.length ? `${names(passing)} ${passing.length === 1 ? 'passes' : 'pass'} on main` : '', unknown.length ? `oIDE could not run ${names(unknown)} on main` : ''].filter(Boolean).join(', and ');
     await this.fail(g, `The agent changed nothing after the failed checks were sent back, and ${why}. Over to you.`, 'no change', `${a?.title ?? 'The agent'} changed nothing after its failed checks were sent back. Over to you.`);
   }
 

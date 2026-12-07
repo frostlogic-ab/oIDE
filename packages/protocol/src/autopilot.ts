@@ -40,6 +40,49 @@ export const MAIN_UNKNOWN_WHY = ['timeout', 'missing_tool', 'machine', 'setup', 
 export const MainUnknownWhy = z.enum(MAIN_UNKNOWN_WHY);
 export type MainUnknownWhy = z.infer<typeof MainUnknownWhy>;
 
+/**
+ * Fix main on its own (ADR 0039 amendment 2026-12-07): where the fixer of a project's failing main is.
+ * `queued`: its card waits at the top of the queue; `fixing`: its agent works (the gate included);
+ * `waiting_person`: Verified, and the project lands through a person; `failed`: the gate gave up, its budget
+ * ran out, it errored or was discarded, or main still failed after it landed (no second fixer for that failure).
+ */
+export const MAIN_FIX_STATES = ['queued', 'fixing', 'waiting_person', 'failed'] as const;
+export const MainFixState = z.enum(MAIN_FIX_STATES);
+export type MainFixState = z.infer<typeof MainFixState>;
+
+export const MainFixStatus = z.object({
+  state: MainFixState,
+  cardId: z.string().min(1).max(64),
+  /** The fixer agent, once started. */
+  agentId: z.string().min(1).max(128).optional(),
+  agentTitle: z.string().max(200).optional(),
+});
+export type MainFixStatus = z.infer<typeof MainFixStatus>;
+
+/** The fixer card's title: "Fix main: Build fails on 9f5b307". */
+export function mainFixCardTitle(check: string, sha: string): string {
+  const name = check.replace(/\s+/g, ' ').trim().slice(0, 100) || 'a check';
+  return `Fix main: ${name} fails on ${sha.slice(0, 7)}`;
+}
+
+/** What the status bar adds after "main fails Build": " · fixing (Fix main: …)", " · fix waiting for you". */
+export function mainFixText(fix: MainFixStatus | undefined): string {
+  if (!fix) return '';
+  switch (fix.state) {
+    case 'queued':
+      return ' · starting a fix';
+    case 'fixing':
+      return ` · fixing${fix.agentTitle ? ` (${fix.agentTitle})` : ''}`;
+    case 'waiting_person':
+      return ' · fix waiting for you';
+    case 'failed':
+      return ' · the fix failed';
+  }
+}
+
+/** The card panel's approval line for oIDE's fixer card (approved by the person's setting, not a move). */
+export const MAIN_FIX_APPROVAL_TEXT = 'Approved by setting: Fix main on its own';
+
 /** One board's Autopilot state, for its header, its queue column and the status bar. */
 export const AutopilotBoardStatus = z.object({
   boardId: z.string().min(1).max(128),
@@ -57,6 +100,8 @@ export const AutopilotBoardStatus = z.object({
    * about this machine, not the code), and why.
    */
   mainUnknown: MainUnknownWhy.optional(),
+  /** Fix main on its own: the fixer of the board's project, while there is one. */
+  mainFix: MainFixStatus.optional(),
   /** Cards that would start (approved, unchanged, unblocked, no live agent). */
   eligible: z.number().int().nonnegative(),
   /** Cards in the queue column that wait for something else: not approved by a person, changed since, or blocked. */
