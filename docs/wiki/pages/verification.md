@@ -961,7 +961,8 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   sends the conflicts itself as a round (`conflictRound`, within `maxRounds`). `conflictRound` refuses
   while the agent carries `mergeConflict`; a mark left by a turn that ended without a submit (or one older
   than 6 hours after a restart) is dropped by `GitService` first ([PR auto-fix](git-worktrees.md#pr-auto-fix)),
-  so the round runs again.
+  so the round runs again. A turn that ended without a submit puts "Conflicts with main" back for the same
+  commit: the next round is for the next main head, never the same conflicts again.
 - **Hard rule 6.** No agent turn on a rate-limited account. While the agent's account is limited the
   retry waits (`wantsMainRetry` says no, so the head is neither merged nor used up) and goes ahead at the
   first round after the limit resets. Keep branches current leaves such an agent to its retry (it never

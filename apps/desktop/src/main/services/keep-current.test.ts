@@ -205,7 +205,7 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     const onConflict = vi.fn(async () => false);
     t.svc.onBaseConflict = onConflict;
     t.agent('a1', 'shared.txt', 'agent line\nline 2\n');
-    t.landOnMain('shared.txt', 'main line\nline 2\n');
+    const mainSha = t.landOnMain('shared.txt', 'main line\nline 2\n');
     expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
     await t.svc.askToResolve('a1', 'keep-current');
     expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
@@ -214,11 +214,20 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     expect(t.agents.get('a1')?.mergeConflict).toBeDefined();
     t.update('a1', { status: 'done' });
     expect(t.agents.get('a1')?.mergeConflict).toBeUndefined();
+    // "Conflicts with main" again for the same commit (a person can Ask to resolve), and the rounds that follow
+    // do not send the same conflicts again: no loop of agent turns while main stays where it is.
+    expect(t.agents.get('a1')?.baseConflict).toMatchObject({ target: 'main', targetSha: mainSha, files: ['shared.txt'] });
     expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(onConflict).toHaveBeenCalledTimes(1);
+    // Main moved: a new conflict, sent once.
+    const moved = t.landOnMain('shared.txt', 'main line again\nline 2\n');
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(t.agents.get('a1')?.baseConflict?.targetSha).toBe(moved);
     expect(onConflict).toHaveBeenCalledTimes(2);
 
     // After a restart nobody saw the turn: a mark older than 6 hours is dropped by the round itself.
-    t.update('a1', { baseConflict: undefined, mergeConflict: { target: 'main', targetSha: run(t.main, 'rev-parse', 'HEAD'), files: ['shared.txt'], sentAt: Date.now() - 7 * 60 * 60_000 } });
+    t.update('a1', { baseConflict: undefined, mergeConflict: { target: 'main', targetSha: moved, files: ['shared.txt'], sentAt: Date.now() - 7 * 60 * 60_000 } });
     t.onSummary(() => {});
     expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
     expect(t.agents.get('a1')?.mergeConflict).toBeUndefined();

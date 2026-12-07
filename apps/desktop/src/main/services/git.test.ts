@@ -504,10 +504,10 @@ describe('GitService PR auto-fix', () => {
     const pr = prOf({ mergeable: 'conflicting', checks: GREEN, headSha: sha(2) });
     await t.svc.autoFixPr(t.agent, pr);
     expect(t.sent).toEqual([]);
-    // The agent works on the conflicts, then stops without submitting.
+    // The agent works on the conflicts, then ends its turn without submitting.
     t.svc.noteSummary({ ...t.agent });
     expect(t.setMergeConflict).not.toHaveBeenCalled();
-    t.agent.status = 'stopped';
+    t.agent.status = 'done';
     t.svc.noteSummary({ ...t.agent });
     expect(t.setMergeConflict).toHaveBeenCalledWith('a1', undefined);
     expect(t.agent.mergeConflict).toBeUndefined();
@@ -565,6 +565,20 @@ describe('GitService PR auto-fix', () => {
     t.svc.noteSummary({ ...t.agent });
     expect(t.setMergeConflict).not.toHaveBeenCalled();
     expect(t.agent.mergeConflict).toBeDefined();
+    expect(t.sent).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it("a person's Stop keeps the mark: the next PR lookups do not resume the agent they stopped", async () => {
+    const { repo, main } = conflictRepo();
+    const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main, Date.now() - 7 * 60 * 60_000) } });
+    t.svc.noteSummary({ ...t.agent });
+    t.agent.status = 'stopped';
+    t.svc.noteSummary({ ...t.agent });
+    // Even a mark older than 6 hours: the turn was seen, and the person took over.
+    await t.svc.autoFixPr(t.agent, prOf({ mergeable: 'conflicting', checks: GREEN }));
+    await t.svc.autoFixPr(t.agent, prOf({ mergeable: 'conflicting', checks: GREEN }));
+    expect(t.setMergeConflict).not.toHaveBeenCalled();
     expect(t.sent).toEqual([]);
     await t.svc.dispose();
   });
@@ -649,6 +663,19 @@ describe('GitService PR auto-fix', () => {
       expect(q.notes).toEqual([]);
       expect(q.setPrFixHeld).not.toHaveBeenCalled();
       expect(q.tracked).toEqual([]);
+    }
+    // A head whose conflicts were already sent (or given up on) has no reason to give: oIDE did send them.
+    const sentAlready = fixer({ worktree: repo, status: 'error', agent: { autopilot: AUTOPILOT } });
+    sentAlready.kv.set('prfix:a1', { pr: 12, handled: [`conflicts:${sha(1)}`], streak: { conflicts: 1, ci: 0 } });
+    await sentAlready.svc.autoFixPr(sentAlready.agent, pr);
+    const gaveUp = fixer({ worktree: repo, status: 'error', agent: { autopilot: AUTOPILOT } });
+    gaveUp.kv.set('prfix:a1', { pr: 12, handled: [], streak: { conflicts: MAX_AUTO_FIXES, ci: 0 } });
+    await gaveUp.svc.autoFixPr(gaveUp.agent, pr);
+    for (const q of [sentAlready, gaveUp]) {
+      expect(q.notes).toEqual([]);
+      expect(q.agent.prFixHeld).toBeUndefined();
+      expect(q.tracked).toEqual([]);
+      await q.svc.dispose();
     }
     // A closed PR clears the Review line.
     await err.svc.autoFixPr(err.agent, prOf({ state: 'closed' }));
