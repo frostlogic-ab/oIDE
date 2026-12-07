@@ -886,7 +886,7 @@ export const TELEMETRY_EVENTS = {
   }),
   language_server_install: def({
     from: 'renderer',
-    question: 'When a language server is not installed, do people let oIDE install it (from the prompt or the server menu), or say No?',
+    question: "When a language server is not installed, do people let oIDE install it (from the prompt or the server menu), or say Don't ask again?",
     props: z.object({ choice: z.enum(['install', 'declined']), via: z.enum(['prompt', 'menu']) }),
   }),
   artifact_created: def({

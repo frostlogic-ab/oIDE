@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSummary, type AgentSpec, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
@@ -88,6 +88,24 @@ describe('Spawn › Agent CLI', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
     expect((screen.getByLabelText('Work in') as HTMLSelectElement).value).toBe('worktree-from-main');
     expect((screen.getByRole('option', { name: /not with Antigravity/ }) as HTMLOptionElement).disabled).toBe(true);
+  });
+
+  it('a Work in error (Antigravity in the project folder) focuses Work in, which its error describes', async () => {
+    render(<SpawnScreen />);
+    // The dialog first puts focus on the goal (a timer as it opens).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Goal')));
+    fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the login test.' } });
+    // The option is disabled; a stale draft (or a script) can still hold it.
+    const workIn = screen.getByLabelText('Work in') as HTMLSelectElement;
+    fireEvent.change(workIn, { target: { value: 'project-folder' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Spawn agent/ }));
+    });
+    expect(spawned()).toBeUndefined();
+    expect(document.activeElement).toBe(workIn);
+    expect(workIn.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(workIn.getAttribute('aria-describedby')!)?.textContent).toMatch(/Antigravity agents work in their own worktree/);
   });
 
   it('starts on Antigravity when Settings › Agents picks it and agy is found', () => {

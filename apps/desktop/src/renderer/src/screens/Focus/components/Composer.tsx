@@ -4,7 +4,7 @@ import { Chip, Icon } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { SlashMenu, useSlashMenu } from '../../../components/SlashMenu';
 import { OnceTip } from '../../../components/OnceTip';
-import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
+import { invokeOr, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { insertText } from '../../../lib/slash';
 import { isImeComposing } from '../../../lib/ime';
 import { toast } from '../../../stores/ui';
@@ -236,7 +236,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
           <button
             type="button"
             aria-label={sending ? 'Sending' : 'Send'}
-            title="Send (Enter or Ctrl+Enter)"
+            title={`Send (Enter or ${modEnterLabel()})`}
             disabled={!canSend}
             onClick={() => void send()}
             className="w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50"

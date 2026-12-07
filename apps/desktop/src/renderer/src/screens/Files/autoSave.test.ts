@@ -249,3 +249,30 @@ describe('auto save', () => {
     expect(writes()).toEqual([]);
   });
 });
+
+describe('Save in the unsaved changes dialog', () => {
+  it('writes the listed tabs now and reports a failed write with why, without a toast', async () => {
+    const { model, e, saver } = setup();
+    model.type('!');
+    useFiles.getState().setDirty(ID, true);
+    saver.schedule(e);
+    expect(await saver.save([ID, `${ROOT}::not-open.ts`])).toEqual(new Map());
+    expect(writes()).toEqual([{ root: ROOT, path: 'src/a.ts', content: 'one!' }]);
+    expect(useFiles.getState().dirty).toEqual({});
+    // The pending auto save was folded into this write.
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS);
+    expect(writes()).toHaveLength(1);
+
+    model.type('?');
+    useFiles.getState().setDirty(ID, true);
+    failWrite = new Error('[io] disk full');
+    const failed = await saver.save([ID]);
+    expect([...failed.keys()]).toEqual([ID]);
+    expect(failed.get(ID)).toMatch(/disk full/);
+    expect(toasts()).toEqual([]);
+    expect(useFiles.getState().dirty).toEqual({ [ID]: true });
+
+    e.readOnly = true;
+    expect((await saver.save([ID])).get(ID)).toBe('the file is read-only');
+  });
+});
