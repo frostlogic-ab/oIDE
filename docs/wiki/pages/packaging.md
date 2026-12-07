@@ -160,7 +160,7 @@ header Update button ([desktop-shell](desktop-shell.md)).
   | `checks` (ubuntu) | `typecheck`, `lint` (skipped for docs-only PRs), `wiki:lint`, `licenses:check`, `docs:build` when `docs/site/**` changed | same, no docs build (`docs.yml` builds and deploys) |
   | `test` | Vitest on ubuntu, windows, macos (skipped for docs-only PRs) | same |
   | `e2e` | desktop build + Playwright on ubuntu under `xvfb-run` | on ubuntu, windows and macos |
-  | `CI ok` | the one check to require in branch protection: fails if any job failed or was cancelled, skipped jobs pass | same |
+  | `CI ok` | the one check to require in branch protection: fails unless every job passed or was skipped (a failed, cancelled or abandoned job, e.g. a macOS job no runner picked up, is red) | same |
 
   Why: typecheck and lint give the same answer on every OS, so they run once. Unit tests stay on
   three OSes because path handling (worktrees, junctions, `PATHEXT`, macOS `/private/var`

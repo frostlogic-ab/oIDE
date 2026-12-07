@@ -9,8 +9,8 @@ name: CI
 #              docs/site changed
 #   test       Vitest on ubuntu, windows, macos       same
 #   e2e        build + Playwright on ubuntu           build + Playwright on all three OSes
-#   ok         the single check to require in branch protection: fails if any job above failed
-#              or was cancelled; skipped jobs count as passed
+#   ok         the single check to require in branch protection: fails unless every job above
+#              passed or was skipped (failed, cancelled, and abandoned when no runner took the job)
 #
 # Typecheck and lint give the same answer on every OS, so they run once. Unit tests stay on all three
 # OSes because path handling (worktrees, junctions, PATHEXT, /private/var realpaths) is core to oIDE
@@ -192,6 +192,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Only success and skipped pass. A matrix job that no runner picked up (macOS runners, now and
+      # then) ends "abandoned", not "cancelled"; an allow-list keeps that and any new result red.
       - name: Every job passed or was skipped
         shell: bash
         env:
@@ -199,7 +201,7 @@ jobs:
         run: |
           echo "Results: $RESULTS"
           for r in $RESULTS; do
-            if [[ "$r" == failure || "$r" == cancelled ]]; then
+            if [[ "$r" != success && "$r" != skipped ]]; then
               echo "::error::A CI job did not pass ($r)."
               exit 1
             fi
