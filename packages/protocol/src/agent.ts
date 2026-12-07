@@ -55,6 +55,15 @@ export function providerOf(x: { provider?: AgentProvider | undefined } | undefin
   return x?.provider ?? 'claude';
 }
 
+/**
+ * Whether an agent takes a Settings › Agents › Max running slot. Artifact agents (`workIn: 'artifact-folder'`)
+ * do not (ADR 0017 §1): a chat in a scratch folder is not a builder's load, so it neither waits for a slot
+ * nor holds one back from a builder, Autopilot or a schedule.
+ */
+export function takesRunningSlot(x: { workIn?: string | undefined } | undefined): boolean {
+  return x?.workIn !== 'artifact-folder';
+}
+
 export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 export type Effort = z.infer<typeof Effort>;
 

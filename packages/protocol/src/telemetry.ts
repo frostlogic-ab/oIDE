@@ -1072,6 +1072,12 @@ export const TELEMETRY_EVENTS = {
       ops: CountBucket,
     }),
   }),
+  board_column_collapsed: def({
+    from: 'renderer',
+    question:
+      'Do long columns crowd kanban boards: do people collapse columns to a strip (kanban-boards.md › Collapsing columns), which kind of column (its role: queue, in progress, in review, done, or none) and how many cards it holds? Never the board, the column name or its cards.',
+    props: z.object({ role: z.enum(['queue', 'in_progress', 'in_review', 'done', 'none']), cards: CountBucket }),
+  }),
   board_card_approved: def({
     from: 'main',
     question:
