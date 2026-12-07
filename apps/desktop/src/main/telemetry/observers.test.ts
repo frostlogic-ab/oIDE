@@ -393,6 +393,18 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/acme|github/);
   });
 
+  it('chat_link_opened says only whether main asked first; nothing when declined, never the URL', () => {
+    const { o, events } = make();
+    o.command('shell.openLink', { url: 'https://github.com/acme/private' }, { opened: true, asked: false });
+    o.command('shell.openLink', { url: 'https://secret.example.com/x' }, { opened: true, asked: true });
+    o.command('shell.openLink', { url: 'https://declined.example.com/' }, { opened: false, asked: true });
+    expect(events).toEqual([
+      { name: 'chat_link_opened', props: { asked: false } },
+      { name: 'chat_link_opened', props: { asked: true } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/acme|example/);
+  });
+
   it('pr_opened says where a new PR title and body came from', () => {
     const { o, events } = make();
     o.command('git.openPr', { agentId: 'a1' }, { url: 'https://github.com/acme/private/pull/13', number: 13, state: 'open', existing: false, draft: 'template' });

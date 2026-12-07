@@ -1080,6 +1080,13 @@ export const Commands = {
 
   // Shell helpers
   'shell.openExternal': cmd(z.object({ url: z.string().url() }), Ok),
+  /**
+   * A link the user clicked in text oIDE does not write (chat Markdown). http(s) only. An
+   * allow-listed URL opens in the system browser at once; any other one only after main's own
+   * "Open this link?" confirmation, which shows the whole URL. `opened` is false when declined;
+   * `asked` tells whether the confirmation was shown.
+   */
+  'shell.openLink': cmd(z.object({ url: z.string().url().max(8192) }), z.object({ opened: z.boolean(), asked: z.boolean() })),
   'shell.revealPath': cmd(z.object({ path: z.string() }), Ok),
   'dialog.pickFolder': cmd(z.object({ title: z.string().optional() }), z.string().nullable()),
   /** Native open-file dialog (Import from claude.ai › pick a file). Main remembers the picked path for the follow-up command. */

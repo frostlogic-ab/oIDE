@@ -727,6 +727,14 @@ export const TELEMETRY_EVENTS = {
     question: "Do people open a pull request's CI checks from the tile's CI indicator?",
     props: z.object({}),
   }),
+  chat_link_opened: def({
+    from: 'main',
+    question: 'Do people follow links from the chat to the system browser, and how often to a site off the allow-list (they confirmed a dialog first)?',
+    props: z.object({
+      /** The site was off the allow-list: main asked and the person chose Open link. */
+      asked: z.boolean(),
+    }),
+  }),
   leftovers_cleaned: def({
     from: 'main',
     question:

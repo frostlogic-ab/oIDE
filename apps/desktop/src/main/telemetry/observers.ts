@@ -300,6 +300,12 @@ export class TelemetryObservers {
         else if (url.endsWith('/checks') && this.prUrls.has(url.slice(0, -'/checks'.length))) this.sink.track('pr_checks_opened', {});
         return;
       }
+      case 'shell.openLink': {
+        // Never the URL: only whether it opened and whether main had to ask first.
+        const out = output as { opened?: boolean; asked?: boolean } | undefined;
+        if (out?.opened) this.sink.track('chat_link_opened', { asked: !!out.asked });
+        return;
+      }
       case 'files.findByName':
         this.noteSearch('name', (output as { results?: unknown[] }).results?.length ?? 0);
         return;

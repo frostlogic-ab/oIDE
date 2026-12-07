@@ -604,7 +604,8 @@ export class Supervisor {
         ...(reviewer || planner ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
         ...(!reviewer && !planner && this.deps.settings.capturePages?.() ? { capturePages: true } : {}),
-        ...(planner && project?.path ? { projectPath: project.path } : {}),
+        // A planning agent and an artifact agent read the project folder (artifacts.md › Artifact agents).
+        ...((planner || rec.spec.artifactId) && project?.path ? { projectPath: project.path, ...(project.name ? { projectName: project.name } : {}) } : {}),
         ...(gateChecks.length ? { gateChecks } : {}),
       };
       const plan =
