@@ -7,16 +7,65 @@
  *   starts it (`artifacts.startAgent`; `needs_project` asks which project it runs under). On a board
  *   (with `onPlan`) the intro points whole features to Plan with an agent… and keeps the chat for
  *   small changes to the board itself (kanban-boards.md › Plan with an agent or the Agent panel).
- * - With an agent (the newest live summary whose `artifactId` is this artifact): status, the context
- *   ring with Compact, model / effort (`agents.setModel`, from the next message), mode, Stop, Open in
- *   Focus and New conversation (archives it, never to the Wall: the next message starts a fresh one), Commit for a
- *   repo artifact with uncommitted files (only its folder, in the project folder), then Focus's
- *   own transcript, permission prompt and composer.
- * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
+ * - Several conversations at once (up to `MAX_LIVE_ARTIFACT_CONVERSATIONS`, ADR 0017 amendment
+ *   2026-12-07): the switcher under the header is an ARIA tablist of the live ones (title, status dot,
+ *   a needs-you mark on one that waits while not selected; Ctrl/Cmd+Alt+← / → switch), with the
+ *   selected one's menu (End conversation: to History, with Undo) and New conversation, which starts
+ *   another alongside. The selection is kept per artifact (feedbackStore `conversation`) and falls back
+ *   to the newest.
+ * - The selected conversation: status, the context ring with Compact, model / effort
+ *   (`agents.setModel`, from the next message), mode, Stop, Open in Focus, Commit for a repo artifact
+ *   with uncommitted files (only its folder, in the project folder), then Focus's own transcript,
+ *   permission prompt and composer.
+ * - History (AgentHistory.tsx, every view): the artifact's conversations, live ones first. A live one
+ *   selects its tab; an ended one opens read-only with Continue this conversation (it comes back as a tab).
+ * - Feedback: the preview comments (point and comment), sent to the selected conversation with
+ *   "Send N to agent".
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, boardPlanColumn, CODEX_DEFAULT_MODEL, type AgentProvider, type AgentSummary, type ArtifactMeta, type KanbanBoard, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
-import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import {
+  AGENT_PROVIDER_LABELS,
+  AGY_DEFAULT_MODEL as AGY_DEFAULT,
+  artifactConversationCapMessage,
+  boardPlanColumn,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  CODEX_DEFAULT_MODEL,
+  type AgentProvider,
+  type AgentSummary,
+  type ArtifactMeta,
+  type ArtifactVersion,
+  type KanbanBoard,
+  type ModelSlot,
+  type PermissionMode,
+  type Settings,
+  type SubagentInfo,
+  type UserMessage,
+} from '@oide/protocol';
+import {
+  Button,
+  Checkbox,
+  ContextRingButton,
+  IconButton,
+  Icon,
+  Menu,
+  Select,
+  StatusDot,
+  StatusLabel,
+  agentStatusMeta,
+  contextFraction,
+  contextTooltip,
+  modelFamily,
+  cn,
+} from '@oide/ui';
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { MODEL_HINT, ModelPickers, SELECT } from '../../components/ModelPickers';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
@@ -25,8 +74,9 @@ import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge'
 import { plural } from '../../lib/format';
 import { PANELS } from '../../lib/panels';
 import { trackArtifactAgentMessage } from '../../lib/telemetry';
-import { useAgents } from '../../stores/agents';
-import { startNewConversation } from '../../stores/archive';
+import { useKeymapScope, useShortcutLabel } from '../../lib/useKeymap';
+import { artifactAgentWaits, useAgents } from '../../stores/agents';
+import { continueConversation, endArtifactConversation, useArchive } from '../../stores/archive';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
@@ -47,25 +97,41 @@ import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { FALLBACK_PRESETS, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
 import { useArtifactFeedback, usePins } from './feedbackStore';
-import { artifactAgentOf, buildFeedbackMessage, isAgentWorking, pinWhere, type FeedbackPin } from './model';
+import { HistoryButton, HistoryList, StopFirstDialog, useNow, type HistoryControl } from './AgentHistory';
+import {
+  adjacentConversation,
+  artifactAgentOf,
+  buildFeedbackMessage,
+  conversationTabs,
+  conversationToEnd,
+  isAgentWorking,
+  NEW_CONVERSATION,
+  pinWhere,
+  relativeTime,
+  type ArtifactAgents,
+  type FeedbackPin,
+} from './model';
 
 const EMPTY_SUBS: Record<string, SubagentInfo> = {};
 
 export const AGENT_INTRO = "Tell an agent what to change. It can edit, add and delete this artifact's files; each change is a new version you can compare or restore.";
 
-/** The artifact's live agent from the agents store (newest when there are several). */
-export function useArtifactAgent(artifactId: string): AgentSummary | undefined {
+/**
+ * The artifact's live conversations (newest first) and the one its Agent panel shows: the selection kept
+ * per artifact in the UI store (feedbackStore `conversation`), else the newest.
+ */
+export function useArtifactAgent(artifactId: string): ArtifactAgents {
   const byId = useAgents((s) => s.byId);
-  return useMemo(() => artifactAgentOf(Object.values(byId), artifactId), [byId, artifactId]);
+  const selectedId = useArtifactFeedback((s) => s.conversation[artifactId]);
+  return useMemo(
+    () => artifactAgentOf(Object.values(byId), artifactId, selectedId),
+    [byId, artifactId, selectedId],
+  );
 }
 
-function useNow(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(t);
-  }, [intervalMs]);
-  return now;
+/** Select a conversation in an artifact's Agent panel (an agent id, or `NEW_CONVERSATION`). */
+export function selectConversation(artifactId: string, agentId: string): void {
+  useArtifactFeedback.getState().selectConversation(artifactId, agentId);
 }
 
 /** Bypass is allowed where main accepts it: an artifact agent works in its own folder, never a repo. */
@@ -233,18 +299,288 @@ export interface AgentPanelProps {
   onPlan?: () => void;
   /** The board shown (a board's panel only): names the column Plan adds cards to. */
   board?: KanbanBoard | null;
+  /** The artifact's versions, newest first: History shows the ones each conversation wrote. */
+  versions?: readonly ArtifactVersion[];
+  /** Open the view's Compare on two versions (History's Compare); left out where there is none (boards). */
+  onCompare?: (from: number, to: number) => void;
 }
 
-export function AgentPanel({ meta, version, onCollapse, onPlan, board }: AgentPanelProps) {
-  const agent = useArtifactAgent(meta.id);
+const NO_VERSIONS: readonly ArtifactVersion[] = [];
+
+export function AgentPanel({
+  meta,
+  version,
+  onCollapse,
+  onPlan,
+  board,
+  versions = NO_VERSIONS,
+  onCompare,
+}: AgentPanelProps) {
+  const { live, selected: agent, composing } = useArtifactAgent(meta.id);
+  // An ended conversation opened from History (read-only until continued).
+  const [viewing, setViewing] = useState<string | null>(null);
+  const earlier = useArchive((s) => (viewing ? s.byId[viewing] : undefined));
+  const past = earlier?.archived && earlier.artifactId === meta.id ? earlier : undefined;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [ending, setEnding] = useState<AgentSummary | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  // Continued (live again) or deleted: back to the live conversations, and never shown again on its own.
+  useEffect(() => {
+    if (viewing && !past) setViewing(null);
+  }, [viewing, past]);
+  const closeHistory = useCallback(() => {
+    setHistoryOpen(false);
+    requestAnimationFrame(() => buttonRef.current?.focus());
+  }, []);
+  const history: HistoryControl = {
+    open: historyOpen,
+    toggle: () => (historyOpen ? closeHistory() : setHistoryOpen(true)),
+    buttonRef,
+    listId,
+  };
+  const tabs = useMemo(() => conversationTabs(live), [live]);
+  // Arrow keys on a tab switch conversations: the selected one's view (and the switcher in it) mounts
+  // anew, so the new tab takes the focus once it is there.
+  const focusTab = useRef(false);
+  const select = (id: string) => {
+    selectConversation(meta.id, id);
+    setViewing(null);
+  };
+  const switchBy = (step: 1 | -1) => {
+    const next = adjacentConversation(tabs, past || composing ? undefined : agent?.id, step);
+    if (!next) return false;
+    select(next.id);
+    return undefined;
+  };
+  useKeymapScope('artifact-agent-panel', {
+    'artifacts.agentHistory': () => history.toggle(),
+    'artifacts.agentPrevConversation': () => switchBy(-1),
+    'artifacts.agentNextConversation': () => switchBy(1),
+  });
+  const open = (a: AgentSummary) => {
+    if (a.archived) setViewing(a.id);
+    else select(a.id);
+    setHistoryOpen(false);
+  };
+  const end = (a: AgentSummary) =>
+    isAgentWorking(a.status) ? setEnding(a) : void endArtifactConversation(a);
+  const full = live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS;
+  const switcher = tabs.length ? (
+    <ConversationSwitcher
+      tabs={tabs}
+      selectedId={past ? undefined : composing ? NEW_CONVERSATION : agent?.id}
+      onSelect={select}
+      onNew={() => select(NEW_CONVERSATION)}
+      onEnd={end}
+      focusTab={focusTab}
+      {...(full ? { full: artifactConversationCapMessage(conversationToEnd(live)?.title) } : {})}
+    />
+  ) : null;
   return (
-    <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container min-h-0 flex flex-col bg-panel border-r border-line box-border">
-      {agent ? (
-        <AgentSession key={agent.id} agent={agent} meta={meta} version={version} onCollapse={onCollapse} />
+    <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container relative min-h-0 flex flex-col bg-panel border-r border-line box-border">
+      {past ? (
+        <PastConversation
+          key={past.id}
+          agent={past}
+          live={live}
+          onBack={() => setViewing(null)}
+          onCollapse={onCollapse}
+          history={history}
+          switcher={switcher}
+        />
+      ) : agent ? (
+        <AgentSession
+          key={agent.id}
+          agent={agent}
+          meta={meta}
+          version={version}
+          onCollapse={onCollapse}
+          history={history}
+          switcher={switcher}
+        />
       ) : (
-        <StartAgent meta={meta} version={version} onCollapse={onCollapse} {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})} />
+        <StartAgent
+          meta={meta}
+          version={version}
+          onCollapse={onCollapse}
+          history={history}
+          switcher={switcher}
+          onStarted={(a) => select(a.id)}
+          {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})}
+        />
       )}
+      {historyOpen && (
+        <HistoryList meta={meta} id={listId} versions={versions} current={past?.id ?? agent?.id} onOpen={open} onClose={closeHistory} {...(onCompare ? { onCompare } : {})} />
+      )}
+      <StopFirstDialog
+        open={ending !== null}
+        title={ending?.title ?? ''}
+        action="end the conversation"
+        onCancel={() => setEnding(null)}
+        onConfirm={() => {
+          const a = ending;
+          setEnding(null);
+          if (a) void endArtifactConversation(a);
+        }}
+      />
     </ResizableAside>
+  );
+}
+
+/**
+ * The switcher under the panel header (one row): the live conversations as an ARIA tablist (oldest at
+ * the left; ← / → / Home / End move between tabs, as do Ctrl/Cmd+Alt+← / → from anywhere in the view),
+ * a "New conversation" tab while one is being written, the selected conversation's menu (End
+ * conversation) and New conversation (disabled at the cap, saying which one to end). A tab shows the
+ * conversation's title and status dot; one that waits for a permission or an answer while another is
+ * selected carries the needs-you mark.
+ */
+function ConversationSwitcher({
+  tabs,
+  selectedId,
+  onSelect,
+  onNew,
+  onEnd,
+  focusTab,
+  full,
+}: {
+  tabs: readonly AgentSummary[];
+  /** Set when a tab's arrow key switched: the selected tab takes the focus on mount. */
+  focusTab: { current: boolean };
+  selectedId: string | undefined;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onEnd: (agent: AgentSummary) => void;
+  /** At the cap: why New conversation is off. */
+  full?: string;
+}) {
+  const prevKeys = useShortcutLabel('artifacts.agentPrevConversation');
+  const nextKeys = useShortcutLabel('artifacts.agentNextConversation');
+  const switchHint = prevKeys && nextKeys ? ` (${prevKeys} / ${nextKeys} to switch)` : '';
+  const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const composing = selectedId === NEW_CONVERSATION;
+  const ids = [...tabs.map((a) => a.id), ...(composing ? [NEW_CONVERSATION] : [])];
+  const selected = tabs.find((a) => a.id === selectedId);
+  useEffect(() => {
+    if (!focusTab.current) return;
+    focusTab.current = false;
+    refs.current[Math.max(0, ids.indexOf(selectedId ?? ''))]?.focus();
+    // On mount only: the switcher of the newly selected conversation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = refs.current.findIndex((b) => b !== null && b === e.target);
+    if (at < 0) return;
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (at + 1) % ids.length;
+    else if (e.key === 'ArrowLeft') next = (at - 1 + ids.length) % ids.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = ids.length - 1;
+    if (next < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    refs.current[next]?.focus();
+    if (ids[next] === selectedId) return;
+    focusTab.current = true;
+    onSelect(ids[next]!);
+  };
+  return (
+    <div className="flex items-center gap-1 h-9 px-2 border-b border-line shrink-0 min-w-0">
+      <div
+        role="tablist"
+        aria-label="Conversations"
+        onKeyDown={onKeyDown}
+        className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto"
+      >
+        {tabs.map((a, i) => {
+          const isSelected = a.id === selectedId;
+          const waits = artifactAgentWaits(a);
+          const status = agentStatusMeta(a.status).label;
+          return (
+            <button
+              key={a.id}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              tabIndex={isSelected || (!selectedId && i === tabs.length - 1) ? 0 : -1}
+              title={`${a.title}: ${status}${waits && !isSelected ? ', needs you' : ''}${switchHint}`}
+              onClick={() => onSelect(a.id)}
+              className={cn(
+                'flex items-center gap-1.5 min-w-0 max-w-[180px] h-7 px-2 rounded-md border-0 text-[12px] shrink',
+                isSelected
+                  ? 'bg-selected text-ink'
+                  : 'bg-transparent text-ink-3 hover:bg-raised hover:text-ink-2',
+                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
+              )}
+            >
+              <StatusDot status={a.status} size={7} />
+              <span className="truncate">{a.title}</span>
+              <span className="sr-only">
+                , {status}
+                {waits && !isSelected ? ', needs you' : ''}
+              </span>
+              {waits && !isSelected && (
+                <span
+                  aria-hidden="true"
+                  data-testid="conversation-needs-you"
+                  className="shrink-0 h-4 px-1 rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold"
+                >
+                  !
+                </span>
+              )}
+            </button>
+          );
+        })}
+        {composing && (
+          <button
+            ref={(el) => {
+              refs.current[tabs.length] = el;
+            }}
+            type="button"
+            role="tab"
+            aria-selected
+            tabIndex={0}
+            title={`A new conversation: your first message starts it${switchHint}`}
+            className="flex items-center gap-1.5 shrink-0 h-7 px-2 rounded-md border-0 bg-selected text-ink text-[12px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Icon name="plus" size={12} />
+            New conversation
+          </button>
+        )}
+      </div>
+      {selected && (
+        <Menu
+          portal
+          align="end"
+          label={`Conversation menu: ${selected.title}`}
+          triggerTitle="Conversation menu"
+          trigger={<Icon name="more" size={14} />}
+          triggerClassName="w-7 h-7 rounded-md flex items-center justify-center text-ink-3 hover:bg-raised hover:text-ink"
+          items={[
+            {
+              id: 'end',
+              label: 'End conversation',
+              icon: 'archive',
+              danger: true,
+              title: isAgentWorking(selected.status)
+                ? 'Stops its turn first. It goes to History; you can continue it later.'
+                : 'It goes to History; you can continue it later.',
+              onSelect: () => onEnd(selected),
+            },
+          ]}
+        />
+      )}
+      <IconButton
+        icon="plus"
+        aria-label="New conversation"
+        title={full ?? 'New conversation: starts another one alongside; the others keep going.'}
+        disabled={full !== undefined || composing}
+        onClick={onNew}
+      />
+    </div>
   );
 }
 
@@ -266,7 +602,9 @@ function UncommittedWork({ meta }: { meta: ArtifactMeta }) {
 
 /** The collapsed panel: a strip with the show button and the agent's status dot. */
 export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpand: () => void }) {
-  const agent = useArtifactAgent(meta.id);
+  const { live, selected } = useArtifactAgent(meta.id);
+  // One that waits for you shows first: the strip is all there is of the panel.
+  const agent = live.find(artifactAgentWaits) ?? selected;
   const pins = usePins(meta.id);
   return (
     <div className="w-10 shrink-0 flex flex-col items-center gap-2 py-2 bg-panel border-r border-line">
@@ -286,15 +624,61 @@ export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpa
   );
 }
 
-function PanelHeader({ children, onCollapse }: { children?: ReactNode; onCollapse: () => void }) {
+function PanelHeader({
+  children,
+  onCollapse,
+  history,
+  switcher,
+}: {
+  children?: ReactNode;
+  onCollapse: () => void;
+  history: HistoryControl;
+  switcher?: ReactNode;
+}) {
   return (
-    <div className="flex items-center gap-2 h-11 px-3 border-b border-line shrink-0 min-w-0">
-      <h3 className="m-0 text-[13px] font-semibold text-ink shrink-0">Agent</h3>
-      {children}
-      <span className="flex-1" />
-      <IconButton icon="chevron-left" aria-label="Hide the agent panel" title="Hide the agent panel" onClick={onCollapse} />
-    </div>
+    <>
+      <div className="flex items-center gap-2 h-11 px-3 border-b border-line shrink-0 min-w-0">
+        <h3 className="m-0 text-[13px] font-semibold text-ink shrink-0">Agent</h3>
+        {children}
+        <span className="flex-1" />
+        <HistoryButton control={history} />
+        <IconButton
+          icon="chevron-left"
+          aria-label="Hide the agent panel"
+          title="Hide the agent panel"
+          onClick={onCollapse}
+        />
+      </div>
+      {switcher}
+    </>
   );
+}
+
+/** The transcript rows of one conversation (Focus's own model), live or ended. */
+function useConversationRows(agent: AgentSummary) {
+  useTranscriptHistory(agent.id);
+  const events = useFocusHistory((s) => s.events);
+  const hasMore = useFocusHistory((s) => s.hasMore);
+  const loading = useFocusHistory((s) => s.loading);
+  const now = useNow();
+  const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
+  const subEvents = useMemo(() => groupByParent(events), [events]);
+  const leadEvents = useMemo(() => eventsFor(events), [events]);
+  const rows = useMemo(() => buildRows(leadEvents), [leadEvents]);
+  const pendingToolUseId = agent.archived ? undefined : agent.pendingPermission?.toolUseId;
+  const ctx = useMemo<RowContext>(
+    () => ({
+      agentId: agent.id,
+      subagents: agent.subagents.length ? subs : EMPTY_SUBS,
+      subEvents,
+      pendingToolUseId,
+      now,
+      onOpenSubagent: (id) => navigate('focus', { agentId: agent.id, subagentId: id }),
+      onOpenReview: () => navigate('review', { agentId: agent.id }),
+    }),
+    [agent.id, agent.subagents.length, subs, subEvents, pendingToolUseId, now],
+  );
+  return { rows, ctx, hasMore, loading, leadEvents };
 }
 
 /** Send the checked pins (and the composer's text) as one message; shared by both panel states. */
@@ -307,12 +691,22 @@ function useFeedbackSend(meta: ArtifactMeta, version: number) {
   return { pins, message };
 }
 
-function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummary; meta: ArtifactMeta; version: number; onCollapse: () => void }) {
-  useTranscriptHistory(agent.id);
-  const events = useFocusHistory((s) => s.events);
-  const hasMore = useFocusHistory((s) => s.hasMore);
-  const loading = useFocusHistory((s) => s.loading);
-  const now = useNow();
+function AgentSession({
+  agent,
+  meta,
+  version,
+  onCollapse,
+  history,
+  switcher,
+}: {
+  agent: AgentSummary;
+  meta: ArtifactMeta;
+  version: number;
+  onCollapse: () => void;
+  history: HistoryControl;
+  switcher: ReactNode;
+}) {
+  const { rows, ctx, hasMore, loading, leadEvents } = useConversationRows(agent);
   const warnAt = useSettings((s) => s.settings?.agents.contextWarnAt);
   const dangerAt = useSettings((s) => s.settings?.agents.contextSuggestCompactAt);
   const projects = useProjects((s) => s.list);
@@ -323,24 +717,8 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
   const hintId = useId();
   const { pins, message } = useFeedbackSend(meta, version);
 
-  const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
-  const subEvents = useMemo(() => groupByParent(events), [events]);
-  const leadEvents = useMemo(() => eventsFor(events), [events]);
-  const rows = useMemo(() => buildRows(leadEvents), [leadEvents]);
   const commands = useMemo(() => reportedSlashCommands(leadEvents) ?? [...DEFAULT_SLASH_COMMANDS], [leadEvents]);
   const pending = agent.pendingPermission;
-  const ctx = useMemo<RowContext>(
-    () => ({
-      agentId: agent.id,
-      subagents: agent.subagents.length ? subs : EMPTY_SUBS,
-      subEvents,
-      pendingToolUseId: pending?.toolUseId,
-      now,
-      onOpenSubagent: (id) => navigate('focus', { agentId: agent.id, subagentId: id }),
-      onOpenReview: () => navigate('review', { agentId: agent.id }),
-    }),
-    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, now],
-  );
 
   const setMode = useCallback((mode: PermissionMode) => void oide.invoke('agents.setMode', { agentId: agent.id, mode }).catch(fail), [agent.id]);
   const setModel = (slot: ModelSlot) =>
@@ -377,26 +755,14 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
 
   return (
     <>
-      <PanelHeader onCollapse={onCollapse}>
+      <PanelHeader onCollapse={onCollapse} history={history} switcher={switcher}>
         <StatusLabel status={agent.status} className="text-[11.5px] min-w-0 truncate" />
         <span className="flex-1" />
-        <IconButton icon="external-link" aria-label="Open in Focus" title="Open in Focus" onClick={() => navigate('focus', { agentId: agent.id })} />
-        <Menu
-          label="More agent actions"
-          align="end"
-          portal
-          trigger={<Icon name="more" size={16} />}
-          triggerClassName="h-7 w-7 rounded-sm border-0 bg-transparent text-ink-3 hover:bg-raised hover:text-ink"
-          items={[
-            {
-              id: 'new',
-              label: 'New conversation',
-              icon: 'plus',
-              disabled: working,
-              title: working ? 'Stop the agent first, or wait until it is done.' : 'Your next message starts a new conversation; this one stays in History.',
-              onSelect: () => void startNewConversation(agent.id, () => useAgents.getState().remove(agent.id)),
-            },
-          ]}
+        <IconButton
+          icon="external-link"
+          aria-label="Open in Focus"
+          title="Open in Focus"
+          onClick={() => navigate('focus', { agentId: agent.id })}
         />
       </PanelHeader>
       <div role="group" aria-label="Agent settings" className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-line shrink-0">
@@ -445,7 +811,91 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
           onSent={onSent}
         />
       </div>
-      <CompactDialog open={compactOpen} agentName={agent.title} used={used} warnAt={warnAt} dangerAt={dangerAt} onCancel={() => setCompactOpen(false)} onConfirm={doCompact} />
+      <CompactDialog
+        open={compactOpen}
+        agentName={agent.title}
+        used={used}
+        warnAt={warnAt}
+        dangerAt={dangerAt}
+        onCancel={() => setCompactOpen(false)}
+        onConfirm={doCompact}
+      />
+    </>
+  );
+}
+
+/**
+ * An ended conversation opened from History: its transcript, read-only, and Continue this conversation
+ * (`agents.unarchive`; the CLI resumes its session in the same scratch folder). It comes back as a tab
+ * alongside the live ones; at the cap, one of them must end first.
+ */
+function PastConversation({
+  agent,
+  live,
+  onBack,
+  onCollapse,
+  history,
+  switcher,
+}: {
+  agent: AgentSummary;
+  live: readonly AgentSummary[];
+  onBack: () => void;
+  onCollapse: () => void;
+  history: HistoryControl;
+  switcher: ReactNode;
+}) {
+  const { rows, ctx, hasMore, loading } = useConversationRows(agent);
+  const [busy, setBusy] = useState(false);
+  const now = useNow();
+  const doContinue = async () => {
+    setBusy(true);
+    const back = await continueConversation(agent.id);
+    setBusy(false);
+    if (back) onBack();
+  };
+  const ended = agent.archived?.at ?? agent.updatedAt;
+  const full =
+    live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS
+      ? artifactConversationCapMessage(conversationToEnd(live)?.title)
+      : undefined;
+  return (
+    <>
+      <PanelHeader onCollapse={onCollapse} history={history} switcher={switcher}>
+        <span className="text-[11.5px] text-ink-3 truncate">Ended {relativeTime(ended, now)}</span>
+        <span className="flex-1" />
+        <Button
+          size={28}
+          variant="ghost"
+          icon="chevron-left"
+          onClick={onBack}
+          title={live.length ? 'Back to the live conversations' : 'Back to a new conversation'}
+        >
+          Back
+        </Button>
+      </PanelHeader>
+      <div className="px-3 py-2 border-b border-line shrink-0 min-w-0">
+        <h4 className="m-0 text-[12.5px] font-semibold text-ink truncate" title={agent.title}>
+          {agent.title}
+        </h4>
+        <p className="m-0 text-[11.5px] text-ink-3">An earlier conversation, read-only.</p>
+      </div>
+      <Transcript rows={rows} ctx={ctx} resetKey={agent.id} hasMore={hasMore} loading={loading} onLoadOlder={() => void loadOlder()} label="Earlier conversation transcript" />
+      <div className="flex flex-col gap-2 px-3 pb-3 pt-2 shrink-0 border-t border-line">
+        <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+          {full ??
+            (live.length
+              ? 'Continue it to send it messages. It comes back as a tab next to the live conversations, which keep going.'
+              : 'Continue it to send it messages; it picks up where it left off.')}
+        </p>
+        <Button
+          size={32}
+          variant="primary"
+          disabled={busy || full !== undefined}
+          onClick={() => void doContinue()}
+        >
+          {busy ? 'Continuing…' : 'Continue this conversation'}
+        </Button>
+      </div>
     </>
   );
 }
@@ -484,7 +934,25 @@ function BoardIntro({ meta, board, onPlan }: { meta: ArtifactMeta; board: Kanban
 }
 
 /** No agent yet: intro, mode / model / effort and the first message (`artifacts.startAgent`). */
-function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; version: number; onCollapse: () => void; plan?: { onPlan: () => void; board: KanbanBoard | null } }) {
+function StartAgent({
+  meta,
+  version,
+  onCollapse,
+  plan,
+  history,
+  switcher,
+  onStarted,
+}: {
+  meta: ArtifactMeta;
+  version: number;
+  onCollapse: () => void;
+  history: HistoryControl;
+  plan?: { onPlan: () => void; board: KanbanBoard | null };
+  /** The live conversations' switcher: New conversation was chosen next to them. */
+  switcher: ReactNode;
+  /** The new conversation started: the panel selects it. */
+  onStarted: (agent: AgentSummary) => void;
+}) {
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
   const agyFound = useAgy((s) => Boolean(s.info?.found));
@@ -558,8 +1026,9 @@ function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; v
         ...(runUnder ? { projectId: runUnder } : {}),
         ...attachments,
       });
-      // Show it at once; the agents.summary event brings the same summary.
+      // Show it at once (selected); the agents.summary event brings the same summary.
       useAgents.getState().applySummary(summary);
+      onStarted(summary);
       if (pinIds.length) useArtifactFeedback.getState().remove(meta.id, pinIds);
       if (hasText) setText('');
       if (attachments.attachments) atts.clear();
@@ -569,8 +1038,8 @@ function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; v
       const code = ipcErrorCode(err);
       if (code === 'needs_project') setAskProject({ text: body, pins: pinIds, hasText });
       else if (code === 'busy') {
-        // It already has an agent (started elsewhere a moment ago: pick it up and send it this
-        // instead), or a retrieval agent is still writing it. Main's message says which.
+        // It has the most live conversations at once (one started elsewhere a moment ago), or a
+        // retrieval agent is still writing it. Main's message says which.
         void useAgents.getState().load();
         toast(`${ipcErrorMessage(err)} Your message is still here.`, 'info');
       } else toast(ipcErrorMessage(err), 'error');
@@ -590,7 +1059,7 @@ function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; v
 
   return (
     <>
-      <PanelHeader onCollapse={onCollapse} />
+      <PanelHeader onCollapse={onCollapse} history={history} switcher={switcher} />
       <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3">
         <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{AGENT_INTRO}</p>
         {meta.kind === 'board' && plan ? (

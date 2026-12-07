@@ -288,7 +288,8 @@ export class TelemetryObservers {
         return;
       case 'agents.unarchive':
         this.archived.delete((input as { agentId: string }).agentId);
-        this.sink.track('agent_unarchived', {});
+        // `artifact`: an artifact's earlier conversation continued from its Agent panel's History.
+        this.sink.track('agent_unarchived', { artifact: Boolean((output as { artifactId?: string } | undefined)?.artifactId) });
         return;
       case 'agents.deletePermanently':
         if ((output as { deleted?: boolean }).deleted) this.sink.track('agent_deleted', {});

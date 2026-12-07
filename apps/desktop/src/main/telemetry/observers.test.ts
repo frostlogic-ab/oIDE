@@ -343,6 +343,7 @@ describe('archived agents and the PR lifecycle', () => {
       summary({ archived: { at: 2, reason: 'completed', worktreeRemoved: true } }),
     );
     o.command('agents.unarchive', { agentId: 'a1' }, summary({}));
+    o.command('agents.unarchive', { agentId: 'a2' }, summary({ artifactId: 'art-1' }));
     o.emitted(
       'agents.archived',
       summary({ archived: { at: 3, reason: 'archived-by-user', worktreeRemoved: false } }),
@@ -351,7 +352,8 @@ describe('archived agents and the PR lifecycle', () => {
     o.command('agents.deletePermanently', { agentId: 'a1' }, { deleted: true });
     expect(events).toEqual([
       { name: 'agent_archived', props: { reason: 'completed' } },
-      { name: 'agent_unarchived', props: {} },
+      { name: 'agent_unarchived', props: { artifact: false } },
+      { name: 'agent_unarchived', props: { artifact: true } },
       { name: 'agent_archived', props: { reason: 'archived-by-user' } },
       { name: 'agent_deleted', props: {} },
     ]);

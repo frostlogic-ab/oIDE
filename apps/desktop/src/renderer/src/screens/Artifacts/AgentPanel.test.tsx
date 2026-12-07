@@ -8,10 +8,21 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentEvent, AgentSummary, ArtifactMeta, Project, defaultBoard, type KanbanBoard, type OideBridge } from '@oide/protocol';
+import {
+  AgentEvent,
+  AgentSummary,
+  ArtifactMeta,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  Project,
+  defaultBoard,
+  type KanbanBoard,
+  type OideBridge,
+} from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as settingsFixture } from '../../lib/mock/fixtures';
+import { keymap } from '../../lib/keymap';
 import { useAgents } from '../../stores/agents';
+import { useArchive } from '../../stores/archive';
 import { useFocusHistory } from '../Focus/model/history';
 import { resetDrafts } from '../Focus/composerDrafts';
 import { useProjects } from '../../stores/projects';
@@ -22,6 +33,7 @@ import { useUi } from '../../stores/ui';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { AgentPanel } from './AgentPanel';
+import { connectArtifactOpenRequests } from './openArtifactAgent';
 import ArtifactsScreen from './index';
 
 vi.mock('./SourceEditor', () => ({
@@ -37,6 +49,10 @@ const arts: Record<string, { meta: ArtifactMeta; content: string }> = {};
 let listeners: Map<string, Set<(p: unknown) => void>>;
 let startAgent: (input: Record<string, unknown>) => unknown;
 let events: AgentEvent[];
+/** The artifact's earlier conversations main holds (`agents.listArchived { artifactId }`). */
+let archivedList: AgentSummary[];
+/** `artifacts.get`'s versions, newest first. */
+let versions: Array<{ version: number; ts: number; author: string }>;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -65,18 +81,33 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return {};
     case 'artifacts.get': {
       const a = arts[i.id]!;
-      return { meta: a.meta, content: a.content, uses: [], versions: [{ version: 3, ts: now, author: 'user' }] };
+      return { meta: a.meta, content: a.content, uses: [], versions };
     }
+    case 'artifacts.readVersion':
+      return { content: `content of v${String(i.version)}` };
+    case 'agents.listArchived': {
+      const items = archivedList.filter((a) => !i.artifactId || a.artifactId === i.artifactId);
+      return { items, total: items.length };
+    }
+    case 'agents.getArchived':
+      return archivedList.find((a) => a.id === i.agentId);
+    case 'agents.deletePermanently':
+      return { deleted: true };
     case 'artifacts.previewUrl':
       return { url: `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
       return startAgent(i);
     case 'agents.events':
       return events;
-    case 'agents.archive':
-      return agentSummary({ status: 'done', archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } });
-    case 'agents.unarchive':
-      return agentSummary({ status: 'stopped' });
+    case 'agents.archive': {
+      const live = useAgents.getState().byId[i.agentId as string] ?? agentSummary();
+      return AgentSummary.parse({ ...live, status: live.status === 'running' ? 'stopped' : live.status, archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } });
+    }
+    case 'agents.unarchive': {
+      const held = archivedList.find((a) => a.id === i.agentId) ?? agentSummary();
+      const { archived: _gone, ...rest } = held;
+      return AgentSummary.parse({ ...rest, status: 'stopped' });
+    }
     case 'agents.send':
     case 'agents.setModel':
     case 'agents.setMode':
@@ -95,6 +126,9 @@ beforeEach(() => {
   arts['a-doc'] = { meta: meta('a-doc', 'Retry design', 'doc'), content: DOC };
   arts['a-loose'] = { meta: meta('a-loose', 'Loose notes', 'doc', { projectId: undefined, location: 'app-data' }), content: '# Notes' };
   events = [];
+  archivedList = [];
+  versions = [{ version: 3, ts: now, author: 'user' }];
+  useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
   const bridge: OideBridge = {
@@ -320,24 +354,410 @@ describe('With an agent', () => {
   });
 });
 
-describe("New conversation (the agent is the artifact's, never the Wall's)", () => {
-  it('starts a new conversation without saying Archived; Undo brings the earlier one back into the panel', async () => {
-    withAgent({ status: 'done' });
+describe('Several conversations at once (the switcher)', () => {
+  const two = () => {
+    const chat = agentSummary({
+      id: 'chat',
+      title: 'Make the prices bigger',
+      status: 'ready-for-review',
+      createdAt: now - 2000,
+    });
+    const plan = agentSummary({
+      id: 'plan',
+      title: 'Rework the hero',
+      status: 'running',
+      createdAt: now - 1000,
+      mode: 'auto',
+    });
+    useAgents.setState({ byId: { chat, plan }, order: ['chat', 'plan'] });
+    return { chat, plan };
+  };
+  const tabs = () =>
+    within(within(panel()).getByRole('tablist', { name: 'Conversations' })).getAllByRole('tab');
+  const tab = (name: RegExp) =>
+    within(within(panel()).getByRole('tablist', { name: 'Conversations' })).getByRole('tab', { name });
+
+  it('shows every live conversation with its status, the newest selected; switching shows its own transcript and composer, and a message goes to it only', async () => {
+    two();
+    const detach = keymap.attach(window);
+    try {
+      await open(/Pricing page/);
+      // Oldest at the left; the newest is selected by default.
+      expect(tabs().map((t) => [t.textContent, t.getAttribute('aria-selected')])).toEqual([
+        ['Make the prices bigger, Ready for review', 'false'],
+        ['Rework the hero, Running', 'true'],
+      ]);
+      expect(tab(/Rework the hero/).getAttribute('title')).toMatch(
+        /^Rework the hero: Running \(Ctrl Alt ← \/ Ctrl Alt → to switch\)$/,
+      );
+      await waitFor(() => expect(calls('agents.events')).toContainEqual({ agentId: 'plan', limit: 500 }));
+      expect(within(panel()).getByRole('combobox', { name: 'Permission mode' })).toHaveProperty(
+        'value',
+        'auto',
+      );
+
+      fireEvent.click(tab(/Make the prices bigger/));
+      expect(tab(/Make the prices bigger/).getAttribute('aria-selected')).toBe('true');
+      expect(useArtifactFeedback.getState().conversation['a-site']).toBe('chat');
+      await waitFor(() => expect(calls('agents.events')).toContainEqual({ agentId: 'chat', limit: 500 }));
+      expect(within(panel()).getByRole('combobox', { name: 'Permission mode' })).toHaveProperty(
+        'value',
+        'acceptEdits',
+      );
+      const box = await within(panel()).findByLabelText('Message this agent');
+      fireEvent.change(box, { target: { value: 'Also the yearly price' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+      expect(calls('agents.send')[0]).toMatchObject({
+        agentId: 'chat',
+        message: { kind: 'text', text: 'Also the yearly price' },
+      });
+
+      // Ctrl/Cmd+Alt+→ / ← switch (from the composer too), wrapping around; ← / → on a tab too.
+      fireEvent.keyDown(box, { key: 'ArrowRight', ctrlKey: true, altKey: true });
+      expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+      fireEvent.keyDown(window, { key: 'ArrowRight', ctrlKey: true, altKey: true });
+      expect(tab(/Make the prices bigger/).getAttribute('aria-selected')).toBe('true');
+      fireEvent.keyDown(tab(/Make the prices bigger/), { key: 'ArrowLeft' });
+      expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+      expect(document.activeElement).toBe(tab(/Rework the hero/));
+      // Only the selected tab is in the Tab order.
+      expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0]);
+    } finally {
+      detach();
+    }
+  });
+
+  it('marks a conversation that needs you while another is selected, shows its prompt once selected, and a notification selects it', async () => {
+    const { plan } = two();
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'More agent actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /New conversation/ }));
-    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
-    await waitFor(() => expect(useAgents.getState().byId['ag-art']).toBeUndefined());
-    const t = useUi.getState().toasts.find((x) => x.message === 'New conversation. The earlier one is in History');
+    fireEvent.click(tab(/Make the prices bigger/));
+    expect(within(panel()).queryByTestId('conversation-needs-you')).toBeNull();
+    act(() =>
+      useAgents
+        .getState()
+        .applySummary(
+          AgentSummary.parse({
+            ...plan,
+            status: 'needs-permission',
+            pendingPermission: {
+              requestId: 'r1',
+              agentId: 'plan',
+              toolName: 'Bash',
+              toolUseId: 't1',
+              input: { command: 'ls' },
+              summary: 'Run ls',
+              createdAt: now,
+            },
+          }),
+        ),
+    );
+    const marked = tab(/Rework the hero/);
+    expect(within(marked).getByTestId('conversation-needs-you')).toBeTruthy();
+    expect(marked.textContent).toContain('needs you');
+    expect(within(panel()).queryByRole('button', { name: /Allow/ })).toBeNull();
+    // The desktop notification about it (main's artifacts.openRequested) opens the artifact with it selected.
+    const detach = connectArtifactOpenRequests();
+    try {
+      act(() =>
+        listeners.get('artifacts.openRequested')?.forEach((fn) => fn({ id: 'a-site', agentId: 'plan' })),
+      );
+    } finally {
+      detach();
+    }
+    expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+    expect(within(panel()).queryByTestId('conversation-needs-you')).toBeNull();
+    expect((await within(panel()).findAllByRole('button', { name: /Allow/ })).length).toBeGreaterThan(0);
+  });
+
+  it('New conversation starts another alongside: the others keep going and the new one is selected', async () => {
+    two();
+    startAgent = () => agentSummary({ id: 'third', title: 'Add a FAQ', status: 'running', createdAt: now });
+    await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'New conversation' }));
+    // Nothing stops or ends; a "New conversation" tab with the first-message composer.
+    expect(calls('agents.stop')).toEqual([]);
+    expect(calls('agents.archive')).toEqual([]);
+    expect(tab(/^New conversation$/).getAttribute('aria-selected')).toBe('true');
+    const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    fireEvent.change(box, { target: { value: 'Add a FAQ' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    await waitFor(() => expect(tab(/Add a FAQ/).getAttribute('aria-selected')).toBe('true'));
+    expect(tabs()).toHaveLength(3);
+    expect(useAgents.getState().byId.plan?.status).toBe('running');
+    // At the cap: New conversation is off, saying which one to end.
+    const button = within(panel()).getByRole('button', { name: 'New conversation' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toMatch(
+      /already has 3 live conversations, the most at once\. End one first \("Make the prices bigger", for example\)/,
+    );
+  });
+
+  it("End conversation (the tab's menu) moves it to History without Archived; Undo brings it back as a live tab", async () => {
+    two();
+    await open(/Pricing page/);
+    fireEvent.click(tab(/Make the prices bigger/));
+    fireEvent.click(
+      within(panel()).getByRole('button', { name: 'Conversation menu: Make the prices bigger' }),
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'chat' }]));
+    expect(calls('agents.stop')).toEqual([]);
+    await waitFor(() => expect(tabs().map((t) => t.textContent)).toEqual(['Rework the hero, Running']));
+    // The other one is shown now.
+    expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+    const t = useUi
+      .getState()
+      .toasts.find((x) => x.message === 'Ended "Make the prices bigger". It is in History');
     expect(t?.action?.label).toBe('Undo');
     expect(useUi.getState().toasts.some((x) => /Archived|on the Wall/.test(x.message))).toBe(false);
-    // The panel is ready for a new one.
-    expect(within(panel()).getByRole('textbox')).toBeTruthy();
 
+    archivedList = [
+      AgentSummary.parse({
+        ...agentSummary({ id: 'chat', title: 'Make the prices bigger', createdAt: now - 2000 }),
+        archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false },
+      }),
+    ];
     await act(async () => t!.action!.run());
-    await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'ag-art' }]));
-    await waitFor(() => expect(useUi.getState().toasts.some((x) => x.message === 'The earlier conversation is back')).toBe(true));
-    expect(useUi.getState().toasts.some((x) => /on the Wall/.test(x.message))).toBe(false);
+    await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'chat' }]));
+    // Back as a live tab (selected), next to the one that kept going; nothing else ended.
+    await waitFor(() => expect(tab(/Make the prices bigger/).getAttribute('aria-selected')).toBe('true'));
+    expect(tabs()).toHaveLength(2);
+    expect(calls('agents.archive')).toHaveLength(1);
+    expect(useUi.getState().toasts.some((x) => x.message === '"Make the prices bigger" is back')).toBe(true);
+  });
+
+  it('End conversation on one that works asks to stop it first, then stops and ends it', async () => {
+    two();
+    await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation menu: Rework the hero' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop it and end the conversation?' });
+    expect(calls('agents.stop')).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and end the conversation' }));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'plan' }]));
+    expect(
+      invoke.mock.calls.map((c) => c[0]).filter((c) => c === 'agents.stop' || c === 'agents.archive'),
+    ).toEqual(['agents.stop', 'agents.archive']);
+  });
+
+  it('the last conversation ended: the panel is ready for a new one', async () => {
+    withAgent({ status: 'done' });
+    await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation menu: Edit Pricing page' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
+    expect(await within(panel()).findByLabelText('Message a new agent for this artifact')).toBeTruthy();
+    expect(within(panel()).queryByRole('tablist')).toBeNull();
+  });
+});
+
+describe('History (the artifact\'s conversations)', () => {
+  const H = 3_600_000;
+  const ended = (id: string, title: string, at: number) =>
+    agentSummary({ id, title, artifactId: 'a-doc', status: 'done', createdAt: at, updatedAt: at + 60_000, archived: { at: at + 120_000, reason: 'completed', worktreeRemoved: false } });
+  const setup = () => {
+    archivedList = [ended('c1', 'Add a summary', now - 3 * H), ended('c3', 'Fix the limits list', now - 1 * H), ended('c2', 'Shorten the intro', now - 2 * H)];
+    versions = [
+      { version: 7, ts: now, author: 'agent:c3' },
+      { version: 6, ts: now, author: 'agent:c3' },
+      { version: 5, ts: now, author: 'user' },
+      { version: 4, ts: now, author: 'agent:c2' },
+      { version: 3, ts: now, author: 'agent:c1' },
+      { version: 2, ts: now, author: 'agent:c1' },
+      { version: 1, ts: now, author: 'user' },
+    ];
+    arts['a-doc'] = { meta: meta('a-doc', 'Retry design', 'doc', { version: 7 }), content: DOC };
+  };
+  const rowsOf = async () => within(await within(panel()).findByRole('region', { name: 'Conversation history' })).findAllByRole('button', { name: /started/ });
+
+  it('lists every conversation newest first, titled from its first message, with the versions it wrote; keyboard only', async () => {
+    setup();
+    const detach = keymap.attach(window);
+    try {
+      await open(/Retry design/);
+      const button = within(panel()).getByRole('button', { name: 'Conversation history' });
+      expect(button.getAttribute('title')).toMatch(/^Conversation history \(.*Shift.*H\)$/);
+      // The shortcut opens it (from anywhere in the view, the composer too).
+      fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
+      const rows = await rowsOf();
+      expect(calls('agents.listArchived')).toContainEqual({ artifactId: 'a-doc', limit: 200 });
+      expect(rows.map((r) => r.querySelector('[title]')?.textContent)).toEqual(['Fix the limits list', 'Shorten the intro', 'Add a summary']);
+      expect(rows[0]!.textContent).toContain('Wrote v6–v7');
+      expect(rows[1]!.textContent).toContain('Wrote v4');
+      expect(rows[2]!.textContent).toContain('Wrote v2–v3');
+      expect(rows[0]!.textContent).toMatch(/Ended · started 1h ago · active 58m ago · Opus/);
+      // Arrow keys, Home / End move between rows; the newest has focus first.
+      await waitFor(() => expect(document.activeElement).toBe(rows[0]));
+      fireEvent.keyDown(rows[0]!, { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(rows[1]);
+      fireEvent.keyDown(rows[1]!, { key: 'End' });
+      expect(document.activeElement).toBe(rows[2]);
+      fireEvent.keyDown(rows[2]!, { key: 'ArrowUp' });
+      expect(document.activeElement).toBe(rows[1]);
+      fireEvent.keyDown(rows[1]!, { key: 'Home' });
+      expect(document.activeElement).toBe(rows[0]);
+      // Esc closes it and gives focus back to the button; the view stays open.
+      fireEvent.keyDown(rows[0]!, { key: 'Escape' });
+      await waitFor(() => expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(button));
+      expect(screen.getByRole('region', { name: /\(open\)/ })).toBeTruthy();
+      // The shortcut toggles it.
+      fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
+      await rowsOf();
+      fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull());
+    } finally {
+      detach();
+    }
+  });
+
+  it('lists live conversations at the top; opening a live one selects its tab', async () => {
+    setup();
+    withAgent({
+      id: 'live',
+      title: 'Make it shorter',
+      artifactId: 'a-doc',
+      status: 'ready-for-review',
+      createdAt: now - 5 * H,
+    });
+    useAgents
+      .getState()
+      .applySummary(
+        agentSummary({
+          id: 'live2',
+          title: 'Fix the title',
+          artifactId: 'a-doc',
+          status: 'running',
+          createdAt: now - 4 * H,
+        }),
+      );
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const rows = await rowsOf();
+    expect(rows.map((r) => r.querySelector('[title]')?.textContent)).toEqual([
+      'Fix the title',
+      'Make it shorter',
+      'Fix the limits list',
+      'Shorten the intro',
+      'Add a summary',
+    ]);
+    fireEvent.click(rows[1]!);
+    await waitFor(() =>
+      expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull(),
+    );
+    expect(
+      within(within(panel()).getByRole('tablist', { name: 'Conversations' }))
+        .getByRole('tab', { name: /Make it shorter/ })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+
+  it('opens an earlier conversation read-only; Continue brings it back alongside the live one (nothing ends), and the next message goes to it', async () => {
+    setup();
+    withAgent({
+      id: 'live',
+      title: 'Make it shorter',
+      artifactId: 'a-doc',
+      status: 'running',
+      createdAt: now,
+    });
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const rows = await rowsOf();
+    expect(rows).toHaveLength(4);
+    expect(rows[0]!.textContent).toMatch(/Make it shorter.*Live/);
+    expect(rows[0]!.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(rows[2]!);
+    // Its transcript, read-only (no composer).
+    expect(await within(panel()).findByRole('region', { name: 'Earlier conversation transcript' })).toBeTruthy();
+    await waitFor(() => expect(calls('agents.events')).toContainEqual(expect.objectContaining({ agentId: 'c2' })));
+    expect(within(panel()).getByRole('heading', { name: 'Shorten the intro' })).toBeTruthy();
+    expect(within(panel()).queryByLabelText('Message this agent')).toBeNull();
+    expect(within(panel()).getByText(/comes back as a tab next to the live conversations/)).toBeTruthy();
+
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Continue this conversation' }));
+    await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'c2' }]));
+    // Nothing stopped or ended: the running one keeps going.
+    expect(calls('agents.stop')).toEqual([]);
+    expect(calls('agents.archive')).toEqual([]);
+    await waitFor(() =>
+      expect(useUi.getState().toasts.some((x) => x.message === 'Continuing "Shorten the intro"')).toBe(true),
+    );
+
+    // The panel shows it live and selected: the next message goes to that same agent (its CLI session).
+    const tablist = within(panel()).getByRole('tablist', { name: 'Conversations' });
+    await waitFor(() =>
+      expect(
+        within(tablist)
+          .getByRole('tab', { name: /Shorten the intro/ })
+          .getAttribute('aria-selected'),
+      ).toBe('true'),
+    );
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(2);
+    const box = await within(panel()).findByLabelText('Message this agent');
+    fireEvent.change(box, { target: { value: 'Also shorten the limits' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect(calls('agents.send')[0]).toMatchObject({ agentId: 'c2', message: { kind: 'text', text: 'Also shorten the limits' } });
+  });
+
+  it('Continue is off at the cap, saying which conversation to end first', async () => {
+    setup();
+    const live = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS }, (_, i) =>
+      agentSummary({
+        id: `l${i}`,
+        title: `Live ${i}`,
+        artifactId: 'a-doc',
+        status: 'running',
+        createdAt: now - i,
+      }),
+    );
+    useAgents.setState({
+      byId: Object.fromEntries(live.map((a) => [a.id, a])),
+      order: live.map((a) => a.id),
+    });
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    fireEvent.click((await rowsOf())[MAX_LIVE_ARTIFACT_CONVERSATIONS]!);
+    const button = (await within(panel()).findByRole('button', {
+      name: 'Continue this conversation',
+    })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(
+      within(panel()).getByText(
+        /already has 3 live conversations, the most at once\. End one first \("Live 2", for example\)/,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("Compare on a row opens the view's Compare between the version before the conversation and its last one", async () => {
+    setup();
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Compare v3 with v4 (Shorten the intro)' }));
+    const viewer = screen.getByRole('region', { name: /\(open\)/ });
+    await waitFor(() => expect(within(viewer).getByRole('radio', { name: 'Compare' }).getAttribute('aria-checked')).toBe('true'));
+    // Compare is a lazy chunk.
+    expect(((await within(viewer).findByRole('combobox', { name: 'From' }, { timeout: 5000 })) as HTMLSelectElement).value).toBe('3');
+    expect((within(viewer).getByRole('combobox', { name: 'To' }) as HTMLSelectElement).value).toBe('4');
+    expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull();
+    // A conversation that wrote from v2 compares v1 with its last.
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    expect(within(panel()).getByRole('button', { name: 'Compare v1 with v3 (Add a summary)' })).toBeTruthy();
+  });
+
+  it('Delete on an ended row deletes it permanently (main asks natively)', async () => {
+    setup();
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary' }));
+    await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
+    await waitFor(async () => expect(await rowsOf()).toHaveLength(2));
   });
 });
 

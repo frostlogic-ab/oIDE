@@ -176,13 +176,24 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     Models › Model versions; a custom-model preset falls back to Opus); a composer ("What should
     change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file). Sending starts the
     agent. `needs_project` shows "Run the agent under" (a project select) with Start and Cancel,
-    inline; `busy` reloads the agents list and toasts main's reason with "Your message is still
-    here."
-  - *With an agent*: status (dot and label), **Open in Focus** (icon button) and a "More agent
-    actions" menu with **New conversation** (archives the agent so the next message starts a new
-    one; disabled while it works; toast "New conversation. The earlier one is in History" with Undo,
-    which unarchives it back into this panel; never "Archived" or "the Wall", and it is not in the
-    Wall's Archived view; `startNewConversation` in `stores/archive.ts`). A settings row: the context ring button (Focus's
+    inline; `busy` (the artifact has 3 live conversations, or is being retrieved) reloads the agents
+    list and toasts main's reason with "Your message is still here." A started conversation is selected.
+  - *Conversation switcher* (a row under the header while the artifact has live conversations; up to 3 at
+    once, [artifacts](artifacts.md#several-conversations-at-once)): an ARIA tablist of the live ones,
+    oldest at the left, each with its title and status dot, and the needs-you mark ("!") on one that waits
+    for a permission or an answer while not selected; ← / → / Home / End on the tabs and Ctrl/Cmd+Alt+← / →
+    anywhere in the view switch (named in the tooltips). Then the selected one's menu (⋯) with **End
+    conversation** (archived to History, after "Stop it and end the conversation?" when it works; toast
+    `Ended "<title>". It is in History` with Undo, which brings it back as a live tab; never "Archived" or
+    "the Wall"; `endArtifactConversation` in `stores/archive.ts`) and **New conversation** (plus icon: a
+    "New conversation" tab with the first-message composer while the others keep going; disabled at the
+    cap, its tooltip naming one to end). The selection is kept per artifact (`feedbackStore`) and falls
+    back to the newest.
+  - *With an agent* (the selected conversation): status (dot and label), **Open in Focus** (icon button).
+  - *History* (every state; clock icon, Ctrl/Cmd+Shift+H): the artifact's conversations, live ones at the
+    top, newest first, with Compare, Delete; a live one selects its tab, an ended one opens read-only with
+    **Continue this conversation** (back as a tab, off at the cap)
+    ([artifacts](artifacts.md#history-earlier-conversations)). A settings row: the context ring button (Focus's
     `ContextRingButton`, warn / danger from `agents.contextWarnAt` / `agents.contextSuggestCompactAt`;
     opens Focus's `CompactDialog` → `agents.compact`), **Model** and **Effort** selects (the families
     Spawn offers; efforts gated by the CLI's `effort` / `effort:<level>` features; "Model and effort
@@ -362,7 +373,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | New artifact › Import from a claude.ai link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
-| Agent panel | The agent from the agents store (`summary.artifactId`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, title "Edit <title>", queued behind Max running; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it already has a live agent, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.archive` (`startNewConversation`), Undo → `agents.unarchive`. Open in Focus → `navigate('focus', { agentId })` |
+| Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
 | Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
@@ -468,17 +479,25 @@ picked, `artifacts.startAgent` with text, mode and model, the panel switching to
 `artifact_agent_message` with `feedback: 0`), `needs_project` answered with "Run the agent under";
 with an agent: the transcript region and its `agents.events` page, Compact through the dialog,
 model and effort through `agents.setModel`, mode through `agents.setMode`, Bypass only when Settings
-allow it, no model picker for a custom model, Stop, New conversation (no "Archived" or "Wall", Undo
-brings it back); point and comment: a pick from the frame's own
+allow it, no model picker for a custom model, Stop; several conversations: the switcher's tabs with
+status (newest selected), switching shows each one's transcript, mode and composer and a message goes to
+the selected one only, Ctrl+Alt+← / → and ← / → on a tab, the needs-you mark on a tab not selected and a
+notification (`artifacts.openRequested`) selecting it with its prompt, New conversation alongside (selected,
+then off at the cap with the reason), End conversation (no "Archived" or "Wall"; Undo brings it back as a
+live tab; asks to stop one that works; the last one ended leaves the first-message composer), History with
+live ones on top (opening one selects its tab), Continue alongside (nothing ends) and off at the cap; point
+and comment: a pick from the frame's own
 window opens the form while picks from another source or malformed messages are ignored, two pins
 with one unticked send a text with only the ticked one (exact text), the frame gets the pick mode
 and the markers and gets them again on `oide-picker-ready`, the unsent pin stays, comments start an
 agent when there is none (with the typed text), Esc in the frame turns Comment off, a doc block
 picked by click with its heading, marked and removed, Comment disabled with a reason on the
-`srcdoc` fallback. `model.test.ts` also covers `artifactAgentOf`, `isAgentWorking`, `pinWhere`,
+`srcdoc` fallback. `model.test.ts` also covers `artifactAgentOf` (newest first, the selection kept while
+live, falling back to the newest; New conversation at the cap), `conversationTabs`, `adjacentConversation`,
+`conversationToEnd`, `isAgentWorking`, `pinWhere`,
 `buildFeedbackMessage` (order, ticked only, quotes, typed text, text-only) and `nextPinNumber`;
-`lib/mock/library.test.ts` the mock artifact agent (writes a version, `busy`, a new one after
-archiving, `needs_project`). `Editors.test.tsx` runs with Code remembered and switches to Preview to
+`lib/mock/library.test.ts` the mock artifact agent (writes a version, two more alongside, `busy` at
+the cap, a new one after archiving, `needs_project`). `Editors.test.tsx` runs with Code remembered and switches to Preview to
 check the live doc render. `Editors.test.tsx` "Unsaved edits survive leaving the screen": draft and badge back after a remount,
 reopening from the rail (no artifact in the route), Keep as draft (grid kept, badge, no auto-reopen,
 the card reopens it), no Keep as draft without edits, a failed `artifacts.list` keeps the drafts

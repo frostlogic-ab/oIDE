@@ -8,10 +8,12 @@ import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
 import { resetTips } from '../../../stores/tips';
 import { useAgents } from '../../../stores/agents';
+import { useUi } from '../../../stores/ui';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
+import { useArtifactFeedback } from '../feedbackStore';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
@@ -1242,6 +1244,81 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
     await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'agent_panel' }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
+  });
+
+  it('plans alongside an idle or working chat: no busy, both stay live, the Agent panel selects the plan and the dialog says the chat keeps going', async () => {
+    const chat = (
+      id: string,
+      status: AgentSummary['status'],
+      title = 'Add a Shipped column',
+      createdAt = now - 1000,
+    ) =>
+      AgentSummary.parse({
+        id,
+        projectId: 'oide',
+        title,
+        status,
+        mode: 'default',
+        model: 'sonnet',
+        workIn: 'artifact-folder',
+        artifactId: 'art-b',
+        createdAt,
+        updatedAt: now,
+      });
+    useUi.setState({ toasts: [] });
+    useArtifactFeedback.getState().reset();
+    useAgents.setState({ byId: { chat: chat('chat', 'running') } });
+    render(<Harness />);
+    const openDialog = async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /^Plan with an agent/ }).find((b) => !b.closest('aside'))!);
+      const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+      fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+      return dialog;
+    };
+    // Working: no Stop and plan, no replace warning; it keeps going.
+    let dialog = await openDialog();
+    expect(dialog.textContent).toContain(
+      'Add a Shipped column keeps going. Switch between conversations at the top of the Agent panel.',
+    );
+    expect(dialog.textContent).not.toMatch(/still working|Stop and plan/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header' }]),
+    );
+    await waitFor(() =>
+      expect(useUi.getState().toasts.some((t) => /Your other conversations keep going/.test(t.message))).toBe(
+        true,
+      ),
+    );
+    // Both live; the earlier one keeps its state; the panel selects the planning one.
+    expect(useAgents.getState().byId.chat?.status).toBe('running');
+    expect(useAgents.getState().byId['a-plan']).toBeTruthy();
+    expect(useArtifactFeedback.getState().conversation['art-b']).toBe('a-plan');
+    const tabs = await within(screen.getByRole('tablist', { name: 'Conversations' })).findAllByRole('tab');
+    expect(tabs.map((t) => [t.textContent?.replace(/,.*/, ''), t.getAttribute('aria-selected')])).toEqual([
+      ['Add a Shipped column', 'false'],
+      ['Plan: Add SSO', 'true'],
+    ]);
+
+    // At the cap (3 live): the dialog names the cap and one to end before Start, which is off.
+    planCalls.length = 0;
+    act(() =>
+      useAgents.setState({
+        byId: {
+          chat: chat('chat', 'running'),
+          idle: chat('idle', 'ready-for-review', 'Sort the cards', now - 500),
+          'a-plan': chat('a-plan', 'running', 'Plan: Add SSO', now),
+        },
+      }),
+    );
+    dialog = await openDialog();
+    expect(dialog.textContent).toMatch(
+      /already has 3 live conversations, the most at once\. End one first \("Sort the cards", for example\)/,
+    );
+    expect(
+      (within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(planCalls).toEqual([]);
   });
 
   it('takes screenshots pasted into the goal (removable; text still pastes) and sends them with the plan', async () => {

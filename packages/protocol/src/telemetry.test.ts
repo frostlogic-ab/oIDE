@@ -67,17 +67,23 @@ describe('telemetry catalogue', () => {
     expect(TELEMETRY_EVENT_NAMES).not.toContain('artifact_fetch_with_agent_started');
   });
 
-  it('board_plan_started says where Plan with an agent was opened (header or the Agent panel) and how many screenshots came, from main only', () => {
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', goal: 'Add SSO' })).toEqual({
+  it('board_plan_started says where Plan with an agent was opened (header or the Agent panel), how many screenshots came and how many conversations it started alongside, from main only', () => {
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', goal: 'Add SSO' })).toEqual({
       name: 'board_plan_started',
-      props: { context: '0', source: 'agent_panel', images: '1' },
+      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0' },
     });
-    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0' })).not.toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3 })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3, alongside: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: 2 })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1' }, 'renderer')).toBeNull();
+  });
+
+  it('artifact_agent_started says how many live conversations of the artifact it started alongside', () => {
+    expect(validateTelemetryEvent('artifact_agent_started', { kind: 'board', mode: 'auto', alongside: '1' })).toEqual({ name: 'artifact_agent_started', props: { kind: 'board', mode: 'auto', alongside: '1' } });
+    expect(validateTelemetryEvent('artifact_agent_started', { kind: 'board', mode: 'auto' })).toBeNull();
   });
 
   it('lets the renderer report only renderer events', () => {

@@ -8,6 +8,8 @@
  * Every value is parsed through the protocol schemas, so fixtures cannot drift from the contract.
  */
 import {
+  artifactConversationCapMessage,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
   AgentSummary,
   BUILTIN_HUMAN_PATHS,
   ArtifactMeta,
@@ -68,6 +70,8 @@ export interface LibraryMockContext {
   getAgent?: (id: string) => AgentSummary | undefined;
   /** Appends events to an agent's transcript (and emits them). */
   addEvents?: (agentId: string, events: Array<Record<string, unknown>>) => void;
+  /** Ends an artifact conversation (stopped if it works, then archived): Plan with an agent replaces it. */
+  endAgent?: (id: string) => void;
 }
 
 const MIN = 60_000;
@@ -322,6 +326,11 @@ const artifactSeed: MockArtifact[] = [
   ]),
   art({ id: 'art-webhook', title: 'Webhook retry design', kind: 'doc', projectId: 'billing-api', location: 'repo', version: 1, updatedAt: 0 }, WEBHOOK_MD, [
     ['user', 300],
+    // Earlier conversations of its Agent panel (wall.ts seedArtifactConversations): its History.
+    ['agent:arc-wh-limits', 260, 'Added retry limits'],
+    ['agent:arc-wh-limits', 250, 'Tightened the backoff table'],
+    ['user', 200, 'Edited by you'],
+    ['agent:arc-wh-summary', 140, 'Added a summary'],
     ['agent:a-webhook', 62, 'Documented the dead-letter queue'],
   ]),
   art({ id: 'art-invoice', title: 'Invoice page', kind: 'design', projectId: 'billing-api', location: 'app-data', version: 1, updatedAt: 0 }, INVOICE_HTML, [['user', 2000]]),
@@ -736,7 +745,19 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
    * entry a moment later (a visible line at the end) and is done. Its later messages go through the
    * ordinary agents.send of the mock bridge.
    */
-  const artifactAgents = new Map<string, string>();
+  const artifactAgents = new Map<string, string[]>();
+  /** An artifact's live conversations (several at once, up to the cap: ADR 0017). */
+  const liveConversations = (id: string): AgentSummary[] =>
+    (artifactAgents.get(id) ?? [])
+      .map((agentId) => (ctx.getAgent ? ctx.getAgent(agentId) : agentFor.get(agentId)))
+      .filter((x): x is AgentSummary => !!x && !x.archived);
+  const roomForConversation = (id: string) => {
+    const live = liveConversations(id);
+    if (live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS)
+      fail('busy', artifactConversationCapMessage(live[0]?.title));
+  };
+  const addConversation = (id: string, agentId: string) =>
+    artifactAgents.set(id, [...(artifactAgents.get(id) ?? []), agentId]);
   /** Repo artifacts: the version last committed (seeded ones start committed). */
   const committedVersion = new Map<string, number>();
   const mockRepoState = (meta: ArtifactMeta): ArtifactRepoState => {
@@ -823,11 +844,12 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'artifacts.planBoard': ({ id, projectId, goal, attachments, mode, model }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a kanban board.`);
-      const prev = artifactAgents.get(id);
-      if (prev && (ctx.getAgent ? ctx.getAgent(prev) : agentFor.get(prev))) fail('busy', 'This board already has an agent. Wait for it to finish, or archive it, then plan again.');
+      // As main: it starts alongside the board's live conversations, up to the cap.
+      roomForConversation(id);
       const runIn = a.meta.projectId ?? projectId;
       if (!runIn) fail('needs_project', 'Choose the project the artifact agent runs under.');
-      if (!boardPlanColumn(parseBoard(a.content))) fail('conflict', 'This board has no column for proposed cards.');
+      if (!boardPlanColumn(parseBoard(a.content)))
+        fail('conflict', 'This board has no column for proposed cards.');
       const agentId = newId('a-plan');
       const now = Date.now();
       const line = goal.replace(/\s+/g, ' ').trim();
@@ -846,7 +868,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         createdAt: now,
         updatedAt: now,
       });
-      artifactAgents.set(id, agentId);
+      addConversation(id, agentId);
       putAgent(summary);
       ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
       runPlanningAgent(a, agentId, goal);
@@ -854,16 +876,17 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     },
     'artifacts.startAgent': ({ id, projectId, text, mode, model }) => {
       const a = getArt(id);
-      const prev = artifactAgents.get(id);
-      if (prev && (ctx.getAgent ? ctx.getAgent(prev) : agentFor.get(prev))) fail('busy', 'This artifact already has an agent: send it a message instead.');
+      roomForConversation(id);
       const runIn = a.meta.projectId ?? projectId;
       if (!runIn) fail('needs_project', 'Pick the project whose settings the agent runs under.');
       const agentId = newId('a-artifact');
       const now = Date.now();
+      // As main (artifactAgentTitle): the first line of the first message, at most 60 characters.
+      const first = (text.split(/\r?\n/).find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim();
       const summary = AgentSummary.parse({
         id: agentId,
         projectId: runIn,
-        title: `Edit ${a.meta.title}`,
+        title: first ? (first.length > 60 ? `${first.slice(0, 59)}…` : first) : `Edit ${a.meta.title}`,
         status: 'running',
         mode: mode ?? 'acceptEdits',
         model: model?.model ?? 'opus',
@@ -875,7 +898,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         createdAt: now,
         updatedAt: now,
       });
-      artifactAgents.set(id, agentId);
+      addConversation(id, agentId);
       putAgent(summary);
       ctx.addEvents?.(agentId, [{ type: 'user-text', text }]);
       runArtifactAgent(a, agentId, text);

@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { ArtifactMeta, ArtifactUse, type AgentSummary } from '@oide/protocol';
+import {
+  ArtifactMeta,
+  ArtifactUse,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  type AgentSummary,
+} from '@oide/protocol';
 import {
   activeRetrieval,
   agentsUsing,
+  adjacentConversation,
   artifactAgentOf,
+  conversationTabs,
+  conversationToEnd,
+  NEW_CONVERSATION,
+  artifactConversations,
+  conversationCompare,
+  conversationVersionsLabel,
   buildFeedbackMessage,
   isAgentWorking,
   nextPinNumber,
@@ -192,16 +204,133 @@ describe('artifact editors model', () => {
 describe('artifact agent', () => {
   const agent = (id: string, extra: Partial<AgentSummary> = {}) => ({ id, artifactId: 'art-1', createdAt: 1, status: 'done', ...extra }) as AgentSummary;
 
-  it('picks the newest live agent of the artifact', () => {
-    expect(artifactAgentOf([agent('a', { createdAt: 1 }), agent('b', { createdAt: 5 }), agent('c', { createdAt: 9, artifactId: 'other' })], 'art-1')?.id).toBe('b');
-    expect(artifactAgentOf([agent('a', { createdAt: 9, archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } }), agent('b', { createdAt: 2 })], 'art-1')?.id).toBe('b');
-    expect(artifactAgentOf([agent('a', { artifactId: undefined })], 'art-1')).toBeUndefined();
+  it('lists the live conversations of the artifact, newest first, and selects the newest by default', () => {
+    const of = artifactAgentOf(
+      [
+        agent('a', { createdAt: 1 }),
+        agent('b', { createdAt: 5 }),
+        agent('c', { createdAt: 9, artifactId: 'other' }),
+      ],
+      'art-1',
+    );
+    expect(of.live.map((a) => a.id)).toEqual(['b', 'a']);
+    expect(of.selected?.id).toBe('b');
+    expect(of.composing).toBe(false);
+    expect(
+      artifactAgentOf(
+        [
+          agent('a', {
+            createdAt: 9,
+            archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false },
+          }),
+          agent('b', { createdAt: 2 }),
+        ],
+        'art-1',
+      ).selected?.id,
+    ).toBe('b');
+    expect(artifactAgentOf([agent('a', { artifactId: undefined })], 'art-1')).toEqual({
+      live: [],
+      composing: false,
+    });
+  });
+
+  it('keeps the selected conversation while it is live and falls back to the newest otherwise', () => {
+    const ended = { at: 1, reason: 'archived-by-user' as const, worktreeRemoved: false };
+    const live = [agent('chat', { createdAt: 1 }), agent('plan', { createdAt: 5 })];
+    expect(artifactAgentOf(live, 'art-1', 'chat').selected?.id).toBe('chat');
+    // Ended (archived), deleted (gone) or another artifact's: the newest.
+    expect(
+      artifactAgentOf([agent('chat', { createdAt: 1, archived: ended }), live[1]!], 'art-1', 'chat').selected
+        ?.id,
+    ).toBe('plan');
+    expect(artifactAgentOf(live, 'art-1', 'gone').selected?.id).toBe('plan');
+    expect(
+      artifactAgentOf([...live, agent('x', { createdAt: 9, artifactId: 'other' })], 'art-1', 'x').selected
+        ?.id,
+    ).toBe('plan');
+    // New conversation: nothing selected, the composer shows; at the cap it falls back to the newest.
+    expect(artifactAgentOf(live, 'art-1', NEW_CONVERSATION)).toEqual({
+      live: [live[1], live[0]],
+      composing: true,
+    });
+    const full = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS }, (_, i) =>
+      agent(`c${i}`, { createdAt: i }),
+    );
+    expect(artifactAgentOf(full, 'art-1', NEW_CONVERSATION)).toMatchObject({
+      composing: false,
+      selected: { id: `c${MAX_LIVE_ARTIFACT_CONVERSATIONS - 1}` },
+    });
+  });
+
+  it('orders the switcher oldest first, steps through it with wrap-around, and names one to end at the cap', () => {
+    const live = artifactAgentOf(
+      [
+        agent('a', { createdAt: 1, status: 'running' }),
+        agent('b', { createdAt: 2, status: 'done' }),
+        agent('c', { createdAt: 3 }),
+      ],
+      'art-1',
+    ).live;
+    const tabs = conversationTabs(live);
+    expect(tabs.map((a) => a.id)).toEqual(['a', 'b', 'c']);
+    expect(adjacentConversation(tabs, 'a', 1)?.id).toBe('b');
+    expect(adjacentConversation(tabs, 'c', 1)?.id).toBe('a');
+    expect(adjacentConversation(tabs, 'a', -1)?.id).toBe('c');
+    expect(adjacentConversation(tabs, undefined, 1)?.id).toBe('a');
+    expect(adjacentConversation(tabs, undefined, -1)?.id).toBe('c');
+    expect(adjacentConversation([], 'a', 1)).toBeUndefined();
+    // The oldest that is not on a turn (a is running).
+    expect(conversationToEnd(live)?.id).toBe('b');
+    expect(conversationToEnd([agent('x', { status: 'running' })])?.id).toBe('x');
   });
 
   it('knows when it is working', () => {
     expect(['queued', 'starting', 'running', 'needs-permission'].every((s) => isAgentWorking(s as AgentSummary['status']))).toBe(true);
     expect(isAgentWorking('done')).toBe(false);
     expect(isAgentWorking('stopped')).toBe(false);
+  });
+
+  it("lists the artifact's conversations for History, newest first, with the versions each wrote", () => {
+    const ended = { at: 1, reason: 'archived-by-user' as const, worktreeRemoved: false };
+    const versions = [
+      { version: 1, ts: 1, author: 'user' },
+      { version: 2, ts: 2, author: 'agent:old' },
+      { version: 3, ts: 3, author: 'agent:old' },
+      { version: 4, ts: 4, author: 'user' },
+      { version: 5, ts: 5, author: 'agent:now' },
+    ];
+    const rows = artifactConversations(
+      [agent('now', { createdAt: 9, status: 'running' }), agent('elsewhere', { createdAt: 10, artifactId: 'other' })],
+      [agent('old', { createdAt: 2, archived: ended }), agent('mid', { createdAt: 5, archived: ended }), agent('now', { createdAt: 9, archived: ended })],
+      'art-1',
+      versions,
+    );
+    expect(rows.map((r) => [r.agent.id, r.state])).toEqual([
+      ['now', 'live'],
+      ['mid', 'ended'],
+      ['old', 'ended'],
+    ]);
+    expect(rows[0]!.versions).toEqual({ first: 5, last: 5, count: 1 });
+    expect(rows[1]!.versions).toBeUndefined();
+    expect(conversationVersionsLabel(rows[2]!.versions)).toBe('v2–v3');
+    expect(conversationVersionsLabel(rows[0]!.versions)).toBe('v5');
+    // Compare: the version before its first write against its last.
+    expect(conversationCompare(rows[2]!.versions)).toEqual({ from: 1, to: 3 });
+    expect(conversationCompare(rows[0]!.versions)).toEqual({ from: 4, to: 5 });
+    expect(conversationCompare({ first: 1, last: 1, count: 1 })).toBeUndefined();
+    expect(conversationCompare(undefined)).toBeUndefined();
+    expect(artifactConversations([agent('idle', { status: 'done' })], [], 'art-1', [])[0]!.state).toBe(
+      'idle',
+    );
+    // Live ones at the top, even when an ended one is newer.
+    expect(
+      artifactConversations(
+        [agent('older-live', { createdAt: 1 })],
+        [agent('newer-ended', { createdAt: 9, archived: ended })],
+        'art-1',
+        [],
+      ).map((r) => r.agent.id),
+    ).toEqual(['older-live', 'newer-ended']);
   });
 });
 

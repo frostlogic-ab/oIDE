@@ -14,6 +14,7 @@ import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderR
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { titleFromGoal } from './agent-starter.js';
+import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
@@ -1175,9 +1176,10 @@ export class AgentsService {
     return this.contractSafe(s);
   }
 
-  listArchived(input: { projectId?: string; query?: string; limit: number; cursor?: { at: number; id: string } }): ArchivedPage {
-    // The Wall's Archived view: an artifact agent's earlier conversations belong to its artifact (ADR 0017, amendment 2026-12-07).
-    const page = this.o.store.agents.listArchived({ ...input, artifactAgents: false });
+  listArchived(input: { projectId?: string; artifactId?: string; query?: string; limit: number; cursor?: { at: number; id: string } }): ArchivedPage {
+    // The Wall's Archived view: an artifact agent's earlier conversations belong to its artifact (ADR 0017,
+    // amendment 2026-12-07); with `artifactId`, only those (the artifact's Agent panel › History).
+    const page = this.o.store.agents.listArchived(input.artifactId ? input : { ...input, artifactAgents: false });
     for (const sk of this.o.store.agents.skipped) this.o.ctx.log.warn('archived agent row unreadable; left out', sk);
     const items = page.records.flatMap((r) => (this.o.projects.get(r.projectId) ? (this.archivedSummary(r) ?? []) : []));
     for (const r of page.records) {
@@ -1218,6 +1220,8 @@ export class AgentsService {
     const p = this.o.projects.get(r.projectId);
     if (!p) throw new IpcError('Its project is not open in oIDE. Open the project first.', 'conflict');
     const summary = r.summary!;
+    // An artifact conversation comes back alongside the artifact's live ones, up to the cap (ADR 0017).
+    if (summary.artifactId) assertArtifactConversationRoom(liveArtifactAgents(this.list(), summary.artifactId));
     const wt = summary.worktreePath;
     const gone = Boolean(summary.archived?.worktreeRemoved) || (wt !== undefined && !existsSync(wt));
     const noSession = !summary.sessionId;

@@ -99,6 +99,11 @@ describe('archived agents repository', () => {
     const wall = s.agents.listArchived({ artifactAgents: false });
     expect(wall.total).toBe(2);
     expect(wall.records.map((r) => r.id)).toEqual(['work']);
+    // The artifact's History: only its own conversations.
+    const history = s.agents.listArchived({ artifactId: 'art-site' });
+    expect(history.total).toBe(1);
+    expect(history.records.map((r) => r.id)).toEqual(['chat']);
+    expect(s.agents.listArchived({ artifactId: 'art-other' }).total).toBe(0);
   });
 
   it('skips a row it cannot read and repairs a stale summary instead of failing the whole list', () => {

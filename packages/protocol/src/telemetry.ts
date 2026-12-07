@@ -574,8 +574,8 @@ export const TELEMETRY_EVENTS = {
   }),
   agent_unarchived: def({
     from: 'main',
-    question: 'Do people bring archived agents back to the Wall?',
-    props: z.object({}),
+    question: "Do people bring archived agents back to the Wall, and do they continue an artifact's earlier conversation from its Agent panel's History (`artifact`)?",
+    props: z.object({ artifact: z.boolean() }),
   }),
   agent_deleted: def({
     from: 'main',
@@ -1109,8 +1109,8 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), and how many screenshots do they paste or attach to the goal?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), how many screenshots do they paste or attach to the goal, and how often does planning start alongside the board's live conversations (`alongside`: how many were live)?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',
@@ -1126,8 +1126,9 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_agent_started: def({
     from: 'main',
-    question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',
-    props: z.object({ kind: ArtifactKind, mode: PermissionMode }),
+    question:
+      'Do people work on artifacts with an agent in the open view, on which kinds, in which permission mode, and how often do they start one alongside live conversations of the same artifact (`alongside`: how many were live)?',
+    props: z.object({ kind: ArtifactKind, mode: PermissionMode, alongside: CountBucket }),
   }),
   artifact_committed: def({
     from: 'main',

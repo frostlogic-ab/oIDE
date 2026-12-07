@@ -36,7 +36,7 @@ async function project(h: Harness) {
 const agentOf = async (h: Harness, id: string): Promise<AgentSummary | undefined> => (await h.call('agents.list', undefined)).find((a) => a.id === id);
 
 describe('artifact agent (main services, fake-claude)', () => {
-  it('starts in its own empty folder, bound to the artifact; one at a time; Spawn cannot make one', async () => {
+  it('starts in its own empty folder, bound to the artifact; up to three at a time; Spawn cannot make one', async () => {
     const h = await harness();
     const p = await project(h);
     const art = await h.call('artifacts.create', { title: 'Landing page', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Hi</h1>' });
@@ -47,8 +47,22 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(await h.fails('artifacts.startAgent', { id: 'nope', text: 'Hi' })).toBe('not_found');
 
     const a = await h.call('artifacts.startAgent', { id: art.id, text: 'Make the heading bigger.', mode: 'acceptEdits' });
-    expect(a).toMatchObject({ artifactId: art.id, workIn: 'artifact-folder', title: 'Edit Landing page', projectId: p.id, mode: 'acceptEdits' });
+    expect(a).toMatchObject({ artifactId: art.id, workIn: 'artifact-folder', title: 'Make the heading bigger.', projectId: p.id, mode: 'acceptEdits' });
+    // Several conversations at once (ADR 0017, amendment 2026-12-07): two more start alongside, a fourth is busy.
+    const second = await h.call('artifacts.startAgent', { id: art.id, text: 'Also a subtitle.', mode: 'acceptEdits' });
+    const third = await h.call('artifacts.startAgent', { id: art.id, text: 'And a footer.', mode: 'acceptEdits' });
+    expect([second.artifactId, third.artifactId]).toEqual([art.id, art.id]);
     expect(await h.fails('artifacts.startAgent', { id: art.id, text: 'Again' })).toBe('busy');
+    for (const extra of [second, third]) {
+      await waitFor(async () => {
+        const s = await agentOf(h, extra.id);
+        return s && s.status === 'ready-for-review' && s;
+      }, 'extra conversation idle');
+      await h.call('agents.archive', { agentId: extra.id });
+    }
+    // One ended: there is room again for Continue (agents.unarchive applies the same cap).
+    expect((await h.call('agents.unarchive', { agentId: third.id })).artifactId).toBe(art.id);
+    await h.call('agents.archive', { agentId: third.id });
 
     const idle = await waitFor(async () => {
       const s = await agentOf(h, a.id);
@@ -80,12 +94,45 @@ describe('artifact agent (main services, fake-claude)', () => {
     await h.call('agents.setModel', { agentId: a.id, model: 'opus', effort: 'high' });
     expect(await agentOf(h, a.id)).toMatchObject({ model: 'opus', effort: 'high' });
     expect(h.services.store.agents.get(a.id)?.spec.strategy.lead).toEqual({ model: 'opus', effort: 'high' });
-    expect(readdirSync(root)).toHaveLength(1);
+    // One folder per conversation (an ended one keeps its folder, so Continue resumes there).
+    expect(readdirSync(root).sort()).toEqual([a.id, second.id, third.id].sort());
 
     // Deleting the artifact archives its agent and deletes the agent's folder.
     await h.call('artifacts.delete', { id: art.id });
     await waitFor(async () => !(await agentOf(h, a.id)), 'agent archived');
     await waitFor(() => !existsSync(idle.worktreePath!), 'folder deleted');
+  }, 60_000);
+
+  it("History: ended conversations are listed for their artifact only, titled from their first message; Continue resumes the same CLI session", async () => {
+    const h = await harness();
+    const p = await project(h);
+    const art = await h.call('artifacts.create', { title: 'Notes', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Notes' });
+    const idleOf = (id: string) =>
+      waitFor(async () => {
+        const s = await agentOf(h, id);
+        return s && s.status === 'ready-for-review' && s;
+      }, 'artifact agent idle');
+    const first = await h.call('artifacts.startAgent', { id: art.id, text: 'Add a summary\nat the top' });
+    expect(first.title).toBe('Add a summary');
+    const idle = await idleOf(first.id);
+    expect(idle.sessionId).toBeTruthy();
+
+    // New conversation: the first one ends; the Wall's Archived view never lists it, its artifact's History does.
+    await h.call('agents.archive', { agentId: first.id });
+    const second = await h.call('artifacts.startAgent', { id: art.id, text: 'Shorten it' });
+    await idleOf(second.id);
+    expect((await h.call('agents.listArchived', {})).items.map((x) => x.id)).not.toContain(first.id);
+    expect((await h.call('agents.listArchived', { artifactId: art.id })).items.map((x) => x.id)).toEqual([first.id]);
+
+    // Continue the first: the current one ends first, then the first is back and resumes its own session in its own folder.
+    await h.call('agents.archive', { agentId: second.id });
+    expect((await h.call('agents.listArchived', { artifactId: art.id })).items.map((x) => x.id)).toEqual([second.id, first.id]);
+    const back = await h.call('agents.unarchive', { agentId: first.id });
+    expect(back.resumeBlocked).toBeUndefined();
+    expect(back.worktreePath).toBe(idle.worktreePath);
+    await h.call('agents.send', { agentId: first.id, message: { kind: 'text', text: 'Where were we?' } });
+    await waitFor(async () => (await agentOf(h, first.id))?.lastMessage === `Resumed session ${idle.sessionId}.`, 'resumed the same session');
+    expect((await h.call('agents.listArchived', { artifactId: art.id })).items.map((x) => x.id)).toEqual([second.id]);
   }, 60_000);
 
   it('its folder never becomes a worktree root, also after a restart', async () => {
@@ -130,7 +177,7 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(await h.fails('artifacts.commit', { id: art.id, agentId: 'not-its-agent' })).toBe('invalid_input');
 
     const out = await h.call('artifacts.commit', { id: art.id, agentId: asked.id });
-    expect(out.commit).toMatchObject({ message: 'Update the Site artifact', agent: 'Edit Site' });
+    expect(out.commit).toMatchObject({ message: 'Update the Site artifact', agent: 'Which colour should the heading be?' });
     expect(out.state).toMatchObject({ committable: true, changes: 0 });
     const files = git(p.path, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
     expect(files.length).toBeGreaterThan(0);

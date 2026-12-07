@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, ATTACHMENT_LIMITS, AgentSummary, answeredQuestionInput, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
+import { AGENT_TITLE_MAX, ATTACHMENT_LIMITS, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -43,6 +43,16 @@ describe('archive contract', () => {
     expect(() => AgentSummary.parse({ ...base, archived: { at: 5, reason: 'lost' } })).toThrow();
     expect(Commands['agents.listArchived'].input.parse({})).toEqual({ limit: 50 });
     expect(() => Commands['agents.listArchived'].input.parse({ limit: 1000 })).toThrow();
+    // The artifact Agent panel's History filters by artifact.
+    expect(Commands['agents.listArchived'].input.parse({ artifactId: 'art-1' })).toEqual({ artifactId: 'art-1', limit: 50 });
+    expect(() => Commands['agents.listArchived'].input.parse({ artifactId: '' })).toThrow();
+    // Plan with an agent starts alongside the board's conversations: no Stop and plan (an old `stop` is dropped).
+    expect(Commands['artifacts.planBoard'].input.parse({ id: 'b1', goal: 'Add SSO', stop: true })).toEqual({ id: 'b1', goal: 'Add SSO', context: [], source: 'header' });
+    // At most three live conversations per artifact (ADR 0017, amendment 2026-12-07).
+    expect(MAX_LIVE_ARTIFACT_CONVERSATIONS).toBe(3);
+    expect(artifactConversationCapMessage('Sort the cards')).toBe(
+      `This artifact already has 3 live conversations, the most at once. End one first ("Sort the cards", for example): its tab's menu at the top of the Agent panel › End conversation. It stays in History.`,
+    );
     expect(Commands['agents.deletePermanently'].output.parse({ deleted: true })).toEqual({ deleted: true });
     expect(Events['agents.archived'].parse(s).archived?.reason).toBe('merged');
   });

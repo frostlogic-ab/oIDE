@@ -5,12 +5,29 @@
  * artifact agent in planning mode (`artifacts.planBoard`) with a brief it builds itself. The agent reads
  * the project read-only and adds cards to the board's first column without a role; nothing reaches the
  * queue or starts until a person moves it there.
+ *
+ * The planning agent starts alongside the board's live conversations (ADR 0017, amendment 2026-12-07):
+ * they keep going, and the dialog says so and where to switch. At `MAX_LIVE_ARTIFACT_CONVERSATIONS` it
+ * says which one to end first, before Start (which is off).
  */
 import { useRef, useState } from 'react';
-import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type BoardPlanSource, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
+import {
+  artifactConversationCapMessage,
+  BOARD_PLAN_LIMITS,
+  boardPlanColumn,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  resolveRoles,
+  type AgentSummary,
+  type BoardPlanSource,
+  type ArtifactMeta,
+  type ContextChip,
+  type KanbanBoard,
+} from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { useArtifactAgent } from '../AgentPanel';
+import { conversationTabs, conversationToEnd } from '../model';
 import { ContextChips } from '../../Spawn/components/ContextChips';
 
 export interface PlanDialogProps {
@@ -19,8 +36,8 @@ export interface PlanDialogProps {
   /** Where it was opened: the board header (default) or the Agent panel's empty state (telemetry only). */
   source?: BoardPlanSource;
   onClose: () => void;
-  /** The planning agent started (the board's Agent panel shows it). */
-  onStarted: (agent: AgentSummary) => void;
+  /** The planning agent started (the board's Agent panel selects it); `alongside`: the live conversations that keep going. */
+  onStarted: (agent: AgentSummary, alongside: readonly AgentSummary[]) => void;
 }
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
@@ -32,9 +49,12 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
   const [error, setError] = useState<string | null>(null);
   const goalRef = useRef<HTMLTextAreaElement>(null);
   const atts = useAttachments({ disabled: busy });
+  // The board's live conversations keep going next to the planning one, up to the cap.
+  const { live } = useArtifactAgent(meta.id);
+  const full = live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS;
   const column = boardPlanColumn(board);
   const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-  const canStart = !!column && !!meta.projectId && goal.trim() !== '' && !busy && !atts.busy;
+  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy;
 
   const start = async () => {
     if (!canStart) return;
@@ -48,8 +68,12 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
         source,
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
       });
-      onStarted(agent);
+      onStarted(
+        agent,
+        live.filter((a) => a.id !== agent.id),
+      );
     } catch (err) {
+      // `busy`: another conversation started between the dialog's render and Start (main names the cap).
       setError(ipcErrorMessage(err));
       setBusy(false);
     }
@@ -128,6 +152,17 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
             Every column is the queue or done. Add a column for proposed cards first (Columns and properties).
           </p>
         )}
+        {full ? (
+          <p role="alert" className="m-0 text-[12.5px] text-warn">
+            {artifactConversationCapMessage(conversationToEnd(live)?.title)}
+          </p>
+        ) : (
+          live.length > 0 && (
+            <p role="status" className="m-0 text-[12.5px] text-ink-2">
+              <KeepsGoing live={live} /> Switch between conversations at the top of the Agent panel.
+            </p>
+          )
+        )}
         {error && (
           <p role="alert" className="m-0 text-[12.5px] text-bad">
             {error}
@@ -135,5 +170,21 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
         )}
       </form>
     </Dialog>
+  );
+}
+
+/** "**A** keeps going." / "**A** and **B** keep going." (oldest first, as the switcher's tabs). */
+function KeepsGoing({ live }: { live: readonly AgentSummary[] }) {
+  const tabs = conversationTabs(live);
+  return (
+    <>
+      {tabs.map((a, i) => (
+        <span key={a.id}>
+          {i > 0 && (i === tabs.length - 1 ? ' and ' : ', ')}
+          <strong className="text-ink-2 font-semibold">{a.title}</strong>
+        </span>
+      ))}
+      {tabs.length === 1 ? ' keeps going.' : ' keep going.'}
+    </>
   );
 }

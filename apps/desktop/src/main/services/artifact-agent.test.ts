@@ -2,8 +2,8 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultBoard, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
-import { ArtifactAgentService, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
+import { defaultBoard, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
 
 const PROJECT = join('/work', 'site');
 const meta = (over: Partial<ArtifactMeta> = {}): ArtifactMeta =>
@@ -115,7 +115,11 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
   function planner(opts: { agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions' } = {}) {
     const project = mkdtempSync(join(tmpdir(), 'oide-plan-svc-'));
-    const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'planner', title: spec.title, artifactId: 'board-1', boardPlan: true })]);
+    const order: string[] = [];
+    const spawn = vi.fn(async (spec: AgentSpecInput) => {
+      order.push('spawn');
+      return [agent({ id: 'planner', title: spec.title, artifactId: 'board-1', boardPlan: true })];
+    });
     const track = vi.fn();
     const svc = new ArtifactAgentService({
       metaOf: (id) => (id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : boardMeta),
@@ -126,7 +130,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       track,
       plan: { readBoard: async () => ({ board: opts.board ?? defaultBoard() }), projectPath: () => project },
     });
-    return { svc, spawn, track, project };
+    return { svc, spawn, order, track, project };
   }
 
   it('starts the board agent in planning mode with the brief, the context inside the project, never in Bypass', async () => {
@@ -144,7 +148,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '0' });
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
@@ -157,18 +161,102 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     const spec = spawn.mock.calls[0]![0];
     expect(spec.attachments).toEqual([image, { ...image, name: 'error.png' }]);
     expect(spec.goal).toContain('The person attached 2 screenshots with the goal');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', alongside: '0' });
   });
 
-  it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {
+  it('refuses files outside the project, a board with no plan column and other kinds', async () => {
     const outside = planner();
     await expect(code(outside.svc.plan({ id: 'board-1', goal: 'x', context: [{ kind: 'file', path: '../secrets.txt' }] }))).resolves.toBe('invalid_input');
     await expect(code(outside.svc.plan({ id: 'board-1', goal: 'x', context: [{ kind: 'file', path: join(outside.project, 'a.ts') }] }))).resolves.toBe('invalid_input');
     expect(outside.spawn).not.toHaveBeenCalled();
-    await expect(code(planner({ agents: [agent({ artifactId: 'board-1', title: 'Edit Backlog' })] }).svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('busy');
     const b = defaultBoard();
     const allRoles = { ...b, columns: b.columns.filter((c) => c.name === 'Approved' || c.name === 'Shipped') };
     allRoles.roles = { queue: allRoles.columns[0]!.id, done: [allRoles.columns[1]!.id] };
-    await expect(code(planner({ board: allRoles }).svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('conflict');
+    const noColumn = planner({ board: allRoles, agents: [agent({ artifactId: 'board-1', status: 'ready-for-review' })] });
+    await expect(code(noColumn.svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('conflict');
+    expect(noColumn.spawn).not.toHaveBeenCalled();
+  });
+
+  it('starts alongside an idle or a working conversation: nothing is stopped or ended, no busy', async () => {
+    for (const status of ['ready-for-review', 'running', 'needs-permission'] as const) {
+      const { svc, spawn, order, track } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', title: 'Add a Shipped column', status })] });
+      const out = await svc.plan({ id: 'board-1', goal: 'Add SSO' });
+      expect(out.id).toBe('planner');
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(order).toEqual(['spawn']);
+      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1' });
+    }
+  });
+
+  it(`refuses a plan with busy at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations, naming the cap and one to end`, async () => {
+    const live = [
+      agent({ id: 'c1', artifactId: 'board-1', title: 'Oldest chat', status: 'running', createdAt: 1 }),
+      agent({ id: 'c2', artifactId: 'board-1', title: 'Idle chat', status: 'ready-for-review', createdAt: 2 }),
+      agent({ id: 'c3', artifactId: 'board-1', title: 'Plan: SSO', status: 'running', createdAt: 3 }),
+      // Ended ones and other artifacts' do not count.
+      agent({ id: 'old', artifactId: 'board-1', archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } }),
+      agent({ id: 'x', artifactId: 'other' }),
+    ];
+    const { svc, spawn } = planner({ agents: live });
+    const err = await svc.plan({ id: 'board-1', goal: 'Add SSO' }).then(
+      () => undefined,
+      (e: Error & { code?: string }) => e,
+    );
+    expect(err?.code).toBe('busy');
+    expect(err?.message).toMatch(/already has 3 live conversations/);
+    expect(err?.message).toMatch(/"Idle chat"/);
+    expect(err?.message).toMatch(/End conversation/);
+    expect(spawn).not.toHaveBeenCalled();
+    // Two live: a third plan starts.
+    await expect(code(planner({ agents: live.slice(1) }).svc.plan({ id: 'board-1', goal: 'Add SSO' }))).resolves.toBe('ok');
+  });
+});
+
+describe('ArtifactAgentService.start (the Agent panel)', () => {
+  function starter(agents: AgentSummary[]) {
+    const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'new', title: spec.title })]);
+    const track = vi.fn();
+    const svc = new ArtifactAgentService({
+      metaOf: () => meta(),
+      agents: () => agents,
+      spawn,
+      hasProject: (id) => id === 'p1',
+      defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+      track,
+    });
+    return { svc, spawn, track };
+  }
+
+  it('starts a new conversation alongside a live one (idle or working)', async () => {
+    for (const status of ['ready-for-review', 'running'] as const) {
+      const { svc, spawn, track } = starter([agent({ id: 'chat', status })]);
+      const out = await svc.start({ id: 'art-1', text: 'Make the header blue' });
+      expect(out.id).toBe('new');
+      expect(spawn.mock.calls[0]![0]).toMatchObject({ title: 'Make the header blue', artifactId: 'art-1', workIn: 'artifact-folder' });
+      expect(track).toHaveBeenCalledWith('artifact_agent_started', { kind: 'design', mode: 'auto', alongside: '1' });
+    }
+  });
+
+  it(`is refused with busy at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations`, async () => {
+    const live = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS }, (_, i) => agent({ id: `c${i}`, title: `Chat ${i}`, status: 'running', createdAt: i }));
+    const { svc, spawn } = starter(live);
+    await expect(svc.start({ id: 'art-1', text: 'x' })).rejects.toMatchObject({ code: 'busy', message: expect.stringMatching(/already has 3 live conversations.*"Chat 0"/) });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe('artifactAgentTitle (History rows)', () => {
+  it('is the first line of the first message, at most 60 characters', () => {
+    expect(artifactAgentTitle({ title: 'Backlog' }, 'Add a Shipped column\nafter Done, please')).toBe('Add a Shipped column');
+    expect(artifactAgentTitle({ title: 'Backlog' }, '\r\n\n  Sort   the   cards  \n')).toBe('Sort the cards');
+    const long = artifactAgentTitle({ title: 'Backlog' }, 'Rewrite every card in the Proposed column so that each one has acceptance criteria');
+    expect([...long].length).toBeLessThanOrEqual(60);
+    expect(long.endsWith('…')).toBe(true);
+    expect(long.startsWith('Rewrite every card in the Proposed column')).toBe(true);
+  });
+
+  it('falls back to "Edit <artifact>" when the message has no words', () => {
+    expect(artifactAgentTitle({ title: 'Landing' }, '   ')).toBe('Edit Landing');
+    expect(artifactAgentTitle({ title: 'Landing' })).toBe('Edit Landing');
   });
 });

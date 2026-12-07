@@ -52,20 +52,25 @@ export function Rail({ active }: { active: RailItemId }) {
 /**
  * Artifacts, marked while an artifact agent waits for a permission or an answer: artifact agents are
  * not on the Wall (ADR 0017, amendment 2026-12-07), so this is where the person sees one blocks. Then a
- * click opens the (oldest) waiting agent's artifact with the prompt in its Agent panel.
+ * click opens the (oldest) waiting agent's artifact with that conversation and its prompt in the Agent panel.
  */
 function ArtifactsRailButton({ item, active }: { item: RailItem; active: boolean }) {
   const waiting = useArtifactAgentsWaiting();
   const first = useAgents((s) => {
     for (const id of s.order) {
       const a = s.byId[id];
-      if (a && artifactAgentWaits(a)) return a.artifactId;
+      if (a && artifactAgentWaits(a)) return a;
     }
     return undefined;
   });
   const label = waiting ? `${item.label}: ${waiting === 1 ? 'an artifact agent needs you' : `${waiting} artifact agents need you`}` : item.label;
   return (
-    <RailButton item={item} active={active} label={label} onClick={first ? () => openArtifactAgent(first) : undefined}>
+    <RailButton
+      item={item}
+      active={active}
+      label={label}
+      onClick={first?.artifactId ? () => openArtifactAgent(first.artifactId!, first.id) : undefined}
+    >
       {waiting > 0 && (
         <span aria-hidden="true" data-testid="rail-artifacts-needs" className="absolute top-0.5 right-0.5 min-w-4 h-4 px-1 box-border rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold text-center">
           {waiting}

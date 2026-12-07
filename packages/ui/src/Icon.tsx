@@ -244,6 +244,14 @@ const P = {
     </>
   ),
   /** Extra: Discard changes (VS Code's curved arrow back). */
+  /** Extra: History (an artifact's earlier conversations): a clock with a back arrow. */
+  history: (
+    <>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" />
+      <path d="M3 3.5V8h4.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
   undo: (
     <>
       <path d="M9 14L4 9l5-5" />

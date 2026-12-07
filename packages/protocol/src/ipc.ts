@@ -269,10 +269,15 @@ export const Commands = {
   'agents.archive': cmd(z.object({ agentId: Id }), AgentSummary),
   /** Back to the Wall; resumable when its session and worktree still exist (else `resumeBlocked`). */
   'agents.unarchive': cmd(z.object({ agentId: Id }), AgentSummary),
-  /** Archived agents, most recently archived first, paged with `cursor` (the last item's `archived.at` and id). */
+  /**
+   * Archived agents, most recently archived first, paged with `cursor` (the last item's `archived.at` and id).
+   * Without `artifactId`: the Wall's Archived view, which leaves out artifact agents' earlier conversations.
+   * With it: only that artifact's earlier conversations (its Agent panel's History, ADR 0017).
+   */
   'agents.listArchived': cmd(
     z.object({
       projectId: Id.optional(),
+      artifactId: Id.optional(),
       query: z.string().max(200).optional(),
       limit: z.number().int().min(1).max(200).default(50),
       cursor: z.object({ at: z.number(), id: Id }).optional(),
@@ -971,10 +976,10 @@ export const Commands = {
   /**
    * The artifact agent (Artifacts › open view): starts an agent that edits this artifact's files (and
    * only this artifact's) through oIDE's MCP artifact tools, with the user's first direction. It works
-   * in an empty scratch folder of its own, never in a repo, and is queued behind Max running like any
-   * agent. `projectId` is the project whose settings it runs under when the artifact has none
-   * (`needs_project` otherwise). Refused with `busy` while the artifact already has a live agent:
-   * send that one a message instead.
+   * in an empty scratch folder of its own, never in a repo, and takes no Max running slot (ADR 0017).
+   * `projectId` is the project whose settings it runs under when the artifact has none
+   * (`needs_project` otherwise). It starts alongside the artifact's other live conversations; refused
+   * with `busy` when the artifact already has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live ones.
    */
   'artifacts.startAgent': cmd(
     z.object({
@@ -995,9 +1000,9 @@ export const Commands = {
    * and may only add cards to the board's first column without a role and set what they wait for
    * (main checks every board_update it makes). `context`: files of the project (relative paths, checked
    * inside the project) and artifacts. `attachments`: as for `artifacts.startAgent` (main re-checks
-   * them when it spawns). Claude Code only. Refused with `busy` while the board already
-   * has a live agent, `needs_project` without a project, `conflict` when the board has no column for
-   * proposed cards.
+   * them when it spawns). Claude Code only. Refused with `needs_project` without a project, `conflict`
+   * when the board has no column for proposed cards. It starts alongside the board's live conversations
+   * (they keep going); refused with `busy` when the board already has `MAX_LIVE_ARTIFACT_CONVERSATIONS`.
    */
   'artifacts.planBoard': cmd(
     z.object({

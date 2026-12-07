@@ -30,7 +30,7 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedProjects, wallHandlers, wallMockMode } from './wall';
+import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
 
@@ -46,6 +46,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // `?wall=states|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
   const wallMode = wallMockMode();
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
+  for (const a of seedLiveArtifactConversations(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
   // `?prfix=held`: a-webhook's PR conflicts with main and it is over its budget, so PR auto-fix could not send it the conflicts (Review).
   const webhook = agents.get('a-webhook');
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('prfix') === 'held' && webhook) {
@@ -59,7 +60,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   }
   const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents }).map(([k, v]) => [k, [...v]]));
   // Wall › Archived: a few finished agents (dev:web), newest first.
-  const archived = new Map<string, AgentSummary>(seedArchived(fx.agents).map((a) => [a.id, a]));
+  const archived = new Map<string, AgentSummary>([...seedArchived(fx.agents), ...seedArtifactConversations()].map((a) => [a.id, a]));
   let scope: Scope = 'all';
   // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
   let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });
@@ -331,10 +332,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       emit('agents.summary', s);
       return s;
     },
-    'agents.listArchived': ({ projectId, query, limit = 50, cursor }) => {
+    'agents.listArchived': ({ projectId, artifactId, query, limit = 50, cursor }) => {
       const q = query?.trim().toLowerCase();
       const all = [...archived.values()]
-        .filter((a) => !a.artifactId && (!projectId || a.projectId === projectId) && (!q || a.title.toLowerCase().includes(q)))
+        .filter((a) => (artifactId ? a.artifactId === artifactId : !a.artifactId) && (!projectId || a.projectId === projectId) && (!q || a.title.toLowerCase().includes(q)))
         .sort((a, b) => b.archived!.at - a.archived!.at || (b.id < a.id ? -1 : 1));
       const start = cursor ? all.findIndex((a) => a.id === cursor.id) + 1 : 0;
       const items = all.slice(start, start + limit);
@@ -497,6 +498,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
         emit('agents.summary', a);
       },
       getAgent: (id) => agents.get(id),
+      endAgent: (id) => {
+        const a = agents.get(id);
+        if (!a) return;
+        const working = ['running', 'starting', 'needs-permission', 'queued'].includes(a.status);
+        const s: AgentSummary = { ...a, status: working ? 'stopped' : a.status, archived: { at: Date.now(), reason: 'archived-by-user', worktreeRemoved: false }, updatedAt: Date.now() };
+        agents.delete(id);
+        archived.set(id, s);
+        emit('agents.archived', s);
+      },
       addEvents: (agentId, raw) => {
         const list = events.get(agentId) ?? [];
         const parsed = raw.map((e, i) => AgentEvent.parse({ ...e, agentId, seq: (list[list.length - 1]?.seq ?? -1) + 1 + i, ts: Date.now() }));
