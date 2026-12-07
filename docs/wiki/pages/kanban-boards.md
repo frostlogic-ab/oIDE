@@ -623,6 +623,32 @@ Search cards (`boardModel.ts` `filterCards`) matches every word of the query in 
 title, description and property values ("gate flaky" finds "Flaky checks: … the gate"), through the shared
 `lib/search.ts` the Wall, Settings and the Marketplace use.
 
+### Deleting cards
+
+A card is deleted from the open card (trash button) or from a tile's ⋯ menu (**Delete card**, right under
+the Move to … items). Both ask first with the same dialog (`DeleteCardDialog.tsx`): "Delete <title>?",
+"The card, its description and comments go. Restore an older version from History to get it back.",
+Cancel / Delete card. Only Delete card sends `delete_card`; the screen reader hears "Deleted <title>.".
+From the tile menu, focus then goes to the next card in the column (or the previous one, or the column's
+New card button when it was the last). There is no undo beyond restoring a board version from History.
+
+### Collapsing columns
+
+A long column (a done column grows without limit) can collapse to a 40px strip: from the column menu
+(**Collapse** / **Expand**) or the chevron button in its header. The buttons are `<button>`s with
+`aria-label` ("Collapse <name>", "Expand <name>") and `aria-expanded`. The strip shows the column's colour,
+its name written vertically, its card count and, while searching, how many of its cards match.
+
+- **A view preference, not board content.** Which columns are collapsed is kept in the renderer
+  (`collapsedColumns.ts`, a small zustand store persisted to `localStorage` under
+  `oide.board.collapsedColumns`, board id → column ids, at most 200 boards). It survives closing the board
+  and restarting oIDE, is per computer, and never goes into the board file: no operation, no new board
+  version, nothing an agent sees. A deleted column's id stays in the list harmlessly.
+- **Cards still go there.** A card dropped on a strip goes to the bottom of that column; Alt+←/→ and
+  **Move to …** move into a collapsed column too (focus then goes to its Expand button, and the
+  announcement adds "The column is collapsed."). **New card** from the strip's menu expands it first.
+- Telemetry: `board_column_collapsed { role, cards }` on each collapse ([telemetry](telemetry.md)).
+
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
 `packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),
 `test/security/board-access.test.ts` (agents cannot set sources), `test/security/board-approval.test.ts` (every forgery path),
