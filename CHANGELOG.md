@@ -10,6 +10,46 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.3.0](https://github.com/frostlogic-ab/oIDE/compare/v1.2.0...v1.3.0) (2026-12-07)
+
+
+### Added
+
+* **artifacts:** agents never overwrite a version they have not read ([38fa488](https://github.com/frostlogic-ab/oIDE/commit/38fa488f6b8c94b7d2d51d7220b8ae97fc3d881f))
+* **artifacts:** artifact agents read their project's folder ([ce2246f](https://github.com/frostlogic-ab/oIDE/commit/ce2246f0978ae3c3446a477eb67101d561a7a8a8))
+* **artifacts:** board header as an identity row and a status strip ([3ff20b6](https://github.com/frostlogic-ab/oIDE/commit/3ff20b6d2f80426a57657ba63f94c7c3cc4e42b5))
+* **autopilot:** fix main on its own: a fixer card Autopilot starts despite the hold ([8e6800b](https://github.com/frostlogic-ab/oIDE/commit/8e6800bf84e625442ce285120a4867fe559643d2))
+* **autopilot:** red CI on main goes through the fixer path ([9103765](https://github.com/frostlogic-ab/oIDE/commit/910376535f3b9778dce1b985c327a3a2055cda50))
+* **autopilot:** status bar names the board or project that holds, popover lists every board ([f3944a3](https://github.com/frostlogic-ab/oIDE/commit/f3944a317230de68d632bec8c01f744039b7a3b5))
+* **autopilot:** status bar, card approval line and settings for Fix main on its own, with tests ([7c2989d](https://github.com/frostlogic-ab/oIDE/commit/7c2989db6ace3e019d85caf5c96d0108687b7501))
+* **autopilot:** wrap the popover's hold text; mock demos for several boards ([ebdfc11](https://github.com/frostlogic-ab/oIDE/commit/ebdfc11dc1d7c53c4547201bc10822ee4626842b))
+* **board:** confirm Delete card from the tile menu; collapsible columns ([2258a57](https://github.com/frostlogic-ab/oIDE/commit/2258a57f595e7a60fe74aa95962295ed3bb85234))
+* **boards:** Agent panel points whole features to Plan with an agent ([318cce1](https://github.com/frostlogic-ab/oIDE/commit/318cce12d6918584553d3f7c1c65eb356242c7eb))
+* **files:** in-app dialogs replace window.confirm for unsaved tabs and running terminals ([ac188f4](https://github.com/frostlogic-ab/oIDE/commit/ac188f40c68cb9d1502ad1fb6973c715a5e59dee))
+* **search:** match every word in Settings, board cards and Marketplace; land on the matching setting ([30be9c6](https://github.com/frostlogic-ab/oIDE/commit/30be9c6acde619d51e03b4d64034c7e4dac726d8))
+* **spawn:** take the person to the first field with an error ([ecd3d90](https://github.com/frostlogic-ab/oIDE/commit/ecd3d9047937e0745c0403184dcfd9daefd2579b))
+* **status-bar:** one Agent CLIs chip, Autopilot and Landing that give way, a right side that never clips ([5d381a9](https://github.com/frostlogic-ab/oIDE/commit/5d381a99f54a1a7053ae3fa43ef334ac4eeac9b9))
+* **telemetry:** main_fix says which red signal brought the fixer (checks, ci or both) ([c81f2e1](https://github.com/frostlogic-ab/oIDE/commit/c81f2e1a42102957ca8f1288bb360d3c7f1b14d6))
+
+
+### Fixed
+
+* **artifacts:** render design thumbnails at 1280x800 on small Windows screens ([31633f4](https://github.com/frostlogic-ab/oIDE/commit/31633f4da92e94e5c350d522e8a2ed651b504992))
+* **artifacts:** the project is no working directory of an artifact agent ([04edd70](https://github.com/frostlogic-ab/oIDE/commit/04edd70884d3a2bfc8578b410be16e354a0ff2d8))
+* **autopilot:** a landed CI fixer fails on red CI on its merge commit, never a second fixer ([07a8d05](https://github.com/frostlogic-ab/oIDE/commit/07a8d0514b43442b0f992a98a8cb0b8a8109bda2))
+* **autopilot:** the hold on main ends without a restart ([fc7c3f0](https://github.com/frostlogic-ab/oIDE/commit/fc7c3f035c62c611a56f323ece79520dba4ae85e))
+* **board:** inset the Plan with an agent form to match the description and footer ([d2a58c8](https://github.com/frostlogic-ab/oIDE/commit/d2a58c880cd0e42a8b8f68243807d53a7a691967))
+* **e2e:** capture at the requested size on small screens; cascade spec follows the real display ([dbdec98](https://github.com/frostlogic-ab/oIDE/commit/dbdec986e10b26adaaa5f10de2bafe4184b9390c))
+* **e2e:** make the macOS e2e telemetry and verification-gate specs pass; CI ok rejects abandoned jobs ([7f1bd37](https://github.com/frostlogic-ab/oIDE/commit/7f1bd37bcf34907caafdc622a57774c020d97a05))
+* **focus:** chat links open in the system browser ([ef1e986](https://github.com/frostlogic-ab/oIDE/commit/ef1e9862687a19adb60640a62cda4fe3dc834e27))
+* **git:** bound keep-current conflict resends, keep a person's Stop, held reason only for unsent heads ([4fc67f0](https://github.com/frostlogic-ab/oIDE/commit/4fc67f07735f74d297997375baaa0c36e2c3c715))
+* **git:** clear a stale merge-conflict mark and say why a PR conflict fix was not sent ([3efbb58](https://github.com/frostlogic-ab/oIDE/commit/3efbb58563877c25ff27b0bfad956d8a455d8b1b))
+* **main-ci:** pass over main runs that failed only on jobs no runner took ([b1efb71](https://github.com/frostlogic-ab/oIDE/commit/b1efb71d9cda4a410330cd995464bd027b56c1fa))
+* **spawn:** a removed account no longer blocks a custom lead model ([62df61a](https://github.com/frostlogic-ab/oIDE/commit/62df61a1e8fe2e8ae2b378faae89c1ebc742e07c))
+* **spawn:** run on the default account when the last extra account was removed ([46b626c](https://github.com/frostlogic-ab/oIDE/commit/46b626c8ed75f2cf9f05fc4f6afda51e3ceca70f))
+* **ui:** scroll the center Dialog body so footer actions stay on a short window ([94dd8b7](https://github.com/frostlogic-ab/oIDE/commit/94dd8b793188ce3130e74344cb787409ab71e2bd))
+* **worktrees:** delete worktree folders in a helper process, after a move into a trash folder ([3ba06c9](https://github.com/frostlogic-ab/oIDE/commit/3ba06c9dec12605b01eabe39a67ab5410dcdae31))
+
 ## [1.2.0](https://github.com/frostlogic-ab/oIDE/compare/v1.1.0...v1.2.0) (2026-12-06)
 
 
