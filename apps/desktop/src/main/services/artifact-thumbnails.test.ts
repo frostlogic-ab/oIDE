@@ -35,7 +35,8 @@ describe('ArtifactThumbnails', () => {
 
     const first = await thumbs.get(a.id);
     expect(first).toEqual({ type: 'image', url: `data:image/jpeg;base64,${JPEG.toString('base64')}`, version: 1 });
-    expect(snapshot).toHaveBeenCalledWith(`oide-artifact://${a.id}/index.html`);
+    // A picture, not something to edit: served without the source map (ADR 0046).
+    expect(snapshot).toHaveBeenCalledWith(`oide-artifact://${a.id}/index.html?oide-map=off`);
     expect(onSnapshot).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'ok', react: false }));
     expect(await thumbs.get(a.id)).toEqual(first);
     // A fresh service (oIDE restarted) reads the same file.

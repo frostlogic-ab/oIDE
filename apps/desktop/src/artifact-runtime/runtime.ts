@@ -5,6 +5,10 @@
  * origin, CSP with no network and no eval): it reads the design's source from the page main
  * generated (`#oide-src`, JSON), compiles it with Sucrase, runs it through an inline <script> and
  * renders its component into `#root`. Tailwind's browser build styles utility classes offline.
+ *
+ * Source map (ADR 0046): unless the page says `data-map="off"` (thumbnails, captures), the design is
+ * compiled with `jsxDEV` calls and every host element gets `data-oide-src="<file>:<line>:<column>"`,
+ * `<file>` being the design's entry (`data-file`).
  */
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
@@ -13,7 +17,7 @@ import * as JsxRuntime from 'react/jsx-runtime';
 import * as Lucide from 'lucide-react';
 import * as Recharts from 'recharts';
 import '@tailwindcss/browser';
-import { asCommonJs, compileDesign, makeRequire, pickComponent, UnsupportedImportError, wrapForScript } from './compile.js';
+import { asCommonJs, compileDesign, makeJsxDevRuntime, makeRequire, pickComponent, UnsupportedImportError, wrapForScript } from './compile.js';
 
 const HOOK = '__oideDefine';
 
@@ -78,9 +82,12 @@ function boot(): void {
     showProblem('The design could not be read.');
     return;
   }
+  const file = (el?.getAttribute('data-file') || 'App.jsx').slice(0, 200);
+  const sourceMap = el?.getAttribute('data-map') !== 'off';
+  const modules = { ...MODULES, 'react/jsx-dev-runtime': asCommonJs(makeJsxDevRuntime(JsxRuntime, file)) };
   let code: string;
   try {
-    code = compileDesign(source);
+    code = compileDesign(source, { sourceMap });
   } catch (err) {
     showProblem("The design's code has an error.", String((err as Error)?.message ?? err));
     return;
@@ -92,7 +99,7 @@ function boot(): void {
   w[HOOK] = (factory: (require: (s: string) => unknown, module: unknown, exports: unknown) => void) => {
     ran = true;
     try {
-      factory(makeRequire(MODULES), module, module.exports);
+      factory(makeRequire(modules), module, module.exports);
     } catch (err) {
       failure = err;
     }

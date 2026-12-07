@@ -252,6 +252,11 @@ generates, with the source as JSON (`<`, U+2028, U+2029 escaped so it can't clos
 falls through to `resolveArtifactUrl` and its checks. Same CSP and headers; the runtime needs no eval and no
 network.
 
+The preview's source map ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md)) adds
+`data-oide-src` attributes to the served copy only (values escaped; the stored file is never written). The
+`src` a picker posts comes from page code and is untrusted: `PreviewPicked` bounds it, and main must
+resolve it with `locateSource` against the current file text before any edit (no start tag there: refused).
+
 ## Extension panel isolation
 
 Extension panels and artifact viewers (`contributes.panels`, `contributes.artifactTypes`) never run

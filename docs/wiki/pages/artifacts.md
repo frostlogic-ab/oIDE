@@ -266,6 +266,28 @@ on }`; then it outlines the hovered element, swallows pointer and click events, 
 `oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers. It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.
 
+**Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
+`services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit
+(the Design panel) can write the design's own file. For an HTML page, `withFrameScripts(html, path)`
+parses the served copy with parse5 (`sourceCodeLocationInfo`) and adds `data-oide-src="<path>:<offset>"`
+right after each start tag's name, where `<offset>` is the UTF-16 index of the tag's `<` in the file as
+read (`readFile(…, 'utf8')`). Only tags written in the file get one: the parser's own `<html>`, `<head>`,
+`<body>` and `<tbody>` do not. Ours comes first, so it overrides a `data-oide-src` the page writes
+itself. The stored file never changes. A page over `SOURCE_MAP_MAX_BYTES` (2 MB) is served without the
+map. For a React design the generated page passes `data-file` (the entry) and `data-map` to the runtime;
+`compileDesign(source, { sourceMap: true })` compiles with Sucrase `production: false`, so JSX calls
+`jsxDEV`. Sucrase 3 writes only `lineNumber`, so `jsxElementPositions` adds each element's column from
+Sucrase's own tokenizer, in the order Sucrase writes them (if they don't line up, lines only). The
+runtime's own `react/jsx-dev-runtime` (`makeJsxDevRuntime`) gives host elements
+`data-oide-src="<entry>:<line>:<column>"` (1-based) and hands everything to React's production `jsx`.
+Components get none; elements made in a loop share one. The picker's tag carries
+`data-oide-map="on|off|too-large"`; `oide-picker-ready` reports it as `map`, and `oide-picked` adds `src`
+and `instances` (how many elements share that `src`). Selectors (comment pins, CSS) never use the
+attribute. `?oide-map=off` (`previewUrlOf(meta, { sourceMap: false })`) serves a page without the map:
+grid thumbnails use it, and so must captures of a design. `locateSource(fileText, src)` turns either form
+back into the start tag's range (`{ file, start, end, tag }`), or undefined when the file no longer has
+a start tag there.
+
 **Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
 `services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`
 as its first script (`withNetReporter`: after `<head>`, else after the doctype, else at the start; the
@@ -287,7 +309,7 @@ live sandboxed page per design (a React design compiled its JSX in each) and eve
 whiteboard read whole, each time the screen opened. `artifacts.thumbnail` (`ArtifactThumbnails`) sends
 each card only what it needs:
 
-- **design**: a JPEG of the page's first screen. Main loads `previewUrlOf(meta)` in a hidden, offscreen
+- **design**: a JPEG of the page's first screen. Main loads `previewUrlOf(meta, { sourceMap: false })` (no `data-oide-src`) in a hidden, offscreen
   window (`Platform.snapshotPage` = `snapshotArtifactPage`, 1280x800 content, ~0.9 s settle after load for React
   and fonts, 15 s timeout; the window is resized to 1280x800 right after creation, because Windows
   shrinks a new window to fit a smaller screen and a later resize is not clamped), resizes the capture to 640px wide and writes

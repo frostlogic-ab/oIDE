@@ -1,0 +1,59 @@
+# ADR 0046: Direct design editing through a source map
+
+- Status: accepted
+- Date: 2026-12-07
+- Departs from: the build brief's artifact model, where agents change an artifact and the user only
+  comments on it (ADR 0017: artifact agents edit one artifact over MCP). Builds on ADR 0013 (React
+  designs run in a bundled offline runtime), ADR 0014 (multi-file previews) and ADR 0004 (versions as
+  numbered snapshots).
+
+## Context
+The Design panel will let a person change a design directly: a colour, a font size, padding, a
+section's order. If oIDE only told the agent ("make this heading red"), every small change would cost
+a model turn, take seconds and could change more than asked. If the preview changed only in the
+frame, the agent, History and Compare would not see it. So a direct edit must be written into the
+design's own files, as a new version like any other.
+
+Writing a file needs to know exactly which part of it to change. The preview is the served page, not
+the file: the browser has re-parsed it (an omitted `<body>` appears), and a React design is compiled
+JSX, so the DOM has no link back to the source. Finding the element again by CSS selector is a guess
+that breaks on repeated structure and does not work for JSX at all.
+
+## Decision
+- **Every element in a preview carries its source.** For HTML pages, main parses the copy it serves
+  with **parse5** (MIT, the WHATWG parser jsdom uses; already in the lockfile through jsdom; bundled
+  into main) with `sourceCodeLocationInfo`, and adds `data-oide-src="<path>:<offset>"` to every start
+  tag written in the file. The stored file is never touched. Pages over 2 MB are served without the map
+  (parsing them would hold up main), and the picker says so (`map: 'too-large'`), so the panel can
+  explain why editing is off.
+- **React designs** compile with Sucrase `production: false`, so JSX calls `jsxDEV` with the
+  element's line. Sucrase 3 writes no column, so the runtime adds it from Sucrase's own tokenizer (no
+  second parser in the bundle; the runtime grew by about 1.3 kB). The runtime's own
+  `react/jsx-dev-runtime` gives host elements `data-oide-src="<entry>:<line>:<column>"` and otherwise
+  hands every element to React's production `jsx`. Components get none. Elements made in a loop share
+  one source, and the picker reports how many (`instances`), because an edit there changes them all.
+- **Pictures carry no map.** Grid thumbnails (and captures of a design) load the preview with
+  `?oide-map=off`. Selectors for comment pins and copied CSS never use the attribute.
+- **Main resolves and writes; the frame only points.** `src` comes from untrusted page code, so main
+  treats it as a hint: `locateSource(fileText, src)` must find a start tag at that exact place in the
+  current file text, or the edit is refused (the file changed: pick again). Edits are small rewrites of
+  that tag (attributes, inline style, text), saved as a new version through the artifact store, so
+  History, Compare and the agent's next read all see them.
+- **What stays agent-only:** anything that is not a local change to one element in one file:
+  restructuring components, logic and state, adding pages, data, responsive rules spread across
+  stylesheets, and anything in a page served without the map. The panel hands these to the agent as a
+  comment, as it does today.
+
+## Consequences
+- oIDE now writes design source itself for the first time. That is a second writer next to the agent,
+  so direct edits (built on this map by the Design panel) must take the same version check as agents: a
+  write against a version you have not read is refused. This ADR adds the map and `locateSource`; no
+  edit is written yet.
+- One more dependency in main (parse5, plus its `entities` dependency). Serving an HTML preview parses
+  it once per request, in main: a typical design page (under 200 KB) takes a few milliseconds, and a
+  dense page at the 2 MB bound (about 120,000 elements) took about 220 ms on a developer laptop. If
+  that shows up, cache the mapped copy per version or lower the bound.
+- Offsets are only valid for the version that was served. An edit against an older version must be
+  picked again; `locateSource` returns nothing rather than a wrong place.
+- React elements made by a component the design does not define (a lucide icon's `<svg>`) have no
+  source and cannot be edited directly.
