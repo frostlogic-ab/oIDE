@@ -18,6 +18,8 @@ export interface LaunchedApp {
 export const FAKE_CLAUDE = resolve(appDir, '../../tools/fake-claude/bin', process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude.mjs');
 /** Replays real Antigravity `agy` recordings (tools/agy-fixtures, ADR 0030). */
 export const AGY_REPLAY = resolve(appDir, '../../tools/agy-fixtures/bin', process.platform === 'win32' ? 'agy-replay.cmd' : 'agy-replay.mjs');
+/** Replays real Codex `codex` recordings (tools/codex-fixtures, ADR 0040). */
+export const CODEX_REPLAY = resolve(appDir, '../../tools/codex-fixtures/bin', process.platform === 'win32' ? 'codex-replay.cmd' : 'codex-replay.mjs');
 
 /**
  * Launches the built app (out/main/index.js) with a throwaway userData folder. `env` adds variables,

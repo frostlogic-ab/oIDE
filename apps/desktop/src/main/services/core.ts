@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
-import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
+import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
+import { TreeDeleter } from '../reliability/tree-deleter.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
@@ -447,7 +448,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
   const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
-  const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
+  // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
+  // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
+  const treeDeleter = new TreeDeleter({
+    ...(platform.forkTreeDelete ? { fork: platform.forkTreeDelete } : {}),
+    trashDir: join(ctx.userDataDir, 'worktree-trash'),
+    log: ctx.log,
+    // A trashed folder still held open: retried by the cleanup queue (every 5 minutes and at the next start).
+    onTrashFailed: (p, err) => {
+      if (isRetryableDeleteError(err)) cleanup.schedule(p, undefined, { lastError: isLockedFileError(err) ? 'locked' : 'denied' });
+    },
+  });
+  // Worktree folders a program kept us from deleting: retried in the folder-delete helper too.
+  const cleanup = new CleanupQueue(ctx.userDataDir, { rm: (p) => treeDeleter.deleteInPlace(p, { retries: 0 }) });
+  const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation, deleteTree: (p, o) => treeDeleter.deleteTree(p, o) });
   const artifacts = new ArtifactStore({
     db: store.database,
     appDataDir: ctx.userDataDir,
@@ -555,7 +569,6 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   } catch (err) {
     ctx.log.warn('landing mode migration failed', (err as Error).message);
   }
-  const cleanup = new CleanupQueue(ctx.userDataDir);
   const accounts = new AccountsService({
     settings,
     kv: store.ui.kv,
@@ -577,7 +590,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
     },
     onRemoved: (e) => {
-      ctx.emit('notify', { level: 'info', message: `Finished removing ${folderName(e.path)}` });
+      // A trashed folder's worktree was already gone for the person: no second "Finished removing".
+      if (!treeDeleter.isTrash(e.path)) ctx.emit('notify', { level: 'info', message: `Finished removing ${folderName(e.path)}` });
       ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts) });
     },
     onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE gave up deleting ${p}. Delete the folder yourself when no program is using it.` }),
@@ -654,6 +668,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // run at a time, cached per base commit. What main fails holds Autopilot's starts for that project.
   const baseChecks = new BaseChecksService({
     userDataDir: ctx.userDataDir,
+    deleteTree: (p, o) => treeDeleter.deleteTree(p, o),
     project: (id) => projects.get(id),
     checks: (projectId) => checks.forProject(projectId),
     setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
@@ -1508,6 +1523,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // A fixer of a failing main merges first; any merge has main looked at again at once (the hold may end).
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
+    // Conflicts with main go to the agent as a gated round, the way keep-current sends them ("Conflicts with
+    // main", set by mergeMainIntoBranch); the rare conflict of the final merge goes as Merge's own conflicts.
+    onConflicts: (id) => verification.conflictRound(id, () => git.askToResolve(id, agents.supervisor.get(id)?.baseConflict ? 'keep-current' : 'merge')),
     // "Checks pass" means the project's own checks, declared and accepted here, pass on the merged tree.
     hasChecks: async (projectId) => {
       const c = await checks.forProject(projectId);
@@ -1529,7 +1547,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     isChanged: (err) => err instanceof LandingChanged,
     emit: (status) => void ctx.emit('landing.changed', status),
     notify: (n) => void ctx.emit('notify', n),
-    track: (outcome) => void ctx.telemetry?.service.track('local_landing', { outcome }),
+    track: (outcome, extra) => void ctx.telemetry?.service.track('local_landing', { outcome, ...extra }),
     log: ctx.log,
   });
   late.localLanding = localLanding;
@@ -1647,7 +1665,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts) });
   });
   if (pending.removed.length) ctx.log.debug('finished removing worktree folders from last run', pending.removed.length);
-  for (const p of pending.removed) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
+  for (const p of pending.removed) if (!treeDeleter.isTrash(p)) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
+  // Folders a quit left in the worktree trash (their worktrees were already removed): deleted in the background.
+  void treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined).catch((err: unknown) => ctx.log.warn('sweeping the worktree trash failed', (err as Error).message));
   for (const p of pending.stillLocked) notices.push({ level: 'warning', message: `Still could not delete ${p}: a program is using a file in it. Close programs using this folder; oIDE keeps trying in the background (Settings › Diagnostics shows which programs).` });
   for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE gave up deleting ${p}. Delete the folder yourself when no program is using it.` });
   if (platform.background) cleanupScheduler.start();
@@ -1779,6 +1799,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (disposed) return;
       disposed = true;
       cleanupScheduler.stop();
+      // Trash folders not deleted yet are swept at the next start.
+      treeDeleter.dispose();
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
       mainFix.dispose();

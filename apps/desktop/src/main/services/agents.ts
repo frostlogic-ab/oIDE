@@ -134,6 +134,19 @@ export interface AgentsServiceOptions {
 }
 
 /**
+ * A desktop notification about agent `s` was clicked: bring the window forward. An artifact agent
+ * lives in its artifact's Agent panel, not on the Wall (ADR 0017, amendment 2026-12-07): that window
+ * opens the artifact (`artifacts.openRequested`) with the prompt or the turn in its panel.
+ */
+export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | 'emit' | 'emitActive'>, s: Pick<AgentSummary, 'id' | 'artifactId'>): void {
+  const w = ctx.getWindow();
+  if (!w || w.isDestroyed()) return;
+  if (w.isMinimized()) w.restore();
+  w.focus();
+  if (s.artifactId) (ctx.emitActive ?? ctx.emit)('artifacts.openRequested', { id: s.artifactId, agentId: s.id });
+}
+
+/**
  * A gate end that says nothing new to the person: a re-verify on its own that ended Verified (or found
  * nothing to check), or a submit Verified again whose only change since it was last Verified is main
  * merged in (`mergeOnly`). Failures always speak.
@@ -814,13 +827,7 @@ export class AgentsService {
     const desktop = (title: string, body: string, onClick: () => void) => {
       if (!snoozed) this.o.platform.notify(title, body, onClick);
     };
-    const focus = () => {
-      const w = this.o.ctx.getWindow();
-      if (w && !w.isDestroyed()) {
-        if (w.isMinimized()) w.restore();
-        w.focus();
-      }
-    };
+    const focus = () => showAgentFromNotification(this.o.ctx, s);
     if (s.status === 'needs-permission' && n.needsPermission) {
       const what = s.pendingPermission?.summary ?? 'a tool call';
       // An AskUserQuestion waits for answers, not a permission.
@@ -1168,7 +1175,8 @@ export class AgentsService {
   }
 
   listArchived(input: { projectId?: string; query?: string; limit: number; cursor?: { at: number; id: string } }): ArchivedPage {
-    const page = this.o.store.agents.listArchived(input);
+    // The Wall's Archived view: an artifact agent's earlier conversations belong to its artifact (ADR 0017, amendment 2026-12-07).
+    const page = this.o.store.agents.listArchived({ ...input, artifactAgents: false });
     for (const sk of this.o.store.agents.skipped) this.o.ctx.log.warn('archived agent row unreadable; left out', sk);
     const items = page.records.flatMap((r) => (this.o.projects.get(r.projectId) ? (this.archivedSummary(r) ?? []) : []));
     for (const r of page.records) {

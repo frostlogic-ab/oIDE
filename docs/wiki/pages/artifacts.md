@@ -41,8 +41,8 @@ every write and rescan. `artifact.json` may also hold `oideInternal: { autoTitle
 title and kind are still oIDE's guesses for a link import, so the first retrieval may replace them (a
 rename makes the title the user's). The folder is the source of truth; SQLite (`artifacts`,
 `artifact_uses`) is an index plus the uses log. oIDE never commits artifacts on its own: a repo
-artifact's folder is committed only when the user asks (`artifacts.commit`, the artifact agent's Wall
-tile or Agent panel; only that folder, in the project folder, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)).
+artifact's folder is committed only when the user asks (`artifacts.commit`, the artifact agent's Agent
+panel or Focus; only that folder, in the project folder, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)).
 
 ### Paths and limits
 
@@ -329,6 +329,14 @@ run of oIDE) is not checked. `board_update` is unchanged (its operations apply t
 renderer mock's artifact agent does the same: when the person saved while it worked, it says so and
 changes the latest version.
 
+**Its home is the artifact, not the Wall** (ADR 0017, amendment 2026-12-07). An artifact agent is a live agent
+in the supervisor (permissions, the app icon badge; it takes no Max running slot), but the Wall, its counts and
+triage, Focus's agent list, Review and the Archived view leave it out; main's `agents.listArchived` asks the store
+for `artifactAgents: false` (`json_extract(spec, '$.artifactId') IS NULL`, a spec that is not JSON stays in).
+The agents it starts with `agents_start` are worktree agents and stay on the Wall. A desktop notification about it
+opens its artifact (`showAgentFromNotification` sends `artifacts.openRequested`); the rail's Artifacts item, the
+grid's dots and toasts with Open do the rest ([screen-artifacts](screen-artifacts.md)).
+
 **Its project's folder, read-only.** An artifact agent runs under the artifact's own project, else the
 one it was started from (`ArtifactAgentService.projectFor`); the supervisor passes that project's folder
 and name to the launch (`projectPath`, `projectName`), as for a board's planning agent. Its contract
@@ -359,3 +367,10 @@ Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/a
 
 [screen-artifacts.md](screen-artifacts.md): editors per kind, the Files panel, the retrieval states
 (Retrieving, Failed with Retry and Delete, Update on a linked artifact), history, rename and delete.
+
+The Agent panel's empty state (no conversation yet, or right after **New conversation**) names what the
+chat is for per kind: docs and designs point to Comment above the preview, whiteboards say to describe
+the change in words, and a board points whole features, fixes and improvements to **Plan with an
+agent…** (a button in the panel that opens the board's Plan dialog, disabled with the reason where Plan
+can't run) and keeps the chat for small changes to the board itself; its composer reads "A small change
+to this board…" ([kanban-boards](kanban-boards.md#plan-with-an-agent)).

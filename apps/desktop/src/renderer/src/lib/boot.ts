@@ -20,6 +20,7 @@ import { connectExtensions } from '../extensions/store';
 import { connectKeybindings } from './keybindings';
 import { connectTelemetry } from './telemetry';
 import { connectOpenFiles } from '../screens/Files/filesStore';
+import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
 
 /**
  * Dev only (Vite HMR). A hot update that re-runs a store module (an edit to it or to anything it
@@ -95,14 +96,24 @@ export function startStores(): () => void {
     connectLanding(),
     connectSchedules(),
     connectExtensionHosts(),
-    connectNotifications((agentId) =>
-      promptOnScreen(agentId, {
-        route: useRouter.getState().route as { screen: string; params?: { agentId?: string } },
-        scope: useScope.getState().scope,
-        projectId: useAgents.getState().byId[agentId]?.projectId,
-      }),
+    connectNotifications(
+      (agentId) => {
+        const a = useAgents.getState().byId[agentId];
+        return promptOnScreen(agentId, {
+          route: useRouter.getState().route as ToastView['route'],
+          scope: useScope.getState().scope,
+          projectId: a?.projectId,
+          ...(a?.artifactId ? { artifactId: a.artifactId } : {}),
+        });
+      },
       (agentId) => artifactReportOnScreen(useAgents.getState().byId[agentId]?.artifactId, { route: useRouter.getState().route as ToastView['route'] }),
+      // An artifact agent is not on the Wall: its toasts open its artifact's Agent panel.
+      (agentId) => {
+        const artifactId = useAgents.getState().byId[agentId]?.artifactId;
+        return artifactId ? () => openArtifactAgent(artifactId) : undefined;
+      },
     ),
+    connectArtifactOpenRequests(),
     connectKeybindings(),
     connectUsage(() => Promise.all([quiet(useCli.getState().refreshUsage()), quiet(useAccounts.getState().refresh())])),
     // A needs-permission toast goes as soon as its prompt is answered (here, on the tile, or in Focus).

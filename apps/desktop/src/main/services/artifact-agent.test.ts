@@ -144,7 +144,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header' });
   });
 
   it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {

@@ -9,7 +9,7 @@
  * changes the board, `artifacts.changed` reloads `detail` and the board follows.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type CardImageUpload, type BoardOpResult, type CommandOutput, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
@@ -91,8 +91,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       onClose();
     });
   const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
-  /** Plan with an agent… is open. */
-  const [planning, setPlanning] = useState(false);
+  /** Plan with an agent… is open, and where it was opened from (the header or the Agent panel). */
+  const [planning, setPlanning] = useState<false | BoardPlanSource>(false);
   /** Cards this person closed or deleted while an agent still works on them: "Stop the agent working on this card?". */
   const [closedCards, setClosedCards] = useState<ClosedCard[]>([]);
   /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
@@ -297,7 +297,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         <Button size={32} icon="settings" onClick={() => setSettings('properties')} disabled={!board}>
           Columns and properties
         </Button>
-        <Button size={32} icon="agents" onClick={() => setPlanning(true)} disabled={!board}>
+        <Button size={32} icon="agents" onClick={() => setPlanning('header')} disabled={!board}>
           Plan with an agent…
         </Button>
         <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
@@ -321,7 +321,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       </div>
       <div className="flex-1 min-h-0 flex">
         {panelOpen ? (
-          <AgentPanel meta={meta} version={meta.version} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
+          <AgentPanel meta={meta} version={meta.version} board={board} onPlan={() => setPlanning('agent_panel')} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
         ) : (
           <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
         )}
@@ -414,6 +414,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         <PlanDialog
           meta={meta}
           board={board}
+          source={planning}
           onClose={() => setPlanning(false)}
           onStarted={() => {
             setPlanning(false);
