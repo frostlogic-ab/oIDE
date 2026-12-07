@@ -19,7 +19,7 @@ import { Button, cn } from '@oide/ui';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
-import { pinWhere, snippet, type FeedbackPin } from './model';
+import { pinWhere, snippet, type FeedbackPin, type FrameFit } from './model';
 import { isImeComposing } from '../../lib/ime';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
@@ -147,16 +147,28 @@ export interface DesignCommentPreviewProps {
   onCommenting: (on: boolean) => void;
   /** Whether the frame can take comments (main serves it with the picker), for the toolbar. */
   onPickable: (pickable: boolean) => void;
+  /** The Size's CSS width (Desktop, Tablet, Mobile); undefined at Fit. Pins made now record it. */
+  width?: number;
+  /** Where the frame sits (its CSS width and scale), for the toolbar's readout. */
+  onFit?: (fit: FrameFit) => void;
 }
 
 /** The design preview (saved version) with the picker wired in. */
-export function DesignCommentPreview({ meta, saved, dirty, commenting, onCommenting, onPickable }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, commenting, onCommenting, onPickable, width, onFit }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
   const [page, setPage] = useState('');
   const [picked, setPicked] = useState<PreviewPicked | null>(null);
   const [source, setSource] = useState<DesignSource>('loading');
+  const [fit, setFit] = useState<FrameFit | null>(null);
+  const fitChanged = useCallback(
+    (f: FrameFit) => {
+      setFit(f);
+      onFit?.(f);
+    },
+    [onFit],
+  );
   const pickable = source === 'url';
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
   useStopOnEscape(commenting, () => onCommenting(false));
@@ -208,16 +220,19 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
     if (!el || !picked) return { left: 8, top: 8 };
     const w = el.clientWidth || picked.viewport.w;
     const h = el.clientHeight || picked.viewport.h;
-    const sx = w / picked.viewport.w;
-    const sy = h / picked.viewport.h;
-    return formPosition({ w, h }, { x: picked.rect.x * sx, y: picked.rect.y * sy, w: picked.rect.w * sx, h: picked.rect.h * sy });
+    // The frame's page (its viewport) is drawn at `fit.scale` from `fit.left` in the box: a fixed
+    // size is centred, and scaled down when the box is narrower. Fit fills the box.
+    const f = fit?.w ? fit : { w, h, scale: 1, left: 0 };
+    const sx = (f.w * f.scale) / picked.viewport.w;
+    const sy = (f.h * f.scale) / picked.viewport.h;
+    return formPosition({ w, h }, { x: f.left + picked.rect.x * sx, y: picked.rect.y * sy, w: picked.rect.w * sx, h: picked.rect.h * sy });
   };
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-1.5">
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', commenting && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} />
         {picked && (
           <CommentForm
             key={`${picked.selector}#${picked.rect.x},${picked.rect.y}`}
@@ -226,7 +241,7 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
             style={formStyle()}
             onCancel={() => setPicked(null)}
             onAdd={(comment) => {
-              useArtifactFeedback.getState().add(meta.id, { page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag, text: snippet(picked.text, 300), comment });
+              useArtifactFeedback.getState().add(meta.id, { page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag, ...(width ? { width } : {}), text: snippet(picked.text, 300), comment });
               setPicked(null);
             }}
           />

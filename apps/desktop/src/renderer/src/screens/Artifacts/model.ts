@@ -520,6 +520,8 @@ export interface FeedbackPin {
   /** Doc: the block's kind ("paragraph", "list item", "heading"…) and its index among the blocks. */
   block?: string;
   blockIndex?: number;
+  /** Design: the preview's CSS width when the pin was made at a fixed size (Desktop, Tablet, Mobile); absent at Fit. */
+  width?: number;
   /** The start of the element's text, whitespace collapsed. */
   text: string;
   comment: string;
@@ -566,8 +568,9 @@ export function buildFeedbackMessage(input: { title: string; version: number; pi
   if (!pins.length) return extra;
   const lines = pins.map((p, i) => {
     const said = p.comment.trim().replace(/\s*\n\s*/g, ' ');
+    const at = p.width ? ` (at ${p.width}px)` : '';
     const text = p.text.trim() ? ` (${quoted(p.text)})` : '';
-    return `${i + 1}. ${pinWhere(p)}${text}: ${said}`;
+    return `${i + 1}. ${pinWhere(p)}${at}${text}: ${said}`;
   });
   return [
     `Feedback on the preview of ${input.title} (v${input.version}):`,
@@ -577,6 +580,45 @@ export function buildFeedbackMessage(input: { title: string; version: number; pi
     '',
     pins.length === 1 ? 'Change the artifact to address this point.' : 'Change the artifact to address each point.',
   ].join('\n');
+}
+
+/* ------------------------------------------------------------------ preview sizes */
+
+/** The design Preview's Size switch: Fit fills the pane; the others render the page at a fixed CSS width. */
+export type PreviewSize = 'fit' | 'desktop' | 'tablet' | 'mobile';
+
+export const PREVIEW_SIZES: ReadonlyArray<{ value: PreviewSize; label: string; width?: number }> = [
+  { value: 'fit', label: 'Fit' },
+  { value: 'desktop', label: 'Desktop', width: 1440 },
+  { value: 'tablet', label: 'Tablet', width: 768 },
+  { value: 'mobile', label: 'Mobile', width: 390 },
+];
+
+/** A size's CSS width in px (undefined at Fit). */
+export function previewSizeWidth(size: PreviewSize): number | undefined {
+  return PREVIEW_SIZES.find((s) => s.value === size)?.width;
+}
+
+/** Where the design frame sits in its pane: its CSS size, the scale it is drawn at and its left offset (centred). */
+export interface FrameFit {
+  /** CSS width and height of the page inside the frame. */
+  w: number;
+  h: number;
+  /** 1, or less when the pane is narrower than the fixed width (never more: a frame is never wider than the pane). */
+  scale: number;
+  /** Left offset in the pane, in pane pixels. */
+  left: number;
+}
+
+/**
+ * The frame for a pane of `box` px at a fixed CSS `width` (undefined: Fit, the pane's own size). A
+ * fixed width narrower than the pane is centred; a wider one is scaled down to the pane's width and
+ * its CSS height grown so the scaled frame still fills the pane's height.
+ */
+export function frameFit(box: { w: number; h: number }, width?: number): FrameFit {
+  if (!width || box.w <= 0) return { w: box.w, h: box.h, scale: 1, left: 0 };
+  const scale = Math.min(1, box.w / width);
+  return { w: width, h: box.h / scale, scale, left: Math.max(0, (box.w - width * scale) / 2) };
 }
 
 /** The next marker number for an artifact's pins. */

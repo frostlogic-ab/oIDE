@@ -24,6 +24,7 @@ import type { ArtifactFile, ArtifactMeta, CommandOutput } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
+import { trackArtifactPreviewSize } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
@@ -35,11 +36,12 @@ import { ArtifactHeader } from './ArtifactHeader';
 import { CommentToggle, DesignCommentPreview, DocCommentPreview } from './Comments';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
-import { useArtifactFeedback } from './feedbackStore';
+import { useArtifactFeedback, usePreviewSize } from './feedbackStore';
 import { FixImportPanel } from './FixImportPanel';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import {
   KIND_LABEL,
+  PREVIEW_SIZES,
   authorLabel,
   contentForDiff,
   imageDataUrl,
@@ -48,8 +50,11 @@ import {
   languageForPath,
   liveDecision,
   sourceLanguage,
+  previewSizeWidth,
   validateContent,
   versionLabel,
+  type FrameFit,
+  type PreviewSize,
 } from './model';
 
 const SourceEditor = lazy(() => import('./SourceEditor'));
@@ -120,6 +125,10 @@ export function Viewer({
   /** Whether the design frame is served by main with its picker (not srcdoc, not a React notice). */
   const [pickable, setPickable] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  /** The design Preview's Size (remembered per artifact while the app runs) and where the frame sits. */
+  const size = usePreviewSize(meta.id);
+  const sizeWidth = previewSizeWidth(size);
+  const [fit, setFit] = useState<FrameFit | null>(null);
   const setMode = (m: ViewerMode) => {
     setModeState(m);
     if (m !== 'preview') setCommenting(false);
@@ -316,6 +325,7 @@ export function Viewer({
           { value: 'compare', label: 'Compare' },
         ];
   const canComment = mode === 'preview' && kind !== 'whiteboard' && !extType;
+  const canSize = mode === 'preview' && kind === 'design' && !extType;
   const commentBlocked = kind === 'design' && !pickable ? 'Comments need the live preview, which the desktop app serves for the saved version.' : undefined;
 
   const openCompare = (sides: { from: CompareSide; to: CompareSide }) => {
@@ -497,6 +507,17 @@ export function Viewer({
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl label="View" options={views} value={mode} onChange={setMode} />
+          {canSize && (
+            <PreviewSizeControl
+              value={size}
+              fit={fit}
+              onChange={(v) => {
+                if (v === size) return;
+                useArtifactFeedback.getState().setSize(meta.id, v);
+                trackArtifactPreviewSize(v);
+              }}
+            />
+          )}
           <span className="flex-1" />
           {canComment && <CommentToggle on={commenting && !commentBlocked} onChange={setCommenting} disabledReason={commentBlocked} />}
         </div>
@@ -540,7 +561,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={commenting && !commentBlocked} onCommenting={setCommenting} onPickable={setPickable} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={commenting && !commentBlocked} onCommenting={setCommenting} onPickable={setPickable} width={sizeWidth} onFit={setFit} />
             ))}
           {mode === 'compare' && (
             <Compare
@@ -801,6 +822,8 @@ function PreviewPane({
   commenting,
   onCommenting,
   onPickable,
+  width,
+  onFit,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -810,9 +833,47 @@ function PreviewPane({
   commenting: boolean;
   onCommenting: (on: boolean) => void;
   onPickable: (pickable: boolean) => void;
+  /** Design: the Size's CSS width (undefined at Fit). */
+  width?: number;
+  onFit?: (fit: FrameFit) => void;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={commenting} onCommenting={onCommenting} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} commenting={commenting} onCommenting={onCommenting} onPickable={onPickable} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} commenting={commenting} onCommenting={onCommenting} onPickable={onPickable} width={width} onFit={onFit} />;
+}
+
+/**
+ * A design Preview's Size: Fit (the pane's width) or a fixed CSS width (Desktop 1440, Tablet 768,
+ * Mobile 390), a radio group like the View switch. Beside it, the width the page is laid out at and,
+ * when the pane is narrower than that, the scale it is drawn at.
+ */
+function PreviewSizeControl({ value, fit, onChange }: { value: PreviewSize; fit: FrameFit | null; onChange: (size: PreviewSize) => void }) {
+  const options = PREVIEW_SIZES.map((s) => ({
+    value: s.value,
+    label: s.width ? (
+      <>
+        {s.label} <span className="font-mono text-[11px] opacity-80">{s.width}</span>
+      </>
+    ) : (
+      s.label
+    ),
+  }));
+  const width = value === 'fit' ? fit?.w : previewSizeWidth(value);
+  const scaled = value !== 'fit' && fit && fit.scale < 1 ? Math.round(fit.scale * 100) : null;
+  return (
+    <>
+      <SegmentedControl label="Size" options={options} value={value} onChange={onChange} />
+      {!!width && (
+        <span className="font-mono text-[11.5px] text-ink-3" title="The width the page is laid out at">
+          {Math.round(width)} px
+        </span>
+      )}
+      {scaled !== null && (
+        <span role="note" className="text-[11.5px] text-ink-3">
+          Scaled to {scaled}%
+        </span>
+      )}
+    </>
+  );
 }
 
 interface CompareProps {
