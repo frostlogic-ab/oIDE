@@ -29,16 +29,20 @@ const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hov
 
 /** Why nothing in the queue can start, with counts: "2 cards are not approved by a person", "1 card waits for its blockers". */
 export function nothingEligibleText(status: AutopilotBoardStatus, board: KanbanBoard): string {
-  const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-  if (!queue) return 'Choose a queue column in Columns and properties';
+  return nothingEligibleFrom(status, board.columns.find((c) => c.id === resolveRoles(board).queue)?.name);
+}
+
+/** `nothingEligibleText` from the queue column's name alone (undefined: the board has no queue column). */
+export function nothingEligibleFrom(status: AutopilotBoardStatus, queueName: string | undefined): string {
+  if (queueName === undefined) return 'Choose a queue column in Columns and properties';
   const blocked = status.blocked ?? 0;
   const busy = status.busy ?? 0;
   const unapproved = status.unapproved;
   const reasons = [unapproved, blocked, busy].filter((n) => n > 0).length;
   if (reasons === 0) {
     // An older main without the split counts: the cards wait for something.
-    if (status.waiting > 0) return `${plural(status.waiting, 'card')} in ${queue.name} ${status.waiting === 1 ? 'waits' : 'wait'} for a blocker or an agent`;
-    return `Nothing to start: approve cards into ${queue.name}`;
+    if (status.waiting > 0) return `${plural(status.waiting, 'card')} in ${queueName} ${status.waiting === 1 ? 'waits' : 'wait'} for a blocker or an agent`;
+    return `Nothing to start: approve cards into ${queueName}`;
   }
   if (reasons > 1) {
     const parts = [
@@ -53,15 +57,29 @@ export function nothingEligibleText(status: AutopilotBoardStatus, board: KanbanB
   return `${plural(busy, 'card')} ${busy === 1 ? 'has an agent' : 'have an agent'} already`;
 }
 
+type LineOpts = { paused?: boolean; usageCeiling?: number };
+
 /** The state line for a board with Autopilot on. */
-export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, opts: { paused?: boolean; usageCeiling?: number } = {}): string {
+export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, opts: LineOpts = {}): string {
   const next = status.next ? board.cards.find((c) => c.id === status.next) : undefined;
+  return autopilotLineFrom(status, { nextTitle: next?.title, queueName: board.columns.find((c) => c.id === resolveRoles(board).queue)?.name }, opts);
+}
+
+/**
+ * The state line from the status alone (the status bar's popover, which does not load each board): main's
+ * `nextTitle` and `queueName`, or "Next card" and "the queue" from an older main.
+ */
+export function autopilotLineFromStatus(status: AutopilotBoardStatus, opts: LineOpts = {}): string {
+  return autopilotLineFrom(status, { nextTitle: status.next ? (status.nextTitle ?? 'Next card') : undefined, queueName: status.queueName ?? 'the queue' }, opts);
+}
+
+function autopilotLineFrom(status: AutopilotBoardStatus, { nextTitle, queueName }: { nextTitle: string | undefined; queueName: string | undefined }, opts: LineOpts): string {
   const reason = opts.paused ? 'paused' : status.holding;
-  if (reason === 'paused') return next ? `Paused · next: ${next.title}` : 'Paused';
+  if (reason === 'paused') return nextTitle !== undefined ? `Paused · next: ${nextTitle}` : 'Paused';
   if (reason === 'untrusted') return 'Holding: the project is not trusted';
-  if (!next || reason === 'nothing_eligible') return nothingEligibleText(status, board);
-  if (!reason) return `Next: ${next.title} · starting`;
-  if (reason === 'no_slot') return `Next: ${next.title} · ${autopilotHoldText('no_slot')}`;
+  if (nextTitle === undefined || reason === 'nothing_eligible') return nothingEligibleFrom(status, queueName);
+  if (!reason) return `Next: ${nextTitle} · starting`;
+  if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot')}`;
   return `Holding: ${autopilotHoldText(reason, { ...opts, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}) })}`;
 }
 

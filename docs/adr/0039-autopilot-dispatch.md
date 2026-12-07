@@ -202,7 +202,7 @@ a person fixes main. With a full queue, that person is the line's bottleneck.
   `base-failing`: for this card the failing check must pass on its branch.
 - **Landing.** The project's landing mode, with two exemptions for the fixer only: the forge's auto-merge is asked
   even while main's CI is red (`holdWhileMainRed`), and local landing merges it first. A project that lands through
-  a person (Manual, or Pull request without auto-merge) leaves it Verified in In review: "Autopilot holding: main
+  a person (Manual, or Pull request without auto-merge) leaves it Verified in In review: "Autopilot · <project>: main
   fails Build · fix waiting for you".
 - **Resume.** A merge into main (local landing, the Merge button, a PR merged on the forge) has main fetched and
   looked at at once (`BaseChecksService.lookNow`); the hold ends, the card moves to Shipped, Autopilot starts the
@@ -211,7 +211,17 @@ a person fixes main. With a full queue, that person is the line's bottleneck.
   fails the same check after its fix landed: no second fixer for that failure (that tip). The hold stays, the card
   waits in In review with what the agent did, and the person is notified. A failure on a newer tip may start a new
   fixer once the person closed the failed one's card.
-- **Status bar.** "Autopilot holding: main fails Build · fixing (agent)", which opens the agent.
+- **Status bar.** "Autopilot · <project>: main fails Build · fixing (agent)"; Open fixer in its popover opens the agent.
+
+**Amendment 2026-12-07: the status bar names the board or project.** With Autopilot on for several boards, the
+status bar's line said "Autopilot holding: main fails Build · 1 running · 15 waiting" without saying where, summed
+every board, and used "waiting" for the opposite of the board's "waiting". It now always names its scope: the board
+("Autopilot · Backlog · 1 running · 3 queued"), the number of boards ("Autopilot · 3 boards · …"), the project
+whose main fails ("Autopilot · oide: main fails Build (2 boards) · fixing"), or "2 projects holding"; "queued"
+counts startable cards. Clicking it opens a popover with every board by project: each held project's hold row
+(Check main again and Open fixer for that project only) and each board's line and counts (opens the board). Pause
+stays global, beside the line and in the popover's header ("Pauses every board"). `AutopilotBoardStatus` gains the
+board's `title`, `projectId`, the next card's title and the queue column's name, so the popover needs no board.
 
 **Consequences.** Main can heal without a person on projects that land on their own; a person still decides
 everything that lands through them. A fixer that cannot fix main costs at most one budget per card per failing
