@@ -94,6 +94,18 @@ export function clip(s: string, n = 120): string {
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 }
 
+/** oIDE's screenshot tools (ADR 0041), as each CLI names them: their image is shown under the call. */
+const CAPTURE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__capture_page', 'mcp_oide_capture_page', 'mcp__oide__artifact_capture', 'mcp_oide_artifact_capture']);
+
+/**
+ * The evidence id of a finished screenshot call (capture_page, artifact_capture): its result's JSON
+ * names it (`"id":"ev-…"`). Undefined for any other tool, a refused call or one still running.
+ */
+export function captureShotId(call: Pick<ToolCall, 'name' | 'result'>): string | undefined {
+  if (!CAPTURE_TOOLS.has(call.name) || !call.result || call.result.isError) return undefined;
+  return /"id"\s*:\s*"(ev-[a-f0-9]{24})"/.exec(call.result.content)?.[1];
+}
+
 /** Canvas-style label for a tool call: "Read src/x.ts", "Bash npm test", "Edit …". */
 export function toolLabel(name: string, input: unknown): string {
   const path = toolPath(input);
@@ -132,6 +144,14 @@ export function toolLabel(name: string, input: unknown): string {
     case 'mcp__oide__set_title':
     case 'mcp_oide_set_title':
       return clip(`Set title: ${str(input, 'title') ?? ''}`);
+    case 'mcp__oide__capture_page':
+    case 'mcp_oide_capture_page':
+      return clip(`Capture ${str(input, 'url') ?? 'a local page'}`);
+    case 'mcp__oide__artifact_capture':
+    case 'mcp_oide_artifact_capture': {
+      const width = input && typeof input === 'object' ? (input as Record<string, unknown>).width : undefined;
+      return clip(`Capture the design${str(input, 'page') ? `: ${str(input, 'page')}` : ''}${typeof width === 'number' ? ` at ${width}px` : ''}`);
+    }
     // Antigravity's own tools (agy 1.5.20, ADR 0030).
     case 'run_command':
       return clip(`Run ${str(input, 'CommandLine', 'toolSummary') ?? ''}`);

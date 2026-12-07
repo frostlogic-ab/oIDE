@@ -37,6 +37,9 @@ import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
+import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capture.js';
+import { previewUrlOf } from './artifact-preview.js';
+import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -500,14 +503,30 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
   });
+  // A design's artifact agent captures pages of its own design (artifact_capture, ADR 0041 amendment
+  // 2026-12-08): the artifact is the one in the agent's spec, never one the agent names.
+  const ownDesignDeps: OwnDesignDeps = {
+    artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
+    isPlanner: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
+    meta: (id) => {
+      try {
+        return artifacts.metaOf(id);
+      } catch {
+        return undefined;
+      }
+    },
+    files: (id) => artifacts.files(id),
+    previewUrl: (meta) => previewUrlOf(meta),
+  };
   // Screenshots of the agent's running app (ADR 0041). No renderer in web mode: capture_page is not offered there.
   const capture = new PageCaptureService({
     appDataDir: ctx.userDataDir,
     ...(platform.capturePage ? { render: platform.capturePage } : {}),
+    ...(platform.captureArtifactPage ? { renderArtifact: platform.captureArtifactPage, artifactPage: (agentId: string, page?: string) => ownDesignPageUrl(ownDesignDeps, agentId, page) } : {}),
     // Pruning never drops a screenshot the agent's current review shows.
     keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
     // The outcome only: never the URL, the caption or the image.
-    track: (outcome) => void ctx.telemetry?.service.track('page_captured', { outcome }),
+    track: (outcome, source) => void ctx.telemetry?.service.track('page_captured', { outcome, source }),
     log: ctx.log,
   });
   const mcp = new OideMcpServer({
@@ -533,6 +552,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
             capture: (c, input, signal) => capture.capture(c.agentId, input, signal),
             checkEvidence: (c, evidence) => capture.checkEvidence(c.agentId, evidence),
             refused: () => capture.refused(),
+            ...(capture.artifactsAvailable
+              ? {
+                  ownsDesign: (c: { agentId: string }) => ownDesign(ownDesignDeps, c.agentId) !== undefined,
+                  captureArtifact: (c: { agentId: string }, input: { page?: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal) => capture.captureArtifact(c.agentId, input, signal),
+                  refusedArtifact: () => capture.refused('artifact'),
+                }
+              : {}),
           },
         }
       : {}),
@@ -1843,7 +1869,7 @@ function nodeForLauncher(): string | undefined {
 
 // ---------------------------------------------------------------- artifact preview protocol
 
-export const ARTIFACT_SCHEME = 'oide-artifact';
+export { ARTIFACT_SCHEME } from './artifact-scheme.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
