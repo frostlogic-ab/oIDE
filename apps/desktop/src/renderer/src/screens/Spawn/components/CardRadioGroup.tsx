@@ -19,6 +19,8 @@ export function CardRadioGroup<T extends string>({
   value,
   onChange,
   labelledBy,
+  describedBy,
+  invalid,
   columns,
   size = 'md',
 }: {
@@ -26,6 +28,9 @@ export function CardRadioGroup<T extends string>({
   value: T;
   onChange: (value: T) => void;
   labelledBy: string;
+  /** The id of the error text under the group (Spawn's field errors); with `invalid`, read when a radio gets focus. */
+  describedBy?: string | undefined;
+  invalid?: boolean;
   columns?: number;
   size?: 'sm' | 'md';
 }) {
@@ -52,6 +57,8 @@ export function CardRadioGroup<T extends string>({
     <div
       role="radiogroup"
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
+      aria-invalid={invalid || undefined}
       onKeyDown={onKeyDown}
       className="grid gap-2"
       style={{ gridTemplateColumns: `repeat(${columns ?? options.length}, minmax(0, 1fr))` }}
