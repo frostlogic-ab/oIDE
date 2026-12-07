@@ -216,7 +216,10 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
 - `startAgent { id, projectId?, text, attachments?, mode?, model? } → AgentSummary` (ADR 0017,
   `services/artifact-agent.ts`): the artifact's agent, with `text` as its first message. It runs under
   the artifact's own project, else `projectId`, else `needs_project`; `busy` while the artifact has a
-  live agent or is being retrieved. Mode and strategy default to what Spawn uses for the project.
+  live agent or is being retrieved. Mode and strategy default to what Spawn uses for the project. Its
+  title is the first line of `text`, at most 60 characters ("Add a Shipped column…",
+  `artifactAgentTitle`), so the artifact's conversations tell apart in its History; "Edit <title>" when
+  the message has no words.
 - `cancelRetrieval { id }` (`conflict` when none runs), `files { id, version? }`, `readFile { id, path,
   version? }`, `writeFiles { id, files, deletes, entry?, note?, baseVersion? }`.
 - `importFiles { filePaths | folderPath, entry?, url?, title?, kind?, projectId?, location }`: every path
@@ -315,6 +318,8 @@ keep its changes small.
 in the supervisor (permissions, the app icon badge; it takes no Max running slot), but the Wall, its counts and
 triage, Focus's agent list, Review and the Archived view leave it out; main's `agents.listArchived` asks the store
 for `artifactAgents: false` (`json_extract(spec, '$.artifactId') IS NULL`, a spec that is not JSON stays in).
+`agents.listArchived { artifactId }` lists only that artifact's earlier conversations (`json_extract(…) = ?`): the
+Agent panel's History.
 The agents it starts with `agents_start` are worktree agents and stay on the Wall. A desktop notification about it
 opens its artifact (`showAgentFromNotification` sends `artifacts.openRequested`); the rail's Artifacts item, the
 grid's dots and toasts with Open do the rest ([screen-artifacts](screen-artifacts.md)).
@@ -356,3 +361,34 @@ the change in words, and a board points whole features, fixes and improvements t
 agent…** (a button in the panel that opens the board's Plan dialog, disabled with the reason where Plan
 can't run) and keeps the chat for small changes to the board itself; its composer reads "A small change
 to this board…" ([kanban-boards](kanban-boards.md#plan-with-an-agent)).
+
+### History: earlier conversations
+
+An artifact can have had many conversations, one live at a time. The panel header's **History** button
+(clock icon, `artifacts.agentHistory`, Ctrl/Cmd+Shift+H, named in its tooltip) opens a list over the
+panel (`AgentHistory.tsx`): the live conversation from the agents store plus the ended ones from
+`agents.listArchived { artifactId, limit: 200 }` (held in `stores/archive.ts`'s `byId`, never in the Wall's
+Archived list or count), newest first (`artifactConversations` in `model.ts`). Each row:
+
+- the title (its first message; planning conversations "Plan: …"), its status (Live while on a turn, Idle,
+  Ended), when it started and was last active ("2h ago"), and its model;
+- the versions it wrote ("Wrote v12–v15": the versions whose author is `agent:<id>`,
+  `conversationVersions`), with **Compare** where the view has one (docs, designs, whiteboards; not boards):
+  the open view's Compare from the version before its first write to its last (`conversationCompare`;
+  a conversation that wrote v1 compares from v1);
+- **Delete** on an ended one: `agents.deletePermanently` (main asks natively).
+
+Keyboard: Up / Down / Home / End move between rows (the conversation shown has focus first), Enter opens
+one, Esc closes and returns focus to the button.
+
+Opening an ended conversation shows its transcript read-only (`agents.events`), with **Back** and
+**Continue this conversation** (`continueConversation`): the artifact's current conversation ends first
+(stopped when it works, after "Stop it and continue this conversation?"; archived, so it is in History),
+then `agents.unarchive` brings this one back and the CLI resumes its session (`--resume`) in the same
+scratch folder on the next message. Toast `Continuing "<title>". "<current>" is in History` with Undo
+(which swaps back).
+
+**New conversation** (plus icon, next to History) works at any time: while the agent works it asks "Stop
+it and start a new conversation?" (Stop, then archive); otherwise it archives at once. Toast "New
+conversation. The earlier one is in History" with Undo (continues it again). Retention follows the
+archive's rules.

@@ -155,7 +155,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', replaced: 'none' });
   });
 
   it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {
@@ -178,17 +178,19 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   });
 
   it('ends an idle live conversation (it stays in History) and plans, without a busy error', async () => {
-    const { svc, stop, order } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', title: 'Add a Shipped column', status: 'ready-for-review' })] });
+    const { svc, stop, order, track } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', title: 'Add a Shipped column', status: 'ready-for-review' })] });
     const out = await svc.plan({ id: 'board-1', goal: 'Add SSO' });
     expect(out.id).toBe('planner');
     expect(stop).not.toHaveBeenCalled();
     expect(order).toEqual(['archive:chat', 'spawn']);
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', replaced: 'idle' });
   });
 
   it('Stop and plan: stops a conversation that is still working, archives it, then plans', async () => {
-    const { svc, order } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', status: 'running' })] });
+    const { svc, order, track } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', status: 'running' })] });
     await svc.plan({ id: 'board-1', goal: 'Add SSO', stop: true });
     expect(order).toEqual(['stop:chat', 'archive:chat', 'spawn']);
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', replaced: 'stopped' });
   });
 });
 

@@ -268,7 +268,10 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   nothing reaches the queue or starts until the person moves it there. **Start planning** calls
   `artifacts.planBoard { id, goal, context, projectId?, mode?, model?, source? }` (`source`: where the
   dialog was opened, `header` or `agent_panel`, telemetry only, default `header`); on success the Agent
-  panel opens on the planning agent. A board without a project, or where every column is the queue or
+  panel opens on the planning agent. When the board's chat (its live artifact agent) is still mid-turn,
+  the dialog says so ("<title> is still working on this board. Stop and plan ends its turn; the
+  conversation stays in the Agent panel's History.") and its button is **Stop and plan** (`stop: true`);
+  a `busy` answer (it started working meanwhile) switches the dialog to that too. A board without a project, or where every column is the queue or
   done, says so and cannot start.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
@@ -289,7 +292,11 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 - **Main starts it** (`ArtifactAgentService.plan`): the board's artifact agent (`workIn:
   'artifact-folder'`, `artifactId` = the board) with `AgentSpec.boardPlan: true`, titled "Plan: <start of
   the goal>", on Claude Code only, in the project's default mode **capped at Auto** (never Bypass), no
-  techniques or extensions. Refused with `busy` while the board has a live artifact agent. Context files
+  techniques or extensions. A live artifact agent of the board (its chat) never blocks planning: once
+  every check passed, main ends it (`agents.archive`; stopped first with `stop: true`) and it stays in the
+  Agent panel's History ([artifacts](artifacts.md#history-earlier-conversations)), where it can be
+  continued; the toast adds "The earlier conversation is in History." Only a chat still mid-turn without
+  `stop` is refused with `busy`, which the dialog turns into Stop and plan. Context files
   must be relative paths inside the project (`assertInside`, links followed); they reach the agent as
   absolute paths. `boardPlan` is set only by main: Spawn, agents and extensions are refused (`forbidden`).
 - **The brief** (`boardPlanBrief`, built in main from the board as it is): read the board with
@@ -320,8 +327,10 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   batch writes nothing. The board's other artifact agents keep their usual rights.
 - After planning, the person reads the cards in Proposed, edits them, and approves the ones they want by
   moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning agent stays the
-  board's agent in the Agent panel (messages to it keep the same limits) until it is archived.
-- **Telemetry**: `board_plan_started { context, source }` and `board_plan_refused { reason }`
+  board's agent in the Agent panel (messages to it keep the same limits) until New conversation, another
+  plan or Continue on an earlier conversation ends it (it stays in History).
+- **Telemetry**: `board_plan_started { context, source, replaced }` (`replaced`: none, idle, or stopped
+  with Stop and plan) and `board_plan_refused { reason }`
   ([telemetry](telemetry.md)); never the goal, the cards or the paths.
 
 ## Store and main

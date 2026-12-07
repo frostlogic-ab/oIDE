@@ -68,14 +68,15 @@ describe('telemetry catalogue', () => {
   });
 
   it('board_plan_started says where Plan with an agent was opened (header or the Agent panel), from main only', () => {
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', goal: 'Add SSO' })).toEqual({
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', replaced: 'none', goal: 'Add SSO' })).toEqual({
       name: 'board_plan_started',
-      props: { context: '0', source: 'agent_panel' },
+      props: { context: '0', source: 'agent_panel', replaced: 'none' },
     });
-    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header' })).not.toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', replaced: 'stopped' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', replaced: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', replaced: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', replaced: 'busy' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', replaced: 'idle' }, 'renderer')).toBeNull();
   });
 
   it('lets the renderer report only renderer events', () => {

@@ -240,7 +240,7 @@ export class ArtifactAgentService {
       extensions: [],
     });
     if (!agent) throw new IpcError('The planning agent could not be started.', 'internal');
-    this.d.track?.('board_plan_started', { context: countBucket(context.length), source: input.source ?? 'header' });
+    this.d.track?.('board_plan_started', { context: countBucket(context.length), source: input.source ?? 'header', replaced: !live ? 'none' : WORKING.has(live.status) ? 'stopped' : 'idle' });
     return agent;
   }
 

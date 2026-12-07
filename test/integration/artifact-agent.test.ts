@@ -88,6 +88,38 @@ describe('artifact agent (main services, fake-claude)', () => {
     await waitFor(() => !existsSync(idle.worktreePath!), 'folder deleted');
   }, 60_000);
 
+  it("History: ended conversations are listed for their artifact only, titled from their first message; Continue resumes the same CLI session", async () => {
+    const h = await harness();
+    const p = await project(h);
+    const art = await h.call('artifacts.create', { title: 'Notes', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Notes' });
+    const idleOf = (id: string) =>
+      waitFor(async () => {
+        const s = await agentOf(h, id);
+        return s && s.status === 'ready-for-review' && s;
+      }, 'artifact agent idle');
+    const first = await h.call('artifacts.startAgent', { id: art.id, text: 'Add a summary\nat the top' });
+    expect(first.title).toBe('Add a summary');
+    const idle = await idleOf(first.id);
+    expect(idle.sessionId).toBeTruthy();
+
+    // New conversation: the first one ends; the Wall's Archived view never lists it, its artifact's History does.
+    await h.call('agents.archive', { agentId: first.id });
+    const second = await h.call('artifacts.startAgent', { id: art.id, text: 'Shorten it' });
+    await idleOf(second.id);
+    expect((await h.call('agents.listArchived', {})).items.map((x) => x.id)).not.toContain(first.id);
+    expect((await h.call('agents.listArchived', { artifactId: art.id })).items.map((x) => x.id)).toEqual([first.id]);
+
+    // Continue the first: the current one ends first, then the first is back and resumes its own session in its own folder.
+    await h.call('agents.archive', { agentId: second.id });
+    expect((await h.call('agents.listArchived', { artifactId: art.id })).items.map((x) => x.id)).toEqual([second.id, first.id]);
+    const back = await h.call('agents.unarchive', { agentId: first.id });
+    expect(back.resumeBlocked).toBeUndefined();
+    expect(back.worktreePath).toBe(idle.worktreePath);
+    await h.call('agents.send', { agentId: first.id, message: { kind: 'text', text: 'Where were we?' } });
+    await waitFor(async () => (await agentOf(h, first.id))?.lastMessage === `Resumed session ${idle.sessionId}.`, 'resumed the same session');
+    expect((await h.call('agents.listArchived', { artifactId: art.id })).items.map((x) => x.id)).toEqual([second.id]);
+  }, 60_000);
+
   it('its folder never becomes a worktree root, also after a restart', async () => {
     const h1 = await harness();
     const p = await project(h1);
