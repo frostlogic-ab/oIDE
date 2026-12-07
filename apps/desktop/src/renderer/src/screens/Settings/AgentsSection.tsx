@@ -220,7 +220,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <NumberSetting
         title="Max agents running at once"
-        desc="Per CLI account: each Claude Code account, your Antigravity sign-in and your Codex sign-in run up to this many each. Extra agents wait in a queue on the wall."
+        desc="Per CLI account: each Claude Code account, your Antigravity sign-in and your Codex sign-in run up to this many each. Extra agents wait in a queue on the wall. Agents you talk to in an artifact don't count."
         value={a.maxRunning}
         min={1}
         max={32}

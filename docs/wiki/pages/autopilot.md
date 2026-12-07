@@ -92,7 +92,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
-| Slot | `no_slot` | `supervisor.runningCount(account) < maxRunning`, no agent queued on the account, and one start per account per minute (`AUTOPILOT_PACE_MS`) |
+| Slot | `no_slot` | `supervisor.runningCount(account) < maxRunning`, no agent queued on the account (artifact agents count for neither: ADR 0017 amendment 2026-12-07), and one start per account per minute (`AUTOPILOT_PACE_MS`) |
 
 The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
 sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
