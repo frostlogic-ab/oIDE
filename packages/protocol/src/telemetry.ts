@@ -1073,7 +1073,7 @@ export const TELEMETRY_EVENTS = {
       'Do people and agents work kanban boards together: who changes a board (the user or an agent), what they change (cards, comments, columns, properties, agents started from a card) and how many changes go at once?',
     props: z.object({
       by: z.enum(['user', 'agent']),
-      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'sources', 'mixed']),
+      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'design_link', 'roles', 'blockers', 'sources', 'mixed']),
       ops: CountBucket,
     }),
   }),
@@ -1093,6 +1093,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Do people paste screenshots into kanban card descriptions to show agents what they mean, and how many at once?',
     props: z.object({ images: CountBucket }),
+  }),
+  board_design_linked: def({
+    from: 'main',
+    question:
+      'Do people and agents link designs to kanban cards so the agent that builds a card gets the design as context (kanban-boards.md › Designs): who links or unlinks one (the user or an agent)? Never the card, the design or its title.',
+    props: z.object({ action: z.enum(['link', 'unlink']), by: z.enum(['user', 'agent']) }),
   }),
   board_card_followed: def({
     from: 'main',
