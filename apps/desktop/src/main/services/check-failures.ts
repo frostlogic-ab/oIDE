@@ -118,3 +118,33 @@ export function failingTestFiles(output: string, max = 20): string[] {
   }
   return [...files].sort().slice(0, max);
 }
+
+/** How much of a failing check's output a fixer card quotes (Fix main on its own). */
+export const FAILING_EXCERPT_MAX = 4 * 1024;
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
+
+/** The first sign of the failure in a check's output (an assertion, a type error, a failed test or a plain error). */
+const FAILURE_START: readonly RegExp[] = [...CODE_FAILURE, /^\s*(?:FAIL|×|✗|✖)\s/m, /\b(?:ERR!|Error:|error:|ERROR\b|failed\b|Failed\b)/];
+
+/**
+ * The failing part of a check's output, for oIDE's fixer card: control characters and ANSI colours removed,
+ * from the line before the first sign of the failure, at most `max` characters (else the end of the output).
+ * Untrusted text: only ever quoted in a code block on that card.
+ */
+export function failingExcerpt(output: string, max = FAILING_EXCERPT_MAX): string {
+  const clean = output.replace(ANSI, '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
+  let at = -1;
+  for (const r of FAILURE_START) {
+    const m = r.exec(clean);
+    if (m && (at < 0 || m.index < at)) at = m.index;
+  }
+  if (at < 0) return clean.slice(-max).trim();
+  // From the line before the one the failure starts on.
+  const lineStart = clean.lastIndexOf('\n', at - 1);
+  const before = lineStart > 0 ? clean.lastIndexOf('\n', lineStart - 1) : -1;
+  return clean.slice(before + 1, before + 1 + max).trim();
+}

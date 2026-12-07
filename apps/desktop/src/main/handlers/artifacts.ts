@@ -91,8 +91,15 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}), ...(closed.length ? { closed } : {}) };
   });
   router.register('artifacts.boardApprovals', async ({ id }) => {
-    if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
-    return { cards: await wrap(a.boardApprovals(id)) };
+    const meta = metaOf(id);
+    if (meta.kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
+    const cards: Record<string, { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting' }> = { ...(await wrap(a.boardApprovals(id))) };
+    // Fix main on its own: oIDE's fixer card, approved by the person's setting (ADR 0037 amendment 2026-12-07).
+    if (meta.projectId) {
+      const { board } = await wrap(a.readBoard(id));
+      Object.assign(cards, s.mainFix.approvals(meta.projectId, id, board));
+    }
+    return { cards };
   });
   // The board header's flow line (Usage › Flow numbers for the board's cards). Local only: never sent.
   router.register('usage.boardFlow', ({ id }) => {

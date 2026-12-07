@@ -177,3 +177,43 @@ card. On a plan shared with the person's own work, one runaway card can use the 
 checked only at turn ends, so one very long turn can pass it before the pause; that is the price of
 never cutting a request. Telemetry: `autopilot_budget_hit { kind: tokens | time }`, setting keys
 `agents.autopilot.maxTokens`, `maxHours`, `budgetHandStarted`; never the card, its tokens or its time.
+
+## Amendment (2026-12-07): Fix main on its own
+
+**Context.** The `main_failing` hold (verification.md › What main fails) stops every start of a project until
+a person fixes main. With a full queue, that person is the line's bottleneck.
+
+**Decision.**
+- **Trigger.** When `BaseChecksService` records main failing (`onMainChanged`), for a project whose board has
+  Autopilot on, with Fix main on its own on for it ([ADR 0037 amendment](0037-board-approvals-are-local-and-tied-to-the-card.md)),
+  and no fixer card of the project open, oIDE adds one card, author `oide`, at the top of that board's queue
+  (Priority P0 when the board has one): `Fix main: <check> fails on <sha7>`, with the failing checks and their
+  commands, the commit, the merges since the check last passed (from git), the first 4 KB of the failing part of
+  its output (`BaseChecksService` keeps it in memory for this card only), and the acceptance criteria "the failing
+  checks pass on main; no other declared check breaks". Checks oIDE could not run on main (the machine, the
+  setup) start nothing.
+- **Dispatch.** The fixer starts before every other card and is the only card exempt from `main_failing`. Pause,
+  the usage ceiling and the account lines (slot, rate limit, sign-in, pace) still apply; the daily cap and the
+  review limit do not, and it is not counted in the starts of the day. One fixer per project at a time. Its goal
+  is the card plus: the smallest change that makes the failing checks pass; no revert of other people's work
+  unless nothing else can fix it, then revert the one merge that broke it and say so. It is marked
+  `autopilot.mainFix` (set by main only), never Bypass.
+- **Gate.** The full gate runs. Its failed checks are always its own (no base comparison), so it never ends
+  `base-failing`: for this card the failing check must pass on its branch.
+- **Landing.** The project's landing mode, with two exemptions for the fixer only: the forge's auto-merge is asked
+  even while main's CI is red (`holdWhileMainRed`), and local landing merges it first. A project that lands through
+  a person (Manual, or Pull request without auto-merge) leaves it Verified in In review: "Autopilot holding: main
+  fails Build · fix waiting for you".
+- **Resume.** A merge into main (local landing, the Merge button, a PR merged on the forge) has main fetched and
+  looked at at once (`BaseChecksService.lookNow`); the hold ends, the card moves to Shipped, Autopilot starts the
+  next card.
+- **Failure.** Its gate failed after its rounds, its budget ran out, it errored or was discarded, or main still
+  fails the same check after its fix landed: no second fixer for that failure (that tip). The hold stays, the card
+  waits in In review with what the agent did, and the person is notified. A failure on a newer tip may start a new
+  fixer once the person closed the failed one's card.
+- **Status bar.** "Autopilot holding: main fails Build · fixing (agent)", which opens the agent.
+
+**Consequences.** Main can heal without a person on projects that land on their own; a person still decides
+everything that lands through them. A fixer that cannot fix main costs at most one budget per card per failing
+tip. Telemetry: `main_fix { outcome: started | landed | failed | waiting_person }` and the setting key
+`agents.autopilot.fixMain`; never the project, the check, the commit or the agent.

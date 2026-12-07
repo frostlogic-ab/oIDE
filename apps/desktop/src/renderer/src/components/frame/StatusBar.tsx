@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_ACCOUNT, autopilotHoldText, localLandingHoldText, providerOf, type LocalLandingStep } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, autopilotHoldText, localLandingHoldText, mainFixText, providerOf, type LocalLandingStep } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
@@ -161,12 +161,26 @@ export function AutopilotStatus() {
   const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
   return (
     <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 shrink-0">
-      <span
-        className={paused || mainHold ? 'text-warn' : 'text-ink-2'}
-        title={mainHold ? AUTOPILOT_HOLD_TIPS.main_failing({ ...(mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {}), ...(mainHold.mainUnknown ? { mainUnknown: mainHold.mainUnknown } : {}) }).join(' ') : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`}
-      >
-        {mainHold ? `Autopilot holding: ${autopilotHoldText('main_failing', mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {})}` : `Autopilot${paused ? ' paused' : ''}`} · {running} running · {waiting} waiting
-      </span>
+      {(() => {
+        const title = mainHold ? AUTOPILOT_HOLD_TIPS.main_failing({ ...(mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {}), ...(mainHold.mainUnknown ? { mainUnknown: mainHold.mainUnknown } : {}) }).join(' ') : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`;
+        // Fix main on its own: "· fixing (agent)" or "· fix waiting for you"; with an agent, the text opens it.
+        const fixer = mainHold?.mainFix?.agentId;
+        const text = `${mainHold ? `Autopilot holding: ${autopilotHoldText('main_failing', mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {})}${mainFixText(mainHold.mainFix)}` : `Autopilot${paused ? ' paused' : ''}`} · ${running} running · ${waiting} waiting`;
+        return fixer ? (
+          <button
+            type="button"
+            onClick={() => navigate('focus', { agentId: fixer })}
+            className="h-[22px] px-1 border-0 rounded-[5px] bg-transparent text-warn text-[11.5px] hover:bg-selected hover:underline focus-visible:bg-selected"
+            title={`${title} Open the agent fixing main.`}
+          >
+            {text}
+          </button>
+        ) : (
+          <span className={paused || mainHold ? 'text-warn' : 'text-ink-2'} title={title}>
+            {text}
+          </span>
+        );
+      })()}
       {mainHold && (
         // Fetch main, run the hold's checks on its tip now, end the hold when they pass.
         <button

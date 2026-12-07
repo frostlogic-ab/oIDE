@@ -144,6 +144,12 @@ nothing in the file counts (SEC-26).
   on "Approved by you", `board.not-approved` on the chip, `board.changed-since-approved` on Approve,
   `board.blocked` on the Blocked chip and `board.roles` on the first role select in Columns. A board
   without a queue role shows none of the approval tips.
+- **Approved by setting** ([ADR 0037 amendment 2026-12-07](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)):
+  the one exception is the fixer card oIDE adds when main fails a check ([autopilot › Fix main on its own](autopilot.md#fix-main-on-its-own)),
+  approved by the person's setting Fix main on its own while it reads as oIDE wrote it and sits in the queue. Its
+  record is `ui_state` `main-fix:<project>`, not `boardapproval:`; `artifacts.boardApprovals` lists it with
+  `by: 'setting'`, and the card panel says "Approved by setting: Fix main on its own" (after an edit: "Changed
+  since oIDE wrote it: approve it yourself", and a person's Approve makes it an ordinary approved card).
 - **Chip tooltips**: the Blocked, Not approved, Changed since approved and Next chips are tab stops
   with the kit's `Tooltip` (hover and keyboard focus; the accessible description), never a native
   `title`. Their words, the approval line's and the tips' come from one place, `lib/badgeTips.ts`
@@ -234,6 +240,15 @@ since the last green run and acceptance criteria. Never into the queue, so a per
 While it is open no second card is added: another workflow that fails meanwhile joins it with the comment
 `<workflow> is failing too: <run link>`. Once none of its workflows is red, it gets the oIDE comment
 `<branch> is green again.` Details: [autopilot](autopilot.md#main-stays-green).
+
+## Fixer cards
+
+When the verification gate finds one of a project's declared checks failing on main, and the project's board has
+Autopilot on with Fix main on its own on, main adds one card (author `oide`) **at the top of the queue**:
+`Fix main: <check> fails on <sha7>`, with the failing checks and their commands, the commit, the merges since the
+check last passed, the failing part of its output and acceptance criteria. Unlike a Main CI card it goes into
+the queue, approved by the setting, and Autopilot starts it despite its hold on main; it follows its agent like
+any card (In progress, In review, Shipped). Details: [autopilot › Fix main on its own](autopilot.md#fix-main-on-its-own).
 
 ## Plan with an agent
 

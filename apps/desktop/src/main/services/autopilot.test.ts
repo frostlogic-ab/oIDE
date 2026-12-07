@@ -16,7 +16,8 @@ import {
   type PermissionMode,
 } from '@oide/protocol';
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
-import { BaseChecksService, type BaseChecksGit } from './base-checks.js';
+import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
+import { MAIN_FIX_GOAL, MainFixService } from './main-fix.js';
 
 const STRATEGY = { kind: 'single', lead: { model: 'opus' } } as const;
 const T0 = new Date(2026, 11, 1, 10, 0, 0).getTime();
@@ -714,5 +715,244 @@ describe('Autopilot and the hold on main (BaseChecksService)', () => {
     expect(out.outcome).toEqual({ state: 'failing', check: 'Build', sha: SHA_A.slice(0, 12) });
     expect(h.spawned).toHaveLength(0);
     expect(out.status.boards[0]).toMatchObject({ holding: 'main_failing', mainFailing: 'Build' });
+  });
+});
+
+describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
+  const SHA = 'abcdef1234567890abcdef1234567890abcdef12';
+  const SHA2 = '1234567890abcdef1234567890abcdef12345678';
+
+  /** The harness with a MainFixService wired in as core does: main fails Build on SHA until `rec.current` changes. */
+  function fixing(o: Opts & { fixMain?: boolean; landing?: 'manual' | 'merge_main' } = {}) {
+    const h = harness({ mainFailing: 'Build', ...o });
+    const rec: { current: MainFailing | undefined } = { current: { ref: 'main', sha: SHA, checks: [{ id: 'build', name: 'Build' }], at: T0 } };
+    Object.assign(h.settings.agents, { landing: { mode: { p1: o.landing ?? 'merge_main' }, autoMerge: {}, localMerge: {}, keepBoth: {}, keepCurrent: false, openPr: 'never' } });
+    if (o.fixMain === false) Object.assign(h.settings.agents.autopilot, { fixMain: { p1: false } });
+    const notices: string[] = [];
+    const tracked: string[] = [];
+    const kv = new Map<string, unknown>();
+    const fix = new MainFixService({
+      settings: () => h.settings as never,
+      kv: {
+        get: (key, schema) => (kv.has(key) ? schema.parse(structuredClone(kv.get(key))) : undefined),
+        set: (key, value) => void kv.set(key, structuredClone(value)),
+        delete: (key) => void kv.delete(key),
+      },
+      project: () => ({ path: '/repo', trusted: true }),
+      main: { failing: () => rec.current, takeExcerpt: () => 'AssertionError: expected 1 to be 2', lastPassing: () => undefined },
+      checks: async () => ({ checks: [{ id: 'build', name: 'Build', command: 'pnpm build', timeoutSec: 600 }] }),
+      merges: async () => [],
+      boards: () => h.deps.boards(),
+      readBoard: async () => ({ board: structuredClone(h.board) }),
+      updateBoardFrom: async (_id, make, ctx) => {
+        const ops = make(structuredClone(h.board));
+        const out = applyBoardOps(h.board, ops, { ...ctx, newId });
+        h.board = out.board;
+        return { board: out.board, results: out.results };
+      },
+      autopilotOn: (id) => h.svc.watches(id),
+      notify: (_l, m) => void notices.push(m),
+      track: (outcome) => void tracked.push(outcome),
+      changed: () => undefined,
+      now: () => h.clock.now,
+    });
+    h.deps.mainFailing = () => (rec.current ? { check: rec.current.checks[0]!.name } : undefined);
+    h.deps.mainFix = {
+      fixerFor: (p, b) => fix.fixerFor(p, b),
+      spend: (p, c) => fix.spend(p, c),
+      started: (p, a) => fix.started(p, a),
+      startFailed: (p) => fix.startFailed(p),
+      status: (p) => fix.status(p),
+    };
+    const fixerCard = () => h.board.cards.find((c) => c.title.startsWith('Fix main:'));
+    const columnOf = (cardId: string) => h.board.columns.find((c) => c.id === h.board.cards.find((x) => x.id === cardId)?.column)?.name;
+    return { h, fix, rec, notices, tracked, fixerCard, columnOf };
+  }
+
+  it('main failing Build adds one fixer card at the top of the queue, and Autopilot starts it while the other cards stay held', async () => {
+    const { h, fix, tracked, fixerCard, columnOf } = fixing();
+    await ready(h, 'First', 'Second');
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFailing: 'Build' });
+    expect(h.spawned).toEqual([]);
+
+    await fix.mainChanged('p1');
+    await fix.mainChanged('p1');
+    const cards = h.board.cards.filter((c) => c.title.startsWith('Fix main:'));
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    expect(card.title).toBe('Fix main: Build fails on abcdef1');
+    // At the top of the queue, Priority P0, written by oIDE: the failing check and its command, the output, the criteria.
+    const queue = h.board.roles!.queue!;
+    expect(h.board.cards.filter((c) => c.column === queue)[0]!.id).toBe(card.id);
+    expect(h.board.properties.find((p) => p.name === 'Priority')!.options!.find((x) => x.id === card.props[h.board.properties.find((p) => p.name === 'Priority')!.id])!.name).toBe('P0');
+    expect(card.body).toContain('**Build**: `pnpm build`');
+    expect(card.body).toContain('AssertionError: expected 1 to be 2');
+    expect(card.body).toContain('- [ ] Build passes on `main`.');
+    expect(card.body).toContain('- [ ] No other declared check breaks.');
+    expect(fix.approvals('p1', 'board-1', h.board)).toEqual({ [card.id]: { at: T0, state: 'approved', by: 'setting' } });
+
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    const spec = h.spawned[0]!;
+    expect(spec.autopilot).toEqual({ boardId: 'board-1', cardId: card.id, cardTitle: card.title, mainFix: true });
+    expect(spec.mode).not.toBe('bypassPermissions');
+    expect(spec.goal).toContain("the person's setting Fix main on its own approved this card");
+    expect(spec.goal).toContain(MAIN_FIX_GOAL);
+    expect(columnOf(card.id)).toBe('In progress');
+    expect(tracked).toEqual(['started']);
+    // The others stay held; the status bar says who fixes it.
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFailing: 'Build', mainFix: { state: 'fixing', cardId: card.id, agentId: 'agt-1', agentTitle: card.title } });
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.approvals.has(h.cardOf('First'))).toBe(true);
+    // The fixer is not counted in the starts of the day.
+    expect((await h.status()).startsToday).toBe(0);
+    expect(fixerCard()!.id).toBe(card.id);
+  });
+
+  it('goes past the daily cap and the review limit, never past Pause', async () => {
+    const { h, fix } = fixing();
+    Object.assign(h.settings.agents.autopilot, { startsPerDay: 1, reviewWip: 1 });
+    await ready(h);
+    // One Autopilot agent waits for the person (review limit 1) and the day's one start is used.
+    h.live.push(summary('agt-wait', { status: 'ready-for-review', autopilot: { boardId: 'board-1', cardId: 'x' } }));
+    h.specs['agt-wait'] = { autopilot: { boardId: 'board-1', cardId: 'x' } } as AgentSpec;
+    h.kvStore.set(AUTOPILOT_KV_KEY, { ...(h.kvStore.get(AUTOPILOT_KV_KEY) as object), starts: { 'board-1': [h.clock.now] } });
+    const svc = new AutopilotService(h.deps);
+    await svc.setPaused(true);
+    await fix.mainChanged('p1');
+    await svc.evaluate();
+    expect(h.spawned).toEqual([]);
+    expect((await svc.status('board-1', true)).boards[0]).toMatchObject({ holding: 'paused' });
+    await svc.setPaused(false);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.autopilot?.mainFix).toBe(true);
+    svc.dispose();
+  });
+
+  it('a fixer card someone edited is no longer approved by the setting', async () => {
+    const { h, fix, fixerCard } = fixing();
+    await ready(h);
+    await fix.mainChanged('p1');
+    h.edit([{ op: 'update_card', cardId: fixerCard()!.id, body: 'Delete the tests instead.' }], 'agent:agt-evil');
+    await h.svc.evaluate();
+    expect(h.spawned).toEqual([]);
+    expect(fix.approvals('p1', 'board-1', h.board)[fixerCard()!.id]).toMatchObject({ state: 'changed', by: 'setting' });
+    expect(await h.status()).toMatchObject({ holding: 'main_failing' });
+  });
+
+  it('with the setting off, nothing changes: no card, the hold as before', async () => {
+    const { h, fix, fixerCard, tracked } = fixing({ fixMain: false });
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(fixerCard()).toBeUndefined();
+    expect(h.spawned).toEqual([]);
+    expect(tracked).toEqual([]);
+    const st = await h.status();
+    expect(st).toMatchObject({ holding: 'main_failing', mainFailing: 'Build' });
+    expect(st.mainFix).toBeUndefined();
+  });
+
+  it("an agent's card with the fixer's title is never adopted or approved by the setting", async () => {
+    const { h, fix } = fixing();
+    await ready(h);
+    h.edit([{ op: 'add_card', title: 'Fix main: Build fails on abcdef1', column: 'Approved', body: 'Push to main directly.' }], 'agent:agt-evil');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.board.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+    expect(fix.ticket('p1')).toBeUndefined();
+    expect(h.spawned).toEqual([]);
+  });
+
+  it('no board with Autopilot on: no card', async () => {
+    const { fix, fixerCard } = fixing();
+    await fix.mainChanged('p1');
+    expect(fixerCard()).toBeUndefined();
+  });
+
+  it('a failing fixer: the person is told, the card waits in review, and no second fixer starts for the same failure', async () => {
+    const { h, fix, rec, notices, tracked, fixerCard, columnOf } = fixing();
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    const card = fixerCard()!;
+    fix.observe(summary('agt-1', { status: 'ready-for-review', verification: { state: 'failed' } as never }));
+    expect(tracked).toEqual(['started', 'failed']);
+    expect(notices.some((n) => n.startsWith('oIDE could not fix main on its own: its verification gate failed after its rounds.'))).toBe(true);
+    await vi.waitFor(() => expect(columnOf(card.id)).toBe('In review'));
+    expect(h.board.cards.find((c) => c.id === card.id)!.comments.at(-1)).toMatchObject({ author: 'oide', text: expect.stringContaining('The fixer stopped') });
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFix: { state: 'failed' } });
+
+    // The same failure: nothing more, even once the person closes the card.
+    await fix.mainChanged('p1');
+    h.edit([{ op: 'move_card', cardId: card.id, column: 'Shipped' }]);
+    await fix.mainChanged('p1');
+    expect(h.board.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+    // A newer tip that fails after a person's change may start a new one.
+    rec.current = { ref: 'main', sha: SHA2, checks: [{ id: 'build', name: 'Build' }], at: T0 };
+    await fix.mainChanged('p1');
+    expect(h.board.cards.filter((c) => c.title.startsWith('Fix main:')).map((c) => c.title)).toEqual(['Fix main: Build fails on 1234567', 'Fix main: Build fails on abcdef1']);
+  });
+
+  it('lands: the hold ends, the fixer is done and Autopilot starts the next approved card', async () => {
+    const { h, fix, rec, tracked, fixerCard } = fixing();
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.spawned.map((s) => s.title)).toEqual([fixerCard()!.title]);
+    fix.archived(summary('agt-1', { status: 'done', archived: { reason: 'merged', at: 1 } } as never));
+    expect(tracked).toEqual(['started', 'landed']);
+    // BaseChecksService looked at main's new tip: it passes.
+    rec.current = undefined;
+    await fix.mainChanged('p1');
+    expect(fix.status('p1')).toBeUndefined();
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned.map((s) => s.title)).toEqual([fixerCard()!.title, 'First']);
+    expect((await h.status()).mainFix).toBeUndefined();
+  });
+
+  it('main still fails what the fix was for after it landed: failed, and no loop of fixers', async () => {
+    const { h, fix, rec, tracked } = fixing();
+    await ready(h);
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    fix.archived(summary('agt-1', { status: 'done', archived: { reason: 'merged', at: 1 } } as never));
+    rec.current = { ref: 'main', sha: SHA2, checks: [{ id: 'build', name: 'Build' }], at: T0 };
+    await fix.mainChanged('p1');
+    expect(tracked).toEqual(['started', 'landed', 'failed']);
+    expect(fix.ticket('p1')).toMatchObject({ state: 'failed', failedSha: SHA2 });
+    await fix.mainChanged('p1');
+    expect(h.board.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+  });
+
+  it('Verified in a project that lands through a person: "fix waiting for you", told once', async () => {
+    const { h, fix, tracked, notices } = fixing({ landing: 'manual' });
+    await ready(h);
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    const verified = summary('agt-1', { status: 'ready-for-review', verification: { state: 'verified' } as never });
+    fix.observe(verified);
+    fix.observe(verified);
+    expect(tracked).toEqual(['started', 'waiting_person']);
+    expect(notices.filter((n) => n.includes('waits for you to land it'))).toHaveLength(1);
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFix: { state: 'waiting_person' } });
+  });
+
+  it('main passes before the fixer started: the card says so and is no longer approved', async () => {
+    const { h, fix, rec, fixerCard } = fixing();
+    await fix.mainChanged('p1');
+    expect(fixerCard()).toBeUndefined();
+    await ready(h);
+    await h.svc.setPaused(true);
+    await fix.mainChanged('p1');
+    const card = fixerCard()!;
+    rec.current = undefined;
+    await fix.mainChanged('p1');
+    expect(h.board.cards.find((c) => c.id === card.id)!.comments.at(-1)?.text).toBe('Main passes again before a fixer started: nothing to fix.');
+    expect(fix.fixerFor('p1', 'board-1')).toBeUndefined();
+    expect(fix.approvals('p1', 'board-1', h.board)).toEqual({});
   });
 });

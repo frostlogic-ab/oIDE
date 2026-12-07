@@ -458,6 +458,10 @@ export const Settings = z.object({
      * its reviewers', cache reads not counted) and `maxHours` of working time; past either, oIDE pauses
      * it once its turn ends and hands it over under Needs you. `budgetHandStarted` applies the same
      * budget to agents started by hand (off by default).
+     *
+     * `fixMain`, per project id (on for every project not listed: it matters only for projects with a board
+     * that has Autopilot on): when main fails a declared check, oIDE adds a fixer card to the Autopilot board
+     * and starts it despite the hold (ADR 0037 and ADR 0039 amendments 2026-12-07). `false` turns it off.
      */
     autopilot: z
       .object({
@@ -468,8 +472,9 @@ export const Settings = z.object({
         maxTokens: z.number().int().min(100_000).max(1_000_000_000).default(2_000_000),
         maxHours: z.number().min(0.25).max(72).default(3),
         budgetHandStarted: z.boolean().default(false),
+        fixMain: z.record(Id, z.boolean()).default({}),
       })
-      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false }),
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {} }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
@@ -841,6 +846,14 @@ export function landingModeOf(s: LandingSettings, projectId: string): LandingMod
  * merge into main itself (one landing path per project). Under "Manual" a switch left on from before
  * still asks for the pull requests a person opened, as it did before the landing mode.
  */
+/**
+ * Settings › Agents › Autopilot › Fix main on its own, for a project: on unless the person turned it off
+ * (ADR 0039 amendment 2026-12-07). It only acts on a project whose board has Autopilot on.
+ */
+export function fixMainOn(s: { agents: { autopilot: { fixMain?: Record<string, boolean> } } }, projectId: string): boolean {
+  return s.agents.autopilot.fixMain?.[projectId] !== false;
+}
+
 export function forgeAutoMergeOn(s: LandingSettings, projectId: string): boolean {
   return s.agents.landing.autoMerge?.[projectId]?.on === true && landingModeOf(s, projectId) !== 'merge_main';
 }

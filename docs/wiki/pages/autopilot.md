@@ -88,7 +88,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
-| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test", both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)) |
+| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test", both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)). With [Fix main on its own](#fix-main-on-its-own), oIDE's fixer card starts despite this line (the only card that does), and the hold says "· fixing (agent)" |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
@@ -114,6 +114,48 @@ card gets one oIDE comment, "Main moved (<sha7>): checking again", and a pass en
 acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve otherwise). Such agents
 count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
 check run use no plan; no agent turn starts on a rate-limited account.
+
+## Fix main on its own
+
+[ADR 0039 amendment 2026-12-07](../../adr/0039-autopilot-dispatch.md), approval by setting: [ADR 0037 amendment](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md).
+`services/main-fix.ts` (`MainFixService`). Settings › Agents › Autopilot › **Fix main on its own**, per
+trusted project (`agents.autopilot.fixMain`, on unless turned off; it only acts where a board has Autopilot on),
+also shown under Limits in the [readiness](#setup-readiness) panel.
+
+- **The card.** When `BaseChecksService` records main failing (`onMainChanged`) and no fixer card of the project
+  is open, oIDE adds one, author `oide`, at the top of the queue of the project's board with Autopilot on
+  (Priority P0 when the board has a Priority select): **Fix main: Build fails on 9f5b307**. Its body: the failing
+  checks with their commands, the commit, the merges since the check last passed (`git log --first-parent`, from
+  the last commit `BaseChecksService` saw it pass on), the first 4 KB of the failing part of the output (from the
+  line before the first assertion or error, colours removed, in a code fence; kept in memory only until this card
+  takes it), and acceptance criteria "Build passes on `main`" and "No other declared check breaks". Checks oIDE
+  could not run on main (the machine, the setup) start no fixer.
+- **Approved by the setting**, not by a move: the card panel says "Approved by setting: Fix main on its own". The
+  proof is oIDE's own record (`ui_state` `main-fix:<project>`: the card and the hash of what oIDE wrote), never the
+  board file; an edit by anyone makes it an ordinary card a person approves ("Changed since oIDE wrote it"). A card
+  an agent gave the same title is never adopted.
+- **Dispatch.** Autopilot starts it first and despite `main_failing`; Pause, the usage ceiling and the account lines
+  still apply, the daily cap and the review limit do not (it is not counted in the day's starts). One fixer per
+  project at a time. Mode as any Autopilot start (never Bypass); the agent carries `autopilot.mainFix`. Its goal is
+  the card plus: make the failing checks pass with the smallest change; do not revert other people's work unless
+  nothing else can fix it, then revert the one merge that broke it and say so; do not change or loosen the checks.
+- **Gate.** Checks and reviewer as usual, but its failed checks are always its own (no base comparison): it never
+  ends `base-failing` ([verification](verification.md#not-caused-by-this-branch-the-base-comparison)).
+- **Landing.** The project's landing mode. Local landing merges it before older Verified work; the forge's
+  auto-merge is asked for it even while main's CI is red ([Main stays green](#main-stays-green)). Landing through a
+  person (Manual, or Pull request without auto-merge): it waits Verified in In review, the status bar says
+  "Autopilot holding: main fails Build · fix waiting for you", and the person is told once.
+- **Resume.** Any merge into main (local landing, Merge, a PR merged on the forge) fetches main and looks at its tip
+  at once (`BaseChecksService.lookNow`): the hold ends, the card is Shipped (board-follow), the fixer is done, and
+  Autopilot starts the next card, no restart.
+- **When it fails** (gate failed after its rounds, over its budget, an error, discarded or removed, or main still
+  fails the same check after its fix landed): the hold stays, the card waits in In review with a comment "The
+  fixer stopped: …", a warning toast says so, and no second fixer starts for that failure (the same tip). A failure
+  on a newer tip starts a new one once the failed card is closed.
+- **Main passes before it started**: the card gets "Main passes again before a fixer started: nothing to fix", moves
+  to a closed column (Won't do) when the board has one, and is no longer approved.
+- **Status bar.** "Autopilot holding: main fails Build · fixing (Fix main: Build fails on 9f5b307)": a button that
+  opens the agent (`AutopilotBoardStatus.mainFix`).
 
 ## Budget per card
 
@@ -349,7 +391,7 @@ jobs that produced no result are simply not reported as failures.
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
+per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.
@@ -416,6 +458,12 @@ card an agent moved or edited, a blocked card, restart), `test/integration/autop
 whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
+Fix main on its own: the `Fix main on its own` cases in `autopilot.test.ts` (one card at the top of the queue, started
+past the hold while the others wait, past the daily cap and review limit but not Pause, an edited or forged card,
+the setting off, a failing fixer and no second one, landing and the next card, waiting for a person, main passing
+first), `base-checks.test.ts` (the excerpt handed over once, the last passing commit, `lookNow`), `verification.test.ts`
+(never `base-failing`), `local-landing.test.ts` (merges first), and `test/integration/autopilot-fix-main.test.ts`
+(end to end with fake-claude: local landing, and the forge's auto-merge while main's CI is red).
 Budget per card: `services/card-budget.test.ts` (fake clock: pause after the turn, never in it; reviewer
 tokens; working time; who has a budget; Continue), `test/integration/card-budget.test.ts` (fake-claude:
 an Autopilot card over its token cap is paused after its turn and continues only on the person's Resume;

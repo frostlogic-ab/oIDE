@@ -7,7 +7,7 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, landingModeOf, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, fixMainOn, landingModeOf, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural } from '../../../lib/format';
 
 export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits';
@@ -190,6 +190,8 @@ export function readinessStations(input: ReadinessInput): Station[] {
       name: 'Limits',
       state: 'ready',
       text: `Holds at ${Math.round(l.usageCeiling * 100)}% plan usage · ${l.startsPerDay} starts a day · ${l.reviewWip} agents waiting for you`,
+      // Fix main on its own (Settings › Agents › Autopilot, per project).
+      ...(projectId ? { detail: fixMainOn(settings!, projectId) ? 'Fix main on its own: on. When main fails a check, oIDE adds a fixer card and starts it despite the hold.' : 'Fix main on its own: off. When main fails a check, Autopilot holds until you fix it.' } : {}),
       action: { label: 'Edit…', do: { kind: 'limits' } },
     });
 

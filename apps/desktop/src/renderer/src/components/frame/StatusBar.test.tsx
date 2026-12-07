@@ -87,6 +87,21 @@ describe('StatusBar', () => {
     expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused · 1 running');
   });
 
+  it('Fix main on its own: "· fixing (agent)" opens the agent; "· fix waiting for you" without an agent link', () => {
+    const board = { boardId: 'a', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Build', mainFix: { state: 'fixing' as const, cardId: 'c1', agentId: 'agt-fix', agentTitle: 'Fix main: Build fails on 9f5b307' } };
+    useAutopilot.setState({ paused: false, boards: { a: board } });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    render(<StatusBar />);
+    const group = screen.getByRole('group', { name: 'Autopilot' });
+    const open = within(group).getByRole('button', { name: /Autopilot holding: main fails Build · fixing \(Fix main: Build fails on 9f5b307\) · 1 running · 2 waiting/ });
+    fireEvent.click(open);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'agt-fix' } });
+    cleanup();
+    useAutopilot.setState({ paused: false, boards: { a: { ...board, mainFix: { state: 'waiting_person' as const, cardId: 'c1' } } } });
+    render(<StatusBar />);
+    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot holding: main fails Build · fix waiting for you · 1 running');
+  });
+
   it('Check main again on the hold: "Checking main…" while it runs, then what the checks said', async () => {
     const board = { boardId: 'a', enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Build' };
     useAutopilot.setState({ paused: false, boards: { a: board } });

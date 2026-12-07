@@ -349,9 +349,10 @@ export class GitService {
   mainCiPoll: (() => Promise<void>) | undefined;
   /**
    * Main stays green (set by core): true while the latest CI run on the project's default branch fails and
-   * the project's hold is on. The auto-merge then asks GitHub for nothing new into `base`.
+   * the project's hold is on. The auto-merge then asks GitHub for nothing new into `base`, except for `agentId`
+   * when core lets it through (a fixer of a failing main).
    */
-  mainCiHold: ((projectId: string, base: string) => boolean) | undefined;
+  mainCiHold: ((projectId: string, base: string, agentId: string) => boolean) | undefined;
   /** Per agent, the PR head last held because main is red (said and counted once); gone once it is not held. */
   private readonly heldMainRed = new Map<string, string>();
   /**
@@ -2385,7 +2386,7 @@ export class GitService {
       const base = pr.baseBranch;
       if (!base) return 'skipped';
       // Main stays green: while the base branch's CI is red, nothing new is merged into it on its own.
-      if (this.mainCiHold?.(a.projectId, base)) {
+      if (this.mainCiHold?.(a.projectId, base, a.id)) {
         if (this.heldMainRed.get(a.id) !== pr.headSha) {
           this.heldMainRed.set(a.id, pr.headSha);
           this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'held_main_red' });
@@ -2407,7 +2408,7 @@ export class GitService {
       // Everything again right before asking (the rules lookup took a while).
       const cfgNow = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
       if (this.closed || !cfgNow?.on || !forgeAutoMergeOn(this.o.settings.get(), a.projectId) || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
-      if (this.mainCiHold?.(a.projectId, base)) return 'held_main_red';
+      if (this.mainCiHold?.(a.projectId, base, a.id)) return 'held_main_red';
       if ((await this.mergeReady(a, pr)) !== 'ok') return 'skipped';
       const cur = this.o.agents.get(a.id);
       if (!cur?.worktreePath || (cur.pr && (cur.pr.number !== pr.number || cur.pr.headSha !== pr.headSha))) return 'skipped';

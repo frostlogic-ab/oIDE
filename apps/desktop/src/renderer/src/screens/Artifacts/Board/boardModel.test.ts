@@ -143,6 +143,9 @@ ${FOUND_ON_THE_WAY_LINE}`);
     expect(approvalText(undefined, String)).toBe('Not approved by a person');
     expect(approvalText({ at: 7, state: 'approved' }, (t) => `day ${t}`)).toBe('Approved by you · day 7');
     expect(approvalText({ at: 7, state: 'changed' }, String)).toBe('Changed since you approved it');
+    // Fix main on its own: oIDE's fixer card, approved by the person's setting (ADR 0037 amendment 2026-12-07).
+    expect(approvalText({ at: 7, state: 'approved', by: 'setting' }, String)).toBe('Approved by setting: Fix main on its own');
+    expect(approvalText({ at: 7, state: 'changed', by: 'setting' }, String)).toBe('Changed since oIDE wrote it: approve it yourself');
   });
 
   it('goalForCard: one line after the ticket when the card has acceptance criteria, none otherwise', () => {

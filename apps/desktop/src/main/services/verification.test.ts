@@ -57,6 +57,8 @@ interface Opts {
   producedBy?: VerificationOptions['producedBy'];
   /** The CLI the reviewer ran on (ReviewEnded.provider). */
   reviewerCli?: AgentProvider;
+  /** The agent fixes a failing main (Fix main on its own). */
+  fixesMain?: boolean;
 }
 
 /**
@@ -183,6 +185,7 @@ function harness(opts: Opts = {}) {
     track,
     onEnded,
     ...(opts.base !== undefined ? { base: { compare: baseCompare }, onNotBranch } : {}),
+    ...(opts.fixesMain ? { fixesMain: () => true } : {}),
     ...(opts.producedBy ? { producedBy: opts.producedBy } : {}),
     onMainRetry,
     now: () => 1000,
@@ -329,6 +332,15 @@ describe('VerificationService: not caused by this branch (base comparison)', () 
     // Not a gate end for flow (the submit's gate goes on when main is merged in); one round not the branch's.
     expect(h.onEnded).not.toHaveBeenCalled();
     expect(h.onNotBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a fixer of a failing main never ends base-failing: the failing checks go back to it, they must pass on its branch', async () => {
+    const h = harness({ checks: FAILED, base: ['lint', 'test'], fixesMain: true });
+    await h.submit();
+    expect(h.baseCompare).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'fixing', round: 1 });
+    expect(h.ver()?.base).toBeUndefined();
+    expect(h.sent).toHaveLength(1);
   });
 
   it('says what it does while the checks run on main', async () => {

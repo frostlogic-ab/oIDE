@@ -31,6 +31,9 @@ import {
  *
  * Every step fails closed: anything that cannot be checked means nothing is merged. Pause stops the next
  * step at once; a step already running finishes.
+ *
+ * A fixer of a failing main (Fix main on its own, `fixesMain`) goes first in its project's queue; after each
+ * merge `onMerged` lets main's state be looked at again at once.
  */
 
 /** The agent's turn ended and nothing waits on the user. */
@@ -80,6 +83,10 @@ export interface LocalLandingOptions {
   cardClosed(agentId: string): Promise<boolean>;
   /** The project declares checks and they are accepted on this computer; throwing counts as no. */
   hasChecks(projectId: string): Promise<boolean>;
+  /** The agent fixes a failing main: it goes first in the queue. */
+  fixesMain?(agentId: string): boolean;
+  /** Verified work was merged into main (then pushed, or not). */
+  onMerged?(projectId: string, agentId: string): void;
   git: {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
@@ -255,7 +262,8 @@ export class LocalLandingService {
       if (!this.firstSeen.has(a.id)) this.firstSeen.set(a.id, v.finishedAt ?? this.now);
       out.push(a);
     }
-    return out.sort((x, y) => this.firstSeen.get(x.id)! - this.firstSeen.get(y.id)! || x.id.localeCompare(y.id));
+    const fix = (a: AgentSummary) => (this.o.fixesMain?.(a.id) ? 0 : 1);
+    return out.sort((x, y) => fix(x) - fix(y) || this.firstSeen.get(x.id)! - this.firstSeen.get(y.id)! || x.id.localeCompare(y.id));
   }
 
   private async run(projectId: string): Promise<void> {
@@ -476,6 +484,9 @@ export class LocalLandingService {
     }
     this.current.delete(projectId);
     this.o.track(pushError ? 'push_failed' : rec.pushed ? 'pushed' : 'merged');
+    try {
+      this.o.onMerged?.(projectId, a.id);
+    } catch {}
     this.o.notify({
       level: pushError ? 'warning' : 'info',
       message: pushError

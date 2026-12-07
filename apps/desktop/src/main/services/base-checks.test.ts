@@ -473,3 +473,34 @@ describe('BaseChecksService: the hold ends once main is fixed, without a restart
     expect(h.onHold).toHaveBeenLastCalledWith({ kind: 'ended', why: 'list_changed' });
   });
 });
+
+describe('BaseChecksService: what a fixer card of a failing main needs (Fix main on its own)', () => {
+  it('hands the failing part of the output over once, and remembers the last commit a check passed on', async () => {
+    const h = harness({ on: { [SHA_A]: { test: { exit: 1, output: 'building…\nok 1\n\u001b[31mAssertionError: expected 1 to be 2\u001b[0m\n  at test.ts:3' } }, [SHA_B]: {} } });
+    // B (an older base, the release branch's tip here) passes Test; A (main's tip) fails it.
+    await h.compareAs('/wt/a3', ['test']);
+    expect(h.svc.lastPassing('p1', 'test')).toBe(SHA_B);
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toMatchObject({ sha: SHA_A, checks: [{ id: 'test' }] });
+    const excerpt = h.svc.takeExcerpt('p1', SHA_A, 'test');
+    // From the line before the failure, colours removed; nothing for a passing check, and only once.
+    expect(excerpt).toBe('ok 1\nAssertionError: expected 1 to be 2\n  at test.ts:3');
+    expect(h.svc.takeExcerpt('p1', SHA_A, 'test')).toBeUndefined();
+    expect(h.svc.takeExcerpt('p1', SHA_A, 'lint')).toBeUndefined();
+  });
+
+  it('lookNow fetches main and looks at its tip at once: a merged fix ends the hold', async () => {
+    const h = harness({ on: { [SHA_A]: { test: { exit: 1 } }, [SHA_C]: {} } });
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toBeDefined();
+    h.tips.set('main', SHA_C);
+    await h.svc.lookNow('p1');
+    expect(h.fetched).toEqual(['main']);
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    // Nothing holds: nothing is fetched.
+    await h.svc.lookNow('p1');
+    expect(h.fetched).toEqual(['main']);
+  });
+});

@@ -10,6 +10,37 @@ import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, save
 import { SchedulesBlock } from './SchedulesBlock';
 
 /**
+ * Settings › Agents › Autopilot › Fix main on its own, per trusted project (on unless turned off): when main
+ * fails a declared check, oIDE adds a fixer card at the top of the Autopilot board's queue and starts it
+ * despite the hold (ADR 0039 amendment 2026-12-07).
+ */
+function FixMainSetting({ settings }: { settings: Settings }) {
+  const projects = useProjects((s) => s.list).filter((p) => p.trusted);
+  const fix = settings.agents.autopilot?.fixMain ?? {};
+  return (
+    <Row
+      title="Fix main on its own"
+      desc="When main fails one of the project's checks, oIDE adds a card at the top of the Autopilot board's queue and starts an agent on it, despite the hold. Your setting approves that card; its fix lands the way the project's work lands, then Autopilot goes on. Only for projects whose board has Autopilot on."
+    >
+      {({ titleId, descId }) =>
+        projects.length ? (
+          <ul aria-labelledby={titleId} className="m-0 p-0 list-none flex flex-col gap-1.5">
+            {projects.map((p) => (
+              <li key={p.id} className="flex items-center gap-2 text-[12.5px] text-ink-2">
+                <Toggle aria-label={`Fix main on its own in ${p.name}`} aria-describedby={descId} checked={fix[p.id] !== false} onChange={(on) => void savePatch({ agents: { autopilot: { fixMain: { [p.id]: on } } } })} />
+                <span className="truncate max-w-[220px]">{p.name}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span className="text-[12.5px] text-ink-3">No trusted project open</span>
+        )
+      }
+    </Row>
+  );
+}
+
+/**
  * A number field that saves on every valid change and shows why an invalid value is not saved.
  * `validate` returns an error message or undefined.
  */
@@ -438,6 +469,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           />
         )}
       </Row>
+      <FixMainSetting settings={settings} />
       <Rd className="block mt-3">
         <span className="text-ink-2 font-semibold">Per card.</span> What one agent started by Autopilot or a schedule may use, its
         reviewers included. Past either limit, oIDE lets the current turn finish, pauses the agent and hands it to you under Needs

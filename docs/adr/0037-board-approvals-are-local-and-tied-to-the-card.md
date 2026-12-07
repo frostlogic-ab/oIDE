@@ -66,3 +66,28 @@ done), and which cards wait for others.
   boards cannot set roles. Keeping the queue column locally is left for later.
 - The dispatch card reads `ArtifactStore.boardApprovalOf` and spends an approval with
   `consumeBoardApproval`.
+
+## Amendment (2026-12-07): oIDE's fixer card is approved by a setting
+
+**Context.** When main fails a declared check, Autopilot holds every start of that project
+([ADR 0039](0039-autopilot-dispatch.md), `main_failing`) and waits for a person while approved cards pile up.
+The person wants oIDE to fix main itself, which needs a card that starts without a person's move or Approve.
+
+**Decision.** One exception, and only one: the card oIDE adds for a failing main (`MainFixService`, wiki
+[autopilot › Fix main on its own](../wiki/pages/autopilot.md#fix-main-on-its-own)) counts as approved by the
+person's setting Settings › Agents › Autopilot › **Fix main on its own** (`agents.autopilot.fixMain`, per project,
+on unless turned off; local settings only, never `.oide/` or a board).
+
+- The proof is oIDE's own record, never the board file: `ui_state` key `main-fix:<projectId>` with the board, the
+  card id and the `cardContentHash` of the card as oIDE wrote it. It holds only while the card sits in the queue
+  column, reads exactly as written (any edit, by anyone, makes it an ordinary card a person must approve), the
+  setting is on and main still fails. A card someone else gave the same title is never adopted.
+- It is spent like an approval, once (`spend`, then the agent's id), so a crash or a restart never starts a
+  second agent on it.
+- The card panel shows "Approved by setting: Fix main on its own" (`artifacts.boardApprovals` returns it with
+  `by: 'setting'`); the person can still edit it, move it out or close it.
+
+**Consequences.** A person's approval is still the only way any other card starts. The fixer card's body quotes
+up to 4 KB of the failing check's output, which the agent reads as part of its goal: untrusted text, as the check
+output it sees when it runs the checks itself. It is quoted in a code fence and kept in memory only until the
+card is written.

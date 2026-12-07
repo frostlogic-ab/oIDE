@@ -69,8 +69,12 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       tokensToday: [182_000, 64_500, 0][i % 3]!,
     }));
   // `?autopilot=main-failing`: Autopilot on for the backlog board and holding because main fails Build;
-  // Check main again finds it passing after a moment (the hold's demo).
-  const mainDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).get('autopilot') === 'main-failing';
+  // Check main again finds it passing after a moment (the hold's demo). `?autopilot=main-fixing`: the same hold,
+  // with oIDE's fixer agent working on it (Fix main on its own); `?autopilot=fix-waiting`: its fix waits for you.
+  const apParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('autopilot') : null;
+  const fixDemo = apParam === 'main-fixing' ? ('fixing' as const) : apParam === 'fix-waiting' ? ('waiting_person' as const) : undefined;
+  const mainDemo = apParam === 'main-failing' || !!fixDemo;
+  const fixer = fx.agents[0];
   const autopilot = { paused: false, boards: new Set<string>(mainDemo ? ['art-backlog'] : []), mainFailing: mainDemo };
   const autopilotStatus = (boardId?: string) => {
     const ids = new Set(autopilot.boards);
@@ -82,6 +86,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
         enabled: autopilot.boards.has(id),
         ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : autopilot.mainFailing ? ('main_failing' as const) : ('nothing_eligible' as const) } : {}),
         ...(autopilot.boards.has(id) && autopilot.mainFailing ? { mainFailing: 'Build' } : {}),
+        ...(autopilot.boards.has(id) && autopilot.mainFailing && fixDemo
+          ? { mainFix: { state: fixDemo, cardId: 'card-fix-main', ...(fixDemo === 'fixing' && fixer ? { agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } : {}) } }
+          : {}),
         eligible: autopilot.boards.has(id) && autopilot.mainFailing ? 1 : 0,
         waiting: 0,
         unapproved: 0,
