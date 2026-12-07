@@ -118,6 +118,11 @@ export interface SaveOptions {
   note?: string;
   /** The version the editor started from; refuse (code `conflict`) when the artifact is past it. */
   baseVersion?: number;
+  /**
+   * The version an agent last saw (read or wrote itself): refuse (code `conflict`) when a later version
+   * was written by anyone but `author`. Checked under the artifact's lock, so it cannot race a save.
+   */
+  seenVersion?: number;
 }
 
 export const MAX_TITLE_LENGTH = 200;
@@ -130,11 +135,14 @@ export class ArtifactError extends Error {
   readonly code: 'conflict' | 'invalid_input';
   /** Set when an import or write is refused before anything is created. */
   readonly reason: ImportRefusal | undefined;
-  constructor(message: string, code: 'conflict' | 'invalid_input', reason?: ImportRefusal) {
+  /** A `seenVersion` conflict: the newest version written by someone else since, and its author. */
+  readonly newer: { title: string; version: number; author: string } | undefined;
+  constructor(message: string, code: 'conflict' | 'invalid_input', reason?: ImportRefusal, newer?: { title: string; version: number; author: string }) {
     super(message);
     this.name = 'ArtifactError';
     this.code = code;
     this.reason = reason;
+    this.newer = newer;
   }
 }
 
@@ -164,6 +172,8 @@ export interface WriteFilesChange {
   note?: string;
   author?: string;
   baseVersion?: number;
+  /** As `SaveOptions.seenVersion`: refuse when someone other than `author` wrote after it. */
+  seenVersion?: number;
 }
 
 /** Retrieval result committed as one new version (ADR 0014). */
@@ -866,6 +876,7 @@ export class ArtifactStore {
       if (opts.baseVersion !== undefined && opts.baseVersion !== cur.version) {
         throw new ArtifactError(`${cur.title} changed since you opened it (now v${cur.version}, you started from v${opts.baseVersion}).`, 'conflict');
       }
+      if (opts.seenVersion !== undefined) await this.checkSeen(cur, opts.seenVersion, opts.author ?? 'user');
       validateContent(cur.kind, content);
       const plan = await this.currentPlan(cur);
       let entry = safeEntry(cur);
@@ -893,6 +904,7 @@ export class ArtifactStore {
       if (change.baseVersion !== undefined && change.baseVersion !== cur.version) {
         throw new ArtifactError(`${cur.title} changed since you opened it (now v${cur.version}, you started from v${change.baseVersion}).`, 'conflict');
       }
+      if (change.seenVersion !== undefined) await this.checkSeen(cur, change.seenVersion, change.author ?? 'user');
       if (!decoded.length && !change.deletes?.length && (change.entry === undefined || change.entry === cur.entry)) {
         throw new ArtifactError('Nothing to write: give files, deletes or a new entry.', 'invalid_input', 'no_content');
       }
@@ -917,6 +929,22 @@ export class ArtifactStore {
       }
       return this.commit(cur, plan, { entry, author: change.author ?? 'user', ...(change.note ? { note: change.note } : {}) });
     });
+  }
+
+  /**
+   * `seenVersion` (agent writes): refuse with `conflict` when a version after `seen` was written by
+   * anyone but `author` (a person, another agent). Versions `author` wrote itself since do not count.
+   * Runs under the artifact's lock, so no save can land between this check and the commit.
+   */
+  private async checkSeen(cur: ArtifactMeta, seen: number, author: string): Promise<void> {
+    if (cur.version <= seen) return;
+    const stored = new Map((await this.storedVersions(cur.id)).map((v) => [v.version, v.author]));
+    for (let v = cur.version; v > seen; v--) {
+      // A version with no record (pruned) is someone else's: the agent cannot have seen it.
+      const by = stored.get(v);
+      if (by === author) continue;
+      throw new ArtifactError(`${cur.title} changed since you read it (now v${cur.version}, you read v${seen}).`, 'conflict', undefined, { title: cur.title, version: v, author: by ?? 'unknown' });
+    }
   }
 
   /**
@@ -1482,8 +1510,9 @@ export class ArtifactStore {
 
   /* ------------------------------------------------- ArtifactsBackend (MCP) */
 
-  async write(id: string, content: string, agentId: string): Promise<ArtifactMeta> {
-    const meta = await this.save(id, content, { author: `agent:${agentId}` });
+  /** `seenVersion`: the version the agent last saw; refused with `conflict` when someone else wrote since. */
+  async write(id: string, content: string, agentId: string, opts: { seenVersion?: number } = {}): Promise<ArtifactMeta> {
+    const meta = await this.save(id, content, { author: `agent:${agentId}`, ...(opts.seenVersion !== undefined ? { seenVersion: opts.seenVersion } : {}) });
     this.recordUse(id, agentId, 'write');
     return meta;
   }

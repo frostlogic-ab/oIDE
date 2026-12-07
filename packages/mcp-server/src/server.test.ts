@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
+import { ArtifactWriteConflict } from './conflict.js';
 import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
@@ -349,6 +350,105 @@ describe('OideMcpServer', () => {
     expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('artifact_retrieval_finish');
     expect((await client.callTool({ name: 'artifact_retrieval_finish', arguments: { id: 'art-0', ok: false } })).isError).toBe(true);
     await client.close();
+  });
+
+  describe('whole writes only from the version the agent saw', () => {
+    /** An artifact with authored versions; writes with baseVersion refuse like main's store does. */
+    function versioned() {
+      const meta: ArtifactMeta = { id: 'art-1', slug: 'login', title: 'Login design', kind: 'design', location: 'app-data', version: 0, entry: 'index.html', createdAt: 1, updatedAt: 1 };
+      const history: Array<{ version: number; author: string; content: string }> = [];
+      const commit = (author: string, content: string) => {
+        meta.version++;
+        history.push({ version: meta.version, author, content });
+        return { ...meta };
+      };
+      const current = () => history[history.length - 1]!.content;
+      const check = (agentId: string, base: number | undefined) => {
+        if (base === undefined) return;
+        const newer = [...history].reverse().find((v) => v.version > base && v.author !== `agent:${agentId}`);
+        if (newer) throw new ArtifactWriteConflict({ title: meta.title, version: newer.version, by: newer.author === 'user' ? 'the user' : 'another agent' });
+      };
+      const bases: Array<number | undefined> = [];
+      const backend: ArtifactsBackend = {
+        list: async () => [{ ...meta }],
+        read: async () => ({ meta: { ...meta }, content: current() }),
+        write: async (ctx, _id, content, _note, opts) => {
+          bases.push(opts?.baseVersion);
+          check(ctx.agentId, opts?.baseVersion);
+          return commit(`agent:${ctx.agentId}`, content);
+        },
+        create: async () => ({ ...meta }),
+        readFile: async () => ({ encoding: 'utf8', data: current() }),
+        writeFiles: async (ctx, _id, change) => {
+          bases.push(change.baseVersion);
+          check(ctx.agentId, change.baseVersion);
+          return commit(`agent:${ctx.agentId}`, change.content ?? change.files?.find((f) => f.path === 'index.html')?.content ?? current());
+        },
+      };
+      commit('user', '<h1>one</h1>');
+      commit('user', '<h1>two</h1>');
+      commit('agent:agent-1', '<h1>three</h1>');
+      return { meta, history, commit, current, bases, backend };
+    }
+
+    async function start(backend: ArtifactsBackend) {
+      const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), artifacts: backend });
+      servers.push(server);
+      await server.start();
+      const reg = await server.registerAgent('agent-1', recorder().handlers);
+      return connect(reg.url, reg.secret);
+    }
+    const write = (client: Client, args: Record<string, unknown>) => client.callTool({ name: 'artifacts_write', arguments: { id: 'art-1', ...args } });
+
+    it('refuses a whole write over a version someone else saved after the read, and writes once read again', async () => {
+      const a = versioned();
+      const client = await start(a.backend);
+      expect(JSON.parse(textOf(await client.callTool({ name: 'artifacts_read', arguments: { id: 'art-1' } }))).meta.version).toBe(3);
+      a.commit('user', '<h1>person</h1>');
+      const refused = await write(client, { content: '<h1>agent</h1>' });
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toBe('Login design changed since you read it (v4, by the user). Read it again with artifacts_read, then write. Nothing was written.');
+      expect(a.meta.version).toBe(4);
+      expect(a.current()).toBe('<h1>person</h1>');
+      // files replace too: refused the same way.
+      expect((await write(client, { files: [{ path: 'index.html', content: '<h1>agent</h1>' }] })).isError).toBe(true);
+      expect(a.meta.version).toBe(4);
+      expect(JSON.parse(textOf(await client.callTool({ name: 'artifacts_read', arguments: { id: 'art-1' } }))).content).toBe('<h1>person</h1>');
+      expect(JSON.parse(textOf(await write(client, { content: '<h1>agent</h1>' }))).version).toBe(5);
+      expect(a.current()).toBe('<h1>agent</h1>');
+      expect(a.bases).toEqual([3, 3, 4]);
+      await client.close();
+    });
+
+    it('lets an agent write on from its own version, and leaves edits alone', async () => {
+      const a = versioned();
+      const client = await start(a.backend);
+      await client.callTool({ name: 'artifacts_read', arguments: { id: 'art-1' } });
+      expect(JSON.parse(textOf(await write(client, { content: '<h1>four</h1>' }))).version).toBe(4);
+      // It wrote v4 itself: v5 needs no new read.
+      expect(JSON.parse(textOf(await write(client, { content: '<h1>five</h1>' }))).version).toBe(5);
+      expect(a.bases).toEqual([3, 4]);
+      // Someone else saves v6: an edits-only write still goes on the latest version (no base passed).
+      a.commit('user', '<h1>six</h1>');
+      expect(JSON.parse(textOf(await write(client, { edits: [{ oldString: 'six', newString: 'seven' }] })))).toMatchObject({ ok: true, version: 7 });
+      expect(a.current()).toBe('<h1>seven</h1>');
+      expect(a.bases).toEqual([3, 4, undefined]);
+      // ...but a whole write after it is still refused: the agent never read v6.
+      const refused = await write(client, { content: '<h1>eight</h1>' });
+      expect(textOf(refused)).toMatch(/^Login design changed since you read it \(v6, by the user\)/);
+      expect(a.meta.version).toBe(7);
+      await client.close();
+    });
+
+    it('an agent that never read it is not checked; its own whole write counts as seeing it', async () => {
+      const a = versioned();
+      const client = await start(a.backend);
+      expect(JSON.parse(textOf(await write(client, { content: '<h1>blind</h1>' }))).version).toBe(4);
+      expect(a.bases).toEqual([undefined]);
+      a.commit('user', '<h1>person</h1>');
+      expect((await write(client, { content: '<h1>again</h1>' })).isError).toBe(true);
+      await client.close();
+    });
   });
 
   it('retrieval tools: listed only for a retrieval agent, inputs validated, refusals passed through', async () => {
