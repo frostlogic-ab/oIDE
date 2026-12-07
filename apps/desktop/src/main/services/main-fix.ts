@@ -634,7 +634,8 @@ export class MainFixService {
   /**
    * MainCiWatcher: a workflow turned red on main. Returns the fixer card it went to (added, or one already there
    * for the same commit), or undefined: the watcher adds its own card, as before (the setting is off, no board
-   * with Autopilot on, the failed jobs never ran or were cancelled, or a fixer works on another failure).
+   * with Autopilot on, the failed jobs never ran or were cancelled, or a fixer works on another failure). A run that
+   * failed only on jobs no runner took rarely gets here: the watcher passes over it (`failedOnlyWithoutRunner`).
    */
   async ciFailing(projectId: string, cwd: string, f: MainCiFailure): Promise<{ boardId: string; cardId: string } | undefined> {
     if (this.disposed || !this.d.ci || !fixMainOn(this.d.settings(), projectId) || !this.d.project(projectId)?.trusted) return undefined;

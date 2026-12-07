@@ -173,7 +173,8 @@ before.
   acceptance criteria. The watcher records the fixer card as that workflow's card, so another workflow failing
   meanwhile joins it ("… is failing too") and "`main` is green again." lands on it.
 - **No fixer** (the watcher's card, as before): the setting off or no board with Autopilot on; a run whose failed
-  jobs never ran (no steps: no runner) or were cancelled, or a `startup_failure` (the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels);
+  jobs were cancelled, or a `startup_failure` (a run that failed only on jobs no runner took never reaches the
+  fixer: the watcher passes over it, [Main stays green](#main-stays-green)) (the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels);
   a run gh cannot read counts as a code failure); a fixer for another commit still open; a fixer that already
   failed on this commit.
 - **One fixer for both signals.** A fixer already there for the same commit (queued, working, waiting, landed, or
@@ -386,7 +387,15 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
   (`GhCli.runList`), the default branch being `origin/HEAD` else the main checkout's branch
   (`GitService.defaultBranch`). Per workflow, the latest **finished, decisive** run counts
   (`latestPerWorkflow`): `failure`, `timed_out`, `startup_failure` are red, `success` green; cancelled,
-  skipped and neutral runs and pull request events say nothing. Only the workflows a look returned are
+  skipped and neutral runs and pull request events say nothing. So does a run that failed **only on jobs no
+  runner took** (`failedOnlyWithoutRunner`: every job that did not pass has no steps, "not acquired by
+  Runner", the `no-runner` of the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels)): the watcher
+  reads the jobs of each workflow's latest red run (`gh run view <id> --json jobs`, `GhCli.runJobs`) and passes
+  over such a run, so the run before it decides: no card, no hold, no fixer for a runner GitHub never gave.
+  Not asked: a `startup_failure` (the workflow file itself) and the red run the last look already counted; at
+  most 10 runs a look (`MAIN_CI_MAX_JOB_LOOKS`; the rest count as red); jobs gh cannot read count as red. A
+  run passed over is asked again on each look, since `ci-rerun.yml` re-runs its jobs under the same run id
+  and the re-run's result decides. Only the workflows a look returned are
   kept: one that left the 30-run window (renamed, deleted, rarely run) is forgotten, so it can neither
   hold the auto-merge nor read as failing.
 - **Red.** A workflow that turns red (or is red the first time oIDE looks) adds **one** card, author
@@ -447,8 +456,8 @@ jobs that produced no result are simply not reported as failures.
 - **Any code failure.** The builder is woken as before (`ci-failure`), listing only the code failures;
   `failedCount` leaves out the checks that did not run.
 - With Settings › Agents › Fix pull requests › CI off, nothing is sent or commented; the badge still says
-  "did not run". Main's own CI watch ([Main stays green](#main-stays-green)) is unchanged: it already
-  leaves cancelled jobs out.
+  "did not run". Main's own CI watch ([Main stays green](#main-stays-green)) leaves cancelled runs out and
+  passes over a run that failed only on jobs no runner took.
 - **Tests.** `packages/git/test/gh.test.ts` (sorting failed PR checks), `services/git.test.ts` (PR
   auto-fix: no runner, mixed failures, sort cache), `services/pr-watch.test.ts`, `PrLink.test.tsx`.
 
@@ -514,7 +523,8 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
 workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
-leaving the run window, fetch off, stale memory, untrusted/offline/no gh, back-off, the hold), the
+leaving the run window, a run that failed only on jobs no runner took, fetch off, stale memory,
+untrusted/offline/no gh, back-off, the hold), the
 `main stays green` cases in `git.test.ts` (auto-merge held while red; the watch runs before the round's PR
 poll), `readiness.test.ts`,
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
