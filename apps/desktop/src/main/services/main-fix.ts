@@ -93,6 +93,12 @@ const Ticket = z.object({
 export type MainFixTicket = z.infer<typeof Ticket>;
 
 export type MainFixOutcome = 'started' | 'landed' | 'failed' | 'waiting_person';
+export type MainFixSource = 'checks' | 'ci' | 'both';
+
+/** What the fixer fixes, for telemetry: the declared checks, main's CI, or both. */
+function sourceOf(t: MainFixTicket): MainFixSource {
+  return t.checks.length && t.ci ? 'both' : t.ci ? 'ci' : 'checks';
+}
 
 export interface MainFixDeps {
   settings(): Pick<Settings, 'agents'>;
@@ -125,7 +131,8 @@ export interface MainFixDeps {
   /** The board has Autopilot on (on this machine). */
   autopilotOn(boardId: string): boolean;
   notify(level: 'info' | 'warning', message: string, agentId?: string): void;
-  track(outcome: MainFixOutcome): void;
+  /** `source`: what was red when it was made, or joined it (the declared checks, main's CI, or both). */
+  track(outcome: MainFixOutcome, source: MainFixSource): void;
   /** Something Autopilot shows or decides on changed (evaluate again). */
   changed(): void;
   log?(message: string, detail?: unknown): void;
@@ -325,7 +332,7 @@ export class MainFixService {
     const t = this.ticket(projectId);
     if (!t) return;
     this.save(projectId, { ...t, state: 'fixing', agentId: agent.id, agentTitle: agent.title.slice(0, 200) });
-    this.d.track('started');
+    this.d.track('started', sourceOf(t));
   }
 
   /** What the status bar shows for the project's fixer, while there is one (not after it is done). */
@@ -367,7 +374,7 @@ export class MainFixService {
     if (v === 'verified' && a.status === 'ready-for-review' && this.landsThroughPerson(a.projectId)) {
       if (t.state !== 'waiting_person') {
         this.save(a.projectId, { ...t, state: 'waiting_person' });
-        this.d.track('waiting_person');
+        this.d.track('waiting_person', sourceOf(t));
         this.d.notify('info', `The fix for main (${what(t)}) is Verified and waits for you to land it. ${t.checks.length ? 'Autopilot holds the other cards' : 'The auto-merge holds the other work'} until it is on main.`, a.id);
       }
     } else if (t.state === 'waiting_person' && v !== 'verified') this.save(a.projectId, { ...t, state: 'fixing' });
@@ -381,7 +388,7 @@ export class MainFixService {
     if (a.archived?.reason === 'merged') {
       const landedSha = a.archived.mergeCommit ?? a.pr?.mergeCommit;
       this.save(a.projectId, { ...t, state: 'landed', landedAt: this.now, ...(landedSha && /^[0-9a-f]{7,64}$/i.test(landedSha) ? { landedSha: landedSha.toLowerCase() } : {}) });
-      this.d.track('landed');
+      this.d.track('landed', sourceOf(t));
       return;
     }
     this.fail(a.projectId, t, 'it was discarded');
@@ -397,7 +404,7 @@ export class MainFixService {
   private fail(projectId: string, t: MainFixTicket, why: string, sha?: string): void {
     const failedSha = sha ?? this.d.main.failing(projectId)?.sha ?? t.sha;
     this.save(projectId, { ...t, state: 'failed', failedSha });
-    this.d.track('failed');
+    this.d.track('failed', sourceOf(t));
     const check = what(t);
     this.d.notify('warning', `oIDE could not fix main on its own: ${why}. Main still fails ${check}, so ${holder(t)}. The card is in review with what the agent did; oIDE starts no second fixer for this failure.`, t.agentId);
     void this.d

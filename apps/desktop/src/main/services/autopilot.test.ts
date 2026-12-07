@@ -732,6 +732,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     if (o.fixMain === false) Object.assign(h.settings.agents.autopilot, { fixMain: { p1: false } });
     const notices: string[] = [];
     const tracked: string[] = [];
+    const sources: string[] = [];
     const kv = new Map<string, unknown>();
     /** Main's CI as MainCiWatcher last saw it, and what gh and git answer about its runs. */
     const ci = {
@@ -768,7 +769,10 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
       },
       autopilotOn: (id) => h.svc.watches(id),
       notify: (_l, m) => void notices.push(m),
-      track: (outcome) => void tracked.push(outcome),
+      track: (outcome, source) => {
+        tracked.push(outcome);
+        sources.push(source);
+      },
       changed: () => undefined,
       now: () => h.clock.now,
     });
@@ -782,7 +786,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     };
     const fixerCard = () => h.board.cards.find((c) => c.title.startsWith('Fix main:'));
     const columnOf = (cardId: string) => h.board.columns.find((c) => c.id === h.board.cards.find((x) => x.id === cardId)?.column)?.name;
-    return { h, fix, rec, ci, notices, tracked, fixerCard, columnOf };
+    return { h, fix, rec, ci, notices, tracked, sources, fixerCard, columnOf };
   }
 
   it('main failing Build adds one fixer card at the top of the queue, and Autopilot starts it while the other cards stay held', async () => {
@@ -991,7 +995,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
   const merged = (mergeCommit: string) => summary('agt-1', { status: 'done', archived: { reason: 'merged', at: 1, mergeCommit } } as never);
 
   it('red CI on main: one fixer card at the top of the queue (run, jobs, merges, log); Autopilot starts it; Shipped once it landed and CI is green', async () => {
-    const { h, fix, rec, ci, tracked, fixerCard, columnOf } = fixing();
+    const { h, fix, rec, ci, tracked, sources, fixerCard, columnOf } = fixing();
     // The declared checks pass on main; only its CI is red.
     rec.current = undefined;
     ci.red = true;
@@ -1027,6 +1031,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(fix.ticket('p1')!.state).toBe('done');
     expect(columnOf(card.id)).toBe('Shipped');
     expect(tracked).toEqual(['started', 'landed']);
+    expect(sources).toEqual(['ci', 'ci']);
     expect(fix.status('p1')).toBeUndefined();
   });
 
@@ -1056,7 +1061,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
   });
 
   it('one fixer for both signals: the local hold first, then red CI on the same commit joins its card; it ends once both pass', async () => {
-    const { h, fix, rec, ci, fixerCard } = fixing();
+    const { h, fix, rec, ci, sources, fixerCard } = fixing();
     await ready(h);
     await fix.mainChanged('p1');
     const card = fixerCard()!;
@@ -1072,6 +1077,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(fix.approvals('p1', 'board-1', h.board)[card.id]).toMatchObject({ state: 'approved' });
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(1);
+    expect(sources).toEqual(['both']);
 
     // Main passes Build; CI is still red: the fixer goes on.
     rec.current = undefined;

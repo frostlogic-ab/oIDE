@@ -991,7 +991,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
     autopilotOn: (id) => autopilot.watches(id),
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
-    track: (outcome) => void ctx.telemetry?.service.track('main_fix', { outcome }),
+    track: (outcome, source) => void ctx.telemetry?.service.track('main_fix', { outcome, source }),
     changed: () => autopilot.poke(),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
