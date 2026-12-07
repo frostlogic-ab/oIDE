@@ -574,8 +574,8 @@ export const TELEMETRY_EVENTS = {
   }),
   agent_unarchived: def({
     from: 'main',
-    question: 'Do people bring archived agents back to the Wall?',
-    props: z.object({}),
+    question: "Do people bring archived agents back to the Wall, and do they continue an artifact's earlier conversation from its Agent panel's History (`artifact`)?",
+    props: z.object({ artifact: z.boolean() }),
   }),
   agent_deleted: def({
     from: 'main',
@@ -1109,8 +1109,8 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), and how many screenshots do they paste or attach to the goal?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), how many screenshots do they paste or attach to the goal, and how often does planning end the board's live conversation (`replaced`: none, an idle one, or one stopped mid-turn with Stop and plan)?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, replaced: z.enum(['none', 'idle', 'stopped']) }),
   }),
   card_proposed: def({
     from: 'main',

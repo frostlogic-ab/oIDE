@@ -9,14 +9,16 @@
  *   small changes to the board itself (kanban-boards.md › Plan with an agent or the Agent panel).
  * - With an agent (the newest live summary whose `artifactId` is this artifact): status, the context
  *   ring with Compact, model / effort (`agents.setModel`, from the next message), mode, Stop, Open in
- *   Focus and New conversation (archives it, never to the Wall: the next message starts a fresh one), Commit for a
- *   repo artifact with uncommitted files (only its folder, in the project folder), then Focus's
- *   own transcript, permission prompt and composer.
+ *   Focus and New conversation (archives it, never to the Wall: the next message starts a fresh one;
+ *   while it works it asks to stop it first), Commit for a repo artifact with uncommitted files (only
+ *   its folder, in the project folder), then Focus's own transcript, permission prompt and composer.
+ * - History (AgentHistory.tsx, every view): the artifact's conversations, newest first. An ended one
+ *   opens read-only with Continue this conversation (the current one ends first, with Undo).
  * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, boardPlanColumn, CODEX_DEFAULT_MODEL, type AgentProvider, type AgentSummary, type ArtifactMeta, type KanbanBoard, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
-import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, boardPlanColumn, CODEX_DEFAULT_MODEL, type AgentProvider, type AgentSummary, type ArtifactMeta, type ArtifactVersion, type KanbanBoard, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
+import { Button, Checkbox, ContextRingButton, IconButton, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { MODEL_HINT, ModelPickers, SELECT } from '../../components/ModelPickers';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
@@ -25,8 +27,9 @@ import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge'
 import { plural } from '../../lib/format';
 import { PANELS } from '../../lib/panels';
 import { trackArtifactAgentMessage } from '../../lib/telemetry';
+import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
-import { startNewConversation } from '../../stores/archive';
+import { continueConversation, startNewConversation, useArchive } from '../../stores/archive';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
@@ -47,7 +50,8 @@ import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { FALLBACK_PRESETS, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
 import { useArtifactFeedback, usePins } from './feedbackStore';
-import { artifactAgentOf, buildFeedbackMessage, isAgentWorking, pinWhere, type FeedbackPin } from './model';
+import { HistoryButton, HistoryList, StopFirstDialog, useNow, type HistoryControl } from './AgentHistory';
+import { artifactAgentOf, buildFeedbackMessage, isAgentWorking, pinWhere, relativeTime, type FeedbackPin } from './model';
 
 const EMPTY_SUBS: Record<string, SubagentInfo> = {};
 
@@ -57,15 +61,6 @@ export const AGENT_INTRO = "Tell an agent what to change. It can edit, add and d
 export function useArtifactAgent(artifactId: string): AgentSummary | undefined {
   const byId = useAgents((s) => s.byId);
   return useMemo(() => artifactAgentOf(Object.values(byId), artifactId), [byId, artifactId]);
-}
-
-function useNow(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(t);
-  }, [intervalMs]);
-  return now;
 }
 
 /** Bypass is allowed where main accepts it: an artifact agent works in its own folder, never a repo. */
@@ -233,16 +228,48 @@ export interface AgentPanelProps {
   onPlan?: () => void;
   /** The board shown (a board's panel only): names the column Plan adds cards to. */
   board?: KanbanBoard | null;
+  /** The artifact's versions, newest first: History shows the ones each conversation wrote. */
+  versions?: readonly ArtifactVersion[];
+  /** Open the view's Compare on two versions (History's Compare); left out where there is none (boards). */
+  onCompare?: (from: number, to: number) => void;
 }
 
-export function AgentPanel({ meta, version, onCollapse, onPlan, board }: AgentPanelProps) {
+const NO_VERSIONS: readonly ArtifactVersion[] = [];
+
+export function AgentPanel({ meta, version, onCollapse, onPlan, board, versions = NO_VERSIONS, onCompare }: AgentPanelProps) {
   const agent = useArtifactAgent(meta.id);
+  // An ended conversation opened from History (read-only until continued).
+  const [viewing, setViewing] = useState<string | null>(null);
+  const earlier = useArchive((s) => (viewing ? s.byId[viewing] : undefined));
+  const past = earlier?.archived && earlier.artifactId === meta.id ? earlier : undefined;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  // Continued (live again) or deleted: back to the current conversation, and never shown again on its own.
+  useEffect(() => {
+    if (viewing && !past) setViewing(null);
+  }, [viewing, past]);
+  const closeHistory = useCallback(() => {
+    setHistoryOpen(false);
+    requestAnimationFrame(() => buttonRef.current?.focus());
+  }, []);
+  const history: HistoryControl = { open: historyOpen, toggle: () => (historyOpen ? closeHistory() : setHistoryOpen(true)), buttonRef, listId };
+  useKeymapScope('artifact-agent-panel', { 'artifacts.agentHistory': () => history.toggle() });
+  const open = (a: AgentSummary) => {
+    setViewing(a.archived ? a.id : null);
+    setHistoryOpen(false);
+  };
   return (
-    <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container min-h-0 flex flex-col bg-panel border-r border-line box-border">
-      {agent ? (
-        <AgentSession key={agent.id} agent={agent} meta={meta} version={version} onCollapse={onCollapse} />
+    <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container relative min-h-0 flex flex-col bg-panel border-r border-line box-border">
+      {past ? (
+        <PastConversation key={past.id} agent={past} current={agent} onBack={() => setViewing(null)} onCollapse={onCollapse} history={history} />
+      ) : agent ? (
+        <AgentSession key={agent.id} agent={agent} meta={meta} version={version} onCollapse={onCollapse} history={history} />
       ) : (
-        <StartAgent meta={meta} version={version} onCollapse={onCollapse} {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})} />
+        <StartAgent meta={meta} version={version} onCollapse={onCollapse} history={history} {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})} />
+      )}
+      {historyOpen && (
+        <HistoryList meta={meta} id={listId} versions={versions} current={past?.id ?? agent?.id} onOpen={open} onClose={closeHistory} {...(onCompare ? { onCompare } : {})} />
       )}
     </ResizableAside>
   );
@@ -286,15 +313,43 @@ export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpa
   );
 }
 
-function PanelHeader({ children, onCollapse }: { children?: ReactNode; onCollapse: () => void }) {
+function PanelHeader({ children, onCollapse, history }: { children?: ReactNode; onCollapse: () => void; history: HistoryControl }) {
   return (
     <div className="flex items-center gap-2 h-11 px-3 border-b border-line shrink-0 min-w-0">
       <h3 className="m-0 text-[13px] font-semibold text-ink shrink-0">Agent</h3>
       {children}
       <span className="flex-1" />
+      <HistoryButton control={history} />
       <IconButton icon="chevron-left" aria-label="Hide the agent panel" title="Hide the agent panel" onClick={onCollapse} />
     </div>
   );
+}
+
+/** The transcript rows of one conversation (Focus's own model), live or ended. */
+function useConversationRows(agent: AgentSummary) {
+  useTranscriptHistory(agent.id);
+  const events = useFocusHistory((s) => s.events);
+  const hasMore = useFocusHistory((s) => s.hasMore);
+  const loading = useFocusHistory((s) => s.loading);
+  const now = useNow();
+  const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
+  const subEvents = useMemo(() => groupByParent(events), [events]);
+  const leadEvents = useMemo(() => eventsFor(events), [events]);
+  const rows = useMemo(() => buildRows(leadEvents), [leadEvents]);
+  const pendingToolUseId = agent.archived ? undefined : agent.pendingPermission?.toolUseId;
+  const ctx = useMemo<RowContext>(
+    () => ({
+      agentId: agent.id,
+      subagents: agent.subagents.length ? subs : EMPTY_SUBS,
+      subEvents,
+      pendingToolUseId,
+      now,
+      onOpenSubagent: (id) => navigate('focus', { agentId: agent.id, subagentId: id }),
+      onOpenReview: () => navigate('review', { agentId: agent.id }),
+    }),
+    [agent.id, agent.subagents.length, subs, subEvents, pendingToolUseId, now],
+  );
+  return { rows, ctx, hasMore, loading, leadEvents };
 }
 
 /** Send the checked pins (and the composer's text) as one message; shared by both panel states. */
@@ -307,12 +362,8 @@ function useFeedbackSend(meta: ArtifactMeta, version: number) {
   return { pins, message };
 }
 
-function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummary; meta: ArtifactMeta; version: number; onCollapse: () => void }) {
-  useTranscriptHistory(agent.id);
-  const events = useFocusHistory((s) => s.events);
-  const hasMore = useFocusHistory((s) => s.hasMore);
-  const loading = useFocusHistory((s) => s.loading);
-  const now = useNow();
+function AgentSession({ agent, meta, version, onCollapse, history }: { agent: AgentSummary; meta: ArtifactMeta; version: number; onCollapse: () => void; history: HistoryControl }) {
+  const { rows, ctx, hasMore, loading, leadEvents } = useConversationRows(agent);
   const warnAt = useSettings((s) => s.settings?.agents.contextWarnAt);
   const dangerAt = useSettings((s) => s.settings?.agents.contextSuggestCompactAt);
   const projects = useProjects((s) => s.list);
@@ -320,27 +371,12 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
   const { modes, opts: modeOpts } = useModeChoices(agent);
   const [compactOpen, setCompactOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [confirmNew, setConfirmNew] = useState(false);
   const hintId = useId();
   const { pins, message } = useFeedbackSend(meta, version);
 
-  const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
-  const subEvents = useMemo(() => groupByParent(events), [events]);
-  const leadEvents = useMemo(() => eventsFor(events), [events]);
-  const rows = useMemo(() => buildRows(leadEvents), [leadEvents]);
   const commands = useMemo(() => reportedSlashCommands(leadEvents) ?? [...DEFAULT_SLASH_COMMANDS], [leadEvents]);
   const pending = agent.pendingPermission;
-  const ctx = useMemo<RowContext>(
-    () => ({
-      agentId: agent.id,
-      subagents: agent.subagents.length ? subs : EMPTY_SUBS,
-      subEvents,
-      pendingToolUseId: pending?.toolUseId,
-      now,
-      onOpenSubagent: (id) => navigate('focus', { agentId: agent.id, subagentId: id }),
-      onOpenReview: () => navigate('review', { agentId: agent.id }),
-    }),
-    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, now],
-  );
 
   const setMode = useCallback((mode: PermissionMode) => void oide.invoke('agents.setMode', { agentId: agent.id, mode }).catch(fail), [agent.id]);
   const setModel = (slot: ModelSlot) =>
@@ -353,6 +389,8 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
     oide.invoke('agents.compact', { agentId: agent.id }).then(() => toast(`Sent /compact to ${agent.title}. Compacting…`, 'info'), fail);
   };
   const working = isAgentWorking(agent.status);
+  // Never refused: a conversation that works is stopped first, after asking.
+  const newConversation = () => (working ? setConfirmNew(true) : void startNewConversation(agent));
   // A repo artifact's changes are uncommitted files in the project folder until the user commits them.
   const repo = useArtifactRepoState(meta.id, agent.projectId, meta.location === 'repo');
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
@@ -377,26 +415,15 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
 
   return (
     <>
-      <PanelHeader onCollapse={onCollapse}>
+      <PanelHeader onCollapse={onCollapse} history={history}>
         <StatusLabel status={agent.status} className="text-[11.5px] min-w-0 truncate" />
         <span className="flex-1" />
         <IconButton icon="external-link" aria-label="Open in Focus" title="Open in Focus" onClick={() => navigate('focus', { agentId: agent.id })} />
-        <Menu
-          label="More agent actions"
-          align="end"
-          portal
-          trigger={<Icon name="more" size={16} />}
-          triggerClassName="h-7 w-7 rounded-sm border-0 bg-transparent text-ink-3 hover:bg-raised hover:text-ink"
-          items={[
-            {
-              id: 'new',
-              label: 'New conversation',
-              icon: 'plus',
-              disabled: working,
-              title: working ? 'Stop the agent first, or wait until it is done.' : 'Your next message starts a new conversation; this one stays in History.',
-              onSelect: () => void startNewConversation(agent.id, () => useAgents.getState().remove(agent.id)),
-            },
-          ]}
+        <IconButton
+          icon="plus"
+          aria-label="New conversation"
+          title={working ? 'New conversation: stops this one first; it stays in History.' : 'New conversation: your next message starts one; this one stays in History.'}
+          onClick={newConversation}
         />
       </PanelHeader>
       <div role="group" aria-label="Agent settings" className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-line shrink-0">
@@ -446,6 +473,63 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
         />
       </div>
       <CompactDialog open={compactOpen} agentName={agent.title} used={used} warnAt={warnAt} dangerAt={dangerAt} onCancel={() => setCompactOpen(false)} onConfirm={doCompact} />
+      <StopFirstDialog
+        open={confirmNew}
+        title={agent.title}
+        action="start a new conversation"
+        onCancel={() => setConfirmNew(false)}
+        onConfirm={() => {
+          setConfirmNew(false);
+          void startNewConversation(agent);
+        }}
+      />
+    </>
+  );
+}
+
+/**
+ * An ended conversation opened from History: its transcript, read-only, and Continue this conversation
+ * (`agents.unarchive`; the CLI resumes its session in the same scratch folder). The current
+ * conversation ends first (asked when it works), with Undo.
+ */
+function PastConversation({ agent, current, onBack, onCollapse, history }: { agent: AgentSummary; current: AgentSummary | undefined; onBack: () => void; onCollapse: () => void; history: HistoryControl }) {
+  const { rows, ctx, hasMore, loading } = useConversationRows(agent);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const now = useNow();
+  const doContinue = async () => {
+    setConfirm(false);
+    setBusy(true);
+    const back = await continueConversation(agent.id);
+    setBusy(false);
+    if (back) onBack();
+  };
+  const ended = agent.archived?.at ?? agent.updatedAt;
+  return (
+    <>
+      <PanelHeader onCollapse={onCollapse} history={history}>
+        <span className="text-[11.5px] text-ink-3 truncate">Ended {relativeTime(ended, now)}</span>
+        <span className="flex-1" />
+        <Button size={28} variant="ghost" icon="chevron-left" onClick={onBack} title={current ? `Back to "${current.title}"` : 'Back to a new conversation'}>
+          Back
+        </Button>
+      </PanelHeader>
+      <div className="px-3 py-2 border-b border-line shrink-0 min-w-0">
+        <h4 className="m-0 text-[12.5px] font-semibold text-ink truncate" title={agent.title}>
+          {agent.title}
+        </h4>
+        <p className="m-0 text-[11.5px] text-ink-3">An earlier conversation, read-only.</p>
+      </div>
+      <Transcript rows={rows} ctx={ctx} resetKey={agent.id} hasMore={hasMore} loading={loading} onLoadOlder={() => void loadOlder()} label="Earlier conversation transcript" />
+      <div className="flex flex-col gap-2 px-3 pb-3 pt-2 shrink-0 border-t border-line">
+        <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+          {current ? `Continue it to send it messages. "${current.title}" ends and stays in History.` : 'Continue it to send it messages; it picks up where it left off.'}
+        </p>
+        <Button size={32} variant="primary" disabled={busy} onClick={() => (current && isAgentWorking(current.status) ? setConfirm(true) : void doContinue())}>
+          {busy ? 'Continuing…' : 'Continue this conversation'}
+        </Button>
+      </div>
+      {current && <StopFirstDialog open={confirm} title={current.title} action="continue this conversation" onCancel={() => setConfirm(false)} onConfirm={() => void doContinue()} />}
     </>
   );
 }
@@ -484,7 +568,7 @@ function BoardIntro({ meta, board, onPlan }: { meta: ArtifactMeta; board: Kanban
 }
 
 /** No agent yet: intro, mode / model / effort and the first message (`artifacts.startAgent`). */
-function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; version: number; onCollapse: () => void; plan?: { onPlan: () => void; board: KanbanBoard | null } }) {
+function StartAgent({ meta, version, onCollapse, plan, history }: { meta: ArtifactMeta; version: number; onCollapse: () => void; history: HistoryControl; plan?: { onPlan: () => void; board: KanbanBoard | null } }) {
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
   const agyFound = useAgy((s) => Boolean(s.info?.found));
@@ -590,7 +674,7 @@ function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; v
 
   return (
     <>
-      <PanelHeader onCollapse={onCollapse} />
+      <PanelHeader onCollapse={onCollapse} history={history} />
       <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3">
         <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{AGENT_INTRO}</p>
         {meta.kind === 'board' && plan ? (

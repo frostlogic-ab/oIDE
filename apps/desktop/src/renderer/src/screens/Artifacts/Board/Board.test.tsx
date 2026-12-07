@@ -8,6 +8,7 @@ import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
 import { resetTips } from '../../../stores/tips';
 import { useAgents } from '../../../stores/agents';
+import { useUi } from '../../../stores/ui';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
@@ -1242,6 +1243,37 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
     await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'agent_panel' }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
+  });
+
+  it("a board whose chat is idle plans without a busy error (the chat goes to History); mid-turn the dialog offers Stop and plan", async () => {
+    const chat = (status: AgentSummary['status']) =>
+      AgentSummary.parse({ id: 'chat', projectId: 'oide', title: 'Add a Shipped column', status, mode: 'default', model: 'sonnet', workIn: 'artifact-folder', artifactId: 'art-b', createdAt: now - 1000, updatedAt: now });
+    useUi.setState({ toasts: [] });
+    useAgents.setState({ byId: { chat: chat('ready-for-review') } });
+    render(<Harness />);
+    const openDialog = async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /^Plan with an agent/ }).find((b) => !b.closest('aside'))!);
+      const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+      fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+      return dialog;
+    };
+    // Idle: Start planning as usual; main ends the chat, which stays in History.
+    let dialog = await openDialog();
+    expect(dialog.textContent).not.toMatch(/still working/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header' }]));
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => /The earlier conversation is in History\./.test(t.message))).toBe(true));
+    expect(useAgents.getState().byId.chat).toBeUndefined();
+    expect(useAgents.getState().byId['a-plan']).toBeTruthy();
+
+    // Mid-turn: the dialog says so, and its button is Stop and plan (`stop: true`).
+    planCalls.length = 0;
+    act(() => useAgents.setState({ byId: { chat: chat('running') } }));
+    dialog = await openDialog();
+    expect(dialog.textContent).toMatch(/"Add a Shipped column" is still working on this board\. Stop and plan ends its turn/);
+    expect(within(dialog).queryByRole('button', { name: 'Start planning' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and plan' }));
+    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header', stop: true }]));
   });
 
   it('takes screenshots pasted into the goal (removable; text still pastes) and sends them with the plan', async () => {

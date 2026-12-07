@@ -67,17 +67,18 @@ describe('telemetry catalogue', () => {
     expect(TELEMETRY_EVENT_NAMES).not.toContain('artifact_fetch_with_agent_started');
   });
 
-  it('board_plan_started says where Plan with an agent was opened (header or the Agent panel) and how many screenshots came, from main only', () => {
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', goal: 'Add SSO' })).toEqual({
+  it('board_plan_started says where Plan with an agent was opened (header or the Agent panel), how many screenshots came and what it replaced, from main only', () => {
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', replaced: 'none', goal: 'Add SSO' })).toEqual({
       name: 'board_plan_started',
-      props: { context: '0', source: 'agent_panel', images: '1' },
+      props: { context: '0', source: 'agent_panel', images: '1', replaced: 'none' },
     });
-    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0' })).not.toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3 })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', replaced: 'stopped' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', replaced: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', replaced: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', replaced: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3, replaced: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', replaced: 'busy' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', replaced: 'idle' }, 'renderer')).toBeNull();
   });
 
   it('lets the renderer report only renderer events', () => {

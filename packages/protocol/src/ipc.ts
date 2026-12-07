@@ -269,10 +269,15 @@ export const Commands = {
   'agents.archive': cmd(z.object({ agentId: Id }), AgentSummary),
   /** Back to the Wall; resumable when its session and worktree still exist (else `resumeBlocked`). */
   'agents.unarchive': cmd(z.object({ agentId: Id }), AgentSummary),
-  /** Archived agents, most recently archived first, paged with `cursor` (the last item's `archived.at` and id). */
+  /**
+   * Archived agents, most recently archived first, paged with `cursor` (the last item's `archived.at` and id).
+   * Without `artifactId`: the Wall's Archived view, which leaves out artifact agents' earlier conversations.
+   * With it: only that artifact's earlier conversations (its Agent panel's History, ADR 0017).
+   */
   'agents.listArchived': cmd(
     z.object({
       projectId: Id.optional(),
+      artifactId: Id.optional(),
       query: z.string().max(200).optional(),
       limit: z.number().int().min(1).max(200).default(50),
       cursor: z.object({ at: z.number(), id: Id }).optional(),
@@ -995,15 +1000,18 @@ export const Commands = {
    * and may only add cards to the board's first column without a role and set what they wait for
    * (main checks every board_update it makes). `context`: files of the project (relative paths, checked
    * inside the project) and artifacts. `attachments`: as for `artifacts.startAgent` (main re-checks
-   * them when it spawns). Claude Code only. Refused with `busy` while the board already
-   * has a live agent, `needs_project` without a project, `conflict` when the board has no column for
-   * proposed cards.
+   * them when it spawns). Claude Code only. Refused with `needs_project` without a project, `conflict`
+   * when the board has no column for proposed cards. A live conversation of the board that is idle ends
+   * first (archived: it stays in the Agent panel's History); one still mid-turn is refused with `busy`
+   * unless `stop` (the dialog's Stop and plan) stops it first.
    */
   'artifacts.planBoard': cmd(
     z.object({
       id: Id,
       projectId: Id.optional(),
       goal: z.string().trim().min(1).max(BOARD_PLAN_LIMITS.goal),
+      /** Stop the board's conversation that is still working, then plan (it stays in History). */
+      stop: z.boolean().optional(),
       context: z
         .array(ContextChip.refine((c) => c.kind !== 'url', 'Give files of the project or artifacts: the planning agent does not browse.'))
         .max(BOARD_PLAN_LIMITS.context)

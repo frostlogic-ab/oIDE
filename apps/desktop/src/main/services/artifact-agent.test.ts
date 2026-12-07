@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultBoard, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
-import { ArtifactAgentService, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
+import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
 
 const PROJECT = join('/work', 'site');
 const meta = (over: Partial<ArtifactMeta> = {}): ArtifactMeta =>
@@ -115,18 +115,29 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
   function planner(opts: { agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions' } = {}) {
     const project = mkdtempSync(join(tmpdir(), 'oide-plan-svc-'));
-    const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'planner', title: spec.title, artifactId: 'board-1', boardPlan: true })]);
+    const order: string[] = [];
+    const spawn = vi.fn(async (spec: AgentSpecInput) => {
+      order.push('spawn');
+      return [agent({ id: 'planner', title: spec.title, artifactId: 'board-1', boardPlan: true })];
+    });
+    const stop = vi.fn(async (id: string) => void order.push(`stop:${id}`));
+    const archive = vi.fn(async (id: string) => {
+      order.push(`archive:${id}`);
+      return agent({ id, archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } });
+    });
     const track = vi.fn();
     const svc = new ArtifactAgentService({
       metaOf: (id) => (id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : boardMeta),
       agents: () => opts.agents ?? [],
       spawn,
+      stop,
+      archive,
       hasProject: (id) => id === 'p1',
       defaults: async () => ({ mode: opts.mode ?? 'default', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
       track,
       plan: { readBoard: async () => ({ board: opts.board ?? defaultBoard() }), projectPath: () => project },
     });
-    return { svc, spawn, track, project };
+    return { svc, spawn, stop, archive, order, track, project };
   }
 
   it('starts the board agent in planning mode with the brief, the context inside the project, never in Bypass', async () => {
@@ -144,7 +155,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', replaced: 'none' });
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
@@ -157,7 +168,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     const spec = spawn.mock.calls[0]![0];
     expect(spec.attachments).toEqual([image, { ...image, name: 'error.png' }]);
     expect(spec.goal).toContain('The person attached 2 screenshots with the goal');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', replaced: 'none' });
   });
 
   it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {
@@ -165,10 +176,49 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     await expect(code(outside.svc.plan({ id: 'board-1', goal: 'x', context: [{ kind: 'file', path: '../secrets.txt' }] }))).resolves.toBe('invalid_input');
     await expect(code(outside.svc.plan({ id: 'board-1', goal: 'x', context: [{ kind: 'file', path: join(outside.project, 'a.ts') }] }))).resolves.toBe('invalid_input');
     expect(outside.spawn).not.toHaveBeenCalled();
-    await expect(code(planner({ agents: [agent({ artifactId: 'board-1', title: 'Edit Backlog' })] }).svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('busy');
+    // A conversation still mid-turn: refused (the dialog offers Stop and plan), nothing ended.
+    const working = planner({ agents: [agent({ artifactId: 'board-1', title: 'Add a card', status: 'running' })] });
+    await expect(code(working.svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('busy');
+    expect(working.archive).not.toHaveBeenCalled();
+    expect(working.spawn).not.toHaveBeenCalled();
     const b = defaultBoard();
     const allRoles = { ...b, columns: b.columns.filter((c) => c.name === 'Approved' || c.name === 'Shipped') };
     allRoles.roles = { queue: allRoles.columns[0]!.id, done: [allRoles.columns[1]!.id] };
-    await expect(code(planner({ board: allRoles }).svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('conflict');
+    // A refused plan never ends the board's conversation.
+    const idleNoColumn = planner({ board: allRoles, agents: [agent({ artifactId: 'board-1', status: 'ready-for-review' })] });
+    await expect(code(idleNoColumn.svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('conflict');
+    expect(idleNoColumn.archive).not.toHaveBeenCalled();
+  });
+
+  it('ends an idle live conversation (it stays in History) and plans, without a busy error', async () => {
+    const { svc, stop, order, track } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', title: 'Add a Shipped column', status: 'ready-for-review' })] });
+    const out = await svc.plan({ id: 'board-1', goal: 'Add SSO' });
+    expect(out.id).toBe('planner');
+    expect(stop).not.toHaveBeenCalled();
+    expect(order).toEqual(['archive:chat', 'spawn']);
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', replaced: 'idle' });
+  });
+
+  it('Stop and plan: stops a conversation that is still working, archives it, then plans', async () => {
+    const { svc, order, track } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', status: 'running' })] });
+    await svc.plan({ id: 'board-1', goal: 'Add SSO', stop: true });
+    expect(order).toEqual(['stop:chat', 'archive:chat', 'spawn']);
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', replaced: 'stopped' });
+  });
+});
+
+describe('artifactAgentTitle (History rows)', () => {
+  it('is the first line of the first message, at most 60 characters', () => {
+    expect(artifactAgentTitle({ title: 'Backlog' }, 'Add a Shipped column\nafter Done, please')).toBe('Add a Shipped column');
+    expect(artifactAgentTitle({ title: 'Backlog' }, '\r\n\n  Sort   the   cards  \n')).toBe('Sort the cards');
+    const long = artifactAgentTitle({ title: 'Backlog' }, 'Rewrite every card in the Proposed column so that each one has acceptance criteria');
+    expect([...long].length).toBeLessThanOrEqual(60);
+    expect(long.endsWith('…')).toBe(true);
+    expect(long.startsWith('Rewrite every card in the Proposed column')).toBe(true);
+  });
+
+  it('falls back to "Edit <artifact>" when the message has no words', () => {
+    expect(artifactAgentTitle({ title: 'Landing' }, '   ')).toBe('Edit Landing');
+    expect(artifactAgentTitle({ title: 'Landing' })).toBe('Edit Landing');
   });
 });

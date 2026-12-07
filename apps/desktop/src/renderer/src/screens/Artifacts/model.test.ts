@@ -4,6 +4,9 @@ import {
   activeRetrieval,
   agentsUsing,
   artifactAgentOf,
+  artifactConversations,
+  conversationCompare,
+  conversationVersionsLabel,
   buildFeedbackMessage,
   isAgentWorking,
   nextPinNumber,
@@ -202,6 +205,38 @@ describe('artifact agent', () => {
     expect(['queued', 'starting', 'running', 'needs-permission'].every((s) => isAgentWorking(s as AgentSummary['status']))).toBe(true);
     expect(isAgentWorking('done')).toBe(false);
     expect(isAgentWorking('stopped')).toBe(false);
+  });
+
+  it("lists the artifact's conversations for History, newest first, with the versions each wrote", () => {
+    const ended = { at: 1, reason: 'archived-by-user' as const, worktreeRemoved: false };
+    const versions = [
+      { version: 1, ts: 1, author: 'user' },
+      { version: 2, ts: 2, author: 'agent:old' },
+      { version: 3, ts: 3, author: 'agent:old' },
+      { version: 4, ts: 4, author: 'user' },
+      { version: 5, ts: 5, author: 'agent:now' },
+    ];
+    const rows = artifactConversations(
+      [agent('now', { createdAt: 9, status: 'running' }), agent('elsewhere', { createdAt: 10, artifactId: 'other' })],
+      [agent('old', { createdAt: 2, archived: ended }), agent('mid', { createdAt: 5, archived: ended }), agent('now', { createdAt: 9, archived: ended })],
+      'art-1',
+      versions,
+    );
+    expect(rows.map((r) => [r.agent.id, r.state])).toEqual([
+      ['now', 'live'],
+      ['mid', 'ended'],
+      ['old', 'ended'],
+    ]);
+    expect(rows[0]!.versions).toEqual({ first: 5, last: 5, count: 1 });
+    expect(rows[1]!.versions).toBeUndefined();
+    expect(conversationVersionsLabel(rows[2]!.versions)).toBe('v2–v3');
+    expect(conversationVersionsLabel(rows[0]!.versions)).toBe('v5');
+    // Compare: the version before its first write against its last.
+    expect(conversationCompare(rows[2]!.versions)).toEqual({ from: 1, to: 3 });
+    expect(conversationCompare(rows[0]!.versions)).toEqual({ from: 4, to: 5 });
+    expect(conversationCompare({ first: 1, last: 1, count: 1 })).toBeUndefined();
+    expect(conversationCompare(undefined)).toBeUndefined();
+    expect(artifactConversations([agent('idle', { status: 'done' })], [], 'art-1', [])[0]!.state).toBe('idle');
   });
 });
 

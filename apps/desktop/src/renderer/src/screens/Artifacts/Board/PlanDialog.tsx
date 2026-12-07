@@ -5,12 +5,17 @@
  * artifact agent in planning mode (`artifacts.planBoard`) with a brief it builds itself. The agent reads
  * the project read-only and adds cards to the board's first column without a role; nothing reaches the
  * queue or starts until a person moves it there.
+ *
+ * The board's current conversation (its Agent panel) ends when planning starts and stays in the panel's
+ * History. While it is still mid-turn the dialog says so and offers Stop and plan (`stop: true`).
  */
 import { useRef, useState } from 'react';
 import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type BoardPlanSource, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
-import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { ipcErrorCode, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { useArtifactAgent } from '../AgentPanel';
+import { isAgentWorking } from '../model';
 import { ContextChips } from '../../Spawn/components/ContextChips';
 
 export interface PlanDialogProps {
@@ -19,8 +24,8 @@ export interface PlanDialogProps {
   /** Where it was opened: the board header (default) or the Agent panel's empty state (telemetry only). */
   source?: BoardPlanSource;
   onClose: () => void;
-  /** The planning agent started (the board's Agent panel shows it). */
-  onStarted: (agent: AgentSummary) => void;
+  /** The planning agent started (the board's Agent panel shows it); `ended`: the conversation it replaced (now in History). */
+  onStarted: (agent: AgentSummary, ended?: AgentSummary) => void;
 }
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
@@ -32,6 +37,10 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
   const [error, setError] = useState<string | null>(null);
   const goalRef = useRef<HTMLTextAreaElement>(null);
   const atts = useAttachments({ disabled: busy });
+  // The board's chat still on a turn: planning stops it first (asked here), it stays in History.
+  const live = useArtifactAgent(meta.id);
+  const [mustStop, setMustStop] = useState(false);
+  const working = (live ? isAgentWorking(live.status) : false) || mustStop;
   const column = boardPlanColumn(board);
   const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
   const canStart = !!column && !!meta.projectId && goal.trim() !== '' && !busy && !atts.busy;
@@ -47,10 +56,13 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
         context: context.slice(0, BOARD_PLAN_LIMITS.context),
         source,
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
+        ...(working ? { stop: true } : {}),
       });
-      onStarted(agent);
+      onStarted(agent, live && live.id !== agent.id ? live : undefined);
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      // It started working between the dialog's render and Start: say so and offer Stop and plan.
+      if (ipcErrorCode(err) === 'busy' && !working) setMustStop(true);
+      else setError(ipcErrorMessage(err));
       setBusy(false);
     }
   };
@@ -75,8 +87,8 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
           <Button size={32} variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button size={32} variant="primary" onClick={() => void start()} disabled={!canStart}>
-            {busy ? 'Starting…' : atts.busy ? 'Attaching…' : 'Start planning'}
+          <Button size={32} variant={working ? 'danger' : 'primary'} onClick={() => void start()} disabled={!canStart}>
+            {busy ? 'Starting…' : atts.busy ? 'Attaching…' : working ? 'Stop and plan' : 'Start planning'}
           </Button>
         </>
       }
@@ -126,6 +138,11 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
         {!column && (
           <p role="alert" className="m-0 text-[12.5px] text-warn">
             Every column is the queue or done. Add a column for proposed cards first (Columns and properties).
+          </p>
+        )}
+        {working && (
+          <p role="alert" className="m-0 text-[12.5px] text-warn">
+            {live ? `"${live.title}"` : "The board's agent"} is still working on this board. Stop and plan ends its turn; the conversation stays in the Agent panel&apos;s History.
           </p>
         )}
         {error && (

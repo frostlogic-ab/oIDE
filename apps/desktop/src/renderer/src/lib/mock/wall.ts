@@ -147,6 +147,34 @@ export function seedArchived(base: AgentSummary[], now = Date.now()): AgentSumma
   ];
 }
 
+/**
+ * Earlier conversations of the Webhook retry design doc's Agent panel (its History; never on the Wall or in
+ * its Archived view). The doc's versions in library.ts name them as authors.
+ */
+export function seedArtifactConversations(now = Date.now()): AgentSummary[] {
+  const H = 3_600_000;
+  const mk = (id: string, title: string, startedAgo: number, endedAgo: number, model: string) =>
+    AgentSummary.parse({
+      id,
+      projectId: 'billing-api',
+      title,
+      status: 'ready-for-review',
+      mode: 'acceptEdits',
+      model,
+      workIn: 'artifact-folder',
+      artifactId: 'art-webhook',
+      sessionId: `sess-${id}`,
+      createdAt: now - startedAgo,
+      updatedAt: now - endedAgo,
+      archived: { at: now - endedAgo, reason: 'archived-by-user', worktreeRemoved: false },
+    });
+  return [
+    mk('arc-wh-limits', 'Add retry limits and a backoff table', 4.5 * H, 4 * H, 'claude-opus-5-5'),
+    mk('arc-wh-question', 'Which status codes should we retry?', 3.5 * H, 3.4 * H, 'claude-sonnet-5-5'),
+    mk('arc-wh-summary', 'Add a summary at the top', 2.5 * H, 2.2 * H, 'claude-opus-5-5'),
+  ];
+}
+
 export function seedProjects(base: Project[], mode: WallMockMode): Project[] {
   return mode === 'no-projects' ? [] : base;
 }

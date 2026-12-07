@@ -393,10 +393,58 @@ export function artifactAgentOf(agents: Iterable<AgentSummary>, artifactId: stri
   return best;
 }
 
-/** Statuses in which the agent is working (or about to): New conversation waits, Stop is offered. */
+/** Statuses in which the agent is working (or about to): New conversation asks to stop it, Stop is offered. */
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 export function isAgentWorking(status: AgentStatus): boolean {
   return WORKING.has(status);
+}
+
+/** A row of the Agent panel's History: one conversation with the artifact, live or ended. */
+export interface ConversationRow {
+  agent: AgentSummary;
+  /** live: on a turn; idle: the current conversation, waiting for you; ended: archived (New conversation). */
+  state: 'live' | 'idle' | 'ended';
+  /** The versions it wrote (`agent:<id>` authors): first and last, and how many. */
+  versions?: { first: number; last: number; count: number };
+}
+
+/** The versions an agent wrote (each version records its author as `agent:<id>`). */
+export function conversationVersions(versions: readonly ArtifactVersion[], agentId: string): ConversationRow['versions'] {
+  const mine = versions.filter((v) => v.author === `agent:${agentId}`).map((v) => v.version);
+  if (!mine.length) return undefined;
+  return { first: Math.min(...mine), last: Math.max(...mine), count: mine.length };
+}
+
+/**
+ * The artifact's conversations for its History, newest first: the live ones and the archived ones
+ * (deduplicated by id; a live summary wins, it is the newer).
+ */
+export function artifactConversations(live: Iterable<AgentSummary>, archived: Iterable<AgentSummary>, artifactId: string, versions: readonly ArtifactVersion[]): ConversationRow[] {
+  const byId = new Map<string, AgentSummary>();
+  for (const a of archived) if (a.artifactId === artifactId && a.archived) byId.set(a.id, a);
+  for (const a of live) if (a.artifactId === artifactId && !a.archived) byId.set(a.id, a);
+  return [...byId.values()]
+    .sort((a, b) => b.createdAt - a.createdAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0))
+    .map((agent) => {
+      const v = conversationVersions(versions, agent.id);
+      return { agent, state: agent.archived ? 'ended' : isAgentWorking(agent.status) ? 'live' : 'idle', ...(v ? { versions: v } : {}) };
+    });
+}
+
+/** "v12–v15", "v4" or undefined when it wrote none. */
+export function conversationVersionsLabel(v: ConversationRow['versions']): string | undefined {
+  if (!v) return undefined;
+  return v.first === v.last ? `v${v.first}` : `v${v.first}–v${v.last}`;
+}
+
+/**
+ * Compare for a History row: the version before its first write against its last one. Undefined when
+ * there is nothing to compare (it wrote nothing, or only v1 and nothing came before it).
+ */
+export function conversationCompare(v: ConversationRow['versions']): { from: number; to: number } | undefined {
+  if (!v) return undefined;
+  const from = v.first > 1 ? v.first - 1 : v.first;
+  return from < v.last ? { from, to: v.last } : undefined;
 }
 
 /* ------------------------------------------------------------------ point and comment */

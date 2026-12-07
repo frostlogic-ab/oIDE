@@ -325,7 +325,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       </div>
       <div className="flex-1 min-h-0 flex">
         {panelOpen ? (
-          <AgentPanel meta={meta} version={meta.version} board={board} onPlan={() => setPlanning('agent_panel')} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
+          <AgentPanel meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
         ) : (
           <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
         )}
@@ -420,11 +420,14 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           board={board}
           source={planning}
           onClose={() => setPlanning(false)}
-          onStarted={() => {
+          onStarted={(agent, ended) => {
             setPlanning(false);
             // The planning agent is the board's artifact agent: its panel shows what it reads and adds.
+            // The conversation it replaced was archived by main: it is in the panel's History.
+            if (ended) useAgents.getState().remove(ended.id);
+            useAgents.getState().applySummary(agent);
             useArtifactFeedback.getState().setPanelOpen(true);
-            toast('The planning agent is reading the project. Its cards appear here as it adds them.', 'success');
+            toast(`The planning agent is reading the project. Its cards appear here as it adds them.${ended ? ' The earlier conversation is in History.' : ''}`, 'success');
           }}
         />
       )}

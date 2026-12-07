@@ -29,6 +29,8 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   'review.prevHunk': ['['],
   // Focus only; left to text fields, Monaco and terminals (they have their own find).
   'focus.find': ['Mod+F'],
+  // Artifacts › open view: the Agent panel's History (the artifact's conversations).
+  'artifacts.agentHistory': ['Mod+Shift+H'],
   // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
   // An open board: focus Search cards (the Wall's "/" is the same key on another screen).
