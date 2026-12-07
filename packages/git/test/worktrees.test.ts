@@ -238,6 +238,33 @@ describe('WorktreeManager', () => {
     expect(sh(repo, 'branch', '--list', wt.branch).trim()).toBe('');
   });
 
+  it('deletes the folder with an injected deleteTree, then prunes and deletes the branch; its errors reach the caller', async () => {
+    const repo = makeRepo({ '.gitignore': 'node_modules/\n', 'a.txt': 'a\n' });
+    const calls: Array<{ path: string; opts: { retries: number; delayMs: number } }> = [];
+    let fail: Error | undefined;
+    const wm = new WorktreeManager({
+      appDataDir: tempDir('oide-appdata-'),
+      deleteTree: async (path, opts) => {
+        calls.push({ path, opts });
+        if (fail) throw fail;
+        await removeTree(path);
+      },
+    });
+    const wt = await wm.create({ projectPath: repo, projectId: 'p1', agentSlug: 'injected', base: 'main' });
+    await wm.remove(repo, wt.path, { force: true, deleteBranch: true, retries: 2, delayMs: 10 });
+    expect(calls).toEqual([{ path: wt.path, opts: { retries: 2, delayMs: 10 } }]);
+    expect(existsSync(wt.path)).toBe(false);
+    expect(await wm.list(repo)).toHaveLength(1);
+    expect(sh(repo, 'branch', '--list', wt.branch).trim()).toBe('');
+
+    const held = await wm.create({ projectPath: repo, projectId: 'p1', agentSlug: 'held', base: 'main' });
+    fail = Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    const err = await wm.remove(repo, held.path, { force: true, deleteBranch: true }).catch((e: unknown) => e);
+    expect(isLockError(err)).toBe(true);
+    expect(calls.at(-1)).toEqual({ path: held.path, opts: { retries: 5, delayMs: 300 } });
+    expect(existsSync(held.path)).toBe(true);
+  });
+
   it('without force removes a clean worktree whose ignored files git cannot delete, and still refuses a dirty one', async () => {
     const repo = makeRepo({ '.gitignore': 'node_modules/\n', 'a.txt': 'a\n' });
     const outside = join(tempDir(), 'outside');
