@@ -89,6 +89,20 @@ describe('toasts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss: Push failed' }));
     expect(messages()).toEqual([]);
   });
+
+  it('a second answer takes Dismiss’s place only on a toast that times out; a sticky one keeps Dismiss after it', () => {
+    const run = vi.fn();
+    toast('Timed question', 'info', { secondary: { label: 'No', run } });
+    toast('Sticky question', 'info', { duration: 0, action: { label: 'Yes', run }, secondary: { label: 'No', run } });
+    render(<Toasts />);
+    const [timed, sticky] = screen.getAllByRole('status');
+    expect(within(timed!).getByRole('button', { name: 'No' })).toBeTruthy();
+    expect(within(timed!).queryByRole('button', { name: /^Dismiss/ })).toBeNull();
+    expect(within(sticky!).getAllByRole('button').map((b) => b.textContent || b.getAttribute('aria-label'))).toEqual(['Yes', 'No', 'Dismiss: Sticky question']);
+    fireEvent.click(within(sticky!).getByRole('button', { name: 'Dismiss: Sticky question' }));
+    expect(run).not.toHaveBeenCalled();
+    expect(messages()).toEqual(['Timed question']);
+  });
 });
 
 describe('needs-permission toasts only when the prompt is not on screen', () => {

@@ -329,9 +329,13 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   server runs. A usable workspace TypeScript still wins; the extension's own init options win key by
   key over oIDE's.
 - Missing servers: the first time a document's server is "not installed" (and it has an install
-  command), a sticky toast asks "<server> is not installed. Install it now? It runs: <command>" with
-  Install and No (`lspInstall.ts`, once per language per run). No is remembered per language
-  (`localStorage` `oide.lsp.installDeclined`) and that language is never asked about again.
+  command), a sticky toast asks "<server> is not installed. Install it now? It runs: <command>.
+  Later: click "<server> not installed" in the tab bar." with Install, Don't ask again and Dismiss (×)
+  (`lspInstall.ts`, once per language per run). Don't ask again is remembered per language
+  (`localStorage` `oide.lsp.installDeclined`) and that language is never asked about again. Dismiss
+  only closes the toast: nothing is stored or counted, so the next run asks again. (Toasts keep
+  Dismiss after their buttons whenever they are sticky, even with a second answer; only a second
+  answer on a toast that times out takes Dismiss's place, `components/frame/Toasts.tsx`.)
   Install opens a terminal in the Files panel ("Install <server>", download icon) through
   `lsp.install { root, path }`: only the document goes over IPC; main takes the install command
   from the extension's manifest (SEC-05), types it into a new interactive shell in the checkout, and
@@ -380,9 +384,9 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   the server: a dot (green running, grey starting, amber not installed, red failed, dim when off)
   and its name; the tooltip explains the state. Its menu has Restart language server (or Try again)
   and, when the command was not found, Install (the same terminal as the toast's Install; offered
-  even after No).
+  even after Don't ask again).
 - Telemetry: `language_server_started { language, outcome }` per start attempt;
-  `language_server_install { choice, via }` for Install / No (toast) and Install (menu).
+  `language_server_install { choice, via }` for Install / Don't ask again (toast, `declined`) and Install (menu); Dismiss sends nothing.
   `files_problem_fix { via, severity, problems }` when Fix with an agent opens Spawn.
 
 ## Dependency versions

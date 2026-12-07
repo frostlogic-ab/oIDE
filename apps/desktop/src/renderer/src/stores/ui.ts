@@ -12,7 +12,10 @@ export interface Toast {
   message: string;
   agentId?: string;
   action?: { label: string; run: () => void };
-  /** A second answer (a question's "No"); shown in place of Dismiss, and closes the toast too. */
+  /**
+   * A second answer (a question's "No"); closes the toast too. It takes Dismiss's place on a toast
+   * that times out; a sticky one (duration 0) keeps Dismiss after it, so closing is never an answer.
+   */
   secondary?: { label: string; run: () => void };
   /** ms; 0 = sticky (closed with its button). Defaults: `TOAST_DURATION`. */
   duration?: number;
@@ -56,7 +59,8 @@ let nextToastId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
 const toastKey = (t: Omit<Toast, 'id' | 'count'>) => t.key ?? `${t.level}|${t.agentId ?? ''}|${t.message}`;
-const durationOf = (t: Toast) => t.duration ?? TOAST_DURATION[t.level];
+/** How long a toast stays, in ms (0: sticky until closed). */
+export const durationOf = (t: Pick<Toast, 'duration' | 'level'>): number => t.duration ?? TOAST_DURATION[t.level];
 
 function clearTimer(id: number): void {
   const timer = timers.get(id);
