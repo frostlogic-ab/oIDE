@@ -1103,8 +1103,9 @@ export const TELEMETRY_EVENTS = {
   }),
   board_plan_started: def({
     from: 'main',
-    question: 'Do people turn a goal into cards with Plan with an agent (kanban boards), and how many files or docs do they give it as context?',
-    props: z.object({ context: CountBucket }),
+    question:
+      'Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, and how many screenshots do they paste or attach to the goal?',
+    props: z.object({ context: CountBucket, images: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',

@@ -167,13 +167,28 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
   };
 }
 
-/** Paperclip button that opens the native picker. `pill`: the Spawn context row's dashed "Attach file" pill. */
-export function AttachFileButton({ state, disabled, size = 30, variant = 'icon' }: { state: AttachmentsState; disabled?: boolean; size?: 28 | 30; variant?: 'icon' | 'pill' }) {
+/**
+ * Paperclip button that opens the native picker. `pill`: the Spawn context row's dashed "Attach file"
+ * pill; `label` changes its text (Plan with an agent: "Add image").
+ */
+export function AttachFileButton({
+  state,
+  disabled,
+  size = 30,
+  variant = 'icon',
+  label = 'Attach file',
+}: {
+  state: AttachmentsState;
+  disabled?: boolean;
+  size?: 28 | 30;
+  variant?: 'icon' | 'pill';
+  label?: string;
+}) {
   const common = 'shrink-0 inline-flex items-center justify-center bg-transparent text-ink-2 hover:text-ink disabled:opacity-50';
   return (
     <button
       type="button"
-      aria-label={variant === 'icon' ? 'Attach file' : undefined}
+      aria-label={variant === 'icon' ? label : undefined}
       title="Attach file (or paste a screenshot, or drop files here)"
       disabled={disabled || state.busy}
       onClick={() => void state.pick()}
@@ -184,7 +199,7 @@ export function AttachFileButton({ state, disabled, size = 30, variant = 'icon' 
       }
     >
       <Icon name="paperclip" size={variant === 'pill' ? 13 : 15} />
-      {variant === 'pill' && 'Attach file'}
+      {variant === 'pill' && label}
     </button>
   );
 }

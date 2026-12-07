@@ -99,6 +99,8 @@ export interface PlanBoardInput {
   goal: string;
   /** Files of the project (relative paths) and artifacts the planning agent reads first. */
   context?: ContextChip[];
+  /** Screenshots (and files) the person attached to the goal: they go with the first message (checked by spawn). */
+  attachments?: MessageAttachment[];
   mode?: PermissionMode;
   model?: ModelSlot;
 }
@@ -161,6 +163,8 @@ export class ArtifactAgentService {
    * runs on Claude Code (its read-only tools and the project folder are Claude Code flags), never in
    * Bypass, and reads the project folder; main checks every board_update it makes (`checkPlanningOps`).
    * Context files must be inside the project; they reach the agent as absolute paths it can read.
+   * Attachments (screenshots pasted into the goal) go with the first message, checked by spawn
+   * (`validateAttachments`) as for any agent.
    */
   async plan(input: PlanBoardInput): Promise<AgentSummary> {
     const meta = this.meta(input.id);
@@ -200,10 +204,12 @@ export class ArtifactAgentService {
     const wanted = input.mode ?? defaults.mode;
     const mode: PermissionMode = wanted === 'bypassPermissions' ? 'auto' : wanted;
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
+    const attachments = input.attachments ?? [];
+    const images = attachments.filter((a) => a.kind === 'image').length;
     const [agent] = await this.d.spawn({
       projectId,
       title: boardPlanTitle(input.goal),
-      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath }),
+      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath, images }),
       workIn: 'artifact-folder',
       artifactId: meta.id,
       boardPlan: true,
@@ -212,9 +218,10 @@ export class ArtifactAgentService {
       context,
       techniques: [],
       extensions: [],
+      ...(attachments.length ? { attachments } : {}),
     });
     if (!agent) throw new IpcError('The planning agent could not be started.', 'internal');
-    this.d.track?.('board_plan_started', { context: countBucket(context.length) });
+    this.d.track?.('board_plan_started', { context: countBucket(context.length), images: countBucket(images) });
     return agent;
   }
 

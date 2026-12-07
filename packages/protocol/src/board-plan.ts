@@ -106,12 +106,18 @@ function selectNamed(board: KanbanBoard, name: string): { name: string; options:
   return p ? { name: p.name, options: (p.options ?? []).map((o) => o.name) } : undefined;
 }
 
+/** The brief's line when the person attached screenshots to the goal (they come with this message). */
+function imagesLine(n: number): string {
+  const what = n === 1 ? 'a screenshot' : `${n} screenshots`;
+  return `The person attached ${what} with the goal (with this message). Look at ${n === 1 ? 'it' : 'them'} closely and use what ${n === 1 ? 'it shows' : 'they show'} (the layout, the error, the mockup) to understand the goal and to write the cards.`;
+}
+
 /**
  * The first message of a planning agent, built by main from the person's goal and the board as it is.
- * `projectPath`: the folder it reads (read-only). Its context chips (files, docs) follow it, as for
- * any agent.
+ * `projectPath`: the folder it reads (read-only). `images`: how many images the person attached to the
+ * goal (they travel with this message). Its context chips (files, docs) follow it, as for any agent.
  */
-export function boardPlanBrief(input: { board: KanbanBoard; boardId: string; boardTitle: string; goal: string; projectPath: string }): string {
+export function boardPlanBrief(input: { board: KanbanBoard; boardId: string; boardTitle: string; goal: string; projectPath: string; images?: number }): string {
   const { board, boardId } = input;
   const column = boardPlanColumn(board);
   const columnName = column ? `"${column.name}"` : 'the first column';
@@ -129,6 +135,7 @@ export function boardPlanBrief(input: { board: KanbanBoard; boardId: string; boa
     '',
     input.goal.trim(),
     '',
+    ...(input.images ? [imagesLine(input.images), ''] : []),
     '## How to plan',
     '',
     `1. Read the board with oIDE's board_read tool ${read}: its columns, properties and the cards already on it. Do not plan work that is already a card; a new card may wait for one that is there.`,
