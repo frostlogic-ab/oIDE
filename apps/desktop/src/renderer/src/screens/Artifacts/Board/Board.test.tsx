@@ -1257,10 +1257,13 @@ describe('Plan with an agent (kanban-boards.md)', () => {
       fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
       return dialog;
     };
-    // Idle: Start planning as usual; main ends the chat, which stays in History.
+    // Idle: the dialog says before Start that it replaces the chat; main ends it, and it stays in History.
     let dialog = await openDialog();
-    expect(dialog.textContent).not.toMatch(/still working/);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    expect(within(dialog).getByRole('status').textContent).toBe(
+      "Add a Shipped column is this board's current conversation. Starting planning ends it and starts a new one. The earlier one stays in History.",
+    );
+    expect(within(dialog).queryByRole('button', { name: 'Start planning' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start new conversation' }));
     await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header' }]));
     await waitFor(() => expect(useUi.getState().toasts.some((t) => /The earlier conversation is in History\./.test(t.message))).toBe(true));
     expect(useAgents.getState().byId.chat).toBeUndefined();
@@ -1270,8 +1273,8 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     planCalls.length = 0;
     act(() => useAgents.setState({ byId: { chat: chat('running') } }));
     dialog = await openDialog();
-    expect(dialog.textContent).toMatch(/"Add a Shipped column" is still working on this board\. Stop and plan ends its turn/);
-    expect(within(dialog).queryByRole('button', { name: 'Start planning' })).toBeNull();
+    expect(within(dialog).getByRole('status').textContent).toMatch(/^Add a Shipped column is working now\. Stop and plan ends its turn/);
+    expect(within(dialog).queryByRole('button', { name: 'Start new conversation' })).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and plan' }));
     await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header', stop: true }]));
   });

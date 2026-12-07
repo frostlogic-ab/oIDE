@@ -273,12 +273,17 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model?, source? }`
   (`attachments`: `MessageAttachments`, the limits of `artifacts.startAgent`; `source`: where the
   dialog was opened, `header` or `agent_panel`, telemetry only, default `header`); on success the Agent
-  panel opens on the planning agent, whose first message shows the screenshots. When the board's chat (its
-  live artifact agent) is still mid-turn, the dialog says so ("<title> is still working on this board.
-  Stop and plan ends its turn; the conversation stays in the Agent panel's History.") and its button is
-  **Stop and plan** (`stop: true`); a `busy` answer (it started working meanwhile) switches the dialog to
-  that too. A board without a project, or where every column is the queue or done, says so and cannot
-  start.
+  panel opens on the planning agent, whose first message shows the screenshots. When the board has a
+  current conversation (its chat: the live artifact agent, `useArtifactAgent`), the dialog says before
+  Start that planning replaces it, in a plain note above the footer (`role="status"`, `text-ink-2`, the
+  title in bold): idle, "**<title>** is this board's current conversation. Starting planning ends it and
+  starts a new one. The earlier one stays in History." and the button reads **Start new conversation**;
+  working or waiting on a permission (`isAgentWorking`), "**<title>** is working now. Stop and plan ends
+  its turn and starts a new conversation. The earlier one stays in History." and the button is **Stop and
+  plan** (`stop: true`: main stops it and waits for its turn to end). A `busy` answer (it started a turn
+  after the dialog opened) switches the dialog to the working note, never main's raw message. Without a
+  current conversation there is no note and the button is **Start planning**. A board without a project,
+  or where every column is the queue or done, says so and cannot start.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
