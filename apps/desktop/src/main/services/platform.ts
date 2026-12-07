@@ -1,5 +1,6 @@
 import type { ForkFn } from '@oide/extension-host';
 import type { Cipher } from '@oide/store';
+import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
 import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
 import type { TerminalService } from './terminals.js';
@@ -43,6 +44,11 @@ export interface Platform {
   forkHost?: ForkFn;
   /** Bundled host-process entry (`out/main/host-process.js`). */
   hostEntry?: string;
+  /**
+   * Starts the folder-delete helper (a `utilityProcess` running `out/main/tree-delete.js`): worktree
+   * folders are deleted there, not in main (reliability/tree-deleter.ts). None = delete in this process.
+   */
+  forkTreeDelete?: ForkDeleteHelper;
   /** Folders whose subfolders are built-in extensions. */
   builtinExtensionDirs: string[];
   /** `node_modules` folders holding oIDE's bundled language servers (`@oide/language-servers`, ADR 0020). */

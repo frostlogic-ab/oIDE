@@ -1,6 +1,8 @@
-import { useRef, type Ref } from 'react';
+import { useRef, type ReactNode, type Ref } from 'react';
 import { Icon, cn } from '@oide/ui';
+import { artifactAgentWaits, useAgents, useArtifactAgentsWaiting } from '../../stores/agents';
 import { navigate, useRouter } from '../../stores/router';
+import { openArtifactAgent } from '../../screens/Artifacts/openArtifactAgent';
 import { RAIL_BOTTOM, RAIL_TOP, type RailItem, type RailItemId } from '../../screens/registry';
 import { ExtensionRailItems } from '../../extensions/ExtensionRailItems';
 import { OnceTip } from '../OnceTip';
@@ -18,9 +20,9 @@ export function Rail({ active }: { active: RailItemId }) {
       aria-label="Primary"
       className="w-rail shrink-0 flex flex-col items-center gap-1.5 py-3 bg-chrome border-r border-line"
     >
-      {RAIL_TOP.map((item) => (
-        <RailButton key={item.id} item={item} active={item.id === active} />
-      ))}
+      {RAIL_TOP.map((item) =>
+        item.id === 'artifacts' ? <ArtifactsRailButton key={item.id} item={item} active={item.id === active} /> : <RailButton key={item.id} item={item} active={item.id === active} />,
+      )}
       {/* Full-screen extension panels (contributes.panels, location "screen"). */}
       <ExtensionRailItems current={current} />
       <div className="flex-1" />
@@ -47,29 +49,62 @@ export function Rail({ active }: { active: RailItemId }) {
   );
 }
 
+/**
+ * Artifacts, marked while an artifact agent waits for a permission or an answer: artifact agents are
+ * not on the Wall (ADR 0017, amendment 2026-12-07), so this is where the person sees one blocks. Then a
+ * click opens the (oldest) waiting agent's artifact with the prompt in its Agent panel.
+ */
+function ArtifactsRailButton({ item, active }: { item: RailItem; active: boolean }) {
+  const waiting = useArtifactAgentsWaiting();
+  const first = useAgents((s) => {
+    for (const id of s.order) {
+      const a = s.byId[id];
+      if (a && artifactAgentWaits(a)) return a.artifactId;
+    }
+    return undefined;
+  });
+  const label = waiting ? `${item.label}: ${waiting === 1 ? 'an artifact agent needs you' : `${waiting} artifact agents need you`}` : item.label;
+  return (
+    <RailButton item={item} active={active} label={label} onClick={first ? () => openArtifactAgent(first) : undefined}>
+      {waiting > 0 && (
+        <span aria-hidden="true" data-testid="rail-artifacts-needs" className="absolute top-0.5 right-0.5 min-w-4 h-4 px-1 box-border rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold text-center">
+          {waiting}
+        </span>
+      )}
+    </RailButton>
+  );
+}
+
 function RailButton({
   item,
   active,
   ref,
+  label = item.label,
+  onClick,
+  children,
 }: {
   item: RailItem;
   active: boolean;
   ref?: Ref<HTMLButtonElement>;
+  label?: string;
+  onClick?: () => void;
+  children?: ReactNode;
 }) {
   return (
     <button
       ref={ref}
       type="button"
-      aria-label={item.label}
-      title={item.label}
+      aria-label={label}
+      title={label}
       aria-current={active ? 'page' : undefined}
-      onClick={() => navigate(item.screen, {} as never)}
+      onClick={onClick ?? (() => navigate(item.screen, {} as never))}
       className={cn(
-        'w-10 h-10 rounded-lg border-0 flex items-center justify-center',
+        'relative w-10 h-10 rounded-lg border-0 flex items-center justify-center',
         active ? 'bg-selected text-accent' : 'bg-transparent text-ink-3 hover:text-ink hover:bg-raised',
       )}
     >
       <Icon name={item.icon} />
+      {children}
     </button>
   );
 }

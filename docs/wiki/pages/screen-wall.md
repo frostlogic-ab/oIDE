@@ -6,6 +6,15 @@ Data: [agent-supervisor](agent-supervisor.md) (statuses, activity, context), [su
 (chips), [desktop-shell](desktop-shell.md) (stores, keymap, mock bridge). Opened over by
 [screen-spawn](screen-spawn.md).
 
+**Only work that lands in a repository.** An artifact agent (the conversation in an artifact's Agent panel,
+"Edit <artifact>" or a board's "Plan: …"; `AgentSummary.artifactId` set) is not on the Wall: no tile, not in the
+filter counts or Needs you, the Projects sidebar, J / K / N, Focus's agent list or the Archived view (`onWall` in
+`stores/agents.ts`; main's `agents.listArchived` leaves them out). Its home is the artifact's Agent panel, and its
+needs-you prompts reach the person through the rail's Artifacts item, a desktop notification and a toast with Open
+([screen-artifacts](screen-artifacts.md), [ADR 0017](../../adr/0017-artifact-agents.md), amendment
+2026-12-07). Agents an artifact agent *starts* (`agents_start` from a board, Autopilot, fixers) work in worktrees and
+are on the Wall like any agent.
+
 ## Layout
 
 | Part | What it shows | Source |
@@ -18,7 +27,7 @@ Data: [agent-supervisor](agent-supervisor.md) (statuses, activity, context), [su
 
 ## Tile
 
-Header: `project · branch` (mono; `project folder` when it has no branch, `artifact` for an artifact agent), status label + dot (`Running · 14m`, `Needs permission`, `Has a question`,
+Header: `project · branch` (mono; `project folder` when it has no branch), status label + dot (`Running · 14m`, `Needs permission`, `Has a question`,
 `Ready for review`, `Paused by plan limit`, `Error`, `Queued`, …), context ring button. Title on its own full-width row; below it, a wrapping badge row (only when there is a
 badge): an "Antigravity" badge for agents on Antigravity's `agy` ([antigravity](antigravity.md)), a mode badge when the
 agent's mode differs from its CLI's Settings default mode (Bypass always, as a red warning badge), and the merge-conflict badge. Badges never share the title's row, so they can't squeeze it. Pressing a button of an unfocused tile does not focus the tile (its Y / D key hints would shift the prompt buttons under the pointer), and a click that began on a control never opens Focus.
@@ -32,7 +41,7 @@ The 92px body depends on `tileBodyKind(agent)`:
 | permission | "Subagent *X* wants to run:" + the command (Bash), path (Edit/Write), URL (WebFetch) or summary, + the tool's description | Allow once · Always in *project* (tooltip shows the rule saved; greyed out when the request has no `suggestedRule`) · Deny · Open. Y / D hints show when the tile is focused. An agent start (`mcp__oide__agents_start`, ADR 0027) shows its title and "Open the agent to read the whole goal": no Allow or Always on the tile (and Y does nothing), only Deny and Open; it is allowed in Focus or the artifact's Agent panel, which show the whole goal (`allowedFromTile` in `logic.ts`). A plan (`ExitPlanMode`) works the same way: "has a plan ready:" + the plan's first line, approved in Focus or the Agent panel where the whole plan shows; the tile offers only **Keep planning** and Open. An `AskUserQuestion` reads "has a question:" + the first question and "Open the agent to answer": only Skip and Open, since an Allow would send no answers |
 | question | `lastMessage` | inline reply box → `agents.send` text; paste a screenshot, drop files or the paperclip (Attach file) to add attachments, shown as one compact chip row above the input (see [screen-focus](screen-focus.md#attachments)) |
 | review | `review.summary` + diff stat | Review diff (→ Review) · Open PR (`git.openPr` then `shell.openExternal`; hidden when `git.prAvailable` says no) · with an open/draft PR: View PR #n + Push (`git.pushToPr`: follow-up commits and leftover files go to that PR; shown only when the worktree has some; see [Review](screen-review.md)). The buttons live in `components/ReviewActions.tsx`, shared with the suggestions above the Focus composer ([screen-focus](screen-focus.md)) |
-| artifact-review (an artifact agent, Ready for review: its turn ended with a report, not a question, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)) | `lastMessage` + for a repo artifact "N uncommitted files · branch" or "All changes committed" (`artifacts.repoState`, refreshed on `artifacts.changed` / `git.changed`, one request at a time per artifact and the newest answer wins; a shared store in `components/ArtifactCommit.tsx`, also used by the Agent panel) | Open artifact (→ the artifact's Viewer, `navigate('artifacts', { artifactId, open: true })`) · Commit (`artifacts.commit` with the agent id; only when the artifact's folder has uncommitted files) · Archive. No Review diff, PR or reply box: no branch, and the conversation goes on in the Agent panel |
+| artifact-review | Never on a tile: an artifact agent is not on the Wall. Focus's suggested actions still use the kind (Open artifact, Commit) | none |
 | queued | "Waiting for a free slot", max running from Settings ("on each Claude Code account" once there is a second account) | Open |
 | rate-limited | reset time; "oIDE does not retry on its own" | "Resets 4:00 PM" · Resume (manual only) · Open |
 | error | "The claude process exited with code N" + last error line | Resume (`agents.resume`, respawns with `--resume`) · Open |
@@ -150,7 +159,8 @@ Max running and stream activity.
 `screens/Wall/logic.test.ts` (summaries, activity parsing, permission view, filters, body kinds) and
 `screens/Wall/Wall.test.tsx` (jsdom: tile statuses, rate-limit/error tiles, live store updates,
 filters, Allow / Always / Deny and Y / D send the exact request id, reply, compact confirm, J / K / N /
-Enter / Esc).
+Enter / Esc; artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
+artifact agent started stays).
 
 ## Archived agents
 

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { autopilotHoldText, mainFixText, type AutopilotBoardStatus, type Project } from '@oide/protocol';
-import { Icon } from '@oide/ui';
+import { Icon, Tooltip } from '@oide/ui';
 import { plural } from '../../lib/format';
 import { AUTOPILOT_HOLD_TIPS } from '../../lib/badgeTips';
 import { enabledBoards, useAutopilot } from '../../stores/autopilot';
@@ -81,7 +81,8 @@ const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hov
  * Autopilot in the status bar (ADR 0039), only while a board has it on. The line names the board, the number
  * of boards, or the project whose main fails; clicking it opens a popover with every board by project, each
  * held project's hold (Check main again, Open fixer) and the global Pause / Resume. Pause also sits in the bar:
- * it stops every Autopilot start at once; agents already running keep running.
+ * it stops every Autopilot start at once; agents already running keep running. On a narrow bar the line
+ * truncates (full in its tooltip) while the popover trigger's chevron and Pause stay whole.
  */
 export function AutopilotStatus() {
   const boards = useAutopilot((s) => s.boards);
@@ -109,27 +110,40 @@ export function AutopilotStatus() {
     : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}. Click for every board.`;
   const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
   return (
-    <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 shrink-0 min-w-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={title}
-        onClick={() => (open ? close() : setOpen(true))}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-            e.preventDefault();
-            setOpen(true);
-          }
-        }}
-        className={`${BAR_BTN} px-1 flex items-center gap-1 min-w-0 ${paused || held.length ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}
-        data-testid="autopilot-status"
+    <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 min-w-0 shrink">
+      {/* The line truncates first on a narrow bar; the tooltip (hover and keyboard focus) has it in full. */}
+      <Tooltip
+        content={
+          <>
+            <span className="block">{text}</span>
+            <span className="block mt-1 font-normal">{title}</span>
+          </>
+        }
+        placement="top-end"
+        portal
+        className="whitespace-normal! w-max max-w-[420px]"
+        disabled={open}
       >
-        <span className="truncate max-w-[420px]">{text}</span>
-        <Icon name="chevron-up" size={12} className="shrink-0 opacity-70" />
-      </button>
-      <button ref={pauseRef} type="button" onClick={toggle} className={`${BAR_BTN} text-ink-3 hover:text-ink`} aria-label={paused ? 'Resume Autopilot' : 'Pause Autopilot'} title={paused ? 'Resumes every board' : 'Pauses every board'}>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => (open ? close() : setOpen(true))}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              setOpen(true);
+            }
+          }}
+          className={`${BAR_BTN} px-1 flex items-center gap-1 min-w-0 ${paused || held.length ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}
+          data-testid="autopilot-status"
+        >
+          <span className="truncate max-w-[420px]">{text}</span>
+          <Icon name="chevron-up" size={12} className="shrink-0 opacity-70" />
+        </button>
+      </Tooltip>
+      <button ref={pauseRef} type="button" onClick={toggle} className={`${BAR_BTN} shrink-0 text-ink-3 hover:text-ink`} aria-label={paused ? 'Resume Autopilot' : 'Pause Autopilot'} title={paused ? 'Resumes every board' : 'Pauses every board'}>
         {paused ? 'Resume' : 'Pause'}
       </button>
       {open && <AutopilotPopover triggerRef={triggerRef} on={on} groups={groups} paused={paused} onClose={close} />}
