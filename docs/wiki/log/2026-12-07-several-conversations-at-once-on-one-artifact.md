@@ -12,7 +12,7 @@ status dot, a needs-you mark on one that waits while not selected; Ctrl/Cmd+Alt+
 one's menu with End conversation (to History, with Undo back as a tab) and New conversation. The selection
 is kept per artifact (`feedbackStore`) and falls back to the newest; notifications, the rail and the Command
 bar select the conversation they are about. History lists live ones first; Continue no longer ends anything.
-The Plan dialog says which conversations keep going, or which one to end at the cap. Telemetry:
+The Plan dialog says which conversations keep going (a `role="status"` note, as the replace notice it supersedes), or which one to end at the cap; Start new conversation and Stop and plan are gone. Telemetry:
 `board_plan_started` swaps `replaced` for `alongside`; `artifact_agent_started` gains `alongside`.
 
 Pages: [artifacts](../pages/artifacts.md#several-conversations-at-once),

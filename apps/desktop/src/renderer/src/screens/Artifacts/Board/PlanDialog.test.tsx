@@ -78,18 +78,29 @@ describe('PlanDialog next to live conversations', () => {
     return { dialog, invoke, onStarted };
   }
 
-  it('says nothing about other conversations when there are none', () => {
+  it('says nothing about other conversations when there are none, and an ended one does not count', () => {
+    live(
+      AgentSummary.parse({
+        ...conversation('old', 'Ended chat', 'done', 1),
+        archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false },
+      }),
+    );
     const { dialog } = open();
     expect(dialog.textContent).not.toMatch(/keeps? going|live conversations/);
+    expect(within(dialog).queryByRole('status')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Start planning' })).toBeTruthy();
   });
 
   it('says a working conversation keeps going (no Stop and plan) and starts alongside it', async () => {
     const chat = conversation('chat', 'Add a Shipped column', 'running', now - 1000);
     live(chat);
     const { dialog, invoke, onStarted } = open();
-    expect(dialog.textContent).toContain(
+    const note = within(dialog).getByRole('status');
+    expect(note.textContent).toBe(
       'Add a Shipped column keeps going. Switch between conversations at the top of the Agent panel.',
     );
+    expect(note.querySelector('strong')?.textContent).toBe('Add a Shipped column');
+    expect(note.className).toContain('text-ink-2');
     expect(within(dialog).queryByRole('button', { name: 'Stop and plan' })).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
     await waitFor(() => expect(onStarted).toHaveBeenCalledWith(planned, [chat]));

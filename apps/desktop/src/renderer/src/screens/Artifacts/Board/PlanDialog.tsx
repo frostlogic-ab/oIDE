@@ -158,7 +158,7 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
           </p>
         ) : (
           live.length > 0 && (
-            <p className="m-0 text-[12.5px] text-ink-3">
+            <p role="status" className="m-0 text-[12.5px] text-ink-2">
               <KeepsGoing live={live} /> Switch between conversations at the top of the Agent panel.
             </p>
           )
