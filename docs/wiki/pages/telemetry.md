@@ -24,7 +24,8 @@ opts in**. Decision and reasons: [ADR 0011](../../adr/0011-telemetry.md). Relate
   when main's `telemetry.status` says `showPrompt`. "Share usage and crash reports" turns both on,
   "No thanks" turns both off, and both answers are final (`consentAnswered`). Esc or the scrim means
   "not now": it is asked again on the next launch, **at most twice in all** (`MAX_CONSENT_PROMPTS`),
-  then never. Changing a switch in Settings also counts as an answer.
+  then never. Changing a switch in Settings also counts as an answer. Its body (with "What's
+  included" open) scrolls inside the dialog, so both answers stay on screen in a short window.
 - **One switch stops everything of its kind at once.** Off drops that queue (usage off: the
   identified items; screen views then go on anonymously). When both are off, the
   request in flight is aborted, the install id is deleted from `<userData>/telemetry.json`, and the

@@ -99,8 +99,10 @@ export function TelemetryConsent() {
         </>
       }
     >
+      {/* The body scrolls inside the dialog's max height, so on a short window (a 13" laptop, a CI
+          runner's 668px window) "What's included" never pushes the two answers off the screen. */}
       <div
-        className="flex flex-col gap-3 text-[13px] text-ink-2 leading-[1.5]"
+        className="flex flex-col gap-3 min-h-0 overflow-y-auto text-[13px] text-ink-2 leading-[1.5]"
         data-testid="telemetry-consent"
       >
         <p className="m-0">

@@ -167,6 +167,10 @@ Minimize, closed by restoring the draft, not shown again).
 Unit tests do the same: the renderer's fixture settings (`lib/mock/fixtures.ts`) start with every tip
 seen, so a tip never appears in a test about something else (and never sends a `settings.update` its
 mock bridge does not expect). `OnceTip.test.tsx` opts back in; the browser mock bridge clears the list.
+`launchApp` also sets `OIDE_E2E_CPU_LOAD=0` (unpackaged builds only, `main/services/index.ts`): the CPU load
+the checks' capacity check reads ([verification](verification.md#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)),
+so a gate check run never sits in "waiting for the machine" on a busy CI runner (a 3-core macOS runner held
+`verification-gate.spec.ts` in `checking` past its 90 s timeout). The wait itself is covered by `checks.test.ts`.
 
 The windows stay off the desktop: `launchApp` sets `OIDE_E2E_HIDDEN=1` (unpackaged builds only), so a run
 never pops up windows, takes focus, flashes the taskbar or shows desktop notifications while you work.
