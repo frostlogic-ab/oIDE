@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { landingModeOf, needsPerson, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
+import { landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -53,6 +53,20 @@ function AutoMergeNote({ agent }: { agent: AgentSummary }) {
       <Button variant="ghost" size={28} className="rounded-md text-[12px]! shrink-0" loading={busy} onClick={() => void turnOff()} aria-label={`Turn off auto-merge for pull request #${pr.number}`}>
         Turn off
       </Button>
+    </span>
+  );
+}
+
+/**
+ * PR auto-fix could not send this Autopilot agent its PR's conflicts (over its budget, the gate working, it
+ * cannot be resumed, or its status): why, so a card whose PR conflicts is never silently stuck.
+ */
+export function PrFixHeldNote({ agent }: { agent: AgentSummary }) {
+  const held = agent.prFixHeld;
+  if (!held || (agent.pr && agent.pr.number !== held.pr) || (agent.pr && agent.pr.state !== 'open' && agent.pr.state !== 'draft')) return null;
+  return (
+    <span className="text-[11.5px] text-warn leading-[1.45]" data-testid="pr-fix-held-note">
+      {prFixHeldLine(held, agent)}
     </span>
   );
 }
@@ -370,6 +384,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
             <LandingNote agent={agent} base={base} />
             {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
             <AutoMergeNote agent={agent} />
+            <PrFixHeldNote agent={agent} />
             <BaseConflictNote agent={agent} />
             <MergeStatus agent={agent} prediction={prediction} />
             <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>

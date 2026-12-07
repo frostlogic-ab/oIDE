@@ -279,6 +279,44 @@ holders ([reliability](reliability.md#windows)).
   `commit --only` for exactly those paths (deletions included, literal pathspecs). `agent` adds the
   `Oide-Agent:` trailer. Hooks and signing follow the user's config.
 
+### PR auto-fix
+
+Settings › Agents › Fix pull requests (`GitService.autoFixPr`, after every PR lookup, before auto-merge):
+an open PR that conflicts with its base (`mergeable: conflicting`) or whose CI failed goes back to its
+idle agent as a `merge-conflicts` or `ci-failure` message (marked `prFix`, "Fixing PR conflicts" /
+"Fixing CI"), once per PR head, at most `MAX_AUTO_FIXES` (3) of a kind in a row; its submitted fix is
+pushed to the PR once the [verification gate](verification.md#pr-auto-fix-interplay) allows it. Never a
+stuck card:
+
+- **"Resolving merge conflicts" left behind.** `mergeConflict` (set when oIDE sends conflicts: Ask to
+  resolve, Conflicts with main) is cleared by the reducer only on `submit_for_review`. A turn that had it
+  and ended without a submit (an error, the agent just ending) drops it in `noteSummary`
+  (`noteConflictTurn`), as an unsubmitted `prFix` is; the next PR lookup sends the PR's conflicts again,
+  counted within `MAX_AUTO_FIXES`. A question keeps it (the answer continues the resolution), and so does a
+  person's Stop: they took over, and nothing of oIDE's resumes the agent they stopped. Conflicts with main
+  that the keep-current path sent (`askToResolveBase`, the gate's `conflictRound`) come back as "Conflicts
+  with main" for the same commit, so the next keep-current round knows them and sends nothing until main
+  moves (a person can Ask to resolve): one gated round per main head, never a loop. A mark no turn was seen for (a
+  restart) is dropped by `dropStaleConflict` in `autoFixPr` and in the keep-current round when the agent is
+  not working on it (not queued, starting, running, needing a permission, paused or rate-limited) and
+  either the conflicts are gone (the PR merges cleanly, two minutes after the send at the earliest, or
+  `git merge-tree` of HEAD and the `targetSha` it was sent is clean) or it is older than 6 hours
+  (`AUTOFIX_STALE_MS`). Never while the agent works.
+- **Held, said once.** A conflicting PR on an Autopilot agent whose conflicts cannot be sent: over its
+  budget per card, the gate working on it, Resume blocked, or its status (an error, a question, a pause).
+  Only for a head oIDE would otherwise send (not already sent, given up on or past `MAX_AUTO_FIXES`).
+  Once per PR head and reason: a debug line, a warning ("PR #12 conflicts with main, but Agent A is over
+  its budget, so oIDE did not send it the conflicts. Continue it to let it fix them.", `prFixHeldLine`) and
+  `pr_autofix` `held` with its `reason` ([telemetry](telemetry.md)). The agent carries `prFixHeld` while
+  it lasts, and Review shows the same sentence next to the auto-merge line (`PrFixHeldNote`); the send, a
+  clean PR or a closed one clears it. A working agent, a fix on its way or conflicts it is resolving are
+  not held: nothing is stuck. Outside Autopilot nothing is said (the person is the one who continues it).
+- **Auto-merge.** While the PR conflicts or a fix is on its way, `autoMergePr` asks nothing (and turns its
+  own request off); once the fix is Verified and pushed, the next lookup asks again for the new head.
+
+Tests: `services/git.test.ts` (PR auto-fix: the mark left behind, held reasons, and end to end from a
+conflicting PR to auto-merge asked again), `services/keep-current.test.ts`.
+
 ## Keep waiting branches current (`GitService.keepCurrent`)
 
 Settings › Agents › Keep waiting branches current with main (`agents.landing.keepCurrent`, off by
@@ -286,7 +324,8 @@ default; [ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12
 After each background fetch round (after the PR poll, before the issue sync) and after a local Merge,
 every waiting branch agent (`ready-for-review` or `done`, trusted project, own worktree, no conflicts or
 PR fix in progress, gate not running, nothing uncommitted) whose branch is behind what it lands on gets
-that merged in:
+that merged in. A "Resolving merge conflicts" mark left behind by a turn that never submitted is dropped
+first ([PR auto-fix](#pr-auto-fix)), so it does not hold the round back for good:
 
 - **Target.** `origin/<base>` for a branch that goes through a pull request (open PR, or the project's How
   work lands is Pull request), else the local `<base>`; whichever exists when only one does.

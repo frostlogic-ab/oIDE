@@ -46,6 +46,17 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // `?wall=states|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
   const wallMode = wallMockMode();
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
+  // `?prfix=held`: a-webhook's PR conflicts with main and it is over its budget, so PR auto-fix could not send it the conflicts (Review).
+  const webhook = agents.get('a-webhook');
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('prfix') === 'held' && webhook) {
+    const headSha = 'a1b2c3d'.padEnd(40, '0');
+    agents.set(webhook.id, {
+      ...webhook,
+      autopilot: { boardId: 'art-backlog', cardId: 'c1' },
+      pr: { number: 12, url: 'https://github.com/acme/billing-api/pull/12', state: 'open', mergeable: 'conflicting', headSha, baseBranch: 'main', openedBy: 'oide', autoMerge: { on: true, method: 'squash', byOide: true } },
+      prFixHeld: { pr: 12, headSha, base: 'main', reason: 'budget', since: Date.now() },
+    });
+  }
   const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents }).map(([k, v]) => [k, [...v]]));
   // Wall › Archived: a few finished agents (dev:web), newest first.
   const archived = new Map<string, AgentSummary>(seedArchived(fx.agents).map((a) => [a.id, a]));

@@ -7,7 +7,7 @@ import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
-import { SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
+import { PrFixHeldNote, SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
 import { useSettings } from '../../stores/settings';
 
 afterEach(cleanup);
@@ -399,5 +399,27 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
     act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
     render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
     expect(screen.getByTestId('landing-note').textContent).toMatch(/^Will merge into .+ once checks pass$/);
+  });
+});
+
+describe('SummaryPanel: a conflicting PR whose fix oIDE could not send (Autopilot)', () => {
+  const held = { pr: 12, headSha: 'a'.repeat(40), base: 'main', reason: 'budget' as const, since: 1 };
+  const pr = { number: 12, url: 'https://github.com/o/r/pull/12', state: 'open' as const, mergeable: 'conflicting' as const };
+  const agentOf = (extra: Partial<AgentSummary>) => ({ id: 'a1', title: 'Fix login', status: 'paused', pr, ...extra }) as AgentSummary;
+
+  it('says why next to the auto-merge line', () => {
+    render(<PrFixHeldNote agent={agentOf({ prFixHeld: held })} />);
+    expect(screen.getByTestId('pr-fix-held-note').textContent).toBe('PR #12 conflicts with main, but Fix login is over its budget, so oIDE did not send it the conflicts. Continue it to let it fix them.');
+    cleanup();
+    render(<PrFixHeldNote agent={agentOf({ status: 'has-question', prFixHeld: { ...held, reason: 'status' } })} />);
+    expect(screen.getByTestId('pr-fix-held-note').textContent).toBe('PR #12 conflicts with main, but Fix login is waiting for your answer, so oIDE did not send it the conflicts.');
+  });
+
+  it('nothing without a held fix, or for another or a closed PR', () => {
+    for (const a of [agentOf({}), agentOf({ prFixHeld: { ...held, pr: 9 } }), agentOf({ prFixHeld: held, pr: { ...pr, state: 'closed' } })]) {
+      const { container } = render(<PrFixHeldNote agent={a} />);
+      expect(container.innerHTML).toBe('');
+      cleanup();
+    }
   });
 });

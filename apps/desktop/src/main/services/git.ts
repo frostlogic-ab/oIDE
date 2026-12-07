@@ -52,6 +52,7 @@ import {
 import {
   budgetHeld,
   countBucket,
+  prFixHeldLine,
   forgeAutoMergeOn,
   landingModeOf,
   parseIssueUrl,
@@ -70,6 +71,7 @@ import {
   type MergeConflictsMessage,
   type MergePrediction,
   type OverlapWarning,
+  type PrFixHeldReason,
   type Project,
   type SyncState,
   type UserMessage,
@@ -99,6 +101,8 @@ export interface AgentLookup {
   setKeptBoth?(agentId: string, info: AgentSummary['keptBoth']): void;
   /** "Fixing CI" / "Fixing PR conflicts" on the tile (PR auto-fix). */
   setPrFix?(agentId: string, fix: AgentSummary['prFix']): void;
+  /** Review's "PR #12 conflicts with main, but …" (PR auto-fix could not send an Autopilot agent the conflicts). */
+  setPrFixHeld?(agentId: string, held: AgentSummary['prFixHeld']): void;
   /** An archived agent's summary (Archived view), or undefined. */
   archived?(agentId: string): AgentSummary | undefined;
   /** Back to the Wall (resumable when its session and worktree exist). */
@@ -199,6 +203,16 @@ const AUTOFIX_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'don
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 /** The agent's turn ended: push a submitted fix, or drop one it did not submit. */
 const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question']);
+/**
+ * Merge conflicts oIDE sent: the turn that had them ended without a submit. A question keeps them (the
+ * person's answer continues the same resolution), and so does a person's Stop (they took over: nothing of
+ * oIDE's resumes the agent for them).
+ */
+const CONFLICT_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'error']);
+/** Merge conflicts oIDE sent are still on their way to the agent, or it works on them: never dropped. */
+const CONFLICT_PENDING: ReadonlySet<AgentStatus> = new Set([...WORKING, 'paused', 'rate-limited']);
+/** Merge conflicts sent this recently are never dropped because the PR merges cleanly (the agent may not have started). */
+const CONFLICT_SETTLE_MS = 2 * 60_000;
 /** Landing (ADR 0038): verified fingerprints already published (or tried) per agent, in `ui_state`. */
 const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
@@ -302,6 +316,10 @@ export class GitService {
   /** PR auto-fix: agents with a send or push in flight, and agents seen working on their fix. */
   private readonly autoFixBusy = new Set<string>();
   private readonly fixWorking = new Set<string>();
+  /** Agents seen working on merge conflicts oIDE sent them: the `sentAt` of those conflicts. */
+  private readonly conflictWorking = new Map<string, number>();
+  /** Conflicts with main sent by the keep-current path (`askToResolveBase`): the `sentAt` of that mark. */
+  private readonly baseSent = new Map<string, number>();
   /** Failed CI checks sorted per agent (`sortCi`), kept while the PR head and its failed checks stay the same. */
   private readonly ciSorted = new Map<string, { key: string; notRun: CiNotRun[] }>();
   /**
@@ -974,7 +992,9 @@ export class GitService {
     };
     await send(agentId, msg, opts);
     if (a.status === 'paused') await this.o.agents.resume?.(agentId, opts);
-    this.o.agents.setMergeConflict?.(agentId, { target: bc.target, targetSha, files: msg.files, sentAt: Date.now() });
+    const sentAt = Date.now();
+    this.o.agents.setMergeConflict?.(agentId, { target: bc.target, targetSha, files: msg.files, sentAt });
+    this.baseSent.set(agentId, sentAt);
     this.o.agents.setBaseConflict?.(agentId, undefined);
     // The resolved branch goes to its open PR once Verified again (pushKeptCurrent).
     this.keptCurrent.add(agentId);
@@ -1130,7 +1150,10 @@ export class GitService {
    * agent in a worktree of its own that exists, in a trusted project, waiting (`waitingToLand`).
    */
   private async landingSubject(agentId: string): Promise<{ a: AgentSummary; p: Project; target: { ref: string; sha: string; label: string } } | undefined> {
-    const a = this.o.agents.get(agentId);
+    let a = this.o.agents.get(agentId);
+    if (!a?.branch || !a.worktreePath || !a.baseRef) return undefined;
+    // "Resolving merge conflicts" left behind by a turn that never submitted holds the round back for good: dropped first.
+    if (a.mergeConflict && this.o.projects.get(a.projectId)?.trusted && (await this.dropStaleConflict(agentId, a.pr))) a = this.o.agents.get(agentId);
     if (!a?.branch || !a.worktreePath || !a.baseRef) return undefined;
     const p = this.o.projects.get(a.projectId);
     // SEC-03: nothing runs on its own in a project the user has not trusted.
@@ -1689,6 +1712,7 @@ export class GitService {
     if (!cur) return;
     if (pr.state !== 'open' && pr.state !== 'draft') {
       if (cur.prFix) this.o.agents.setPrFix?.(a.id, undefined);
+      if (cur.prFixHeld) this.o.agents.setPrFixHeld?.(a.id, undefined);
       this.o.store.ui.kv.delete(AUTOFIX_KEY(a.id));
       return;
     }
@@ -1707,10 +1731,17 @@ export class GitService {
       this.o.agents.setPrFix?.(a.id, undefined);
       this.fixWorking.delete(a.id);
     }
+    // So is "Resolving merge conflicts" left behind (a turn that ended without a submit before a restart):
+    // otherwise it holds PR auto-fix, keep-current and auto-merge back for good.
+    if (cur.mergeConflict) await this.dropStaleConflict(a.id, pr);
+    /** Why a conflicting PR's conflicts could not be sent this time (Autopilot agents: said once per head, shown in Review). */
+    let held: PrFixHeldReason | undefined;
+    let heldKind: AutoFixKind | undefined;
     try {
       const want = this.o.settings.get().agents.autoFixPrs;
       const kind: AutoFixKind | undefined = pr.mergeable === 'conflicting' && want.conflicts ? 'conflicts' : pr.checks?.state === 'failure' && want.ci ? 'ci' : undefined;
       if (!kind || !pr.headSha) return;
+      heldKind = kind;
       // CI failed only on jobs that produced no result about the code (no runner, cancelled by another
       // job's failure): no agent turn, one comment on the PR per head; a person reruns from the checks.
       if (kind === 'ci' && ciOnlyNotRun(pr.checks)) {
@@ -1718,14 +1749,22 @@ export class GitService {
         return;
       }
       const now = this.o.agents.get(a.id) ?? cur;
-      if (now.prFix || this.autoFixBusy.has(a.id) || !AUTOFIX_FROM.has(now.status) || now.mergeConflict) return;
-      // Over its budget per card (ADR 0039): it waits for the person; oIDE sends it nothing.
-      if (budgetHeld(now)) return;
-      // Never in the middle of the verification gate: its checks and reviewer run on this work.
-      if (this.prGate?.(a.id) === 'wait') return;
-      const p = this.o.projects.get(now.projectId);
-      if (!p?.trusted || !now.branch || !now.worktreePath || samePath(now.worktreePath, p.path) || !existsSync(now.worktreePath) || now.resumeBlocked) return;
       const key = `${kind}:${pr.headSha}`;
+      // Held only when this head would be sent otherwise: one already sent (or given up on, or past the
+      // allowance) has nothing to say about why it was not.
+      const hold = (reason: PrFixHeldReason) => void (!st.handled.includes(key) && st.streak[kind] < MAX_AUTO_FIXES && (held = reason));
+      // A fix on its way, or the agent works (it is looked at again once it stops): nothing is stuck.
+      if (now.prFix || this.autoFixBusy.has(a.id) || WORKING.has(now.status)) return;
+      // Over its budget per card (ADR 0039): it waits for the person; oIDE sends it nothing.
+      if (budgetHeld(now)) return hold('budget');
+      // Resolving conflicts oIDE sent it (not stale: dropped above when it is).
+      if (now.mergeConflict) return;
+      if (!AUTOFIX_FROM.has(now.status)) return hold('status');
+      // Never in the middle of the verification gate: its checks and reviewer run on this work.
+      if (this.prGate?.(a.id) === 'wait') return hold('gate');
+      const p = this.o.projects.get(now.projectId);
+      if (!p?.trusted || !now.branch || !now.worktreePath || samePath(now.worktreePath, p.path) || !existsSync(now.worktreePath)) return;
+      if (now.resumeBlocked) return hold('resume_blocked');
       if (st.handled.includes(key)) return;
       if (st.streak[kind] >= MAX_AUTO_FIXES) {
         // Given up on this head: said once.
@@ -1755,8 +1794,63 @@ export class GitService {
         this.autoFixBusy.delete(a.id);
       }
     } finally {
+      if (this.noteHeld(a.id, pr, heldKind === 'conflicts' ? held : undefined, st)) dirty = true;
       if (dirty) this.saveAutoFix(a.id, st);
     }
+  }
+
+  /**
+   * A conflicting PR whose conflicts PR auto-fix could not send to an Autopilot agent: why, once per PR head
+   * and reason (a debug line, a notification, `pr_autofix` `held`), and on the agent for Review while it lasts.
+   * Anything else clears what Review shows. True when `st` changed.
+   */
+  private noteHeld(agentId: string, pr: AgentPrInfo, reason: PrFixHeldReason | undefined, st: AutoFixState): boolean {
+    const a = this.o.agents.get(agentId);
+    if (!a) return false;
+    if (!reason || !a.autopilot || !pr.headSha) {
+      if (a.prFixHeld) this.o.agents.setPrFixHeld?.(agentId, undefined);
+      return false;
+    }
+    const held = { pr: pr.number, headSha: pr.headSha, ...(pr.baseBranch ? { base: pr.baseBranch } : {}), reason, since: Date.now() };
+    const same = a.prFixHeld && a.prFixHeld.pr === held.pr && a.prFixHeld.headSha === held.headSha && a.prFixHeld.reason === reason;
+    if (!same) this.o.agents.setPrFixHeld?.(agentId, held);
+    const key = `held-${reason}:${pr.headSha}`;
+    if (st.handled.includes(key)) return false;
+    st.handled.push(key);
+    this.o.ctx.log.debug('PR conflicts not sent to the agent', { agent: agentId, reason });
+    this.o.ctx.emit('notify', { level: 'warning', message: prFixHeldLine(held, a), agentId });
+    this.o.ctx.telemetry?.service.track('pr_autofix', { kind: 'conflicts', outcome: 'held', attempt: countBucket(st.streak.conflicts), reason });
+    return true;
+  }
+
+  /**
+   * "Resolving merge conflicts" (`mergeConflict`) left behind: dropped when the agent is not working on them
+   * (nor are they on their way to it) and either the conflicts are gone (its PR merges cleanly, or `git
+   * merge-tree` of its HEAD and the commit it was sent is clean) or the mark is older than AUTOFIX_STALE_MS with
+   * no run since. PR auto-fix, the keep-current round and the gate can then send the conflicts again. True
+   * when it was dropped.
+   */
+  private async dropStaleConflict(agentId: string, pr?: AgentPrInfo): Promise<boolean> {
+    const a = this.o.agents.get(agentId);
+    const mc = a?.mergeConflict;
+    if (!a || !mc || CONFLICT_PENDING.has(a.status) || this.conflictWorking.get(agentId) === mc.sentAt) return false;
+    // A PR that merges cleanly says so only once the send had time to reach the agent (its status moves on).
+    const age = Date.now() - mc.sentAt;
+    let why: 'gone' | 'stale' | undefined = pr?.mergeable === 'mergeable' && age > CONFLICT_SETTLE_MS ? 'gone' : age > AUTOFIX_STALE_MS ? 'stale' : undefined;
+    // SEC-03: no git runs on its own in a project the user has not trusted.
+    if (!why && a.worktreePath && existsSync(a.worktreePath) && this.o.projects.get(a.projectId)?.trusted) {
+      const git = new Git({ cwd: a.worktreePath });
+      const head = await git.revParse('HEAD').catch(() => undefined);
+      const f = head ? await this.mergeTree(git, head, mc.targetSha) : undefined;
+      if (f && !f.conflicts) why = 'gone';
+    }
+    // Still the same mark on an idle agent after the awaits.
+    const now = this.o.agents.get(agentId);
+    if (!why || !now?.mergeConflict || now.mergeConflict.sentAt !== mc.sentAt || CONFLICT_PENDING.has(now.status)) return false;
+    this.o.agents.setMergeConflict?.(agentId, undefined);
+    this.conflictWorking.delete(agentId);
+    this.o.ctx.log.debug('merge conflicts oIDE sent: dropped a mark left behind', { agent: agentId, why });
+    return true;
   }
 
   /** Only the code failures: checks that never ran or were cancelled by another job's failure are left out. */
@@ -1844,6 +1938,7 @@ export class GitService {
    * once the agent stops working; one that ended without a submit is dropped (the user takes over).
    */
   noteSummary(s: AgentSummary): void {
+    this.noteConflictTurn(s);
     // Auto-merge oIDE asked for, and the agent works again or left Verified: turned off now, not at the
     // next PR lookup (autoMergePr checks everything again; one at a time per agent).
     const am = s.pr?.autoMerge;
@@ -1876,6 +1971,36 @@ export class GitService {
     this.fixWorking.delete(s.id);
     this.o.agents.setPrFix?.(s.id, undefined);
     this.o.ctx.log.debug('PR fix ended without a submit; left to the user', { agent: s.id, kind: fix.kind });
+  }
+
+  /**
+   * Merge conflicts oIDE sent (`mergeConflict`): the reducer drops them on submit_for_review. A turn that had
+   * them and ended without a submit (stopped, an error, a budget, the agent just stopping) drops them here, as
+   * an unsubmitted PR fix is: the next PR lookup (or keep-current round) sends the conflicts again, within
+   * MAX_AUTO_FIXES. Never while it works, and never before it was seen working on these conflicts.
+   */
+  private noteConflictTurn(s: AgentSummary): void {
+    const mc = s.mergeConflict;
+    if (!mc) {
+      this.conflictWorking.delete(s.id);
+      return;
+    }
+    if (this.closed) return;
+    if (WORKING.has(s.status)) {
+      this.conflictWorking.set(s.id, mc.sentAt);
+      return;
+    }
+    if (!CONFLICT_OVER.has(s.status) || this.conflictWorking.get(s.id) !== mc.sentAt) return;
+    this.conflictWorking.delete(s.id);
+    this.o.agents.setMergeConflict?.(s.id, undefined);
+    // Conflicts with main the keep-current round (or the gate's round) sent: "Conflicts with main" again for
+    // the same commit, so the next round knows them and sends nothing until main moves; a person can Ask
+    // to resolve. Without it every round would send the same conflicts again, with no bound.
+    if (this.baseSent.get(s.id) === mc.sentAt) {
+      this.baseSent.delete(s.id);
+      this.o.agents.setBaseConflict?.(s.id, { target: mc.target, targetSha: mc.targetSha, files: mc.files, binary: [], submodules: [], at: Date.now() });
+    }
+    this.o.ctx.log.debug('merge conflicts oIDE sent: the turn ended without a submit', { agent: s.id });
   }
 
   /** The agent called submit_for_review: its PR fix (if any) is pushed once it stops working. */
