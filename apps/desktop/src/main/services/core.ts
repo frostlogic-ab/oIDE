@@ -583,6 +583,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setKeptBoth: (id, k) => agents.supervisor.setKeptBoth(id, k),
       // PR auto-fix: "Fixing CI" / "Fixing PR conflicts".
       setPrFix: (id, f) => agents.supervisor.setPrFix(id, f),
+      // PR auto-fix could not send an Autopilot agent its PR's conflicts: why (Review).
+      setPrFixHeld: (id, h) => agents.supervisor.setPrFixHeld(id, h),
       archived: (id) => {
         try {
           return agents.getArchived(id);

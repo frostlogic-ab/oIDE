@@ -277,22 +277,59 @@ describe('GitService PR auto-fix', () => {
       if (fix) agent.prFix = fix;
       else delete agent.prFix;
     });
+    const setMergeConflict = vi.fn((_id: string, mc: AgentSummary['mergeConflict']) => {
+      if (mc) agent.mergeConflict = mc;
+      else delete agent.mergeConflict;
+    });
+    const setPrFixHeld = vi.fn((_id: string, held: AgentSummary['prFixHeld']) => {
+      if (held) agent.prFixHeld = held;
+      else delete agent.prFixHeld;
+    });
+    const tracked: Array<[string, Record<string, unknown>]> = [];
     const svc = new GitService({
       ctx: {
         log: { debug: () => {}, warn: () => {}, error: () => {} },
         emit: (e: string, p: { level: string; message: string }) => (e === 'notify' && notes.push(p), true),
+        telemetry: { service: { track: (n: string, p: Record<string, unknown>) => void tracked.push([n, p]) } },
       } as never,
       store: { ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, JSON.parse(JSON.stringify(v))), delete: (k: string) => void kv.delete(k) } } } as never,
       settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs } }), onChange: () => () => {} } as never,
       worktrees: {} as never,
       projects: { get: () => ({ id: 'p1', name: 'P', path: join(tmpdir(), 'oide-not-the-worktree'), trusted: opts.trusted ?? true }) } as never,
-      agents: { list: () => [agent], get: () => agent, setDiff: () => {}, setPr: () => {}, setPrFix, send: async (_id, msg) => void sent.push(msg) },
+      agents: { list: () => [agent], get: () => agent, setDiff: () => {}, setPr: () => {}, setPrFix, setMergeConflict, setPrFixHeld, send: async (_id, msg) => void sent.push(msg) },
       archiveMerged: async () => {},
       removeWorktreeOf: async () => false,
     });
     /** What the user sees after a round: the fix is over, the agent is idle again. */
     const clearFix = () => void delete agent.prFix;
-    return { svc, agent, kv, sent, notes, setPrFix, autoFixPrs, clearFix, wt };
+    return { svc, agent, kv, sent, notes, setPrFix, setMergeConflict, setPrFixHeld, tracked, autoFixPrs, clearFix, wt };
+  }
+
+  /**
+   * A worktree on `oide/a1` whose `origin/main` conflicts with it (both changed f.txt): `main` is that
+   * commit, `base` the commit they share (merging it is clean).
+   */
+  function conflictRepo(): { repo: string; main: string; base: string } {
+    const repo = mkdtempSync(join(tmpdir(), 'oide-autofix-conflict-'));
+    dirs.push(repo);
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    git('init', '-q', '-b', 'oide/a1');
+    git('config', 'user.name', 't');
+    git('config', 'user.email', 't@t.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    const commit = (text: string) => {
+      writeFileSync(join(repo, 'f.txt'), text);
+      git('add', '-A');
+      git('commit', '-q', '-m', text.trim());
+      return git('rev-parse', 'HEAD');
+    };
+    const base = commit('x\n');
+    git('checkout', '-q', '-b', 'main');
+    const main = commit('main\n');
+    git('checkout', '-q', 'oide/a1');
+    commit('branch\n');
+    git('update-ref', 'refs/remotes/origin/main', main);
+    return { repo, main, base };
   }
 
   it('CI failure on an open PR: sends a ci-failure message, marks the agent as fixing, notifies', async () => {
@@ -452,6 +489,171 @@ describe('GitService PR auto-fix', () => {
     expect(t.sent).toEqual([]);
     expect(t.setPrFix).not.toHaveBeenCalled();
     await t.svc.dispose();
+  });
+
+  // ------------------------------------------------------------ "Resolving merge conflicts" left behind
+
+  const GREEN = { state: 'success' as const, total: 3, completed: 3, failed: 0 };
+  const markOf = (targetSha: string, sentAt = Date.now()) => ({ target: 'origin/main', targetSha, files: ['f.txt'], sentAt });
+
+  it('a mark left by a turn that ended without a submit is dropped, and the next PR lookup sends the conflicts again (counts toward MAX_AUTO_FIXES)', async () => {
+    const { repo, main } = conflictRepo();
+    const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main) } });
+    // One conflict fix was sent for this PR before.
+    t.kv.set('prfix:a1', { pr: 12, handled: [`conflicts:${sha(1)}`], streak: { conflicts: 1, ci: 0 } });
+    const pr = prOf({ mergeable: 'conflicting', checks: GREEN, headSha: sha(2) });
+    await t.svc.autoFixPr(t.agent, pr);
+    expect(t.sent).toEqual([]);
+    // The agent works on the conflicts, then stops without submitting.
+    t.svc.noteSummary({ ...t.agent });
+    expect(t.setMergeConflict).not.toHaveBeenCalled();
+    t.agent.status = 'stopped';
+    t.svc.noteSummary({ ...t.agent });
+    expect(t.setMergeConflict).toHaveBeenCalledWith('a1', undefined);
+    expect(t.agent.mergeConflict).toBeUndefined();
+    await t.svc.autoFixPr(t.agent, pr);
+    expect(t.sent).toEqual([expect.objectContaining({ kind: 'merge-conflicts', pr: 12, target: 'origin/main', files: ['f.txt'] })]);
+    expect(t.agent.prFix).toMatchObject({ kind: 'conflicts', attempt: 2 });
+    expect(t.kv.get('prfix:a1')).toMatchObject({ streak: { conflicts: 2 } });
+    // The allowance still holds: the third head is the last one sent, the fourth is handed over.
+    t.clearFix();
+    await t.svc.autoFixPr(t.agent, { ...pr, headSha: sha(3) });
+    t.clearFix();
+    await t.svc.autoFixPr(t.agent, { ...pr, headSha: sha(4) });
+    expect(t.sent).toHaveLength(MAX_AUTO_FIXES - 1);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringContaining(`after ${MAX_AUTO_FIXES} fixes by Agent a1. Over to you.`) });
+    await t.svc.dispose();
+  });
+
+  it('a mark nobody saw worked on (a restart) is kept while the conflicts are real and recent; dropped when they are gone or after 6 hours', async () => {
+    const { repo, main, base } = conflictRepo();
+    const pr = prOf({ mergeable: 'conflicting', checks: GREEN });
+    const fresh = fixer({ worktree: repo, status: 'stopped', agent: { mergeConflict: markOf(main) } });
+    await fresh.svc.autoFixPr(fresh.agent, pr);
+    fresh.svc.noteSummary({ ...fresh.agent, status: 'done' }); // never seen working: not a turn that ended
+    expect(fresh.setMergeConflict).not.toHaveBeenCalled();
+    expect(fresh.sent).toEqual([]);
+
+    const stale = fixer({ worktree: repo, status: 'stopped', agent: { mergeConflict: markOf(main, Date.now() - 7 * 60 * 60_000) } });
+    await stale.svc.autoFixPr(stale.agent, pr);
+    expect(stale.setMergeConflict).toHaveBeenCalledWith('a1', undefined);
+    expect(stale.sent).toEqual([expect.objectContaining({ kind: 'merge-conflicts' })]);
+
+    // Merging the commit it was sent is clean now (git merge-tree): the conflicts are gone.
+    const gone = fixer({ worktree: repo, status: 'stopped', agent: { mergeConflict: markOf(base) } });
+    await gone.svc.autoFixPr(gone.agent, pr);
+    expect(gone.setMergeConflict).toHaveBeenCalledWith('a1', undefined);
+    expect(gone.sent).toHaveLength(1);
+
+    // The PR merges cleanly: dropped (once the send had time to reach the agent), nothing to send.
+    const clean = fixer({ worktree: repo, agent: { mergeConflict: markOf(main, Date.now() - 5 * 60_000) } });
+    await clean.svc.autoFixPr(clean.agent, prOf({ checks: GREEN }));
+    expect(clean.agent.mergeConflict).toBeUndefined();
+    expect(clean.sent).toEqual([]);
+    const justSent = fixer({ worktree: repo, agent: { mergeConflict: markOf(main) } });
+    await justSent.svc.autoFixPr(justSent.agent, prOf({ checks: GREEN }));
+    expect(justSent.setMergeConflict).not.toHaveBeenCalled();
+    await Promise.all([fresh.svc.dispose(), stale.svc.dispose(), gone.svc.dispose(), clean.svc.dispose(), justSent.svc.dispose()]);
+  });
+
+  it.each(['queued', 'starting', 'running', 'needs-permission', 'paused', 'rate-limited'] as const)('a mark is never dropped while the agent is %s', async (status) => {
+    const { repo, base } = conflictRepo();
+    // Stale, its conflicts gone and the PR clean: still kept, the agent is on it (or about to be).
+    const t = fixer({ worktree: repo, status, agent: { mergeConflict: markOf(base, Date.now() - 7 * 60 * 60_000) } });
+    await t.svc.autoFixPr(t.agent, prOf({ checks: GREEN }));
+    await t.svc.autoFixPr(t.agent, prOf({ mergeable: 'conflicting', checks: GREEN }));
+    t.svc.noteSummary({ ...t.agent });
+    expect(t.setMergeConflict).not.toHaveBeenCalled();
+    expect(t.agent.mergeConflict).toBeDefined();
+    expect(t.sent).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('a question in the middle of a resolution keeps the mark (the answer continues it)', async () => {
+    const { repo, main } = conflictRepo();
+    const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main) } });
+    t.svc.noteSummary({ ...t.agent });
+    t.svc.noteSummary({ ...t.agent, status: 'has-question' });
+    expect(t.setMergeConflict).not.toHaveBeenCalled();
+    // A new send (new sentAt) is not dropped by the end of a turn seen for an older one.
+    t.agent.mergeConflict = markOf(main, Date.now() + 1);
+    t.svc.noteSummary({ ...t.agent, status: 'done' });
+    expect(t.setMergeConflict).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  // ------------------------------------------------------------ why a conflicting PR's fix was not sent (Autopilot)
+
+  const AUTOPILOT = { boardId: 'b'.repeat(8), cardId: 'c_1' };
+  const OVER = { tokens: 2_100_000, workingMs: 0, maxTokens: 2_000_000, maxMs: 10_800_000, budgets: 1, over: { kind: 'tokens' as const, at: 1 } };
+
+  it('an Autopilot agent over its budget: said once per PR head (notification, Review line, telemetry), not on every lookup', async () => {
+    const { repo } = conflictRepo();
+    const t = fixer({ worktree: repo, status: 'paused', agent: { autopilot: AUTOPILOT, budget: OVER } });
+    const pr = prOf({ mergeable: 'conflicting', checks: GREEN });
+    await t.svc.autoFixPr(t.agent, pr);
+    await t.svc.autoFixPr(t.agent, pr);
+    expect(t.sent).toEqual([]);
+    expect(t.notes).toEqual([{ level: 'warning', agentId: 'a1', message: 'PR #12 conflicts with main, but Agent a1 is over its budget, so oIDE did not send it the conflicts. Continue it to let it fix them.' }]);
+    expect(t.agent.prFixHeld).toMatchObject({ pr: 12, headSha: sha(1), base: 'main', reason: 'budget' });
+    expect(t.setPrFixHeld).toHaveBeenCalledTimes(1);
+    expect(t.tracked).toEqual([['pr_autofix', expect.objectContaining({ kind: 'conflicts', outcome: 'held', reason: 'budget' })]]);
+    // A new head is said again.
+    await t.svc.autoFixPr(t.agent, { ...pr, headSha: sha(2) });
+    expect(t.notes).toHaveLength(2);
+    // The person continued it (budget raised): the conflicts go, the Review line goes.
+    delete t.agent.budget;
+    t.agent.status = 'ready-for-review';
+    await t.svc.autoFixPr(t.agent, { ...pr, headSha: sha(2) });
+    expect(t.sent).toEqual([expect.objectContaining({ kind: 'merge-conflicts' })]);
+    expect(t.agent.prFixHeld).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it('an Autopilot agent the verification gate works on: said once, then sent once the gate is done', async () => {
+    const { repo } = conflictRepo();
+    const t = fixer({ worktree: repo, agent: { autopilot: AUTOPILOT } });
+    let gate: 'wait' | 'push' = 'wait';
+    t.svc.prGate = () => gate;
+    const pr = prOf({ mergeable: 'conflicting', checks: GREEN });
+    await t.svc.autoFixPr(t.agent, pr);
+    await t.svc.autoFixPr(t.agent, pr);
+    expect(t.notes).toEqual([expect.objectContaining({ message: 'PR #12 conflicts with main, but the verification gate is still working on Agent a1. oIDE sends it the conflicts once the gate is done.' })]);
+    expect(t.agent.prFixHeld).toMatchObject({ reason: 'gate' });
+    gate = 'push';
+    await t.svc.autoFixPr(t.agent, pr);
+    expect(t.sent).toHaveLength(1);
+    expect(t.agent.prFixHeld).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it('a held reason is said for errors, questions and a blocked resume; never for agents outside Autopilot, a working agent, or CI', async () => {
+    const { repo } = conflictRepo();
+    const pr = prOf({ mergeable: 'conflicting', checks: GREEN });
+    const err = fixer({ worktree: repo, status: 'error', agent: { autopilot: AUTOPILOT } });
+    await err.svc.autoFixPr(err.agent, pr);
+    expect(err.agent.prFixHeld).toMatchObject({ reason: 'status' });
+    expect(err.notes.at(-1)?.message).toBe('PR #12 conflicts with main, but Agent a1 stopped with an error, so oIDE did not send it the conflicts.');
+    const blocked = fixer({ worktree: repo, status: 'stopped', agent: { autopilot: AUTOPILOT, resumeBlocked: 'Its session file is gone.' } });
+    await blocked.svc.autoFixPr(blocked.agent, pr);
+    expect(blocked.tracked).toEqual([['pr_autofix', expect.objectContaining({ outcome: 'held', reason: 'resume_blocked' })]]);
+    expect(blocked.notes.at(-1)?.message).toBe('PR #12 conflicts with main, but Agent a1 cannot be resumed: Its session file is gone. Resolve the conflicts by hand.');
+    const quiet = [
+      fixer({ worktree: repo, status: 'error' }), // not Autopilot
+      fixer({ worktree: repo, status: 'running', agent: { autopilot: AUTOPILOT } }), // working on it
+    ];
+    for (const q of quiet) await q.svc.autoFixPr(q.agent, pr);
+    const ci = fixer({ worktree: repo, status: 'error', agent: { autopilot: AUTOPILOT } });
+    await ci.svc.autoFixPr(ci.agent, prOf()); // CI fails, no conflict
+    for (const q of [...quiet, ci]) {
+      expect(q.notes).toEqual([]);
+      expect(q.setPrFixHeld).not.toHaveBeenCalled();
+      expect(q.tracked).toEqual([]);
+    }
+    // A closed PR clears the Review line.
+    await err.svc.autoFixPr(err.agent, prOf({ state: 'closed' }));
+    expect(err.agent.prFixHeld).toBeUndefined();
+    await Promise.all([err, blocked, ci, ...quiet].map((x) => x.svc.dispose()));
   });
 
   it('Settings › Agents › Fix pull requests: each kind can be switched off', async () => {
@@ -1334,6 +1536,8 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       needsPerson?: boolean;
       rules?: Rules;
       online?: boolean;
+      /** Settings › Agents › Fix pull requests › conflicts on. */
+      autoFix?: boolean;
     } = {},
   ) {
     const wt = mkdtempSync(join(tmpdir(), 'oide-automerge-'));
@@ -1348,6 +1552,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     const online = { current: opts.online ?? true };
     let clock = 1_000_000;
     const rules = { current: opts.rules ?? PROTECTED };
+    const sent: UserMessage[] = [];
     const gh = {
       available: async () => true,
       prLookup: async () => ({}),
@@ -1364,7 +1569,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
         telemetry: { service: { track: (n: string, p: unknown) => void tracked.push([n, p]) } },
       } as never,
       store: { ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, JSON.parse(JSON.stringify(v))), delete: (k: string) => void kv.delete(k) } } } as never,
-      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs: { conflicts: false, ci: false }, landing: { openPr: 'never', autoMerge } } }), onChange: () => () => {} } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs: { conflicts: opts.autoFix ?? false, ci: false }, landing: { openPr: 'never', autoMerge } } }), onChange: () => () => {} } as never,
       worktrees: {} as never,
       projects: { get: () => project, require: () => project } as never,
       agents: {
@@ -1375,6 +1580,11 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
           if (pr) agent.pr = pr;
           else delete agent.pr;
         },
+        setPrFix: (_id, fix) => {
+          if (fix) agent.prFix = fix;
+          else delete agent.prFix;
+        },
+        send: async (_id, msg) => void sent.push(msg),
       },
       archiveMerged: async () => {},
       removeWorktreeOf: async () => false,
@@ -1395,7 +1605,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       return svc.autoMergePr(agent, pr);
     };
     const advance = (ms: number) => void (clock += ms);
-    return { svc, agent, kv, gh, notes, tracked, trees, treeFails, online, rules, look, advance, project, needsPerson, autoMerge, wt };
+    return { svc, agent, kv, gh, notes, tracked, trees, treeFails, online, rules, look, advance, project, needsPerson, autoMerge, wt, sent };
   }
 
   it('switch on, protected base, verified PR opened by oIDE: asks once with --auto and the method; the badge shows it', async () => {
@@ -1413,6 +1623,62 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     // Someone turned it off on GitHub for this same head: oIDE does not ask again for it.
     expect(await t.look({ autoMerge: { on: false } })).toBe('skipped');
     expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('end to end: a conflicting PR goes to the agent, its fix is Verified and pushed, then auto-merge is asked again', async () => {
+    const t = merger({ autoFix: true });
+    // The worktree has `origin/main` to predict the PR's conflicts against.
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: t.wt, stdio: 'ignore' });
+    git('init', '-q', '-b', 'oide/a1');
+    git('config', 'user.name', 't');
+    git('config', 'user.email', 't@t.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    writeFileSync(join(t.wt, 'f.txt'), 'x\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'x');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    let gate: 'push' | 'wait' | 'hand-over' = 'push';
+    t.svc.prGate = () => gate;
+    /** One PR lookup, as the watcher runs it: PR auto-fix, then auto-merge. */
+    const lookup = async (extra: Partial<AgentPrInfo>) => {
+      await t.svc.autoFixPr(t.agent, prOf({ ...extra, autoMerge: extra.autoMerge ?? t.agent.pr?.autoMerge ?? { on: false } }));
+      return t.look(extra);
+    };
+    // Verified and clean: oIDE asks GitHub to merge it.
+    expect(await lookup({ mergeable: 'mergeable' })).toBe('requested');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    // main moved and the PR conflicts: the conflicts go to the agent, and oIDE's auto-merge request is turned off.
+    expect(await lookup({ mergeable: 'conflicting', autoMerge: { on: true, method: 'squash' } })).toBe('turned_off');
+    expect(t.sent).toEqual([expect.objectContaining({ kind: 'merge-conflicts', pr: 12, target: 'origin/main' })]);
+    expect(t.agent.prFix).toMatchObject({ kind: 'conflicts', submitted: false });
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1);
+    // While the PR conflicts and the fix is under way, nothing is asked.
+    expect(await lookup({ mergeable: 'conflicting' })).toBe('skipped');
+    // The agent resolves and submits; the gate checks the new work.
+    t.agent.status = 'running';
+    t.agent.verification = { ...VERIFIED(), state: 'checking' };
+    t.svc.noteSummary({ ...t.agent });
+    t.svc.notePrFixSubmitted('a1');
+    t.agent.status = 'ready-for-review';
+    gate = 'wait';
+    t.svc.noteSummary({ ...t.agent });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockImplementation(async () => ({ url: PR_URL, number: 12, state: 'open', committed: false, pushed: 1 }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(push).not.toHaveBeenCalled();
+    // Verified: the fix is pushed to the PR (a new head whose tree is the verified one).
+    t.agent.verification = VERIFIED(2);
+    t.trees.set(sha(2), tree(2));
+    gate = 'push';
+    t.svc.noteSummary({ ...t.agent });
+    await vi.waitFor(() => expect(t.agent.prFix).toBeUndefined());
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(t.notes.some((n) => n.message === "Pushed Agent a1's conflict fix to PR #12")).toBe(true);
+    // The next lookup sees the pushed head, clean: auto-merge is asked again, for that head.
+    expect(await lookup({ headSha: sha(2), mergeable: 'mergeable', autoMerge: { on: false } })).toBe('requested');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(2);
+    expect(t.gh.prMerge).toHaveBeenLastCalledWith(t.wt, 12, { method: 'squash', headSha: sha(2) });
+    expect(t.sent).toHaveLength(1);
     await t.svc.dispose();
   });
 

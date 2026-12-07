@@ -1826,6 +1826,21 @@ describe('VerificationService: conflicts with main as a gated round (keep branch
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('a "Resolving merge conflicts" mark left by a turn that never submitted holds the round back; once GitService drops it, the round runs', async () => {
+    const left = { target: 'origin/main', targetSha: 'c'.repeat(40), files: ['src/a.ts'], sentAt: 1 };
+    const h = harness({ agent: { verification: VERIFIED, mergeConflict: left } });
+    const send = vi.fn(async () => {});
+    expect(await h.svc.conflictRound('a1', send)).toBe(false);
+    expect(await h.svc.conflictRound('a1', send)).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(h.ver()).toEqual(VERIFIED);
+    // GitService.noteConflictTurn / dropStaleConflict cleared the stale mark.
+    h.publish({ mergeConflict: undefined } as Partial<AgentSummary>);
+    expect(await h.svc.conflictRound('a1', send)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1 });
+  });
+
   it('a send that fails leaves the Verified state as it was', async () => {
     const h = harness({ agent: { verification: VERIFIED } });
     expect(await h.svc.conflictRound('a1', async () => Promise.reject(new Error('gone')))).toBe(false);

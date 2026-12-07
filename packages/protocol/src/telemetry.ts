@@ -641,12 +641,14 @@ export const TELEMETRY_EVENTS = {
   pr_autofix: def({
     from: 'main',
     question:
-      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, how often does oIDE give up after repeated tries, and how often did CI fail only on jobs that never ran (no runner, cancelled by another job's failure)?",
+      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, how often does oIDE give up after repeated tries, how often did CI fail only on jobs that never ran (no runner, cancelled by another job's failure), and how often, and why, could an Autopilot agent's PR conflicts not be sent?",
     props: z.object({
       kind: z.enum(['conflicts', 'ci']),
       /** `not_run` (kind `ci`): every failed check produced no result about the code; no agent turn, one PR comment. */
-      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up', 'not_run']),
+      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up', 'not_run', 'held']),
       attempt: CountBucket,
+      /** On `held` (kind `conflicts`, Autopilot agents): why the conflicts could not be sent; once per PR head and reason. */
+      reason: z.enum(['budget', 'gate', 'resume_blocked', 'status']).optional(),
       /** On `pushed`: the fix was Verified first (false: a conflict fix pushed before its reviewer, or no gate). */
       verified: z.boolean().optional(),
     }),

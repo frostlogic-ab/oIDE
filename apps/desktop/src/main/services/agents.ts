@@ -651,7 +651,8 @@ export class AgentsService {
     this.budget?.noteSummary(s);
     // PR auto-fix: push a submitted fix once the agent stops (and the gate passed), or drop one it ended without submitting.
     // Auto-merge oIDE asked for: turned off as soon as the agent works again or leaves Verified.
-    if (s.prFix || (s.pr?.autoMerge?.on && s.pr.autoMerge.byOide)) this.git?.noteSummary(s);
+    // Merge conflicts oIDE sent: dropped when the turn that had them ends without a submit (sent again later).
+    if (s.prFix || s.mergeConflict || (s.pr?.autoMerge?.on && s.pr.autoMerge.byOide)) this.git?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) {
       // The paths check lands after the status change: a review that needs a person joins the badge then.

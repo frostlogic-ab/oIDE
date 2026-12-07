@@ -958,7 +958,10 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   and landing acts on it as on any Verified; a PR branch that got main merged in is pushed once Verified.
 - **Conflict.** Nothing merged; "Conflicts with main" with Ask to resolve, as today, and that head is not
   tried again. Under Autopilot (the agent carries `autopilot`), or with Keep branches current on, the gate
-  sends the conflicts itself as a round (`conflictRound`, within `maxRounds`).
+  sends the conflicts itself as a round (`conflictRound`, within `maxRounds`). `conflictRound` refuses
+  while the agent carries `mergeConflict`; a mark left by a turn that ended without a submit (or one older
+  than 6 hours after a restart) is dropped by `GitService` first ([PR auto-fix](git-worktrees.md#pr-auto-fix)),
+  so the round runs again.
 - **Hard rule 6.** No agent turn on a rate-limited account. While the agent's account is limited the
   retry waits (`wantsMainRetry` says no, so the head is neither merged nor used up) and goes ahead at the
   first round after the limit resets. Keep branches current leaves such an agent to its retry (it never
@@ -1083,6 +1086,11 @@ A builder with an open PR that submits a CI or conflict fix: `GitService` asks `
 pushes only once the gate is `verified`, or when the gate does not apply to the agent. A `failed` gate
 leaves the push to the user (warning toast). While the gate works, auto-fix does not send a new PR
 problem to the agent (it asks `prPush(agentId)`, the strict answer). See [screen-wall](screen-wall.md#verification-gate).
+
+For an Autopilot agent, a conflicting PR held back while the gate works is said once per PR head
+("… the verification gate is still working on Agent A. oIDE sends it the conflicts once the gate is
+done.") and shown in Review; the conflicts go at the first lookup after the gate is done
+([PR auto-fix](git-worktrees.md#pr-auto-fix)).
 
 A **conflict fix** does not wait for the reviewer ([ADR 0036](../../adr/0036-verification-gate.md),
 amendment of 2026-12-02): once the gate's checks passed (or the project declares none) and the reviewer
