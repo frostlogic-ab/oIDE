@@ -71,7 +71,7 @@ export function PlanDialog({ meta, board, onClose, onStarted }: PlanDialogProps)
       }
     >
       <form
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-3 px-5 pt-4 pb-5"
         onSubmit={(e) => {
           e.preventDefault();
           void start();
