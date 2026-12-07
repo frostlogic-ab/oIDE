@@ -26,7 +26,8 @@ git) or **Personal** (oIDE's app data). Every save is a new numbered version.
   agents". While a link is being retrieved it says "Retrieving with an agent"; after a failure,
   "Retrieval failed" (or "Update failed" when the artifact already has files).
 - The detail pane shows a live preview, **Open**, **Give to an agent** (opens Spawn with the artifact
-  as context), **Update** (for an artifact that came from a claude.ai link), **Open in claude.ai**,
+  as context), **Update** (for an artifact that came from a claude.ai or Figma link), **Open in
+  claude.ai** or **Open in Figma**,
   **Agents using it** (reads or writes), **History**, and Rename / Delete.
 - An artifact tagged with an extension's artifact type opens in that extension's viewer when the
   extension is on (see [extension contributions](/extensions/contributions#other-contribution-points)).
@@ -37,13 +38,15 @@ One dialog, three ways to start. Pick under **Start from**; oIDE remembers your 
 button stays disabled until the choice can go, and says why next to it. Dropping files on the
 Artifacts grid opens the dialog on **Files** with them chosen.
 
-- **A link**: paste a claude.ai link (Claude Design, a published or shared artifact, or a claude.site
-  artifact). Optionally give a title and a kind; otherwise oIDE uses the artifact's own. Choose the
+- **A claude.ai or Figma link**: paste a claude.ai link (Claude Design, a published or shared
+  artifact, or a claude.site artifact) or a link to a Figma frame. Optionally give a title and a
+  kind; otherwise oIDE uses the artifact's own (a Figma frame is always a design). Choose the
   **project** the agent runs in (required), then **Retrieve**. Links to a chat are refused with a
-  reason: open the artifact in the chat and copy its own link.
+  reason: open the artifact in the chat and copy its own link. A link to a whole Figma file is
+  refused too: copy a link to a frame (right-click it › Copy link).
 - **Files**: **Choose files…** (any type), **Choose a folder…** (its files, with their folders), or
   drop them on the dialog. For a design with several pages, **Opens on** picks the entry. You can add
-  a **Came from** link, so **Open in claude.ai** appears on the copy. Dropped images alone can't
+  a **Came from** link, so **Open in claude.ai** (or **Open in Figma**) appears on the copy. Dropped images alone can't
   start an artifact (a drop doesn't give oIDE an image's path); use Choose files… for those.
 - **Blank**: a title and a kind (design, doc or whiteboard).
 
@@ -70,10 +73,25 @@ oIDE. The artifact fills in when it is done, as its first version.
 - **After a failure** you can **Retry** (a new agent tries again), **Open agent** (read what it
   said), or **Delete** the empty artifact. Nothing is created from a link that failed.
 
+## A Figma frame: an agent recreates it
+
+oIDE never calls Figma or holds a Figma token. When the link is a Figma frame, the agent reads the
+frame with the **Figma connector you set up in Claude Code** (Figma's MCP server: the frame's
+structure, its variables and a screenshot) and writes it as a design: an HTML page (or a React
+component when the title asks for React) with its images, plus `reference.png` (the frame's
+screenshot, to compare with) and `tokens.md` (its variables). It is a faithful rendition, not
+Figma's own export.
+
+- **Set up the connector first.** Add Figma's MCP server to Claude Code (see Figma's guide to its
+  MCP server) and sign in to Figma there, in Claude Code. Without it the retrieval fails with
+  "Connect the Figma connector in Claude Code, then Retry."
+- **Open in Figma** opens the frame in your browser; **Update** has an agent recreate it again as
+  the next version.
+
 ## Update
 
 An artifact that came from a link keeps it. **Update** (the refresh button in the detail pane, "Update
-from claude.ai") starts a new retrieval agent for the same link. The current version stays in place
+from claude.ai" or "Update from Figma") starts a new retrieval agent for the same link. The current version stays in place
 and keeps working while it runs ("You're seeing v3 until it's done"); the result becomes the next
 version, so nothing is lost and you can **Compare** or **Restore** the older one. If the artifact
 has no project, oIDE asks which project the agent should run in. The detail pane shows when it was
