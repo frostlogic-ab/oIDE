@@ -145,7 +145,10 @@ translator drops it from the agent's text and ends the turn with `rate-limit {re
 `apiErrorStatus` 429, so the agent is rate-limited, never "has a question". oIDE never retries: the user resumes
 the agent once the quota is back. Main keeps the reset time on agy's status (`CliInfo.rateLimitedUntil`, cleared by
 the next turn that goes through, and at start seeded from Antigravity agents still rate-limited) for the status bar
-and Settings › Antigravity, which show only that. agy reports no usage meters over
+and Settings › Antigravity, which show only that. In the status bar Antigravity is a dot in the one Agent CLIs chip
+("3 CLIs"; its popover has agy's version, state and plan, and Settings › Antigravity); signed out or with its quota
+used up it also gets its own amber chip ("Sign in to Antigravity", "Antigravity quota used up · resets in 6 d")
+beside it ([desktop-shell](desktop-shell.md)). agy reports no usage meters over
 ACP (no Session / Week percentages like Claude Code's `rate_limit_event`), only the plan's name and this notice.
 
 **Errors.** A failure while the session starts is an `error{code:'spawn'}` (the agent shows as errored). A failed turn ends with a `result` carrying `apiErrorStatus` 500 (429 for quota).
