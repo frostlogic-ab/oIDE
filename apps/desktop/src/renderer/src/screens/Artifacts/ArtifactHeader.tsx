@@ -1,0 +1,72 @@
+/**
+ * The header of an open artifact (screen-artifacts.md › Header, kanban-boards.md › The header): every
+ * kind gets the same shell, so the title and Back sit in the same place and the header keeps the
+ * same height whatever the artifact shows.
+ *
+ * Row 1, one line that never wraps: Back to Artifacts, the title (cut short, full text in its
+ * `title`) over one meta line, then the actions on the right. An optional strip under it holds
+ * status that changes (a board's Autopilot and sync lines), so a hold reason or a warning coming
+ * and going never moves the actions.
+ *
+ * The wrapper is a container (`@container`): the actions and the strip answer to the width the
+ * header has, not the window's, with `@max-[…]` variants. Tailwind needs the classes spelled out, so
+ * the widths (px) at which a board's header gives way are listed here and written literally where used:
+ * - below 1040: the flow line hides (its text moves into the strip's info icon);
+ * - below 900: Plan with an agent… shows its icon only;
+ * - below 820: the sync line hides (Sync now's tooltip says it);
+ * - below 760: Search cards becomes an icon button that opens the field.
+ */
+import type { ReactNode, Ref } from 'react';
+import { Button } from '@oide/ui';
+
+export interface ArtifactHeaderProps {
+  title: string;
+  /** The line under the title: "Board · oide · v3 · 12 cards · last change by you 1m ago". One line, cut short. */
+  meta: ReactNode;
+  /** The meta line in full, for its tooltip when it is cut short. */
+  metaTitle?: string;
+  onBack: () => void;
+  headingRef?: Ref<HTMLHeadingElement>;
+  /** Shown right after the title ("Unsaved changes"). */
+  badge?: ReactNode;
+  /** Row 1's right side, in order. */
+  actions: ReactNode;
+  /** A strip under row 1 (ArtifactHeaderStrip), or nothing. */
+  strip?: ReactNode;
+}
+
+export function ArtifactHeader({ title, meta, metaTitle, onBack, headingRef, badge, actions, strip }: ArtifactHeaderProps) {
+  return (
+    <div className="@container shrink-0" data-testid="artifact-header">
+      <div className="h-14 flex items-center gap-3 px-5 border-b border-line bg-panel" data-testid="artifact-header-row">
+        <Button size={32} icon="chevron-left" onClick={onBack} className="shrink-0">
+          Artifacts
+        </Button>
+        <div className="flex-1 min-w-0 flex items-center gap-3">
+          <div className="min-w-0 flex flex-col gap-0.5">
+            <h2 ref={headingRef} tabIndex={-1} className="m-0 text-[16px] leading-5 font-semibold outline-none truncate" title={title}>
+              {title}
+            </h2>
+            <span className="text-[12px] leading-4 text-ink-3 truncate" title={metaTitle}>
+              {meta}
+            </span>
+          </div>
+          {badge && <div className="shrink-0">{badge}</div>}
+        </div>
+        <div className="shrink-0 flex items-center gap-2" data-testid="artifact-header-actions">
+          {actions}
+        </div>
+      </div>
+      {strip}
+    </div>
+  );
+}
+
+/** The thin bar under row 1: status on the left, more status and its actions on the right. Never wraps. */
+export function ArtifactHeaderStrip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="h-8 flex items-center gap-4 px-5 border-b border-line bg-panel text-[12px]" data-testid="artifact-header-strip">
+      {children}
+    </div>
+  );
+}

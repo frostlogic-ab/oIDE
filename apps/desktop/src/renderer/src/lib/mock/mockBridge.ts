@@ -89,6 +89,16 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       { ...base, boardId: 'art-mock-billing', title: 'Billing roadmap', projectId: 'billing-api', running: 1, eligible: 3, next: 'c9', nextTitle: 'Retry failed webhooks', queueName: 'Ready', ...(held ? hold('Test') : { holding: 'usage_ceiling' as const, usage: 0.84 }) },
     ];
   };
+  const issuesError = typeof location !== 'undefined' && new URLSearchParams(location.search).get('issues') === 'error';
+  let issuesSyncedAt = Date.now() - 3 * 60_000;
+  const issueStatus = (boardId: string, syncedAt?: number) => {
+    if (syncedAt) issuesSyncedAt = syncedAt;
+    if (boardId !== 'art-backlog') return { boardId, sources: 0, issues: 0, changedCards: [], importedCards: [], syncing: false };
+    const last = issuesError
+      ? { at: issuesSyncedAt, outcome: 'error' as const, added: 0, changed: 0, closed: 0, open: 12, error: 'gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)' }
+      : { at: issuesSyncedAt, outcome: 'ok' as const, added: 0, changed: 1, closed: 0, open: 12 };
+    return { boardId, sources: 1, issues: 12, last, changedCards: [], importedCards: [], nextAt: issuesSyncedAt + 120_000, syncing: false };
+  };
   const autopilotStatus = (boardId?: string) => {
     if (multi) return { paused: autopilot.paused, boards: multiBoards() };
     const ids = new Set(autopilot.boards);
@@ -415,6 +425,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
     'usage.stats': ({ range, oideVersion }) => mockUsageStats(range, Date.now(), oideVersion),
     'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' as const }),
+    // The backlog board reads GitHub issues (the board header's sync line). `?issues=error`: its last sync failed.
+    'issues.status': ({ boardId }) => issueStatus(boardId),
+    'issues.sync': ({ boardId }) => issueStatus(boardId, Date.now()),
+    'issues.refreshCard': ({ boardId }) => issueStatus(boardId),
     'updates.status': () => ({ state: 'disabled', currentVersion: '0.1.0-mock', channel: settings.updates.channel, disabledReason: 'Updates are off in development builds.', canInstall: false }),
     'extensions.installed': () => [],
     'shell.openExternal': ({ url }) => {

@@ -15,6 +15,7 @@ import { BoardViewer } from './BoardViewer';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
+import { keymap } from '../../../lib/keymap';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -1104,5 +1105,83 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     fireEvent.click(start);
     await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [] }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
+  });
+});
+describe('The board header (kanban-boards.md › The header)', () => {
+  /** The same board, not in a project (a personal board): no Autopilot, no sync. */
+  const personal = (): Detail => {
+    const d = detailNow();
+    const { projectId: _drop, ...rest } = d.meta;
+    return { ...d, meta: ArtifactMeta.parse(rest) };
+  };
+
+  it('row 1 holds the title with one meta line and every action; the strip holds Autopilot, sync and flow', async () => {
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = { boardId: 'art-b', sources: 1, issues: 12, last: { at: Date.now() - 3 * 60_000, outcome: 'ok', added: 0, changed: 0, closed: 0, open: 12 }, changedCards: [], importedCards: [], syncing: false };
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' };
+    render(<Harness />);
+    const row = screen.getByTestId('artifact-header-row');
+    const heading = within(row).getByRole('heading', { name: 'Product Backlog' });
+    expect(heading.getAttribute('title')).toBe('Product Backlog');
+    // One meta line under the title; the flow line is not in it.
+    expect(within(row).getByText('Board · oide · v3 · 2 cards · last change by you just now', { exact: false })).toBeTruthy();
+    const actions = screen.getByTestId('artifact-header-actions');
+    for (const name of ['Search cards', 'Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']) {
+      expect(within(actions).getAllByRole('button', { name }).length + within(actions).queryAllByRole('searchbox', { name }).length).toBeGreaterThan(0);
+    }
+    // Columns and properties is an icon button: its name is its label, its tooltip says the same.
+    const gear = within(actions).getByRole('button', { name: 'Columns and properties' });
+    expect(gear.textContent).toBe('');
+    expect(tipOf(gear)).toBe('Columns and properties');
+    // Order on the right: Search, Plan with an agent…, New card, the gear, ⋯.
+    const order = within(actions)
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    expect(order.filter((n) => n !== 'Search cards')).toEqual(['Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']);
+    const strip = screen.getByRole('group', { name: 'Board status' });
+    expect(within(strip).getByRole('switch', { name: /Autopilot/ })).toBeTruthy();
+    await waitFor(() => expect(within(strip).getByText('12 issues · synced 3m ago')).toBeTruthy());
+    expect(within(strip).getByRole('button', { name: 'Sync now' })).toBeTruthy();
+    expect((await within(strip).findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(within(row).queryByTestId('board-flow')).toBeNull();
+    // Cut short, the flow line's text is its tooltip; its narrow stand-in carries it as its name.
+    expect(screen.getByRole('img', { name: 'Last 30 days: 14 shipped · median 5 h from approval to merge' })).toBeTruthy();
+    // Sync now's tooltip gives the sync line too (it hides on a narrow header).
+    expect(within(strip).getByRole('button', { name: 'Sync now' }).getAttribute('title')).toMatch(/^12 issues · synced 3m ago\. /);
+  });
+
+  it('a board with no project shows row 1 only', async () => {
+    render(<BoardViewer detail={personal()} projectName="" onClose={() => undefined} onSaved={() => undefined} onRename={() => undefined} onDelete={() => undefined} />);
+    expect(screen.getByRole('heading', { name: 'Product Backlog' })).toBeTruthy();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' }));
+    expect(screen.queryByRole('group', { name: 'Board status' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /Autopilot/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Columns and properties' })).toBeTruthy();
+  });
+
+  it('"/" focuses Search cards, also when a narrow header shows it as an icon button', async () => {
+    const detach = keymap.attach(window);
+    try {
+      render(<Harness />);
+      const field = screen.getByRole('searchbox', { name: 'Search cards' });
+      // The icon button stands in for the field on a narrow header (CSS hides it on a wide one).
+      expect(screen.getByRole('button', { name: 'Search cards' })).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: '/' });
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      // Open, the field stays: its stand-in is gone until it is empty and loses focus.
+      expect(screen.queryByRole('button', { name: 'Search cards' })).toBeNull();
+      fireEvent.change(field, { target: { value: 'dark' } });
+      act(() => field.blur());
+      expect(screen.queryByRole('button', { name: 'Search cards' })).toBeNull();
+      fireEvent.change(field, { target: { value: '' } });
+      act(() => field.focus());
+      act(() => field.blur());
+      expect(screen.getByRole('button', { name: 'Search cards' })).toBeTruthy();
+      // Typed into the field, "/" is text.
+      act(() => field.focus());
+      expect(fireEvent.keyDown(field, { key: '/' })).toBe(true);
+    } finally {
+      detach();
+    }
   });
 });

@@ -31,6 +31,8 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   'focus.find': ['Mod+F'],
   // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
+  // An open board: focus Search cards (the Wall's "/" is the same key on another screen).
+  'board.search': ['/'],
   'shortcuts.show': ['?'],
 };
 
