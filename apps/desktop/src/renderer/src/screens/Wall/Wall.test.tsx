@@ -95,6 +95,7 @@ describe('Wall tiles', () => {
     expect(within(tile('a-bridge')).getByText('npm install node-pty')).toBeTruthy();
     expect(within(tile('a-bridge')).getByRole('button', { name: 'Always in oide' })).toBeTruthy();
     expect(within(tile('a-invoice')).getByLabelText(/Reply to Fix the flaky invoice test/)).toBeTruthy();
+    expect(within(tile('a-invoice')).getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(within(tile('a-invoice')).getByRole('button', { name: 'Attach file' }));
     expect(within(tile('a-webhook')).getByRole('link', { name: 'Review diff' })).toBeTruthy();
     // Subagent chips summary, from the canvas
     expect(within(tile('a-shell')).getByRole('group', { name: 'Subagents: 2 of 3 running' })).toBeTruthy();

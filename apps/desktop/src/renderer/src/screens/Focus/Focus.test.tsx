@@ -243,6 +243,7 @@ describe('Composer', () => {
 
   it('Attach file adds picked files as chips (dialog.pickFiles)', async () => {
     const { input } = setup();
+    expect(screen.getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(screen.getByRole('button', { name: 'Attach file' }));
     fireEvent.click(screen.getByRole('button', { name: 'Attach file' }));
     expect((await screen.findByRole('list', { name: 'Attachments' })).textContent).toContain('spec.pdf');
     fireEvent.change(input, { target: { value: 'Read this' } });

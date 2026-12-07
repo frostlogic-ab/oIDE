@@ -218,6 +218,8 @@ describe('Starting the artifact agent', () => {
     fireEvent.change(within(panel()).getByRole('combobox', { name: 'Permission mode' }), { target: { value: 'acceptEdits' } });
     fireEvent.change(within(panel()).getByRole('combobox', { name: 'Model' }), { target: { value: 'sonnet' } });
     const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    // Sketch sits next to Attach file (its wrapper carries the tooltip when it is disabled).
+    expect(within(panel()).getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(within(panel()).getByRole('button', { name: 'Attach file' }));
     fireEvent.change(box, { target: { value: 'Shorten the intro' } });
     startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
     fireEvent.keyDown(box, { key: 'Enter' });
