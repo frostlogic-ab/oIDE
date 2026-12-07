@@ -15,6 +15,7 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - a board column collapsed to a strip (its role and a card count bucket);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
@@ -114,6 +115,12 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */
+export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_review' | 'done' | 'none', cards: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'board_column_collapsed', props: { role, cards: countBucket(cards) } });
 }
 
 /** Autopilot readiness opened on a board: from where, and how many of its stations were ready. Never the board. */

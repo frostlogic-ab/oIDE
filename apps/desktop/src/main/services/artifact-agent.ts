@@ -24,8 +24,8 @@ import { assertInside } from '../security/paths.js';
 
 /**
  * The artifact agent (Artifacts › open view): an ordinary oIDE agent (the user's own `claude` CLI,
- * queued behind Max running, asking for permissions) bound to one artifact. Its home is the artifact's
- * Agent panel, not the Wall (ADR 0017, amendment 2026-12-07). It works in
+ * asking for permissions; it takes no Max running slot, ADR 0017 §1) bound to one artifact. Its home is
+ * the artifact's Agent panel, not the Wall (ADR 0017, amendment 2026-12-07). It works in
  * an empty scratch folder (`workIn: 'artifact-folder'`), and its contract (agent-core
  * `artifactContract`) has it read and change only that artifact through oIDE's MCP artifact tools,
  * so every change it makes is a numbered version the open view shows, compares and restores.

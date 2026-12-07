@@ -312,7 +312,7 @@ agents of its project with `agents_start` (a board agent links them to cards; [A
 keep its changes small.
 
 **Its home is the artifact, not the Wall** (ADR 0017, amendment 2026-12-07). An artifact agent is a live agent
-in the supervisor like any other (Max running, permissions, the app icon badge), but the Wall, its counts and
+in the supervisor (permissions, the app icon badge; it takes no Max running slot), but the Wall, its counts and
 triage, Focus's agent list, Review and the Archived view leave it out; main's `agents.listArchived` asks the store
 for `artifactAgents: false` (`json_extract(spec, '$.artifactId') IS NULL`, a spec that is not JSON stays in).
 The agents it starts with `agents_start` are worktree agents and stay on the Wall. A desktop notification about it

@@ -23,7 +23,7 @@ import { useChanges, useCheckoutChanges } from './changesStore';
 import { upgradeGoal, type UpgradeRequest } from './dependencies';
 import { effectiveDiffView, type DiffView } from './diffView';
 import type { EditorActions, EditorPaneProps, EditorStatus, SelectionInfo } from './EditorPane';
-import { autoSaveOn, flushPendingSaves, joinPath, openFileDialog, tabId, useFiles, type FileTab } from './filesStore';
+import { autoSaveOn, flushPendingSaves, joinPath, openFileDialog, saveTabs, tabId, useFiles, type FileTab } from './filesStore';
 import { useSetting } from '../../stores/settings';
 import { ensureInstallPrompts, installLanguageServer } from './lspInstall';
 import { LspStatusControl } from './LspStatus';
@@ -40,6 +40,7 @@ import { useTerminals } from '../../stores/terminals';
 import { FILES_TERMINALS, TerminalDock, toggleFilesTerminal } from './TerminalDock';
 import { tabLabels } from './tabLabels';
 import { liveCheckout } from './liveCheckout';
+import { UnsavedChangesDialog, type UnsavedChoice, type UnsavedFile } from './UnsavedChangesDialog';
 
 const EditorPane = lazy(() => import('./EditorPane'));
 /** The changes view buttons of a changed file's tab. */
@@ -353,31 +354,49 @@ export default function FilesScreen() {
     files.openFile(active.projectId, root, active.path);
   };
 
-  // Close one or more tabs. With Auto save on, their pending saves are written first; asks once when
-  // any of them still has unsaved changes (Auto save off, or the write failed).
-  const closeTabs = (list: FileTab[]) => {
-    const ids = list.map((t) => t.id);
-    const close = () => {
-      const now = useFiles.getState().dirty;
-      const unsaved = list.filter((t) => now[t.id]);
-      if (unsaved.length === 1 && !window.confirm(`${unsaved[0]!.path} has unsaved changes. Close it anyway?`)) return;
-      if (unsaved.length > 1 && !window.confirm(`${unsaved.length} files have unsaved changes. Close them anyway?`)) return;
-      files.closeTabs(ids);
-    };
-    if (autoSaveOn() && list.some((t) => dirty[t.id])) void flushPendingSaves(ids).then(close, close);
-    else close();
+  /** Where a tab's file lives: project·checkout (just the project on main), or the folder of a loose file. */
+  const tabContext = (t: FileTab) => {
+    if (t.external) return t.root;
+    const co = checkoutLabel(t);
+    const pName = allProjects.find((p) => p.id === t.projectId)?.name ?? t.projectId;
+    return `${pName}${co !== 'main' ? `·${co}` : ''}`;
   };
-  const closeTab = (t: FileTab) => closeTabs([t]);
+
+  // Closing tabs with unsaved changes asks in the in-app dialog; `closeTabs` awaits the answer.
+  const [unsavedAsk, setUnsavedAsk] = useState<{ files: UnsavedFile[]; answer: (choice: UnsavedChoice) => void }>();
+  const unsavedAskRef = useRef(unsavedAsk);
+  const askUnsaved = (tabs: FileTab[]) =>
+    new Promise<UnsavedChoice>((resolve) => {
+      // A second close while the dialog is up (not reachable by hand: it is modal) cancels the first.
+      unsavedAskRef.current?.answer('cancel');
+      const roots = new Set(tabs.map((t) => t.root));
+      const ask = {
+        files: tabs.map((t) => ({ id: t.id, path: t.path, context: roots.size > 1 ? tabContext(t) : undefined })),
+        answer: (choice: UnsavedChoice) => {
+          if (unsavedAskRef.current !== ask) return;
+          unsavedAskRef.current = undefined;
+          setUnsavedAsk(undefined);
+          resolve(choice);
+        },
+      };
+      unsavedAskRef.current = ask;
+      setUnsavedAsk(ask);
+    });
+
+  // Close one or more tabs. With Auto save on, their pending saves are written first; asks once when
+  // any of them still has unsaved changes (Auto save off, or the write failed): Save, Don't save or Cancel.
+  const closeTabs = async (list: FileTab[]) => {
+    const ids = list.map((t) => t.id);
+    if (autoSaveOn() && list.some((t) => dirty[t.id])) await flushPendingSaves(ids).catch(() => {});
+    const now = useFiles.getState().dirty;
+    const unsaved = list.filter((t) => now[t.id]);
+    if (unsaved.length && (await askUnsaved(unsaved)) === 'cancel') return;
+    useFiles.getState().closeTabs(ids);
+  };
+  const closeTab = (t: FileTab) => void closeTabs([t]);
 
   // Tabs show the file name only; a dim hint (project·checkout, folder) only when names clash.
-  const labels = tabLabels(
-    files.tabs.map((t) => {
-      if (t.external) return { id: t.id, path: t.path, context: t.root };
-      const co = checkoutLabel(t);
-      const pName = allProjects.find((p) => p.id === t.projectId)?.name ?? t.projectId;
-      return { id: t.id, path: t.path, context: `${pName}${co !== 'main' ? `·${co}` : ''}` };
-    }),
-  );
+  const labels = tabLabels(files.tabs.map((t) => ({ id: t.id, path: t.path, context: tabContext(t) })));
 
   // Right-click (or the Menu key / Shift+F10) on a tab: Close, Close all to the right, Close all.
   const [tabMenu, setTabMenu] = useState<{ at: { x: number; y: number }; tab: FileTab }>();
@@ -386,8 +405,8 @@ export default function FilesScreen() {
     return [
       ...(t.preview ? [{ id: 'keep-open', label: 'Keep open', onSelect: () => files.pinTab(t.id) }] : []),
       { id: 'close', label: 'Close', onSelect: () => closeTab(t) },
-      { id: 'close-right', label: 'Close all to the right', disabled: right.length === 0, onSelect: () => closeTabs(right) },
-      { id: 'close-all', label: 'Close all', onSelect: () => closeTabs(files.tabs) },
+      { id: 'close-right', label: 'Close all to the right', disabled: right.length === 0, onSelect: () => void closeTabs(right) },
+      { id: 'close-all', label: 'Close all', onSelect: () => void closeTabs(files.tabs) },
     ];
   };
 
@@ -691,6 +710,7 @@ export default function FilesScreen() {
           A full editor is here when you need it. Language servers come from extensions (the built-in Languages extension uses the servers installed on your PATH) and run for trusted projects.
         </span>
       </ResizableAside>
+      <UnsavedChangesDialog files={unsavedAsk?.files} onSave={saveTabs} onChoice={(c) => unsavedAsk?.answer(c)} />
     </>
   );
 }

@@ -9,6 +9,7 @@ import {
   DEFAULT_ACCOUNT,
   isRpcProvider,
   providerOf,
+  takesRunningSlot,
   EXIT_PLAN_TOOL,
   type AgentProvider,
   type AgentEventDraft,
@@ -295,10 +296,14 @@ export class Supervisor {
   pendingPermissions(agentId: string): PermissionRequest[] {
     return [...(this.agents.get(agentId)?.pendingPermissions.values() ?? [])];
   }
-  /** Agents holding a running slot: on one CLI account when `account` is given (see accountOf), else on all of them. */
+  /**
+   * Agents holding a running slot: on one CLI account when `account` is given (see accountOf), else on all of them.
+   * Artifact agents never count (takesRunningSlot, ADR 0017 §1).
+   */
   runningCount(account?: string): number {
     let n = 0;
     for (const r of this.agents.values()) {
+      if (!takesRunningSlot(r.spec)) continue;
       if (account !== undefined && accountOf(r) !== account) continue;
       if (r.launching || (r.handle?.alive && ACTIVE.has(r.reducer.summary.status))) n++;
     }
@@ -307,7 +312,7 @@ export class Supervisor {
 
   // ------------------------------------------------------------------ spawn and queue
 
-  /** Spawn N attempts (spec.attempts) sharing one attemptGroup. Each starts queued. */
+  /** Spawn N attempts (spec.attempts) sharing one attemptGroup. Each starts queued; an artifact agent starts at once. */
   async spawn(input: AgentSpecInput): Promise<AgentSummary[]> {
     const { attachments: firstAttachments, ...spec } = AgentSpec.parse(input);
     const n = spec.attempts;
@@ -346,7 +351,8 @@ export class Supervisor {
         mode: s.mode,
         model,
         ...(s.provider ? { provider: s.provider } : {}),
-        status: 'queued',
+        // An artifact agent takes no running slot: it never waits in the queue (ADR 0017 §1).
+        status: takesRunningSlot(s) ? 'queued' : 'starting',
         // An ACP agent's session id is agy's own, known only once its session started (init). Until then the
         // summary has none, so a restart before that starts it afresh, with its goal, instead of resuming.
         ...(providerOf(s) === 'claude' ? { sessionId: randomUUID() } : {}),
@@ -363,11 +369,11 @@ export class Supervisor {
       const rec = this.newRecord(s, summary, 0, false);
       if (firstAttachments?.length) rec.firstAttachments = firstAttachments;
       this.agents.set(id, rec);
-      this.emitDraft(rec, { type: 'status', status: 'queued' });
-      // The summary is born queued, so the status event above changes nothing and would not publish:
+      this.emitDraft(rec, { type: 'status', status: rec.reducer.summary.status });
+      // The summary is born with that status, so the status event above changes nothing and would not publish:
       // publish it here so every spawn (IPC, extensions) shows up on the Wall while it waits.
       this.publishSummary(rec);
-      this.queue.push({ id, resume: false });
+      if (!this.startUnqueued(rec, false)) this.queue.push({ id, resume: false });
       out.push(rec.reducer.summary);
     }
     void this.pump();
@@ -399,6 +405,7 @@ export class Supervisor {
   /**
    * Start queued agents while their account has a free slot. Max running applies per Claude Code
    * account: an agent waiting for a full account does not hold back one queued behind it on another.
+   * An artifact agent (restored queued, or resumed while its cancelled launch unwound) needs no slot.
    */
   private async pump(): Promise<void> {
     if (this.closed) return;
@@ -429,7 +436,7 @@ export class Supervisor {
             this.queue.splice(i, 1);
             continue;
           }
-          if (this.runningCount(accountOf(rec)) >= max) {
+          if (takesRunningSlot(rec.spec) && this.runningCount(accountOf(rec)) >= max) {
             i++;
             continue;
           }
@@ -973,9 +980,10 @@ export class Supervisor {
     const account = accountOf(rec);
     const waiting = this.queue.some((q) => {
       const r = this.agents.get(q.id);
-      return r?.reducer.summary.status === 'queued' && accountOf(r) === account;
+      return r?.reducer.summary.status === 'queued' && takesRunningSlot(r.spec) && accountOf(r) === account;
     });
-    if (ACTIVE.has(status) || (!waiting && this.runningCount(account) < max)) {
+    // An artifact agent takes no slot (ADR 0017 §1): its messages go out at once, whoever waits.
+    if (ACTIVE.has(status) || !takesRunningSlot(rec.spec) || (!waiting && this.runningCount(account) < max)) {
       this.flushHeld(rec);
       return;
     }
@@ -1026,6 +1034,25 @@ export class Supervisor {
     this.emitDraft(rec, { type: 'status', status: 'running', ...(isCompact ? { detail: 'compact' } : {}) });
   }
 
+  /**
+   * An artifact agent takes no running slot (ADR 0017 §1): start it (or hand its idle process its messages) now,
+   * without the queue. False for any other agent, and for one whose cancelled launch is still unwinding: that
+   * one waits in the queue until the launch ends, as pump() does, never two launches at once.
+   */
+  private startUnqueued(rec: AgentRecord, resume: boolean): boolean {
+    if (takesRunningSlot(rec.spec) || rec.launching || this.closed) return false;
+    // Paused while it waited in the queue: once started, it settles like any resumed agent.
+    if (rec.idleStatus === 'queued') rec.idleStatus = IDLE_AFTER_RESUME;
+    if (rec.handle?.alive) {
+      if (rec.held.length || rec.handle.hasHeld?.()) this.flushHeld(rec);
+      else this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
+      return true;
+    }
+    rec.launching = true;
+    void this.launch(rec, resume);
+    return true;
+  }
+
   private flushHeld(rec: AgentRecord): void {
     const msgs = rec.held.splice(0);
     for (const m of msgs) this.deliver(rec, m);
@@ -1037,6 +1064,7 @@ export class Supervisor {
 
   private enqueueResume(rec: AgentRecord): void {
     if (this.queue.some((q) => q.id === rec.id)) return;
+    if (this.startUnqueued(rec, rec.started)) return;
     this.emitDraft(rec, { type: 'status', status: 'queued', detail: 'resume' });
     this.queue.push({ id: rec.id, resume: rec.started });
     void this.pump();
@@ -1094,6 +1122,7 @@ export class Supervisor {
       await this.killProcess(rec);
       rec.idleStatus = ACTIVE.has(idle) ? IDLE_AFTER_RESUME : idle;
       this.emitDraft(rec, { type: 'mode-changed', mode });
+      if (this.startUnqueued(rec, true)) return;
       this.emitDraft(rec, { type: 'status', status: 'queued', detail: 'resume' });
       this.queue.unshift({ id: rec.id, resume: true });
       void this.pump();
@@ -1189,6 +1218,7 @@ export class Supervisor {
     const rec = this.require(agentId);
     const status = rec.reducer.summary.status;
     if (status === 'paused' && rec.idleStatus === 'queued') {
+      if (this.startUnqueued(rec, rec.started)) return;
       this.emitDraft(rec, { type: 'status', status: 'queued' });
       this.queue.push({ id: rec.id, resume: rec.started });
       void this.pump();

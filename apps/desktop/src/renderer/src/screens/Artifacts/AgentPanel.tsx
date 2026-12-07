@@ -340,7 +340,6 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
     oide.invoke('agents.compact', { agentId: agent.id }).then(() => toast(`Sent /compact to ${agent.title}. Compacting…`, 'info'), fail);
   };
   const working = isAgentWorking(agent.status);
-  const queued = agent.status === 'queued';
   // A repo artifact's changes are uncommitted files in the project folder until the user commits them.
   const repo = useArtifactRepoState(meta.id, agent.projectId, meta.location === 'repo');
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
@@ -421,14 +420,13 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
       />
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         {pending && <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />}
-        <FeedbackTray artifactId={meta.id} pins={pins} onSend={() => void sendFeedback()} sending={sending} disabledReason={queued ? 'Queued: messages open once this agent gets a free slot.' : undefined} />
+        <FeedbackTray artifactId={meta.id} pins={pins} onSend={() => void sendFeedback()} sending={sending} />
         <Composer
           compact
           agentId={agent.id}
           projectId={agent.projectId}
           placeholder="Tell the agent what to change, or type / for commands"
           commands={commands}
-          disabledReason={queued ? 'Queued: messages open once this agent gets a free slot' : undefined}
           onCompact={() => setCompactOpen(true)}
           onCycleMode={() => setMode(nextMode(agent.mode, modeOpts))}
           onSent={onSent}
