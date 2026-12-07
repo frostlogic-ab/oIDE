@@ -838,6 +838,38 @@ export function cardDesigns(card: Pick<BoardCard, 'designs'>): string[] {
   return card.designs ?? [];
 }
 
+/** What `buildableDesigns` needs to know of an artifact (an `ArtifactMeta`). */
+export interface LinkedDesignMeta {
+  id: string;
+  title: string;
+  kind: string;
+  projectId?: string | undefined;
+  location?: string | undefined;
+}
+
+/**
+ * The card's linked designs a builder gets (kanban-boards.md › Designs), with their titles: each one
+ * still there (`metaOf` undefined: deleted), still a design or whiteboard, of no project or the board's
+ * own, and not a repo design of an untrusted project (SEC-26; a board file pulled from git can name
+ * anything). Start an agent and Autopilot add each as a context chip and a line of the brief.
+ */
+export function buildableDesigns(
+  card: Pick<BoardCard, 'designs'>,
+  boardProjectId: string | undefined,
+  metaOf: (id: string) => LinkedDesignMeta | undefined,
+  trusted: (projectId: string) => boolean,
+): Array<{ id: string; title: string }> {
+  const out: Array<{ id: string; title: string }> = [];
+  for (const id of cardDesigns(card)) {
+    const m = metaOf(id);
+    if (!m || (m.kind !== 'design' && m.kind !== 'whiteboard')) continue;
+    if (m.projectId && m.projectId !== boardProjectId) continue;
+    if (m.location === 'repo' && m.projectId && !trusted(m.projectId)) continue;
+    out.push({ id: m.id, title: m.title });
+  }
+  return out;
+}
+
 /**
  * The designs each card of `after` links that it did not link in `before` (card id → artifact ids):
  * what main checks on every batch (a design or whiteboard the board's project may see). Links that

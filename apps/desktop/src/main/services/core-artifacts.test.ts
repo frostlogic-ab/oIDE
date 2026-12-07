@@ -29,3 +29,28 @@ describe('mcpArtifacts: agent whole writes from the version they saw', () => {
     expect((await store.read(a.id)).content).toBe('# other agent\n');
   });
 });
+
+describe('mcpArtifacts: board_update links designs (kanban-boards.md › Designs)', () => {
+  it("links a design of the agent's project; refuses a doc, an unknown id and another project's design with a reason", async () => {
+    const s = openStore(':memory:');
+    const p1 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p1-')), { name: 'p1', trusted: true });
+    const p2 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p2-')), { name: 'p2', trusted: true });
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-art-')), projectPath: (id) => s.projects.pathOf(id), trusted: (id) => s.projects.get(id)?.trusted === true });
+    const changes: string[][] = [];
+    const backend = mcpArtifacts(store, () => true, { onBoardChange: (ops) => void changes.push(ops.map((o) => o.op)) });
+    const board = await store.create({ title: 'Backlog', kind: 'board', projectId: p1.id });
+    const cardId = (await store.updateBoard(board.id, [{ op: 'add_card', title: 'Build login' }], { author: 'user' })).results[0]!.cardId!;
+    const html = '<!doctype html><html><body>Login</body></html>';
+    const design = await store.create({ title: 'Login', kind: 'design', projectId: p1.id, location: 'repo', content: html });
+    const doc = await store.create({ title: 'Spec', kind: 'doc', projectId: p1.id });
+    const theirs = await store.create({ title: 'Theirs', kind: 'design', projectId: p2.id, content: html });
+    const ctx = { agentId: 'agent-1', projectId: p1.id };
+    const link = (artifactId: string) => backend.updateBoard!(ctx, board.id, [{ op: 'link_artifact', cardId, artifactId }]);
+    await link(design.id);
+    expect((await store.readBoard(board.id)).board.cards[0]!.designs).toEqual([design.id]);
+    await expect(link(doc.id)).rejects.toThrow(/Spec is a doc: a card links only designs and whiteboards/);
+    await expect(link('nope')).rejects.toThrow(/No design with id nope/);
+    await expect(link(theirs.id)).rejects.toThrow(/not available to this board/);
+    expect(changes).toEqual([['link_artifact']]);
+  });
+});

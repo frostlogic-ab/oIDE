@@ -309,7 +309,7 @@ const TOOLS = {
   board_read: {
     name: 'board_read',
     description:
-      "Read an oIDE kanban board (an artifact of kind board): its columns, column roles (queue, inProgress, inReview, done: by column name), properties (with their options) and cards (id, title, column, property values by name; blockedBy as {id, title} and blocked: true while one of them is outside the done columns). Give cardId to read one card in full (its Markdown body, comments, linked agents and the cards it blocks), or column to list only that column's cards.",
+      "Read an oIDE kanban board (an artifact of kind board): its columns, column roles (queue, inProgress, inReview, done: by column name), properties (with their options) and cards (id, title, column, property values by name; blockedBy as {id, title} and blocked: true while one of them is outside the done columns). Give cardId to read one card in full (its Markdown body, comments, linked agents, linked designs as artifact ids and the cards it blocks), or column to list only that column's cards.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -325,9 +325,10 @@ const TOOLS = {
     name: 'board_update',
     description: [
       'Change an oIDE kanban board with a list of operations, applied in order as one new version (all or nothing; the user sees it at once and can restore older versions). Columns and properties are named by name or id, cards by id (from board_read or add_card).',
-      'Cards: {op:"add_card", title, column?, index?, props?, body?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?, blockedBy?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
+      'Cards: {op:"add_card", title, column?, index?, props?, body?, designs?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?, blockedBy?, designs?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
       'blockedBy is the whole list of card ids this card waits for (at most 20; [] clears it): a card is blocked while one of them is outside the done columns. A card cannot wait for itself, ids must be cards on this board, and loops (A waits for B, B waits for A) are refused. To lay out a chain, add the cards first, then set blockedBy with the ids add_card returned.',
-      "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body or blockedBy you change, needs the user's approval again.",
+      'Designs: {op:"link_artifact", cardId, artifactId} links a design or whiteboard artifact to the card (at most 10; the agent that builds the card gets it as context); {op:"unlink_artifact", cardId, artifactId}. designs on add_card / update_card is the whole list ([] clears it). Only a design or whiteboard of this project (or of no project) can be linked: find ids with artifacts_list.',
+      "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body, blockedBy or designs you change, needs the user's approval again.",
       'props is an object of property name to value: select = an option name (a new name adds the option), multi_select = a list of option names, text/url = a string, number, date = "YYYY-MM-DD", checkbox = true/false, null clears it. body is Markdown.',
       'Columns: {op:"add_column", name, color?, index?}; {op:"update_column", column, name?, color?}; {op:"move_column", column, index}; {op:"delete_column", column, moveCardsTo?}.',
       'Properties: {op:"add_property", name, type: select|multi_select|text|number|date|checkbox|url, options?: [{name, color?}], showOnCard?}; {op:"update_property", property, name?, type?, showOnCard?} (a new type converts the values that fit); {op:"move_property", property, index}; {op:"delete_property", property}; {op:"add_option", property, name, color?}; {op:"update_option", property, option, name?, color?}; {op:"delete_option", property, option}.',

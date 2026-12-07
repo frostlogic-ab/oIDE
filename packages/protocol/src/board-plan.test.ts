@@ -51,6 +51,23 @@ describe('checkPlanningOps', () => {
   });
 });
 
+describe('checkPlanningOps: designs (kanban-boards.md › Designs)', () => {
+  it("accepts add_card with designs, and links on the planner's own cards only", () => {
+    const b = defaultBoard(ids);
+    const ops = checkPlanningOps(b, [{ op: 'add_card', title: 'Build login', designs: ['design-1'] }], { author: 'agent:p' });
+    const after = applyBoardOps(b, ops, { author: 'agent:p' }).board;
+    const own = after.cards[0]!;
+    expect(own.designs).toEqual(['design-1']);
+    const more = checkPlanningOps(after, [{ op: 'link_artifact', cardId: own.id, artifactId: 'design-2' }, { op: 'update_card', cardId: own.id, designs: ['design-2'] }], { author: 'agent:p' });
+    expect(applyBoardOps(after, more, { author: 'agent:p' }).board.cards[0]!.designs).toEqual(['design-2']);
+    // Someone else's card: refused.
+    const theirs = applyBoardOps(after, [{ op: 'add_card', title: 'User card' }], { author: 'user' });
+    const userCard = theirs.results[0]!.cardId!;
+    expect(() => checkPlanningOps(theirs.board, [{ op: 'link_artifact', cardId: userCard, artifactId: 'design-1' }], { author: 'agent:p' })).toThrow(BoardPlanError);
+    expect(() => checkPlanningOps(theirs.board, [{ op: 'unlink_artifact', cardId: userCard, artifactId: 'design-1' }], { author: 'agent:p' })).toThrow(/only the cards you added/);
+  });
+});
+
 describe('boardPlanBrief', () => {
   it("names the board, the goal, the plan column, the queue and the board's options", () => {
     const text = boardPlanBrief({ board: defaultBoard(ids), boardId: 'b1', boardTitle: 'Backlog', goal: '  Add SSO  ', projectPath: '/repos/web' });

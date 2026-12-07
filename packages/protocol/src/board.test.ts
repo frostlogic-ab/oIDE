@@ -11,7 +11,11 @@ import {
   blockersOf,
   BoardOpError,
   BoardOps,
+  boardDesignLinkActions,
   cardApprovalContent,
+  cardContentHash,
+  goalForCard,
+  newDesignLinks,
   cardsBlockedBy,
   checkBoard,
   defaultBoard,
@@ -642,5 +646,90 @@ describe('kanban boards: sources (GitHub issues)', () => {
     const r = run(board, ops);
     expect(boardOpsArea(ops)).toBe('sources');
     expect(describeBoardOps(board, r.board, ops, r.results)).toBe('Changed the sources');
+  });
+});
+
+describe('kanban boards: designs linked to cards (kanban-boards.md › Designs)', () => {
+  const add = (b: KanbanBoard, run: ReturnType<typeof setup>['run']) => {
+    const r = run(b, [{ op: 'add_card', title: 'Build login', body: 'Make the login screen.' }]);
+    return { board: r.board, cardId: r.results[0]!.cardId! };
+  };
+
+  it('link_artifact and unlink_artifact keep a list without repeats, in link order', () => {
+    const { board, run } = setup();
+    const { board: b, cardId } = add(board, run);
+    const linked = run(b, [{ op: 'link_artifact', cardId, artifactId: 'design-1' }, { op: 'link_artifact', cardId, artifactId: 'design-2' }, { op: 'link_artifact', cardId, artifactId: 'design-1' }]).board;
+    expect(linked.cards[0]!.designs).toEqual(['design-1', 'design-2']);
+    const unlinked = run(linked, [{ op: 'unlink_artifact', cardId, artifactId: 'design-1' }, { op: 'unlink_artifact', cardId, artifactId: 'not-linked' }]).board;
+    expect(unlinked.cards[0]!.designs).toEqual(['design-2']);
+    expect(run(unlinked, [{ op: 'unlink_artifact', cardId, artifactId: 'design-2' }]).board.cards[0]!.designs).toBeUndefined();
+    expect(parseBoard(serializeBoard(linked))).toEqual(linked);
+  });
+
+  it('refuses an 11th design, and an id that is not one', () => {
+    const { board, run } = setup();
+    const { board: b, cardId } = add(board, run);
+    const ten = Array.from({ length: 10 }, (_, i) => `design-${i}`);
+    const full = run(b, [{ op: 'update_card', cardId, designs: ten }]).board;
+    expect(() => run(full, [{ op: 'link_artifact', cardId, artifactId: 'design-10' }])).toThrow(/at most 10 designs/);
+    expect(BoardOps.safeParse([{ op: 'update_card', cardId, designs: [...ten, 'design-10'] }]).success).toBe(false);
+    expect(BoardOps.safeParse([{ op: 'link_artifact', cardId, artifactId: '../x y' }]).success).toBe(false);
+  });
+
+  it('add_card and update_card set the whole list; newDesignLinks names only what a batch added', () => {
+    const { board, run } = setup();
+    const r = run(board, [{ op: 'add_card', title: 'A', designs: ['d1', 'd1', 'd2'] }]);
+    const cardId = r.results[0]!.cardId!;
+    expect(r.board.cards[0]!.designs).toEqual(['d1', 'd2']);
+    expect([...newDesignLinks(board, r.board)]).toEqual([[cardId, ['d1', 'd2']]]);
+    const next = run(r.board, [{ op: 'update_card', cardId, designs: ['d2', 'd3'] }]).board;
+    expect([...newDesignLinks(r.board, next)]).toEqual([[cardId, ['d3']]]);
+    expect(newDesignLinks(next, run(next, [{ op: 'update_card', cardId, designs: [] }]).board).size).toBe(0);
+  });
+
+  it('a file with a design linked twice is mended when read', () => {
+    const { board, run } = setup();
+    const { board: b } = add(board, run);
+    const raw = JSON.parse(serializeBoard(b)) as KanbanBoard;
+    raw.cards[0]!.designs = ['d1', 'd1'];
+    expect(parseBoard(JSON.stringify(raw)).cards[0]!.designs).toEqual(['d1']);
+  });
+
+  it('the linked designs are part of what a person approves; a card without any hashes as before', () => {
+    const card = { title: 'A', body: 'b', blockedBy: [] as string[] };
+    expect(cardApprovalContent(card)).toBe(JSON.stringify(['A', 'b', []]));
+    expect(cardContentHash({ ...card, designs: [] })).toBe(cardContentHash(card));
+    expect(cardContentHash({ ...card, designs: ['d1'] })).not.toBe(cardContentHash(card));
+  });
+
+  it('history, telemetry area, link actions and board_read', () => {
+    const { board, run } = setup();
+    const { board: b, cardId } = add(board, run);
+    const ops: BoardOp[] = [{ op: 'link_artifact', cardId, artifactId: 'd1' }];
+    const r = run(b, ops);
+    expect(describeBoardOps(b, r.board, ops, r.results)).toBe('Linked a design to "Build login"');
+    const back: BoardOp[] = [{ op: 'unlink_artifact', cardId, artifactId: 'd1' }];
+    expect(describeBoardOps(r.board, run(r.board, back).board, back, run(r.board, back).results)).toBe('Unlinked a design from "Build login"');
+    expect(boardOpsArea(ops)).toBe('design_link');
+    expect(boardOpsArea([...ops, ...back])).toBe('design_link');
+    expect(boardDesignLinkActions(ops)).toEqual(['link']);
+    expect(boardDesignLinkActions([...back, { op: 'add_card', title: 'B', designs: ['d2'] }])).toEqual(['unlink', 'link']);
+    expect(boardDesignLinkActions([{ op: 'update_card', cardId, title: 'x' }])).toEqual([]);
+    expect(boardForAgent(r.board, { cardId })).toMatchObject({ designs: ['d1'] });
+    expect((boardForAgent(r.board) as { cards: unknown[] }).cards[0]).toMatchObject({ designs: 1 });
+  });
+
+  it("the card's brief tells the builder to read each linked design and build to match it", () => {
+    const { board, run } = setup();
+    const { board: b, cardId } = add(board, run);
+    const card = run(b, [{ op: 'link_artifact', cardId, artifactId: 'design-1' }]).board.cards[0]!;
+    const ids = { boardId: 'art-b', boardTitle: 'Backlog' };
+    const goal = goalForCard(b, card, ids, { designs: [{ id: 'design-1', title: 'Login  screen' }] });
+    expect(goal).toContain('This card links the design "Login screen" (artifact design-1): read it with artifacts_read and build to match it.');
+    // Autopilot (approved content only): the design by id; its title is not part of the approval.
+    const auto = goalForCard(b, card, ids, { approvedOnly: true, designs: [{ id: 'design-1', title: 'Login screen' }] });
+    expect(auto).toContain('This card links the design artifact design-1: read it with artifacts_read and build to match it.');
+    expect(auto).not.toContain('Login screen');
+    expect(goalForCard(b, card, ids)).not.toContain('This card links');
   });
 });
