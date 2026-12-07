@@ -112,6 +112,26 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       })),
     };
   };
+  // `?clis=all`: Antigravity and Codex installed and signed in beside Claude Code (the status bar's Agent CLIs chip);
+  // `?clis=problems`: Antigravity signed out and Codex at its usage limit (their own warn chips). Without it, as
+  // before: neither is installed in dev:web.
+  const clisParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('clis') : null;
+  const providerInfo = (provider: 'antigravity' | 'codex') => {
+    if (clisParam !== 'all' && clisParam !== 'problems') throw new Error(`[not_implemented] Mock bridge has no ${provider} CLI (add ?clis=all)`);
+    const bad = clisParam === 'problems';
+    if (provider === 'antigravity') return { provider, found: true, version: '1.5.20', inTestedRange: true, signedIn: bad ? ('no' as const) : ('yes' as const), features: {}, planName: 'Antigravity Starter Quota' };
+    return {
+      provider,
+      found: true,
+      version: '0.172.0',
+      inTestedRange: true,
+      signedIn: 'yes' as const,
+      features: {},
+      planName: 'plus',
+      ...(bad ? { rateLimitedUntil: Date.now() + 3 * 3_600_000 } : {}),
+      usage: [{ usedPercent: bad ? 100 : 23, windowMinutes: 300, resetsAt: Date.now() + 3 * 3_600_000 }, { usedPercent: 41, windowMinutes: 10080 }],
+    };
+  };
   let telemetryPrompt = typeof location !== 'undefined' && new URLSearchParams(location.search).get('telemetry') === 'prompt';
   let landingPaused = false;
   // `?landing=demo`: local landing on for a project with an agent ready for review, being checked with main.
@@ -187,6 +207,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'app.cleanupHolders': () => ({ supported: false, holders: [] }),
     'app.reportError': () => ({ ok: true as const }),
     'cli.detect': () => fx.cli,
+    'providers.detect': ({ provider }) => (provider === 'claude' ? fx.cli : providerInfo(provider)),
     'projects.list': () => projectList,
     // Remove / Remove & delete (Projects sidebar › right click): no folder to trash in a browser.
     'projects.remove': ({ projectId }) => {
