@@ -2,7 +2,7 @@
  * The Design panel (Artifacts › open view › Preview › Select): the properties of the element selected
  * in a design's preview, read-only, as a Figma user expects them. Sections Layout (W, H, display,
  * direction, gap, the box model as a diagram), Text, Fill, Stroke, Radius, Effects and Opacity; above
- * them the ancestors (click to select one) and below them the distances while Alt measures. Copy CSS
+ * them the ancestors (click to select one) and, while Alt measures, the distances. Copy CSS
  * and Copy as Tailwind put the selection's styles on the clipboard (designInspect.ts).
  *
  * Everything shown comes from the sandboxed frame (`oide-selected`, parsed with PreviewPickerMessage),
@@ -41,12 +41,12 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Label / value pairs, two per row. */
-function Props({ items }: { items: Array<[string, ReactNode] | null | false | undefined | ''> }) {
+/** Label / value pairs, two per row (one with `single`, for long labels). */
+function Props({ items, single }: { items: Array<[string, ReactNode] | null | false | undefined | ''>; single?: boolean }) {
   const rows = items.filter((x): x is [string, ReactNode] => !!x);
   if (!rows.length) return null;
   return (
-    <dl className="m-0 grid grid-cols-[auto_1fr_auto_1fr] gap-x-2 gap-y-1 text-[12px] items-baseline">
+    <dl className={cn('m-0 grid gap-x-2 gap-y-1 text-[12px] items-baseline', single ? 'grid-cols-[auto_1fr]' : 'grid-cols-[auto_1fr_auto_1fr]')}>
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-ink-3">{k}</dt>
@@ -195,6 +195,13 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
             </span>
           </div>
 
+          {measure && (
+            <Section title="Distance">
+              <Wide label="To">{measure.tag}</Wide>
+              <Props items={MEASURE_SIDES.map(([k, label]) => measure.distances[k] !== undefined && [label, `${round(measure.distances[k]!)}px`])} />
+            </Section>
+          )}
+
           <Section title="Layout">
             <Props
               items={[
@@ -218,6 +225,7 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
             <Section title="Text">
               {s?.fontFamily && <Wide label="Font">{s.fontFamily}</Wide>}
               <Props
+                single
                 items={[
                   s?.fontSize && ['Size', s.fontSize],
                   s?.fontWeight && ['Weight', s.fontWeight],
@@ -268,11 +276,6 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
             <span className="font-mono text-[11.5px] text-ink">{s?.opacity ? `${Math.round(Number(s.opacity) * 100)}%` : '100%'}</span>
           </Section>
 
-          {measure && (
-            <Section title={`Distance to ${measure.tag}`}>
-              <Props items={MEASURE_SIDES.map(([k, label]) => measure.distances[k] !== undefined && [label, `${round(measure.distances[k]!)}px`])} />
-            </Section>
-          )}
         </div>
       )}
       <div className="shrink-0 p-3 border-t border-line flex flex-wrap gap-2">

@@ -943,11 +943,12 @@ describe('Select and Design panel', () => {
 
     // Alt over another element: the distances, until Alt goes up.
     post({ type: 'oide-measure', tag: 'p', distances: { bottom: 24 } }, frame.contentWindow);
-    const distance = within(panelEl).getByRole('region', { name: 'Distance to p' });
-    expect(within(distance).getByText('24px')).toBeTruthy();
+    const distance = within(panelEl).getByRole('region', { name: 'Distance' });
+    expect(within(distance).getByText('p')).toBeTruthy();
+    expect(within(distance).getByText('Down', { selector: 'dt' }).nextElementSibling?.textContent).toBe('24px');
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'measure' } });
     post({ type: 'oide-measure-end' }, frame.contentWindow);
-    expect(within(panelEl).queryByRole('region', { name: 'Distance to p' })).toBeNull();
+    expect(within(panelEl).queryByRole('region', { name: 'Distance' })).toBeNull();
   });
 
   it('moves the selection from the panel: Shift+Enter selects the parent, the breadcrumb an ancestor', async () => {

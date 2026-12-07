@@ -256,7 +256,7 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   grid columns / rows, and margin › border › padding › content as a box diagram, `role="img"` with the
   numbers in its label), **Text** (when the element has text: font, size, weight, line height, letter
   spacing, align, colour), **Fill** (background colour, gradient), **Stroke** (width, style, colour),
-  **Radius**, **Effects** (box shadow), **Opacity**, and while Alt measures **Distance to `<tag>`**.
+  **Radius**, **Effects** (box shadow), **Opacity**; while Alt measures, **Distance** (the element measured to and the px up / right / down / left) comes first, under the selection.
   Colours show a swatch and hex (`designInspect.ts` `cssHex`; the swatch is painted from the parsed hex
   only, never from the frame's string, so a value can never load anything). **Copy CSS** (a comment
   naming the selector, then the non-default declarations, colours in hex) and **Copy as Tailwind** (the
