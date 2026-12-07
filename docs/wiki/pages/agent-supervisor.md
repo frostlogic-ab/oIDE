@@ -70,8 +70,8 @@ restart, Bypass included).
 ```ts
 const sup = new Supervisor({ worktrees, sink, settings, secrets?, broker, driver?, log? });
 sup.on('event' | 'summary' | 'removed', fn) → unsubscribe
-await sup.spawn(spec)            // N attempts (spec.attempts) sharing attemptGroup; each starts 'queued'
-sup.send(agentId, userMessage)   // held while paused/queued; an idle live process waits for a free slot; respawns a dead process with --resume
+await sup.spawn(spec)            // N attempts (spec.attempts) sharing attemptGroup; each starts 'queued' (an artifact agent 'starting', launched at once)
+sup.send(agentId, userMessage)   // held while paused/queued; an idle live process waits for a free slot (an artifact agent never waits); respawns a dead process with --resume
 await sup.answerPermission(agentId, answer)  // exact pending id only; "Always" → settings.addAllowRule + session rule
 await sup.setMode(agentId, mode) // control request, fallback interrupt + --resume; calls run in order per agent; the spec follows the CLI's own mode changes
 await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
@@ -96,7 +96,7 @@ Injected interfaces (`ports.ts`):
 
 ## Lifecycle and queue
 
-- `spawn` creates `queued` agents. Max running applies per Claude Code account ([ADR 0024](../../adr/0024-max-running-per-account.md)):
+- `spawn` creates `queued` agents (artifact agents: below). Max running applies per Claude Code account ([ADR 0024](../../adr/0024-max-running-per-account.md)):
   `pump()` walks the queue in order and starts each agent whose account (`spec.accountId`, unset =
   `default`) has `runningCount(account) < settings.agents.maxRunning`; one waiting for a full account
   is skipped, so it never holds back an agent on another account. A slot is held by an agent that is launching or whose live process is `starting`, `running` or
@@ -106,6 +106,13 @@ Injected interfaces (`ports.ts`):
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
   hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.
+- **Artifact agents take no slot** ([ADR 0017](../../adr/0017-artifact-agents.md) amendment, 2026-12-07):
+  `runningCount` skips agents with `workIn: 'artifact-folder'` (`takesRunningSlot` in protocol), so they
+  never count against Max running, for the queue or for the governor's `no_slot` line. `spawn` makes one
+  `starting` and launches it at once; `enqueueResume` and `wake()` start it or flush its held messages at
+  once through `startUnqueued`, never waiting behind queued builders. Only one still in the queue (restored
+  queued, or resumed while its cancelled launch unwinds) goes through `pump()`, which skips its slot check.
+  Rate limits apply as before.
 - Changing Settings › Agents › Max running takes effect at once (2026-12-01): `AgentsService` watches
   settings and calls `limitsChanged()` when the value changes, which runs `pump()`. A raised limit starts
   queued agents up to the new limit without waiting for a running one to finish; a lowered limit stops

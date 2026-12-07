@@ -106,7 +106,9 @@ A disabled `Button` / `IconButton` keeps pointer events (not-allowed cursor, no 
 `title` shows on hover: give a disabled button a `title` that says why ("Choose a location first.").
 Text cut off with `truncate` / `line-clamp` carries the full value as its `title`. A `Dialog` leaves
 focus on a field that took it with `autoFocus`; otherwise it focuses `initialFocus` or the first
-focusable element. A `Dialog` body scrolls when the window is short, so a popover inside one must
+focusable element. A `position="top"` `Dialog` gives its body no padding: its content brings its own
+`px-5` inset (matching the description and footer) and vertical space (Plan with an agent: `px-5 pt-4 pb-5`).
+A `Dialog` body scrolls when the window is short, so a popover inside one must
 portal out (`Menu portal`, `Tooltip`) or it is clipped. A list that fails to load says so with a Try again, never an empty state or an
 endless "Loading…".
 
