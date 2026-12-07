@@ -623,12 +623,18 @@ describe('artifact agent contract', () => {
 
     const board = (patch: Partial<LaunchContext> = {}) =>
       buildLaunch(spec({ artifactId: 'art-b', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ branch: undefined, baseRef: undefined, cwd: '/app/artifact-agents/agt-1', resolveArtifact: (id) => ({ id, title: 'Backlog', kind: 'board' }), ...patch }));
-    const denyOf = (args: string[]) => (JSON.parse(flagValue(args, '--settings')!) as { permissions: { deny?: string[] } }).permissions.deny;
+    const perms = (args: string[]) => (JSON.parse(flagValue(args, '--settings')!) as { permissions: { allow?: string[]; deny?: string[]; ask: string[] } }).permissions;
+    const denyOf = (args: string[]) => perms(args).deny;
 
-    it('reads the project without a prompt (--add-dir) and denies every edit tool there, in every mode', () => {
+    it('reads the project without a prompt (a Read rule) and denies every edit tool there, in every mode', () => {
       const p = board({ projectPath: '/repos/web', projectName: 'web' });
-      expect(flagValue(p.args, '--add-dir')).toBe('/repos/web');
+      expect(perms(p.args).allow).toEqual(['Read(//repos/web/**)']);
       expect(denyOf(p.args)).toEqual(['Edit(//repos/web/**)', 'Write(//repos/web/**)', 'MultiEdit(//repos/web/**)', 'NotebookEdit(//repos/web/**)']);
+      // Never a working directory: there acceptEdits would accept filesystem Bash commands (rm, mv, sed)
+      // and the CLI would load the repo's .claude/skills.
+      expect(p.args).not.toContain('--add-dir');
+      // The protected-path ask rules stay.
+      expect(perms(p.args).ask.length).toBeGreaterThan(0);
       expect(p.appendSystemPrompt).toContain('The project "web" is in /repos/web.');
       // Its tools are an ordinary artifact agent's: no read-only --tools list like the planning agent's.
       expect(p.args).not.toContain('--tools');
@@ -637,9 +643,10 @@ describe('artifact agent contract', () => {
       expect(denyOf(board({ projectPath: 'C:\\Users\\Jo Doe\\repos\\web\\' }).args)).toContain('Edit(//c/Users/Jo Doe/repos/web/**)');
     });
 
-    it('without a project folder: no --add-dir, no deny rule, no sentence', () => {
+    it('without a project folder: no rule, no sentence', () => {
       const p = board();
       expect(p.args).not.toContain('--add-dir');
+      expect(perms(p.args).allow).toBeUndefined();
       expect(denyOf(p.args)).toBeUndefined();
       expect(p.appendSystemPrompt).not.toMatch(/The project/);
     });
@@ -647,6 +654,7 @@ describe('artifact agent contract', () => {
     it('a folder a rule cannot name exactly is not added, and the contract leaves it out', () => {
       const p = board({ projectPath: '/repos/web [old]' });
       expect(p.args).not.toContain('--add-dir');
+      expect(perms(p.args).allow).toBeUndefined();
       expect(denyOf(p.args)).toBeUndefined();
       expect(p.appendSystemPrompt).not.toMatch(/The project/);
       expect(p.warnings.join(' ')).toMatch(/cannot be named in a permission rule/);
@@ -655,12 +663,13 @@ describe('artifact agent contract', () => {
     it('an ordinary agent never gets the project folder this way', () => {
       const p = buildLaunch(spec(), ctx({ projectPath: '/repos/web' }));
       expect(p.args).not.toContain('--add-dir');
+      expect(perms(p.args).allow).toBeUndefined();
       expect(denyOf(p.args)).toBeUndefined();
     });
 
     it('projectReadOnlyRules: absolute paths only, POSIX form, no glob characters', () => {
-      expect(projectReadOnlyRules('/repos/web/')).toEqual(['Edit(//repos/web/**)', 'Write(//repos/web/**)', 'MultiEdit(//repos/web/**)', 'NotebookEdit(//repos/web/**)']);
-      expect(projectReadOnlyRules('D:/code//web')?.[0]).toBe('Edit(//d/code/web/**)');
+      expect(projectReadOnlyRules('/repos/web/')).toEqual({ allow: ['Read(//repos/web/**)'], deny: ['Edit(//repos/web/**)', 'Write(//repos/web/**)', 'MultiEdit(//repos/web/**)', 'NotebookEdit(//repos/web/**)'] });
+      expect(projectReadOnlyRules('D:/code//web')?.allow).toEqual(['Read(//d/code/web/**)']);
       for (const bad of ['repos/web', '/', 'C:\\', '\\\\server\\share\\web', '//server/share', '/repos/*', '/repos/a{b}', '/repos/(x)', '/repos/a,b', '/repos/../etc']) expect(projectReadOnlyRules(bad)).toBeUndefined();
     });
   });

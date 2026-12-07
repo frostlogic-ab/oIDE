@@ -315,12 +315,16 @@ one it was started from (`ArtifactAgentService.projectFor`); the supervisor pass
 and name to the launch (`projectPath`, `projectName`), as for a board's planning agent. Its contract
 then says where the code is ("The project "web" is in /repos/web. Read its code there with Read, Grep
 and Glob, and read-only git ...") and that it never edits, commits or makes branches or worktrees there;
-the rule that it changes only its artifact stays. Claude Code gets `--add-dir <project folder>`, so
-Read, Grep and Glob there need no prompt, and deny rules for `Edit`, `Write`, `MultiEdit` and
-`NotebookEdit` on the folder (`projectReadOnlyRules`: `//` and POSIX form, `C:\repos\web` →
-`Edit(//c/repos/web/**)`), passed in `--settings` so a space in the path cannot split them. Deny rules
-win in every mode, Bypass included; its writes to the artifact go through `artifacts_write`, which they
-do not touch. A folder a rule cannot name exactly (relative, UNC, a drive root, or with glob characters
+the rule that it changes only its artifact stays. Claude Code gets two sets of path rules on the folder
+(`projectReadOnlyRules`: `//` and POSIX form, `C:\repos\web` → `//c/repos/web/**`), passed in
+`--settings` so a space in the path cannot split them. An allow rule `Read(//…/**)` lets it read there
+without a prompt; Claude Code checks Grep and Glob against Read rules too. Deny rules for `Edit`,
+`Write`, `MultiEdit` and `NotebookEdit` keep those tools out in every mode, Bypass included. Its writes
+to the artifact go through `artifacts_write`, which the rules do not touch. The folder is **never** a
+working directory (`--add-dir`, as for the planning agent, which has only the read tools): an artifact
+agent keeps Bash, and in a working directory acceptEdits accepts filesystem commands (rm, mv, sed)
+without a prompt, and the CLI loads the repo's `.claude/skills`. So Bash in the project asks as before.
+A folder a rule cannot name exactly (relative, UNC, a drive root, or with glob characters
 `*?[]{}()!,`) is not added and the sentence is left out, with a warning on the agent. Without a
 project folder the contract is as before. Antigravity and Codex artifact agents are not told the folder
 yet: oIDE has no read-only rule for them there.

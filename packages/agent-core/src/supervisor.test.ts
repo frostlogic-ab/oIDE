@@ -5,6 +5,7 @@ import { OideMcpServer } from '@oide/mcp-server';
 import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
+import { ClaudeCliDriver, type DriverStartOptions } from './driver.js';
 import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { ownArtifactWrite, Supervisor } from './supervisor.js';
@@ -25,7 +26,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; onLaunch?: (launch: DriverStartOptions['launch']) => void }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
@@ -52,12 +53,15 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCr
   const provider: SettingsProvider = {
     get: () => settings,
     cli: () => fakeCli,
-    project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [], ...(opts.ask ? { ask: opts.ask } : {}) } }),
+    project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [], ...(opts.ask ? { ask: opts.ask } : {}) } }),
     addAllowRule: (p, r) => void rules.push([p, r]),
     ...(opts.customModels ? { customModel: (id: string) => opts.customModels!.find((m) => m.id === id) } : {}),
     ...(opts.accounts ? { accountConfigDir: (id: string) => opts.accounts![id] } : {}),
   };
-  const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp, ...(opts.attachments ? { attachments: opts.attachments } : {}) });
+  // The real Claude Code driver (on fake-claude), seen by the test: the exact launch plan of each start.
+  const real = new ClaudeCliDriver();
+  const driver = opts.onLaunch ? { start: (s: Parameters<ClaudeCliDriver['start']>[0], o?: DriverStartOptions) => (o && opts.onLaunch!(o.launch), real.start(s, o)) } : undefined;
+  const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp, ...(opts.attachments ? { attachments: opts.attachments } : {}), ...(driver ? { driver } : {}) });
   cleanups.push(async () => {
     await sup.shutdown();
     await mcp.close();
@@ -973,6 +977,23 @@ describe('model and effort changes, artifact agents', () => {
     const [a] = await h.sup.spawn(spec({ artifactId: 'art-1', workIn: 'artifact-folder', strategy: { kind: 'single', lead: { model: 'sonnet', effort: 'low' } } }));
     expect(h.get(a!.id)).toMatchObject({ artifactId: 'art-1', workIn: 'artifact-folder', effort: 'low' });
   });
+
+  it("an artifact agent's launch names its project's folder and name, read-only; an ordinary agent's does not", async () => {
+    const launches: Array<DriverStartOptions['launch']> = [];
+    const h = await harness({ extraFlags: '--fake-scenario basic', onLaunch: (l) => void launches.push(l) });
+    await h.sup.spawn(spec({ artifactId: 'art-1', workIn: 'artifact-folder' }));
+    await waitFor(() => launches.length === 1, 10_000, 'the artifact agent launched');
+    await h.sup.spawn(spec());
+    await waitFor(() => launches.length === 2, 10_000, 'the ordinary agent launched');
+    const [artifact, ordinary] = launches;
+    expect(artifact!.appendSystemPrompt).toContain('The project "repo" is in /repo. Read its code there with Read, Grep and Glob');
+    const settings = (l: DriverStartOptions['launch']) => JSON.parse(l.args[l.args.indexOf('--settings') + 1]!) as { permissions: { allow?: string[]; deny?: string[] } };
+    expect(settings(artifact!).permissions.allow).toEqual(['Read(//repo/**)']);
+    expect(settings(artifact!).permissions.deny).toContain('Edit(//repo/**)');
+    expect(artifact!.args).not.toContain('--add-dir');
+    expect(ordinary!.appendSystemPrompt).not.toMatch(/The project "repo"/);
+    expect(settings(ordinary!).permissions.allow).toBeUndefined();
+  }, 30_000);
 });
 
 describe('ownArtifactWrite', () => {

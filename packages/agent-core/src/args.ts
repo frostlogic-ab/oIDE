@@ -64,7 +64,8 @@ export interface LaunchContext {
   firstAttachments?: readonly MessageAttachment[];
   /**
    * The project folder: a board's planning agent (`spec.boardPlan`) and an artifact agent (`spec.artifactId`)
-   * read it read-only (`--add-dir`; an artifact agent's edit tools are denied there, `projectReadOnlyRules`).
+   * read it read-only: the planning agent with `--add-dir`; an artifact agent, which keeps all its tools, through
+   * path rules only (`projectReadOnlyRules`), never as a working directory.
    */
   projectPath?: string;
   /** The project's name, for the artifact agent's contract. */
@@ -831,12 +832,15 @@ export function findOnPath(name: string, env: Record<string, string | undefined>
 // ---------------------------------------------------------------- buildLaunch
 
 /**
- * Deny rules that keep Claude Code's edit tools out of a project folder an artifact agent reads
- * (`--add-dir`): deny rules win in every mode, Bypass included. Claude Code matches absolute paths
- * as `//` and POSIX form (`C:\repos\web` → `//c/repos/web/**`). Undefined for a path a rule cannot
+ * The permission rules of an artifact agent on its project folder (artifacts.md › Artifact agents):
+ * `allow` lets Read (and with it Grep and Glob, which Claude Code checks against Read rules) read it
+ * without a prompt; `deny` keeps the edit tools out, in every mode, Bypass included. The folder is
+ * never a working directory (`--add-dir`): there Claude Code would accept filesystem Bash commands
+ * (rm, mv, sed) in acceptEdits, and load the repo's `.claude/skills`. Bash outside the working folder
+ * asks as before. Claude Code matches absolute paths as `//` and POSIX form (`C:\repos\web` → `//c/repos/web/**`). Undefined for a path a rule cannot
  * name exactly (relative, UNC, a root, or with glob characters): the folder is then not added at all.
  */
-export function projectReadOnlyRules(projectPath: string): string[] | undefined {
+export function projectReadOnlyRules(projectPath: string): { allow: string[]; deny: string[] } | undefined {
   if (/[*?[\]{}()!,]/.test(projectPath) || /^[\\/]{2}/.test(projectPath)) return undefined;
   const drive = /^([A-Za-z]):[\\/]/.exec(projectPath);
   let posix: string;
@@ -846,7 +850,8 @@ export function projectReadOnlyRules(projectPath: string): string[] | undefined 
   posix = posix.replace(/\\/g, '/').replace(/\/+$/, '').replace(/\/{2,}/g, '/');
   // Never a whole drive or the root: the rule would cover the agent's own folder too.
   if (posix === '' || (drive && /^\/[a-z]$/.test(posix)) || posix.split('/').some((c) => c === '.' || c === '..')) return undefined;
-  return ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(/${posix}/**)`);
+  const rule = (t: string) => `${t}(/${posix}/**)`;
+  return { allow: [rule('Read')], deny: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map(rule) };
 }
 
 function uniq(xs: string[]): string[] {
@@ -1036,11 +1041,11 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   }
   // An artifact agent (artifacts.md › Artifact agents) reads its project's folder and never changes it.
   const artifactAgent = !reviewer && !planner && !!spec.artifactId;
-  const projectDeny = artifactAgent && ctx.projectPath ? projectReadOnlyRules(ctx.projectPath) : undefined;
-  if (artifactAgent && ctx.projectPath && !projectDeny) warnings.push('The project folder cannot be named in a permission rule, so the artifact agent reads it only with a prompt');
+  const projectRead = artifactAgent && ctx.projectPath ? projectReadOnlyRules(ctx.projectPath) : undefined;
+  if (artifactAgent && ctx.projectPath && !projectRead) warnings.push('The project folder cannot be named in a permission rule, so the artifact agent reads it only with a prompt');
   // Agents can never pre-approve edits to the files that widen their own permissions (SEC-12).
-  // The project deny rules go here and not in --disallowedTools: a path with a space must not split.
-  args.push('--settings', JSON.stringify({ permissions: { ask: PROTECTED_EDIT_RULES, ...(projectDeny ? { deny: projectDeny } : {}) } }));
+  // The project rules go here and not in --allowedTools / --disallowedTools: a path with a space must not split.
+  args.push('--settings', JSON.stringify({ permissions: { ask: PROTECTED_EDIT_RULES, ...(projectRead ? projectRead : {}) } }));
 
   // MCP config and the permission prompt tool
   if (ctx.mcpConfigPath) {
@@ -1064,7 +1069,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       ? [boardPlanContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}) })]
       : [
     spec.artifactId
-      ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}), ...(projectDeny ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
+      ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
       : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
@@ -1110,8 +1115,6 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     else warnings.push('This CLI has no --tools flag; the planning agent relies on its deny rules');
     if (ctx.projectPath) args.push('--add-dir', ctx.projectPath);
   }
-  // An artifact agent reads the project without a prompt; its edit tools are denied there (above).
-  if (projectDeny) args.push('--add-dir', ctx.projectPath!);
   if (!reviewer && !planner && ctx.trusted === false && ctx.projectRules?.allow.length) warnings.push('Untrusted project: .oide/permissions.json allow rules ignored');
   // Rules come from .oide/ files and settings: drop any that could split into extra rules.
   const badAllow = allow.filter((r) => !isValidPermissionRule(r));
