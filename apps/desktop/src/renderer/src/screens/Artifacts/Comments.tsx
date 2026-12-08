@@ -84,7 +84,20 @@ function ToolToggle({ on, label, keyHint, icon, title, hintId, disabledReason, o
  * The preview toolbar's tool switch: Select (V, designs only) | Comment (C). At most one is on; a
  * click on the one that is on turns it off (as Esc does).
  */
-export function PreviewToolSwitch({ tool, onTool, select, disabledReason }: { tool: PreviewTool | null; onTool: (tool: PreviewTool | null) => void; select: boolean; disabledReason?: string }) {
+export function PreviewToolSwitch({
+  tool,
+  onTool,
+  select,
+  disabledReason,
+  commentDisabledReason,
+}: {
+  tool: PreviewTool | null;
+  onTool: (tool: PreviewTool | null) => void;
+  select: boolean;
+  disabledReason?: string;
+  /** Comment only (Select stays on): the preview shows unsaved edits, which comments cannot point at. */
+  commentDisabledReason?: string;
+}) {
   const hintId = useId();
   const toggle = (t: PreviewTool) => onTool(tool === t ? null : t);
   return (
@@ -92,10 +105,10 @@ export function PreviewToolSwitch({ tool, onTool, select, disabledReason }: { to
       {select && (
         <ToolToggle on={tool === 'select'} label="Select" keyHint="V" icon={<SelectIcon />} title="Click an element to inspect its size, layout, type and colours" hintId={hintId} disabledReason={disabledReason} onClick={() => toggle('select')} />
       )}
-      <ToolToggle on={tool === 'comment'} label="Comment" keyHint="C" icon={<CommentIcon />} title="Point at the preview and say what should change" hintId={hintId} disabledReason={disabledReason} onClick={() => toggle('comment')} />
-      {disabledReason && (
+      <ToolToggle on={tool === 'comment'} label="Comment" keyHint="C" icon={<CommentIcon />} title="Point at the preview and say what should change" hintId={hintId} disabledReason={disabledReason ?? commentDisabledReason} onClick={() => toggle('comment')} />
+      {(disabledReason ?? commentDisabledReason) && (
         <span id={hintId} className="sr-only">
-          {disabledReason}
+          {disabledReason ?? commentDisabledReason}
         </span>
       )}
     </div>
@@ -184,6 +197,11 @@ export interface DesignCommentPreviewProps {
   meta: ArtifactMeta;
   saved: { version: number; content: string };
   dirty: boolean;
+  /**
+   * Live preview of unsaved edits (draftStore.ts `usePreviewDraftRev`): set, the frame shows the
+   * draft and reloads on each new number. Pins are not drawn on it (they point at saved elements).
+   */
+  draftRev?: number;
   /** The Preview toolbar's tool (Select or Comment), or null for the plain preview. */
   tool: PreviewTool | null;
   onTool: (tool: PreviewTool | null) => void;
@@ -206,11 +224,15 @@ export interface DesignCommentPreviewProps {
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
-/** The design preview (saved version) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage }: DesignCommentPreviewProps) {
+/** The design preview (saved version, or the live draft) with the picker wired in, and the Design panel while selecting. */
+export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const pins = useMarkerPins(meta.id);
+  const savedPins = useMarkerPins(meta.id);
+  // Another page (a Canvas frame) shows its saved version: the live draft is the entry's view.
+  const drafting = draftRev !== undefined && !openPage;
+  // The comments' markers point at elements of the saved version: not drawn on a draft.
+  const pins = useMemo(() => (drafting ? [] : savedPins), [drafting, savedPins]);
   const [page, setPage] = useState('');
   const [picked, setPicked] = useState<PreviewPicked | null>(null);
   const [selection, setSelection] = useState<PreviewSelected | null>(null);
@@ -243,8 +265,8 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
   const running = check?.status === 'running';
   useEffect(() => onChecking?.(running), [running, onChecking]);
 
-  const live = useRef({ tool, pins, page, check });
-  live.current = { tool, pins, page, check };
+  const live = useRef({ tool, pins, page, check, drafting });
+  live.current = { tool, pins, page, check, drafting };
   /** Telemetry: the first select and the first measure of each time Select is on. */
   const tracked = useRef({ select: false, measure: false });
 
@@ -279,7 +301,7 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
         if (c?.status !== 'running' || m.id !== c.id) return;
         setCheck({ id: c.id, status: 'done', result: m });
         setAdded(new Set());
-        trackDesignCheck(findingCounts(m.findings), m.truncated);
+        trackDesignCheck(findingCounts(m.findings), m.truncated, live.current.drafting);
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
@@ -399,7 +421,7 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
     <div className="flex-1 min-w-0 min-h-0 flex">
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} page={openPage} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} page={openPage} />
         {check && (
           <CheckFindings
             state={check}
@@ -431,8 +453,10 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
           ? 'Click a part of the page to comment on it. Esc stops.'
           : selecting
             ? 'Click an element to inspect it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
-            : dirty
-              ? `Showing v${saved.version}. Save to refresh the preview.`
+            : drafting && pickable
+              ? 'Previewing your unsaved changes.'
+              : dirty
+                ? `Showing v${saved.version}. Save to refresh the preview.`
               : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
       </span>
     </div>

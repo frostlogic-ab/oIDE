@@ -46,7 +46,7 @@ import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
-import { useArtifactDrafts } from './draftStore';
+import { useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
 import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
@@ -260,6 +260,14 @@ export function Viewer({
   });
   const anyDirty = dirty || file.dirty;
 
+  // Live preview of unsaved design edits (draftStore.ts): main previews the entry's and the open
+  // file's unsaved text, sent a moment after typing stops; dropped on save, discard and close.
+  const livePreview = kind === 'design' && !extType && !meta.brokenImport && meta.version > 0;
+  usePreviewDraftPush(meta.id, livePreview ? draftEntry.current : null, dirty ? draft : null, meta.version);
+  usePreviewDraftPush(meta.id, livePreview && otherPath && file.base ? otherPath : null, file.dirty ? file.draft : null, meta.version);
+  const draftRev = usePreviewDraftRev(meta.id);
+  const onDraft = livePreview && draftRev !== undefined;
+
   // An artifacts.changed reload brought a newer version: ours, someone else's, or a conflict.
   useEffect(() => {
     const incoming = {
@@ -372,9 +380,14 @@ export function Viewer({
   const canComment = (mode === 'preview' || mode === 'canvas') && kind !== 'whiteboard' && !extType;
   const canSize = mode === 'preview' && kind === 'design' && !extType;
   const commentBlocked = kind === 'design' && !pickable ? 'Comments and Select need the live preview, which the desktop app serves for the saved version.' : undefined;
+  // Comments point at elements of the saved version: off while the preview shows unsaved edits.
+  // (Only the entry's Preview shows them: Canvas frames and another page opened in Preview are saved.)
+  const commentOnDraft = onDraft && mode === 'preview' && !previewPage ? 'The preview shows your unsaved changes. Save them to comment on the page.' : undefined;
+  const shownTool = commentBlocked || (tool === 'comment' && commentOnDraft) ? null : tool;
   // V / C switch the tool (a second press turns it off); not while typing (the keymap leaves fields alone).
   const toolKey = (t: PreviewTool) => {
     if (t === 'select' && kind !== 'design') return;
+    if (t === 'comment' && commentOnDraft) return;
     setTool((cur) => (cur === t ? null : t));
   };
   const canCheck = canComment && mode === 'preview' && kind === 'design';
@@ -615,7 +628,7 @@ export function Viewer({
             busy={saving}
             entryDirty={dirty}
             onOpenOn={(p) => void openOn(p)}
-            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
+            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
           />
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
@@ -642,7 +655,7 @@ export function Viewer({
           )}
           <span className="flex-1" />
           {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
-          {canComment && <PreviewToolSwitch tool={commentBlocked ? null : tool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} />}
+          {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} />}
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
         <Suspense fallback={<Loading />}>
@@ -684,7 +697,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={commentBlocked ? null : tool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
             ))}
           {mode === 'canvas' &&
             (multi && !files ? (
@@ -954,7 +967,8 @@ function Banner({
 }
 
 /**
- * Doc: live render of the draft. Design: the saved version in the sandboxed frame (reloads on save).
+ * Doc: live render of the draft. Design: the sandboxed frame, on the saved version (reloads on save)
+ * or, with `draftRev`, on the unsaved edits main previews (reloads on each new draft).
  * Both take comments while the Comment tool is on; a design is inspected with Select (Comments.tsx).
  */
 function PreviewPane({
@@ -963,6 +977,7 @@ function PreviewPane({
   draft,
   saved,
   dirty,
+  draftRev,
   tool,
   onTool,
   onPickable,
@@ -978,6 +993,7 @@ function PreviewPane({
   draft: string;
   saved: { version: number; content: string };
   dirty: boolean;
+  draftRev?: number | undefined;
   tool: PreviewTool | null;
   onTool: (tool: PreviewTool | null) => void;
   onPickable: (pickable: boolean) => void;
@@ -991,7 +1007,7 @@ function PreviewPane({
   page?: string;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
 }
 
 /**
