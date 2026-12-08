@@ -459,7 +459,8 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   toolbar's **Layers** toggle (`aria-pressed`) or **Alt+1** (keymap action `artifacts.layers`; inside
   the frame the picker posts `oide-layers-toggle`). The choice is kept while the app runs
   (`feedbackStore.ts` `layersOpen`). It needs the live preview (main's served page with the picker).
-- **Tree**: while open, the frame watches its page (`oide-tree-watch`) and posts `oide-tree` (the
+- **Tree**: while the panel is open, or the Select tool is on (so the preview's keys below work with
+  the panel closed), the frame watches its page (`oide-tree-watch`) and posts `oide-tree` (the
   elements under `body` in document order, at most 2000 and 30 levels deep, `truncated` beyond; again,
   debounced, after any change of the page's elements, and on each page load). Each row: a chevron, an
   icon per kind (frame/section, text, image, button, field, SVG: `frame`, `text`, `image`, `button`,

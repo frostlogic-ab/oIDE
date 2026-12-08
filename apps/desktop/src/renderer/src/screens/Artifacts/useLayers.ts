@@ -1,7 +1,8 @@
 /**
  * The Layers panel's wiring (screen-artifacts.md › Layers panel; the panel is LayersPanel.tsx, the
- * pure model layersModel.ts). While the panel is open the frame watches its page (`oide-tree-watch`)
- * and posts `oide-tree`; a row picked here selects that element with the Select tool
+ * pure model layersModel.ts). While the panel is open, or the Select tool is on (so the preview's
+ * Layers keys work with the panel closed), the frame watches its page (`oide-tree-watch`) and posts
+ * `oide-tree`; a row picked here selects that element with the Select tool
  * (`oide-select-node`), and the Select tool's selection (`oide-selected` with `node`) marks its row.
  * Actions (the row menu, the panel's keys, the frame's keys: `oide-layers-key`) and drops become
  * structural edits through useDesignEditing.ts (`onStructure`): pending, undoable and saved like the
@@ -41,21 +42,23 @@ export function useLayers({ open, onOpen, pickable, post, selection, onDeselect,
   const [tree, setTree] = useState<PreviewTree | null>(null);
   /** A row was picked here: the frame's answer is the Select tool's selection even before the tool shows as on. */
   const expectSelect = useRef(false);
-  const live = useRef({ tree, selection, page, tool, open });
-  live.current = { tree, selection, page, tool, open };
+  /** The frame reports its tree while the panel shows it or Select is on (the preview's Layers keys act on the selection's row). */
+  const watching = pickable && (open || tool === 'select');
+  const live = useRef({ tree, selection, page, tool, open, watching });
+  live.current = { tree, selection, page, tool, open, watching };
 
-  // Watch the page while the panel is open (again on each page load: `onReady`).
+  // Watch the page (again on each page load: `onReady`).
   useEffect(() => {
     if (!pickable) return;
-    post({ type: 'oide-tree-watch', on: open });
-    if (!open) setTree(null);
-  }, [open, pickable, post]);
+    post({ type: 'oide-tree-watch', on: watching });
+    if (!watching) setTree(null);
+  }, [watching, pickable, post]);
   const onReady = useCallback(() => {
     setTree(null);
-    if (live.current.open) post({ type: 'oide-tree-watch', on: true });
+    if (live.current.watching) post({ type: 'oide-tree-watch', on: true });
   }, [post]);
   const onTree = useCallback((m: PreviewTree) => {
-    if (live.current.open) setTree(m);
+    if (live.current.watching) setTree(m);
   }, []);
   /** Whether an `oide-selected` comes from a row picked here (accepted with the tool still switching on). */
   const takeSelect = useCallback(() => {
@@ -113,7 +116,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, onDeselect,
     (action: LayersAction) => {
       const i = live.current.selection?.node;
       if (i === undefined) {
-        toast(live.current.open ? 'That element is not in Layers.' : 'Open Layers (Alt+1) to restructure the page from the preview.', 'info');
+        toast('That element is not in Layers (more than 2000 elements, or deeper than 30).', 'info');
         return;
       }
       act(action, i);

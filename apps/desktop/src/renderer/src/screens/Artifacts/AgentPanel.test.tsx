@@ -1273,10 +1273,12 @@ describe('Select and Design panel', () => {
       expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
       expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
       expect(designPanel()).toBeNull();
-      expect(toFrame.mock.calls.map((c) => c[0])).toEqual([
+      expect(toFrame.mock.calls.map((c) => c[0]).filter((m) => (m as { type: string }).type !== 'oide-tree-watch')).toEqual([
         { type: 'oide-select-mode', on: false },
         { type: 'oide-pick-mode', on: true },
       ]);
+      // Select off and Layers closed: the frame stops reporting its tree.
+      expect(toFrame).toHaveBeenCalledWith({ type: 'oide-tree-watch', on: false }, '*');
       // A selection while commenting is ignored.
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(commentBtn.getAttribute('aria-pressed')).toBe('false');
@@ -1887,6 +1889,27 @@ describe('Layers panel (designs)', () => {
     expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
     fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
     expect(calls('artifacts.applyDesignEdits')).toHaveLength(0);
+  });
+
+  it("the preview's Layers keys act on the selection with the panel closed (the frame reports its tree while Select is on)", async () => {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-tree-watch', on: true }, '*');
+    expect(screen.queryByRole('complementary', { name: 'Layers' })).toBeNull();
+    post(TREE, frame.contentWindow);
+    post(selected(3, { tag: 'h2' }), frame.contentWindow);
+    post({ type: 'oide-layers-key', action: 'group' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:90'], ref: 'index.html:n1' }, '*');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
   });
 
   it('Alt+1 shows and hides the panel, from the view and from inside the frame', async () => {

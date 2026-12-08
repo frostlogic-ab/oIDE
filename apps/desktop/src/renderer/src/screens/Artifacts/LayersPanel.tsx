@@ -57,11 +57,14 @@ export function LayersPanel({ tree, selected, onSelect, onAction, onRename, onDr
 
   /** The row with the roving tab stop (follows the selection). */
   const [focus, setFocus] = useState<number | null>(null);
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (selected !== null) setFocus(selected);
+    if (selected === null) return;
+    setFocus(selected);
+    // Selected in the preview: its row comes into view (once its ancestors have opened).
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-row="${selected}"]`)?.scrollIntoView?.({ block: 'nearest' }));
   }, [selected]);
   const focusRow = focus !== null && rows.includes(focus) ? focus : (rows[0] ?? null);
-  const list = useRef<HTMLDivElement>(null);
   const moveTo = (i: number | undefined) => {
     if (i === undefined) return;
     setFocus(i);

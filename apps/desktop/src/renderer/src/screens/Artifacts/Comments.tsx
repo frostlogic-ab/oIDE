@@ -354,7 +354,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       } else if (m.type === 'oide-tool') {
         if (now) onTool(m.tool);
       } else if (m.type === 'oide-selected') {
-        if (now !== 'select' && !layersRef.current.takeSelect()) return;
+        const fromLayers = layersRef.current.takeSelect();
+        if (now !== 'select' && !fromLayers) return;
         setPage(m.page);
         setSelection(m);
         setMeasure(null);
