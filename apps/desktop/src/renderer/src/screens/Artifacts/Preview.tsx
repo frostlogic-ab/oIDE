@@ -18,7 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { looksLikeReact, PreviewPickerMessage, type ArtifactKind } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
-import { renderMarkdown } from '../../lib/markdown';
+import { headingId, renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
 import { HostPromptBar, useHostPrompts } from './HostPrompt';
@@ -52,6 +52,19 @@ export function MarkdownView({
         if (!a) return;
         e.preventDefault();
         const href = a.getAttribute('href') ?? '';
+        // A link to a heading of the doc (`#install`, GitHub-style) scrolls to it.
+        if (href.startsWith('#') && href.length > 1) {
+          let want = href.slice(1);
+          try {
+            want = decodeURIComponent(want);
+          } catch {
+            /* keep it as written */
+          }
+          const root = e.currentTarget;
+          const el = root.querySelector(`#${CSS.escape(headingId(want))}`) ?? root.querySelector(`#${CSS.escape(`oide-h-${want}`)}`);
+          el?.scrollIntoView?.({ block: 'start' });
+          return;
+        }
         // Main refuses hosts off the allow-list: say so rather than a click that does nothing.
         if (/^https:\/\//i.test(href))
           void oide.invoke('shell.openExternal', { url: href }).catch((err: unknown) => toast(`Could not open ${href}: ${ipcErrorMessage(err)}`, 'error'));

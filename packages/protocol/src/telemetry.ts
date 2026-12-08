@@ -1125,6 +1125,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  doc_outline_jump: def({
+    from: 'renderer',
+    question: "Do people move around long doc artifacts with the Preview's Outline, and how long are the docs they use it on (their number of headings)?",
+    props: z.object({ headings: CountBucket }),
+  }),
   artifact_compare_opened: def({
     from: 'renderer',
     question:

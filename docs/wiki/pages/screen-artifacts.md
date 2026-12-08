@@ -146,6 +146,19 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
   Home / End): docs **Preview | Code | Compare**, designs **Preview | Canvas | Code | Compare** (Canvas, below), whiteboards **Board | Compare**; and,
   on Preview of a doc or design, the **Comment** toggle (point and comment, below). On Preview of a
+  doc with three headings or more, an **Outline** menu button right after the View switch
+  (`DocOutline.tsx`, the shared `Menu`): the doc's headings in order, indented by level (the top level
+  in bold), each scrolling the Preview to its heading (smooth unless reduced motion) and putting focus
+  on it; a pick reports `doc_outline_jump` (how many headings the doc has, as a bucket). Headings carry
+  stable ids for this (`lib/markdown.ts`: `oide-h-` and the GitHub-style slug of their text, `-1`,
+  `-2` … on a repeat; `docHeadings` lists the same ids from the source), and a link to `#heading` in a
+  doc scrolls to it. A doc's Preview, and card bodies, render tables in a box that is never wider than
+  the Preview: columns share the width (text breaks between words, inline code at the break points
+  `lib/markdown.ts` adds after `/` and `_` and before `.`, so a path wraps instead of widening its
+  cell); a table that still does not fit scrolls sideways in its own box, never the page; a long one
+  scrolls in a box at most 70% of the window high with its header row sticky; tables of four rows or
+  more have light zebra rows. Inline code outside tables wraps anywhere if it must; fenced code keeps
+  its lines and scrolls (`artifacts.css`). On Preview of a
   design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
   **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
   width the page is laid out at ("390 px"; at Fit the pane's width). A fixed size renders the
@@ -314,7 +327,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
-    (`data-oide-pin`, drawn by CSS).
+    (`data-oide-pin`, drawn by CSS); a table's go on its outer box (`pinTarget`), since the box that
+    scrolls it would clip them.
   - **Feedback** tray (Agent panel, above the composer, only when there are pins): "N comments"
     (resolved ones not counted), then each pin not sent yet: a checkbox (ticked by default, "Send
     comment N"), its number, where, the quoted text, the comment, **Edit** (inline, Save / Cancel)
