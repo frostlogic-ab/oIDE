@@ -151,6 +151,12 @@ export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'm
   send({ type: 'event', name: 'artifact_preview_size', props: { size } });
 }
 
+/** An artifact's Compare opened, or its Visual | Code switch changed: which view, and the artifact's kind. Never the artifact or its versions. */
+export function trackArtifactCompareOpened(view: 'visual' | 'code', kind: ArtifactKind): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_compare_opened', props: { view, kind } });
+}
+
 /** A design's Canvas view opened: how many frames it shows (bucketed). Never the artifact, its pages or sizes. */
 export function trackDesignCanvasOpened(frames: number): void {
   if (!usageOn()) return;

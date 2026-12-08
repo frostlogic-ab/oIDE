@@ -78,6 +78,9 @@ export const NET_SOURCE = String.raw`(function () {
  * - `{ type: 'oide-set-vars', vars: [{ name, value }] }` (Design panel › Styles): sets custom properties
  *   (`--name` only, at most 200, values up to 200 characters without `; { } < >`) on the page's root
  *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
+ * - `{ type: 'oide-scroll-sync', on: true }` (Compare › Visual): each scroll of the page posts
+ *   `oide-scroll` (the document's scroll offset in CSS pixels); `{ type: 'oide-scroll-to', x, y }`
+ *   scrolls it there without posting that scroll back.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -109,6 +112,30 @@ export const PICKER_SOURCE = String.raw`(function () {
   var pins = [];
   var marks = [];
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
+  // Compare › Visual: the page's scroll offset goes to the parent, which scrolls the other frame.
+  // An offset the parent set is not echoed back (the two frames would chase each other).
+  var scrollSync = false;
+  var scrollQueued = false;
+  var applied = null;
+  function scrollPx(v) { return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(10000000, v)) : 0; }
+  function scrollToPx(x, y) {
+    try { window.scrollTo(scrollPx(x), scrollPx(y)); } catch (e) { /* old engine */ }
+    applied = { x: window.scrollX || 0, y: window.scrollY || 0 };
+  }
+  function onScroll() {
+    if (!scrollSync || scrollQueued) return;
+    scrollQueued = true;
+    var send = function () {
+      scrollQueued = false;
+      var x = scrollPx(window.scrollX || 0);
+      var y = scrollPx(window.scrollY || 0);
+      if (applied && Math.abs(applied.x - x) < 2 && Math.abs(applied.y - y) < 2) return;
+      applied = null;
+      post({ type: 'oide-scroll', x: x, y: y });
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(send);
+    else setTimeout(send, 16);
+  }
   function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).slice(0, 500); } catch (e) { return ''; } }
   function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
   function ours(el) { return !!(el && el.closest && el.closest('[data-oide-picker]')); }
@@ -580,6 +607,8 @@ export const PICKER_SOURCE = String.raw`(function () {
       post({ type: 'oide-check-result', id: id, page: page(), findings: res.findings, truncated: res.truncated, viewport: { w: res.vw, h: window.innerHeight || 1 } });
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
+    else if (d.type === 'oide-scroll-sync') scrollSync = d.on === true;
+    else if (d.type === 'oide-scroll-to' && scrollSync) scrollToPx(d.x, d.y);
   });
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('pointerdown', swallow, true);
@@ -590,6 +619,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   document.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', endMeasure);
   window.addEventListener('scroll', reposition, true);
+  window.addEventListener('scroll', onScroll);
   window.addEventListener('resize', reposition);
   // React designs render after load: draw the pins again once the page has settled.
   window.addEventListener('load', function () { setTimeout(drawPins, 300); });

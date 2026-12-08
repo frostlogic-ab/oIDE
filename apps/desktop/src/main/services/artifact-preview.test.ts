@@ -625,3 +625,56 @@ describe('ARTIFACT_CSP (ADR 0015)', () => {
     }
   });
 });
+
+describe('picker: synced scroll (Compare › Visual)', () => {
+  /** jsdom does not scroll: scrollTo and a user scroll set scrollX / scrollY on the window. */
+  function scrollable(p: ReturnType<typeof pickerPage>) {
+    const w = p.win as unknown as { scrollX: number; scrollY: number; scrollTo: (x: number, y: number) => void };
+    let at = { x: 0, y: 0 };
+    Object.defineProperty(w, 'scrollX', { get: () => at.x });
+    Object.defineProperty(w, 'scrollY', { get: () => at.y });
+    const scroll = (x: number, y: number) => {
+      at = { x, y };
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+    };
+    w.scrollTo = vi.fn((x: number, y: number) => scroll(x, y));
+    return { scroll, scrollTo: w.scrollTo };
+  }
+  const frame = () => new Promise((r) => setTimeout(r, 40));
+
+  it('posts nothing on scroll until the parent turns sync on, then the offset, and it parses', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    s.scroll(0, 120);
+    await frame();
+    expect(p.of('oide-scroll')).toEqual([]);
+    p.send({ type: 'oide-scroll-sync', on: true });
+    s.scroll(0, 300);
+    await frame();
+    expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 300 });
+    expect(PreviewPickerMessage.safeParse(p.last('oide-scroll')).success).toBe(true);
+    p.send({ type: 'oide-scroll-sync', on: false });
+    s.scroll(0, 400);
+    await frame();
+    expect(p.of('oide-scroll')).toHaveLength(1);
+  });
+
+  it('scrolls to the offset the parent sends without posting it back, and clamps bad numbers', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    p.send({ type: 'oide-scroll-to', x: 0, y: 50 });
+    expect(s.scrollTo).not.toHaveBeenCalled();
+    p.send({ type: 'oide-scroll-sync', on: true });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 500 });
+    await frame();
+    expect(s.scrollTo).toHaveBeenLastCalledWith(0, 500);
+    expect(p.of('oide-scroll')).toEqual([]);
+    p.send({ type: 'oide-scroll-to', x: 'a', y: -20 });
+    expect(s.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    // The person scrolls on from there: that is posted.
+    await frame();
+    s.scroll(0, 640);
+    await frame();
+    expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 640 });
+  });
+});

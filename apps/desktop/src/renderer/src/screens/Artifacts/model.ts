@@ -106,10 +106,15 @@ export function clockTime(ts: number, now = Date.now()): string {
 
 /** "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". */
 export function versionLabel(v: ArtifactVersion, agentTitle: (id: string) => string | undefined, now = Date.now()): string {
+  const note = v.note && !/^edited by you$/i.test(v.note) ? ` · ${v.note.charAt(0).toLowerCase()}${v.note.slice(1)}` : '';
+  return `${versionShortLabel(v, agentTitle)}${note} · ${clockTime(v.ts, now)}`;
+}
+
+/** "v3 · edited by you", "v5 · Retry policy agent": a version and who wrote it (Compare › Visual's frame labels). */
+export function versionShortLabel(v: Pick<ArtifactVersion, 'version' | 'author'>, agentTitle: (id: string) => string | undefined): string {
   const agentId = v.author.startsWith('agent:') ? v.author.slice(6) : undefined;
   const who = agentId ? `${agentTitle(agentId) ?? agentId} agent` : v.author === 'user' ? 'edited by you' : v.author === BOARD_OIDE_AUTHOR ? BOARD_OIDE_AUTHOR_NAME : v.author;
-  const note = v.note && !/^edited by you$/i.test(v.note) ? ` · ${v.note.charAt(0).toLowerCase()}${v.note.slice(1)}` : '';
-  return `v${v.version} · ${who}${note} · ${clockTime(v.ts, now)}`;
+  return `v${v.version} · ${who}`;
 }
 
 const CLAUDE_HOSTS = ['claude.ai', 'claude.site'];

@@ -113,7 +113,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'agents.deletePermanently':
       return { deleted: true };
     case 'artifacts.previewUrl':
-      return { url: `oide-artifact://${i.id}/index.html` };
+      return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${String(i.version)}/index.html` : `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
       return startAgent(i);
     case 'agents.events':
@@ -771,6 +771,29 @@ describe('History (the artifact\'s conversations)', () => {
     fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
     await rowsOf();
     expect(within(panel()).getByRole('button', { name: 'Compare v1 with v3 (Add a summary)' })).toBeTruthy();
+  });
+
+  it("on a design, a row's Compare opens Visual: both versions rendered, and it is counted", async () => {
+    setup();
+    archivedList = archivedList.map((a) => ({ ...a, artifactId: 'a-site' }));
+    arts['a-site'] = { meta: meta('a-site', 'Pricing page', 'design', { version: 7 }), content: '<main><h2>Pricing that scales</h2></main>' };
+    const viewer = await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Compare v3 with v4 (Shorten the intro)' }));
+    const as = await within(viewer).findByRole('radiogroup', { name: 'Compare as' }, { timeout: 5000 });
+    expect(within(as).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(within(viewer).getByTitle('Preview of Pricing page, v3').getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/3/index.html'));
+    expect(within(viewer).getByTitle('Preview of Pricing page, v4').getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/4/index.html');
+    expect(within(viewer).getByTestId('compare-to').textContent).toMatch(/^To v4 · .+ agent$/);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_compare_opened', props: { view: 'visual', kind: 'design' } });
+    // From Code, another row's Compare opens Visual again.
+    fireEvent.click(within(as).getByRole('radio', { name: 'Code' }));
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_compare_opened', props: { view: 'code', kind: 'design' } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Compare v1 with v3 (Add a summary)' }));
+    await waitFor(() => expect(within(within(viewer).getByRole('radiogroup', { name: 'Compare as' })).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true'));
   });
 
   it('Delete on an ended row deletes it permanently (main asks natively)', async () => {

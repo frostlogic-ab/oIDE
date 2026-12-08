@@ -112,6 +112,8 @@ let arts: Record<string, Art>;
 let listeners: Map<string, Set<(p: unknown) => void>>;
 let saveError: string | null;
 let listError: string | null;
+/** Main serves preview URLs (the desktop app); off, designs preview inline as in dev:web. */
+let servePreviews: boolean;
 
 function seed() {
   const board = JSON.stringify({ type: 'excalidraw', version: 2, elements: [], appState: {} }, null, 2);
@@ -249,6 +251,9 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       queueMicrotask(() => emit('artifacts.changed', { id: i.id, change: 'saved', version: v, author: 'user' }));
       return a.meta;
     }
+    case 'artifacts.previewUrl':
+      if (!servePreviews) throw new Error('[not_implemented] artifacts.previewUrl');
+      return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${i.version}/index.html` : `oide-artifact://${i.id}/index.html` };
     default:
       throw new Error(`[not_implemented] ${command}`);
   }
@@ -261,6 +266,7 @@ beforeEach(() => {
   seed();
   saveError = null;
   listError = null;
+  servePreviews = false;
   listeners = new Map();
   const bridge: OideBridge = {
     invoke: invoke as unknown as OideBridge['invoke'],
@@ -742,6 +748,138 @@ describe('Rename, delete and compare', () => {
     fireEvent.change(within(viewer).getByLabelText('From'), { target: { value: '2' } });
     fireEvent.change(within(viewer).getByLabelText('To'), { target: { value: '1' } });
     expect(within(viewer).getByTestId('diff-original').textContent).toBe('# Retry\n\nv2 text');
+  });
+});
+
+describe('Compare: Visual for designs', () => {
+  /** Docs site gets a v2 saved by you (v1 is the Retry policy agent's). */
+  const twoVersions = () => {
+    const a = arts['a-site']!;
+    writeSet(a, { ...SITE, 'index.html': { encoding: 'utf8', data: '<h1>Home, roomier</h1>' } }, 'index.html', 'user', 'Edited by you');
+    servePreviews = true;
+  };
+  const openCompare = async () => {
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Docs site/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+    return screen.findByRole('region', { name: /\(open\)/ });
+  };
+  const frameOf = (viewer: HTMLElement, version: number) =>
+    waitFor(() => {
+      const f = within(viewer).getByTitle(`Preview of Docs site, v${version}`) as HTMLIFrameElement;
+      if (!f.getAttribute('src')) throw new Error('no URL yet');
+      return f;
+    });
+
+  it("a design's Compare opens on Visual: two frames on the From and To versions' URLs, labelled; Code shows the diff", async () => {
+    twoVersions();
+    const viewer = await openCompare();
+    const as = await within(viewer).findByRole('radiogroup', { name: 'Compare as' });
+    expect(within(as).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    expect((await frameOf(viewer, 1)).getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/1/index.html');
+    expect((await frameOf(viewer, 2)).getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/2/index.html');
+    expect(calls('artifacts.previewUrl')).toEqual(expect.arrayContaining([{ id: 'a-site', version: 1 }, { id: 'a-site', version: 2 }]));
+    expect(within(viewer).getByTestId('compare-from').textContent).toContain('v1 · Retry policy agent');
+    expect(within(viewer).getByTestId('compare-to').textContent).toContain('v2 · edited by you');
+    expect(within(viewer).queryByTestId('diff')).toBeNull();
+    // The From / To selects stay and change the frames.
+    fireEvent.change(within(viewer).getByLabelText('From'), { target: { value: '2' } });
+    fireEvent.change(within(viewer).getByLabelText('To'), { target: { value: '1' } });
+    expect((await frameOf(viewer, 2)).closest('[data-testid="compare-from"]')).toBeTruthy();
+
+    fireEvent.click(within(as).getByRole('radio', { name: 'Code' }));
+    await waitFor(() => expect(within(viewer).getByTestId('diff-original').textContent).toBe('<h1>Home, roomier</h1>'));
+    expect(within(viewer).getByTestId('diff-modified').textContent).toBe(SITE['index.html']!.data);
+    expect(within(viewer).queryByTitle(/Preview of Docs site, v/)).toBeNull();
+  });
+
+  it('Overlay stacks the two with a divider that ← / → move by 5%', async () => {
+    twoVersions();
+    const viewer = await openCompare();
+    await frameOf(viewer, 1);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Overlay' }));
+    const divider = within(viewer).getByRole('slider', { name: 'Overlay divider' });
+    expect(divider.getAttribute('aria-valuenow')).toBe('50');
+    const from = within(viewer).getByTestId('compare-from');
+    expect(from.style.clipPath).toBe('inset(0px 50% 0px 0px)');
+    fireEvent.keyDown(divider, { key: 'ArrowRight' });
+    expect(divider.getAttribute('aria-valuenow')).toBe('55');
+    expect(from.style.clipPath).toBe('inset(0px 45% 0px 0px)');
+    fireEvent.keyDown(divider, { key: 'ArrowLeft' });
+    fireEvent.keyDown(divider, { key: 'ArrowLeft' });
+    expect(divider.getAttribute('aria-valuenow')).toBe('45');
+    fireEvent.keyDown(divider, { key: 'End' });
+    fireEvent.keyDown(divider, { key: 'ArrowRight' });
+    expect(divider.getAttribute('aria-valuenow')).toBe('100');
+    // The labels name both versions; the frames did not reload (same elements, same URLs).
+    expect(viewer.textContent).toContain('v1 · Retry policy agent');
+    expect(viewer.textContent).toContain('v2 · edited by you');
+    expect(calls('artifacts.previewUrl').filter((c) => c.version !== undefined)).toHaveLength(2);
+  });
+
+  it('syncs scroll: a frame that scrolls moves the other one; a frame that loads joins at that offset', async () => {
+    twoVersions();
+    const viewer = await openCompare();
+    const a = (await frameOf(viewer, 1)).contentWindow!;
+    const b = (await frameOf(viewer, 2)).contentWindow!;
+    const toA = vi.spyOn(a, 'postMessage');
+    const toB = vi.spyOn(b, 'postMessage');
+    const from = (source: Window, data: unknown) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+    from(a, { type: 'oide-picker-ready', page: 'index.html' });
+    expect(toA).toHaveBeenCalledWith({ type: 'oide-scroll-sync', on: true }, '*');
+    from(a, { type: 'oide-scroll', x: 0, y: 420 });
+    expect(toB).toHaveBeenLastCalledWith({ type: 'oide-scroll-to', x: 0, y: 420 }, '*');
+    from(b, { type: 'oide-picker-ready', page: 'index.html' });
+    expect(toB).toHaveBeenCalledWith({ type: 'oide-scroll-sync', on: true }, '*');
+    expect(toB).toHaveBeenLastCalledWith({ type: 'oide-scroll-to', x: 0, y: 420 }, '*');
+    // Untrusted input: a malformed message, or one from another window, moves nothing.
+    toA.mockClear();
+    from(b, { type: 'oide-scroll', x: 0, y: -5 });
+    from(window, { type: 'oide-scroll', x: 0, y: 10 });
+    expect(toA).not.toHaveBeenCalled();
+  });
+
+  it('offers your unsaved changes only in Code (a draft is not served)', async () => {
+    twoVersions();
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Mine</h1>' } });
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Compare' }));
+    const as = await within(viewer).findByRole('radiogroup', { name: 'Compare as' });
+    expect(within(as).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    const optionsOf = (label: string) => Array.from((within(viewer).getByLabelText(label) as HTMLSelectElement).options).map((o) => o.textContent);
+    expect(optionsOf('To').some((o) => o === 'Your unsaved changes')).toBe(false);
+    expect((within(viewer).getByLabelText('To') as HTMLSelectElement).value).toBe('2');
+    fireEvent.click(within(as).getByRole('radio', { name: 'Code' }));
+    expect(optionsOf('To')).toContain('Your unsaved changes');
+  });
+
+  it('opens on Code when asked to compare your unsaved changes (the conflict banner)', async () => {
+    servePreviews = true;
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Mine</h1>' } });
+    agentWritesFiles('a-site', { 'index.html': '<h1>Theirs</h1>' });
+    fireEvent.click(within(await within(viewer).findByRole('alert')).getByRole('button', { name: 'Compare' }));
+    await waitFor(() => expect(within(viewer).getByTestId('diff-modified').textContent).toBe('<h1>Mine</h1>'));
+    expect(within(within(viewer).getByRole('radiogroup', { name: 'Compare as' })).getByRole('radio', { name: 'Code' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it("docs and whiteboards keep today's Compare: the diff, no Visual switch", async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    agentWrites('a-board', JSON.stringify({ type: 'excalidraw', version: 2, elements: [{ id: 'x' }], appState: {} }));
+    servePreviews = true;
+    render(<ArtifactsScreen />);
+    for (const title of [/Webhook retry design/, /Session lifecycle/]) {
+      fireEvent.click(await screen.findByRole('button', { name: title }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+      const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+      await within(viewer).findByTestId('diff');
+      expect(within(viewer).queryByRole('radiogroup', { name: 'Compare as' })).toBeNull();
+      expect(within(viewer).queryByRole('slider')).toBeNull();
+      expect(viewer.querySelector('iframe')).toBeNull();
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Artifacts' }));
+      await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
+    }
+    expect(calls('artifacts.previewUrl').filter((c) => c.version !== undefined)).toEqual([]);
   });
 });
 

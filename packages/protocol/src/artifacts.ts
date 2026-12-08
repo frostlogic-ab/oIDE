@@ -704,6 +704,17 @@ export type PreviewMeasure = z.infer<typeof PreviewMeasure>;
 /** The tools of a design's Preview toolbar. */
 export const PreviewTool = z.enum(['select', 'comment']);
 export type PreviewTool = z.infer<typeof PreviewTool>;
+/**
+ * Compare › Visual (synced scroll): the page scrolled, while the parent turned scroll sync on
+ * (`{ type: 'oide-scroll-sync', on: true }`). The document's scroll offset in CSS pixels; the parent
+ * scrolls the other version's frame to it (`{ type: 'oide-scroll-to', x, y }`).
+ */
+export const PreviewScroll = z.object({
+  type: z.literal('oide-scroll'),
+  x: z.number().finite().min(0).max(10_000_000),
+  y: z.number().finite().min(0).max(10_000_000),
+});
+export type PreviewScroll = z.infer<typeof PreviewScroll>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
   /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
@@ -718,6 +729,7 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-measure-end') }),
   /** V or C pressed inside the frame while a tool is on: switch to that tool. */
   z.object({ type: z.literal('oide-tool'), tool: PreviewTool }),
+  PreviewScroll,
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 
