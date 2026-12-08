@@ -381,11 +381,16 @@ export class TelemetryObservers {
         return;
       }
       case 'artifacts.create': {
-        // Never the title: the kind and where it lives only.
+        // Never the title: the kind, where it lives and what it started from only.
         const out = output as { kind?: unknown; location?: unknown };
         const kind = out.kind;
         if (kind !== 'design' && kind !== 'doc' && kind !== 'whiteboard' && kind !== 'board') return;
-        this.sink.track('artifact_created', { kind, location: out.location === 'repo' ? 'repo' : 'app_data' });
+        const from = (input as { from?: unknown }).from;
+        this.sink.track('artifact_created', {
+          kind,
+          location: out.location === 'repo' ? 'repo' : 'app_data',
+          from: from === 'reference' || from === 'sketch' || from === 'whiteboard' ? from : 'blank',
+        });
         return;
       }
       case 'artifacts.import': {

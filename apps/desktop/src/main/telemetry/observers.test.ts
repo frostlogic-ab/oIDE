@@ -528,14 +528,20 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/acme|github/);
   });
 
-  it('artifact_created gives the kind and where it lives, never the title or project', () => {
+  it('artifact_created gives the kind, where it lives and what it started from, never the title or project', () => {
     const { o, events } = make();
     o.command('artifacts.create', { title: 'Secret plan', kind: 'doc', projectId: 'acme', location: 'repo' }, { kind: 'doc', location: 'repo', title: 'Secret plan', projectId: 'acme' });
     o.command('artifacts.create', { title: 'Secret board', kind: 'board', location: 'app-data' }, { kind: 'board', location: 'app-data', title: 'Secret board' });
     o.command('artifacts.create', { title: 'x', kind: 'doc' }, { kind: 'bogus' });
+    o.command('artifacts.create', { title: 'Secret shop', kind: 'design', projectId: 'acme', location: 'repo', from: 'sketch' }, { kind: 'design', location: 'repo', title: 'Secret shop' });
+    o.command('artifacts.create', { title: 'Secret wb design', kind: 'design', location: 'app-data', from: 'whiteboard' }, { kind: 'design', location: 'app-data' });
+    o.command('artifacts.create', { title: 'Secret ref', kind: 'design', location: 'app-data', from: 'reference' }, { kind: 'design', location: 'app-data' });
     expect(events).toEqual([
-      { name: 'artifact_created', props: { kind: 'doc', location: 'repo' } },
-      { name: 'artifact_created', props: { kind: 'board', location: 'app_data' } },
+      { name: 'artifact_created', props: { kind: 'doc', location: 'repo', from: 'blank' } },
+      { name: 'artifact_created', props: { kind: 'board', location: 'app_data', from: 'blank' } },
+      { name: 'artifact_created', props: { kind: 'design', location: 'repo', from: 'sketch' } },
+      { name: 'artifact_created', props: { kind: 'design', location: 'app_data', from: 'whiteboard' } },
+      { name: 'artifact_created', props: { kind: 'design', location: 'app_data', from: 'reference' } },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/Secret|acme/);
   });

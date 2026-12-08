@@ -66,6 +66,11 @@ export function useFileDrop(onDrop: (result: DropResult) => void, disabled = fal
   const depth = useRef(0);
   return {
     dragging,
+    /** Ends the drag-over state without handling the drop (another handler took it). */
+    cancel: () => {
+      depth.current = 0;
+      setDragging(false);
+    },
     dropProps: {
       onDragEnter: (e: DragEvent<HTMLElement>) => {
         if (disabled || !hasFiles(e)) return;
