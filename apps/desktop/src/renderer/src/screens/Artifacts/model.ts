@@ -7,12 +7,16 @@ import {
   BOARD_OIDE_AUTHOR,
   BOARD_OIDE_AUTHOR_NAME,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  DESIGN_VARIANTS_DIR,
+  HTML_DESIGN_ENTRY,
   REACT_DESIGN_ENTRY,
   parseBoard,
   classifyClaudeLink,
+  reactVariantPreviewPath,
   type AgentStatus,
   type AgentSummary,
   type ArtifactFile,
+  type ArtifactFileContent,
   type ArtifactKind,
   type ArtifactMeta,
   type ArtifactUse,
@@ -379,6 +383,190 @@ export function fileTree(files: readonly ArtifactFile[]): FileRow[] {
   };
   walk(root, '', 0);
   return rows;
+}
+
+/* ------------------------------------------------------------------ variations */
+
+/**
+ * A design's variation (artifacts.md › Variations): a page under `variants/` beside the untouched entry.
+ * `variants/<name>/index.html` (its folder may hold more files), or one file `variants/<name>.html` /
+ * `.jsx` / `.tsx`. Its one-line description is `variants/<name>/README.md`.
+ */
+export interface DesignVariant {
+  name: string;
+  /** The page the variant is. */
+  page: string;
+  /** The path main serves its preview at: the page, or a React variant's generated page. */
+  previewPath: string;
+  react: boolean;
+  /** Every file that belongs to it (its folder's and its page), sorted: what Discard deletes. */
+  files: string[];
+  readme?: string;
+}
+
+const VARIANT_PREFIX = `${DESIGN_VARIANTS_DIR}/`;
+const REACT_FILE = /\.(jsx|tsx)$/i;
+const VARIANT_FILE = /^([^/]+)\.(html?|jsx|tsx)$/i;
+const README = 'README.md';
+
+/** The design's variations in its files, by name. A folder with no page is not one (yet). */
+export function variantsOf(files: readonly Pick<ArtifactFile, 'path'>[]): DesignVariant[] {
+  const byName = new Map<string, { files: string[]; page?: string }>();
+  const of = (name: string) => byName.get(name) ?? byName.set(name, { files: [] }).get(name)!;
+  for (const { path } of files) {
+    if (!path.startsWith(VARIANT_PREFIX)) continue;
+    const rest = path.slice(VARIANT_PREFIX.length);
+    const slash = rest.indexOf('/');
+    if (slash > 0) {
+      const v = of(rest.slice(0, slash));
+      v.files.push(path);
+      if (/^index\.html?$/i.test(rest.slice(slash + 1))) v.page = path;
+      continue;
+    }
+    const single = VARIANT_FILE.exec(rest);
+    if (!single) continue;
+    const v = of(single[1]!);
+    v.files.push(path);
+    // The folder's index.html wins over a file of the same name.
+    if (!v.page || !/\/index\.html?$/i.test(v.page)) v.page = path;
+  }
+  const out: DesignVariant[] = [];
+  for (const [name, v] of byName) {
+    if (!v.page) continue;
+    const react = REACT_FILE.test(v.page);
+    const readme = `${VARIANT_PREFIX}${name}/${README}`;
+    out.push({
+      name,
+      page: v.page,
+      previewPath: react ? reactVariantPreviewPath(v.page) : v.page,
+      react,
+      files: [...v.files].sort(),
+      ...(v.files.includes(readme) ? { readme } : {}),
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** The one-liner of a variant's README: its first line of text (a heading only when there is nothing else). */
+export function variantBlurb(readme: string): string {
+  const lines = readme.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const text = lines.find((l) => !/^#{1,6}\s/.test(l)) ?? lines[0] ?? '';
+  return snippet(text.replace(/^#{1,6}\s+/, '').replace(/^[-*>]\s+/, '').replace(/\*\*|__|`/g, ''), 200);
+}
+
+/** The `oide-artifact://` URL of another page of the design, from its entry's preview URL. */
+export function designPageUrl(entryUrl: string, page: string): string {
+  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i.exec(entryUrl)?.[0] ?? entryUrl.replace(/[^/]*$/, '');
+  return origin + page.split('/').map(encodeURIComponent).join('/');
+}
+
+export interface PromotePlan {
+  files: Array<{ path: string } & ArtifactFileContent>;
+  deletes: string[];
+  /** A new entry, when the variant is not the entry's kind of page (an HTML variant of a React design). */
+  entry?: string;
+  note: string;
+}
+
+const REBASED = /\.(html?|css|svg)$/i;
+
+/**
+ * Variations › Use this one, as one `artifacts.writeFiles`: the variant's page replaces the entry, the
+ * other files of its folder (not its README) move beside the entry, relative links in the moved pages
+ * and stylesheets are rewritten for their new place, and the variant's files are deleted. The entry
+ * stays where it is; a variant of the other kind (HTML for a React design or the reverse) becomes the
+ * entry under the kind's usual name. `contents` holds every file of the variant to move.
+ */
+export function promotePlan(input: { entry: string; variant: DesignVariant; contents: Readonly<Record<string, ArtifactFileContent>> }): PromotePlan {
+  const { entry, variant } = input;
+  const entryDir = dirOf(entry);
+  const sameKind = variant.react === REACT_FILE.test(entry);
+  const pageTarget = sameKind ? entry : joinPath(entryDir, variant.react ? REACT_DESIGN_ENTRY : HTML_DESIGN_ENTRY);
+  const folder = `${VARIANT_PREFIX}${variant.name}/`;
+  const moved = new Map<string, string>();
+  for (const p of variant.files) {
+    if (p === variant.page) moved.set(p, pageTarget);
+    else if (p.startsWith(folder) && p !== variant.readme) moved.set(p, joinPath(entryDir, p.slice(folder.length)));
+  }
+  const files: PromotePlan['files'] = [];
+  for (const [from, to] of moved) {
+    const c = input.contents[from];
+    if (!c) throw new Error(`${from} could not be read.`);
+    const data = c.encoding === 'utf8' && REBASED.test(from) ? rebaseRefs(c.data, from, to, moved) : c.data;
+    files.push({ path: to, encoding: c.encoding, data });
+  }
+  const written = new Set(files.map((f) => f.path));
+  return {
+    files,
+    deletes: variant.files.filter((p) => !written.has(p)),
+    ...(pageTarget !== entry ? { entry: pageTarget } : {}),
+    note: `Used variant ${variant.name}`,
+  };
+}
+
+const REF_ATTR = /(\b(?:src|href|poster|action)\s*=\s*)(["'])([^"']*)\2/gi;
+const REF_URL = /(url\(\s*)(["']?)([^"')]*)\2(\s*\))/gi;
+const REF_IMPORT = /(@import\s+)(["'])([^"']*)\2/gi;
+
+/**
+ * Relative links of a file moved from `from` to `to` (attributes, CSS `url()` and `@import`), rewritten
+ * so they point at the same file: resolved from its old place, through `moved` when that file moves
+ * too, and made relative to its new place. Absolute URLs, `#…`, `/…` and links outside the artifact stay.
+ */
+export function rebaseRefs(text: string, from: string, to: string, moved: ReadonlyMap<string, string> = new Map()): string {
+  const fix = (ref: string): string => {
+    if (!ref || /^(?:[a-z][a-z0-9+.-]*:|[#/?])/i.test(ref)) return ref;
+    const cut = ref.search(/[?#]/);
+    const path = cut < 0 ? ref : ref.slice(0, cut);
+    const tail = cut < 0 ? '' : ref.slice(cut);
+    if (!path) return ref;
+    const resolved = normalizePath(joinPath(dirOf(from), path));
+    if (resolved === null) return ref;
+    let decoded = resolved;
+    try {
+      decoded = decodeURI(resolved);
+    } catch {
+      /* keep it as written */
+    }
+    const dest = moved.get(resolved) ?? (moved.has(decoded) ? encodeURI(moved.get(decoded)!) : resolved);
+    const rel = relativePath(dirOf(to), dest);
+    return rel === path ? ref : rel + tail;
+  };
+  return text
+    .replace(REF_ATTR, (_m, pre: string, q: string, ref: string) => `${pre}${q}${fix(ref)}${q}`)
+    .replace(REF_URL, (_m, pre: string, q: string, ref: string, post: string) => `${pre}${q}${fix(ref.trim())}${q}${post}`)
+    .replace(REF_IMPORT, (_m, pre: string, q: string, ref: string) => `${pre}${q}${fix(ref)}${q}`);
+}
+
+function dirOf(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? '' : path.slice(0, i);
+}
+
+function joinPath(dir: string, path: string): string {
+  return dir ? `${dir}/${path}` : path;
+}
+
+/** `a/./b/../c` → `a/c`; null when it climbs out of the artifact. */
+function normalizePath(path: string): string | null {
+  const out: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (!out.length) return null;
+      out.pop();
+    } else out.push(part);
+  }
+  return out.join('/');
+}
+
+/** The path from folder `dir` to file `path` (both inside the artifact). */
+function relativePath(dir: string, path: string): string {
+  const a = dir ? dir.split('/') : [];
+  const b = path.split('/');
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/');
 }
 
 /* ------------------------------------------------------------------ artifact agent */
