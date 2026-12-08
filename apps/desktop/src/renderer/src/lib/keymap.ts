@@ -59,6 +59,8 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'artifacts.selectTool': 'Artifacts: Select tool on the preview (inspect an element)',
   'artifacts.commentTool': 'Artifacts: Comment tool on the preview',
   'artifacts.layers': "Artifacts: show or hide a design's Layers panel",
+  'artifacts.insertFrame': 'Artifacts: insert a frame into a design',
+  'artifacts.insertText': 'Artifacts: insert a text into a design',
   'review.nextFile': 'Review: next file',
   'review.prevFile': 'Review: previous file',
   'review.nextHunk': 'Review: next change',

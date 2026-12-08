@@ -62,6 +62,8 @@ let designFiles: Record<string, string> | undefined;
 let designRules: unknown;
 /** What `artifacts.applyDesignEdits` refuses next (by index). */
 let designRefusals: Array<{ index: number; reason: string }>;
+/** `artifacts.designAssets`: the design's blocks and images. */
+let designAssetsList: { blocks: unknown[]; images: Array<{ path: string; size: number }> };
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -122,6 +124,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       versions = [{ version: a.meta.version, ts: now, author: 'user' }, ...versions];
       return { meta: a.meta, applied: edits.length - refused.length, refused };
     }
+    case 'artifacts.designAssets':
+      return designAssetsList;
     case 'artifacts.readVersion':
       return { content: `content of v${String(i.version)}` };
     case 'agents.listArchived': {
@@ -171,6 +175,7 @@ beforeEach(() => {
   designFiles = undefined;
   designRules = undefined;
   designRefusals = [];
+  designAssetsList = { blocks: [], images: [] };
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -2083,5 +2088,157 @@ describe('Move and resize on the canvas (designs)', () => {
     // Back to one: the section goes.
     post({ type: 'oide-multi-selected', page: 'index.html', items: [] }, frame.contentWindow);
     expect(within(designPanel()).queryByRole('toolbar', { name: 'Align and distribute' })).toBeNull();
+  });
+});
+
+describe('Insert tools and Assets (designs)', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const designPanel = () => screen.getByRole('complementary', { name: 'Design' });
+  const selected = (extra: Record<string, unknown> = {}) => ({
+    type: 'oide-selected',
+    selector: 'main > section',
+    tag: 'section',
+    text: '',
+    page: 'index.html',
+    rect: { x: 0, y: 0, w: 320, h: 200 },
+    viewport: { w: 1000, h: 700 },
+    box: { margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+    style: { display: 'block' },
+    path: [{ tag: 'main', label: '' }],
+    nav: { parent: true, child: true, prev: false, next: false },
+    src: 'index.html:60',
+    container: true,
+    ...extra,
+  });
+
+  async function openPreview() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    await waitFor(() => expect((within(viewer).getByRole('button', { name: 'Insert Frame' }) as HTMLButtonElement).disabled).toBe(false));
+    return { viewer, frame, toFrame };
+  }
+
+  it('T inserts a text in edit mode at the end of the page (Select goes on), and Save writes it with its text', async () => {
+    const { viewer, frame, toFrame } = await openPreview();
+    const detach = keymap.attach(window);
+    try {
+      fireEvent.keyDown(document.body, { key: 't' });
+    } finally {
+      detach();
+    }
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-mode', on: true }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<p>Text</p>', ref: 'index.html:n1', edit: true }, '*');
+    expect(within(viewer).getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    // The frame edits the new text in place and reports it under its new reference.
+    post({ type: 'oide-text-edited', selector: 'body > p', page: 'index.html', src: 'index.html:n1', text: 'Welcome' }, frame.contentWindow);
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toEqual({
+      id: 'a-site',
+      baseVersion: 3,
+      edits: [
+        { kind: 'insert', newId: 'n1', html: '<p>Text</p>', page: 'index.html' },
+        { kind: 'text', src: 'index.html:n1', prop: 'text', value: 'Welcome' },
+      ],
+    });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'text' } });
+  });
+
+  it('a Frame goes inside the selected container, last; after an element that holds none', async () => {
+    const { viewer, frame, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    post(selected(), frame.contentWindow);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Insert Frame' }));
+    expect(toFrame).toHaveBeenCalledWith(expect.objectContaining({ op: 'insert', intoSrc: 'index.html:60', ref: 'index.html:n1', html: expect.stringContaining('padding: 16px; gap: 8px;') }), '*');
+    post(selected({ tag: 'hr', src: 'index.html:90', container: false }), frame.contentWindow);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Insert Divider' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', afterSrc: 'index.html:90', ref: 'index.html:n2', html: '<hr>' }, '*');
+  });
+
+  it('Replace image shows the picked file, then Save copies it to assets/ (a free name) and keeps the alt text', async () => {
+    designAssetsList = { blocks: [], images: [{ path: 'assets/new-photo.png', size: 10 }] };
+    const { viewer, frame, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    post(selected({ tag: 'img', selector: 'main > img', src: 'index.html:120', alt: 'Hero', container: false }), frame.contentWindow);
+    const alt = within(designPanel()).getByLabelText('Alt text') as HTMLInputElement;
+    expect(alt.value).toBe('Hero');
+    const file = new File([new Uint8Array([137, 80, 78, 71, 1, 2, 3])], 'New photo.png', { type: 'image/png' });
+    fireEvent.change(within(designPanel()).getByLabelText('Replace image file'), { target: { files: [file] } });
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'image', src: 'index.html:120', picture: 'data:image/png;base64,iVBORwECAw==' }, '*'));
+    expect((within(designPanel()).getByLabelText('Alt text') as HTMLInputElement).value).toBe('Hero');
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toEqual({
+      id: 'a-site',
+      baseVersion: 3,
+      edits: [{ kind: 'image', src: 'index.html:120', value: 'assets/New-photo-2.png' }],
+      assets: [{ path: 'assets/New-photo-2.png', data: 'iVBORwECAw==' }],
+    });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'replace_image' } });
+  });
+
+  it('Make a block lists it in Assets, and Enter on it inserts a copy at the selection', async () => {
+    const { viewer, frame, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    post(selected(), frame.contentWindow);
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Make a block' }));
+    const name = within(designPanel()).getByLabelText('Block name');
+    fireEvent.change(name, { target: { value: 'Pricing card' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'block', src: 'index.html:60', name: 'Pricing card' }, '*');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'make_block' } });
+
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Layers' }));
+    const panel = screen.getByRole('complementary', { name: 'Layers' });
+    fireEvent.click(within(panel).getByRole('tab', { name: 'Assets' }));
+    const assets = screen.getByRole('complementary', { name: 'Assets' });
+    const block = await within(assets).findByRole('button', { name: 'Pricing card, block from index.html' });
+    // Selected: an element that holds no others, so the copy goes after it.
+    post(selected({ tag: 'p', selector: 'main > p', src: 'index.html:200', container: false }), frame.contentWindow);
+    fireEvent.click(block);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', afterSrc: 'index.html:200', cloneSrc: 'index.html:60', ref: 'index.html:n1' }, '*');
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toMatchObject({
+      edits: [
+        { kind: 'block', src: 'index.html:60', value: 'Pricing card' },
+        { kind: 'insert', newId: 'n1', block: 'index.html:60', afterSrc: 'index.html:200' },
+      ],
+    });
+  });
+
+  it("lists another page's blocks with their copy, inserts one live from it, and lists the design's images", async () => {
+    designAssetsList = {
+      blocks: [{ name: 'Card', file: 'pages/about.html', src: 'pages/about.html:42', tag: 'article', html: '<article data-name="Card">A</article>' }],
+      images: [{ path: 'assets/logo.png', size: 2048 }],
+    };
+    const { viewer, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Layers' }));
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Layers' })).getByRole('tab', { name: 'Assets' }));
+    const assets = screen.getByRole('complementary', { name: 'Assets' });
+    fireEvent.click(await within(assets).findByRole('button', { name: 'Card, block from pages/about.html' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<article data-name="Card">A</article>', ref: 'index.html:n1' }, '*');
+    fireEvent.click(within(within(assets).getByRole('list', { name: 'Images' })).getByRole('button', { name: /assets\/logo\.png/ }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<img src="assets/logo.png" alt="">', ref: 'index.html:n2', picture: 'assets/logo.png' }, '*');
+  });
+
+  it('an image of the design outside assets/ (or with a space in its name) inserts from Assets and saves as it is named', async () => {
+    designAssetsList = { blocks: [], images: [{ path: 'img/My logo.png', size: 2048 }] };
+    const { viewer, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Layers' }));
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Layers' })).getByRole('tab', { name: 'Assets' }));
+    const assets = screen.getByRole('complementary', { name: 'Assets' });
+    fireEvent.click(await within(assets).findByRole('button', { name: /img\/My logo\.png/ }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<img src="img/My logo.png" alt="">', ref: 'index.html:n1', picture: 'img/My%20logo.png' }, '*');
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toEqual({ id: 'a-site', baseVersion: 3, edits: [{ kind: 'insert', newId: 'n1', html: '<img src="img/My logo.png" alt="">', page: 'index.html' }] });
   });
 });

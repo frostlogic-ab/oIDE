@@ -9,7 +9,7 @@ import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
 import { closedCards } from '../services/board-follow.js';
 import { liveOnCard } from '../services/card-changes.js';
-import { designSourceInfo, runDesignEdits } from '../services/design-edits.js';
+import { designAssets, designSourceInfo, runDesignEdits } from '../services/design-edits.js';
 import { designRulesInfo, isMarkdownPath, writeDesignRules } from '../services/design-rules.js';
 import { listCheckoutFiles } from '../services/file-search.js';
 
@@ -324,9 +324,19 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     wrap(a.writeFiles(id, { files, deletes, author: 'user', ...(entry ? { entry } : {}), ...(note ? { note } : {}), ...(baseVersion !== undefined ? { baseVersion } : {}) })),
   );
   // Design panel direct edits (services/design-edits.ts): located by the source map, one version.
-  router.register('artifacts.applyDesignEdits', ({ id, baseVersion, edits, over }) => {
+  router.register('artifacts.applyDesignEdits', ({ id, baseVersion, edits, over, assets }) => {
     metaOf(id);
-    return wrap(runDesignEdits({ metaOf: (x) => a.metaOf(x), readFile: (x, p, v) => a.readFile(x, p, v), writeFiles: (x, c) => a.writeFiles(x, c) }, { id, baseVersion, edits, ...(over !== undefined ? { over } : {}) }));
+    return wrap(
+      runDesignEdits(
+        { metaOf: (x) => a.metaOf(x), files: (x, v) => a.files(x, v), readFile: (x, p, v) => a.readFile(x, p, v), writeFiles: (x, c) => a.writeFiles(x, c) },
+        { id, baseVersion, edits, ...(over !== undefined ? { over } : {}), ...(assets?.length ? { assets } : {}) },
+      ),
+    );
+  });
+  // Assets panel: the design's blocks (`data-oide-block`, any page) and image files.
+  router.register('artifacts.designAssets', ({ id, version }) => {
+    metaOf(id);
+    return wrap(designAssets({ files: (x, v) => a.files(x, v), readFile: (x, p, v) => a.readFile(x, p, v) }, { id, ...(version !== undefined ? { version } : {}) }));
   });
   // What the Design panel can edit of a React element: its className classes, its text (design-edits-jsx.ts).
   router.register('artifacts.designSource', ({ id, version, src }) => {

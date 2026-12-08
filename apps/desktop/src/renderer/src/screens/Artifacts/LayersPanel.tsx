@@ -5,9 +5,10 @@
  * what the user did: select a row (the Select tool selects that element), rename it (F2), act on it
  * (the row menu, a right-click or the keys: Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G,
  * Ctrl/Cmd+[ / ]), drop a dragged row before, after or into another (an accent line shows where), or
- * hide it in the preview (the eye).
+ * hide it in the preview (the eye). With `assets`, its header has two tabs: Layers and Assets
+ * (AssetsPanel.tsx: the design's blocks and images to insert).
  */
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { LayersAction, PreviewTree, PreviewTreeKind, PreviewTreeNode } from '@oide/protocol';
 import { ContextMenu, Icon, IconButton, Menu, cn, type IconName, type MenuItem } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
@@ -38,13 +39,18 @@ export interface LayersPanelProps {
   note?: string;
   /** Why nothing can be changed now (unsaved Code edits). */
   blocked?: string;
+  /** The Assets tab's content (AssetsPanel.tsx); with it the header has Layers | Assets tabs. */
+  assets?: ReactNode;
+  tab?: 'layers' | 'assets';
+  onTab?: (tab: 'layers' | 'assets') => void;
 }
 
 /** A row's name: the page's own, else its tag. */
 const nameOf = (n: PreviewTreeNode) => n.name || n.tag;
 
-export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onRename, onDrop, onHide, onClose, note, blocked }: LayersPanelProps) {
+export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onRename, onDrop, onHide, onClose, note, blocked, assets, tab = 'layers', onTab }: LayersPanelProps) {
   const headingId = useId();
+  const assetsTabId = useId();
   const nodes = useMemo(() => tree?.nodes ?? [], [tree]);
   const shape = useMemo(() => treeShape(nodes), [nodes]);
   /** Rows opened or closed by hand, by their key (a source survives a new tree). */
@@ -178,14 +184,45 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
   };
 
   return (
-    <ResizableAside panel={PANELS.artifactsLayers} aria-labelledby={headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden mr-3">
+    <ResizableAside panel={PANELS.artifactsLayers} aria-labelledby={tab === 'assets' ? assetsTabId : headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden mr-3">
       <div className="h-9 shrink-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-line">
-        <Icon name="layers" size={14} className="text-ink-3" />
-        <h2 id={headingId} className="m-0 flex-1 text-[12.5px] font-semibold text-ink">
-          Layers
-        </h2>
+        <Icon name={tab === 'assets' ? 'frame' : 'layers'} size={14} className="text-ink-3" />
+        {assets ? (
+          <div role="tablist" aria-label="Layers panel" className="flex-1 flex items-center gap-1" onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const next = tab === 'assets' ? 'layers' : 'assets';
+            onTab?.(next);
+            requestAnimationFrame(() => document.getElementById(next === 'assets' ? assetsTabId : headingId)?.focus());
+          }}>
+            {(['layers', 'assets'] as const).map((t) => (
+              <button
+                key={t}
+                id={t === 'assets' ? assetsTabId : headingId}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                tabIndex={tab === t ? 0 : -1}
+                onClick={() => onTab?.(t)}
+                className={cn('h-6 px-1.5 rounded-sm border-0 bg-transparent text-[12.5px] font-semibold cursor-pointer', tab === t ? 'text-ink' : 'text-ink-3 hover:text-ink-2')}
+              >
+                {t === 'assets' ? 'Assets' : 'Layers'}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <h2 id={headingId} className="m-0 flex-1 text-[12.5px] font-semibold text-ink">
+            Layers
+          </h2>
+        )}
         <IconButton icon="close" aria-label="Close Layers (Alt+1)" title="Close Layers (Alt+1)" size={28} iconSize={14} onClick={onClose} />
       </div>
+      {tab === 'assets' && assets ? (
+        <div role="tabpanel" aria-labelledby={assetsTabId} className="flex-1 min-h-0 flex flex-col">
+          {assets}
+        </div>
+      ) : (
+      <>
       {(note || blocked) && (
         <p role="note" className="m-0 px-3 py-2 border-b border-line text-[11.5px] text-ink-3">
           {blocked ?? note}
@@ -315,6 +352,8 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
         )}
         {tree?.truncated && <p className="m-0 px-3 py-2 text-[11.5px] text-ink-3">Showing the first 2000 layers, 30 levels deep.</p>}
       </div>
+      </>
+      )}
       {menu && nodes[menu.row] && <ContextMenu at={menu.at} label={`Actions for ${nameOf(nodes[menu.row]!)}`} items={items(menu.row)} onClose={() => setMenu(null)} />}
     </ResizableAside>
   );

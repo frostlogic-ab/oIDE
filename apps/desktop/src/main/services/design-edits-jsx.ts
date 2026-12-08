@@ -1,4 +1,4 @@
-import { classesOf, editClassList, tailwindFor, tailwindGroupOf, toggleClass, type DesignEdit, type DesignEditRefusal, type DesignSourceInfo } from '@oide/protocol';
+import { classesOf, designInsertKind, DESIGN_INSERT_JSX, editClassList, tailwindFor, tailwindGroupOf, toggleClass, type DesignEdit, type DesignEditRefusal, type DesignSourceInfo } from '@oide/protocol';
 import { readJsx, type JsxElementInfo, type JsxObject } from '../../artifact-runtime/jsx-source.js';
 
 /**
@@ -17,6 +17,9 @@ import { readJsx, type JsxElementInfo, type JsxObject } from '../../artifact-run
  * - `text`: replaces the element's text when it is plain JSX text (or string literals); an
  *   expression child (`{title}`) is refused as `expression` (Ask the agent), elements as `has_children`.
  * - `attr`: sets `alt`, `title`, `aria-label` or `placeholder` when it is a string or absent.
+ * - `insert` (the Insert tools): a fixed template's JSX form, as the last child of an element whose
+ *   children are static (text and elements, no `{expression}`: a list made in code would not keep it);
+ *   else `expression` (Ask the agent). Images and blocks are not inserted into JSX (`unsupported`).
  * Every offset is one of the file as it was read; the cuts are applied from the end.
  */
 
@@ -24,7 +27,7 @@ import { readJsx, type JsxElementInfo, type JsxObject } from '../../artifact-run
 export interface JsxEdit {
   index: number;
   offset: number;
-  edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'class' }>;
+  edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'class' | 'insert' }>;
 }
 
 export interface JsxEditsResult {
@@ -121,10 +124,34 @@ export function applyJsxEdits(text: string, edits: readonly JsxEdit[]): JsxEdits
   const usesTailwind = () => (tailwind ??= writesTailwind(jsx.classNameStrings()));
 
   const work = new Map<number, Work>();
+  /** New last children, by the offset where they go (the parent's content end). */
+  const children = new Map<number, string[]>();
   for (const { index, offset, edit } of edits) {
     const el = jsx.elementAt(offset);
     if (!el) {
       refused.push({ index, reason: 'moved' });
+      continue;
+    }
+    if (edit.kind === 'insert') {
+      const kind = edit.html === undefined ? null : designInsertKind(edit.html);
+      if (!kind || kind === 'image' || !el.content) {
+        refused.push({ index, reason: 'unsupported' });
+        continue;
+      }
+      if (el.children.some((c) => c.kind === 'expr' && !c.empty && !c.string)) {
+        refused.push({ index, reason: 'expression' });
+        continue;
+      }
+      const end = el.content.end;
+      const lineStart = text.lastIndexOf('\n', end - 1) + 1;
+      const own = lineStart > el.content.start && /^[ \t]*$/.test(text.slice(lineStart, end));
+      // On a line of its own before the end tag's line (one level in from it) when the end tag has one.
+      const at = own ? lineStart : end;
+      const ind = text.slice(lineStart, end);
+      const list = children.get(at) ?? [];
+      list.push(own ? `${ind}${ind.includes('\t') ? '\t' : '  '}${DESIGN_INSERT_JSX[kind]}\n` : DESIGN_INSERT_JSX[kind]);
+      children.set(at, list);
+      applied.push(index);
       continue;
     }
     const w = work.get(offset) ?? { el, style: new Map<string, string | null>(), attrs: new Map<string, string>() };
@@ -201,6 +228,7 @@ export function applyJsxEdits(text: string, edits: readonly JsxEdit[]): JsxEdits
     if (inserts.length) cuts.push({ start: w.el.nameEnd, end: w.el.nameEnd, text: inserts.join('') });
     if (w.text) cuts.push({ start: w.text.start, end: w.text.end, text: w.text.expr ? `{${JSON.stringify(w.text.value)}}` : jsxText(w.text.value) });
   }
+  for (const [at, list] of children) cuts.push({ start: at, end: at, text: list.join('') });
   cuts.sort((a, b) => b.start - a.start || b.end - a.end);
   let out = text;
   for (const c of cuts) out = out.slice(0, c.start) + c.text + out.slice(c.end);

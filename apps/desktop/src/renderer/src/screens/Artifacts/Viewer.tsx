@@ -53,8 +53,9 @@ import { designExportItems, downloadExport, exportDoneMessage, previewExportSize
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
-import { refusedLabel, sectionCounts, splitEdits, toDesignEdits, type PendingEdit } from './designEdits';
+import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
 import { keepDesignEdits } from './useDesignEditing';
+import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
@@ -169,6 +170,9 @@ export function Viewer({
   const [pickable, setPickable] = useState(false);
   /** Preview › Check: bumped per click (the design frame runs its checks once per number). */
   const [checkRequest, setCheckRequest] = useState(0);
+  /** The Insert group (F / T): each new number inserts at the preview's selection (Comments.tsx). */
+  const [insertRequest, setInsertRequest] = useState<{ n: number; what: InsertWhat; file?: File } | undefined>(undefined);
+  const requestInsert = (what: InsertWhat, file?: File) => setInsertRequest((r) => ({ n: (r?.n ?? 0) + 1, what, ...(file ? { file } : {}) }));
   const [checking, setChecking] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
   // Its comment pins, kept in oIDE's database (read once per session; whiteboards have none).
@@ -388,7 +392,9 @@ export function Viewer({
     setError(null);
     const over = conflict;
     try {
-      const r = await oide.invoke('artifacts.applyDesignEdits', { id: meta.id, baseVersion: d.baseVersion, edits: pairs.map((p) => p[1]), ...(over ? { over: over.version } : {}) });
+      // New images (Insert › Image, Replace) go with the edits that name them.
+      const assets = assetsOf(pairs.map((p) => p[0]));
+      const r = await oide.invoke('artifacts.applyDesignEdits', { id: meta.id, baseVersion: d.baseVersion, edits: pairs.map((p) => p[1]), ...(over ? { over: over.version } : {}), ...(assets.length ? { assets } : {}) });
       const refused = new Set(r.refused.map((x) => x.index));
       keepDesignEdits(meta.id, (e) => !e.writable, r.meta?.version);
       trackDesignEdit('saved', sectionCounts(pairs.filter((_, i) => !refused.has(i)).map((p) => p[0])));
@@ -670,6 +676,8 @@ export function Viewer({
   };
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
   useKeymapScope('artifact-preview-layers', { 'artifacts.layers': () => setLayersOpen(!layersOpen) }, { enabled: canSize && !fileMode });
+  // F / T insert a frame / a text (as in Figma); not while typing (the keymap leaves fields alone).
+  useKeymapScope('artifact-preview-insert', { 'artifacts.insertFrame': () => requestInsert('frame'), 'artifacts.insertText': () => requestInsert('text') }, { enabled: canSize && !commentBlocked && !fileMode && !previewVariant });
   const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
   const metaLine = [
     extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
@@ -874,6 +882,7 @@ export function Viewer({
           )}
           <span className="flex-1" />
           {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
+          {canSize && !previewVariant && <InsertTools onInsert={requestInsert} {...(commentBlocked ? { disabledReason: 'Inserting needs the live preview, which the desktop app serves for the saved version.' } : {})} />}
           {canSize && (
             <button
               type="button"
@@ -942,7 +951,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} insertRequest={insertRequest} />
             ))}
           {view === 'canvas' &&
             (multi && !files ? (
@@ -1253,6 +1262,7 @@ function PreviewPane({
   savingEdits,
   layersOpen,
   onLayersOpen,
+  insertRequest,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -1277,9 +1287,11 @@ function PreviewPane({
   /** Design: the Layers panel (the toolbar's Layers, Alt+1). */
   layersOpen?: boolean;
   onLayersOpen?: (open: boolean) => void;
+  /** Design: the Insert group's last request. */
+  insertRequest?: { n: number; what: InsertWhat; file?: File };
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} layersOpen={layersOpen} onLayersOpen={onLayersOpen} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} layersOpen={layersOpen} onLayersOpen={onLayersOpen} insertRequest={insertRequest} />;
 }
 
 /**

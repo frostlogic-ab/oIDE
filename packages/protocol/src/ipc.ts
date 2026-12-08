@@ -4,7 +4,7 @@ import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, Arti
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
-import { DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_EDIT_LIMITS } from './artifacts.js';
+import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_ASSET_LIMITS, DESIGN_EDIT_LIMITS } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -1194,7 +1194,9 @@ export const Commands = {
    * `baseVersion`; then write the changed files as one version noted "Edited in the Design panel: N
    * changes". `conflict` when the artifact is no longer at `baseVersion`, unless `over` names the
    * version it is at now (the conflict banner's Keep mine: the edited files of `baseVersion` win).
-   * Edits whose element moved are refused, by index; nothing is written when all are.
+   * Edits whose element moved are refused, by index; nothing is written when all are. `insert`
+   * writes a fixed template or copies a block (any other HTML is refused), `image` points an `img`
+   * at an asset, `block` marks an element as a block (`data-oide-block`).
    */
   'artifacts.applyDesignEdits': cmd(
     z.object({
@@ -1202,9 +1204,19 @@ export const Commands = {
       baseVersion: z.number().int().positive(),
       edits: z.array(DesignEdit).min(1).max(DESIGN_EDIT_LIMITS.edits),
       over: z.number().int().positive().optional(),
+      /**
+       * New images (Insert › Image, Replace image): each written as `assets/<name>`, renamed
+       * `<name>-2` and so on when the version has that file, with the edits naming it following.
+       */
+      assets: z.array(DesignAsset).max(DESIGN_ASSET_LIMITS.files).optional(),
     }),
     DesignEditsResult,
   ),
+  /**
+   * A design's Assets (screen-artifacts.md › Insert and Assets): its blocks (elements marked
+   * `data-oide-block` in any HTML page) and its image files, read from `version` (the current one when absent).
+   */
+  'artifacts.designAssets': cmd(z.object({ id: Id, version: z.number().int().positive().optional() }), DesignAssets),
   /**
    * What the Design panel can edit of a React element in its own source (DesignSourceInfo): its
    * `className` classes when that is a string (the class chips), and what its text is. `src` is the

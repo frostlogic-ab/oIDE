@@ -13,11 +13,17 @@
  * classes of a `className` string become the Classes chips (`class` edits), and text written as an
  * expression (`{title}`) is edited as a request for the agent. An element made N times from one JSX
  * (`instances`) says "Edits all N" before anything changes.
+ *
+ * The Insert tools and Assets (`onInsert`) add an element where the selection says: inside it, last,
+ * when it can hold elements (`container`), else right after it; with nothing selected, at the end of
+ * the page. Main writes it on an HTML page, and a template into a React element whose children are
+ * static; anything else is a request for the agent. An image's alt text and Replace (`image`), and
+ * Make a block (`block`), are pending edits like the rest.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { classesOf, classesReplacedBy, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignSourceInfo, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
+import { classesOf, classesReplacedBy, designImageHtml, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignBlock, type DesignInsertTemplate, type DesignSourceInfo, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
 import { oide, ipcErrorMessage } from '../../lib/bridge';
-import { trackDesignEdit } from '../../lib/telemetry';
+import { trackDesignEdit, trackDesignInsert } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import type { DesignPanelEdit } from './DesignPanel';
@@ -38,9 +44,13 @@ import {
   structureMessage,
   undoMessages,
   type DesignEditSection,
+  type InsertOp,
+  type InsertWhat,
+  type PendingAsset,
   type PendingEdit,
   type StructureOp,
 } from './designEdits';
+import { templateOf } from './designInsert';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { artifactAgentOf, type DesignStyles } from './model';
@@ -63,6 +73,16 @@ export interface DesignEditingOptions {
   saving?: boolean;
   /** Load the page again (Undo of a structural edit, Discard): the new page plays the steps left. */
   reload?: () => void;
+  /** Read an image picked from disk as a pending asset (null: it could not be, and the user was told). */
+  readImage?: (file: File) => Promise<PendingAsset | null>;
+}
+
+/** What an insert adds besides a fixed template: an image (picked, or one of the design's) or a block. */
+export interface InsertOptions {
+  asset?: PendingAsset;
+  /** An image of the design (Assets › Images), from its root. */
+  image?: string;
+  block?: DesignBlock;
 }
 
 /** The element a style edit is about: its source reference when it has one, else its selector. */
@@ -91,7 +111,7 @@ export function keepDesignEdits(artifactId: string, keep: (e: PendingEdit) => bo
   store.setDesign(artifactId, { baseVersion: baseVersion ?? cur.baseVersion, steps: prune(cur.steps), redo: prune(cur.redo) });
 }
 
-export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload }: DesignEditingOptions) {
+export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage }: DesignEditingOptions) {
   const draft = useArtifactDrafts((s) => s.design[meta.id]);
   const steps = draft?.steps;
   const split = useMemo(() => (steps ? splitEdits(steps) : { save: EMPTY, ask: EMPTY }), [steps]);
@@ -117,8 +137,10 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   }, [meta.id, savedVersion, reactSrc, sourceKey]);
   const info = source?.key === sourceKey ? source.info : null;
 
-  const live = useRef({ selection, page, map, blocked, savedVersion, info, reload });
-  live.current = { selection, page, map, blocked, savedVersion, info, reload };
+  const live = useRef({ selection, page, map, blocked, savedVersion, info, reload, readImage });
+  live.current = { selection, page, map, blocked, savedVersion, info, reload, readImage };
+  /** The image just inserted: its alt field takes the focus when the frame selects it. */
+  const [altFor, setAltFor] = useState<string | null>(null);
 
   /** Whether main can write edits of this element (a page with the map, and a source for it). */
   const writable = (src: string | undefined) => live.current.map === 'on' && isWritableSrc(src);
@@ -191,6 +213,12 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [meta.id, post, record],
   );
 
+  /** The next new-element id of the draft (`n1`, `n2`, …; undone steps keep theirs). */
+  const newId = useCallback(() => {
+    const d = useArtifactDrafts.getState().design[meta.id];
+    return nextNewId([...(d?.steps ?? []), ...(d?.redo ?? [])]);
+  }, [meta.id]);
+
   /**
    * A Layers panel change of the structure: one step, shown live when main can write it (the element
    * and every element it names have an HTML source); else a request for the agent. Returns the edit,
@@ -202,8 +230,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
         toast(live.current.blocked, 'info');
         return null;
       }
-      const d = useArtifactDrafts.getState().design[meta.id];
-      const structure = make(nextNewId([...(d?.steps ?? []), ...(d?.redo ?? [])]));
+      const structure = make(newId());
       const edit: PendingEdit = {
         ...(target.src ? { src: target.src } : {}),
         // Main restructures HTML pages only: a React element's structural edits are requests.
@@ -222,8 +249,128 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       record([edit]);
       return edit;
     },
-    [meta.id, post, record],
+    [newId, post, record],
   );
+
+  /**
+   * Insert (the toolbar's tools, F / T, Assets): a fixed template, an image or a block's copy, inside
+   * the selection (last) when it can hold elements, else after it; at the end of the page with nothing
+   * selected. Returns the edit, or null when nothing can be edited now.
+   */
+  const onInsert = useCallback(
+    (what: InsertWhat, opts: InsertOptions = {}): PendingEdit | null => {
+      const cur = live.current;
+      if (cur.blocked) {
+        toast(cur.blocked, 'info');
+        return null;
+      }
+      const sel = cur.selection;
+      const pageNow = sel?.page || cur.page || meta.entry;
+      const react = isReactSrc(sel?.src) || /\.(?:jsx|tsx)$/i.test(meta.entry);
+      const anchor = sel ? (sel.src ?? '') : undefined;
+      const place: Pick<InsertOp, 'intoSrc' | 'afterSrc' | 'page'> = !sel ? { page: pageNow } : sel.container ? { intoSrc: anchor! } : { afterSrc: anchor! };
+      const html = what === 'block' ? undefined : what === 'image' ? designImageHtml(opts.asset?.path ?? opts.image ?? '', '') : templateOf(what as DesignInsertTemplate);
+      const on = cur.map === 'on';
+      // Main writes HTML pages, and a template into a React element (one, not a list) whose children are static.
+      const writable =
+        on &&
+        (react
+          ? what !== 'image' && what !== 'block' && isReactSrc(place.intoSrc) && (sel?.instances ?? 1) === 1
+          : sel
+            ? isHtmlSrc(anchor)
+            : /\.html?$/i.test(pageNow));
+      const id = newId();
+      const structure: InsertOp = {
+        op: 'insert',
+        newId: id,
+        what,
+        ...(html !== undefined ? { html } : {}),
+        ...(opts.block ? { block: { src: opts.block.src, name: opts.block.name, file: opts.block.file, ...(opts.block.html ? { html: opts.block.html } : {}) } } : {}),
+        ...place,
+        ...(opts.asset ? { asset: opts.asset } : {}),
+        ...(what === 'text' ? { edit: true } : {}),
+      };
+      const edit: PendingEdit = {
+        ...(anchor ? { src: anchor } : {}),
+        writable,
+        selector: sel?.selector ?? 'body',
+        page: pageNow,
+        kind: 'structure',
+        prop: 'insert',
+        value: '',
+        section: 'insert',
+        structure,
+      };
+      const m = writable ? structureMessage(edit, true) : null;
+      if (m) post(m);
+      record([edit]);
+      trackDesignInsert(what);
+      if (what === 'image' && writable && !react) setAltFor(`${fileOfInsert(structure)}:${id}`);
+      if (!writable) toast(react && (what === 'image' || what === 'block') ? 'Added as a request for the agent: images and blocks go into a React design through its agent. Send it with Ask the agent.' : 'Added as a request for the agent: this place is not written in the page\'s HTML. Send it with Ask the agent.', 'info');
+      return edit;
+    },
+    [meta.entry, newId, post, record],
+  );
+
+  /** Replace image: the selected `img` shows a picked file (a new asset) or another image of the design. */
+  const onReplaceImage = useCallback(
+    (pick: { asset: PendingAsset } | { path: string }) => {
+      const sel = live.current.selection;
+      if (!sel || sel.tag !== 'img') return;
+      if (live.current.blocked) {
+        toast(live.current.blocked, 'info');
+        return;
+      }
+      const structure: StructureOp = 'asset' in pick ? { op: 'image', path: pick.asset.path, asset: pick.asset } : { op: 'image', path: pick.path };
+      const edit: PendingEdit = {
+        ...(sel.src ? { src: sel.src } : {}),
+        writable: live.current.map === 'on' && isHtmlSrc(sel.src),
+        selector: sel.selector,
+        page: sel.page,
+        kind: 'structure',
+        prop: 'image',
+        value: '',
+        section: 'insert',
+        structure,
+      };
+      const m = edit.writable ? structureMessage(edit, true) : null;
+      if (m) post(m);
+      record([edit]);
+      trackDesignInsert('replace_image');
+      if (!edit.writable) toast('Added as a request for the agent: this image is not written in the page\'s HTML. Send it with Ask the agent.', 'info');
+    },
+    [post, record],
+  );
+
+  /** The selected image's alt text (a pending `attr` edit; nothing to show in the frame). */
+  const onAlt = useCallback(
+    (value: string) => {
+      const sel = live.current.selection;
+      if (!sel || sel.tag !== 'img' || live.current.blocked) return;
+      record([{ ...(sel.src ? { src: sel.src } : {}), writable: writable(sel.src), selector: sel.selector, page: sel.page, kind: 'attr', prop: 'alt', value: value.slice(0, 300), section: 'insert' }]);
+    },
+    [record],
+  );
+
+  /** Make a block (or, with '', stop being one): `data-oide-block` on the selection. */
+  const onMakeBlock = useCallback(
+    (name: string) => {
+      const sel = live.current.selection;
+      if (!sel?.src || !isHtmlSrc(sel.src)) return;
+      if (live.current.blocked) {
+        toast(live.current.blocked, 'info');
+        return;
+      }
+      const clean = name.replace(/[\r\n<>]/g, ' ').trim().slice(0, 100);
+      const edit: PendingEdit = { src: sel.src, writable: live.current.map === 'on', selector: sel.selector, page: sel.page, kind: 'structure', prop: 'block', value: '', section: 'insert', structure: { op: 'block', name: clean } };
+      const m = edit.writable ? structureMessage(edit, true) : null;
+      if (m) post(m);
+      record([edit]);
+      if (clean) trackDesignInsert('make_block');
+    },
+    [post, record],
+  );
+
   /** The classes the chips show now (set below), for an added class to replace its group's. */
   const shownClasses = useRef<readonly string[] | null>(null);
   /**
@@ -347,12 +494,29 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   }, [reactSrc, info, steps]);
   shownClasses.current = classes?.classes ?? null;
 
+  // Image: its alt text as Save will write it (the last pending edit, else the page's).
+  const img = selection?.tag === 'img' ? selection : null;
+  const alt = useMemo(() => {
+    if (!img) return '';
+    const last = effectiveEdits(steps ?? []).filter((e) => e.kind === 'attr' && e.prop === 'alt' && e.src === img.src && e.page === img.page).at(-1);
+    return last?.value ?? img.alt ?? '';
+  }, [img, steps]);
+  const replaceWith = useCallback(
+    async (file: File) => {
+      const asset = await live.current.readImage?.(file);
+      if (asset) onReplaceImage({ asset });
+    },
+    [onReplaceImage],
+  );
+
   const edit: DesignPanelEdit = {
     ...(blocked ? { blocked } : {}),
     ...(askReason ? { askReason } : {}),
     ...(reactSrc && (selection?.instances ?? 1) > 1 ? { instances: selection!.instances! } : {}),
     ...(classes ? { classes: { ...classes, onChange: onClass } } : {}),
     ...(reactSrc && info?.text === 'expression' && selection?.textOnly ? { textNote: 'Its text is written as code, so a text edit goes to the agent as a request.' } : {}),
+    ...(img ? { image: { alt, onAlt, onReplace: (file: File) => void replaceWith(file), autoFocus: !!img.src && img.src === altFor } } : {}),
+    ...(selection?.src && isHtmlSrc(selection.src) && map === 'on' ? { block: { name: selection.block ?? '', onMake: onMakeBlock } } : {}),
     onStyle,
     fonts,
     swatches,
@@ -363,5 +527,11 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onSave: () => onSave?.(),
     onAsk: () => void ask(),
   };
-  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onTargets, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onTargets, onInsert, onReplaceImage, onMakeBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+}
+
+/** The file an insert goes into (its page, or its anchor's file). */
+function fileOfInsert(s: InsertOp): string {
+  const anchor = s.intoSrc ?? s.afterSrc;
+  return s.page ?? (anchor ? anchor.replace(/:[^:]*$/, '') : '');
 }

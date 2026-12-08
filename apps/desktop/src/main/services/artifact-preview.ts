@@ -31,6 +31,39 @@ export { SOURCE_MAP_PARAM } from './artifact-scheme.js';
 /** The network reporter, loaded first by every HTML page main serves (see NET_SOURCE). */
 export const NET_PATH = '__oide/net.js';
 const NET_TAG = `<script src="/${NET_PATH}"></script>`;
+/** Assets › Blocks thumbnails: `?oide-block=<name>` shows only that block of the page (see BLOCK_VIEW_SOURCE). */
+export const BLOCK_VIEW_PATH = '__oide/block.js';
+export const BLOCK_VIEW_PARAM = 'oide-block';
+/**
+ * The block view: once the page is parsed, its body holds only a copy of the element marked
+ * `data-oide-block` with the name the script tag carries (the page's styles still apply). Reads and
+ * changes nothing else, posts nothing.
+ */
+export const BLOCK_VIEW_SOURCE = String.raw`(function () {
+  'use strict';
+  var me = document.currentScript;
+  var name = me ? me.getAttribute('data-name') : null;
+  if (!name) return;
+  function show() {
+    var all = document.querySelectorAll('[data-oide-block]');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute('data-oide-block') !== name) continue;
+      var copy = all[i].cloneNode(true);
+      document.body.replaceChildren(copy);
+      document.body.style.margin = '0';
+      document.body.style.padding = '16px';
+      return;
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show);
+  else show();
+})();
+`;
+/** The block view's tag for a block name (attribute-escaped; at most 100 characters, one line). */
+export function blockViewTag(name: string): string {
+  const safe = name.slice(0, 100).replace(/[&"<>\r\n]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<script src="/${BLOCK_VIEW_PATH}" data-name="${safe}"></script>`;
+}
 /**
  * Live preview of unsaved edits: `oide-artifact://<id>/__oide/draft/<path>` is the artifact as the
  * user is editing it (PreviewDrafts below), every other URL the saved version. Only the open view's
@@ -153,6 +186,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   var measuring = null;
   var mlayers = [];
   var SKIP = /^(SCRIPT|STYLE|TEMPLATE|LINK|META|NOSCRIPT|TITLE|HEAD|BASE)$/;
+  // Elements an Insert tool never puts anything inside (it goes after them instead).
+  var VOIDISH = /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|LINK|META|PARAM|SOURCE|TRACK|WBR|TEXTAREA|SELECT|IFRAME|SVG|VIDEO|AUDIO|CANVAS|PICTURE|OBJECT|SCRIPT|STYLE|TEMPLATE)$/i;
   var STYLE_KEYS = ['display', 'position', 'width', 'height', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'gridTemplateColumns', 'gridTemplateRows', 'rowGap', 'columnGap', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'color', 'backgroundColor', 'backgroundImage', 'borderStyle', 'borderColor', 'borderRadius', 'boxShadow', 'opacity'];
   var pins = [];
   var marks = [];
@@ -325,6 +360,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (selOn && selected && !extras.length && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
     var k = String(e.key || '').toLowerCase();
     if (!e.shiftKey && (k === 'v' || k === 'c')) { e.preventDefault(); post({ type: 'oide-tool', tool: k === 'v' ? 'select' : 'comment' }); return; }
+    if (selOn && !e.shiftKey && (k === 'f' || k === 't')) { e.preventDefault(); post({ type: 'oide-insert-key', what: k === 'f' ? 'frame' : 'text' }); return; }
     if (!selOn || !selected) return;
     // Only when there is somewhere to go, so Tab still leaves the frame from the last sibling.
     var to = e.key === 'Enter' ? (e.shiftKey ? 'parent' : 'child') : e.key === 'Tab' ? (e.shiftKey ? 'prev' : 'next') : '';
@@ -404,6 +440,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (pe) { var pcs = window.getComputedStyle(pe); info.parent = { display: String(pcs.display || '').slice(0, 300), flexDirection: String(pcs.flexDirection || '').slice(0, 300) }; }
     info.inline = { width: String(el.style.width || '').slice(0, 300), height: String(el.style.height || '').slice(0, 300), flex: String(el.style.flex || '').slice(0, 300) };
     info.textOnly = textOnly(el);
+    if (el.tagName === 'IMG') info.alt = String(el.getAttribute('alt') || '').slice(0, 300);
+    var bn = el.getAttribute('data-oide-block');
+    if (bn) info.block = String(bn).slice(0, 100);
+    info.container = !VOIDISH.test(el.tagName);
     // Where it comes from (ADR 0046), for direct edits; never part of the selector or the CSS.
     var s = map === 'on' ? srcOf(el) : null;
     if (s) { info.src = s.src; info.instances = s.instances; }
@@ -908,6 +948,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   var NEW_ID = /^n\d{1,6}$/;
   function structure(d) {
     var op = d.op;
+    if (op === 'insert') { insertNode(d); return; }
     var el = op === 'wrap' ? null : byRef(d.src);
     if (op !== 'wrap' && (!el || el === document.body || el === document.documentElement)) return;
     if (op === 'duplicate') {
@@ -958,9 +999,55 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else if (op === 'rename') {
       if (typeof d.name !== 'string' || d.name.length > 100) return;
       if (d.name) el.setAttribute('data-name', d.name); else el.removeAttribute('data-name');
+    } else if (op === 'block') {
+      if (typeof d.name !== 'string' || d.name.length > 100) return;
+      if (d.name) el.setAttribute('data-oide-block', d.name); else el.removeAttribute('data-oide-block');
+      if (el === selected) post(infoOf(el));
+    } else if (op === 'image') {
+      if (el.tagName !== 'IMG' || !livePicture(d.picture)) return;
+      el.removeAttribute('srcset');
+      el.setAttribute('src', d.picture);
+      if (el === selected) post(infoOf(el));
     } else return;
     reposition();
     queueTree();
+  }
+  // Insert tools: a picture shown live before it is saved is a data: URL of an image, or a path of the design.
+  function livePicture(v) { return typeof v === 'string' && v.length <= 8000000 && (/^data:image\/(png|jpeg|gif|webp|avif|svg\+xml);base64,[A-Za-z0-9+\/=]+$/.test(v) || /^[A-Za-z0-9._\-\/%()!'~*@$,;=+]{1,600}$/.test(v)); }
+  function insertNode(d) {
+    var made = null;
+    if (typeof d.html === 'string' && d.html.length <= 200000) {
+      // A template parses without running anything; only its first element goes in.
+      var t = document.createElement('template');
+      t.innerHTML = d.html;
+      made = t.content.firstElementChild;
+    } else if (typeof d.cloneSrc === 'string') {
+      var from = byRef(d.cloneSrc);
+      if (!from || from === document.body) return;
+      made = from.cloneNode(true);
+      var nm = from.getAttribute('data-oide-block');
+      made.removeAttribute('data-oide-block');
+      if (nm && !made.hasAttribute('data-name')) made.setAttribute('data-name', nm.slice(0, 100));
+    }
+    if (!made || made.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE|LINK|META|BASE|IFRAME|OBJECT|EMBED)$/i.test(made.tagName)) return;
+    made.removeAttribute('data-oide-src');
+    made.removeAttribute('data-oide-block');
+    // A block inside a block is a plain element in the copy, as main writes it.
+    var inner = made.querySelectorAll('[data-oide-src], [data-oide-block]');
+    for (var i = 0; i < inner.length; i++) { inner[i].removeAttribute('data-oide-src'); inner[i].removeAttribute('data-oide-block'); }
+    if (typeof d.ref === 'string' && d.ref.length <= 600 && /:n\d{1,6}$/.test(d.ref)) made.setAttribute('data-oide-src', d.ref);
+    if (made.tagName === 'IMG' && livePicture(d.picture)) made.setAttribute('src', d.picture);
+    var at = typeof d.intoSrc === 'string' ? byRef(d.intoSrc) : typeof d.afterSrc === 'string' ? byRef(d.afterSrc) : document.body;
+    if (!at) return;
+    if (typeof d.afterSrc === 'string') { if (at === document.body || !at.parentNode) return; at.parentNode.insertBefore(made, at.nextSibling); }
+    else at.appendChild(made);
+    reposition();
+    queueTree();
+    if (selOn) {
+      try { made.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* old engine */ }
+      selectEl(made);
+      if (d.edit === true) startText(made);
+    }
   }
 
   // ---- Canvas: handles on the selection (resize, padding, gap), drag to reorder or move, smart
@@ -1932,6 +2019,7 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
     if (past) return resolveVersionRequest(artifacts, meta, Number(past[1]), past[2]!);
     if (rel === PICKER_PATH) return { body: PICKER_SOURCE, mime: JS_MIME };
     if (rel === NET_PATH) return { body: NET_SOURCE, mime: JS_MIME };
+    if (rel === BLOCK_VIEW_PATH) return { body: BLOCK_VIEW_SOURCE, mime: JS_MIME };
     if (rel.startsWith(DRAFT_PREFIX)) return draftResponse(artifacts, meta, u, rel.slice(DRAFT_PREFIX.length), drafts);
     return rel === REACT_RUNTIME_PATH && runtimeFile ? { file: runtimeFile, mime: JS_MIME } : null;
   }
@@ -1962,7 +2050,10 @@ async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: 
   const id = meta.id;
   if (meta.version === 0) return null; // nothing retrieved yet
   // `?oide-map=off` (thumbnails, captures): served without the source map (ADR 0046).
-  const sourceMap = new URL(url).searchParams.get(SOURCE_MAP_PARAM) !== 'off';
+  const params = new URL(url).searchParams;
+  const sourceMap = params.get(SOURCE_MAP_PARAM) !== 'off';
+  // `?oide-block=<name>` (Assets › Blocks thumbnails): only that block shows.
+  const block = params.get(BLOCK_VIEW_PARAM);
   if (isReactDesign(meta) && rel === HTML_DESIGN_ENTRY) {
     try {
       const { content } = await artifacts.read(id);
@@ -1986,7 +2077,8 @@ async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: 
   // Artifacts screen turns it on), and the source map unless the URL turns it off (ADR 0046).
   if (hit && /^text\/html\b/i.test(hit.mime)) {
     try {
-      return { body: withFrameScripts(await readFile(hit.file, 'utf8'), sourceMap ? rel : undefined), mime: hit.mime };
+      const body = withFrameScripts(await readFile(hit.file, 'utf8'), sourceMap ? rel : undefined);
+      return { body: block ? `${body}\n${blockViewTag(block)}\n` : body, mime: hit.mime };
     } catch {
       return null;
     }

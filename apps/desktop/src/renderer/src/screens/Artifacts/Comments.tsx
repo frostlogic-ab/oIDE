@@ -24,12 +24,14 @@
  *   The Layers panel (LayersPanel.tsx, useLayers.ts) sits left of the frame while open: it sends
  *   `oide-tree-watch`, `oide-select-node`, `oide-hide` and (through the direct edits) `oide-structure`;
  *   the frame answers `oide-tree`, `oide-layers-key` (Ctrl/Cmd+D, Del, … on the selection) and
- *   `oide-layers-toggle` (Alt+1).
+ *   `oide-layers-toggle` (Alt+1). The Insert tools (the toolbar's Insert group, F / T here or in the
+ *   frame: `oide-insert-key`) and the Layers panel's Assets tab (AssetsPanel.tsx; a block or image
+ *   dropped on the preview) add elements through the direct edits (`oide-structure` `insert`).
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
+import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -41,9 +43,14 @@ import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
-import { useDesignEditing } from './useDesignEditing';
+import { useDesignEditing, type InsertOptions } from './useDesignEditing';
 import { LayersPanel } from './LayersPanel';
 import { useLayers } from './useLayers';
+import { ASSET_DRAG_TYPE, AssetsPanel } from './AssetsPanel';
+import { blocksWithPending, pendingAssets, readImage } from './designInsert';
+import type { InsertWhat, PendingAsset } from './designEdits';
+import { useArtifactDrafts } from './draftStore';
+import { invokeOr } from '../../lib/bridge';
 import { useCanvas } from './useCanvas';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
@@ -236,13 +243,32 @@ export interface DesignCommentPreviewProps {
   /** Whether the Layers panel shows (the toolbar's Layers, Alt+1). */
   layersOpen?: boolean;
   onLayersOpen?: (open: boolean) => void;
+  /** The toolbar's Insert group (or F / T): each new number inserts `what` (Image: the file picked). */
+  insertRequest?: { n: number; what: InsertWhat; file?: File };
+}
+
+/** A design's Assets (`artifacts.designAssets`) for its saved version, read while `on`. */
+function useDesignAssetList(id: string, version: number, on: boolean): DesignAssets | null {
+  const [got, setGot] = useState<{ key: string; assets: DesignAssets } | null>(null);
+  const key = `${id}@${version}`;
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    invokeOr('artifacts.designAssets', { id, version }, { blocks: [], images: [] })
+      .then((assets) => live && setGot({ key, assets }))
+      .catch(() => live && setGot({ key, assets: { blocks: [], images: [] } }));
+    return () => {
+      live = false;
+    };
+  }, [id, version, on, key]);
+  return got?.key === key ? got.assets : null;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version, or the live draft) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits, layersOpen = false, onLayersOpen }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits, layersOpen = false, onLayersOpen, insertRequest }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const savedPins = useMarkerPins(meta.id);
@@ -296,6 +322,33 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     // only the pick mode and marker numbers with the selectors the frame itself reported.
     frame.current?.contentWindow?.postMessage(msg, '*');
   }, []);
+  // Assets (the Layers panel's tab; image names taken): the saved version's blocks and images.
+  const [layersTab, setLayersTab] = useState<'layers' | 'assets'>('layers');
+  const assets = useDesignAssetList(meta.id, saved.version, pickable && (layersOpen || selecting));
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
+  const designSteps = useArtifactDrafts((s) => s.design[meta.id]?.steps);
+  /** A picked image as a pending asset (`assets/<name>`, not taken by the design or the pending edits). */
+  const readAsset = useCallback(
+    async (file: File): Promise<PendingAsset | null> => {
+      const steps = useArtifactDrafts.getState().design[meta.id]?.steps ?? [];
+      let images = assetsRef.current?.images;
+      if (!images) images = (await invokeOr('artifacts.designAssets', { id: meta.id, version: saved.version }, { blocks: [], images: [] }).catch(() => ({ blocks: [], images: [] }))).images;
+      const taken = [...images.map((i) => i.path), ...pendingAssets(steps).map((a) => a.path)];
+      try {
+        const got = await readImage(file, taken);
+        if ('error' in got) {
+          toast(got.error, 'warning');
+          return null;
+        }
+        return got;
+      } catch {
+        toast(`Could not read ${file.name}.`, 'warning');
+        return null;
+      }
+    },
+    [meta.id, saved.version],
+  );
   // Direct edits (Design panel): pending in draftStore.ts, live in the frame, saved by the Viewer.
   const design = useDesignEditing({
     meta,
@@ -309,6 +362,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     ...(onSaveEdits ? { onSave: onSaveEdits } : {}),
     saving: savingEdits ?? false,
     reload: () => setReloads((n) => n + 1),
+    readImage: readAsset,
   });
   const designRef = useRef(design);
   designRef.current = design;
@@ -323,6 +377,48 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   layersRef.current = layers;
   const saveRef = useRef(onSaveEdits);
   saveRef.current = onSaveEdits;
+  /** An insert turned Select on: the frame's next `oide-selected` (the new element) counts even before the tool shows as on. */
+  const expectInsert = useRef(false);
+  /**
+   * Insert (the toolbar, F / T, Assets): Select goes on first, so the frame selects the new element
+   * (and a new Text starts in edit mode); then the pending edit.
+   */
+  const insert = useCallback(
+    (what: InsertWhat, opts?: InsertOptions) => {
+      if (!pickable) return;
+      if (live.current.tool !== 'select') {
+        post({ type: 'oide-pick-mode', on: false });
+        post({ type: 'oide-select-mode', on: true });
+        onTool('select');
+      }
+      expectInsert.current = true;
+      designRef.current.onInsert(what, opts);
+    },
+    [pickable, post, onTool],
+  );
+  const insertFile = useCallback(
+    async (file: File) => {
+      const asset = await readAsset(file);
+      if (asset) insert('image', { asset });
+    },
+    [readAsset, insert],
+  );
+  const insertRef = useRef(insert);
+  insertRef.current = insert;
+  // The toolbar's Insert group: each new number is one insert (coming back to the preview does not repeat the last).
+  const handledInsert = useRef(insertRequest?.n ?? 0);
+  useEffect(() => {
+    if (!insertRequest || insertRequest.n === handledInsert.current) return;
+    handledInsert.current = insertRequest.n;
+    if (insertRequest.what === 'image') {
+      if (insertRequest.file) void insertFile(insertRequest.file);
+    } else insert(insertRequest.what);
+  }, [insertRequest, insert, insertFile]);
+  /** A block or image dragged from Assets: the preview takes the drop (at the selection). */
+  const [assetDrag, setAssetDrag] = useState<{ block: DesignBlock } | { image: string } | null>(null);
+  const insertAsset = useCallback((item: { block: DesignBlock } | { image: string }) => ('block' in item ? insert('block', { block: item.block }) : insert('image', { image: item.image })), [insert]);
+  const shownBlocks = useMemo(() => (assets ? blocksWithPending(assets.blocks, designSteps ?? []) : null), [assets, designSteps]);
+  const savedBlocks = useMemo(() => new Set((assets?.blocks ?? []).map((b) => b.src)), [assets]);
   const pagePins = useCallback((list: readonly FeedbackPin[], p: string) => list.filter((x) => x.selector && (x.page ?? '') === p).slice(0, MAX_FRAME_PINS).map((x) => ({ n: x.n, selector: x.selector!.slice(0, 500) })), []);
 
   useEffect(() => {
@@ -361,7 +457,9 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         if (now) onTool(m.tool);
       } else if (m.type === 'oide-selected') {
         const fromLayers = layersRef.current.takeSelect();
-        if (now !== 'select' && !fromLayers) return;
+        const fromInsert = expectInsert.current;
+        expectInsert.current = false;
+        if (now !== 'select' && !fromLayers && !fromInsert) return;
         setPage(m.page);
         setSelection(m);
         setMeasure(null);
@@ -392,6 +490,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         if (now === 'select') layersRef.current.onKey(m.action);
       } else if (m.type === 'oide-layers-toggle') {
         layersRef.current.toggle();
+      } else if (m.type === 'oide-insert-key') {
+        if (now === 'select') insertRef.current(m.what);
       } else if (m.type === 'oide-canvas-edit') {
         if (now === 'select') canvasRef.current.onEdit(m);
       } else if (m.type === 'oide-canvas-reorder') {
@@ -495,10 +595,49 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
   return (
     <div className="flex-1 min-w-0 min-h-0 flex" onKeyDown={selecting || (layersOpen && pickable) ? design.onKeyDown : undefined}>
-    {layersOpen && pickable && <LayersPanel {...layers.panel} onClose={() => onLayersOpen?.(false)} />}
+    {layersOpen && pickable && (
+      <LayersPanel
+        {...layers.panel}
+        onClose={() => onLayersOpen?.(false)}
+        tab={layersTab}
+        onTab={setLayersTab}
+        assets={
+          <AssetsPanel
+            artifactId={meta.id}
+            blocks={shownBlocks}
+            images={assets?.images ?? null}
+            savedBlocks={savedBlocks}
+            onInsertBlock={(block) => insert('block', { block })}
+            onInsertImage={(image) => insert('image', { image })}
+            onDrag={setAssetDrag}
+            {...(design.edit.blocked ? { blocked: design.edit.blocked } : {})}
+          />
+        }
+      />
+    )}
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
         <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} reload={reloads} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openPage ? { page: openPage, fallback: <PageNotice page={openPage} /> } : {})} />
+        {assetDrag && (
+          // The frame would swallow the drop: while an asset is dragged, this layer takes it.
+          <div
+            aria-hidden
+            className="absolute inset-0 border-2 border-dashed border-accent rounded-xl bg-[rgba(122,162,247,0.08)] flex items-center justify-center text-[12.5px] text-ink"
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const item = assetDrag;
+              setAssetDrag(null);
+              insertAsset(item);
+            }}
+          >
+            <span className="px-2 py-1 rounded-md bg-card border border-line-3">Drop to insert {'block' in assetDrag ? assetDrag.block.name : assetDrag.image} at the selection</span>
+          </div>
+        )}
         {check && (
           <CheckFindings
             state={check}

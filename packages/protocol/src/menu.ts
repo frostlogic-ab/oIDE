@@ -39,6 +39,9 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   'artifacts.commentTool': ['C'],
   // A design's Preview: show or hide the Layers panel (as in Figma).
   'artifacts.layers': ['Alt+1'],
+  // A design's Preview: the Insert tools (as in Figma: F a frame, T a text).
+  'artifacts.insertFrame': ['F'],
+  'artifacts.insertText': ['T'],
   // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
   // An open board: focus Search cards (the Wall's "/" is the same key on another screen).

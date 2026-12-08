@@ -257,6 +257,74 @@ describe('picker: Layers panel', () => {
   });
 });
 
+describe('picker: Insert tools and Assets', () => {
+  type Node = { getAttribute(k: string): string | null; parentElement: Node | null; tagName: string; textContent: string | null; isContentEditable?: boolean };
+  const start = () => {
+    const p = startPicker(
+      '<main data-oide-src="index.html:6"><section data-oide-src="index.html:12" data-oide-block="Card"><h3 data-oide-src="index.html:40">T</h3></section><img data-oide-src="index.html:80" src="a.png" srcset="a2.png 2x" alt="Hero"></main>',
+      'on',
+    );
+    p.send({ type: 'oide-pick-mode', on: false });
+    p.send({ type: 'oide-select-mode', on: true });
+    return p;
+  };
+
+  it('inserts a template last in a container with its new reference, selects it, and starts text editing for Text', () => {
+    const p = start();
+    p.send({ type: 'oide-structure', op: 'insert', html: '<p>Text</p>', intoSrc: 'index.html:12', ref: 'index.html:n1', edit: true });
+    const made = p.document.querySelector('[data-oide-src="index.html:n1"]') as unknown as Node;
+    expect(made.tagName).toBe('P');
+    expect(made.parentElement?.getAttribute('data-oide-src')).toBe('index.html:12');
+    expect(made.getAttribute('contenteditable')).not.toBeNull();
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ type: 'oide-selected', src: 'index.html:n1', tag: 'p', container: true });
+  });
+
+  it('never inserts a script, and copies a block without its mark or sources', () => {
+    const p = start();
+    p.send({ type: 'oide-structure', op: 'insert', html: '<script>window.bad = 1</script>', afterSrc: 'index.html:12', ref: 'index.html:n1' });
+    expect(p.document.querySelector('[data-oide-src="index.html:n1"]')).toBeNull();
+    p.send({ type: 'oide-structure', op: 'insert', cloneSrc: 'index.html:12', afterSrc: 'index.html:80', ref: 'index.html:n2' });
+    const copy = p.document.querySelector('[data-oide-src="index.html:n2"]') as unknown as Node;
+    expect(copy.getAttribute('data-oide-block')).toBeNull();
+    expect(copy.getAttribute('data-name')).toBe('Card');
+    expect(p.document.querySelectorAll('[data-oide-src="index.html:40"]').length).toBe(1);
+  });
+
+  it('replaces an image live (srcset gone, alt kept), marks blocks, and reports alt and block on selection', () => {
+    const p = start();
+    const img = p.document.querySelector('img') as unknown as Node & El;
+    p.pick(img);
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ alt: 'Hero', container: false });
+    p.send({ type: 'oide-structure', op: 'image', src: 'index.html:80', picture: 'data:image/png;base64,iVBORw0KGgo=' });
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(img.getAttribute('srcset')).toBeNull();
+    expect(img.getAttribute('alt')).toBe('Hero');
+    p.send({ type: 'oide-structure', op: 'image', src: 'index.html:80', picture: 'javascript:alert(1)' });
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    p.send({ type: 'oide-structure', op: 'block', src: 'index.html:80', name: 'Hero image' });
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ block: 'Hero image' });
+  });
+
+  it('a block holding another block is cloned without either mark', () => {
+    const p = startPicker('<main data-oide-src="index.html:6"><section data-oide-src="index.html:12" data-oide-block="Hero"><div data-oide-src="index.html:50" data-oide-block="CTA">Go</div></section></main>', 'on');
+    p.send({ type: 'oide-structure', op: 'insert', cloneSrc: 'index.html:12', intoSrc: 'index.html:6', ref: 'index.html:n1' });
+    expect(p.document.querySelectorAll('[data-oide-block]').length).toBe(2);
+    expect(p.document.querySelectorAll('[data-oide-block="CTA"]').length).toBe(1);
+  });
+
+  it('posts oide-insert-key for F and T with Select on', () => {
+    const p = start();
+    const win = (p.document as unknown as { defaultView: { KeyboardEvent: new (t: string, i: object) => unknown } }).defaultView;
+    const h3 = p.document.querySelector('h3')!;
+    h3.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+    h3.dispatchEvent(new win.KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true }));
+    expect(p.posted.slice(-2)).toEqual([
+      { type: 'oide-insert-key', what: 'frame' },
+      { type: 'oide-insert-key', what: 'text' },
+    ]);
+  });
+});
+
 describe('picker: canvas handles, guides, reorder and multiple selection', () => {
   type Box = El & {
     getBoundingClientRect: () => unknown;
