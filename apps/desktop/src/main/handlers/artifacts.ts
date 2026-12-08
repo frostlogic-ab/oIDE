@@ -7,6 +7,8 @@ import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
 import { closedCards } from '../services/board-follow.js';
 import { liveOnCard } from '../services/card-changes.js';
+import { designRulesInfo, isMarkdownPath } from '../services/design-rules.js';
+import { listCheckoutFiles } from '../services/file-search.js';
 
 const OK = { ok: true as const };
 
@@ -48,6 +50,23 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   router.register('artifacts.save', ({ id, content, note, baseVersion }) => wrap(a.save(id, content, { author: 'user', ...(note ? { note } : {}), ...(baseVersion ? { baseVersion } : {}) })));
   router.register('artifacts.rename', ({ id, title }) => wrap(a.rename(id, title)));
+  // Design rules (artifacts.md › Design rules). The store refuses a project file outside the project.
+  router.register('artifacts.designRules', async ({ id }) => {
+    metaOf(id);
+    const { ref: _ref, ...info } = await designRulesInfo({ metaOf: (x) => a.metaOf(x), project: (p) => s.projects.get(p) }, id);
+    void _ref;
+    return info;
+  });
+  router.register('artifacts.setDesignRules', ({ id, rules }) => wrap(a.setDesignRules(id, rules ?? undefined)));
+  router.register('artifacts.designRulesOptions', async ({ projectId }) => {
+    const docs = (await a.list({ kind: 'doc' })).filter((d) => d.version > 0);
+    // The project's own docs first, then the others (app-data docs and other projects').
+    docs.sort((x, y) => Number(y.projectId === projectId) - Number(x.projectId === projectId));
+    const project = projectId ? s.projects.require(projectId) : undefined;
+    const max = 500;
+    const files = project ? (await listCheckoutFiles(project.path).catch(() => ({ paths: [] as string[] }))).paths.filter(isMarkdownPath).sort() : [];
+    return { docs: docs.map((d) => ({ id: d.id, title: d.title })), files: files.slice(0, max), truncated: files.length > max };
+  });
   router.register('artifacts.delete', async ({ id }) => {
     // A running retrieval stops first, so its agent does not hand files to an artifact that is gone.
     if (metaOf(id).retrieval?.status === 'retrieving') await s.retrieval.cancel(id).catch(() => undefined);

@@ -94,6 +94,31 @@ export function effectiveDesignRules(own: DesignRules | undefined, projectDefaul
   return projectDefault ? { rules: projectDefault, projectDefault: true } : undefined;
 }
 
+/** A design's rules as the Agent panel shows them (`artifacts.designRules`). */
+export const DesignRulesInfo = z.object({
+  /** The design's own choice (`none` included); unset follows the project's default. */
+  own: DesignRules.optional(),
+  /** The project's default (`.oide/config.json`, trusted projects only). */
+  projectDefault: DesignRulesSource.optional(),
+  /**
+   * What the agent follows and how the chip names it (the file name, the doc's title). `problem` when the
+   * source can no longer be read (a doc deleted, a file moved): the agent then gets no rules line.
+   */
+  effective: z.object({ rules: DesignRulesSource, projectDefault: z.boolean(), label: z.string(), problem: z.string().optional() }).optional(),
+  /** The design belongs to a project: its files can be picked. */
+  hasProject: z.boolean(),
+});
+export type DesignRulesInfo = z.infer<typeof DesignRulesInfo>;
+
+/** What the Design rules picker offers: the doc artifacts and the Markdown files of the project. */
+export const DesignRulesOptions = z.object({
+  docs: z.array(z.object({ id: Id, title: z.string() })),
+  files: z.array(z.string()),
+  /** More Markdown files than the list holds. */
+  truncated: z.boolean(),
+});
+export type DesignRulesOptions = z.infer<typeof DesignRulesOptions>;
+
 /** File name of a project path (`docs/wiki/pages/design-system.md` → `design-system.md`), for the chip. */
 export function designRulesFileName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);

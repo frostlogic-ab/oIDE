@@ -582,6 +582,8 @@ export class Supervisor {
         firstAttachments = this.deps.attachments ? await this.deps.attachments.materialize({ agentId: rec.id, projectId: rec.spec.projectId, cwd, attachments: rec.firstAttachments }) : rec.firstAttachments;
       }
       const launchedMode = rec.spec.mode;
+      // A design's rules (artifacts.md › Design rules), asked at every launch so a change applies on the next one.
+      const designRules = !reviewer && !planner && rec.spec.artifactId ? await Promise.resolve(this.deps.settings.designRules?.(rec.spec.artifactId)).catch(() => undefined) : undefined;
       const provider = providerOf(rec.spec);
       // Antigravity and Codex agents (`rpc`): their CLI names the session, and oIDE applies the permission rules.
       const rpc = isRpcProvider(provider);
@@ -614,6 +616,7 @@ export class Supervisor {
         // A planning agent and an artifact agent read the project folder (artifacts.md › Artifact agents).
         ...((planner || rec.spec.artifactId) && project?.path ? { projectPath: project.path, ...(project.name ? { projectName: project.name } : {}) } : {}),
         ...(gateChecks.length ? { gateChecks } : {}),
+        ...(designRules ? { designRules } : {}),
       };
       const plan =
         provider === 'antigravity'

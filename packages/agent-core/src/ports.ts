@@ -14,7 +14,7 @@ import type {
   Technique,
 } from '@oide/protocol';
 import type { ExtensionToolRef, GateCheck } from './args.js';
-import type { ArtifactResolver } from './messages.js';
+import type { ArtifactResolver, DesignRulesRef } from './messages.js';
 
 /**
  * Dependencies the Supervisor needs from the rest of main. Implemented by other packages:
@@ -96,6 +96,11 @@ export interface SettingsProvider {
   /** "Always in <project>": save an allow rule (e.g. `Bash(npm test)`) to `.oide/permissions.json`. */
   addAllowRule?(projectId: string, rule: string): void | Promise<void>;
   resolveArtifact?: ArtifactResolver;
+  /**
+   * The rules an artifact agent's design follows (artifacts.md › Design rules): its own, else its project's
+   * default, with a project file resolved and checked to sit inside the project. Asked at every launch.
+   */
+  designRules?(artifactId: string): DesignRulesRef | undefined | Promise<DesignRulesRef | undefined>;
   /** Main's check that this agent may start agents (ADR 0027); tells buildLaunch whether to describe the tools. */
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
