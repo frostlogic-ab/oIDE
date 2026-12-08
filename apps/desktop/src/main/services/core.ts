@@ -2,7 +2,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
@@ -1040,6 +1040,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
     },
     spawn: (spec) => agents.spawn(spec, { autopilot: true }),
+    // Cards that touch different files first (autopilot.md): what a live agent changed in its worktree.
+    changedFiles: async (a) => (a.worktreePath && a.baseRef && existsSync(a.worktreePath) ? gitChangedFiles(a.worktreePath, a.baseRef) : []),
     onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
     confirmEnable: (info) =>
       confirmNative(ctx, {
@@ -1058,6 +1060,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
+    debug: (m, d) => ctx.log.debug(m, d ?? ''),
     ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
   });
   late.autopilot = autopilot;
