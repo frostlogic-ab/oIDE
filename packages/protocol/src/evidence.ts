@@ -120,6 +120,28 @@ export const ReviewDesign = z.discriminatedUnion('status', [
 ]);
 export type ReviewDesign = z.infer<typeof ReviewDesign>;
 
+/**
+ * The design page a caption names (the builder captions each screenshot with the page it matches), or
+ * undefined: the longest of `pages` written whole in the caption, else the one whose file name is.
+ * Review › Compare with design and the reviewer's design renders both pick the page this way.
+ */
+export function pageFromCaption(caption: string, pages: readonly string[]): string | undefined {
+  const named = (p: string) => {
+    let from = 0;
+    for (let i = caption.indexOf(p, from); i >= 0; i = caption.indexOf(p, from)) {
+      const before = caption[i - 1] ?? ' ';
+      const after = caption[i + p.length] ?? ' ';
+      if (!/[\w./-]/.test(before) && !/[\w/-]/.test(after)) return true;
+      from = i + 1;
+    }
+    return false;
+  };
+  const whole = [...pages].sort((a, b) => b.length - a.length).find(named);
+  if (whole) return whole;
+  const byName = pages.filter((p) => p.includes('/') && named(p.slice(p.lastIndexOf('/') + 1)));
+  return byName.length === 1 ? byName[0] : undefined;
+}
+
 /** The design rendered at a width (`review.designShot`): the PNG and the design version it shows. */
 export const DesignShot = EvidenceImage.extend({ version: z.number().int().nonnegative() });
 export type DesignShot = z.infer<typeof DesignShot>;

@@ -4,9 +4,13 @@
  * stays out of the Artifacts chunk until an editor opens. Ctrl/Cmd+S saves.
  *
  * `value` is controlled loosely: typing reports through `onChange`; a `value` that differs from the
- * model (another version loaded) replaces the model content.
+ * model (another version loaded) replaces the model content. A `value` the editor itself reported is
+ * only an echo of typing and never goes back into the model, even when it is behind it: Monaco types
+ * through EditContext `textupdate` events, which React renders at default priority, so a key can land
+ * between a render and its sync, and writing that render's `value` back dropped the key (and every
+ * key after it moved the cursor). That was the macOS E2E losing "with **jitter**." mid-typing.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Spinner } from '@oide/ui';
 import type { SourceLanguage } from './model';
 
@@ -45,6 +49,10 @@ export default function SourceEditor({
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const cb = useRef({ onChange, onSave, value });
   cb.current = { onChange, onSave, value };
+  /** Texts reported through `onChange` that no `value` has caught up with yet, oldest first. */
+  const reported = useRef<string[]>([]);
+  /** True while the model takes a `value` from the parent: that change is not typing to report as such. */
+  const syncing = useRef(false);
 
   useEffect(() => {
     let disposed = false;
@@ -62,7 +70,13 @@ export default function SourceEditor({
           lineNumbersMinChars: 3,
         });
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => cb.current.onSave());
-        const sub = model.onDidChangeContent(() => cb.current.onChange(model.getValue()));
+        const sub = model.onDidChangeContent(() => {
+          const text = model.getValue();
+          if (syncing.current) return cb.current.onChange(text);
+          // Bounded: a parent that never passes the text back (read-only use) must not grow it.
+          if (reported.current.push(text) > 200) reported.current.shift();
+          cb.current.onChange(text);
+        });
         editorRef.current = editor;
         setState('ready');
         cleanup = () => {
@@ -88,9 +102,24 @@ export default function SourceEditor({
     editorRef.current?.updateOptions({ ariaLabel: label, readOnly: Boolean(readOnly) });
   }, [label, readOnly]);
 
-  useEffect(() => {
+  // A layout effect, so the sync runs in the same task as the commit and no key can land in between.
+  useLayoutEffect(() => {
     const model = editorRef.current?.getModel();
-    if (model && model.getValue() !== value) model.setValue(value);
+    if (!model) return;
+    const echo = reported.current.lastIndexOf(value);
+    if (echo >= 0) {
+      // Typing the editor already shows; later reports are still on their way.
+      reported.current.splice(0, echo + 1);
+      return;
+    }
+    reported.current = [];
+    if (model.getValue() === value) return;
+    syncing.current = true;
+    try {
+      model.setValue(value);
+    } finally {
+      syncing.current = false;
+    }
   }, [value, state]);
 
   return (

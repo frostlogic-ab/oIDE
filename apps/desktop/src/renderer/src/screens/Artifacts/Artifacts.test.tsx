@@ -744,28 +744,50 @@ describe('React designs', () => {
   const design = meta('a-react', 'Pricing app', 'design', 'oide', { entry: 'App.jsx', version: 2 });
   afterEach(() => invoke.mockImplementation(base));
 
-  it('previews the saved version by URL and shows a notice instead of old React source', async () => {
-    invoke.mockImplementation(async (command: string, input: unknown) => {
-      switch (command) {
-        case 'artifacts.list':
-          return [design];
-        case 'artifacts.get':
-          return { meta: design, content: react, uses: [], versions: [{ version: 2, ts: now, author: 'user' }, { version: 1, ts: now - 1000, author: 'user' }] };
-        case 'artifacts.previewUrl':
-          return { url: 'oide-artifact://a-react/index.html' };
-        case 'artifacts.readVersion':
-          return { content: `${react}// v1` };
-        default:
-          return base(command, input);
+  const historyMock = (pastUrl: boolean) => async (command: string, input: unknown) => {
+    switch (command) {
+      case 'artifacts.list':
+        return [design];
+      case 'artifacts.get':
+        return { meta: design, content: react, uses: [], versions: [{ version: 2, ts: now, author: 'user' }, { version: 1, ts: now - 1000, author: 'user' }] };
+      case 'artifacts.previewUrl': {
+        const v = (input as { version?: number }).version;
+        if (v === undefined) return { url: 'oide-artifact://a-react/index.html' };
+        if (!pastUrl) throw Object.assign(new Error('no'), { code: 'invalid_input' });
+        return { url: `oide-artifact://a-react/__oide/v/${v}/index.html` };
       }
-    });
+      case 'artifacts.readVersion':
+        return { content: `${react}// v1` };
+      default:
+        return base(command, input);
+    }
+  };
+
+  it('previews a past version from History by its read-only URL (ADR 0048), so React versions render', async () => {
+    invoke.mockImplementation(historyMock(true));
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-react' } }, back: [], forward: [] });
     render(<ArtifactsScreen />);
     // The detail pane's preview (the grid card shows a snapshot image from artifacts.thumbnail, no frame).
     const pane = () => screen.getByRole('complementary', { name: 'Artifact details' });
     await waitFor(() => expect(pane().querySelector('iframe')?.getAttribute('src')).toBe('oide-artifact://a-react/index.html'));
     fireEvent.click(screen.getByRole('button', { name: /^v1 ·/ }));
-    expect(await screen.findByText('Only the saved version of a React design can be previewed. Save your changes, or use Compare to see older versions.')).toBeTruthy();
+    await waitFor(() => expect(pane().querySelector('iframe')?.getAttribute('src')).toBe('oide-artifact://a-react/__oide/v/1/index.html'));
+    expect(invoke).toHaveBeenCalledWith('artifacts.previewUrl', { id: 'a-react', version: 1 });
+    expect(pane().querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(document.querySelector('iframe[srcdoc]')).toBeNull();
+    // Back to latest loads the current version's URL again.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to latest' }));
+    await waitFor(() => expect(pane().querySelector('iframe')?.getAttribute('src')).toBe('oide-artifact://a-react/index.html'));
+  });
+
+  it('shows a notice instead of old React source when main serves no URL for the version', async () => {
+    invoke.mockImplementation(historyMock(false));
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-react' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const pane = () => screen.getByRole('complementary', { name: 'Artifact details' });
+    await waitFor(() => expect(pane().querySelector('iframe')?.getAttribute('src')).toBe('oide-artifact://a-react/index.html'));
+    fireEvent.click(screen.getByRole('button', { name: /^v1 ·/ }));
+    expect(await screen.findByText("v1 of a React design can't be previewed here. Use Compare to see its code.")).toBeTruthy();
     // React source never goes into srcdoc.
     expect(document.querySelector('iframe[srcdoc]')).toBeNull();
     expect(pane().querySelector('iframe')).toBeNull();

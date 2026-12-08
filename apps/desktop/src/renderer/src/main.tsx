@@ -59,6 +59,12 @@ async function boot() {
         const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
         useArtifactFeedback.getState().setSize(artifactId, size);
       }
+      // `&view=canvas` (preview, canvas, code) opens a design on that view.
+      const view = q.get('view');
+      if (view === 'preview' || view === 'canvas' || view === 'code') {
+        const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
+        useArtifactFeedback.getState().setView(view);
+      }
     }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
     const click = q.get('click');

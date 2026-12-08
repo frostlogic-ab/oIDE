@@ -14,9 +14,13 @@
 //   message, "[Sent by oIDE] Checks failed"; a check like `node -e "…existsSync('fixed.txt')…"` then passes)
 //   fix-review (writes review-fixed.txt, commits it, submits again; picked automatically for review feedback the
 //   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems"; it starts
-//   "Acceptance criteria not met" when the reviewer left a criterion unmet)
+//   "Acceptance criteria not met" when the reviewer left a criterion unmet, "The built screens do not match" for a
+//   design mismatch)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
 //   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
+//   reviewer-design (a reviewer: counts the images and design renders on its first message; with renders, a design
+//   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
+//   build-with-evidence (writes feature.txt, then as capture-evidence: captures each loopback URL and submits with them)
 //   review-workflow (as review, and also writes .github/workflows/ci.yml: a path that always needs a person)
 //   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
@@ -569,6 +573,25 @@ const SCENARIOS = {
     await result(text);
   },
 
+  /**
+   * A reviewer of work whose card links a design (ADR 0034, amendment "The reviewer checks the built screens against
+   * the design"): counts the images on its first message and the design renders it lists. With renders, it passes
+   * the work with a design mismatch (stored as fail) until review-fixed.txt is in its worktree, then with a match;
+   * without, a plain pass (no design answer).
+   */
+  async 'reviewer-design'(userText) {
+    const images = turnImages.length;
+    await useTool('mcp__oide__review_diff', {});
+    const block = /<data label="Design renders">\n([\s\S]*?)\n<\/data>/.exec(String(userText ?? ''))?.[1] ?? '';
+    const renders = block.split('\n').filter((l) => /^\d+\. /.test(l)).length;
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const design = !renders ? undefined : fixed ? { result: 'matches', findings: [] } : { result: 'mismatch', findings: ['The primary button is outlined in the design, filled in the build.'] };
+    const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'It does what was asked.', findings: [], ...(design ? { design } : {}) });
+    const text = `images: ${images} | design renders: ${renders} | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
   /** A reviewer that never gives a verdict (it is nudged once, then the review ends without one). */
   async 'reviewer-silent'() {
     await useTool('mcp__oide__review_diff', {});
@@ -820,6 +843,11 @@ const SCENARIOS = {
   // message pick it; otherwise the first tool of the first stdio server in --mcp-config.
   // Evidence in the gate (ADR 0041): capture every loopback URL in the message with mcp__oide__capture_page,
   // then submit for review with the captures that worked as evidence (the caption is the URL's path).
+  async 'build-with-evidence'(userText) {
+    await useTool('Write', { file_path: cwdFile('feature.txt'), content: 'feature\n' });
+    await SCENARIOS['capture-evidence'](userText);
+  },
+
   async 'capture-evidence'(userText) {
     const urls = [...new Set(String(userText ?? '').match(/http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s)\]]*/g) ?? [])];
     const evidence = [];
@@ -1020,7 +1048,7 @@ async function runTurn(msg) {
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
-        ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
+        ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met') || text.startsWith('The built screens do not match')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
         scenarios[Math.min(turnNo - 1, scenarios.length - 1)] ??
         'basic';
       if (name.startsWith('replay:')) await replay(name.slice('replay:'.length), text);

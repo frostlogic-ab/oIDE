@@ -13,6 +13,19 @@ import {
   referenceBrief,
   referenceFrom,
   whiteboardBrief,
+  applyVariableEdits,
+  colourKey,
+  compareWithRules,
+  makeVariableMode,
+  makeVariablePlan,
+  rulesColours,
+  scanDesignStyles,
+  textStyleFor,
+  textStyleLabel,
+  validVariableValue,
+  variableName,
+  variablesForColour,
+  type StyleFile,
   agentsUsing,
   adjacentConversation,
   artifactAgentOf,
@@ -466,5 +479,285 @@ describe('start a design from a reference', () => {
     expect(brief).toContain('"Checkout" (artifact id wb-1)');
     expect(brief).toContain('artifacts_read (id wb-1)');
     expect(brief).toMatch(/wireframe/);
+  });
+});
+
+describe('styles and variables', () => {
+  const css = [
+    ':root {',
+    '  --accent: #7AA2F7;',
+    '  --ink: rgb(230, 232, 235);',
+    '}',
+    '/* #123456 in a comment is not a colour */',
+    '#hero { color: var(--accent); background: #0e1013; padding: 16px 24px; border-radius: 10px; }',
+    'h1, h2 { font-family: "Inter", sans-serif; font-size: 24px; font-weight: bold; line-height: 32px; color: #7aa2f7; }',
+    '@media (max-width: 600px) { h1 { font: 600 20px/28px Inter, sans-serif; margin: 0 0 8px; } }',
+    '.card { border: 1px solid hsl(0, 0%, 100%); border-radius: 10px 6px; gap: 8px; }',
+  ].join('\n');
+  const html = [
+    '<!doctype html><html><head><link rel="stylesheet" href="styles.css">',
+    '<style>.badge { color: #FFF; font-size: 12px; } a[href="#add"] { color: rgba(0, 0, 0, 0.5); }</style>',
+    '</head><body>',
+    '<a href="#add" style="color: #7AA2F7; font-size: 13px; font-family: Inter">Add</a>',
+    '<p>Not a colour: #fff in body text</p>',
+    '</body></html>',
+  ].join('\n');
+  const about = '<html><head><link rel="stylesheet" href="./styles.css"></head><body><h2 style="color:#7aa2f7">About</h2></body></html>';
+  const jsx = "export default () => <div style={{ color: '#7AA2F7', fontSize: 14, padding: 12 }}><a href=\"#fff\">x</a></div>;";
+  const files: StyleFile[] = [
+    { path: 'styles.css', text: css },
+    { path: 'index.html', text: html },
+    { path: 'about.html', text: about },
+    { path: 'Card.jsx', text: jsx },
+    { path: 'logo.png', text: '#7AA2F7' },
+  ];
+
+  it('reads colour literals as one key: hex in any case and length, rgb(), hsl()', () => {
+    expect(colourKey('#fff')).toBe('#FFFFFF');
+    expect(colourKey('#7aa2f7ff')).toBe('#7AA2F7');
+    expect(colourKey('rgb(122, 162, 247)')).toBe('#7AA2F7');
+    expect(colourKey('rgb(0 0 0 / 50%)')).toBe('#00000080');
+    expect(colourKey('rgba(0, 0, 0, 0.5)')).toBe('#00000080');
+    expect(colourKey('hsl(0, 0%, 100%)')).toBe('#FFFFFF');
+    expect(colourKey('hsl(120deg 100% 25%)')).toBe('#008000');
+    expect(colourKey('red')).toBeNull();
+    expect(colourKey('rgb(var(--x))')).toBeNull();
+  });
+
+  it('finds the :root variables, their declarations and how often var() uses them', () => {
+    const { vars } = scanDesignStyles(files);
+    expect(vars.map((v) => [v.name, v.value, v.uses])).toEqual([
+      ['--accent', '#7AA2F7', 1],
+      ['--ink', 'rgb(230, 232, 235)', 0],
+    ]);
+    const d = vars[0]!.decls[0]!;
+    expect(css.slice(d.start, d.end)).toBe('#7AA2F7');
+  });
+
+  it('counts written-out colours across HTML, CSS and JSX, grouped by hex, skipping ids, anchors, comments and page text', () => {
+    const { colours } = scanDesignStyles(files);
+    const accent = colours.find((c) => c.key === '#7AA2F7')!;
+    // styles.css h1 (1), index.html style attr (1), about.html (1), Card.jsx (1); the :root value is the variable's, not a use.
+    expect(accent.count).toBe(4);
+    expect(accent.files).toEqual([
+      { path: 'about.html', count: 1 },
+      { path: 'Card.jsx', count: 1 },
+      { path: 'index.html', count: 1 },
+      { path: 'styles.css', count: 1 },
+    ]);
+    expect(Object.fromEntries(colours.map((c) => [c.key, c.count]))).toEqual({ '#7AA2F7': 4, '#FFFFFF': 2, '#0E1013': 1, '#00000080': 1 });
+    for (const o of accent.occurrences) expect(colourKey(files.find((f) => f.path === o.path)!.text.slice(o.start, o.end))).toBe('#7AA2F7');
+  });
+
+  it('lists text style combinations, spacing and radii with counts', () => {
+    const s = scanDesignStyles(files);
+    expect(s.textStyles.map((t) => [textStyleLabel(t), t.count])).toEqual([
+      ['12px', 1],
+      ['14px', 1],
+      ['Inter · 13px', 1],
+      ['Inter · 20px/28px · 600', 1],
+      ['Inter · 24px/32px · 700', 1],
+    ]);
+    expect(s.spacing).toEqual([
+      { value: '8px', count: 2 },
+      { value: '12px', count: 1 },
+      { value: '16px', count: 1 },
+      { value: '24px', count: 1 },
+    ]);
+    expect(s.radii).toEqual([
+      { value: '10px', count: 2 },
+      { value: '6px', count: 1 },
+    ]);
+  });
+
+  it('edits a variable in every :root that declares it, as the changed files only', () => {
+    const page = { path: 'other.html', text: '<style>:root{--accent:#111111}</style>' };
+    const out = applyVariableEdits([...files, page], { '--accent': '#FF0000', '--missing': '#000' });
+    expect(out.map((f) => f.path)).toEqual(['styles.css', 'other.html']);
+    expect(out[0]!.text).toContain('--accent: #FF0000;');
+    expect(out[0]!.text.replace('#FF0000', '#7AA2F7')).toBe(css);
+    expect(out[1]!.text).toBe('<style>:root{--accent:#FF0000}</style>');
+    expect(applyVariableEdits(files, { '--accent': '#7AA2F7' })).toEqual([]);
+    expect(validVariableValue('#fff; color: red')).toMatch(/One CSS value/);
+    expect(validVariableValue(' #fff ')).toBeNull();
+  });
+
+  it('an override inside @media keeps its value: the edit goes to the top-level :root only, and the base value is shown', () => {
+    const themed = ':root { --bg: #FFFFFF; }\n@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\nbody { background: var(--bg); }';
+    const darkFirst = '@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\n:root { --bg: #FFFFFF; }';
+    const bg = scanDesignStyles([{ path: 'styles.css', text: themed }]).vars[0]!;
+    expect(bg.value).toBe('#FFFFFF');
+    expect(bg.decls.map((d) => d.conditional)).toEqual([false, true]);
+    expect(scanDesignStyles([{ path: 'styles.css', text: darkFirst }]).vars[0]!.value).toBe('#FFFFFF');
+    expect(applyVariableEdits([{ path: 'styles.css', text: themed }], { '--bg': '#F5F5F5' })).toEqual([{ path: 'styles.css', text: themed.replace('#FFFFFF', '#F5F5F5') }]);
+    // A new variable never lands only under the media query.
+    const plan = makeVariablePlan([{ path: 'styles.css', text: `@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\nh1 { color: #222222; }` }], 'index.html', '#222222', '--ink');
+    expect(plan.files[0]!.text).toBe(':root {\n  --ink: #222222;\n}\n\n@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\nh1 { color: var(--ink); }');
+  });
+
+  it('a :root inside @layer, @container or a nesting wrapper applies as written; one only under @media is still written', () => {
+    const layered = '@layer base { :root { --accent: #7AA2F7; } }\nh1 { color: var(--accent); }';
+    const v = scanDesignStyles([{ path: 'styles.css', text: layered }]).vars[0]!;
+    expect(v.decls.map((d) => d.conditional)).toEqual([false]);
+    expect(applyVariableEdits([{ path: 'styles.css', text: layered }], { '--accent': '#FF0000' })).toEqual([{ path: 'styles.css', text: layered.replace('#7AA2F7', '#FF0000') }]);
+    const contained = '@container card (min-width: 1px) { @layer x { :root { --a: #111111; } } }';
+    expect(applyVariableEdits([{ path: 'a.css', text: contained }], { '--a': '#222222' })[0]!.text).toContain('--a: #222222;');
+    // Under @supports inside @layer: conditional.
+    expect(scanDesignStyles([{ path: 'b.css', text: '@layer x { @supports (color: red) { :root { --b: #000; } } }' }]).vars[0]!.decls[0]!.conditional).toBe(true);
+    const darkOnly = '@media (prefers-color-scheme: dark) { :root { --x: #000000; } }\n@media print { :root { --x: #FFFFFF; } }';
+    expect(applyVariableEdits([{ path: 'c.css', text: darkOnly }], { '--x': '#111111' })).toEqual([{ path: 'c.css', text: darkOnly.replace('#000000', '#111111') }]);
+    // A new variable may go in a @layer :root.
+    expect(makeVariablePlan([{ path: 'styles.css', text: layered + '\np { color: #222222; }' }], 'index.html', '#222222', '--ink').files[0]!.text).toContain('@layer base { :root {\n  --ink: #222222; --accent');
+  });
+
+  it('JSX style objects keep values with commas whole: rgb(), hsl(), shadows and gradients', () => {
+    const jsx = "export default () => <p style={{ color: 'rgb(122, 162, 247)', boxShadow: '0 0 1px #fff, 0 1px 2px #000', background: \"linear-gradient(hsl(0, 0%, 100%), #000)\", fontSize: 14 }} />;";
+    const s = scanDesignStyles([{ path: 'App.jsx', text: jsx }]);
+    expect(Object.fromEntries(s.colours.map((c) => [c.key, c.count]))).toEqual({ '#FFFFFF': 2, '#000000': 2, '#7AA2F7': 1 });
+    expect(s.textStyles.map((t) => t.size)).toEqual(['14px']);
+    const files = [{ path: 'App.jsx', text: 'const css = `:root { --a: #fff; }`;\n' + jsx }];
+    const plan = makeVariablePlan(files, 'App.jsx', '#FFFFFF', '--paper');
+    expect(plan.replaced).toBe(2);
+    expect(plan.files[0]!.text).toContain("boxShadow: '0 0 1px var(--paper), 0 1px 2px #000'");
+    expect(plan.files[0]!.text).toContain('linear-gradient(var(--paper), #000)');
+  });
+
+  it('an SVG with uses declares the variable inside its own <svg> element, so it stays one well-formed document', () => {
+    const page = { path: 'index.html', text: '<link rel="stylesheet" href="styles.css"><img src="logo.svg">' };
+    const sheet = { path: 'styles.css', text: ':root{--a:#111}' };
+    const logo = { path: 'logo.svg', text: '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:#222222" d="M0 0h1v1z"/></svg>' };
+    const plan = makeVariablePlan([page, sheet, logo], 'index.html', '#222222', '--ink');
+    expect(plan.replaced).toBe(1);
+    expect(plan.declaredIn).toEqual(['styles.css', 'logo.svg']);
+    const svg = plan.files.find((f) => f.path === 'logo.svg')!.text;
+    expect(svg).toBe('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><style>:root { --ink: #222222; }</style><path style="fill:var(--ink)" d="M0 0h1v1z"/></svg>');
+    // One root element: nothing before <svg> but the prolog, nothing after </svg>.
+    expect(svg.replace(/^<\?xml[^>]*\?>\s*/, '')).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
+    // No stylesheet at all, an existing <style>, and a self-closing <svg/>.
+    const styled = { path: 'a.svg', text: '<svg><style>circle{fill:#222222}</style><circle/></svg>' };
+    const bare = { path: 'b.svg', text: '<svg style="color:#222222"/>' };
+    const only = makeVariablePlan([styled, bare], 'a.svg', '#222222', '--ink');
+    expect(only.files.map((f) => f.text)).toEqual(['<svg><style>\n:root { --ink: #222222; }\ncircle{fill:var(--ink)}</style><circle/></svg>', '<svg style="color:var(--ink)"><style>:root { --ink: #222222; }</style></svg>']);
+  });
+
+  it('a stylesheet loaded by a page that does not load the declaring sheet declares the variable too', () => {
+    const files = [
+      { path: 'index.html', text: '<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="shared.css">' },
+      { path: 'about.html', text: '<link rel="stylesheet" href="b.css">' },
+      { path: 'a.css', text: ':root{--x:#111} h1{color:#222222}' },
+      { path: 'b.css', text: 'h2{color:#222222}' },
+      { path: 'shared.css', text: 'h3{color:#222222}' },
+    ];
+    const plan = makeVariablePlan(files, 'index.html', '#222222', '--ink');
+    expect(plan.replaced).toBe(3);
+    // shared.css is only loaded next to a.css: one declaration there is enough.
+    expect(plan.declaredIn).toEqual(['a.css', 'b.css']);
+    expect(plan.files.find((f) => f.path === 'b.css')!.text).toBe(':root {\n  --ink: #222222;\n}\n\nh2{color:var(--ink)}');
+  });
+
+  it("a React design declares a new variable in its component's :root, never in a stylesheet it does not load", () => {
+    const files = [
+      { path: 'App.jsx', text: 'export default () => <style>{`:root{--a:#fff} .x{color:#222222}`}</style>;' },
+      { path: 'notes.css', text: 'p{}' },
+    ];
+    expect(makeVariableMode(files, 'App.jsx')).toBe('direct');
+    const plan = makeVariablePlan(files, 'App.jsx', '#222222', '--ink');
+    expect(plan.declaredIn).toEqual(['App.jsx']);
+    expect(plan.files).toEqual([{ path: 'App.jsx', text: 'export default () => <style>{`:root{\n  --ink: #222222;--a:#fff} .x{color:var(--ink)}`}</style>;' }]);
+  });
+
+  it('reads colours only where they are CSS: not plain scripts, not script code in a component, not url(#fragment)', () => {
+    const s = scanDesignStyles([
+      { path: 'app.js', text: "ctx.fillStyle = '#0E1013'; new Chart(el, { data: { backgroundColor: '#0E1013' } });" },
+      { path: 'App.jsx', text: "document.querySelector('#add');\nconst c = '#0E1013';\nexport default () => <><style>{`.x { color: #0E1013; }`}</style><p style={{ color: '#0E1013' }} /></>;" },
+      { path: 'icons.css', text: '.icon { fill: url(#add); stroke: url("#bad") #0E1013; }' },
+    ]);
+    expect(s.colours.map((c) => [c.key, c.files])).toEqual([
+      [
+        '#0E1013',
+        [
+          { path: 'App.jsx', count: 2 },
+          { path: 'icons.css', count: 1 },
+        ],
+      ],
+    ]);
+  });
+
+  it('refuses a value that would break the file it is written into', () => {
+    expect(validVariableValue('#fff /*')).toMatch(/comments/);
+    expect(validVariableValue('#fff`')).toMatch(/One CSS value/);
+    expect(validVariableValue('a\\62')).toMatch(/One CSS value/);
+    expect(validVariableValue('"Inter, sans-serif')).toBe('Close every quote and bracket.');
+    expect(validVariableValue('rgb(0 0 0')).toBe('Close every quote and bracket.');
+    expect(validVariableValue('"Inter", sans-serif')).toBeNull();
+    expect(validVariableValue('calc(100% - (2 * 8px))')).toBeNull();
+  });
+
+  it('Make a variable replaces exactly the counted uses and declares the variable once', () => {
+    const plan = makeVariablePlan(files, 'index.html', '#7AA2F7', '--brand');
+    expect(plan.replaced).toBe(4);
+    expect(plan.declaredIn).toEqual(['styles.css']);
+    const after = files.map((f) => plan.files.find((x) => x.path === f.path) ?? f);
+    const scan = scanDesignStyles(after);
+    expect(scan.colours.find((c) => c.key === '#7AA2F7')).toBeUndefined();
+    const brand = scan.vars.find((v) => v.name === '--brand')!;
+    expect(brand.decls).toHaveLength(1);
+    expect(brand.value).toBe('#7AA2F7');
+    expect(brand.uses).toBe(4);
+    const all = after.map((f) => f.text).join('\n');
+    expect(all.match(/--brand:/g)).toHaveLength(1);
+    expect(all.match(/var\(--brand\)/g)).toHaveLength(4);
+    // The rest is untouched: the other colours, the anchor and the png.
+    expect(scan.colours.find((c) => c.key === '#FFFFFF')!.count).toBe(2);
+    expect(plan.files.map((f) => f.path).sort()).toEqual(['Card.jsx', 'about.html', 'index.html', 'styles.css']);
+    expect(after.find((f) => f.path === 'Card.jsx')!.text).toContain('<a href="#fff">');
+    expect(after.find((f) => f.path === 'styles.css')!.text.startsWith(':root {\n  --brand: #7AA2F7;\n  --accent')).toBe(true);
+  });
+
+  it('Make a variable without a stylesheet declares it in each page that uses the colour', () => {
+    const pages: StyleFile[] = [
+      { path: 'index.html', text: '<html><head><style>body { color: #222; }</style></head><body></body></html>' },
+      { path: 'about.html', text: '<html><head></head><body><p style="color: #222222">x</p></body></html>' },
+    ];
+    const plan = makeVariablePlan(pages, 'index.html', '#222222', '--text');
+    expect(plan.replaced).toBe(2);
+    expect(plan.declaredIn).toEqual(['index.html', 'about.html']);
+    expect(plan.files[0]!.text).toBe('<html><head><style>\n:root { --text: #222222; }\nbody { color: var(--text); }</style></head><body></body></html>');
+    expect(plan.files[1]!.text).toBe('<html><head><style>:root { --text: #222222; }</style>\n</head><body><p style="color: var(--text)">x</p></body></html>');
+    // A colour the design does not use yet (from the design rules): declared, nothing replaced.
+    const only = makeVariablePlan(files, 'index.html', '#F2C078', '--warn');
+    expect(only).toMatchObject({ replaced: 0, declaredIn: ['styles.css'] });
+  });
+
+  it('asks the agent for a Tailwind React design, and names new variables safely', () => {
+    expect(makeVariableMode(files, 'index.html')).toBe('direct');
+    expect(makeVariableMode([{ path: 'App.jsx', text: '<div className="text-[#7AA2F7]" />' }], 'App.jsx')).toBe('agent');
+    expect(makeVariableMode([{ path: 'App.jsx', text: 'const css = `\n:root { --a: #fff; }`;' }], 'App.jsx')).toBe('direct');
+    expect(variableName('brand-blue')).toEqual({ name: '--brand-blue' });
+    expect(variableName('--accent', ['--accent'])).toEqual({ error: '--accent already exists.' });
+    expect(variableName('1x')).toHaveProperty('error');
+    expect(variableName('a;b')).toHaveProperty('error');
+  });
+
+  it('reads the design rules colours, the ones the design does not use, and the values that differ', () => {
+    const rules = rulesColours('Accent `#7AA2F7` (selectable: `#7FC8A9`)\n- `--accent: #7AA2F8;` the brand blue\nStatus: needs-you amber `#F2C078`, ground #0E1013');
+    expect(rules).toEqual([
+      { key: '#7AA2F7', label: 'Accent' },
+      { key: '#7FC8A9', label: 'selectable' },
+      { key: '#7AA2F8', name: '--accent', label: '--accent' },
+      { key: '#F2C078', label: 'needs you amber' },
+      { key: '#0E1013', label: 'ground' },
+    ]);
+    const cmp = compareWithRules(scanDesignStyles(files), rules);
+    expect(cmp.unused.map((r) => r.key)).toEqual(['#7FC8A9', '#7AA2F8', '#F2C078']);
+    expect(cmp.differs).toEqual({ '--accent': '#7AA2F8' });
+  });
+
+  it('offers the variables and the text style that match a selection', () => {
+    const s = scanDesignStyles(files);
+    expect(variablesForColour(s, 'rgb(122, 162, 247)')).toEqual(['--accent']);
+    expect(variablesForColour(s, 'rgb(1, 2, 3)')).toEqual([]);
+    expect(textStyleFor(s, { fontFamily: 'Inter, sans-serif', fontSize: '24px', fontWeight: '700', lineHeight: '32px' })).toMatchObject({ size: '24px', weight: '700' });
+    expect(textStyleFor(s, { fontFamily: 'Inter, sans-serif', fontSize: '24px', fontWeight: '400', lineHeight: '32px' })).toBeUndefined();
   });
 });

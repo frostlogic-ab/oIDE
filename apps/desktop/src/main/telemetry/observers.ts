@@ -371,6 +371,10 @@ export class TelemetryObservers {
         if (rules) this.sink.track('artifact_design_rules_set', { source: rules.source, project_default: false });
         return;
       }
+      // Write them from the project…: an agent writes the doc, which becomes the project's default.
+      case 'artifacts.writeDesignRules':
+        this.sink.track('artifact_design_rules_set', { source: 'generated', project_default: true });
+        return;
       case 'settings.saveProjectDesignRules': {
         const rules = (input as { rules: { source: 'artifact' | 'project_file' } | null }).rules;
         this.sink.track('artifact_design_rules_set', { source: rules?.source ?? 'none', project_default: true });

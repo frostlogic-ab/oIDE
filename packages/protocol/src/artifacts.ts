@@ -124,6 +124,8 @@ export const DesignRulesOptions = z.object({
   files: z.array(z.string()),
   /** More Markdown files than the list holds. */
   truncated: z.boolean(),
+  /** With a project: whether it is trusted (only then can its default change, so Write them from the project… needs it). */
+  projectTrusted: z.boolean().optional(),
 });
 export type DesignRulesOptions = z.infer<typeof DesignRulesOptions>;
 

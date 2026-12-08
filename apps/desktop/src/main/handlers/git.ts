@@ -1,4 +1,4 @@
-import { BOARD_LIMITS, unmetCriteria } from '@oide/protocol';
+import { BOARD_LIMITS, designMismatch, unmetCriteria } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -137,10 +137,11 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
   router.register('review.sendFeedback', ({ agentId, note }) => {
     const agent = s.agents.require(agentId);
     const unmet = agent.reviewVerdict && !agent.reviewVerdict.criteriaSent ? unmetCriteria(agent.reviewVerdict) : [];
-    if (!r.comments(agentId).some((c) => !c.sent) && !note?.trim() && !unmet.length) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
+    const design = agent.reviewVerdict && !agent.reviewVerdict.designSent ? designMismatch(agent.reviewVerdict) : [];
+    if (!r.comments(agentId).some((c) => !c.sent) && !note?.trim() && !unmet.length && !design.length) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
     // The user takes over from the verification gate (ADR 0036): its running step stops, its state clears.
     s.verification.noteUserAction(agentId);
-    // The same code as the gate's send-back: deliver first, then mark sent (unmet criteria go once, first).
+    // The same code as the gate's send-back: deliver first, then mark sent (unmet criteria and a design mismatch go once, first).
     sendReviewFeedback(
       { send: (id, m) => s.agents.send(id, m, { byPerson: true }), review: r, verdict: (id) => s.agents.supervisor.get(id)?.reviewVerdict, setVerdict: (id, v) => s.agents.supervisor.setReviewVerdict(id, v) },
       agentId,

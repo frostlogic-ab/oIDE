@@ -3,7 +3,9 @@ import type { AgentSummary, CommandInput, CommandName, CommandOutput, OideBridge
 /**
  * Dev screenshots only (`?review=<agentId>&compare=1` in a plain browser): the mock bridge gives that
  * agent's review two evidence screenshots and a design linked on its card, so Review › Compare with
- * design can be seen without Electron. The images are drawn on a canvas here; nothing is fetched.
+ * design can be seen without Electron, and a gate reviewer verdict whose design check found the Save button
+ * green in the build and accent blue in the design (the design verdict under the reviewer verdict). The
+ * images are drawn on a canvas here; nothing is fetched.
  */
 
 const SHOTS = [
@@ -76,7 +78,30 @@ export function withCompareDemo(bridge: OideBridge, agentId: string): OideBridge
     }
     return v;
   };
-  const withEvidence = (a: AgentSummary): AgentSummary => (a.id === agentId && a.review ? { ...a, review: { ...a.review, evidence: SHOTS.map(({ id, caption }) => ({ id, caption })) } } : a);
+  const withEvidence = (a: AgentSummary): AgentSummary =>
+    a.id === agentId && a.review
+      ? {
+          ...a,
+          review: { ...a.review, evidence: SHOTS.map(({ id, caption }) => ({ id, caption })) },
+          reviewVerdict: {
+            result: 'fail',
+            summary: 'The retry policy works and is tested. The page does not follow the linked design.',
+            findings: 0,
+            severities: { blocker: 0, major: 0, minor: 0 },
+            reviewerId: 'agt-demo-reviewer',
+            provider: 'antigravity',
+            builderProvider: 'claude',
+            fingerprint: 'demo',
+            trigger: 'gate',
+            at: Date.now() - 60_000,
+            design: {
+              result: 'mismatch',
+              findings: ['The Save changes button is accent blue in the design, green in the build.', 'The fields are narrower than in the design and sit a little lower in each row.'],
+              designs: 2,
+            },
+          },
+        }
+      : a;
   const invoke = async <K extends CommandName>(command: K, input: CommandInput<K>): Promise<CommandOutput<K>> => {
     const i = input as Record<string, unknown> | undefined;
     if (command === 'agents.list') return ((await bridge.invoke('agents.list', undefined)) as AgentSummary[]).map(withEvidence) as CommandOutput<K>;
