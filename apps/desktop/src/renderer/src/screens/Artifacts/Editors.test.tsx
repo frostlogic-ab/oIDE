@@ -553,7 +553,9 @@ describe('Unsaved edits survive leaving the screen', () => {
     viaRail();
     const viewer = await comeBack();
     expect(((await within(viewer).findByLabelText('Source of Webhook retry design')) as HTMLTextAreaElement).value).toBe('half-written');
-    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+    // Reopening is a step after the grid: Back from it shows the grid with the card selected.
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true } });
+    expect(useRouter.getState().back.at(-1)).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
   });
 
   it('Keep as draft goes back to the grid with the draft kept, and the grid stays browsable', async () => {
@@ -620,9 +622,10 @@ describe('Unsaved edits survive leaving the screen', () => {
     fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Home mine</h1>' } });
     expect(draftsOf()['a-site']).toMatchObject({ entry: 'index.html', draft: '<h1>Home mine</h1>' });
     cleanup();
-    // An agent made about.html the page while the screen was away.
+    // An agent made about.html the page while the screen was away; the rail brings the screen back.
     const a = arts['a-site']!;
     writeSet(a, { ...a.files![1]! }, 'about.html', 'agent:ag-fix');
+    viaRail();
     render(<ArtifactsScreen />);
     await screen.findByRole('button', { name: /Docs site/ });
     await waitFor(() => expect(draftsOf()['a-site']).toBeUndefined());
@@ -669,6 +672,50 @@ describe('Unsaved edits survive leaving the screen', () => {
     await waitFor(() => expect(draftsOf()['a-site']).toBeUndefined());
     expect(useUi.getState().toasts.map((t) => t.message)).toContain('Docs site now opens on another page, so your unsaved edits to the old one were discarded.');
     expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('Back to an open artifact with unsaved edits shows it once, with the edits', async () => {
+    // The app's screen switch, reduced to Artifacts and a stand-in for any other screen.
+    function Routed() {
+      const id = useRouter((s) => s.route.screen);
+      return id === 'artifacts' ? <ArtifactsScreen /> : <div data-testid={`screen-${id}`} />;
+    }
+    render(<Routed />);
+    const card = await gridCard(/Webhook retry design/);
+    fireEvent.click(card);
+    fireEvent.doubleClick(card);
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    fireEvent.change(await within(viewer).findByLabelText('Source of Webhook retry design'), { target: { value: 'half-written' } });
+    // Its Agent panel opens an agent in Focus.
+    act(() => useRouter.getState().navigate('focus', { agentId: 'ag-1' }));
+    await screen.findByTestId('screen-focus');
+    const steps = useRouter.getState().back.length;
+
+    act(() => useRouter.getState().goBack());
+    const again = await screen.findByRole('region', { name: /\(open\)/ });
+    expect(((await within(again).findByLabelText('Source of Webhook retry design')) as HTMLTextAreaElement).value).toBe('half-written');
+    expect(screen.getAllByRole('region', { name: /\(open\)/ })).toHaveLength(1);
+    // The draft resume adds no second step for the same Viewer.
+    expect(useRouter.getState().back.length).toBe(steps - 1);
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true } });
+
+    // Back from it: the grid, the edits kept as a draft (the card says Unsaved).
+    act(() => useRouter.getState().goBack());
+    await waitFor(() => expect(viewerOpen()).toBeNull());
+    expect(draftsOf()['a-doc']?.draft).toBe('half-written');
+    expect(within(await gridCard(/Webhook retry design/)).getByText('Unsaved')).toBeTruthy();
+
+    // Away and Back to that grid step: still the grid (no reopen that would drop the Forward steps).
+    act(() => useRouter.getState().navigate('wall'));
+    await screen.findByTestId('screen-wall');
+    act(() => useRouter.getState().goBack());
+    expect(within(await gridCard(/Webhook retry design/)).getByText('Unsaved')).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(viewerOpen()).toBeNull();
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+    expect(useRouter.getState().forward).toEqual([{ screen: 'wall', params: {} }]);
   });
 
   it('Discard clears the stored draft', async () => {
@@ -1067,6 +1114,8 @@ describe('Variations (artifacts.md › Variations)', () => {
     expect(within(site).getByRole('radio', { name: 'Compare' })).toBeTruthy();
     expect(within(site).queryByRole('radio', { name: 'Variations' })).toBeNull();
     cleanup();
+    // Back on the grid (the route keeps an open Viewer open).
+    useRouter.setState({ route: { screen: 'artifacts', params: {} } });
 
     const viewer = await openArtifact(/Relay landing/);
     fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
