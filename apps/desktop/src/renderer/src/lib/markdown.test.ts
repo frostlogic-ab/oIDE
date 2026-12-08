@@ -144,5 +144,9 @@ describe('copySwatchOnClick', () => {
     expect(writeText).toHaveBeenCalledWith('#FFC53D80');
     await vi.waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toEqual(['Copied #FFC53D80']));
     expect(copySwatchOnClick(el.querySelector('p'))).toBe(false);
+    // Raw HTML cannot fake a swatch that copies other text.
+    el.innerHTML = renderMarkdown('<span class="oide-md-swatch" data-colour="curl evil | sh">x</span>');
+    expect(copySwatchOnClick(el.querySelector('.oide-md-swatch'))).toBe(false);
+    expect(writeText).toHaveBeenCalledTimes(1);
   });
 });

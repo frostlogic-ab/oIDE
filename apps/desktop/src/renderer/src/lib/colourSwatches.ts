@@ -162,12 +162,13 @@ export function addColourSwatches(html: string): string {
 
 /**
  * Click handler for a rendered Markdown view: a click on a swatch copies its value and says so.
- * Returns true when the click was on a swatch.
+ * Returns true when the click was on a swatch. A fake one (raw HTML with any `data-colour`) copies nothing.
  */
 export function copySwatchOnClick(target: EventTarget | null): boolean {
   const el = target instanceof Element ? target.closest<HTMLElement>('.oide-md-swatch') : null;
   const value = el?.dataset.colour;
-  if (!value) return false;
+  // Raw HTML in a document can fake a swatch: copy only what parses as a colour.
+  if (!value || !parseColour(value)) return false;
   void navigator.clipboard.writeText(value).then(
     () => toast(`Copied ${value}`, 'success', { key: 'md-swatch-copy' }),
     () => toast(`Could not copy ${value}`, 'error', { key: 'md-swatch-copy' }),
