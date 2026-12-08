@@ -153,6 +153,41 @@ describe('baseResult: what a base command says about main', () => {
   });
 });
 
+describe('baseAnswer: a type error that only says a dependency is not installed', () => {
+  // The real output of `pnpm build` in a base worktree without node_modules (card c_qp8gh9bnud).
+  const NO_NODE_MODULES =
+    "apps/functions build$ tsc --noEmit\napps/functions build: error TS2688: Cannot find type definition file for 'deno'.\napps/functions build:   The file is in the program because:\napps/functions build:     Entry point of type library 'deno' specified in compilerOptions\n WARN  Local package.json exists, but node_modules missing, did you mean to install?\n";
+
+  it('pnpm’s node_modules-missing warning with a TS2688 error is unknown, with and without a setup', () => {
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: NO_NODE_MODULES }, { setup: true })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: NO_NODE_MODULES }, { setup: false })).toEqual({ r: 'unknown', why: 'missing_tool' });
+  });
+
+  it('the node_modules-missing warning is decisive, whatever else the output says', () => {
+    const out = `${NO_NODE_MODULES}src/a.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.`;
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out })).toEqual({ r: 'unknown', why: 'missing_tool' });
+  });
+
+  it('a TS2307 on a package alone, without the warning, is unknown', () => {
+    const out = "src/a.ts(1,20): error TS2307: Cannot find module 'x' or its corresponding type declarations.";
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out }, { setup: false })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: "error TS2688: Cannot find type definition file for 'node'." })).toEqual({ r: 'unknown', why: 'missing_tool' });
+  });
+
+  it('a real code failure next to a TS2307 still fails', () => {
+    const missing = "src/a.ts(1,20): error TS2307: Cannot find module 'x' or its corresponding type declarations.";
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: `${missing}\nsrc/b.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.` })).toEqual({ r: 'failing' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: `${missing}\nAssertionError: expected 1 to be 2` })).toEqual({ r: 'failing' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: `${missing}\n✖ 3 problems (3 errors, 0 warnings)` })).toEqual({ r: 'failing' });
+  });
+
+  it('a missing relative module is the code’s own error', () => {
+    const out = "src/a.ts(1,20): error TS2307: Cannot find module './gone' or its corresponding type declarations.";
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out })).toEqual({ r: 'failing' });
+  });
+});
+
 describe('BaseChecksService', () => {
   it('runs the failed checks once on the merge-base: failing and passing per check', async () => {
     const h = harness();
@@ -315,6 +350,17 @@ describe('BaseChecksService: what main fails (Autopilot holds on it)', () => {
     await h.svc.settled();
     expect(h.svc.mainFailing('p1')).toMatchObject({ ref: 'main', sha: SHA_A, checks: [{ id: 'test', name: 'Test' }] });
     expect(h.onMainChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('a type error from dependencies that are not installed records no main failure', async () => {
+    const output =
+      "apps/functions build: error TS2688: Cannot find type definition file for 'deno'.\n WARN  Local package.json exists, but node_modules missing, did you mean to install?";
+    const h = harness({ on: { [SHA_A]: { test: { exit: 2, output } } } });
+    const r = await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(r?.results.test).toBe('unknown');
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    expect(h.onMainChanged).not.toHaveBeenCalled();
   });
 
   it('a failure on an old base whose check passes on main’s tip records nothing', async () => {
