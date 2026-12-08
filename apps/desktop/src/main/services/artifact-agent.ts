@@ -218,6 +218,7 @@ export class ArtifactAgentService {
     }
     if (!boardPlanColumn(board)) throw new IpcError('This board has no column for proposed cards (every column is the queue or done). Add one, then plan.', 'conflict');
     const context: ContextChip[] = [];
+    const designs: { id: string; title: string }[] = [];
     for (const c of input.context ?? []) {
       if (c.kind === 'file') {
         // Relative to the project and inside it (links followed): the agent reads it with Read.
@@ -230,7 +231,10 @@ export class ArtifactAgentService {
         }
         context.push({ kind: 'file', path: abs, title: c.title ?? c.path });
       } else if (c.kind === 'artifact') {
-        context.push({ kind: 'artifact', id: this.meta(c.id).id, title: this.meta(c.id).title });
+        const a = this.meta(c.id);
+        context.push({ kind: 'artifact', id: a.id, title: a.title });
+        // A design in the context: the brief asks the planner to link it on the cards that build it.
+        if (a.kind === 'design') designs.push({ id: a.id, title: a.title });
       } else throw new IpcError('Give files of the project or artifacts: the planning agent does not browse.', 'invalid_input');
     }
     const defaults = await this.d.defaults(projectId);
@@ -243,7 +247,7 @@ export class ArtifactAgentService {
     const [agent] = await this.d.spawn({
       projectId,
       title: boardPlanTitle(input.goal),
-      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath, images }),
+      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath, images, designs }),
       workIn: 'artifact-folder',
       artifactId: meta.id,
       boardPlan: true,
