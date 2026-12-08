@@ -9,7 +9,7 @@
  * - whiteboard: the embedded Excalidraw editor.
  * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits; a design's
  * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side or
- * overlaid), with a Visual | Code switch (your unsaved edits are only offered in Code: a draft is not served).
+ * overlaid), with a Visual | Code switch (Visual compares saved versions: your unsaved edits are only offered in Code).
  * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
  * preview and pins a note for the agent; Select inspects an element in the Design panel
  * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
@@ -25,9 +25,13 @@
  * any other text file in Monaco (FilesPanel.tsx), an image inline, and a design's other pages offer
  * "Open on this page". With no files yet (version 0, a link being retrieved or a failed retrieval)
  * the retrieval status stands in for the editors.
+ *
+ * A whiteboard's More actions has Turn into a design…: a new design in the same project and location,
+ * its agent started with the saved whiteboard as a PNG (whiteboardPng.ts) and its id to read the text
+ * from (startDesign.ts); the screen then opens the design on its Agent panel.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
+import type { AgentSummary, ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -44,18 +48,21 @@ import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
-import { useArtifactDrafts } from './draftStore';
+import { useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
 import { useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
+import { usePlanBuild } from './PlanBuild';
 import { VisualCompare } from './VisualCompare';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
+import { startDesign } from './startDesign';
 import {
   KIND_LABEL,
   PREVIEW_SIZES,
   authorLabel,
   contentForDiff,
+  designFromWhiteboardTitle,
   imageDataUrl,
   isImagePath,
   isPagePath,
@@ -66,6 +73,7 @@ import {
   validateContent,
   versionLabel,
   versionShortLabel,
+  whiteboardBrief,
   type FrameFit,
   type PreviewSize,
 } from './model';
@@ -92,6 +100,8 @@ export interface ViewerProps {
   onMeta: (meta: ArtifactMeta) => void;
   /** A broken import was replaced by a new artifact (the empty one is deleted). */
   onReplaced: (meta: ArtifactMeta) => void;
+  /** Turn into a design… made a design (`agent`: its agent, `null` when it could not start). */
+  onDesignStarted?: (meta: ArtifactMeta, agent: AgentSummary | null) => void;
   onRename: () => void;
   onDelete: () => void;
 }
@@ -111,6 +121,7 @@ export function Viewer({
   onSaved,
   onMeta,
   onReplaced,
+  onDesignStarted,
   onRename,
   onDelete,
 }: ViewerProps) {
@@ -207,6 +218,8 @@ export function Viewer({
     else drafts.clear(meta.id);
   }, [dirty, baseline, draft, base, meta.id]);
   const retrieval = useRetrieval(meta, onMeta);
+  // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
+  const planBuild = usePlanBuild(meta);
 
   // Several files: the Files panel, and one other file open at a time (null = the entry).
   const multi = (meta.fileCount ?? 1) > 1;
@@ -248,6 +261,14 @@ export function Viewer({
     },
   });
   const anyDirty = dirty || file.dirty;
+
+  // Live preview of unsaved design edits (draftStore.ts): main previews the entry's and the open
+  // file's unsaved text, sent a moment after typing stops; dropped on save, discard and close.
+  const livePreview = kind === 'design' && !extType && !meta.brokenImport && meta.version > 0;
+  usePreviewDraftPush(meta.id, livePreview ? draftEntry.current : null, dirty ? draft : null, meta.version);
+  usePreviewDraftPush(meta.id, livePreview && otherPath && file.base ? otherPath : null, file.dirty ? file.draft : null, meta.version);
+  const draftRev = usePreviewDraftRev(meta.id);
+  const onDraft = livePreview && draftRev !== undefined;
 
   // An artifacts.changed reload brought a newer version: ours, someone else's, or a conflict.
   useEffect(() => {
@@ -361,9 +382,14 @@ export function Viewer({
   const canComment = (mode === 'preview' || mode === 'canvas') && kind !== 'whiteboard' && !extType;
   const canSize = mode === 'preview' && kind === 'design' && !extType;
   const commentBlocked = kind === 'design' && !pickable ? 'Comments and Select need the live preview, which the desktop app serves for the saved version.' : undefined;
+  // Comments point at elements of the saved version: off while the preview shows unsaved edits.
+  // (Only the entry's Preview shows them: Canvas frames and another page opened in Preview are saved.)
+  const commentOnDraft = onDraft && mode === 'preview' && !previewPage ? 'The preview shows your unsaved changes. Save them to comment on the page.' : undefined;
+  const shownTool = commentBlocked || (tool === 'comment' && commentOnDraft) ? null : tool;
   // V / C switch the tool (a second press turns it off); not while typing (the keymap leaves fields alone).
   const toolKey = (t: PreviewTool) => {
     if (t === 'select' && kind !== 'design') return;
+    if (t === 'comment' && commentOnDraft) return;
     setTool((cur) => (cur === t ? null : t));
   };
   const canCheck = canComment && mode === 'preview' && kind === 'design';
@@ -410,6 +436,39 @@ export function Viewer({
 
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
+
+  // Turn into a design… (whiteboards): the saved scene as a PNG, then a design whose agent starts with it.
+  const [turning, setTurning] = useState(false);
+  const turnBlocked = !meta.projectId
+    ? "This whiteboard belongs to no project, and the design's agent runs in one."
+    : dirty
+      ? "Save the whiteboard first: the design's agent reads the saved version."
+      : noFiles
+        ? 'The whiteboard has nothing saved yet.'
+        : undefined;
+  const turnIntoDesign = async () => {
+    if (turning || turnBlocked || !meta.projectId) return;
+    setTurning(true);
+    try {
+      const { whiteboardPng } = await import('./whiteboardPng');
+      const image = await whiteboardPng(base.content);
+      const started = await startDesign({
+        title: designFromWhiteboardTitle(meta.title),
+        projectId: meta.projectId,
+        location: meta.location,
+        from: 'whiteboard',
+        text: whiteboardBrief(meta),
+        attachments: [image],
+      });
+      if (started.error) toast(`Created ${started.meta.title}, but its agent couldn't start: ${started.error}`, 'error');
+      else toast(`Created ${started.meta.title}. Its agent is turning the whiteboard into a design.`, 'success');
+      onDesignStarted?.(started.meta, started.agent);
+    } catch (err) {
+      toast(`Couldn't turn ${meta.title} into a design: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setTurning(false);
+    }
+  };
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
   const canSave = fileMode ? file.dirty && !file.saving : dirty && !saving;
   const metaLine = [
@@ -443,6 +502,11 @@ export function Viewer({
         strip={<DesignCardsStrip meta={meta} />}
         actions={
           <>
+            {planBuild.available && !meta.brokenImport && !noFiles && (
+              <Button size={32} icon="agents" aria-label="Plan the build…" onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.blocked}>
+                Plan the build…
+              </Button>
+            )}
             {!meta.brokenImport && !noFiles && (
               <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
                 {(fileMode ? file.saving : saving) ? 'Saving…' : 'Save'}
@@ -454,6 +518,22 @@ export function Viewer({
               trigger={<Icon name="more" size={16} />}
               triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
               items={[
+                ...(kind === 'whiteboard' && onDesignStarted
+                  ? [
+                      {
+                        id: 'design',
+                        label: turning ? 'Turning into a design…' : 'Turn into a design…',
+                        icon: 'image' as const,
+                        disabled: turning || Boolean(turnBlocked),
+                        ...(turnBlocked ? { title: turnBlocked } : {}),
+                        onSelect: () => void turnIntoDesign(),
+                      },
+                    ]
+                  : []),
+                ...(planBuild.available && !meta.brokenImport && !noFiles
+                  ? [{ id: 'plan-build', label: 'Plan the build…', disabled: planBuild.blocked !== undefined, title: planBuild.blocked, onSelect: planBuild.open }]
+                  : []),
+                ...(planBuild.canCreateBoard && !meta.brokenImport && !noFiles ? [{ id: 'new-board', label: 'New board', onSelect: planBuild.createBoard }] : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },
                 { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
               ]}
@@ -551,7 +631,7 @@ export function Viewer({
             busy={saving}
             entryDirty={dirty}
             onOpenOn={(p) => void openOn(p)}
-            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
+            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
           />
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
@@ -578,7 +658,7 @@ export function Viewer({
           )}
           <span className="flex-1" />
           {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
-          {canComment && <PreviewToolSwitch tool={commentBlocked ? null : tool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} />}
+          {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} />}
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
         <Suspense fallback={<Loading />}>
@@ -620,7 +700,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={commentBlocked ? null : tool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
             ))}
           {mode === 'canvas' &&
             (multi && !files ? (
@@ -719,6 +799,7 @@ export function Viewer({
           </>
         }
       />
+      {planBuild.dialog}
     </section>
   );
 }
@@ -892,7 +973,8 @@ function Banner({
 }
 
 /**
- * Doc: live render of the draft. Design: the saved version in the sandboxed frame (reloads on save).
+ * Doc: live render of the draft. Design: the sandboxed frame, on the saved version (reloads on save)
+ * or, with `draftRev`, on the unsaved edits main previews (reloads on each new draft).
  * Both take comments while the Comment tool is on; a design is inspected with Select (Comments.tsx).
  */
 function PreviewPane({
@@ -901,6 +983,7 @@ function PreviewPane({
   draft,
   saved,
   dirty,
+  draftRev,
   tool,
   onTool,
   onPickable,
@@ -916,6 +999,7 @@ function PreviewPane({
   draft: string;
   saved: { version: number; content: string };
   dirty: boolean;
+  draftRev?: number | undefined;
   tool: PreviewTool | null;
   onTool: (tool: PreviewTool | null) => void;
   onPickable: (pickable: boolean) => void;
@@ -929,7 +1013,7 @@ function PreviewPane({
   page?: string;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
 }
 
 /**
@@ -982,7 +1066,7 @@ interface CompareProps {
 
 type CompareView = 'visual' | 'code';
 
-/** Two saved versions to render: a draft side is not served, so it becomes the latest version. */
+/** Two saved versions to render (Visual compares saved versions): a draft side becomes the latest version. */
 function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number): { from: number; to: number } {
   if (s.from !== 'draft' && s.to !== 'draft') return { from: s.from, to: s.to };
   const saved = s.from !== 'draft' ? s.from : s.to !== 'draft' ? s.to : undefined;
@@ -1021,7 +1105,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
     setViewState(v);
     setStats(null);
     trackArtifactCompareOpened(v, meta.kind);
-    // A draft is not served: Visual compares saved versions only.
+    // Visual compares saved versions only: a draft side becomes the latest version.
     if (v === 'visual' && (cur.from === 'draft' || cur.to === 'draft')) onSides(servedSides(cur, latest));
   };
   const isVisual = shown === 'visual';

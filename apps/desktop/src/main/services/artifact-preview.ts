@@ -1,8 +1,8 @@
-import { HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
+import { ARTIFACT_LIMITS, HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
 import { isReactEntry, safeEntry, type ArtifactStore } from '@oide/store';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { ARTIFACT_SCHEME, fileInsideFolder, resolveArtifactUrl } from './core.js';
+import { ARTIFACT_SCHEME, artifactMimeOf, fileInsideFolder, resolveArtifactUrl } from './core.js';
 
 /**
  * React designs (ADR 0013). A claude.ai design is usually a React component (`App.jsx`), which a
@@ -27,6 +27,12 @@ const PICKER_TAG = `<script src="/${PICKER_PATH}"></script>`;
 /** The network reporter, loaded first by every HTML page main serves (see NET_SOURCE). */
 export const NET_PATH = '__oide/net.js';
 const NET_TAG = `<script src="/${NET_PATH}"></script>`;
+/**
+ * Live preview of unsaved edits: `oide-artifact://<id>/__oide/draft/<path>` is the artifact as the
+ * user is editing it (PreviewDrafts below), every other URL the saved version. Only the open view's
+ * preview loads it, so grid thumbnails, comment panes and review captures never see a draft.
+ */
+export const DRAFT_PREFIX = '__oide/draft/';
 
 /**
  * Network reporter (ADR 0032). Previews load nothing from the web unless the user allowed the host, so
@@ -78,10 +84,11 @@ export const NET_SOURCE = String.raw`(function () {
  * - `{ type: 'oide-set-vars', vars: [{ name, value }] }` (Design panel › Styles): sets custom properties
  *   (`--name` only, at most 200, values up to 200 characters without `; { } < >`) on the page's root
  *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
- * - `{ type: 'oide-scroll-sync', on: true }` (Compare › Visual): each scroll of the page posts
- *   `oide-scroll` (the document's scroll offset in CSS pixels); `{ type: 'oide-scroll-to', x, y }`
- *   scrolls it there at once (`behavior: 'instant'`, whatever the page's `scroll-behavior`) without posting
- *   that scroll back.
+ * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
+ *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
+ *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
+ *   whatever the page's `scroll-behavior`), retrying for a second while the page grows, without
+ *   posting that scroll back.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -113,37 +120,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   var pins = [];
   var marks = [];
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
-  // Compare › Visual: the page's scroll offset goes to the parent, which scrolls the other frame.
-  // An offset the parent set is not echoed back (the two frames would chase each other).
-  var scrollSync = false;
-  var scrollQueued = false;
-  var applied = null;
-  function scrollPx(v) { return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(10000000, v)) : 0; }
-  // Always instant: a page with scroll-behavior: smooth would animate, post its in-between offsets
-  // back and pull the frame the person is scrolling with them.
-  function scrollToPx(x, y) {
-    var left = scrollPx(x);
-    var top = scrollPx(y);
-    try { window.scrollTo({ left: left, top: top, behavior: 'instant' }); } catch (e) {
-      try { window.scrollTo(left, top); } catch (e2) { /* old engine */ }
-    }
-    applied = { x: window.scrollX || 0, y: window.scrollY || 0 };
-  }
-  function onScroll() {
-    if (!scrollSync || scrollQueued) return;
-    scrollQueued = true;
-    var send = function () {
-      scrollQueued = false;
-      var x = scrollPx(window.scrollX || 0);
-      var y = scrollPx(window.scrollY || 0);
-      if (applied && Math.abs(applied.x - x) < 2 && Math.abs(applied.y - y) < 2) return;
-      applied = null;
-      post({ type: 'oide-scroll', x: x, y: y });
-    };
-    if (window.requestAnimationFrame) window.requestAnimationFrame(send);
-    else setTimeout(send, 16);
-  }
-  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).slice(0, 500); } catch (e) { return ''; } }
+  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
   function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
   function ours(el) { return !!(el && el.closest && el.closest('[data-oide-picker]')); }
   function selectorOf(el) {
@@ -615,7 +592,58 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
     else if (d.type === 'oide-scroll-sync') scrollSync = d.on === true;
-    else if (d.type === 'oide-scroll-to' && scrollSync) scrollToPx(d.x, d.y);
+    else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(scrollPx(d.x), scrollPx(d.y));
+  });
+  // The page's scroll position (oide-scroll): a preview reloaded with new edits opens where the user
+  // was, and Compare › Visual scrolls the other version's frame with it. At most every 150 ms; once per
+  // animation frame while the parent has turned scroll sync on (oide-scroll-sync), so the two frames
+  // move together. oide-scroll-to puts the page there: instantly (a page with scroll-behavior: smooth
+  // would animate, post its in-between offsets and pull the other frame back), tried again for a
+  // second as a React design renders (and grows tall enough) after load. An offset it was asked for is
+  // not posted back, and the person's own scroll, or a newer oide-scroll-to, stops the retries.
+  var scrollSync = false;
+  var scrollTimer = null;
+  var scrollQueued = false;
+  var applied = null;
+  var setting = false;
+  var scrollGen = 0;
+  function scrollPx(v) { return Math.max(0, Math.min(10000000, Math.round(v))); }
+  function scrollPos() { return { x: scrollPx(window.scrollX || 0), y: scrollPx(window.scrollY || 0) }; }
+  function scrollIsOurs(at) { return !!applied && Math.abs(applied.x - at.x) < 2 && Math.abs(applied.y - at.y) < 2; }
+  function scrollNow(x, y) {
+    setting = true;
+    try { window.scrollTo({ left: x, top: y, behavior: 'instant' }); } catch (e) {
+      try { window.scrollTo(x, y); } catch (e2) { /* old engine */ }
+    }
+    setting = false;
+    applied = scrollPos();
+  }
+  function scrollBack(x, y) {
+    var gen = ++scrollGen;
+    var tries = 0;
+    (function go() {
+      if (gen !== scrollGen) return;
+      scrollNow(x, y);
+      if (++tries < 10 && (Math.abs((window.scrollY || 0) - y) > 1 || Math.abs((window.scrollX || 0) - x) > 1)) setTimeout(go, 100);
+    })();
+  }
+  function reportScroll() {
+    scrollTimer = null;
+    scrollQueued = false;
+    var at = scrollPos();
+    if (!scrollIsOurs(at)) post({ type: 'oide-scroll', x: at.x, y: at.y });
+  }
+  window.addEventListener('scroll', function () {
+    if (setting || scrollIsOurs(scrollPos())) return;
+    // The person scrolled: no scroll-back in progress moves the page again.
+    applied = null;
+    scrollGen++;
+    if (scrollSync) {
+      if (scrollQueued) return;
+      scrollQueued = true;
+      if (window.requestAnimationFrame) window.requestAnimationFrame(reportScroll);
+      else setTimeout(reportScroll, 16);
+    } else if (!scrollTimer) scrollTimer = setTimeout(reportScroll, 150);
   });
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('pointerdown', swallow, true);
@@ -626,7 +654,6 @@ export const PICKER_SOURCE = String.raw`(function () {
   document.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', endMeasure);
   window.addEventListener('scroll', reposition, true);
-  window.addEventListener('scroll', onScroll);
   window.addEventListener('resize', reposition);
   // React designs render after load: draw the pins again once the page has settled.
   window.addEventListener('load', function () { setTimeout(drawPins, 300); });
@@ -696,15 +723,111 @@ export function reactPreviewPage(source: string): string {
 
 export type ArtifactResponse = { file: string; mime: string } | { body: string; mime: string };
 
+/** At most this many files of one artifact have a draft at once (the entry and an open file, with room to spare). */
+const MAX_DRAFT_FILES = 8;
+/** At most this many artifacts have drafts at once; setting one more forgets the one set longest ago. */
+const MAX_DRAFT_ARTIFACTS = 16;
+
+/** Why `PreviewDrafts.set` refused (the IPC handler turns it into an IpcError with this code). */
+export class PreviewDraftError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'not_found' | 'invalid_input',
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Unsaved edits the open view previews live (`artifacts.previewDraft`): per artifact, the text of
+ * the files the user is editing, for the version they belong to. Only in memory, never written to
+ * disk: cleared by the renderer (save, discard, close), on any new version (core.ts: the user's own
+ * save or someone else's change) and gone at quit. Served only under DRAFT_PREFIX.
+ */
+export class PreviewDrafts {
+  private readonly byId = new Map<string, { version: number; files: Map<string, string> }>();
+  /** Bumped by each clear, so a `set` still checking the file when it was cleared does not land after it. */
+  private readonly gens = new Map<string, number>();
+
+  /** Set (or with null, clear) the draft of one text file of the artifact's current version. */
+  async set(artifacts: ArtifactStore, id: string, path: string, content: string | null): Promise<void> {
+    if (content === null) return this.clear(id, path);
+    if (!isSafeArtifactPath(path)) throw new PreviewDraftError('Not a valid file path inside an artifact', 'invalid_input');
+    if (Buffer.byteLength(content, 'utf8') > ARTIFACT_LIMITS.fileBytes) throw new PreviewDraftError(`${path} is too large to preview.`, 'invalid_input');
+    let meta: ArtifactMeta;
+    try {
+      meta = artifacts.metaOf(id);
+    } catch {
+      throw new PreviewDraftError(`Unknown artifact ${id}`, 'not_found');
+    }
+    if (meta.version === 0) throw new PreviewDraftError(`${meta.title} has no files yet.`, 'invalid_input');
+    const gen = this.genOf(id, path);
+    const file = (await artifacts.files(id)).find((f) => f.path === path);
+    if (!file?.text) throw new PreviewDraftError(`${path} is not a text file of ${meta.title}.`, 'invalid_input');
+    // Cleared, or a new version, while the files were listed: this draft is already out of date.
+    if (this.genOf(id, path) !== gen) return;
+    try {
+      if (artifacts.metaOf(id).version !== meta.version) return;
+    } catch {
+      return;
+    }
+    const prev = this.byId.get(id);
+    const entry = prev && prev.version === meta.version ? prev : { version: meta.version, files: new Map<string, string>() };
+    if (!entry.files.has(path) && entry.files.size >= MAX_DRAFT_FILES) throw new PreviewDraftError('Too many unsaved files to preview at once.', 'invalid_input');
+    entry.files.set(path, content);
+    // Most recently set last, so the oldest is the one forgotten past the cap.
+    this.byId.delete(id);
+    this.byId.set(id, entry);
+    for (const old of this.byId.keys()) {
+      if (this.byId.size <= MAX_DRAFT_ARTIFACTS) break;
+      this.clear(old);
+    }
+  }
+
+  /** Forget one file's draft, or (no path) every draft of the artifact. */
+  clear(id: string, path?: string): void {
+    this.gens.set(id, (this.gens.get(id) ?? 0) + 1);
+    if (path !== undefined) this.gens.set(`${id}\0${path}`, (this.gens.get(`${id}\0${path}`) ?? 0) + 1);
+    const entry = this.byId.get(id);
+    if (!entry) return;
+    if (path === undefined) this.byId.delete(id);
+    else {
+      entry.files.delete(path);
+      if (entry.files.size === 0) this.byId.delete(id);
+    }
+  }
+
+  clearAll(): void {
+    for (const id of [...this.byId.keys()]) this.clear(id);
+  }
+
+  /** The draft of `path`, only while the artifact is still at the version it was set for. */
+  get(id: string, path: string, version: number): string | undefined {
+    const entry = this.byId.get(id);
+    return entry && entry.version === version ? entry.files.get(path) : undefined;
+  }
+
+  has(id: string): boolean {
+    return this.byId.has(id);
+  }
+
+  private genOf(id: string, path: string): string {
+    return `${this.gens.get(id) ?? 0}:${this.gens.get(`${id}\0${path}`) ?? 0}`;
+  }
+}
+
 const JS_MIME = 'text/javascript; charset=utf-8';
 const HTML_MIME = 'text/html; charset=utf-8';
 
 /**
  * What `oide-artifact://<id>/<path>` answers: the runtime (only `__oide/react-runtime.js`, only for
  * an artifact that exists), the generated page for a React design's `index.html`, or a file inside
- * the artifact's folder (resolveArtifactUrl and its checks). Anything else is null (404).
+ * the artifact's folder (resolveArtifactUrl and its checks). Under `__oide/v/<n>/` the same for a past
+ * version (ADR 0048). Under `__oide/draft/` the current version, except that a file with a draft in
+ * `drafts` is answered with the draft (a React design's page is built from its entry's draft).
+ * Anything else is null (404).
  */
-export async function resolveArtifactRequest(artifacts: ArtifactStore, url: string, runtimeFile: string | undefined): Promise<ArtifactResponse | null> {
+export async function resolveArtifactRequest(artifacts: ArtifactStore, url: string, runtimeFile: string | undefined, drafts?: PreviewDrafts): Promise<ArtifactResponse | null> {
   let u: URL;
   try {
     u = new URL(url);
@@ -734,8 +857,33 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
     if (past) return resolveVersionRequest(artifacts, meta, Number(past[1]), past[2]!);
     if (rel === PICKER_PATH) return { body: PICKER_SOURCE, mime: JS_MIME };
     if (rel === NET_PATH) return { body: NET_SOURCE, mime: JS_MIME };
+    if (rel.startsWith(DRAFT_PREFIX)) return draftResponse(artifacts, meta, u, rel.slice(DRAFT_PREFIX.length), drafts);
     return rel === REACT_RUNTIME_PATH && runtimeFile ? { file: runtimeFile, mime: JS_MIME } : null;
   }
+  return savedResponse(artifacts, meta, url, rel);
+}
+
+/** A file of the draft preview: its draft when it has one, else the saved file. */
+async function draftResponse(artifacts: ArtifactStore, meta: ArtifactMeta, u: URL, path: string, drafts: PreviewDrafts | undefined): Promise<ArtifactResponse | null> {
+  // The same path rules as a saved file (no `..`, no oIDE names, no backslashes), before anything else.
+  if (meta.version === 0 || !isSafeArtifactPath(path)) return null;
+  if (isReactDesign(meta) && path === HTML_DESIGN_ENTRY) {
+    const source = drafts?.get(meta.id, safeEntry(meta), meta.version);
+    if (source !== undefined) return { body: reactPreviewPage(source), mime: HTML_MIME };
+  } else {
+    const draft = drafts?.get(meta.id, path, meta.version);
+    if (draft !== undefined) {
+      const mime = artifactMimeOf(path);
+      return { body: /^text\/html\b/i.test(mime) ? withFrameScripts(draft) : draft, mime };
+    }
+  }
+  const saved = `${u.protocol}//${u.host}/${path.split('/').map(encodeURIComponent).join('/')}`;
+  return savedResponse(artifacts, meta, saved, path);
+}
+
+/** A file of the saved version (`rel` is the decoded path of `url`). */
+async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: string, rel: string): Promise<ArtifactResponse | null> {
+  const id = meta.id;
   if (meta.version === 0) return null; // nothing retrieved yet
   if (isReactDesign(meta) && rel === HTML_DESIGN_ENTRY) {
     try {
@@ -809,11 +957,11 @@ export function isReactDesign(meta: Pick<ArtifactMeta, 'kind' | 'entry'>): boole
 /**
  * `oide-artifact://<id>/<entry>` with each path segment encoded, so relative links in the entry
  * (`site.css`, `shots/home.png`, other pages) resolve against its folder. A React design opens on
- * the generated page at `index.html`.
+ * the generated page at `index.html`. `draft`: the same page under DRAFT_PREFIX (unsaved edits).
  */
-export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>): string {
+export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, opts: { draft?: boolean } = {}): string {
   const path = isReactDesign(meta) ? HTML_DESIGN_ENTRY : safeEntry(meta);
-  return `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
+  return `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${opts.draft ? DRAFT_PREFIX : ''}${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 /**

@@ -73,6 +73,8 @@ describe('telemetry catalogue', () => {
       props: { context: '0', source: 'agent_panel', images: '1', alongside: '0' },
     });
     expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5' })).not.toBeNull();
+    // A design's Plan the build… (screen-artifacts.md › Plan the build).
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0' })).not.toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0' })).toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0' })).toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0' })).toBeNull();

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
-import { ArtifactKind } from './artifacts.js';
+import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
@@ -912,8 +912,9 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_created: def({
     from: 'main',
-    question: 'Do people make artifacts in oIDE (New artifact › Create) more than they import them, which kinds, and do they keep them in the repo or personal?',
-    props: z.object({ kind: ArtifactKind, location: z.enum(['repo', 'app_data']) }),
+    question:
+      'Do people make artifacts in oIDE (New artifact › Create) more than they import them, which kinds, do they keep them in the repo or personal, and do designs start from a reference, a sketch or a whiteboard instead of a blank page?',
+    props: z.object({ kind: ArtifactKind, location: z.enum(['repo', 'app_data']), from: ArtifactCreatedFrom }),
   }),
   artifact_imported: def({
     from: 'main',
@@ -1110,6 +1111,8 @@ export const TELEMETRY_EVENTS = {
       tap_size: CountBucket,
       overflow: CountBucket,
       truncated: z.boolean(),
+      /** The check ran on the live preview of unsaved edits (absent before it existed: the saved version). */
+      draft: z.boolean().optional(),
     }),
   }),
   artifact_preview_size: def({
@@ -1188,7 +1191,7 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), how many screenshots do they paste or attach to the goal, and how often does planning start alongside the board's live conversations (`alongside`: how many were live)?",
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, and how often does planning start alongside the board's live conversations (`alongside`: how many were live)?",
     props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket }),
   }),
   card_proposed: def({

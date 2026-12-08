@@ -7,7 +7,7 @@ import { PreviewPickerMessage } from '@oide/protocol';
 import type { ArtifactMeta } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import { ARTIFACT_CSP } from './core.js';
-import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, versionPreviewUrlOf, withNetReporter, withPicker } from './artifact-preview.js';
+import { artifactIdOfUrl, DRAFT_PREFIX, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, PreviewDraftError, PreviewDrafts, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, versionPreviewUrlOf, withNetReporter, withPicker } from './artifact-preview.js';
 
 const root = mkdtempSync(join(tmpdir(), 'oide-preview-'));
 const reactDir = join(root, 'react');
@@ -38,6 +38,14 @@ const store = {
     return d;
   },
   read: async (id: string) => ({ meta: metas[id]!, content: SOURCE }),
+  files: async (id: string) =>
+    id === 'r1'
+      ? [
+          { path: 'App.jsx', size: 10, text: true },
+          { path: 'logo.svg', size: 11, text: true },
+          { path: 'photo.png', size: 99, text: false },
+        ]
+      : [{ path: 'index.html', size: 8, text: true }],
 } as unknown as ArtifactStore;
 
 describe('React design preview page', () => {
@@ -277,6 +285,30 @@ const PAGE = `
     <p data-rect="16,80,320,20" style="background-image:url(https://evil.example/x.png)">Plans for every team</p>
     <a href="#" data-rect="400,8,100,20">Buy</a>
   </main>`;
+
+describe('picker: scroll kept across a reload of the preview', () => {
+  it('reports where the page is scrolled, and scrolls back when asked', () => {
+    vi.useFakeTimers();
+    try {
+      const p = pickerPage(PAGE);
+      const scrollTo = vi.fn((o: { left: number; top: number }) => Object.assign(p.win, { scrollX: o.left, scrollY: o.top }));
+      Object.assign(p.win, { scrollTo, scrollX: 0, scrollY: 640 });
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+      vi.advanceTimersByTime(200);
+      // At most one report per 150 ms, and it parses as the screen expects.
+      expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 640 }]);
+      expect(PreviewPickerMessage.safeParse(p.last('oide-scroll')).success).toBe(true);
+      p.send({ type: 'oide-scroll-to', x: 0, y: 320 });
+      expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 320, behavior: 'instant' });
+      // Junk is ignored.
+      p.send({ type: 'oide-scroll-to', x: 'a', y: 1 });
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('picker: Select tool and measure', () => {
   it('posts nothing for clicks, keys or Alt-hovers while no tool is on', () => {
@@ -634,17 +666,19 @@ describe('picker: synced scroll (Compare › Visual)', () => {
     behavior?: string;
   }
   /**
-   * jsdom does not scroll: scrollTo and a user scroll set scrollX / scrollY on the window. With
-   * `smooth` (the page's `scroll-behavior: smooth`), scrollTo without `behavior: 'instant'` animates
-   * as a browser does: it returns at once and the offset moves in steps on later frames.
+   * jsdom does not scroll: scrollTo and a user scroll set scrollX / scrollY on the window, clamped to
+   * `page.maxY` (how far the page can scroll; a React design grows after load). With `smooth` (the
+   * page's `scroll-behavior: smooth`), scrollTo without `behavior: 'instant'` animates as a browser
+   * does: it returns at once and the offset moves in steps on later frames.
    */
   function scrollable(p: ReturnType<typeof pickerPage>, smooth = false) {
     const w = p.win as unknown as { scrollX: number; scrollY: number; scrollTo: (...a: ScrollToArgs) => void };
+    const page = { maxY: 100_000 };
     let at = { x: 0, y: 0 };
     Object.defineProperty(w, 'scrollX', { get: () => at.x });
     Object.defineProperty(w, 'scrollY', { get: () => at.y });
     const scroll = (x: number, y: number) => {
-      at = { x, y };
+      at = { x, y: Math.min(y, page.maxY) };
       p.win.dispatchEvent(new p.win.Event('scroll'));
     };
     const scrollTo = vi.fn((...a: ScrollToArgs) => {
@@ -654,55 +688,76 @@ describe('picker: synced scroll (Compare › Visual)', () => {
       [1, 2, 3, 4].forEach((step) => setTimeout(() => scroll(x, from + ((y - from) * step) / 4), step * 50));
     });
     w.scrollTo = scrollTo;
-    return { scroll, scrollTo };
+    return { scroll, scrollTo, page, y: () => at.y };
   }
   const to = (x: number, y: number) => ({ left: x, top: y, behavior: 'instant' });
-  const frame = () => new Promise((r) => setTimeout(r, 40));
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  it('posts nothing on scroll until the parent turns sync on, then the offset, and it parses', async () => {
+  it('reports every 150 ms by default, and every animation frame once the parent turns sync on', async () => {
     const p = pickerPage(PAGE);
     const s = scrollable(p);
     s.scroll(0, 120);
-    await frame();
+    await wait(40);
     expect(p.of('oide-scroll')).toEqual([]);
+    await wait(200);
+    expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 120 }]);
     p.send({ type: 'oide-scroll-sync', on: true });
     s.scroll(0, 300);
-    await frame();
+    await wait(60);
     expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 300 });
     expect(PreviewPickerMessage.safeParse(p.last('oide-scroll')).success).toBe(true);
-    p.send({ type: 'oide-scroll-sync', on: false });
-    s.scroll(0, 400);
-    await frame();
-    expect(p.of('oide-scroll')).toHaveLength(1);
   });
 
-  it('scrolls to the offset the parent sends without posting it back, and clamps bad numbers', async () => {
+  it('scrolls instantly to the offset the parent sends without posting it back; junk is ignored', async () => {
     const p = pickerPage(PAGE);
     const s = scrollable(p);
-    p.send({ type: 'oide-scroll-to', x: 0, y: 50 });
-    expect(s.scrollTo).not.toHaveBeenCalled();
     p.send({ type: 'oide-scroll-sync', on: true });
     p.send({ type: 'oide-scroll-to', x: 0, y: 500 });
-    await frame();
     expect(s.scrollTo).toHaveBeenLastCalledWith(to(0, 500));
+    await wait(200);
     expect(p.of('oide-scroll')).toEqual([]);
     p.send({ type: 'oide-scroll-to', x: 'a', y: -20 });
-    expect(s.scrollTo).toHaveBeenLastCalledWith(to(0, 0));
+    expect(s.scrollTo).toHaveBeenCalledTimes(1);
     // The person scrolls on from there: that is posted.
-    await frame();
     s.scroll(0, 640);
-    await frame();
+    await wait(60);
     expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 640 });
   });
 
   it('scrolls instantly on a page with scroll-behavior: smooth, so no in-between offset is posted back', async () => {
     const p = pickerPage(PAGE);
-    scrollable(p, true);
+    const s = scrollable(p, true);
     p.send({ type: 'oide-scroll-sync', on: true });
     p.send({ type: 'oide-scroll-to', x: 0, y: 600 });
-    await new Promise((r) => setTimeout(r, 300));
-    expect((p.win as unknown as { scrollY: number }).scrollY).toBe(600);
+    await wait(300);
+    expect(s.y()).toBe(600);
     expect(p.of('oide-scroll')).toEqual([]);
+  });
+
+  it('keeps trying while the page grows, until the person scrolls or a newer offset comes', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    s.page.maxY = 300;
+    p.send({ type: 'oide-scroll-to', x: 0, y: 900 });
+    expect(s.y()).toBe(300);
+    s.page.maxY = 2000;
+    await wait(150);
+    expect(s.y()).toBe(900);
+    // Still too short: the person scrolls meanwhile, and is not pulled back.
+    s.page.maxY = 300;
+    p.send({ type: 'oide-scroll-to', x: 0, y: 1500 });
+    s.scroll(0, 100);
+    s.page.maxY = 2000;
+    await wait(250);
+    expect(s.y()).toBe(100);
+    // A newer offset replaces an older one still being tried.
+    s.page.maxY = 300;
+    p.send({ type: 'oide-scroll-to', x: 0, y: 1500 });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 50 });
+    s.page.maxY = 2000;
+    await wait(250);
+    expect(s.y()).toBe(50);
+    expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 100 }]);
   });
 
   it('falls back to scrollTo(x, y) where the options form throws (old engines)', () => {
@@ -711,9 +766,92 @@ describe('picker: synced scroll (Compare › Visual)', () => {
     s.scrollTo.mockImplementationOnce(() => {
       throw new TypeError('no options');
     });
-    p.send({ type: 'oide-scroll-sync', on: true });
     p.send({ type: 'oide-scroll-to', x: 0, y: 220 });
     expect(s.scrollTo).toHaveBeenLastCalledWith(0, 220);
-    expect((p.win as unknown as { scrollY: number }).scrollY).toBe(220);
+    expect(s.y()).toBe(220);
+  });
+});
+
+describe('preview drafts (live preview of unsaved edits)', () => {
+  const draftUrl = (id: string, path: string) => `oide-artifact://${id}/${DRAFT_PREFIX}${path}`;
+  const body = (hit: Awaited<ReturnType<typeof resolveArtifactRequest>>) => (hit && 'body' in hit ? hit.body : undefined);
+
+  it("serves a React design's draft entry instead of the file, only at the draft URL", async () => {
+    const drafts = new PreviewDrafts();
+    await drafts.set(store, 'r1', 'App.jsx', 'export default () => <p style={{ color: "red" }}>Draft</p>;');
+    const page = body(await resolveArtifactRequest(store, draftUrl('r1', 'index.html'), runtime, drafts));
+    expect(page).toContain('Draft');
+    expect(page).not.toContain('Hi</p>');
+    // Same page shape as the saved one: the network reporter, the source block, the runtime, the picker.
+    expect(page?.match(/<script/g)).toHaveLength(4);
+    // The saved URL (thumbnails, comment panes, review captures) still shows the saved version.
+    expect(body(await resolveArtifactRequest(store, 'oide-artifact://r1/index.html', runtime, drafts))).toContain(JSON.stringify(SOURCE).slice(1, 20));
+    expect(body(await resolveArtifactRequest(store, 'oide-artifact://r1/index.html', runtime, drafts))).not.toContain('Draft');
+  });
+
+  it('serves an HTML draft with the frame scripts, and every other file from disk', async () => {
+    const drafts = new PreviewDrafts();
+    await drafts.set(store, 'h1', 'index.html', '<body><h1>Draft</h1></body>');
+    const page = await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime, drafts);
+    expect(page?.mime).toMatch(/text\/html/);
+    expect(body(page)).toContain('<h1>Draft</h1>');
+    expect(body(page)).toContain(`<script src="/${PICKER_PATH}"></script>`);
+    expect(body(page)).toContain(`<script src="/${NET_PATH}"></script>`);
+    // No draft for logo.svg: the file on disk, through the same folder checks.
+    const logo = await resolveArtifactRequest(store, draftUrl('r1', 'logo.svg'), runtime, drafts);
+    expect(logo).toMatchObject({ file: expect.stringContaining('logo.svg'), mime: 'image/svg+xml' });
+    // Without drafts at all, the draft URL is the saved version.
+    expect(body(await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime))).toContain('<p>x</p>');
+  });
+
+  it('refuses unsafe paths under the draft prefix, and only that exact prefix opens it', async () => {
+    const drafts = new PreviewDrafts();
+    for (const p of ['../artifact.json', 'artifact.json', '.versions/1/index.html', '__oide/react-runtime.js', '%5C%5Chost%5Cshare', 'a/../../x']) {
+      expect(await resolveArtifactRequest(store, `oide-artifact://h1/${DRAFT_PREFIX}${p}`, runtime, drafts), p).toBeNull();
+    }
+    expect(await resolveArtifactRequest(store, 'oide-artifact://h1/__OIDE/draft/index.html', runtime, drafts)).toBeNull();
+    expect(await resolveArtifactRequest(store, `oide-artifact://nope/${DRAFT_PREFIX}index.html`, runtime, drafts)).toBeNull();
+  });
+
+  it('refuses a draft for an unknown, binary or unsafe path, or an unknown artifact', async () => {
+    const drafts = new PreviewDrafts();
+    await expect(drafts.set(store, 'r1', 'missing.css', 'x')).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(drafts.set(store, 'r1', 'photo.png', 'x')).rejects.toMatchObject({ code: 'invalid_input' });
+    for (const p of ['../App.jsx', 'artifact.json', '__oide/draft/App.jsx', 'a\\b.css', '/App.jsx']) {
+      await expect(drafts.set(store, 'r1', p, 'x'), p).rejects.toBeInstanceOf(PreviewDraftError);
+    }
+    await expect(drafts.set(store, 'nope', 'App.jsx', 'x')).rejects.toMatchObject({ code: 'not_found' });
+    expect(drafts.has('r1')).toBe(false);
+  });
+
+  it('is gone after clear, and a draft cleared while it was being checked never lands', async () => {
+    const drafts = new PreviewDrafts();
+    await drafts.set(store, 'h1', 'index.html', '<h1>Draft</h1>');
+    drafts.clear('h1', 'index.html');
+    expect(drafts.has('h1')).toBe(false);
+    expect(body(await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime, drafts))).toContain('<p>x</p>');
+    // null clears too (artifacts.previewDraft with content null).
+    await drafts.set(store, 'h1', 'index.html', '<h1>Draft</h1>');
+    await drafts.set(store, 'h1', 'index.html', null);
+    expect(drafts.get('h1', 'index.html', 1)).toBeUndefined();
+    // Save or discard races a draft still in flight: the clear wins.
+    const pending = drafts.set(store, 'h1', 'index.html', '<h1>Late</h1>');
+    drafts.clear('h1');
+    await pending;
+    expect(drafts.has('h1')).toBe(false);
+  });
+
+  it('answers only for the version it was set for', async () => {
+    const drafts = new PreviewDrafts();
+    await drafts.set(store, 'r1', 'App.jsx', 'draft');
+    expect(drafts.get('r1', 'App.jsx', 1)).toBe('draft');
+    expect(drafts.get('r1', 'App.jsx', 2)).toBeUndefined();
+    drafts.clearAll();
+    expect(drafts.has('r1')).toBe(false);
+  });
+
+  it('builds the draft preview URL under the prefix', () => {
+    expect(previewUrlOf(metas.r1!, { draft: true })).toBe(`oide-artifact://r1/${DRAFT_PREFIX}index.html`);
+    expect(previewUrlOf(metas.h1!)).toBe('oide-artifact://h1/index.html');
   });
 });

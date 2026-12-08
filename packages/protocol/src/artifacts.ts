@@ -4,6 +4,14 @@ import { Id } from './agent.js';
 export const ArtifactKind = z.enum(['design', 'doc', 'whiteboard', 'board']);
 export type ArtifactKind = z.infer<typeof ArtifactKind>;
 
+/**
+ * What a new artifact started from (New artifact › Create, telemetry `artifact_created`): nothing
+ * (`blank`), a description or pasted/added images (`reference`), a Sketch drawn in the dialog
+ * (`sketch`), or a whiteboard's Turn into a design (`whiteboard`). The last three start the design's agent.
+ */
+export const ArtifactCreatedFrom = z.enum(['blank', 'reference', 'sketch', 'whiteboard']);
+export type ArtifactCreatedFrom = z.infer<typeof ArtifactCreatedFrom>;
+
 /* ---------------------------------------------------------------- multi-file artifacts (ADR 0014) */
 
 /** Limits for one artifact (every version is a full snapshot of its files). */
@@ -705,9 +713,9 @@ export type PreviewMeasure = z.infer<typeof PreviewMeasure>;
 export const PreviewTool = z.enum(['select', 'comment']);
 export type PreviewTool = z.infer<typeof PreviewTool>;
 /**
- * Compare › Visual (synced scroll): the page scrolled, while the parent turned scroll sync on
- * (`{ type: 'oide-scroll-sync', on: true }`). The document's scroll offset in CSS pixels; the parent
- * scrolls the other version's frame to it (`{ type: 'oide-scroll-to', x, y }`).
+ * The page scrolled: the document's scroll offset in CSS pixels (at most every 150 ms; once per
+ * animation frame after `{ type: 'oide-scroll-sync', on: true }`). A reload of the preview puts it
+ * back (`{ type: 'oide-scroll-to', x, y }`), and Compare › Visual scrolls the other version's frame to it.
  */
 export const PreviewScroll = z.object({
   type: z.literal('oide-scroll'),

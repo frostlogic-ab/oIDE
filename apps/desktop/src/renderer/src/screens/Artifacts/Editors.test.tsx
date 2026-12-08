@@ -23,7 +23,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useUi } from '../../stores/ui';
-import { useArtifactDrafts } from './draftStore';
+import { PREVIEW_DRAFT_DEBOUNCE_MS, useArtifactDrafts, usePreviewDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import ArtifactsScreen from './index';
 
@@ -112,8 +112,8 @@ let arts: Record<string, Art>;
 let listeners: Map<string, Set<(p: unknown) => void>>;
 let saveError: string | null;
 let listError: string | null;
-/** Main serves preview URLs (the desktop app); off, designs preview inline as in dev:web. */
-let servePreviews: boolean;
+/** Answer `artifacts.previewUrl` (as main does) instead of not_implemented (the inline srcdoc preview). */
+let serveUrls = false;
 
 function seed() {
   const board = JSON.stringify({ type: 'excalidraw', version: 2, elements: [], appState: {} }, null, 2);
@@ -195,6 +195,13 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return Object.values(arts).map((a) => a.meta);
     case 'artifacts.uses':
       return {};
+    case 'artifacts.previewUrl': {
+      if (!serveUrls) throw new Error(`[not_implemented] ${command}`);
+      const d = input as { id: string; draft?: boolean; version?: number };
+      return { url: `oide-artifact://${d.id}/${d.draft ? '__oide/draft/' : d.version !== undefined ? `__oide/v/${d.version}/` : ''}index.html` };
+    }
+    case 'artifacts.previewDraft':
+      return { ok: true };
     case 'artifacts.get': {
       const a = arts[i.id];
       if (!a) throw new Error('[not_found] gone');
@@ -251,9 +258,6 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       queueMicrotask(() => emit('artifacts.changed', { id: i.id, change: 'saved', version: v, author: 'user' }));
       return a.meta;
     }
-    case 'artifacts.previewUrl':
-      if (!servePreviews) throw new Error('[not_implemented] artifacts.previewUrl');
-      return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${i.version}/index.html` : `oide-artifact://${i.id}/index.html` };
     default:
       throw new Error(`[not_implemented] ${command}`);
   }
@@ -266,7 +270,7 @@ beforeEach(() => {
   seed();
   saveError = null;
   listError = null;
-  servePreviews = false;
+  serveUrls = false;
   listeners = new Map();
   const bridge: OideBridge = {
     invoke: invoke as unknown as OideBridge['invoke'],
@@ -308,6 +312,7 @@ beforeEach(() => {
   });
   useUi.setState({ toasts: [] });
   useArtifactDrafts.getState().reset();
+  usePreviewDrafts.getState().reset();
   // These tests edit the source: the content pane remembers Code (a fresh session opens on Preview).
   useArtifactFeedback.getState().reset();
   useArtifactFeedback.setState({ view: 'code' });
@@ -756,7 +761,7 @@ describe('Compare: Visual for designs', () => {
   const twoVersions = () => {
     const a = arts['a-site']!;
     writeSet(a, { ...SITE, 'index.html': { encoding: 'utf8', data: '<h1>Home, roomier</h1>' } }, 'index.html', 'user', 'Edited by you');
-    servePreviews = true;
+    serveUrls = true;
   };
   const openCompare = async () => {
     render(<ArtifactsScreen />);
@@ -839,7 +844,7 @@ describe('Compare: Visual for designs', () => {
     expect(toA).not.toHaveBeenCalled();
   });
 
-  it('offers your unsaved changes only in Code (a draft is not served)', async () => {
+  it('offers your unsaved changes only in Code (Visual compares saved versions)', async () => {
     twoVersions();
     const viewer = await openArtifact(/Docs site/);
     fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Mine</h1>' } });
@@ -854,7 +859,7 @@ describe('Compare: Visual for designs', () => {
   });
 
   it('opens on Code when asked to compare your unsaved changes (the conflict banner)', async () => {
-    servePreviews = true;
+    serveUrls = true;
     const viewer = await openArtifact(/Docs site/);
     fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Mine</h1>' } });
     agentWritesFiles('a-site', { 'index.html': '<h1>Theirs</h1>' });
@@ -866,7 +871,7 @@ describe('Compare: Visual for designs', () => {
   it("docs and whiteboards keep today's Compare: the diff, no Visual switch", async () => {
     agentWrites('a-doc', '# Retry\n\nv2 text');
     agentWrites('a-board', JSON.stringify({ type: 'excalidraw', version: 2, elements: [{ id: 'x' }], appState: {} }));
-    servePreviews = true;
+    serveUrls = true;
     render(<ArtifactsScreen />);
     for (const title of [/Webhook retry design/, /Session lifecycle/]) {
       fireEvent.click(await screen.findByRole('button', { name: title }));
@@ -999,6 +1004,88 @@ describe('Artifacts of several files', () => {
     await waitFor(() => expect((within(viewer).getByLabelText('Source of Docs site') as HTMLTextAreaElement).value).toBe('<h1>About</h1>'));
     await waitFor(() => expect(fileButton('about.html').textContent).toBe('about.htmlOpens on'));
     expect(within(viewer).getByRole('radio', { name: 'Code' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('Live preview of unsaved design edits', () => {
+  const APP = 'export default () => <h1 style={{ color: "red" }}>Hi</h1>;';
+  const GREEN = APP.replace('red', 'green');
+  const pushes = () => calls('artifacts.previewDraft');
+  const pause = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+
+  beforeEach(() => {
+    serveUrls = true;
+    arts['a-react'] = {
+      meta: meta('a-react', 'Landing page', 'design', 1, { entry: 'App.jsx' }),
+      versions: [{ version: 1, ts: now, author: 'user' }],
+      snapshots: { 1: APP },
+    };
+  });
+  afterEach(() => {
+    serveUrls = false;
+  });
+
+  it('typing in Code sends artifacts.previewDraft once after the debounce, and Save clears it', async () => {
+    const viewer = await openArtifact(/Landing page/);
+    const editor = (await within(viewer).findByLabelText('Source of Landing page')) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: APP.replace('red', 'gre') } });
+    fireEvent.change(editor, { target: { value: GREEN } });
+    // Nothing while typing: one push once it pauses, with the last text.
+    expect(pushes()).toEqual([]);
+    await waitFor(() => expect(pushes()).toHaveLength(1));
+    expect(pushes()[0]).toEqual({ id: 'a-react', path: 'App.jsx', content: GREEN });
+    await pause(PREVIEW_DRAFT_DEBOUNCE_MS + 100);
+    expect(pushes()).toHaveLength(1);
+    // Previewing is not saving: no new version.
+    expect(calls('artifacts.save')).toEqual([]);
+
+    // Preview loads the draft URL and says so; Comment is off (pins point at the saved page), Select is not.
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Preview' }));
+    await waitFor(() => expect(calls('artifacts.previewUrl')).toContainEqual({ id: 'a-react', draft: true }));
+    expect(await within(viewer).findByText('Previewing your unsaved changes.')).toBeTruthy();
+    expect(within(viewer).getByTitle('Preview of Landing page').getAttribute('src')).toBe('oide-artifact://a-react/__oide/draft/index.html');
+    await waitFor(() => expect(within(viewer).getByRole('button', { name: /^Select/ })).toHaveProperty('disabled', false));
+    expect(within(viewer).getByRole('button', { name: /^Comment/ })).toHaveProperty('disabled', true);
+
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(pushes().at(-1)).toEqual({ id: 'a-react', path: 'App.jsx', content: null }));
+    expect(calls('artifacts.save')).toHaveLength(1);
+    // Back on the saved version: the plain URL, and no more draft pushes.
+    await waitFor(() => expect(within(viewer).getByText(/^v2, sandboxed/)).toBeTruthy());
+    expect(within(viewer).getByTitle('Preview of Landing page').getAttribute('src')).toBe('oide-artifact://a-react/index.html');
+    await pause(PREVIEW_DRAFT_DEBOUNCE_MS + 100);
+    expect(pushes()).toHaveLength(2);
+  });
+
+  it('Discard clears it, and an edit undone before the pause sends nothing', async () => {
+    const viewer = await openArtifact(/Landing page/);
+    const editor = (await within(viewer).findByLabelText('Source of Landing page')) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: GREEN } });
+    fireEvent.change(editor, { target: { value: APP } });
+    await pause(PREVIEW_DRAFT_DEBOUNCE_MS + 100);
+    expect(pushes()).toEqual([]);
+
+    fireEvent.change(editor, { target: { value: GREEN } });
+    await waitFor(() => expect(pushes()).toHaveLength(1));
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Artifacts' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Discard your changes?' })).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(pushes().at(-1)).toEqual({ id: 'a-react', path: 'App.jsx', content: null }));
+    expect(pushes()).toHaveLength(2);
+    expect(calls('artifacts.save')).toEqual([]);
+  });
+
+  it("previews the Files panel editor's file beside it, and drops it when the edits are discarded", async () => {
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.click(await waitFor(() => within(screen.getByRole('navigation', { name: 'Files' })).getByRole('button', { name: /^site\.css/ })));
+    fireEvent.change(await within(viewer).findByLabelText('Source of site.css'), { target: { value: 'h1{color:blue}' } });
+    await waitFor(() => expect(pushes()).toEqual([{ id: 'a-site', path: 'site.css', content: 'h1{color:blue}' }]));
+    expect(await within(viewer).findByText('Previewing your unsaved changes.')).toBeTruthy();
+    await waitFor(() => expect(within(viewer).getByTitle('Preview of Docs site').getAttribute('src')).toContain('/__oide/draft/'));
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Files' })).getByRole('button', { name: /^index\.html/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Discard your changes?' })).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(pushes().at(-1)).toEqual({ id: 'a-site', path: 'site.css', content: null }));
+    expect(calls('artifacts.writeFiles')).toEqual([]);
   });
 });
 

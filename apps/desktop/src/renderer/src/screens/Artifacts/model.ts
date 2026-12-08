@@ -679,6 +679,61 @@ export function findingCounts(findings: readonly DesignCheckFinding[]): Record<D
   return out;
 }
 
+/* ---------------------------------------------- start a design from a reference (screen-artifacts.md) */
+
+/** What a new design's agent starts from: a description, and images (pasted, dropped, added or sketched). */
+export interface DesignReference {
+  text: string;
+  /** Images that are not sketches (screenshots, mock-ups). */
+  images: number;
+  /** Sketches drawn in the dialog (Sketch). */
+  sketches: number;
+}
+
+/** The `artifact_created` origin of a design made from a reference: a sketch wins over other images. */
+export function referenceFrom(ref: DesignReference): 'reference' | 'sketch' {
+  return ref.sketches > 0 ? 'sketch' : 'reference';
+}
+
+/** Whether New artifact › Start from has anything in it (then Create starts the design's agent). */
+export function hasReference(ref: DesignReference): boolean {
+  return ref.text.trim() !== '' || ref.images + ref.sketches > 0;
+}
+
+/**
+ * The first message of a design's agent started from New artifact › Start from: the person's
+ * description first, then what the attached images are and how to use them.
+ */
+export function referenceBrief(ref: DesignReference): string {
+  const text = ref.text.trim();
+  const n = ref.images + ref.sketches;
+  if (!n) return `Make this design from scratch.\n\n${text}`;
+  const what =
+    ref.sketches && ref.images
+      ? `The attached sketch${ref.sketches > 1 ? 'es are wireframes' : ' is a wireframe'} and the other image${ref.images > 1 ? 's are references' : ' is a reference'} (a screenshot or mock-up)`
+      : ref.sketches
+        ? `The attached sketch${ref.sketches > 1 ? 'es are wireframes' : ' is a wireframe'}`
+        : `The attached image${ref.images > 1 ? 's are references' : ' is a reference'} (a screenshot or mock-up)`;
+  const how = ref.sketches
+    ? 'Follow the layout of the sketch: where each block sits, its size and its labels. Fill in the visual design; do not copy the hand-drawn look.'
+    : 'Follow its layout, structure and content, in a design of your own: do not copy logos or brand assets.';
+  return [text ? `Make this design: ${text}` : 'Make this design from the attached reference.', `${what}. ${how}`].join('\n\n');
+}
+
+/** Turn into a design…: the new design's title. */
+export function designFromWhiteboardTitle(title: string): string {
+  return `${title} design`.slice(0, 200);
+}
+
+/** Turn into a design…: the first message of the new design's agent. */
+export function whiteboardBrief(board: { id: string; title: string }): string {
+  return [
+    `Make this design from the whiteboard "${board.title}" (artifact id ${board.id}).`,
+    `The attached image is the whiteboard rendered as a PNG. Read the whiteboard itself with artifacts_read (id ${board.id}) for its exact text and labels.`,
+    'Treat the whiteboard as a wireframe: follow its layout, where each block sits, its size and its labels. Fill in the visual design; do not copy the hand-drawn look.',
+  ].join('\n\n');
+}
+
 /* ------------------------------------------------------------------ styles and variables */
 
 /** A text file of a design, as the Styles tab reads it (`artifacts.readFile`, UTF-8). */

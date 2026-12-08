@@ -6,7 +6,7 @@ From and To versions as two live frames on their read-only versioned preview URL
 side or overlaid with a draggable divider (← / → move it 5%), labelled with who wrote each version,
 laid out at the Preview's Size, with synced scroll through new picker messages (`oide-scroll-sync`,
 `oide-scroll`, `oide-scroll-to`; `PreviewScroll` in `@oide/protocol`). "Your unsaved changes" stays
-in Code only (a draft is not served). Every Compare click (History, banners, a conversation's
+in Code only (Visual compares saved versions). Every Compare click (History, banners, a conversation's
 "Wrote v12–v15") opens Compare afresh, so a design's opens on Visual. Docs and whiteboards keep the
 diff. New event `artifact_compare_opened` (`view`, `kind`).
 
