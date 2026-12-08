@@ -273,7 +273,7 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   nothing reaches the queue or starts until the person moves it there. **Start planning** calls
   `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model?, source? }`
   (`attachments`: `MessageAttachments`, the limits of `artifacts.startAgent`; `source`: where the
-  dialog was opened, `header` or `agent_panel`, telemetry only, default `header`); on success the Agent
+  dialog was opened, `header`, `agent_panel` or `design`, telemetry only, default `header`); on success the Agent
   panel opens with the planning agent selected, whose first message shows the screenshots. It starts
   alongside the board's live conversations ([artifacts](artifacts.md#several-conversations-at-once)): with
   any, the dialog says "**<title>** keeps going. Switch between conversations at the top of the Agent
@@ -283,6 +283,13 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   first (the oldest not on a turn) and how (its tab's menu › End conversation); a `busy` answer (another
   started meanwhile) shows main's message. A board without a project, or where every column is the queue or
   done, says so and cannot start.
+- **From a design** ([screen-artifacts › Plan the build](screen-artifacts.md#plan-the-build)): a design's
+  **Plan the build…** opens this dialog on a board of the design's project (a **Board** select when the
+  project has several, the most recently changed first; one board is named instead), with the design as
+  an Artifact context chip and the goal "Build the design <title> in this project: split it into cards a
+  builder can finish, each linking the design." filled in; both stay editable, and the goal and context
+  survive picking another board (`PlanDialog`'s `initialGoal`, `initialContext`, `boardField`;
+  `source: 'design'`). On success the board opens with its Agent panel on the planning agent.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
@@ -315,7 +322,12 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   add each with `add_card` into the plan column with a body of `## Why`, `## What to build` and
   `## Acceptance criteria` (a `- [ ]` list, each item testable), and the board's own Priority and Effort
   options; then `update_card { blockedBy }` for real dependencies only (the ids `add_card` returned, or
-  cards already on the board); end with the cards in the order they can be done. With images attached,
+  cards already on the board); end with the cards in the order they can be done. When the goal's context
+  has designs (main passes the `design` artifacts among the context chips as `designs`), one line under
+  the goal names them ("The goal's context has a design: "<title>" (artifact id …)") and says to set
+  `designs` on every card that builds part of it (`add_card { designs }` or `update_card`), so the
+  builder gets the design as context ([Designs](#designs)); without one the brief says nothing about
+  designs. With images attached,
   one line under the goal says the person attached N screenshots with it and to use what they show. The
   planner does not copy the screenshots into the cards it writes. The rules: plan column
   only, never move a card or touch the queue, only its own cards, never start agents, change files or
@@ -341,8 +353,8 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning conversation
   stays a tab in the board's Agent panel (messages to it keep the same limits) until the person ends it
   (its tab's menu › End conversation; it stays in History).
-- **Telemetry**: `board_plan_started { context, source, images, alongside }` (`alongside`: how many of the
-  board's conversations were live, a count bucket) and `board_plan_refused { reason }`
+- **Telemetry**: `board_plan_started { context, source, images, alongside }` (`source`: `header`,
+  `agent_panel` or `design`; `alongside`: how many of the board's conversations were live, a count bucket) and `board_plan_refused { reason }`
   ([telemetry](telemetry.md)); never the goal, the cards or the paths.
 
 ## Store and main

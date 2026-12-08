@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ArtifactCreatedFrom, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -779,7 +779,11 @@ export const Commands = {
   // Artifacts
   'artifacts.list': cmd(z.object({ projectId: Id.optional(), kind: ArtifactKind.optional() }), z.array(ArtifactMeta)),
   'artifacts.get': cmd(z.object({ id: Id }), z.object({ meta: ArtifactMeta, content: z.string(), uses: z.array(ArtifactUse), versions: z.array(ArtifactVersion) })),
-  'artifacts.create': cmd(z.object({ title: z.string(), kind: ArtifactKind, projectId: Id.optional(), location: z.enum(['repo', 'app-data']).default('app-data'), content: z.string().optional() }), ArtifactMeta),
+  /** `from`: what it started from, for telemetry only (`artifact_created`); unset is `blank`. */
+  'artifacts.create': cmd(
+    z.object({ title: z.string(), kind: ArtifactKind, projectId: Id.optional(), location: z.enum(['repo', 'app-data']).default('app-data'), content: z.string().optional(), from: ArtifactCreatedFrom.optional() }),
+    ArtifactMeta,
+  ),
   /**
    * Saves a new numbered version. With `baseVersion` (the version the editor started from), main
    * refuses with code `conflict` when someone (an agent) saved a newer version in the meantime.
@@ -975,13 +979,22 @@ export const Commands = {
    * The `oide-artifact://` URL of a design's entry, or of another page of its current version (`page`:
    * an .html or .svg file path; the design canvas shows every page side by side), or of a past
    * version's entry (`version`: `oide-artifact://<id>/__oide/v/<n>/…`, served read-only from its
-   * snapshot, ADR 0048). `invalid_input` for version 0, a version that does not exist (any more), or
-   * `page` and `version` together.
+   * snapshot, ADR 0048), or (`draft`) the open view's live preview of unsaved edits, which answers
+   * files with a draft (`artifacts.previewDraft`) with the draft and every other file from disk.
+   * `invalid_input` for version 0, a version that does not exist (any more), or `page`, `version`
+   * and `draft` together.
    */
   'artifacts.previewUrl': cmd(
-    z.object({ id: Id, page: z.string().min(1).max(500).optional(), version: z.number().int().min(0).max(1_000_000_000).optional() }),
+    z.object({ id: Id, page: z.string().min(1).max(500).optional(), version: z.number().int().min(0).max(1_000_000_000).optional(), draft: z.boolean().optional() }),
     z.object({ url: z.string() }),
   ),
+  /**
+   * Live preview of unsaved edits: the text of one file of the current version as the user is
+   * editing it (Code, or the Files panel's editor), or null to drop it. Main keeps it in memory only
+   * (never on disk) and serves it to the draft preview URL; refused for a path that is not a text
+   * file of the current version. Dropped on a new version (any save), and at quit.
+   */
+  'artifacts.previewDraft': cmd(z.object({ id: Id, path: ArtifactPath, content: z.string().max(ARTIFACT_LIMITS.fileBytes).nullable() }), Ok),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
    * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from

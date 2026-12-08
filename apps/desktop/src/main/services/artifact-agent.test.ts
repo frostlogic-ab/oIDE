@@ -122,7 +122,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     });
     const track = vi.fn();
     const svc = new ArtifactAgentService({
-      metaOf: (id) => (id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : boardMeta),
+      metaOf: (id) => (id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : id === 'design-1' ? meta({ id: 'design-1', title: 'Checkout', kind: 'design' }) : boardMeta),
       agents: () => opts.agents ?? [],
       spawn,
       hasProject: (id) => id === 'p1',
@@ -152,6 +152,20 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
+  });
+
+  it("from a design's Plan the build…: the brief asks to link the design on the cards that build it", async () => {
+    const { svc, spawn, track } = planner();
+    await svc.plan({ id: 'board-1', goal: 'Build the design Checkout', source: 'design', context: [{ kind: 'artifact', id: 'design-1', title: 'old title' }, { kind: 'artifact', id: 'doc-1', title: 'x' }] });
+    const spec = spawn.mock.calls[0]![0];
+    expect(spec.context).toEqual([
+      { kind: 'artifact', id: 'design-1', title: 'Checkout' },
+      { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
+    ]);
+    // Only the design, under its current title; the doc is context but not a design to link.
+    expect(spec.goal).toContain(`The goal's context has a design: "Checkout" (artifact id design-1). Set designs on every card`);
+    expect(spec.goal).not.toContain('doc-1');
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'design', images: '0', alongside: '0' });
   });
 
   it('sends screenshots attached to the goal with the first message, and tells the planner to use them', async () => {

@@ -1,8 +1,8 @@
-import { HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
+import { ARTIFACT_LIMITS, HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
 import { isReactEntry, safeEntry, type ArtifactStore } from '@oide/store';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { ARTIFACT_SCHEME, fileInsideFolder, resolveArtifactUrl } from './core.js';
+import { ARTIFACT_SCHEME, artifactMimeOf, fileInsideFolder, resolveArtifactUrl } from './core.js';
 import { SOURCE_MAP_PARAM, withoutSourceMap } from './artifact-scheme.js';
 import { withSourceMap, type SourceMapState } from './design-source-map.js';
 
@@ -31,6 +31,12 @@ export { SOURCE_MAP_PARAM } from './artifact-scheme.js';
 /** The network reporter, loaded first by every HTML page main serves (see NET_SOURCE). */
 export const NET_PATH = '__oide/net.js';
 const NET_TAG = `<script src="/${NET_PATH}"></script>`;
+/**
+ * Live preview of unsaved edits: `oide-artifact://<id>/__oide/draft/<path>` is the artifact as the
+ * user is editing it (PreviewDrafts below), every other URL the saved version. Only the open view's
+ * preview loads it, so grid thumbnails, comment panes and review captures never see a draft.
+ */
+export const DRAFT_PREFIX = '__oide/draft/';
 
 /**
  * Network reporter (ADR 0032). Previews load nothing from the web unless the user allowed the host, so
@@ -118,7 +124,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   var map = String((me && me.getAttribute('data-oide-map')) || 'off');
   if (map !== 'on' && map !== 'too-large') map = 'off';
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
-  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).slice(0, 500); } catch (e) { return ''; } }
+  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
   function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
   function ours(el) { return !!(el && el.closest && el.closest('[data-oide-picker]')); }
   function selectorOf(el) {
@@ -606,7 +612,26 @@ export const PICKER_SOURCE = String.raw`(function () {
       post({ type: 'oide-check-result', id: id, page: page(), findings: res.findings, truncated: res.truncated, viewport: { w: res.vw, h: window.innerHeight || 1 } });
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
+    else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(Math.max(0, d.x), Math.max(0, d.y));
   });
+  // The page's scroll position, so a preview reloaded with new edits opens where the user was
+  // (oide-scroll, at most every 150 ms), and oide-scroll-to puts it back: tried again for a
+  // second, as a React design renders (and grows tall enough) after load.
+  var scrollTimer = null;
+  window.addEventListener('scroll', function () {
+    if (scrollTimer) return;
+    scrollTimer = setTimeout(function () {
+      scrollTimer = null;
+      post({ type: 'oide-scroll', x: Math.max(0, Math.round(window.scrollX || 0)), y: Math.max(0, Math.round(window.scrollY || 0)) });
+    }, 150);
+  });
+  function scrollBack(x, y) {
+    var tries = 0;
+    (function go() {
+      window.scrollTo(x, y);
+      if (++tries < 10 && (Math.abs((window.scrollY || 0) - y) > 1 || Math.abs((window.scrollX || 0) - x) > 1)) setTimeout(go, 100);
+    })();
+  }
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('pointerdown', swallow, true);
   document.addEventListener('mousedown', swallow, true);
@@ -693,15 +718,111 @@ export function reactPreviewPage(source: string, opts: { file?: string; sourceMa
 
 export type ArtifactResponse = { file: string; mime: string } | { body: string; mime: string };
 
+/** At most this many files of one artifact have a draft at once (the entry and an open file, with room to spare). */
+const MAX_DRAFT_FILES = 8;
+/** At most this many artifacts have drafts at once; setting one more forgets the one set longest ago. */
+const MAX_DRAFT_ARTIFACTS = 16;
+
+/** Why `PreviewDrafts.set` refused (the IPC handler turns it into an IpcError with this code). */
+export class PreviewDraftError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'not_found' | 'invalid_input',
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Unsaved edits the open view previews live (`artifacts.previewDraft`): per artifact, the text of
+ * the files the user is editing, for the version they belong to. Only in memory, never written to
+ * disk: cleared by the renderer (save, discard, close), on any new version (core.ts: the user's own
+ * save or someone else's change) and gone at quit. Served only under DRAFT_PREFIX.
+ */
+export class PreviewDrafts {
+  private readonly byId = new Map<string, { version: number; files: Map<string, string> }>();
+  /** Bumped by each clear, so a `set` still checking the file when it was cleared does not land after it. */
+  private readonly gens = new Map<string, number>();
+
+  /** Set (or with null, clear) the draft of one text file of the artifact's current version. */
+  async set(artifacts: ArtifactStore, id: string, path: string, content: string | null): Promise<void> {
+    if (content === null) return this.clear(id, path);
+    if (!isSafeArtifactPath(path)) throw new PreviewDraftError('Not a valid file path inside an artifact', 'invalid_input');
+    if (Buffer.byteLength(content, 'utf8') > ARTIFACT_LIMITS.fileBytes) throw new PreviewDraftError(`${path} is too large to preview.`, 'invalid_input');
+    let meta: ArtifactMeta;
+    try {
+      meta = artifacts.metaOf(id);
+    } catch {
+      throw new PreviewDraftError(`Unknown artifact ${id}`, 'not_found');
+    }
+    if (meta.version === 0) throw new PreviewDraftError(`${meta.title} has no files yet.`, 'invalid_input');
+    const gen = this.genOf(id, path);
+    const file = (await artifacts.files(id)).find((f) => f.path === path);
+    if (!file?.text) throw new PreviewDraftError(`${path} is not a text file of ${meta.title}.`, 'invalid_input');
+    // Cleared, or a new version, while the files were listed: this draft is already out of date.
+    if (this.genOf(id, path) !== gen) return;
+    try {
+      if (artifacts.metaOf(id).version !== meta.version) return;
+    } catch {
+      return;
+    }
+    const prev = this.byId.get(id);
+    const entry = prev && prev.version === meta.version ? prev : { version: meta.version, files: new Map<string, string>() };
+    if (!entry.files.has(path) && entry.files.size >= MAX_DRAFT_FILES) throw new PreviewDraftError('Too many unsaved files to preview at once.', 'invalid_input');
+    entry.files.set(path, content);
+    // Most recently set last, so the oldest is the one forgotten past the cap.
+    this.byId.delete(id);
+    this.byId.set(id, entry);
+    for (const old of this.byId.keys()) {
+      if (this.byId.size <= MAX_DRAFT_ARTIFACTS) break;
+      this.clear(old);
+    }
+  }
+
+  /** Forget one file's draft, or (no path) every draft of the artifact. */
+  clear(id: string, path?: string): void {
+    this.gens.set(id, (this.gens.get(id) ?? 0) + 1);
+    if (path !== undefined) this.gens.set(`${id}\0${path}`, (this.gens.get(`${id}\0${path}`) ?? 0) + 1);
+    const entry = this.byId.get(id);
+    if (!entry) return;
+    if (path === undefined) this.byId.delete(id);
+    else {
+      entry.files.delete(path);
+      if (entry.files.size === 0) this.byId.delete(id);
+    }
+  }
+
+  clearAll(): void {
+    for (const id of [...this.byId.keys()]) this.clear(id);
+  }
+
+  /** The draft of `path`, only while the artifact is still at the version it was set for. */
+  get(id: string, path: string, version: number): string | undefined {
+    const entry = this.byId.get(id);
+    return entry && entry.version === version ? entry.files.get(path) : undefined;
+  }
+
+  has(id: string): boolean {
+    return this.byId.has(id);
+  }
+
+  private genOf(id: string, path: string): string {
+    return `${this.gens.get(id) ?? 0}:${this.gens.get(`${id}\0${path}`) ?? 0}`;
+  }
+}
+
 const JS_MIME = 'text/javascript; charset=utf-8';
 const HTML_MIME = 'text/html; charset=utf-8';
 
 /**
  * What `oide-artifact://<id>/<path>` answers: the runtime (only `__oide/react-runtime.js`, only for
  * an artifact that exists), the generated page for a React design's `index.html`, or a file inside
- * the artifact's folder (resolveArtifactUrl and its checks). Anything else is null (404).
+ * the artifact's folder (resolveArtifactUrl and its checks). Under `__oide/v/<n>/` the same for a past
+ * version (ADR 0048). Under `__oide/draft/` the current version, except that a file with a draft in
+ * `drafts` is answered with the draft (a React design's page is built from its entry's draft).
+ * Anything else is null (404).
  */
-export async function resolveArtifactRequest(artifacts: ArtifactStore, url: string, runtimeFile: string | undefined): Promise<ArtifactResponse | null> {
+export async function resolveArtifactRequest(artifacts: ArtifactStore, url: string, runtimeFile: string | undefined, drafts?: PreviewDrafts): Promise<ArtifactResponse | null> {
   let u: URL;
   try {
     u = new URL(url);
@@ -731,10 +852,37 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
     if (past) return resolveVersionRequest(artifacts, meta, Number(past[1]), past[2]!);
     if (rel === PICKER_PATH) return { body: PICKER_SOURCE, mime: JS_MIME };
     if (rel === NET_PATH) return { body: NET_SOURCE, mime: JS_MIME };
+    if (rel.startsWith(DRAFT_PREFIX)) return draftResponse(artifacts, meta, u, rel.slice(DRAFT_PREFIX.length), drafts);
     return rel === REACT_RUNTIME_PATH && runtimeFile ? { file: runtimeFile, mime: JS_MIME } : null;
   }
+  return savedResponse(artifacts, meta, url, rel);
+}
+
+/** A file of the draft preview: its draft when it has one, else the saved file. */
+async function draftResponse(artifacts: ArtifactStore, meta: ArtifactMeta, u: URL, path: string, drafts: PreviewDrafts | undefined): Promise<ArtifactResponse | null> {
+  // The same path rules as a saved file (no `..`, no oIDE names, no backslashes), before anything else.
+  if (meta.version === 0 || !isSafeArtifactPath(path)) return null;
+  if (isReactDesign(meta) && path === HTML_DESIGN_ENTRY) {
+    const source = drafts?.get(meta.id, safeEntry(meta), meta.version);
+    // Unsaved text: its places are not the stored file's, so no source map (ADR 0046).
+    if (source !== undefined) return { body: reactPreviewPage(source, { file: safeEntry(meta), sourceMap: false }), mime: HTML_MIME };
+  } else {
+    const draft = drafts?.get(meta.id, path, meta.version);
+    if (draft !== undefined) {
+      const mime = artifactMimeOf(path);
+      return { body: /^text\/html\b/i.test(mime) ? withFrameScripts(draft) : draft, mime };
+    }
+  }
+  const saved = `${u.protocol}//${u.host}/${path.split('/').map(encodeURIComponent).join('/')}`;
+  return savedResponse(artifacts, meta, saved, path);
+}
+
+/** A file of the saved version (`rel` is the decoded path of `url`). */
+async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: string, rel: string): Promise<ArtifactResponse | null> {
+  const id = meta.id;
   if (meta.version === 0) return null; // nothing retrieved yet
-  const sourceMap = u.searchParams.get(SOURCE_MAP_PARAM) !== 'off';
+  // `?oide-map=off` (thumbnails, captures): served without the source map (ADR 0046).
+  const sourceMap = new URL(url).searchParams.get(SOURCE_MAP_PARAM) !== 'off';
   if (isReactDesign(meta) && rel === HTML_DESIGN_ENTRY) {
     try {
       const { content } = await artifacts.read(id);
@@ -808,12 +956,13 @@ export function isReactDesign(meta: Pick<ArtifactMeta, 'kind' | 'entry'>): boole
 /**
  * `oide-artifact://<id>/<entry>` with each path segment encoded, so relative links in the entry
  * (`site.css`, `shots/home.png`, other pages) resolve against its folder. A React design opens on
- * the generated page at `index.html`. `sourceMap: false` (thumbnails, captures) serves the page
- * without the `data-oide-src` attributes (ADR 0046).
+ * the generated page at `index.html`. `draft`: the same page under DRAFT_PREFIX (unsaved edits).
+ * `sourceMap: false` (thumbnails, captures) serves the page without the `data-oide-src` attributes
+ * (ADR 0046).
  */
-export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, opts: { sourceMap?: boolean } = {}): string {
+export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, opts: { draft?: boolean; sourceMap?: boolean } = {}): string {
   const path = isReactDesign(meta) ? HTML_DESIGN_ENTRY : safeEntry(meta);
-  const url = `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const url = `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${opts.draft ? DRAFT_PREFIX : ''}${path.split('/').map(encodeURIComponent).join('/')}`;
   return opts.sourceMap === false ? withoutSourceMap(url) : url;
 }
 
