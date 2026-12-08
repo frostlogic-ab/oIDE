@@ -10,6 +10,45 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.4.0](https://github.com/frostlogic-ab/oIDE/compare/v1.3.0...v1.4.0) (2026-12-08)
+
+
+### Added
+
+* **artifacts:** artifacts.applyDesignEdits merges Design panel edits into the source ([ffdc2d4](https://github.com/frostlogic-ab/oIDE/commit/ffdc2d4dd72f7841ee1f4260eb8df962a03f1085))
+* **artifacts:** canvas gestures become direct edits; Align and Distribute for a multiple selection ([9d01c40](https://github.com/frostlogic-ab/oIDE/commit/9d01c406c52c82042cf2b937222e6bfb532c8cd1))
+* **artifacts:** canvas handles in the design frame: resize, padding, gap, reorder, move, smart guides, nudge, multi-select ([f21f9dd](https://github.com/frostlogic-ab/oIDE/commit/f21f9ddc47c27143ef7414bfdc3130c553e26b19))
+* **artifacts:** class chips replace their group's class and show what Save writes ([436ea11](https://github.com/frostlogic-ab/oIDE/commit/436ea11f7c7e1b98b574f966ec5bea445901701c))
+* **artifacts:** classify Figma frame links and retrieve them with a Figma goal (ADR 0047) ([4127b42](https://github.com/frostlogic-ab/oIDE/commit/4127b422abfcb704c6865c63d8fa3ba95dc676d5))
+* **artifacts:** Design panel edits React designs, with Tailwind class chips ([8f3c049](https://github.com/frostlogic-ab/oIDE/commit/8f3c049bd17360249886c0d2f12d6fed8441b10c))
+* **artifacts:** direct edits of React designs speak Tailwind ([e713e85](https://github.com/frostlogic-ab/oIDE/commit/e713e85386b52a413764267118c5309a35d23305))
+* **artifacts:** editable Design panel with pending edits, undo/redo, save and Ask the agent ([f902fd6](https://github.com/frostlogic-ab/oIDE/commit/f902fd6c047cf462803d3e7edb94567f5f029fd1))
+* **artifacts:** import a Figma frame from New artifact › Import, Open in Figma and Update ([3e72670](https://github.com/frostlogic-ab/oIDE/commit/3e7267099bcabc1862946a91ad015d0696ad19d2))
+* **artifacts:** Insert tools, Replace image, Make a block and the Assets tab in a design's preview ([9331ec6](https://github.com/frostlogic-ab/oIDE/commit/9331ec69bf6311a99386b4b63be16062f36f5ca0))
+* **artifacts:** insert, image and block design edits in main, with assets and the Assets scan ([fecdb2b](https://github.com/frostlogic-ab/oIDE/commit/fecdb2b2697e51e5018bb4c4b3c9e4dfe97bb39f))
+* **artifacts:** Layers panel for designs: tree, selection sync, reorder, duplicate, delete, group, rename and hide ([d2455f9](https://github.com/frostlogic-ab/oIDE/commit/d2455f92c416034bc3b12c5ce12b127e41404f68))
+* **artifacts:** picker applies Design panel edits live and edits text in place ([b69dd14](https://github.com/frostlogic-ab/oIDE/commit/b69dd149e32b287b36c228f6b33605cd18d6227a))
+* **artifacts:** source map for design previews (data-oide-src) ([a7df452](https://github.com/frostlogic-ab/oIDE/commit/a7df452c4e9dc1326c4387892485f15111116d80))
+* **artifacts:** structural design edits in main (duplicate, delete, move, wrap, unwrap, rename) ([d4bc494](https://github.com/frostlogic-ab/oIDE/commit/d4bc49438478e5d9f22320aca7da7ccef3a80ebc))
+* **artifacts:** the design frame reports its element tree and shows Layers edits live ([2cbe294](https://github.com/frostlogic-ab/oIDE/commit/2cbe294bc17c9e3b034454ce7afc08927f830f9a))
+* **artifacts:** the preview frame shows inserts, replaced images and blocks live; block-only view for Assets thumbnails ([eb00f74](https://github.com/frostlogic-ab/oIDE/commit/eb00f744f568b5ab1c07271fbec6f860a9df427e))
+* **artifacts:** visual compare for designs, side by side or overlaid ([fe02d81](https://github.com/frostlogic-ab/oIDE/commit/fe02d81aca75f06b85e3009af10e6ded17ae43b4))
+* design agents capture their own design with artifact_capture ([deef97c](https://github.com/frostlogic-ab/oIDE/commit/deef97c1789fd5ef6055ef2fc113ed096abd45f5))
+* **review:** bullets on design findings; the compare demo shows a design verdict ([38c49df](https://github.com/frostlogic-ab/oIDE/commit/38c49dfd053fcd8444a3d2693e516e9ac1965ced))
+* **review:** the reviewer checks the built screens against the linked design ([1754a62](https://github.com/frostlogic-ab/oIDE/commit/1754a623f204bda3c1ce7a36261a57527a9ff860))
+
+
+### Fixed
+
+* a design's agent is told to capture its pages; e2e for artifact_capture ([146186a](https://github.com/frostlogic-ab/oIDE/commit/146186aecc5059feba7de3bed40f6d8b18306c8b))
+* **artifacts:** a Figma screenshot shown inline becomes reference.png from the CLI's saved file; check the PNG, keep Figma links on designs ([e869ac2](https://github.com/frostlogic-ab/oIDE/commit/e869ac285d9669d84e1ac2078947eb82770b8ffd))
+* **artifacts:** Assets images insert from any folder; block copies drop inner marks and rebase relative URLs ([19ebc76](https://github.com/frostlogic-ab/oIDE/commit/19ebc76463b53c63c1d5c5e737128e01fc069744))
+* **artifacts:** canvas drags start in Chromium; positioned elements move through the sides that hold them; auto margins are not nudged ([b2c167f](https://github.com/frostlogic-ab/oIDE/commit/b2c167fe284b43f35bedeb5750bcb99a5946940d))
+* **artifacts:** Figma retrievals download only the asset URLs Figma tools return, and must hand over reference.png as a design ([ec3d9d5](https://github.com/frostlogic-ab/oIDE/commit/ec3d9d5c55f9917ab631d3d2f1639250fcc21f03))
+* **artifacts:** Layers keys in the preview work with the panel closed; selected row scrolls into view ([60f59b0](https://github.com/frostlogic-ab/oIDE/commit/60f59b0f1ed2745c950a84d0598a16d4315e3e47))
+* **artifacts:** synced scroll jumps instantly on pages with smooth scrolling ([f8f504b](https://github.com/frostlogic-ab/oIDE/commit/f8f504b9585644692d2c8e1ae6b929bb007562db))
+* **protocol:** let gen:schemas run under Node's strip-only TypeScript ([456f6e8](https://github.com/frostlogic-ab/oIDE/commit/456f6e8d827c190bfecf9bd82f50392f0c1463af))
+
 ## [1.3.0](https://github.com/frostlogic-ab/oIDE/compare/v1.2.0...v1.3.0) (2026-12-07)
 
 
