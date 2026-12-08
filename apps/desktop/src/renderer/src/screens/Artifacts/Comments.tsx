@@ -220,7 +220,7 @@ export interface DesignCommentPreviewProps {
   onFit?: (fit: FrameFit) => void;
   /** The Design panel's Styles tab wrote a new version (the Viewer counts it as its own). */
   onStylesSaved?: (meta: ArtifactMeta) => void;
-  /** Another page than the entry (a Canvas frame opened in Preview). */
+  /** Another page than the entry (a Canvas frame opened in Preview, or Variations › Comment on a variation's page). */
   page?: string;
   /** Save the Design panel's pending edits (the Viewer's Save). */
   onSaveEdits?: () => void;
@@ -457,7 +457,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     <div className="flex-1 min-w-0 min-h-0 flex" onKeyDown={selecting ? design.onKeyDown : undefined}>
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} page={openPage} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openPage ? { page: openPage, fallback: <PageNotice page={openPage} /> } : {})} />
         {check && (
           <CheckFindings
             state={check}
@@ -519,6 +519,17 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         }
       />
     )}
+    </div>
+  );
+}
+
+/** Stands in for another page of the design where main serves no preview (the web mock). */
+export function PageNotice({ page }: { page: string }) {
+  return (
+    <div role="note" className="absolute inset-0 flex items-center justify-center bg-raised text-ink-2 text-center p-4 text-[12.5px]">
+      <span>
+        <span className="font-mono">{page}</span> previews in the desktop app.
+      </span>
     </div>
   );
 }

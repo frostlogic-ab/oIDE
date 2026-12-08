@@ -7,13 +7,17 @@ import {
   BOARD_OIDE_AUTHOR,
   BOARD_OIDE_AUTHOR_NAME,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  DESIGN_VARIANTS_DIR,
+  HTML_DESIGN_ENTRY,
   REACT_DESIGN_ENTRY,
   parseBoard,
   classifyDesignLink,
   DESIGN_LINK_SOURCE_LABELS,
+  reactVariantPreviewPath,
   type AgentStatus,
   type AgentSummary,
   type ArtifactFile,
+  type ArtifactFileContent,
   type ArtifactKind,
   type ArtifactMeta,
   type ArtifactUse,
@@ -397,6 +401,251 @@ export function fileTree(files: readonly ArtifactFile[]): FileRow[] {
   };
   walk(root, '', 0);
   return rows;
+}
+
+/* ------------------------------------------------------------------ variations */
+
+/**
+ * A design's variation (artifacts.md › Variations): a page under `variants/` beside the untouched entry.
+ * `variants/<name>/index.html` (its folder may hold more files), or one file `variants/<name>.html` /
+ * `.jsx` / `.tsx`. Its one-line description is `variants/<name>/README.md`.
+ */
+export interface DesignVariant {
+  name: string;
+  /** The page the variant is. */
+  page: string;
+  /** The path main serves its preview at: the page, or a React variant's generated page. */
+  previewPath: string;
+  react: boolean;
+  /** Every file that belongs to it (its folder's and its page), sorted: what Discard deletes. */
+  files: string[];
+  readme?: string;
+}
+
+const VARIANT_PREFIX = `${DESIGN_VARIANTS_DIR}/`;
+const REACT_FILE = /\.(jsx|tsx)$/i;
+const VARIANT_FILE = /^([^/]+)\.(html?|jsx|tsx)$/i;
+const README = 'README.md';
+
+/** The design's variations in its files, by name. A folder with no page is not one (yet). */
+export function variantsOf(files: readonly Pick<ArtifactFile, 'path'>[]): DesignVariant[] {
+  const byName = new Map<string, { files: string[]; page?: string }>();
+  const of = (name: string) => byName.get(name) ?? byName.set(name, { files: [] }).get(name)!;
+  for (const { path } of files) {
+    if (!path.startsWith(VARIANT_PREFIX)) continue;
+    const rest = path.slice(VARIANT_PREFIX.length);
+    const slash = rest.indexOf('/');
+    if (slash > 0) {
+      const v = of(rest.slice(0, slash));
+      v.files.push(path);
+      if (/^index\.html?$/i.test(rest.slice(slash + 1))) v.page = path;
+      continue;
+    }
+    const single = VARIANT_FILE.exec(rest);
+    if (!single) continue;
+    const v = of(single[1]!);
+    v.files.push(path);
+    // The folder's index.html wins over a file of the same name.
+    if (!v.page || !/\/index\.html?$/i.test(v.page)) v.page = path;
+  }
+  const out: DesignVariant[] = [];
+  for (const [name, v] of byName) {
+    if (!v.page) continue;
+    const react = REACT_FILE.test(v.page);
+    const readme = `${VARIANT_PREFIX}${name}/${README}`;
+    out.push({
+      name,
+      page: v.page,
+      previewPath: react ? reactVariantPreviewPath(v.page) : v.page,
+      react,
+      files: [...v.files].sort(),
+      ...(v.files.includes(readme) ? { readme } : {}),
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** How many variations Explore variations… asks for (the person can change it before sending). */
+export const VARIATIONS_ASKED = 3;
+/** The part of the template the person replaces (selected when the composer is filled). */
+export const VARIATIONS_WHAT = '<what to explore>';
+
+/**
+ * Agent panel › Explore variations…: the message it puts in the composer, after what is typed there
+ * already, and where `VARIATIONS_WHAT` sits in it (to select it). The contract says how to write them.
+ */
+export function variationsPrompt(page: string, typed = ''): { text: string; select: [number, number] } {
+  const before = typed.trim() ? `${typed.trimEnd()}\n\n` : '';
+  const head = `${before}Make ${VARIATIONS_ASKED} distinct variations of ${page} exploring `;
+  const text = `${head}${VARIATIONS_WHAT}. Keep ${page} as it is.`;
+  return { text, select: [head.length, head.length + VARIATIONS_WHAT.length] };
+}
+
+/** The one-liner of a variant's README: its first line of text (a heading only when there is nothing else). */
+export function variantBlurb(readme: string): string {
+  const lines = readme.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const text = lines.find((l) => !/^#{1,6}\s/.test(l)) ?? lines[0] ?? '';
+  return snippet(text.replace(/^#{1,6}\s+/, '').replace(/^[-*>]\s+/, '').replace(/\*\*|__|`/g, ''), 200);
+}
+
+export interface PromotePlan {
+  files: Array<{ path: string } & ArtifactFileContent>;
+  deletes: string[];
+  /** A new entry, when the variant is not the entry's kind of page (an HTML variant of a React design). */
+  entry?: string;
+  /** Files of the variant written under another name because the design already has one there (its shared style.css, say). */
+  renamed?: string[];
+  note: string;
+}
+
+const REBASED = /\.(html?|css|svg)$/i;
+
+/** Comments pinned on a variant's page (its file, or a React variant's generated preview page). */
+export function variantPins<P extends Pick<FeedbackPin, 'page'>>(pins: readonly P[], variant: DesignVariant): P[] {
+  return pins.filter((p) => p.page === variant.page || p.page === variant.previewPath);
+}
+
+/** The files of a variant Use this one moves (its page and its folder's files but the README): read these for `promotePlan`. */
+export function promoteReads(variant: DesignVariant): string[] {
+  const folder = `${VARIANT_PREFIX}${variant.name}/`;
+  return variant.files.filter((p) => p === variant.page || (p.startsWith(folder) && p !== variant.readme));
+}
+
+/**
+ * Variations › Use this one, as one `artifacts.writeFiles`: the variant's page replaces the entry, the
+ * other files of its folder (not its README) move beside the entry, relative links in the moved pages
+ * and stylesheets are rewritten for their new place, and the variant's files are deleted. The entry
+ * stays where it is; a variant of the other kind (HTML for a React design or the reverse) becomes the
+ * entry under the kind's usual name. A moved file never overwrites one of the design's (`existing`: its
+ * current files): a shared style.css stays, the variant's becomes bold-style.css and its links follow.
+ * `contents` holds every file of the variant to move.
+ */
+export function promotePlan(input: { entry: string; variant: DesignVariant; contents: Readonly<Record<string, ArtifactFileContent>>; existing?: readonly string[] }): PromotePlan {
+  const { entry, variant } = input;
+  const entryDir = dirOf(entry);
+  const sameKind = variant.react === REACT_FILE.test(entry);
+  const folder = `${VARIANT_PREFIX}${variant.name}/`;
+  // Paths the new version already holds (the store folds case): the design's files but the variant's,
+  // which go. Only the entry is replaced on purpose (by a page of its kind); any other clash gets a free name.
+  const own = new Set(variant.files);
+  const taken = new Set((input.existing ?? []).filter((p) => !own.has(p) && !(sameKind && p === entry)).map(foldCase));
+  const place = (want: string): string => {
+    const free = freePath(want, variant.name, taken);
+    taken.add(foldCase(free));
+    return free;
+  };
+  const pageTarget = sameKind ? entry : place(joinPath(entryDir, variant.react ? REACT_DESIGN_ENTRY : HTML_DESIGN_ENTRY));
+  const moved = new Map<string, string>();
+  const renamed: string[] = [];
+  for (const p of promoteReads(variant)) {
+    if (p === variant.page) {
+      moved.set(p, pageTarget);
+      continue;
+    }
+    const want = joinPath(entryDir, p.slice(folder.length));
+    const to = place(want);
+    if (to !== want) renamed.push(to);
+    moved.set(p, to);
+  }
+  const files: PromotePlan['files'] = [];
+  for (const [from, to] of moved) {
+    const c = input.contents[from];
+    if (!c) throw new Error(`${from} could not be read.`);
+    const data = c.encoding === 'utf8' && REBASED.test(from) ? rebaseRefs(c.data, from, to, moved) : c.data;
+    files.push({ path: to, encoding: c.encoding, data });
+  }
+  const written = new Set(files.map((f) => f.path));
+  return {
+    files,
+    deletes: variant.files.filter((p) => !written.has(p)),
+    ...(pageTarget !== entry ? { entry: pageTarget } : {}),
+    ...(renamed.length ? { renamed } : {}),
+    note: `Used variant ${variant.name}`,
+  };
+}
+
+function foldCase(path: string): string {
+  return path.toLowerCase();
+}
+
+/** `want`, or beside it `<variant>-<name>` (then `<variant>-<stem>-2<ext>`, …) when that path is taken. */
+function freePath(want: string, variant: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(foldCase(want))) return want;
+  const dir = dirOf(want);
+  const base = want.slice(dir ? dir.length + 1 : 0);
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : '';
+  for (let n = 1; ; n++) {
+    const name = `${variant}-${stem}${n > 1 ? `-${n}` : ''}${ext}`;
+    const path = joinPath(dir, name);
+    if (!taken.has(foldCase(path))) return path;
+  }
+}
+
+const REF_ATTR = /(\b(?:src|href|poster|action)\s*=\s*)(["'])([^"']*)\2/gi;
+const REF_URL = /(url\(\s*)(["']?)([^"')]*)\2(\s*\))/gi;
+const REF_IMPORT = /(@import\s+)(["'])([^"']*)\2/gi;
+
+/**
+ * Relative links of a file moved from `from` to `to` (attributes, CSS `url()` and `@import`), rewritten
+ * so they point at the same file: resolved from its old place, through `moved` when that file moves
+ * too, and made relative to its new place. Absolute URLs, `#…`, `/…` and links outside the artifact stay.
+ */
+export function rebaseRefs(text: string, from: string, to: string, moved: ReadonlyMap<string, string> = new Map()): string {
+  const fix = (ref: string): string => {
+    if (!ref || /^(?:[a-z][a-z0-9+.-]*:|[#/?])/i.test(ref)) return ref;
+    const cut = ref.search(/[?#]/);
+    const path = cut < 0 ? ref : ref.slice(0, cut);
+    const tail = cut < 0 ? '' : ref.slice(cut);
+    if (!path) return ref;
+    const resolved = normalizePath(joinPath(dirOf(from), path));
+    if (resolved === null) return ref;
+    let decoded = resolved;
+    try {
+      decoded = decodeURI(resolved);
+    } catch {
+      /* keep it as written */
+    }
+    const dest = moved.get(resolved) ?? (moved.has(decoded) ? encodeURI(moved.get(decoded)!) : resolved);
+    const rel = relativePath(dirOf(to), dest);
+    return rel === path ? ref : rel + tail;
+  };
+  return text
+    .replace(REF_ATTR, (_m, pre: string, q: string, ref: string) => `${pre}${q}${fix(ref)}${q}`)
+    .replace(REF_URL, (_m, pre: string, q: string, ref: string, post: string) => `${pre}${q}${fix(ref.trim())}${q}${post}`)
+    .replace(REF_IMPORT, (_m, pre: string, q: string, ref: string) => `${pre}${q}${fix(ref)}${q}`);
+}
+
+function dirOf(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? '' : path.slice(0, i);
+}
+
+function joinPath(dir: string, path: string): string {
+  return dir ? `${dir}/${path}` : path;
+}
+
+/** `a/./b/../c` → `a/c`; null when it climbs out of the artifact. */
+function normalizePath(path: string): string | null {
+  const out: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (!out.length) return null;
+      out.pop();
+    } else out.push(part);
+  }
+  return out.join('/');
+}
+
+/** The path from folder `dir` to file `path` (both inside the artifact). */
+function relativePath(dir: string, path: string): string {
+  const a = dir ? dir.split('/') : [];
+  const b = path.split('/');
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/');
 }
 
 /* ------------------------------------------------------------------ artifact agent */

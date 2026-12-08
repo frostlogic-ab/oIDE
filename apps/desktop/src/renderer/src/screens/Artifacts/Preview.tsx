@@ -118,7 +118,7 @@ interface DesignFrameProps {
   width?: number;
   /** Where the frame sits in the box (its CSS size, scale and offset), each time it changes. */
   onFit?: (fit: FrameFit) => void;
-  /** Another page of the design than its entry (an .html file path; the Canvas shows every page). */
+  /** Another page of the design than its entry (an .html file path; the Canvas shows every page, Variations each variant's). */
   page?: string;
   /** Ask "Allow this site?" when the page is blocked from one (default on; the Canvas's frames don't). */
   hostPrompts?: boolean;

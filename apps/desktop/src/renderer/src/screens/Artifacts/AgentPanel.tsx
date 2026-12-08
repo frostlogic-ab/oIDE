@@ -75,7 +75,7 @@ import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { plural } from '../../lib/format';
 import { PANELS } from '../../lib/panels';
-import { trackArtifactAgentMessage } from '../../lib/telemetry';
+import { trackArtifactAgentMessage, trackArtifactVariants } from '../../lib/telemetry';
 import { useKeymapScope, useShortcutLabel } from '../../lib/useKeymap';
 import { artifactAgentWaits, useAgents } from '../../stores/agents';
 import { continueConversation, endArtifactConversation, useArchive } from '../../stores/archive';
@@ -92,7 +92,7 @@ import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
 import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
-import { clearDraft, getDraft } from '../Focus/composerDrafts';
+import { clearDraft, getDraft, setDraft } from '../Focus/composerDrafts';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
@@ -111,6 +111,8 @@ import {
   NEW_CONVERSATION,
   pinWhere,
   relativeTime,
+  VARIATIONS_ASKED,
+  variationsPrompt,
   type ArtifactAgents,
   type FeedbackPin,
 } from './model';
@@ -761,6 +763,13 @@ function AgentSession({
       setSending(false);
     }
   };
+  const composerBox = useRef<HTMLDivElement>(null);
+  const exploreVariations = () => {
+    const { text, select } = variationsPrompt(meta.entry, getDraft(agent.id));
+    setDraft(agent.id, text, true);
+    selectInComposer(composerBox.current?.querySelector('textarea'), select);
+    trackArtifactVariants('requested', VARIATIONS_ASKED);
+  };
   const onSent = (m: UserMessage) => trackArtifactAgentMessage(meta.kind, 0, m.kind === 'text' || m.kind === 'command' || (m.kind === 'artifact' && !!m.note));
 
   return (
@@ -810,6 +819,8 @@ function AgentSession({
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         {pending && <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />}
         <FeedbackTray artifactId={meta.id} pins={pins} onSend={() => void sendFeedback()} sending={sending} />
+        {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
+        <div ref={composerBox} className="contents">
         <Composer
           compact
           agentId={agent.id}
@@ -820,6 +831,7 @@ function AgentSession({
           onCycleMode={() => setMode(nextMode(agent.mode, modeOpts))}
           onSent={onSent}
         />
+        </div>
       </div>
       <CompactDialog
         open={compactOpen}
@@ -1066,6 +1078,12 @@ function StartAgent({
     void start(body, checked.map((p) => p.id), typed !== '');
   };
   const canSend = busy === null && !atts.busy && (text.trim() !== '' || atts.items.length > 0);
+  const exploreVariations = () => {
+    const { text: next, select } = variationsPrompt(meta.entry, text);
+    setText(next);
+    selectInComposer(ref.current, select);
+    trackArtifactVariants('requested', VARIATIONS_ASKED);
+  };
 
   return (
     <>
@@ -1150,6 +1168,7 @@ function StartAgent({
           </form>
         )}
         <FeedbackTray artifactId={meta.id} pins={pins} onSend={sendFeedback} sending={busy === 'feedback'} />
+        {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} disabled={busy !== null} />}
         <div className="relative" {...atts.dropProps}>
           <div className={cn('flex flex-col gap-2 py-2 pr-2 pl-3 border bg-card rounded-xl', atts.dragging ? 'border-accent' : 'border-line-3')}>
             <AttachmentTray state={atts} className="pr-1.5" />
@@ -1192,4 +1211,28 @@ function StartAgent({
       </div>
     </>
   );
+}
+
+/**
+ * Explore variations… (designs, above the composer): fills the composer with a request for a few
+ * distinct variations of the page (`variationsPrompt`) that the person edits before sending. The
+ * contract tells the agent how to write them (variants/); the Viewer's Variations view shows them.
+ */
+function ExploreVariationsButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return (
+    <div className="flex">
+      <Button size={28} variant="ghost" onClick={onClick} disabled={disabled} title="Ask for a few distinct directions of this page, to compare side by side">
+        Explore variations…
+      </Button>
+    </div>
+  );
+}
+
+/** Focus a composer's textarea and select the template's placeholder, once the new text is rendered. */
+function selectInComposer(el: HTMLTextAreaElement | null | undefined, [start, end]: [number, number]): void {
+  setTimeout(() => {
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(start, end);
+  }, 0);
 }

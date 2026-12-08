@@ -1,5 +1,5 @@
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, type LaunchedApp } from './app';
 
@@ -598,4 +598,104 @@ test('a design that navigates while it is snapshotted opens nothing in the syste
   });
   expect(thumb.type).toBe('image');
   expect(await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)).toEqual([]);
+});
+
+/**
+ * Variations (artifacts.md › Variations): a landing page with three variants (two HTML pages, one with its own
+ * site.css next to the shared one, and a React one). `OIDE_E2E_VARIATIONS_FROM=<folder>` seeds the files a real
+ * agent wrote instead (test/conformance/real-variations.test.ts keeps them in $OIDE_REAL_CLI_OUT/variations).
+ */
+type Seed = Record<string, { encoding: 'utf8' | 'base64'; data: string }>;
+function variationsSeed(): Seed {
+  const from = process.env.OIDE_E2E_VARIATIONS_FROM;
+  if (from) {
+    const out: Seed = {};
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const abs = join(dir, e.name);
+        if (e.isDirectory()) walk(abs);
+        else {
+          const path = relative(from, abs).split('\\').join('/');
+          const bytes = readFileSync(abs);
+          out[path] = /\.(html?|css|jsx|tsx|js|md|svg|json|txt)$/i.test(path) ? { encoding: 'utf8', data: bytes.toString('utf8') } : { encoding: 'base64', data: bytes.toString('base64') };
+        }
+      }
+    };
+    walk(from);
+    return out;
+  }
+  const page = (title: string, body: string, css = '') => ({ encoding: 'utf8' as const, data: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="../../site.css">${css}</head><body>${body}</body></html>` });
+  return {
+    'index.html': { encoding: 'utf8', data: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Relay</title><link rel="stylesheet" href="site.css"></head><body><main class="hero"><h1>Webhooks that never drop</h1><p>Retries, signing and a dead-letter queue.</p></main></body></html>' },
+    'site.css': { encoding: 'utf8', data: 'body{margin:0;font-family:system-ui,sans-serif}.hero{padding:64px}h1{color:rgb(20, 20, 20)}' },
+    'variants/bold/index.html': page('Relay, bold', '<main class="hero" style="background:#111;color:#fff;min-height:100vh"><h1 style="color:#F2C078;font-size:72px">Never drop a webhook.</h1></main>'),
+    'variants/bold/README.md': { encoding: 'utf8', data: '# Bold\n\nHuge type on black, one loud amber headline.\n' },
+    // Its own site.css: the shared one stays, this one is renamed when it is used.
+    'variants/calm/index.html': page('Relay, calm', '<main class="hero" style="background:#F4F1EA;min-height:100vh"><h1>Deliver every webhook, quietly.</h1></main>', '<link rel="stylesheet" href="site.css">'),
+    'variants/calm/site.css': { encoding: 'utf8', data: 'h1{color:rgb(59, 110, 90);font-family:Georgia,serif}' },
+    'variants/calm/README.md': { encoding: 'utf8', data: 'Warm paper tones and a serif headline.\n' },
+    'variants/dark.jsx': { encoding: 'utf8', data: 'export default function App() {\n  return <main style={{ background: "#0E1013", color: "#7AA2F7", minHeight: "100vh", padding: 64 }}><h1>Webhooks, handled.</h1></main>;\n}\n' },
+    'variants/dark/README.md': { encoding: 'utf8', data: 'A React take: dark ground, accent headline.\n' },
+  };
+}
+
+/** The first <h1>'s text of a page (or of JSX), for checking which page a frame shows. */
+function headingOf(source: string): string {
+  const h = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(source)?.[1] ?? /<title>([\s\S]*?)<\/title>/i.exec(source)?.[1] ?? '';
+  return h.replace(/<[^>]+>|\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+
+test('Variations: Explore variations… fills the composer, a grid of three live previews, Use this one makes the chosen one the page Preview opens on', async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  const seed = variationsSeed();
+  const id = await page.evaluate(async (files) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const d = (await oide.invoke('artifacts.create', { title: 'E2E variations', kind: 'design', location: 'app-data', content: files['index.html']!.data })) as { id: string };
+    const rest = Object.entries(files).filter(([p]) => p !== 'index.html').map(([path, c]) => ({ path, ...c }));
+    await oide.invoke('artifacts.writeFiles', { id: d.id, files: rest, note: 'Added 3 variations' });
+    return d.id;
+  }, seed);
+  await page.getByRole('button', { name: /E2E variations/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E variations (open)' });
+
+  // Agent panel › Explore variations…: the template in the composer, nothing sent.
+  const box = viewer.getByLabel('Message a new agent for this artifact');
+  await viewer.getByRole('button', { name: 'Explore variations…' }).click();
+  await expect(box).toHaveValue('Make 3 distinct variations of index.html exploring <what to explore>. Keep index.html as it is.');
+  await expect(box).toBeFocused();
+  await box.fill('');
+
+  await viewer.getByRole('radio', { name: 'Variations' }).click();
+  const grid = viewer.getByRole('list', { name: 'Variations' });
+  const items = grid.getByRole('listitem');
+  await expect(items).toHaveCount(3);
+  const names = (await grid.getByRole('heading', { level: 3 }).allTextContents()).map((s) => s.trim());
+  // Each card is a live frame main serves on the variant's own page, and it renders.
+  for (const name of names) {
+    const card = grid.getByRole('listitem', { name: `Variant ${name}` });
+    await expect(card.locator('iframe')).toHaveAttribute('src', new RegExp(`^oide-artifact://${id}/variants/`), { timeout: 20_000 });
+    await expect(card.frameLocator('iframe').locator('body')).toHaveText(/\S/, { timeout: 20_000 });
+  }
+  await page.screenshot({ path: join(shots, 'artifact-variations-grid.png') });
+
+  // Use this one on the second.
+  const chosen = names[1]!;
+  const source = Object.entries(seed).find(([p]) => p === `variants/${chosen}/index.html` || p === `variants/${chosen}.html` || p === `variants/${chosen}.jsx`)![1].data;
+  await grid.getByRole('button', { name: `Use variant ${chosen}` }).click();
+  await expect(viewer.getByText(`E2E variations now opens on variant ${chosen}.`, { exact: false })).toBeVisible();
+  await expect(items).toHaveCount(2);
+  await page.screenshot({ path: join(shots, 'artifact-variations-used.png') });
+
+  await viewer.getByRole('radio', { name: 'Preview' }).click();
+  const preview = viewer.locator('iframe');
+  await expect(preview).toHaveAttribute('src', new RegExp(`^oide-artifact://${id}/index\\.html$`), { timeout: 20_000 });
+  await expect(viewer.frameLocator('iframe').getByRole('heading', { level: 1 })).toContainText(headingOf(source), { timeout: 20_000 });
+  if (!process.env.OIDE_E2E_VARIATIONS_FROM) {
+    // calm's own stylesheet came along under a free name; the shared site.css is untouched.
+    await expect(viewer.frameLocator('iframe').getByRole('heading', { level: 1 })).toHaveCSS('color', 'rgb(59, 110, 90)');
+    const shared = await page.evaluate(async (id) => ((await (window as unknown as { oide: { invoke: Invoke } }).oide.invoke('artifacts.readFile', { id, path: 'site.css' })) as { data: string }).data, id);
+    expect(shared).toContain('rgb(20, 20, 20)');
+  }
+  await page.screenshot({ path: join(shots, 'artifact-variations-preview.png') });
 });
