@@ -6,11 +6,14 @@
  *   runtime). `sandbox="allow-scripts"` without `allow-same-origin` keeps it an opaque origin. When
  *   main has no preview URL (dev:web mock, or a past version) HTML goes in via `srcdoc` with an
  *   empty sandbox (no scripts at all); React source never does, a short notice shows instead.
+ *   With `draft` (the open view's Preview while there are unsaved edits) it loads main's draft URL,
+ *   which answers the edited files with their unsaved text (`artifacts.previewDraft`, draftStore.ts),
+ *   and reloads on each new draft where the page was scrolled to.
  * - doc: Markdown rendered with `marked`, sanitised with DOMPurify.
  * - whiteboard: read-only SVG render of the Excalidraw JSON (v1; no embedded Excalidraw editor).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { looksLikeReact, type ArtifactKind } from '@oide/protocol';
+import { looksLikeReact, PreviewPickerMessage, type ArtifactKind } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { renderMarkdown } from '../../lib/markdown';
@@ -84,6 +87,11 @@ interface DesignFrameProps {
   scaled?: boolean;
   /** Bumped after a save so the iframe reloads. */
   version?: number;
+  /**
+   * Live preview of unsaved edits: main's draft number (draftStore.ts `usePreviewDraftRev`). Set,
+   * the frame loads the draft URL and reloads on each new number, keeping the scroll position.
+   */
+  draft?: number;
   className?: string;
   /** The frame element (point and comment talks to its window). */
   frameRef?: Ref<HTMLIFrameElement>;
@@ -107,22 +115,23 @@ interface DesignFrameProps {
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, draft, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const [ref, box] = useBox<HTMLDivElement>();
   const width = box.w;
+  const drafting = draft !== undefined;
 
   useEffect(() => {
     if (forceInline) return;
     let live = true;
     setUrl(undefined);
-    invokeOr('artifacts.previewUrl', { id: artifactId }, null)
+    invokeOr('artifacts.previewUrl', { id: artifactId, ...(drafting ? { draft: true } : {}) }, null)
       .then((r) => live && setUrl(r?.url ?? null))
       .catch(() => live && setUrl(null));
     return () => {
       live = false;
     };
-  }, [artifactId, forceInline, version]);
+  }, [artifactId, forceInline, version, drafting]);
 
   const PAGE = 1280;
   const scale = scaled && width ? width / PAGE : 1;
@@ -162,6 +171,8 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
     [frameRef],
   );
   const hosts = useHostPrompts(artifactId, own, !scaled && source === 'url');
+  const frameKey = `${url}#${version ?? 0}#${hosts.reloads}#${draft ?? ''}`;
+  useKeptScroll(own, frameKey, !scaled && source === 'url');
 
   return (
     <div ref={ref} className={cn('relative overflow-hidden', className)}>
@@ -172,11 +183,47 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
       ) : inline ? (
         <iframe ref={setFrame} {...common} sandbox="" srcDoc={html} />
       ) : url ? (
-        <iframe ref={setFrame} key={`${url}#${version ?? 0}#${hosts.reloads}`} {...common} sandbox="allow-scripts" src={url} />
+        <iframe ref={setFrame} key={frameKey} {...common} sandbox="allow-scripts" src={url} />
       ) : null}
       {!scaled && source === 'url' && <HostPromptBar prompts={hosts} />}
     </div>
   );
+}
+
+/**
+ * Where the served page was scrolled to (the picker's `oide-scroll`), put back when the frame reloads
+ * (`key` changes: a new draft, a save, an allowed site) once the new page's picker is ready. A page
+ * the user opened inside the frame (a link) keeps its own position.
+ */
+function useKeptScroll(frame: React.RefObject<HTMLIFrameElement | null>, key: string, on: boolean) {
+  const last = useRef<{ x: number; y: number } | null>(null);
+  const restore = useRef<{ x: number; y: number } | null>(null);
+  const prevKey = useRef(key);
+  useEffect(() => {
+    if (prevKey.current === key) return;
+    prevKey.current = key;
+    restore.current = last.current;
+  }, [key]);
+  useEffect(() => {
+    if (!on) return;
+    const onMessage = (e: MessageEvent) => {
+      const win = frame.current?.contentWindow;
+      if (!win || e.source !== win) return;
+      const parsed = PreviewPickerMessage.safeParse(e.data);
+      if (!parsed.success) return;
+      const m = parsed.data;
+      if (m.type === 'oide-scroll') last.current = { x: m.x, y: m.y };
+      else if (m.type === 'oide-picker-ready') {
+        const to = restore.current;
+        restore.current = null;
+        last.current = to;
+        // The frame is an opaque origin: '*' is the only target it matches; only two numbers go in.
+        if (to && (to.x > 0 || to.y > 0)) win.postMessage({ type: 'oide-scroll-to', x: to.x, y: to.y }, '*');
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [frame, on]);
 }
 
 /** Stands in for a React design's preview where only the saved version can run (past versions). */

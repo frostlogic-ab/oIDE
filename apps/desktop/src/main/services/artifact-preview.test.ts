@@ -286,6 +286,30 @@ const PAGE = `
     <a href="#" data-rect="400,8,100,20">Buy</a>
   </main>`;
 
+describe('picker: scroll kept across a reload of the preview', () => {
+  it('reports where the page is scrolled, and scrolls back when asked', () => {
+    vi.useFakeTimers();
+    try {
+      const p = pickerPage(PAGE);
+      const scrollTo = vi.fn((x: number, y: number) => Object.assign(p.win, { scrollX: x, scrollY: y }));
+      Object.assign(p.win, { scrollTo, scrollX: 0, scrollY: 640 });
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+      vi.advanceTimersByTime(200);
+      // At most one report per 150 ms, and it parses as the screen expects.
+      expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 640 }]);
+      expect(PreviewPickerMessage.safeParse(p.last('oide-scroll')).success).toBe(true);
+      p.send({ type: 'oide-scroll-to', x: 0, y: 320 });
+      expect(scrollTo).toHaveBeenCalledWith(0, 320);
+      // Junk is ignored.
+      p.send({ type: 'oide-scroll-to', x: 'a', y: 1 });
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('picker: Select tool and measure', () => {
   it('posts nothing for clicks, keys or Alt-hovers while no tool is on', () => {
     const p = pickerPage(PAGE);
