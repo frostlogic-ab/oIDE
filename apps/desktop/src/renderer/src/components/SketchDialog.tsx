@@ -17,7 +17,7 @@
 import '../screens/Artifacts/excalidraw-env';
 import '@excalidraw/excalidraw/index.css';
 import '../screens/Artifacts/excalidraw-theme.css';
-import { useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Excalidraw, MainMenu, exportToBlob, hashElementsVersion, restoreElements } from '@excalidraw/excalidraw';
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types';
 import type { ExcalidrawElement, NonDeleted } from '@excalidraw/excalidraw/element/types';
@@ -164,13 +164,10 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
     requestClose();
   };
 
-  // The dialog is portaled out of the prompt input it belongs to, but React still bubbles its events to
-  // that input's handlers (paste and drop would attach files to the message, behind the canvas).
-  const stop = (e: SyntheticEvent) => e.stopPropagation();
-
   const empty = count === 0;
   return (
-    <div onPaste={stop} onDrop={stop} onDragEnter={stop} onDragOver={stop} onDragLeave={stop} onKeyDownCapture={onKeyDownCapture}>
+    // Its events end at SketchButton's boundary (Attachments.tsx), not at the prompt input it is portaled out of.
+    <div onKeyDownCapture={onKeyDownCapture}>
       <Dialog
         open
         onClose={requestClose}

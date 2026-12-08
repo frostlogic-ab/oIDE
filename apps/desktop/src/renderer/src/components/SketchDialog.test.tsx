@@ -235,6 +235,50 @@ describe('Sketch dialog', () => {
   });
 });
 
+describe('Sketch dialog events', () => {
+  it('end at the dialog for the host around the prompt input, but still reach window and document natively', async () => {
+    const host = { click: vi.fn(), pointer: vi.fn(), key: vi.fn(), paste: vi.fn(), focus: vi.fn() };
+    const native = { click: vi.fn(), pointer: vi.fn(), paste: vi.fn(), key: vi.fn() };
+    const listeners: Array<[string, (e: Event) => void]> = [
+      ['click', native.click],
+      ['pointerdown', native.pointer],
+      ['paste', native.paste],
+      ['keydown', native.key],
+    ];
+    for (const [type, fn] of listeners) document.addEventListener(type, fn);
+    try {
+      render(
+        <div onClick={host.click} onPointerDown={host.pointer} onKeyDown={host.key} onPaste={host.paste} onFocus={host.focus}>
+          <Harness />
+        </div>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Sketch' }));
+      host.click.mockClear();
+      host.focus.mockClear();
+      const dialog = await screen.findByRole('dialog', { name: 'Sketch' });
+      native.click.mockClear();
+      fireEvent.click(within(dialog).getByText('Draw something first.'));
+      const canvas = within(dialog).getByTestId('sketch-canvas');
+      fireEvent.pointerDown(canvas);
+      fireEvent.paste(canvas, { clipboardData: { files: [], types: ['text/plain'], getData: () => 'x' } });
+      fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'a' });
+      act(() => within(dialog).getByRole('button', { name: 'Cancel' }).focus());
+      expect(host.click).not.toHaveBeenCalled();
+      expect(host.pointer).not.toHaveBeenCalled();
+      expect(host.key).not.toHaveBeenCalled();
+      expect(host.paste).not.toHaveBeenCalled();
+      expect(host.focus).not.toHaveBeenCalled();
+      // Excalidraw and its popovers listen on window and document (pointer, paste, keys): they still hear them.
+      expect(native.click).toHaveBeenCalled();
+      expect(native.pointer).toHaveBeenCalled();
+      expect(native.paste).toHaveBeenCalled();
+      expect(native.key).toHaveBeenCalled();
+    } finally {
+      for (const [type, fn] of listeners) document.removeEventListener(type, fn);
+    }
+  });
+});
+
 describe('Edit sketch', () => {
   it('reopens the stored scene and replaces the image: still one attachment', async () => {
     render(<Harness />);

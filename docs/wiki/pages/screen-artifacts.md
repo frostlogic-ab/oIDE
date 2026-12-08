@@ -451,8 +451,11 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
   the tray a sketch's thumbnail and its **Edit sketch** button (pencil; Spawn's chip: the thumbnail) reopen the
   dialog on that scene; Attach sketch replaces the image in place (same key and name, still one attachment).
   Removing the attachment, or sending the message, forgets the scene. Nothing is written to disk or the store.
-- `SketchButton` hosts the dialog (portaled to `<body>`, so the events it stops are paste, drop and drag,
-  which React would otherwise bubble to the prompt input's own handlers).
+- `SketchButton` hosts the dialog, portaled to `<body>` but still inside the prompt input in the React tree.
+  Its events end at `SKETCH_BOUNDARY` (clicks, presses, keys, focus, paste, drop, …): otherwise a click on
+  the dialog would reach the host (a Wall tile opens Focus on a click and the drawing is lost) and a paste
+  would attach to the message behind it. Only React's bubbling ends there (`isPropagationStopped`); the
+  native event still reaches window and document, where Excalidraw and its popovers listen.
 - Telemetry: `sketch_attached` (surface, element count bucket, `edited`) and `sketch_discarded` (surface);
   never the image or the scene ([telemetry](telemetry.md)).
 - Tests: `components/SketchDialog.test.tsx` (Excalidraw stubbed), `lib/sketch.test.ts` (sizing helper), one

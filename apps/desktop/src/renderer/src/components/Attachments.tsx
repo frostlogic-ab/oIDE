@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState, type ClipboardEvent, type DOMAttributes, type DragEvent, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ATTACHMENT_LIMITS, type ImageAttachment, type MessageAttachment, type PickedAttachments, type SketchSurface } from '@oide/protocol';
 import { Dialog, Icon, Spinner } from '@oide/ui';
@@ -256,9 +256,50 @@ export function AttachFileButton({
 }
 
 /**
+ * Ends React's bubbling of an event at the Sketch dialog. The dialog is portaled to <body> but sits inside
+ * the prompt input in the React tree, so its events would reach the host's handlers: a click on the
+ * dialog's padding would open Focus from a Wall tile, a paste or drop would attach files to the message
+ * behind it. Only React's propagation ends here (the check React makes before each ancestor's handler);
+ * the native event still reaches window and document, where Excalidraw and its popovers listen (pointer
+ * move and up, paste, keys, presses outside a popover). `stopPropagation()` would stop those too.
+ */
+function endReactBubbling(e: SyntheticEvent): void {
+  e.isPropagationStopped = () => true;
+}
+
+/** Every event a host around a prompt input could react to. */
+const SKETCH_BOUNDARY: DOMAttributes<HTMLDivElement> = {
+  onClick: endReactBubbling,
+  onDoubleClick: endReactBubbling,
+  onContextMenu: endReactBubbling,
+  onMouseDown: endReactBubbling,
+  onMouseUp: endReactBubbling,
+  onPointerDown: endReactBubbling,
+  onPointerUp: endReactBubbling,
+  onTouchStart: endReactBubbling,
+  onTouchEnd: endReactBubbling,
+  onFocus: endReactBubbling,
+  onBlur: endReactBubbling,
+  onKeyDown: endReactBubbling,
+  onKeyUp: endReactBubbling,
+  onPaste: endReactBubbling,
+  onCopy: endReactBubbling,
+  onCut: endReactBubbling,
+  onDragEnter: endReactBubbling,
+  onDragOver: endReactBubbling,
+  onDragLeave: endReactBubbling,
+  onDrop: endReactBubbling,
+  onSubmit: endReactBubbling,
+  onChange: endReactBubbling,
+  onInput: endReactBubbling,
+  onWheel: endReactBubbling,
+};
+
+/**
  * Sketch: opens a canvas (components/SketchDialog.tsx) whose drawing is attached as a PNG image, like a
  * pasted screenshot. Same variants as Attach file (`pill`: the dashed "Sketch" pill). It also hosts
  * the dialog when the tray's Edit sketch reopens one, so every surface with a tray needs this button.
+ * The dialog's events end at `SKETCH_BOUNDARY`, so it works the same wherever the button is placed.
  * Disabled with Attach, and at `ATTACHMENT_LIMITS.count` attachments (the reason is the tooltip).
  */
 export function SketchButton({
@@ -300,15 +341,17 @@ export function SketchButton({
       </span>
       {state.sketching &&
         createPortal(
-          <Suspense
-            fallback={
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim">
-                <Spinner label="Loading the sketch canvas" />
-              </div>
-            }
-          >
-            <SketchDialog state={state} editKey={state.sketching.key} surface={surface} onClose={state.closeSketch} />
-          </Suspense>,
+          <div className="contents" {...SKETCH_BOUNDARY}>
+            <Suspense
+              fallback={
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim">
+                  <Spinner label="Loading the sketch canvas" />
+                </div>
+              }
+            >
+              <SketchDialog state={state} editKey={state.sketching.key} surface={surface} onClose={state.closeSketch} />
+            </Suspense>
+          </div>,
           document.body,
         )}
     </>
