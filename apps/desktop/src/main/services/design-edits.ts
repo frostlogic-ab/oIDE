@@ -1,9 +1,9 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { posix } from 'node:path';
 import {
   DESIGN_ASSET_LIMITS,
   DESIGN_IMAGE_EXTENSIONS,
   designInsertKind,
+  designRelativePath,
   freeAssetPath,
   isSafeArtifactPath,
   type ArtifactFile,
@@ -228,11 +228,8 @@ function refsOf(edit: DesignEdit): string[] {
 const insertFile = (edit: Extract<DesignEdit, { kind: 'insert' }>): string | undefined => edit.page ?? fileOfRef((edit.intoSrc ?? edit.afterSrc)!);
 
 const IMAGE_EXT = new RegExp(`\\.(?:${DESIGN_IMAGE_EXTENSIONS.join('|')})$`, 'i');
-/** A page's reference to an image of the design (paths from its root): relative to the page's folder, each segment URL-encoded. */
-export function relativeRef(page: string, target: string): string {
-  const rel = posix.relative(posix.dirname(page), target);
-  return rel.split('/').map((seg) => (seg === '..' ? seg : encodeURIComponent(seg))).join('/');
-}
+/** A page's reference to an image of the design (protocol `designRelativePath`). */
+export const relativeRef = designRelativePath;
 
 /** What the edits of one call may use besides the files' text: images and blocks. */
 export interface DesignEditContext {
@@ -734,7 +731,9 @@ function blocksOf(file: string, text: string): DesignBlock[] {
   const out: DesignBlock[] = [];
   for (const el of elementsOf(text).values()) {
     const name = el.attrs.get(BLOCK_ATTR)?.value.replace(/\s+/g, ' ').trim();
-    if (name && el.closed && !FIXED.test(el.tag)) out.push({ name: name.slice(0, 100), file, src: `${file}:${el.start}`, tag: el.tag.slice(0, 40) });
+    if (!name || !el.closed || FIXED.test(el.tag)) continue;
+    const { html } = blockCopy(text, el, name.slice(0, 100));
+    out.push({ name: name.slice(0, 100), file, src: `${file}:${el.start}`, tag: el.tag.slice(0, 40), ...(html.length <= 100_000 ? { html } : {}) });
   }
   return out.sort((a, b) => Number(a.src.slice(file.length + 1)) - Number(b.src.slice(file.length + 1)));
 }

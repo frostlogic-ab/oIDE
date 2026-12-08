@@ -1156,6 +1156,18 @@ export function freeAssetPath(name: string, taken: Iterable<string>): string {
     if (!used.has(p.toLowerCase())) return p;
   }
 }
+/**
+ * A page's reference to a file of the design (both paths from the design's root), relative to the
+ * page's folder with each segment URL-encoded: `assets/hero.png` from `pages/about.html` is
+ * `../assets/hero.png`.
+ */
+export function designRelativePath(page: string, target: string): string {
+  const from = page.split('/').slice(0, -1);
+  const to = target.split('/');
+  let i = 0;
+  while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
+  return [...from.slice(i).map(() => '..'), ...to.slice(i).map((seg) => encodeURIComponent(seg))].join('/');
+}
 /** The Image template's alt text: one line, no quotes or angle brackets, at most 300 characters. */
 const ALT_TEXT = /^[^"<>&\r\n]{0,300}$/;
 /** Image's HTML: `<img src="assets/hero.png" alt="…">` (the path is from the design's root; main writes it relative to the page). */
@@ -1186,6 +1198,8 @@ export const DesignBlock = z.object({
   file: ArtifactPath,
   src: z.string().max(600),
   tag: z.string().max(40),
+  /** The copy an insert writes (its source without the mark), shown live in the frame; absent past 100 KB. */
+  html: z.string().max(100_000).optional(),
 });
 export type DesignBlock = z.infer<typeof DesignBlock>;
 /** The design's blocks and its images (Assets), read from one version. */

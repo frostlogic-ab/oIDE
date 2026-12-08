@@ -17,7 +17,7 @@
  * A React element adds its Tailwind classes as chips (ClassChips.tsx) and, when it is made several
  * times from one JSX (`instances`), says "Edits all N" before anything changes.
  */
-import { useId, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
@@ -28,6 +28,7 @@ import { trackDesignSelect } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { borderOf, colourLabel, cssHex, gapOf, isTransparent, selectionCss, selectionTailwind, sizeLabel } from './designInspect';
 import { textStyleFor, textStyleLabel, variablesForColour, type DesignStyles } from './model';
+import { IMAGE_ACCEPT } from './designInsert';
 
 /** Where the Select tool can step from the selection (`up` takes `levels`, for the breadcrumb). */
 export type SelectNav = 'parent' | 'child' | 'next' | 'prev' | 'up';
@@ -55,6 +56,10 @@ export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fo
   classes?: ClassChipsProps;
   /** Why a text edit of the selection goes to the agent (its text is code). */
   textNote?: string;
+  /** The selection is an `img`: its alt text and Replace. `autoFocus`: it was just inserted. */
+  image?: { alt: string; onAlt: (alt: string) => void; onReplace: (file: File) => void; autoFocus?: boolean };
+  /** Make a block (an HTML page's element): its block name ('' when it is none). */
+  block?: { name: string; onMake: (name: string) => void };
   pending: { save: number; ask: number; canUndo: boolean; canRedo: boolean; saving: boolean; asking: boolean };
   onUndo: () => void;
   onRedo: () => void;
@@ -183,6 +188,128 @@ function BoxDiagram({ sel }: { sel: PreviewSelected }) {
   );
 }
 
+/** Design panel › Image: the alt text (applied on Enter or leaving the field) and Replace (a file picker). */
+function ImageSection({ alt, onAlt, onReplace, autoFocus, disabled }: NonNullable<DesignPanelEdit['image']> & { disabled: boolean }) {
+  const [value, setValue] = useState(alt);
+  useEffect(() => setValue(alt), [alt]);
+  const field = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocus) field.current?.focus();
+  }, [autoFocus]);
+  const id = useId();
+  const commit = () => {
+    if (value !== alt) onAlt(value);
+  };
+  return (
+    <Section title="Image">
+      <div className="flex items-center gap-2">
+        <label htmlFor={id} className="text-[12px] text-ink-3 shrink-0">
+          Alt text
+        </label>
+        <input
+          id={id}
+          ref={field}
+          value={value}
+          maxLength={300}
+          disabled={disabled}
+          placeholder="Describe the image"
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commit();
+            } else if (e.key === 'Escape') {
+              e.stopPropagation();
+              setValue(alt);
+            }
+          }}
+          className="flex-1 min-w-0 h-7 px-2 rounded-md border border-line-3 bg-card text-ink text-[12px] outline-none focus:border-accent disabled:opacity-60"
+        />
+      </div>
+      <div>
+        <Button size={28} icon="image" disabled={disabled} onClick={() => picker.current?.click()} title="Choose another image file: it is copied into the design's assets folder">
+          Replace…
+        </Button>
+        <input
+          ref={picker}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          hidden
+          aria-label="Replace image file"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) onReplace(f);
+          }}
+        />
+      </div>
+    </Section>
+  );
+}
+
+/** Make a block: name the selection, and Assets lists it (on every page of the design) to insert copies. */
+function BlockSection({ name, onMake, suggestion, disabled }: NonNullable<DesignPanelEdit['block']> & { suggestion: string; disabled: boolean }) {
+  const [naming, setNaming] = useState<string | null>(null);
+  const id = useId();
+  if (naming !== null) {
+    const done = (v: string | null) => {
+      setNaming(null);
+      if (v !== null && v.trim()) onMake(v);
+    };
+    return (
+      <Section title="Block">
+        <div className="flex items-center gap-2">
+          <label htmlFor={id} className="text-[12px] text-ink-3 shrink-0">
+            Block name
+          </label>
+          <input
+            id={id}
+            autoFocus
+            value={naming}
+            maxLength={100}
+            onChange={(e) => setNaming(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                done(naming);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                done(null);
+              }
+            }}
+            onBlur={() => done(naming)}
+            className="flex-1 min-w-0 h-7 px-2 rounded-md border border-accent bg-card text-ink text-[12px] outline-none"
+          />
+        </div>
+      </Section>
+    );
+  }
+  return (
+    <Section title="Block">
+      {name ? (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[12px] text-ink-2 min-w-0 truncate">
+            A reusable block: <strong className="font-semibold text-ink">{name}</strong>
+          </span>
+          <Button size={28} variant="ghost" disabled={disabled} onClick={() => onMake('')}>
+            Stop being a block
+          </Button>
+        </div>
+      ) : (
+        <div>
+          <Button size={28} icon="frame" disabled={disabled} onClick={() => setNaming(suggestion.charAt(0).toUpperCase() + suggestion.slice(1))} title="Name it, and Assets lists it on every page of the design to insert copies">
+            Make a block
+          </Button>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 const MEASURE_SIDES = [
   ['top', 'Up'],
   ['right', 'Right'],
@@ -303,6 +430,8 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
             </p>
           )}
           {edit?.classes && <ClassChips {...edit.classes} disabled={!!edit.blocked || edit.classes.disabled} />}
+          {edit?.image && <ImageSection key={`image|${sel.page}|${sel.src ?? sel.selector}`} {...edit.image} disabled={!!edit.blocked} />}
+          {edit?.block && <BlockSection key={`block|${sel.page}|${sel.src ?? sel.selector}`} {...edit.block} suggestion={sel.tag} disabled={!!edit.blocked} />}
           {edit ? (
             <DesignEditor sel={sel} blocked={edit.blocked} onStyle={edit.onStyle} fonts={edit.fonts} swatches={edit.swatches} styles={styles} />
           ) : (

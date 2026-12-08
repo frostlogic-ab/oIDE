@@ -224,7 +224,7 @@ describe('runDesignEdits with images and blocks (artifact store)', () => {
     const meta = await store.create({ title: 'Blocks', kind: 'design', content: PAGE });
     const v2 = await store.writeFiles(meta.id, { files: [{ path: 'pages/about.html', encoding: 'utf8', data: ABOUT }] });
     const assets = await designAssets(io, { id: meta.id });
-    expect(assets.blocks).toEqual([{ name: 'Card', file: 'pages/about.html', src: srcOf(ABOUT, 'article', 'pages/about.html'), tag: 'article' }]);
+    expect(assets.blocks).toEqual([{ name: 'Card', file: 'pages/about.html', src: srcOf(ABOUT, 'article', 'pages/about.html'), tag: 'article', html: expect.stringMatching(/^<article data-name="Card" class="card">/) }]);
     const block = assets.blocks[0]!.src;
     const section = srcOf(PAGE, 'section', meta.entry);
     const r = await runDesignEdits(io, { id: meta.id, baseVersion: v2.version, edits: [{ kind: 'insert', block, intoSrc: section, newId: 'n1' }] });

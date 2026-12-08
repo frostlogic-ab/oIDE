@@ -18,9 +18,14 @@
  *   one reloads the frame, which plays the steps left again (`replayMessages`). New elements get ids
  *   `n1`, `n2`, … (`nextNewId`): a group's `div` is `<path>:n1`, a duplicate's elements their
  *   originals' references with `+n2`, so later edits name them as main will.
+ * - The Insert tools and Assets (`insert`: a fixed template, an image or a copy of a block; `image`:
+ *   Replace image; `block`: Make a block) are structural steps too. An inserted element is
+ *   `<path>:<newId>` like a group. An image picked from disk travels with its step (`PendingAsset`,
+ *   shown live as a `data:` URL) until Save sends it as `assets` with the edits (`assetsOf`).
+ * - `attr` edits set an `img`'s alt text (Design panel › Image).
  */
-import type { DesignEdit, DesignEditRefusal, DesignEditCssProp } from '@oide/protocol';
-import { DESIGN_EDIT_CSS_PROPS, isSafeCssEditValue, isTailwindClassToken } from '@oide/protocol';
+import type { DesignAsset, DesignEdit, DesignEditRefusal, DesignEditCssProp } from '@oide/protocol';
+import { DESIGN_EDIT_CSS_PROPS, designRelativePath, isSafeCssEditValue, isTailwindClassToken } from '@oide/protocol';
 import type { DesignEditSection } from '../../lib/telemetry';
 
 export type { DesignEditSection };
@@ -33,7 +38,39 @@ export type StructureOp =
   | { op: 'move'; intoSrc: string; beforeSrc?: undefined }
   | { op: 'wrap'; srcs: string[]; newId: string }
   | { op: 'unwrap' }
-  | { op: 'rename'; name: string };
+  | { op: 'rename'; name: string }
+  | InsertOp
+  | { op: 'image'; path: string; asset?: PendingAsset }
+  | { op: 'block'; name: string };
+
+/** What an Insert tool or Assets adds. */
+export type InsertWhat = 'frame' | 'text' | 'image' | 'button' | 'input' | 'divider' | 'block';
+
+/** An image picked from disk, kept with its step until Save: `assets/<name>` and its bytes (base64). */
+export interface PendingAsset {
+  path: string;
+  data: string;
+  /** Its MIME type (`image/png`), for the live `data:` URL. */
+  type: string;
+}
+
+/** An Insert tool's or Assets' new element: last inside `intoSrc`, after `afterSrc`, or at the end of `page`. */
+export interface InsertOp {
+  op: 'insert';
+  newId: string;
+  what: InsertWhat;
+  /** A fixed template (protocol `DESIGN_INSERT_TEMPLATES`, `designImageHtml`). */
+  html?: string;
+  /** A block: its reference, its name, and what the frame shows (its copy, or a clone of it on this page). */
+  block?: { src: string; name: string; file: string; html?: string };
+  intoSrc?: string;
+  afterSrc?: string;
+  page?: string;
+  /** Image: the file picked (a new asset); else `html` names an image of the design. */
+  asset?: PendingAsset;
+  /** Text: edit it in place once it is in. */
+  edit?: boolean;
+}
 
 export interface PendingEdit {
   /** The element's source reference, when the page has one for it. */
@@ -43,7 +80,7 @@ export interface PendingEdit {
   /** Where the element is, for the frame when there is no `src` and for a request's wording. */
   selector: string;
   page: string;
-  kind: 'style' | 'text' | 'class' | 'structure';
+  kind: 'style' | 'text' | 'class' | 'structure' | 'attr';
   /** A CSS property (kebab-case), `text`, the class of a `class` edit, or the structural op's name. */
   prop: string;
   /** The new value ('' removes a declaration); `add` or `remove` for a `class` edit. */
@@ -93,7 +130,7 @@ export function nextNewId(steps: readonly EditStep[]): string {
   for (const s of steps)
     for (const e of s.edits) {
       const st = e.structure;
-      if (st && (st.op === 'duplicate' || st.op === 'wrap')) max = Math.max(max, Number(st.newId.slice(1)) || 0);
+      if (st && (st.op === 'duplicate' || st.op === 'wrap' || st.op === 'insert')) max = Math.max(max, Number(st.newId.slice(1)) || 0);
     }
   return `n${max + 1}`;
 }
@@ -152,16 +189,43 @@ export function splitEdits(steps: readonly EditStep[]): { save: PendingEdit[]; a
 /** The request `artifacts.applyDesignEdits` takes. */
 export function toDesignEdits(edits: readonly PendingEdit[]): DesignEdit[] {
   return edits.flatMap((e): DesignEdit[] => {
+    if (e.structure?.op === 'insert') return [insertEdit(e.structure)];
     if (!e.src) return [];
     if (e.kind === 'structure') return e.structure ? [structureEdit(e.src, e.structure)] : [];
+    if (e.kind === 'attr') return e.prop === 'alt' ? [{ kind: 'attr', src: e.src, prop: 'alt', value: e.value }] : [];
     if (e.kind === 'text') return [{ kind: 'text', src: e.src, prop: 'text', value: e.value }];
     if (e.kind === 'class') return isTailwindClassToken(e.prop) ? [{ kind: 'class', src: e.src, prop: e.value === 'remove' ? 'remove' : 'add', value: e.prop }] : [];
     return isAllowedStyle(e.prop, e.value) ? [{ kind: 'style', src: e.src, prop: e.prop, value: e.value }] : [];
   });
 }
 
+function insertEdit(s: InsertOp): DesignEdit {
+  const place = s.intoSrc !== undefined ? { intoSrc: s.intoSrc } : s.afterSrc !== undefined ? { afterSrc: s.afterSrc } : { page: s.page! };
+  return { kind: 'insert', newId: s.newId, ...(s.block ? { block: s.block.src } : { html: s.html ?? '' }), ...place };
+}
+
+/** The new images the edits Save sends name (`assets`), each once. */
+export function assetsOf(edits: readonly PendingEdit[]): DesignAsset[] {
+  const out = new Map<string, DesignAsset>();
+  for (const e of edits) {
+    const s = e.structure;
+    const a = s && (s.op === 'insert' || s.op === 'image') ? s.asset : undefined;
+    if (a && !out.has(a.path)) out.set(a.path, { path: a.path, data: a.data });
+  }
+  return [...out.values()];
+}
+
+/** A picked image as the frame shows it before it is saved. */
+export const assetUrl = (a: PendingAsset): string => `data:${a.type};base64,${a.data}`;
+
 function structureEdit(src: string, s: StructureOp): DesignEdit {
   switch (s.op) {
+    case 'insert':
+      return insertEdit(s);
+    case 'image':
+      return { kind: 'image', src, value: s.path };
+    case 'block':
+      return { kind: 'block', src, value: s.name };
     case 'duplicate':
       return { kind: 'duplicate', src, newId: s.newId };
     case 'delete':
@@ -177,11 +241,20 @@ function structureEdit(src: string, s: StructureOp): DesignEdit {
   }
 }
 
-/** The frame message that shows a structural edit live (`oide-structure`), or null when it has no source. */
-export function structureMessage(edit: PendingEdit): Record<string, unknown> | null {
+/**
+ * The frame message that shows a structural edit live (`oide-structure`), or null when it has no
+ * source. `live`: just made (a new Text starts in edit mode); not when the steps are played again.
+ */
+export function structureMessage(edit: PendingEdit, live = false): Record<string, unknown> | null {
   const s = edit.structure;
+  if (s?.op === 'insert') return insertMessage(edit, s, live);
   if (!s || !edit.src) return null;
   switch (s.op) {
+    case 'image':
+      // The picked file as a data: URL, or the design's image relative to the page.
+      return { type: 'oide-structure', op: 'image', src: edit.src, picture: s.asset ? assetUrl(s.asset) : designRelativePath(edit.page || fileOfSrc(edit.src), s.path) };
+    case 'block':
+      return { type: 'oide-structure', op: 'block', src: edit.src, name: s.name };
     case 'duplicate':
       return { type: 'oide-structure', op: 'duplicate', src: edit.src, newId: s.newId };
     case 'delete':
@@ -194,6 +267,27 @@ export function structureMessage(edit: PendingEdit): Record<string, unknown> | n
     case 'rename':
       return { type: 'oide-structure', op: 'rename', src: edit.src, name: s.name };
   }
+}
+
+function insertMessage(edit: PendingEdit, s: InsertOp, live: boolean): Record<string, unknown> | null {
+  const anchor = s.intoSrc ?? s.afterSrc;
+  const file = s.page ?? (anchor ? fileOfSrc(anchor) : undefined);
+  const page = edit.page || file || '';
+  const m: Record<string, unknown> = { type: 'oide-structure', op: 'insert', ...(s.intoSrc !== undefined ? { intoSrc: s.intoSrc } : s.afterSrc !== undefined ? { afterSrc: s.afterSrc } : {}) };
+  if (s.block) {
+    // A block of this page is cloned in the frame; one of another page shows its copy.
+    if (s.block.file === page) m.cloneSrc = s.block.src;
+    else if (s.block.html) m.html = s.block.html;
+    else return null;
+  } else m.html = s.html;
+  // Main names the new element `<path>:<newId>` on an HTML page (not in a React design).
+  if (file && isHtmlSrc(`${file}:${s.newId}`)) m.ref = `${file}:${s.newId}`;
+  if (s.what === 'image') {
+    const src = s.asset ? assetUrl(s.asset) : /src="([^"]+)"/.exec(s.html ?? '')?.[1];
+    if (src) m.picture = s.asset ? src : designRelativePath(page, src);
+  }
+  if (live && s.edit) m.edit = true;
+  return m;
 }
 
 /**
@@ -241,7 +335,7 @@ export interface ApplyStyleMessage {
 export function frameMessages(values: ReadonlyArray<{ edit: PendingEdit; value: string | null }>, page?: string): ApplyStyleMessage[] {
   const by = new Map<string, ApplyStyleMessage>();
   for (const { edit, value } of values) {
-    if (edit.kind === 'structure' || (page !== undefined && edit.page !== page)) continue;
+    if (edit.kind === 'structure' || edit.kind === 'attr' || (page !== undefined && edit.page !== page)) continue;
     const key = targetKey(edit);
     const m = by.get(key) ?? { type: 'oide-apply-style' as const, ...(edit.src ? { src: edit.src } : { selector: edit.selector }), styles: [] };
     if (edit.kind === 'text') m.text = value;
@@ -281,7 +375,9 @@ export function askMessage(edits: readonly PendingEdit[], entry: string): string
     cur.parts.push(
       e.kind === 'structure'
         ? structureWords(e)
-        : e.kind === 'text'
+        : e.kind === 'attr'
+          ? `set its ${e.prop} text to ${quote(e.value)}`
+          : e.kind === 'text'
           ? `set the text to ${quote(e.value)}`
           : e.kind === 'class'
             ? `${e.value} the class \`${e.prop}\``
@@ -316,11 +412,29 @@ function structureWords(e: PendingEdit): string {
       return 'ungroup it (keep its children where it is, without it)';
     case 'rename':
       return s.name ? `name it ${quote(s.name, 100)} (its data-name)` : 'remove its data-name';
+    case 'insert': {
+      const where = s.intoSrc !== undefined ? 'as its last child' : s.afterSrc !== undefined ? 'right after it' : 'at the end of the page';
+      return `add ${INSERT_WORDS[s.what](s)} ${where}`;
+    }
+    case 'image':
+      return `show the image ${s.path} in it`;
+    case 'block':
+      return s.name ? `make it a reusable block named ${quote(s.name, 100)} (data-oide-block)` : 'stop it being a block (remove data-oide-block)';
     default:
       return 'change it';
   }
 }
-const ACTION_WORD = /^(duplicate|delete|move|group|ungroup|name|change) /;
+const ACTION_WORD = /^(duplicate|delete|move|group|ungroup|name|change|add|show|make|stop) /;
+
+const INSERT_WORDS: Record<InsertWhat, (s: InsertOp) => string> = {
+  frame: () => 'a frame (a div with display: flex; flex-direction: column; padding: 16px; gap: 8px)',
+  text: () => 'a text (a p)',
+  image: (s) => `an image (${/src="([^"]+)"/.exec(s.html ?? '')?.[1] ?? 'img'})`,
+  button: () => 'a button',
+  input: () => 'a text field (an input)',
+  divider: () => 'a divider (an hr)',
+  block: (s) => `a copy of the block ${quote(s.block?.name ?? '', 100)} (from ${s.block?.file ?? 'the design'})`,
+};
 
 const REFUSAL: Record<DesignEditRefusal, string> = {
   moved: 'the page changed there since you selected it',
@@ -330,11 +444,21 @@ const REFUSAL: Record<DesignEditRefusal, string> = {
   expression: 'it is written as code: ask the agent',
 };
 
-const STRUCT_WHAT: Record<StructureOp['op'], string> = { duplicate: 'duplicating', delete: 'deleting', move: 'moving', wrap: 'grouping', unwrap: 'ungrouping', rename: 'the name' };
+const STRUCT_WHAT: Record<StructureOp['op'], string> = {
+  duplicate: 'duplicating',
+  delete: 'deleting',
+  move: 'moving',
+  wrap: 'grouping',
+  unwrap: 'ungrouping',
+  rename: 'the name',
+  insert: 'the new element',
+  image: 'the image',
+  block: 'the block',
+};
 
 /** "font-size on h2 (the page changed there since you selected it)", for the toast after Save. */
 export function refusedLabel(edit: PendingEdit, reason: DesignEditRefusal): string {
-  const what = edit.kind === 'structure' ? STRUCT_WHAT[edit.structure?.op ?? 'delete'] : edit.kind === 'text' ? 'the text' : edit.kind === 'class' ? `the class ${edit.prop}` : edit.prop;
+  const what = edit.kind === 'structure' ? STRUCT_WHAT[edit.structure?.op ?? 'delete'] : edit.kind === 'text' ? 'the text' : edit.kind === 'class' ? `the class ${edit.prop}` : edit.kind === 'attr' ? `the ${edit.prop} text` : edit.prop;
   const tag = /([a-z][\w-]*)(?:[#.:[][^>]*)?$/i.exec(edit.selector.split('>').at(-1)?.trim() ?? '')?.[1] ?? 'element';
   return `${what} on ${tag} (${REFUSAL[reason]})`;
 }
