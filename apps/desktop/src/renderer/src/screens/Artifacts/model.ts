@@ -17,6 +17,8 @@ import {
   type ArtifactMeta,
   type ArtifactUse,
   type ArtifactVersion,
+  type DesignCheckFinding,
+  type DesignCheckRule,
 } from '@oide/protocol';
 
 export type KindTab = 'all' | ArtifactKind;
@@ -582,4 +584,50 @@ export function buildFeedbackMessage(input: { title: string; version: number; pi
 /** The next marker number for an artifact's pins. */
 export function nextPinNumber(pins: readonly FeedbackPin[]): number {
   return pins.reduce((m, p) => Math.max(m, p.n), 0) + 1;
+}
+
+/* ------------------------------------------------------------------ design checks */
+
+/** What each design check is called in the findings list and in the comment it pins. */
+export const CHECK_RULE_LABEL: Record<DesignCheckRule, string> = {
+  contrast: 'Contrast',
+  alt: 'Alt text',
+  name: 'Accessible name',
+  'tap-size': 'Tap target',
+  overflow: 'Overflow',
+};
+
+const NAMELESS: Record<string, string> = { button: 'Button', a: 'Link', input: 'Field', select: 'Field', textarea: 'Field' };
+
+/**
+ * A finding in words, built here from its rule and numbers (the frame sends no prose of its own):
+ * "Contrast 2.8:1, needs 4.5:1", "Tap target 16×16 px, needs 24×24 px".
+ */
+export function findingDetail(f: DesignCheckFinding): string {
+  switch (f.rule) {
+    case 'contrast':
+      return `Contrast ${f.ratio ?? '?'}:1, needs ${f.need ?? 4.5}:1${f.need === 3 ? ' (large text)' : ''}`;
+    case 'alt':
+      return 'Alt text missing on this image';
+    case 'name': {
+      const what = NAMELESS[f.tag] ?? 'Control';
+      return what === 'Field' ? 'Accessible name missing: this field has no label' : `Accessible name missing: this ${what.toLowerCase()} has no text, aria-label or title`;
+    }
+    case 'tap-size':
+      return `Tap target ${f.w ?? '?'}×${f.h ?? '?'} px, needs 24×24 px`;
+    case 'overflow':
+      return `Overflow: ${f.w ?? '?'} px wide, ${f.by ?? '?'} px past the ${f.viewport ?? '?'} px page`;
+  }
+}
+
+/** The Feedback tray pin for a finding ("Add to feedback"): where it points and the finding as its comment. */
+export function findingPin(f: DesignCheckFinding, page: string): Omit<FeedbackPin, 'id' | 'n' | 'checked'> {
+  return { page, selector: f.selector, tag: f.tag, text: snippet(f.text, 300), comment: `${findingDetail(f)}.` };
+}
+
+/** Findings per rule, for the list's header and telemetry. */
+export function findingCounts(findings: readonly DesignCheckFinding[]): Record<DesignCheckRule, number> {
+  const out: Record<DesignCheckRule, number> = { contrast: 0, alt: 0, name: 0, 'tap-size': 0, overflow: 0 };
+  for (const f of findings) out[f.rule]++;
+  return out;
 }

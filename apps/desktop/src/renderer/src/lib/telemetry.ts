@@ -15,6 +15,7 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - design checks run on a preview (a count bucket per rule, whether the cap was hit);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
@@ -25,6 +26,7 @@ import {
   memoryBucket,
   TELEMETRY_SCREENS,
   type ArtifactKind,
+  type DesignCheckRule,
   type TelemetryScreen,
   type TelemetryTrackInput,
   type TipId,
@@ -115,6 +117,16 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/** Preview › Check ran: a count bucket per rule and whether the 100-finding cap was hit. Never selectors, text or the page. */
+export function trackDesignCheck(counts: Record<DesignCheckRule, number>, truncated: boolean): void {
+  if (!usageOn()) return;
+  send({
+    type: 'event',
+    name: 'artifact_design_check',
+    props: { contrast: countBucket(counts.contrast), alt: countBucket(counts.alt), name: countBucket(counts.name), tap_size: countBucket(counts['tap-size']), overflow: countBucket(counts.overflow), truncated },
+  });
 }
 
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */

@@ -10,16 +10,20 @@
  *   pins are sent again). A message counts only when it comes from that frame's window and parses
  *   with `PreviewPickerMessage`; its text only ever fills a note the user writes and chooses to send.
  *   The srcdoc fallback (past versions, the dev mock without a URL) runs no scripts: no picker.
+ *   The same frame runs the design checks (Preview › Check, DesignCheck.tsx): `oide-check` with an
+ *   id, answered by `oide-check-result` for that id; `oide-highlight` outlines a finding's element.
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type PreviewPicked } from '@oide/protocol';
+import { trackDesignCheck } from '../../lib/telemetry';
 import { Button, cn } from '@oide/ui';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
-import { pinWhere, snippet, type FeedbackPin } from './model';
+import { findingCounts, findingPin, pinWhere, snippet, type FeedbackPin } from './model';
+import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
@@ -147,10 +151,17 @@ export interface DesignCommentPreviewProps {
   onCommenting: (on: boolean) => void;
   /** Whether the frame can take comments (main serves it with the picker), for the toolbar. */
   onPickable: (pickable: boolean) => void;
+  /** Preview › Check: each new number asks the frame to run the design checks once. */
+  checkRequest?: number;
+  /** Whether a check is waiting for the frame's answer, for the toolbar. */
+  onChecking?: (running: boolean) => void;
 }
 
+/** How long the frame has to answer a check before the list says it did not. */
+const CHECK_TIMEOUT_MS = 5000;
+
 /** The design preview (saved version) with the picker wired in. */
-export function DesignCommentPreview({ meta, saved, dirty, commenting, onCommenting, onPickable }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, commenting, onCommenting, onPickable, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
@@ -161,8 +172,13 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
   useStopOnEscape(commenting, () => onCommenting(false));
 
-  const live = useRef({ commenting, pins, page });
-  live.current = { commenting, pins, page };
+  const [check, setCheck] = useState<CheckState | null>(null);
+  const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
+  const running = check?.status === 'running';
+  useEffect(() => onChecking?.(running), [running, onChecking]);
+
+  const live = useRef({ commenting, pins, page, check });
+  live.current = { commenting, pins, page, check };
 
   const post = useCallback((msg: unknown) => {
     // The frame is an opaque origin: '*' is the only target origin it matches. What goes in is
@@ -182,6 +198,13 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
         setPage(m.page);
         post({ type: 'oide-pick-mode', on: live.current.commenting });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+      } else if (m.type === 'oide-check-result') {
+        // Only the answer to the check that is pending; a late or unasked result is dropped.
+        const c = live.current.check;
+        if (c?.status !== 'running' || m.id !== c.id) return;
+        setCheck({ id: c.id, status: 'done', result: m });
+        setAdded(new Set());
+        trackDesignCheck(findingCounts(m.findings), m.truncated);
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onCommenting(false);
@@ -203,6 +226,25 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
     if (pickable) post({ type: 'oide-pins', pins: pagePins(pins, page) });
   }, [pins, page, pickable, post, pagePins]);
 
+  // Preview › Check: ask the frame, at its current width, and give it a few seconds to answer.
+  useEffect(() => {
+    if (!checkRequest || !pickable) return;
+    setCheck({ id: checkRequest, status: 'running' });
+    post({ type: 'oide-check', id: checkRequest });
+    const timer = setTimeout(() => setCheck((c) => (c?.id === checkRequest && c.status === 'running' ? { id: c.id, status: 'timeout' } : c)), CHECK_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [checkRequest, pickable, post]);
+  const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
+  const addFindings = (indexes: readonly number[]) => {
+    if (check?.status !== 'done') return;
+    const store = useArtifactFeedback.getState();
+    for (const i of indexes) {
+      const f = check.result.findings[i];
+      if (f && !added.has(i)) store.add(meta.id, findingPin(f, check.result.page || meta.entry));
+    }
+    setAdded((prev) => new Set([...prev, ...indexes]));
+  };
+
   const formStyle = (): CSSProperties => {
     const el = box.current;
     if (!el || !picked) return { left: 8, top: 8 };
@@ -218,6 +260,18 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-1.5">
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', commenting && pickable ? 'border-accent' : 'border-line-2')}>
         <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} />
+        {check && (
+          <CheckFindings
+            state={check}
+            added={added}
+            onHighlight={highlight}
+            onAdd={addFindings}
+            onClose={() => {
+              setCheck(null);
+              highlight(null);
+            }}
+          />
+        )}
         {picked && (
           <CommentForm
             key={`${picked.selector}#${picked.rect.x},${picked.rect.y}`}

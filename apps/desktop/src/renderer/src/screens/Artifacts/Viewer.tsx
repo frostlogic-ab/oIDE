@@ -33,6 +33,7 @@ import { useExtensions } from '../../extensions/store';
 import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
 import { CommentToggle, DesignCommentPreview, DocCommentPreview } from './Comments';
+import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
@@ -119,6 +120,9 @@ export function Viewer({
   const [commenting, setCommenting] = useState(false);
   /** Whether the design frame is served by main with its picker (not srcdoc, not a React notice). */
   const [pickable, setPickable] = useState(false);
+  /** Preview › Check: bumped per click (the design frame runs its checks once per number). */
+  const [checkRequest, setCheckRequest] = useState(0);
+  const [checking, setChecking] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
   const setMode = (m: ViewerMode) => {
     setModeState(m);
@@ -317,6 +321,8 @@ export function Viewer({
         ];
   const canComment = mode === 'preview' && kind !== 'whiteboard' && !extType;
   const commentBlocked = kind === 'design' && !pickable ? 'Comments need the live preview, which the desktop app serves for the saved version.' : undefined;
+  const canCheck = canComment && kind === 'design';
+  const checkBlocked = !pickable ? 'Checks need the live preview, which the desktop app serves for the saved version.' : undefined;
 
   const openCompare = (sides: { from: CompareSide; to: CompareSide }) => {
     setCompare(sides);
@@ -498,6 +504,7 @@ export function Viewer({
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl label="View" options={views} value={mode} onChange={setMode} />
           <span className="flex-1" />
+          {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
           {canComment && <CommentToggle on={commenting && !commentBlocked} onChange={setCommenting} disabledReason={commentBlocked} />}
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
@@ -540,7 +547,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={commenting && !commentBlocked} onCommenting={setCommenting} onPickable={setPickable} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={commenting && !commentBlocked} onCommenting={setCommenting} onPickable={setPickable} checkRequest={checkRequest} onChecking={setChecking} />
             ))}
           {mode === 'compare' && (
             <Compare
@@ -801,6 +808,8 @@ function PreviewPane({
   commenting,
   onCommenting,
   onPickable,
+  checkRequest,
+  onChecking,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -810,9 +819,11 @@ function PreviewPane({
   commenting: boolean;
   onCommenting: (on: boolean) => void;
   onPickable: (pickable: boolean) => void;
+  checkRequest?: number;
+  onChecking?: (running: boolean) => void;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={commenting} onCommenting={onCommenting} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} commenting={commenting} onCommenting={onCommenting} onPickable={onPickable} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} commenting={commenting} onCommenting={onCommenting} onPickable={onPickable} checkRequest={checkRequest} onChecking={onChecking} />;
 }
 
 interface CompareProps {

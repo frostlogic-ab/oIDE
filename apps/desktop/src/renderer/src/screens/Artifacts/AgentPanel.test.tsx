@@ -882,3 +882,92 @@ describe('Point and comment', () => {
     invoke.mockImplementation(base);
   });
 });
+
+describe('Design checks', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const result = (extra: Record<string, unknown> = {}) => ({
+    type: 'oide-check-result',
+    id: 1,
+    page: 'index.html',
+    findings: [
+      { rule: 'contrast', selector: 'main > p.muted', tag: 'p', text: 'Fine print', ratio: 2.8, need: 4.5 },
+      { rule: 'name', selector: 'header > button', tag: 'button', text: '' },
+      { rule: 'overflow', selector: '#hero', tag: 'div', text: '', w: 2000, by: 976, viewport: 1024 },
+    ],
+    truncated: false,
+    viewport: { w: 1024, h: 700 },
+    ...extra,
+  });
+
+  async function startCheck() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const button = within(viewer).getByRole('button', { name: 'Check' }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-check', id: 1 }, '*'));
+    const list = within(viewer).getByRole('region', { name: 'Design check' });
+    expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+    return { viewer, frame, toFrame, list };
+  }
+
+  it("ignores results from other windows, malformed ones and answers to another check", async () => {
+    const { frame, list } = await startCheck();
+    post(result(), window);
+    post(result(), null);
+    post(result({ findings: [{ rule: 'contrast', selector: 'p' }] }), frame.contentWindow);
+    post(result({ findings: [{ rule: 'lasers', selector: 'p', tag: 'p' }] }), frame.contentWindow);
+    post(result({ findings: Array.from({ length: 101 }, () => ({ rule: 'alt', selector: 'img', tag: 'img' })) }), frame.contentWindow);
+    post(result({ id: 2 }), frame.contentWindow);
+    post({ type: 'oide-check-result' }, frame.contentWindow);
+    expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+    expect(within(list).queryByRole('list', { name: 'Findings' })).toBeNull();
+    expect(calls('telemetry.track').filter((t) => t.name === 'artifact_design_check')).toEqual([]);
+
+    post(result(), frame.contentWindow);
+    expect(within(list).getByText('3 problems found at 1024 px.')).toBeTruthy();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('lists the findings, outlines one in the frame, and sends added ones to the agent', async () => {
+    withAgent();
+    const { frame, toFrame, list } = await startCheck();
+    post(result(), frame.contentWindow);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_design_check', props: { contrast: '1', alt: '0', name: '1', tap_size: '0', overflow: '1', truncated: false } });
+    const rows = within(list).getAllByRole('listitem');
+    // Rule in words and an icon, never colour alone.
+    expect(within(rows[0]!).getByText('Contrast 2.8:1, needs 4.5:1')).toBeTruthy();
+    expect(within(rows[0]!).getByText('main > p.muted')).toBeTruthy();
+    fireEvent.click(within(rows[2]!).getByText('#hero'));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: '#hero' }, '*');
+
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Add to feedback: Contrast 2.8:1, needs 4.5:1' }));
+    expect(within(rows[0]!).getByRole('button', { name: 'Added: Contrast 2.8:1, needs 4.5:1' })).toHaveProperty('disabled', true);
+    expect(useArtifactFeedback.getState().pins['a-site']).toHaveLength(1);
+    fireEvent.click(within(list).getByRole('button', { name: 'Add all' }));
+    expect(useArtifactFeedback.getState().pins['a-site']?.map((p) => p.n)).toEqual([1, 2, 3]);
+    expect(within(list).queryByRole('button', { name: 'Add all' })).toBeNull();
+
+    const tray = within(panel()).getByRole('region', { name: 'Feedback' });
+    fireEvent.click(within(tray).getByRole('button', { name: 'Send 3 to agent' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    const text = (calls('agents.send')[0]!.message as { text: string }).text;
+    expect(text).toContain('1. index.html › `main > p.muted` ("Fine print"): Contrast 2.8:1, needs 4.5:1.');
+    expect(text).toContain('2. index.html › `header > button`: Accessible name missing: this button has no text, aria-label or title.');
+    expect(text).toContain('3. index.html › `#hero`: Overflow: 2000 px wide, 976 px past the 1024 px page.');
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Close design check' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: null }, '*');
+  });
+
+  it('says so when the page is clean', async () => {
+    const { frame, list } = await startCheck();
+    post(result({ findings: [] }), frame.contentWindow);
+    expect(within(list).getByText('No problems found at 1024 px.')).toBeTruthy();
+  });
+});
