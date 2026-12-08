@@ -1117,6 +1117,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  design_canvas_opened: def({
+    from: 'renderer',
+    question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
+    props: z.object({ frames: CountBucket }),
+  }),
   design_select_used: def({
     from: 'renderer',
     question:
