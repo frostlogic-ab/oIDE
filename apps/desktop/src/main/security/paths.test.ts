@@ -168,6 +168,12 @@ describe('isAllowedExternalUrl', () => {
     expect(isAllowedExternalUrl('https://discord.gg/someoneelse')).toBe(false);
     expect(isAllowedExternalUrl('https://discord.gg/CNJC7vt9K5/x')).toBe(false);
     expect(isAllowedExternalUrl('https://evil.discord.gg/CNJC7vt9K5')).toBe(false);
+    // Open in Figma (ADR 0047): www.figma.com exactly, not its subdomains or look-alikes.
+    expect(isAllowedExternalUrl('https://www.figma.com/design/AbCdEf0123456789/Site?node-id=1-2')).toBe(true);
+    expect(isAllowedExternalUrl('https://evil.www.figma.com/design/x')).toBe(false);
+    expect(isAllowedExternalUrl('https://www.figma.com.evil.io/design/x')).toBe(false);
+    expect(isAllowedExternalUrl('https://www.figma.com:8443/design/x')).toBe(false);
+    expect(isAllowedExternalUrl('http://www.figma.com/design/x')).toBe(false);
     expect(isAllowedExternalUrl('http://github.com')).toBe(false);
     expect(isAllowedExternalUrl('https://evilgithub.com')).toBe(false);
     expect(isAllowedExternalUrl('https://github.com.evil.io')).toBe(false);

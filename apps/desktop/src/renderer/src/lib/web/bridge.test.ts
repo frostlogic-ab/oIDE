@@ -26,7 +26,7 @@ class FakeEventSource {
   }
 }
 
-const marker = { token: 'tok/en+1', platform: 'linux' };
+const marker = { token: 'tok/en+1', platform: 'linux', designExport: false };
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -65,12 +65,17 @@ describe('readWebMarker', () => {
 
   it('reads the token and platform', () => {
     document.head.innerHTML = '<meta name="oide-web" content="abc123" data-platform="darwin" />';
-    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'darwin' });
+    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'darwin', designExport: false });
+  });
+
+  it('reads whether the server renders design exports', () => {
+    document.head.innerHTML = '<meta name="oide-web" content="abc123" data-platform="linux" data-export="1" />';
+    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'linux', designExport: true });
   });
 
   it('defaults the platform to linux', () => {
     document.head.innerHTML = '<meta name="oide-web" content="abc123" />';
-    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'linux' });
+    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'linux', designExport: false });
   });
 });
 

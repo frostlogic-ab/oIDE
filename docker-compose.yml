@@ -22,6 +22,7 @@ services:
         INSTALL_CLAUDE_CLI: ${OIDE_INSTALL_CLAUDE_CLI:-true}
         CLAUDE_CLI_VERSION: ${OIDE_CLAUDE_CLI_VERSION:-latest}
         INSTALL_GH: ${OIDE_INSTALL_GH:-false}
+        INSTALL_CHROMIUM: ${OIDE_INSTALL_CHROMIUM:-true}
     image: oide-web:local
     restart: unless-stopped
     # Agents stop and sessions are saved on shutdown (up to 12 s).
@@ -35,6 +36,10 @@ services:
       # Optional: comma-separated host[:port] names the browser may use (DNS-rebinding guard).
       OIDE_WEB_ALLOWED_HOSTS: ${OIDE_WEB_ALLOWED_HOSTS:-}
       OIDE_LOG_LEVEL: ${OIDE_LOG_LEVEL:-info}
+      # A design's Export renders in the image's Chromium. Docker's default seccomp profile refuses the
+      # user namespaces Chromium's sandbox needs, so it runs without (ADR 0025, amendment 2026-12-08).
+      # Set to "on" when the container runs with a seccomp profile that allows them.
+      OIDE_WEB_CHROMIUM_SANDBOX: ${OIDE_WEB_CHROMIUM_SANDBOX:-off}
       TZ: ${TZ:-UTC}
     volumes:
       # Home of the `node` user: Claude Code sign-in (~/.claude), git and ssh config, oIDE's profile.

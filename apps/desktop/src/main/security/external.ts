@@ -30,6 +30,12 @@ const EXACT_PAGES: ReadonlyArray<{ host: string; path: string }> = [
   { host: 'discord.gg', path: '/CNJC7vt9K5' },
 ];
 
+/**
+ * Hosts allowed exactly, without their subdomains (other people's content lives on those):
+ * `www.figma.com` for "Open in Figma" on a design imported from a Figma frame (ADR 0047).
+ */
+const EXACT_HOSTS: ReadonlySet<string> = new Set(['www.figma.com']);
+
 const extraHosts = new Set<string>();
 
 export function allowExternalHost(host: string): void {
@@ -47,6 +53,7 @@ export function isAllowedExternalUrl(raw: string): boolean {
   if (url.username || url.password) return false;
   const host = url.hostname.toLowerCase();
   if (EXACT_PAGES.some((p) => p.host === host && p.path === url.pathname) && !url.port) return true;
+  if (EXACT_HOSTS.has(host) && !url.port) return true;
   for (const allowed of [...DEFAULT_HOSTS, ...extraHosts]) {
     if (host === allowed || host.endsWith('.' + allowed)) return true;
   }

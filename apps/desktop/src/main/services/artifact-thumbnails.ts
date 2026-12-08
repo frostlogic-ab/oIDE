@@ -100,7 +100,7 @@ export class ArtifactThumbnails {
     const t0 = clock();
     let r: SnapshotOutcome;
     try {
-      r = await this.o.snapshot!(previewUrlOf(meta));
+      r = await this.o.snapshot!(previewUrlOf(meta, { sourceMap: false }));
     } catch (err) {
       this.o.log?.warn('artifact snapshot failed', err);
       r = { ok: false, reason: 'failed' };

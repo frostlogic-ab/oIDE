@@ -1,0 +1,177 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { artifactCsp } from '../main/services/artifact-network.js';
+import { chromiumArgs, chromiumEnv, findChromium } from './chromium.js';
+import { createDesignRenderer, DESIGN_ORIGIN, designPageUrl, routeRequest, type ResolvedFile } from './design-render.js';
+
+const silent = { debug() {}, warn() {}, error() {}, info() {} };
+
+describe('routeRequest', () => {
+  const hosts = ['fonts.example.com'];
+  it('answers the design origin from the artifact, GET and HEAD only', () => {
+    expect(routeRequest('a1', hosts, `${DESIGN_ORIGIN}/pages/home.html`, 'GET', 'Document')).toEqual({ kind: 'artifact', url: 'oide-artifact://a1/pages/home.html' });
+    expect(routeRequest('a1', hosts, `${DESIGN_ORIGIN}/__oide/react-runtime.js`, 'HEAD', 'Script')).toEqual({ kind: 'artifact', url: 'oide-artifact://a1/__oide/react-runtime.js' });
+    expect(routeRequest('a1', hosts, `${DESIGN_ORIGIN}/x`, 'POST', 'XHR')).toEqual({ kind: 'block' });
+  });
+  it('keeps the path encoded and the id encoded', () => {
+    expect(routeRequest('a b', hosts, `${DESIGN_ORIGIN}/my%20page.html`, 'GET', 'Document')).toEqual({ kind: 'artifact', url: 'oide-artifact://a%20b/my%20page.html' });
+  });
+  it('lets out only subresources of allowed hosts, over https on the default port', () => {
+    expect(routeRequest('a1', hosts, 'https://fonts.example.com/a.woff2', 'GET', 'Font')).toEqual({ kind: 'continue' });
+    expect(routeRequest('a1', hosts, 'https://fonts.example.com:8443/a.woff2', 'GET', 'Font')).toEqual({ kind: 'block' });
+    expect(routeRequest('a1', hosts, 'http://fonts.example.com/a.woff2', 'GET', 'Font')).toEqual({ kind: 'block' });
+    expect(routeRequest('a1', hosts, 'https://user:pw@fonts.example.com/a.woff2', 'GET', 'Font')).toEqual({ kind: 'block' });
+    expect(routeRequest('a1', hosts, 'https://fonts.example.com/', 'GET', 'Document')).toEqual({ kind: 'block' });
+    expect(routeRequest('a1', hosts, 'https://evil.example.com/x', 'GET', 'Image')).toEqual({ kind: 'block' });
+    expect(routeRequest('a1', hosts, 'http://127.0.0.1:8317/_oide/health', 'GET', 'Fetch')).toEqual({ kind: 'block' });
+    expect(routeRequest('a1', hosts, 'not a url', 'GET', 'Image')).toEqual({ kind: 'block' });
+  });
+});
+
+describe('designPageUrl', () => {
+  it('maps an artifact page onto the design origin, and nothing else', () => {
+    expect(designPageUrl('oide-artifact://a1/index.html')).toBe(`${DESIGN_ORIGIN}/index.html`);
+    expect(designPageUrl('oide-artifact://a1/sub/My%20Page.html')).toBe(`${DESIGN_ORIGIN}/sub/My%20Page.html`);
+    expect(designPageUrl('https://example.com/index.html')).toBeUndefined();
+    expect(designPageUrl('nope')).toBeUndefined();
+  });
+});
+
+describe('chromiumArgs / chromiumEnv / findChromium', () => {
+  it('sends every connection, loopback included, to a dead proxy but the allowed hosts', () => {
+    const args = chromiumArgs({ profileDir: '/tmp/p', hosts: ['b.example.com', 'a.example.com', 'bad host;x', 'a.example.com'], noSandbox: false });
+    expect(args).toContain('--proxy-server=http://127.0.0.1:9');
+    expect(args).toContain('--proxy-bypass-list=<-loopback>;a.example.com;b.example.com');
+    expect(args).toContain('--remote-debugging-pipe');
+    expect(args).toContain('--user-data-dir=/tmp/p');
+    expect(args.some((a) => a.startsWith('--remote-debugging-port'))).toBe(false);
+    expect(args).not.toContain('--no-sandbox');
+    expect(chromiumArgs({ profileDir: '/p', hosts: [], noSandbox: true })).toContain('--no-sandbox');
+  });
+  it('passes only allow-listed environment variables', () => {
+    expect(chromiumEnv({ HOME: '/home/node', LANG: 'C.UTF-8', ANTHROPIC_API_KEY: 'k', GITHUB_TOKEN: 't', PATH: '/usr/bin' })).toEqual({ HOME: '/home/node', LANG: 'C.UTF-8' });
+  });
+  it('finds Chromium from OIDE_WEB_CHROMIUM or the usual paths', () => {
+    const has = (...paths: string[]) => (p: string) => paths.includes(p);
+    expect(findChromium('off', 'linux', has('/usr/bin/chromium'))).toBeUndefined();
+    expect(findChromium(' OFF ', 'linux', has('/usr/bin/chromium'))).toBeUndefined();
+    expect(findChromium(undefined, 'linux', has('/usr/bin/google-chrome', '/usr/bin/chromium'))).toBe('/usr/bin/chromium');
+    expect(findChromium(undefined, 'linux', has())).toBeUndefined();
+    expect(findChromium('/opt/chrome/chrome', 'linux', has('/opt/chrome/chrome'))).toBe('/opt/chrome/chrome');
+    expect(() => findChromium('chromium', 'linux', has())).toThrow(/absolute path/);
+    expect(() => findChromium('/opt/none', 'linux', has())).toThrow(/no file/);
+  });
+});
+
+describe('createDesignRenderer', () => {
+  it('refuses anything that is not an artifact page, and a page that is not a file of the design, before starting Chromium', async () => {
+    let launched = 0;
+    const render = createDesignRenderer({
+      chromiumPath: '/none',
+      noSandbox: false,
+      resolve: async () => null,
+      csp: () => artifactCsp(),
+      hosts: () => [],
+      log: silent,
+      launch: async () => {
+        launched++;
+        throw new Error('not here');
+      },
+    });
+    expect(await render({ url: 'https://example.com/', width: 400, height: 300, fullPage: false, as: 'png' })).toMatchObject({ ok: false, reason: 'refused' });
+    expect(await render({ url: 'oide-artifact://a1/missing.html', width: 400, height: 300, fullPage: false, as: 'png' })).toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/not a file of the design/) });
+    expect(launched).toBe(0);
+  });
+});
+
+/* ------------------------------------------------------------------ with a real Chromium (skipped without one) */
+
+const chromium = (() => {
+  try {
+    return findChromium(process.env.OIDE_TEST_CHROMIUM, process.platform);
+  } catch {
+    return undefined;
+  }
+})();
+
+/** Width and height from a PNG's IHDR. */
+function pngSize(png: Buffer): { width: number; height: number } {
+  expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
+describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
+  let server: Server | null = null;
+  afterEach(async () => {
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    server = null;
+  });
+
+  /** A design: a page, its stylesheet (root-relative) and a script that tries to reach `probe`. */
+  function files(probe: string, tall = 0): Record<string, ResolvedFile> {
+    return {
+      'oide-artifact://d1/index.html': {
+        mime: 'text/html; charset=utf-8',
+        body: `<!doctype html><html><head><link rel="stylesheet" href="/site.css"></head><body><h1 id="t">Hello</h1><div style="height:${tall}px"></div>
+<script>document.getElementById('t').textContent = 'Rendered'; fetch('/from-script.txt').catch(function () {}); fetch(${JSON.stringify(probe)}).catch(function () {}); var i = new Image(); i.src = ${JSON.stringify(`${probe}/img`)};</script></body></html>`,
+      },
+      'oide-artifact://d1/site.css': { mime: 'text/css; charset=utf-8', body: 'html,body{margin:0;background:#7aa2f7}' },
+    };
+  }
+
+  async function probeServer(): Promise<{ url: string; hits: string[] }> {
+    const hits: string[] = [];
+    server = createServer((req, res) => {
+      hits.push(req.url ?? '');
+      res.end('ok');
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    return { url: `http://127.0.0.1:${(server!.address() as AddressInfo).port}/probe`, hits };
+  }
+
+  function renderer(map: Record<string, ResolvedFile>, requested: string[], csp = artifactCsp()) {
+    return createDesignRenderer({
+      chromiumPath: chromium!,
+      noSandbox: process.platform === 'linux' && process.getuid?.() === 0,
+      resolve: async (url) => {
+        requested.push(url);
+        return map[url] ?? null;
+      },
+      csp: () => csp,
+      hosts: () => [],
+      log: silent,
+    });
+  }
+
+  it('renders a PNG at the asked size from the artifact, and the page reaches nothing on loopback even when its CSP would let it', async () => {
+    const probe = await probeServer();
+    const requested: string[] = [];
+    // A CSP that allows everything, so the request routing, the dead proxy (both checked above) and
+    // Chromium's own local-network rules are what stand in the way.
+    const out = await renderer(files(probe.url), requested, "sandbox allow-scripts; default-src * 'unsafe-inline'")({ url: 'oide-artifact://d1/index.html', width: 640, height: 400, fullPage: false, as: 'png' });
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    if (!out.ok) return;
+    expect(pngSize(out.data)).toEqual({ width: 640, height: 400 });
+    expect(requested).toContain('oide-artifact://d1/site.css');
+    // The page's script ran (it asked the design origin for a file), and its loopback requests went nowhere.
+    expect(requested).toContain('oide-artifact://d1/from-script.txt');
+    expect(probe.hits).toEqual([]);
+  }, 60_000);
+
+  it('grows a full-page PNG to the page height, and prints a PDF', async () => {
+    const probe = await probeServer();
+    const render = renderer(files(probe.url, 1500), []);
+    const full = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'png' });
+    expect(full.ok, JSON.stringify(full)).toBe(true);
+    if (full.ok) {
+      const { width, height } = pngSize(full.data);
+      expect(width).toBe(500);
+      expect(height).toBeGreaterThan(1500);
+    }
+    const pdf = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'pdf' });
+    expect(pdf.ok, JSON.stringify(pdf)).toBe(true);
+    if (pdf.ok) expect(pdf.data.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(probe.hits).toEqual([]);
+  }, 90_000);
+});

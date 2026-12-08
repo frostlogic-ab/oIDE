@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the Artifacts screen: filtering, "used by agents" lines, history labels,
- * claude.ai link checks, retrieval states, the New artifact dialog's file rules, the Files panel's
+ * claude.ai and Figma link checks, retrieval states, the New artifact dialog's file rules, the Files panel's
  * tree and front-matter handling. No React, no bridge (unit-testable).
  */
 import {
@@ -9,7 +9,8 @@ import {
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   REACT_DESIGN_ENTRY,
   parseBoard,
-  classifyClaudeLink,
+  classifyDesignLink,
+  DESIGN_LINK_SOURCE_LABELS,
   type AgentStatus,
   type AgentSummary,
   type ArtifactFile,
@@ -117,7 +118,7 @@ const CLAUDE_HOSTS = ['claude.ai', 'claude.site'];
 
 /**
  * True for https links on claude.ai / claude.site (host only). Used for links already stored on an
- * artifact; a link about to be imported goes through `classifyClaudeLink` (see `importLinkError`).
+ * artifact; a link about to be imported goes through `classifyDesignLink` (see `importLinkError`).
  */
 export function isClaudeLink(url: string | undefined): url is string {
   if (!url) return false;
@@ -139,9 +140,26 @@ export function canOpenClaudeLink(url: string | undefined): url is string {
   return host === 'claude.ai' || host.endsWith('.claude.ai');
 }
 
-/** Why a link can't be retrieved (a chat link, another host, not a link), or undefined when it can. */
+/**
+ * True for a Figma frame link oIDE can open in the system browser ("Open in Figma", ADR 0047): a
+ * link `classifyDesignLink` accepts, on www.figma.com (the only Figma host main allows).
+ */
+export function canOpenFigmaLink(url: string | undefined): url is string {
+  if (!url) return false;
+  const r = classifyDesignLink(url);
+  return r.ok && r.source === 'figma' && new URL(url).hostname.toLowerCase() === 'www.figma.com';
+}
+
+/** Where "Open in …" goes for a linked artifact, with the source's name, or undefined when it can't open. */
+export function openLinkOf(url: string | undefined): { url: string; label: string } | undefined {
+  if (canOpenClaudeLink(url)) return { url, label: DESIGN_LINK_SOURCE_LABELS.claude };
+  if (canOpenFigmaLink(url)) return { url, label: DESIGN_LINK_SOURCE_LABELS.figma };
+  return undefined;
+}
+
+/** Why a link can't be retrieved (a chat link, another host, a Figma file without a frame), or undefined when it can. */
 export function importLinkError(raw: string): string | undefined {
-  const r = classifyClaudeLink(raw);
+  const r = classifyDesignLink(raw);
   return r.ok ? undefined : r.reason;
 }
 
@@ -274,9 +292,9 @@ export function retrievalLine(meta: ArtifactMeta): { text: string; tone: 'live' 
   return null;
 }
 
-/** A linked artifact the Update button can retrieve again (a claude.ai link, not claude.site). */
+/** A linked artifact the Update button can retrieve again (a claude.ai link, not claude.site, or a Figma frame). */
 export function canUpdateFromLink(meta: ArtifactMeta): boolean {
-  return canOpenClaudeLink(meta.importedFrom);
+  return openLinkOf(meta.importedFrom) !== undefined;
 }
 
 /** Shown when a failed retrieval has no reason of its own. */
