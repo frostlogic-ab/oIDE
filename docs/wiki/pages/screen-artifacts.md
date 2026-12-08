@@ -72,11 +72,29 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   the scope. The primary button stays disabled until the choice can go, with the reason beside it
   as its `aria-describedby`; focus starts on Title; Esc, × and Cancel close. A press on the scrim
   closes it only while the form is untouched (no link, title or kind typed or chosen, no files
-  picked or dropped, Project and "Where it lives" still the defaults; moving to an import alone
+  picked or dropped, nothing described or attached in Start from, Project and "Where it lives" still the defaults; moving to an import alone
   doesn't count) and never while a create is in flight, so a stray click does not throw away what
   was entered.
   - *Create* (the default): Title (required), Kind (Design / Doc / Whiteboard / Board).
     **Create**. Reason "Give it a title first."
+  - *Start from* (Kind Design only; a fieldset "Start from (optional)" under Kind): **Describe it**
+    (textarea, 3 rows, at most 10,000 characters, hint "Paste or drop a screenshot, add an image or
+    sketch the layout. With any of these, Create starts the design's agent with them."), the
+    attachment tray, and two dashed pills, **Add image** (the native picker) and **Sketch** (the shared
+    `SketchButton`, telemetry surface `new_artifact`). While Design is chosen, a paste of images anywhere
+    in the dialog and a drop on it attach here (the overlay says "Drop images to start the design from
+    them") instead of opening the Files import; the limits are `ATTACHMENT_LIMITS` (as every prompt
+    input). With a description or an attachment, **Create** makes the design (`artifacts.create` with
+    `from: 'reference'`, or `'sketch'` when a sketch is attached) and starts its agent
+    (`artifacts.startAgent` with the brief and the attachments, `startDesign.ts`); the dialog closes
+    and the design opens on its Agent panel with that conversation selected (`openArtifactAgent`,
+    after the list reloads). The brief (`referenceBrief` in `model.ts`) puts the description first,
+    then what the images are: a sketch is a wireframe whose layout to follow (not its hand-drawn look),
+    another image a reference to follow in a design of its own (no logos or brand assets). The agent
+    runs in a project, so with Start from filled and "No project" the reason is "Choose a project: the
+    design's agent runs in one." If the agent cannot start, the design is still made and opened, and a
+    toast says why. Without Start from, Create works as before (no agent). Switching Kind away keeps
+    what is in Start from (hidden) and does not send it.
   - *Import from a claude.ai link*: "Link" (mono) checked live with `classifyClaudeLink` (reason inline, `role="alert"`,
     `aria-invalid`; a half-typed link waits for blur), hint "An agent opens the link with your
     Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in
@@ -97,7 +115,17 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     for an import, until the user picks.
 - **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · vN" (plus
   "· 9 files" for several files, "no files yet" at version 0), Unsaved changes badge, Save, and a
-  "More actions" menu (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
+  "More actions" menu (Rename, Delete; for a whiteboard, **Turn into a design…** first).
+- **Turn into a design…** (whiteboards, More actions): a new design in the whiteboard's project and
+  location, titled "<whiteboard> design" (`artifacts.create` with `from: 'whiteboard'`), its agent
+  started with the saved whiteboard rendered as a PNG (`whiteboardPng.ts`, a lazy chunk: Excalidraw
+  `exportToBlob` on the whiteboard's own background, light theme, fitted to the attachment limits as
+  Sketch exports) and a brief (`whiteboardBrief`) that names the whiteboard's id, asks the agent to
+  read it with `artifacts_read` for its exact text, and to treat it as a wireframe. The design then
+  opens on its Agent panel. Off, with the reason as its tooltip, while the whiteboard has unsaved
+  edits ("Save the whiteboard first: the design's agent reads the saved version."), when it has no
+  project (the agent runs in one) or no saved version; an empty whiteboard says "The whiteboard is
+  empty: draw the layout first." in a toast. Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
   Home / End): docs and designs **Preview | Code | Compare**, whiteboards **Board | Compare**; and,
@@ -456,6 +484,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | New artifact › Import from a claude.ai link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
+| New artifact › Create with Start from | `artifacts.create({ title, kind: 'design', projectId, location, from: 'reference' \| 'sketch' })`, then `artifacts.startAgent({ id, projectId, text: referenceBrief(…), attachments? })` (`startDesign.ts`); the list reloads and `openArtifactAgent(id, agentId)` opens it on the Agent panel |
+| Whiteboard › Turn into a design… | `whiteboardPng(saved JSON)`, then `artifacts.create({ title: '<whiteboard> design', kind: 'design', projectId, location, from: 'whiteboard' })` and `artifacts.startAgent({ id, projectId, text: whiteboardBrief(…), attachments: [png] })`; opened the same way |
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
 | Design check | Screen → frame: `{ type: 'oide-check', id }` (a new id per click) and `{ type: 'oide-highlight', selector }` (`null` clears). Frame → screen: `oide-check-result` (`id`, page, at most 100 findings of rule, selector, tag, text and numbers, `truncated`, viewport). Counts only from the preview frame's own window, for the pending check's id, when it parses with `PreviewPickerMessage`; a late, foreign or malformed result is dropped |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
@@ -662,7 +692,14 @@ idle or archived agent, or a worktree agent) and `artifacts.openRequested` openi
 panel showing. `components/frame/Rail.test.tsx`: the rail's needs-you count and its click;
 `CommandBar.test.tsx`: an artifact agent found by title opens its artifact; `stores/ui.test.tsx`: Open on
 its toasts and `promptOnScreen` for it; main `agents-notify.test.ts`: the notification click route. `Dialogs.test.tsx`: New artifact closes on a scrim press only while untouched (a typed title, a changed
-project, a typed link or a dropped file keep it open; Esc, × and Cancel still close).
+project, a typed link or a dropped file keep it open, and so do an image or a sketch attached in Start
+from; Esc, × and Cancel still close). Its "Start from" cases: Start from (Describe it, Add image, Sketch)
+shows only for Design; Create with an added image, or with a sketch drawn in the dialog (Excalidraw
+stubbed), calls `artifacts.create` (`from: 'reference'` / `'sketch'`) then `artifacts.startAgent` with the
+attachment and the brief, and hands the agent to the screen; Create without them starts no agent; Start
+from with "No project" asks for one; an agent that cannot start still gives the design. `Artifacts.test.tsx`
+"Whiteboard › Turn into a design…": a design in the same project and location, its agent started with the
+PNG and the whiteboard id in the text, opened with the Agent panel; off while the whiteboard has unsaved edits.
 `model.test.ts` (filters, use lines, reads/writes grouping, version labels, claude.ai host check and
 `importLinkError`, `kindFromFiles`, `entryCandidates`, `baseName`, `activeRetrieval` /
 `retrievalLine` / `canUpdateFromLink`, Monaco language per entry and per file, `fileTree`, image data
