@@ -91,7 +91,8 @@ export interface Platform {
   captureArtifactPage?: CapturePageFn;
   /**
    * Renders a page of a design (`oide-artifact://`) in the same hidden window as `captureArtifactPage`
-   * and returns a PNG or PDF of it (artifacts.export). None in web mode and plain Node.
+   * and returns a PNG or PDF of it (artifacts.export). In web mode: the server's headless Chromium
+   * (server/design-render.ts), when it has one; none in plain Node.
    */
   exportArtifactPage?: ExportRenderFn;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */

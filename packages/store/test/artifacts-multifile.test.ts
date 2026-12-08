@@ -312,6 +312,23 @@ describe('importFiles from disk', () => {
     writeFileSync(join(bad, 'aux.css'), 'x');
     await expect(store.importFiles({ folderPath: bad })).rejects.toMatchObject({ reason: 'bad_path' });
   });
+
+  it('a Figma frame link is only ever the origin of a design, whatever the import path (ADR 0047)', async () => {
+    const { store } = setup();
+    const figma = 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2';
+    const src = tempDir('oide-pick-');
+    writeFileSync(join(src, 'notes.md'), '# Notes');
+    writeFileSync(join(src, 'chart.png'), PNG);
+    writeFileSync(join(src, 'index.html'), '<!doctype html><h1>Hero</h1>');
+    // Files that make a doc, a doc picked by hand, pasted Markdown, a link import as a doc: refused.
+    await expect(store.importFiles({ filePaths: [join(src, 'notes.md'), join(src, 'chart.png')], url: figma })).rejects.toMatchObject({ code: 'invalid_input', reason: 'wrong_kind' });
+    await expect(store.importFiles({ filePaths: [join(src, 'notes.md')], url: figma, kind: 'doc' })).rejects.toMatchObject({ reason: 'wrong_kind' });
+    await expect(store.importUrl({ url: figma, content: '# Notes' })).rejects.toMatchObject({ reason: 'wrong_kind' });
+    await expect(store.createLinked({ url: figma, kind: 'doc' })).rejects.toMatchObject({ reason: 'wrong_kind' });
+    // A design keeps the link (Open in Figma, Update).
+    expect(await store.importFiles({ filePaths: [join(src, 'index.html'), join(src, 'chart.png')], url: figma })).toMatchObject({ kind: 'design', importedFrom: figma });
+    expect(await store.createLinked({ url: figma })).toMatchObject({ kind: 'design', importedFrom: figma, version: 0 });
+  });
 });
 
 describe('file helpers', () => {

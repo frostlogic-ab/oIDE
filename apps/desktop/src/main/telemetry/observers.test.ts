@@ -694,6 +694,8 @@ describe('archived agents and the PR lifecycle', () => {
     o.command('artifacts.export', { id: 'SecretId', format: 'pdf', fullPage: true }, { status: 'saved', name: 'Secret.pdf' });
     o.command('artifacts.export', { id: 'SecretId', format: 'clipboard' }, { status: 'copied' });
     o.command('artifacts.export', { id: 'SecretId', format: 'files' }, { status: 'saved', name: 'Secret (2)', files: 3 });
+    // Web mode: a download (its bytes are never looked at).
+    o.command('artifacts.export', { id: 'SecretId', format: 'pdf' }, { status: 'download', name: 'Secret.pdf', mime: 'application/pdf', data: 'U2VjcmV0' });
     o.command('artifacts.export', { id: 'SecretId', format: 'png' }, { status: 'cancelled' });
     o.command('artifacts.export', { id: 'SecretId', format: 'bogus' }, { status: 'saved', name: 'x' });
     expect(events).toEqual([
@@ -702,8 +704,9 @@ describe('archived agents and the PR lifecycle', () => {
       { name: 'artifact_exported', props: { format: 'pdf' } },
       { name: 'artifact_exported', props: { format: 'clipboard' } },
       { name: 'artifact_exported', props: { format: 'files' } },
+      { name: 'artifact_exported', props: { format: 'pdf' } },
     ]);
-    expect(JSON.stringify(events)).not.toMatch(/Secret/);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|U2VjcmV0/);
   });
 
   it('artifact_import_refused covers file and link imports (bad paths, bad links)', () => {

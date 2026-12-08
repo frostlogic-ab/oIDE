@@ -3,7 +3,8 @@ import '../main/security/early-env.js';
 // Must stay before the rest: silences the node:sqlite ExperimentalWarning before anything loads it.
 import '../main/warnings.js';
 
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openStore, type Store } from '@oide/store';
 import type { MainContext } from '../main/context.js';
@@ -13,11 +14,13 @@ import { IpcRouter } from '../main/ipc/router.js';
 import { CrashReports, LogManager, parseLevel, Redactor, runShutdown } from '../main/reliability/index.js';
 import { setConfirmOverride } from '../main/security/confirm.js';
 import { AllowedRoots } from '../main/security/roots.js';
-import { createCoreServices } from '../main/services/core.js';
+import { resolveArtifactRequest } from '../main/services/artifact-preview.js';
+import { ARTIFACT_CSP, createCoreServices } from '../main/services/core.js';
 import { TerminalService } from '../main/services/terminals.js';
 import { readWebConfig } from './config.js';
 import { WebDialogBroker } from './dialogs.js';
 import { registerWebHandlers } from './handlers.js';
+import { createDesignRenderer } from './design-render.js';
 import { createWebServer } from './http.js';
 import { webPlatform } from './platform.js';
 
@@ -89,7 +92,27 @@ async function start(): Promise<void> {
 
   const terminals = new TerminalService({ emit });
   ctx.onQuit(() => terminals.disposeAll(), 'terminals');
-  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log }), terminals, store });
+  // A design's Export › PNG / PDF renders in the server's headless Chromium, when it has one
+  // (design-render.ts); it reads the artifact through the same resolver as the preview frames.
+  const late: { services?: Awaited<ReturnType<typeof createCoreServices>> } = {};
+  const exportArtifactPage = config.chromiumPath
+    ? createDesignRenderer({
+        chromiumPath: config.chromiumPath,
+        noSandbox: config.chromiumNoSandbox,
+        resolve: async (url) => {
+          if (!late.services) return null;
+          const hit = await resolveArtifactRequest(late.services.artifacts, url, existsSync(config.runtimeFile) ? config.runtimeFile : undefined);
+          if (!hit) return null;
+          return 'body' in hit ? hit : { body: await readFile(hit.file), mime: hit.mime };
+        },
+        csp: (id) => late.services?.artifactNetwork.cspFor(id) ?? ARTIFACT_CSP,
+        hosts: (id) => late.services?.artifactNetwork.hostsFor(id) ?? [],
+        log,
+      })
+    : undefined;
+  if (config.chromiumPath) log.info('design export renders in Chromium', { sandbox: !config.chromiumNoSandbox });
+  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log, ...(exportArtifactPage ? { exportArtifactPage } : {}) }), terminals, store });
+  late.services = services;
   ctx.onQuit(() => services.dispose(), 'services');
 
   const router = new IpcRouter({ log, validateOutput: true });
@@ -107,6 +130,7 @@ async function start(): Promise<void> {
     openDialogs: () => broker.open(),
     platform: process.platform,
     allowedHosts: config.allowedHosts,
+    designExport: !!exportArtifactPage,
     log,
   });
   ctx.onQuit(() => web?.closeClients(), 'event streams');

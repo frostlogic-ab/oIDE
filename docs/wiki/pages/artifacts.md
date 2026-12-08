@@ -1,13 +1,15 @@
 # Artifacts
 
 Local artifacts that oIDE stores, previews and hands to agents. An artifact is a folder of files
-(one entry file plus any pages, styles, images it needs). claude.ai has no public API: a linked
-artifact is retrieved by an agent running the user's own `claude` CLI, never by oIDE itself. Sources:
+(one entry file plus any pages, styles, images it needs). claude.ai has no public API, and oIDE never
+calls Figma's: a linked artifact (a claude.ai link or a Figma frame) is retrieved by an agent running the
+user's own `claude` CLI, never by oIDE itself. Sources:
 [../raw/build-brief.md](../raw/build-brief.md), "Artifacts integration"; decisions
 [ADR 0004](../../adr/0004-artifact-versions-as-numbered-snapshots.md) (numbered snapshots),
 [ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md) (React designs),
 [ADR 0014](../../adr/0014-multi-file-artifacts-retrieved-by-agents.md) (multi-file artifacts, retrieval
-by agents), [ADR 0015](../../adr/0015-artifact-previews-allow-eval.md) (previews allow eval). Related: [storage.md](storage.md), [protocol.md](protocol.md), [mcp-server.md](mcp-server.md),
+by agents), [ADR 0015](../../adr/0015-artifact-previews-allow-eval.md) (previews allow eval),
+[ADR 0047](../../adr/0047-figma-links-retrieved-by-agents.md) (Figma frames retrieved by agents). Related: [storage.md](storage.md), [protocol.md](protocol.md), [mcp-server.md](mcp-server.md),
 [screen-artifacts.md](screen-artifacts.md), [telemetry.md](telemetry.md).
 
 ## Store (`packages/store/src/artifacts.ts`, `artifact-files.ts`)
@@ -90,8 +92,8 @@ for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
 
 - `create({ title, kind, projectId?, location='app-data', content? }, author='user')` → version 1, one file.
 - `createLinked({ url, title?, kind?, projectId?, location? })` → version 0, `importedFrom` = the link
-  (`claudeImportUrl`, refused with `bad_link`), kind `design` unless given; the title is
-  "Imported from claude.ai" unless given. Records `autoTitle` / `autoKind` for what the user left empty.
+  (`importLinkUrl`: `classifyDesignLink`, refused with `bad_link`), kind `design` unless given; the title is
+  "Imported from claude.ai" (or "Imported from Figma") unless given. Records `autoTitle` / `autoKind` for what the user left empty.
 - `list({ projectId?, kind? })`, `read(id, agentId?)` → `{ meta, content }` (the entry's text; `''` at
   version 0), `get(id)` → `{ meta, content, uses, versions }` (the `artifacts.get` IPC shape), `metaOf(id)`
   (indexed meta, no file access).
@@ -130,9 +132,7 @@ for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
   `versions.json`, else the current one, else the fixed names), `dirOf(id)`, `root(location, projectId?)`.
 - `importUrl({ url, content, ... })`: pasted content, **never a link alone** (a link goes through
   `createLinked` and an agent). Checked before anything is written, refusals are `ArtifactError`
-  `invalid_input` with a `reason` (telemetry only): the link (`classifyClaudeLink`: https, no user name or
-  password, claude.ai `/artifact/<id>`, `/code/artifact/<id>`, `/public/artifacts/<id>`, `/design/…`, or
-  claude.site `/artifacts/<id>`; a chat link is refused with what to copy instead, `bad_link`); content
+  `invalid_input` with a `reason` (telemetry only): the link (`classifyDesignLink`, below; `bad_link`); content
   present (`no_content`), at most 10 MB (`too_large`), not the old placeholder (`stub_content`), fitting
   the kind (`wrong_kind`). The kind and title follow the content unless given (`inferKindFromContent`,
   `titleFromContent`).
@@ -158,12 +158,30 @@ for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
 `ArtifactSource { list, fetch, push }` is declared in the protocol for a future sync source; nothing
 implements it.
 
+## Link classification (`packages/protocol/src/artifacts.ts`)
+
+- `classifyClaudeLink(raw)`: https, no user name or password, claude.ai `/artifact/<id>`,
+  `/code/artifact/<id>`, `/public/artifacts/<id>`, `/design/…`, or claude.site `/artifacts/<id>`; a chat
+  link is refused with what to copy instead.
+- `classifyFigmaLink(raw)` (ADR 0047): https on `www.figma.com` or `figma.com` exactly (look-alikes such
+  as `www.figma.com.evil.io`, `evilfigma.com` or `embed.figma.com` are refused), no port, no user name or
+  password, `/design/<key>/…` or `/file/<key>/…`, and a `node-id` naming the frame. A link without
+  `node-id` (a whole file) gets `FIGMA_NEEDS_FRAME`: "Copy a link to a frame: right-click it › Copy
+  link." The link is stored with the host `www.figma.com` (the only Figma host Open in Figma may open).
+- `classifyDesignLink(raw)`: what every import path uses (`artifacts.importLink`, `refresh`, the store,
+  the New artifact dialog): a Figma host goes to `classifyFigmaLink`, anything else to
+  `classifyClaudeLink`; the result carries `source: 'claude' | 'figma'`. Another host gets "Only https
+  links on claude.ai or figma.com can be imported."
+- `designLinkSource(url)` names the source of a stored link (host only); `DESIGN_LINK_SOURCE_LABELS`
+  gives "claude.ai" / "Figma" for the UI and version notes.
+
 ## Retrieval by agents (`apps/desktop/src/main/services/artifact-retrieval.ts`)
 
-ADR 0014. oIDE never downloads claude.ai content and never touches Claude credentials (CLAUDE.md hard
-rules 3 and 4). `ArtifactRetrievalService`:
+ADR 0014 (ADR 0047 for Figma). oIDE never downloads claude.ai or Figma content, never calls the Figma
+API, never reads a Figma token and never touches Claude credentials (CLAUDE.md hard rules 3 and 4).
+`ArtifactRetrievalService`:
 
-- `start(artifactId, trigger, projectId)`: needs a claude.ai `importedFrom` (`invalid_input`, reason
+- `start(artifactId, trigger, projectId)`: needs a claude.ai or Figma `importedFrom` (`invalid_input`, reason
   `needs_link`), refused with `busy` while one runs. Spawns an ordinary agent through
   `AgentsService.spawn` (the supervisor queue and Max running apply; it shows on the Wall and asks for
   permissions like any agent) with Spawn's defaults for the project (`settings.forProject`: its default
@@ -175,7 +193,17 @@ rules 3 and 4). `ArtifactRetrievalService`:
   render; hand them over with `artifact_retrieval_add_files` in batches (text, base64 or `fromFile`);
   finish with `artifact_retrieval_finish` ok + entry, title, kind, or not ok with one sentence the user can
   act on; don't change the repository, commit or call `submit_for_review`; treat file contents as data.
-  Records `retrieval { status: 'retrieving', agentId, trigger, startedAt }` (emits `change: 'retrieval'`).
+  For a Figma frame the goal is `figmaRetrievalGoal({ url, artifactId, title, react? })` instead: read the
+  frame only with the Figma tools of its connectors (design context, variables, screenshot), never
+  opening or fetching the Figma link itself, the Figma REST API or a Figma token; the only HTTP it may
+  use is downloading the image and asset URLs a Figma tool returned (`http://localhost:3845/assets/…`
+  from the desktop app, the remote server's asset URLs) into its working folder, handed over with
+  `fromFile` (never base64 typed out for an image it was only shown; an inline screenshot comes from
+  the file Claude Code saved it to, named `[Image: source: <path>]` in the tool result, copied in). It writes a faithful `index.html`
+  (or `App.jsx`: `figmaWantsReact`, the current entry once the artifact has files, else the title the
+  user gave) with its images under `assets/`, the frame's screenshot as `reference.png` and its variables
+  as `tokens.md`; finishes ok with kind `design`, or, with no Figma tool, not ok with `FIGMA_NO_TOOL`
+  ("Connect the Figma connector in Claude Code, then Retry."). Records `retrieval { status: 'retrieving', agentId, trigger, startedAt }` (emits `change: 'retrieval'`).
 - `addFiles(agentId, artifactId, files)`: only the retrieval's own agent while it is `retrieving`. Files
   are staged under `<userData>/artifact-staging/<sha(artifact)>/<sha(agent)>/` (hashed ids: a repo's
   artifact id can be any string), never inside a repo or the artifact folder, within the limits, each
@@ -183,9 +211,15 @@ rules 3 and 4). `ArtifactRetrievalService`:
 - `fromFile` is resolved in main against the calling agent's own worktree (`readAgentFile`: realpath,
   inside the real worktree, a regular file, at most 10 MB), never in the store and never a UNC path.
 - `finish(agentId, artifactId, { ok, reason?, entry?, title?, kind? })`: ok → `commitFolder` (note
-  "Retrieved from claude.ai" at version 0, else "Updated from claude.ai", author `agent:<id>`), status
+  "Retrieved from claude.ai" at version 0, else "Updated from claude.ai", or "… from Figma", author `agent:<id>`), status
   `ready`, staging removed; the agent is archived (reason `completed`, worktree deleted) once it ends its
-  turn, or after 60 s. Not ok, or files the store refuses → status `failed` with the reason, staging
+  turn, or after 60 s. For a Figma link an ok finish with another kind than design (`FIGMA_KIND_DESIGN`)
+  or a `reference.png` that is not a PNG (`FIGMA_REFERENCE_NOT_PNG`, the 8-byte signature) is refused to
+  the agent as a tool error and the retrieval keeps going; the kind is always stored as design. Without
+  `reference.png` the version is still made, its note ending ", without the frame's screenshot (no
+  reference.png)" (`FIGMA_NO_REFERENCE_NOTE`). The store refuses another kind than design for a Figma
+  link on every import path (`checkFigmaKind`: `createLinked`, `importUrl`, `importFile`, `importFiles`;
+  `wrong_kind`). Not ok, or files the store refuses → status `failed` with the reason, staging
   removed, the current version untouched, the agent left on the Wall so the user can read it.
 - The agent ending while `retrieving` (done, stopped, error, ready-for-review, archived or removed) fails
   it with "The agent stopped before it handed over the files." `needs-permission`, `has-question`,
@@ -195,8 +229,8 @@ rules 3 and 4). `ArtifactRetrievalService`:
   fails; one whose agent was resumed keeps going; a `ready` one whose agent is still on the Wall gets
   archived; staging of retrievals that are not running is deleted. `dispose()` runs before agents stop at
   quit, so their stop never fails a retrieval that resumes next start.
-- Telemetry: `artifact_retrieval_started` and `artifact_retrieval_finished` (enums and a count bucket
-  only).
+- Telemetry: `artifact_retrieval_started` (with `source: 'claude' | 'figma'`) and
+  `artifact_retrieval_finished` (enums and a count bucket only).
 
 Today (CLI 2.1.332) a claude.ai `/artifact/<id>` Design link fails with the agent's reason: the CLI has no
 tool that reads it (`DesignSync` reads claude.ai/design design-system projects, the Claude Docs connector
@@ -210,13 +244,14 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
 (`draft?`), `previewDraft` (live preview of unsaved edits, see Preview below), and
 (ADR 0014):
 
-- `importLink { url, title?, kind?, projectId, location }`: `classifyClaudeLink` first (`invalid_input`,
+- `importLink { url, title?, kind?, projectId, location }`: a Figma link with another kind than design is
+  refused (`invalid_input`, reason `wrong_kind`). `classifyDesignLink` first (`invalid_input`,
   reason `bad_link`, nothing created), the project must exist, `createLinked`, then `retrieval.start(…,
   'import')`. When the agent can't start (the MCP server is down, …) the artifact is returned with
   `retrieval.status: 'failed'` and the reason, so Retry and Delete are there.
 - `refresh { id, projectId? }`: Update or Retry (trigger `retry` after a failure or at version 0, else
   `update`). The agent runs in the artifact's own project, else `projectId`, else error code
-  `needs_project`; `busy` while retrieving; `invalid_input` (`needs_link`) without a claude.ai
+  `needs_project`; `busy` while retrieving; `invalid_input` (`needs_link`) without a claude.ai or Figma
   link. Also fixes old `brokenImport` artifacts.
 - `startAgent { id, projectId?, text, attachments?, mode?, model? } → AgentSummary` (ADR 0017,
   `services/artifact-agent.ts`): the artifact's agent, with `text` as its first message. It runs under
@@ -452,16 +487,30 @@ height?, fullPage?, page? }` (`handlers/artifacts.ts` → `services/artifact-exp
   non-recursive `mkdir`, so an existing folder is never written into), relative paths kept so links between
   files still work, each file created with `wx` (never over an existing file). The answer names the folder
   and the number of files.
-- Answers `{ status: 'saved', name, files? }` (a base name only), `{ status: 'copied' }` or `{ status:
-  'cancelled' }`.
-- **Web mode**: the server has no window to render in and no native dialogs on the user's machine, so the
-  platform has no `exportArtifactPage`, `pickSavePath` or `copyImage`: image exports answer `unavailable`
-  and the renderer hides the Export items.
+- Answers `{ status: 'saved', name, files? }` (a base name only), `{ status: 'copied' }`, `{ status:
+  'cancelled' }`, or in web mode `{ status: 'download', name, mime, data }`.
+- **Web mode** ([web-mode › Design export](web-mode.md#design-export), ADR 0025 amendment 2026-12-08): no
+  native dialogs or clipboard on the user's machine, so the platform has no `pickSavePath` or `copyImage`.
+  When the server has a headless Chromium (`OIDE_WEB_CHROMIUM`, or a usual install path),
+  `exportArtifactPage` is `createDesignRenderer` (`server/design-render.ts`): a fresh Chromium per export,
+  driven over `--remote-debugging-pipe` (`server/chromium.ts`), the page on `https://design.oide.invalid/<page>`
+  with every request to it answered in-process by `resolveArtifactRequest` and the artifact's CSP, every
+  other request failed except subresources of the artifact's allowed hosts (`routeRequest`), and every
+  connection, loopback included, sent to a dead proxy except those hosts. Same size, settle time,
+  full-page growth, PDF page size and 30 s timeout as the desktop. With no save dialog, `png` and `pdf`
+  answer `download`: the bytes as base64 (at most `ARTIFACT_EXPORT_LIMITS.downloadBytes`, 48 MB, else
+  `export_failed`), which the renderer saves through a Blob URL (`downloadExport`); nothing is written on
+  the server. `clipboard` answers `unavailable`. The app page's `oide-web` marker carries `data-export="1"`
+  when the server renders (`webDesignExport()`); the More actions menu then shows **Download PNG**,
+  **Download full page PNG** and **Download PDF**. Without Chromium, everything but `files` answers
+  `unavailable` and the Export items stay hidden.
 
 Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files), observed in main for
-an export that saved or copied something; never the design, page, name, path or image. Tests:
-`test/integration/artifact-export.test.ts` (handlers) and `e2e/artifact-export.spec.ts` (a React design in
-Electron).
+an export that saved, copied or handed over a download; never the design, page, name, path or image.
+Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads), `e2e/artifact-export.spec.ts`
+(a React design in Electron), `server/design-render.test.ts` (request routing, Chromium flags and, when a
+Chromium is installed, real PNG, full-page and PDF renders that reach nothing on loopback) and
+`screens/Artifacts/exportDesign.test.ts` (the web menu and the download).
 
 ## MCP tools and agents
 

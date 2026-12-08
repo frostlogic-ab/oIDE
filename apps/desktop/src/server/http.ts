@@ -49,6 +49,8 @@ export interface WebServerOptions {
   /** The server's platform (paths and keys follow it). */
   platform: string;
   allowedHosts: string[] | null;
+  /** The server renders a design's Export › PNG / PDF (a headless Chromium): the app page says so (`data-export`). */
+  designExport?: boolean;
   log: Logger & { info?(...a: unknown[]): void };
   /** Per-run token; random by default. */
   token?: string;
@@ -127,9 +129,9 @@ export function webOutput(command: unknown, value: unknown, key: string): unknow
 }
 
 /** Inject the web marker (token, server platform) and drop the build's CSP meta tag (the header carries the web CSP). */
-export function webIndexHtml(html: string, token: string, platform: string): string {
+export function webIndexHtml(html: string, token: string, platform: string, opts: { designExport?: boolean } = {}): string {
   const esc = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
-  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}" />`;
+  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}"${opts.designExport ? ' data-export="1"' : ''} />`;
   const withoutCsp = html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>\s*/i, '');
   return withoutCsp.includes('<head>') ? withoutCsp.replace('<head>', `<head>\n    ${marker}`) : `${marker}\n${withoutCsp}`;
 }
@@ -221,7 +223,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
   const framePrefix = `/_frame/${frameKey}/`;
   const clients = new Set<ServerResponse>();
   let indexHtml: Promise<string> | null = null;
-  const loadIndex = () => (indexHtml ??= readFile(resolve(o.rendererDir, 'index.html'), 'utf8').then((h) => webIndexHtml(h, token, o.platform)));
+  const loadIndex = () => (indexHtml ??= readFile(resolve(o.rendererDir, 'index.html'), 'utf8').then((h) => webIndexHtml(h, token, o.platform, { designExport: !!o.designExport })));
 
   const writeEvent = (res: ServerResponse, message: unknown, event?: string) => {
     if (res.destroyed || res.writableEnded) return;

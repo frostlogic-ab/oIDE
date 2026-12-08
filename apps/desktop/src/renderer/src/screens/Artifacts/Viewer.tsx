@@ -36,7 +36,7 @@ import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, 
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackArtifactCompareOpened, trackArtifactPreviewSize } from '../../lib/telemetry';
-import { isWebMode } from '../../lib/web/bridge';
+import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
@@ -47,7 +47,7 @@ import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
 import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
-import { designExportItems, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
+import { designExportItems, downloadExport, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
@@ -439,15 +439,18 @@ export function Viewer({
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
 
-  // More actions › Export (exportDesign.ts): a design's saved version, rendered by main (desktop only:
-  // the web server has no window to render it in). One export at a time.
-  const canExport = kind === 'design' && !extType && !noFiles && !meta.brokenImport && meta.retrieval?.status !== 'retrieving' && !isWebMode();
+  // More actions › Export (exportDesign.ts): a design's saved version, rendered by main. In web mode only
+  // when the server has a headless Chromium to render it in, and then as browser downloads. One at a time.
+  const webExport = isWebMode();
+  const canExport = kind === 'design' && !extType && !noFiles && !meta.brokenImport && meta.retrieval?.status !== 'retrieving' && (!webExport || webDesignExport());
   const [exporting, setExporting] = useState(false);
   const runExport = async (req: ExportRequest) => {
     if (exporting) return;
     setExporting(true);
     try {
-      const done = exportDoneMessage(meta.title, await oide.invoke('artifacts.export', { id: meta.id, ...req }));
+      const out = await oide.invoke('artifacts.export', { id: meta.id, ...req });
+      if (out.status === 'download') downloadExport(out);
+      const done = exportDoneMessage(meta.title, out);
       if (done) toast(done, 'success');
     } catch (err) {
       toast(`Couldn't export ${meta.title}: ${ipcErrorMessage(err)}`, 'error');
@@ -537,7 +540,7 @@ export function Viewer({
               trigger={<Icon name="more" size={16} />}
               triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
               items={[
-                ...(canExport ? designExportItems({ size: previewExportSize(sizeWidth, fit), busy: exporting, run: (req) => void runExport(req) }) : []),
+                ...(canExport ? designExportItems({ size: previewExportSize(sizeWidth, fit), busy: exporting, web: webExport, run: (req) => void runExport(req) }) : []),
                 ...(kind === 'whiteboard' && onDesignStarted
                   ? [
                       {

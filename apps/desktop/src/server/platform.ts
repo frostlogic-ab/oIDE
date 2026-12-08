@@ -5,6 +5,7 @@ import type { Emit } from '../main/ipc/emit.js';
 import type { Logger } from '../main/ipc/router.js';
 import { isAllowedExternalUrl } from '../main/security/external.js';
 import { TRUST_DETAIL, trustPromptText } from '../main/security/confirm.js';
+import type { ExportRenderFn } from '../main/services/artifact-export.js';
 import type { Platform } from '../main/services/platform.js';
 import type { TerminalService } from '../main/services/terminals.js';
 import { fileKeyCipher } from './cipher.js';
@@ -15,9 +16,11 @@ import type { WebDialogBroker } from './dialogs.js';
  * The services' platform in web mode (ADR 0025), the counterpart of main/services/electron-platform.ts:
  * dialogs go to the browser (dialogs.ts), "open in browser" opens a tab there, secrets use a file key
  * (cipher.ts), extension host code runs in a `child_process.fork`. No desktop notifications (the
- * browser already shows oIDE's toasts), no file manager, no grid thumbnails.
+ * browser already shows oIDE's toasts), no file manager, no grid thumbnails. A design's Export › PNG /
+ * PDF renders in the server's headless Chromium when it has one (`exportArtifactPage`, design-render.ts)
+ * and goes back to the browser as a download (no save dialog or clipboard here).
  */
-export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emit: Emit; terminals: TerminalService; log: Logger }): Platform {
+export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emit: Emit; terminals: TerminalService; log: Logger; exportArtifactPage?: ExportRenderFn }): Platform {
   const { config, broker, emit, log } = o;
   const trashDir = join(config.userDataDir, 'trash');
   return {
@@ -52,6 +55,7 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     bundledIndexPath: config.bundledIndexPath,
     ...(config.cliPath ? { cliPathOverride: config.cliPath } : {}),
     terminals: o.terminals,
+    ...(o.exportArtifactPage ? { exportArtifactPage: o.exportArtifactPage } : {}),
     background: true,
   };
 }
