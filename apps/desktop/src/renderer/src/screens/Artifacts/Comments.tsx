@@ -227,13 +227,22 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
   }, [pins, page, pickable, post, pagePins]);
 
   // Preview › Check: ask the frame, at its current width, and give it a few seconds to answer.
+  // Only a number this preview has not seen: coming back from Code does not run the last check again.
+  const handledCheck = useRef(checkRequest);
   useEffect(() => {
-    if (!checkRequest || !pickable) return;
+    if (!pickable || checkRequest === handledCheck.current) return;
+    handledCheck.current = checkRequest;
     setCheck({ id: checkRequest, status: 'running' });
     post({ type: 'oide-check', id: checkRequest });
-    const timer = setTimeout(() => setCheck((c) => (c?.id === checkRequest && c.status === 'running' ? { id: c.id, status: 'timeout' } : c)), CHECK_TIMEOUT_MS);
-    return () => clearTimeout(timer);
   }, [checkRequest, pickable, post]);
+  useEffect(() => {
+    if (check?.status !== 'running') return;
+    const id = check.id;
+    const timer = setTimeout(() => setCheck((c) => (c?.id === id && c.status === 'running' ? { id, status: 'timeout' } : c)), CHECK_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [check]);
+  // Leaving the preview mid-check frees the toolbar's Check button.
+  useEffect(() => () => onChecking?.(false), [onChecking]);
   const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
   const addFindings = (indexes: readonly number[]) => {
     if (check?.status !== 'done') return;
