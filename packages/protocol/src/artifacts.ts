@@ -1055,6 +1055,17 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewCheckResult,
   /** Esc pressed inside the frame while picking or selecting. */
   z.object({ type: z.literal('oide-pick-cancel') }),
+  /** A comment marker's number clicked in the frame: open that comment in the Feedback tray. */
+  z.object({ type: z.literal('oide-pin-clicked'), n: z.number().int().min(1).max(1_000_000), page: z.string().max(500).default('') }),
+  /**
+   * The pins drawn once the page settled: `missing` are the numbers whose selector found no element
+   * on this page (the tray flags them "element not found on this version").
+   */
+  z.object({
+    type: z.literal('oide-pins-placed'),
+    page: z.string().max(500).default(''),
+    missing: z.array(z.number().int().min(1).max(1_000_000)).max(100),
+  }),
   /** The picker loaded (sent on each page load, so the screen re-sends the pick mode and the pins). */
   z.object({
     type: z.literal('oide-picker-ready'),

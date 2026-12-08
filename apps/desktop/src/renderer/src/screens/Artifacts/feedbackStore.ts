@@ -16,11 +16,27 @@ import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
  *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
  * - `size`: per artifact id, the design Preview's Size (Fit, Desktop, Tablet, Mobile); Fit at first.
+ * - Pins linked both ways (not kept): `focus` is the last pin asked to be shown, from the tray (the
+ *   preview outlines and scrolls to its element) or from a marker clicked in the preview (the tray
+ *   opens and highlights its row); `lost` is, per artifact, the pins the preview could not place on
+ *   the page it shows (their element is gone from this version); `repin` is the pin the next Comment
+ *   pick moves to another element (Re-pin).
  */
 export type ContentView = 'preview' | 'canvas' | 'code';
 
 /** A new pin's fields (the store numbers it and ticks it). */
 export type NewPin = Omit<FeedbackPin, 'id' | 'n' | 'checked' | 'sent' | 'resolved'>;
+
+/** Where a re-pinned comment now points (a Comment pick on the design preview). */
+export type PinTarget = Pick<FeedbackPin, 'page' | 'selector' | 'tag' | 'text' | 'width'>;
+
+/** A pin asked to be shown: from its tray row (`tray`) or its marker in the preview (`marker`). `seq` tells two asks apart. */
+export interface PinFocus {
+  artifactId: string;
+  id: string;
+  from: 'tray' | 'marker';
+  seq: number;
+}
 
 interface FeedbackState {
   pins: Record<string, FeedbackPin[]>;
@@ -51,11 +67,25 @@ interface FeedbackState {
   reopen: (artifactId: string, ids: readonly string[]) => void;
   /** These pins now point at `page` (Variations › Use this one: a variant's page became the entry). */
   movePins: (artifactId: string, ids: readonly string[], page: string) => void;
+  focus: PinFocus | null;
+  /** Show a pin: its element in the preview (`tray`), or its row in the tray (`marker`). */
+  focusPin: (artifactId: string, id: string, from: PinFocus['from']) => void;
+  /** The ask was answered (the element outlined, the row opened): it does not come back on the next open. */
+  clearFocus: (seq: number) => void;
+  /** Per artifact: the page the preview shows and the ids of its pins whose element it could not find there. */
+  lost: Record<string, { page: string; ids: readonly string[] }>;
+  setLost: (artifactId: string, page: string, ids: readonly string[]) => void;
+  /** Re-pin: the pin the next Comment pick on the preview moves (null: none). */
+  repin: { artifactId: string; id: string } | null;
+  setRepin: (repin: { artifactId: string; id: string } | null) => void;
+  /** Point a pin at another element (its comment, number and state stay); it is no longer lost. */
+  repinTo: (artifactId: string, id: string, target: PinTarget) => void;
   reset: () => void;
 }
 
 const NONE: FeedbackPin[] = [];
 let seq = 0;
+let focusSeq = 0;
 
 /** A pin id unique across restarts (stored pins keep theirs). */
 const newPinId = () => `pin-${Date.now().toString(36)}-${(++seq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -206,10 +236,44 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
       ),
     movePins: (artifactId, ids, page) =>
       change(artifactId, (list) => (ids.length && list.some((p) => ids.includes(p.id)) ? list.map((p) => (ids.includes(p.id) ? { ...p, page: page.slice(0, ARTIFACT_PIN_LIMITS.page) } : p)) : list)),
+    focus: null,
+    focusPin: (artifactId, id, from) => set({ focus: { artifactId, id, from, seq: ++focusSeq } }),
+    clearFocus: (n) => set((s) => (s.focus?.seq === n ? { focus: null } : s)),
+    lost: {},
+    setLost: (artifactId, page, ids) =>
+      set((s) => {
+        const was = s.lost[artifactId];
+        if (was && was.page === page && was.ids.length === ids.length && was.ids.every((x, i) => x === ids[i])) return s;
+        if (!ids.length && !was) return s;
+        return { lost: { ...s.lost, [artifactId]: { page, ids: [...ids] } } };
+      }),
+    repin: null,
+    setRepin: (repin) => set({ repin }),
+    repinTo: (artifactId, id, target) => {
+      const L = ARTIFACT_PIN_LIMITS;
+      change(
+        artifactId,
+        patchIds([id], (p) => {
+          const { width: _w, ...rest } = p;
+          return {
+            ...rest,
+            page: cut(target.page, L.page),
+            selector: cut(target.selector, L.selector),
+            tag: cut(target.tag, 64),
+            text: target.text.slice(0, L.text),
+            ...(target.width ? { width: target.width } : {}),
+          };
+        }),
+      );
+      set((s) => {
+        const was = s.lost[artifactId];
+        return was?.ids.includes(id) ? { lost: { ...s.lost, [artifactId]: { page: was.page, ids: was.ids.filter((x) => x !== id) } } } : s;
+      });
+    },
     reset: () => {
       reading.clear();
       writing.clear();
-      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {}, layersOpen: false });
+      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {}, layersOpen: false, focus: null, lost: {}, repin: null });
     },
   };
 });
@@ -222,6 +286,14 @@ export function usePreviewSize(artifactId: string): PreviewSize {
 /** An artifact's pins (a stable empty list when there are none). */
 export function usePins(artifactId: string): FeedbackPin[] {
   return useArtifactFeedback((s) => s.pins[artifactId] ?? NONE);
+}
+
+const NO_IDS: readonly string[] = [];
+
+/** The ids of an artifact's pins whose element the preview could not find on the page it shows. */
+export function useLostPins(artifactId: string): { page: string; ids: readonly string[] } {
+  const lost = useArtifactFeedback((s) => s.lost[artifactId]);
+  return lost ?? { page: '', ids: NO_IDS };
 }
 
 /** An artifact's pins that still show a marker on the preview: not sent yet or sent (resolved ones do not). */

@@ -1269,8 +1269,8 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_pin_review: def({
     from: 'renderer',
-    question: "Once an artifact agent saves its next version, do people check the comments they sent against it (Resolve) or send them again (Reopen)?",
-    props: z.object({ kind: ArtifactKind, action: z.enum(['resolve', 'reopen']) }),
+    question: "Once an artifact agent saves its next version, do people check the comments they sent against it (Resolve, Resolve all), look at what changed first (Compare) or send them again (Reopen)? And do they move a comment whose element is gone to another one (Re-pin)?",
+    props: z.object({ kind: ArtifactKind, action: z.enum(['resolve', 'reopen', 'resolve_all', 'compare', 'repin']) }),
   }),
   agent_model_changed: def({
     from: 'main',

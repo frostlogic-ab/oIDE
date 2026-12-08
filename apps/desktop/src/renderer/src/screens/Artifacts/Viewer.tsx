@@ -622,6 +622,51 @@ export function Viewer({
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
 
+  // Pins linked both ways (Comments.tsx): a tray row asked to show its pin, or Re-pin was chosen on a
+  // lost one. The Preview comes forward on the pin's page (the entry file, if another one is open),
+  // and Re-pin turns Comment on, so the next pick moves the pin.
+  const pinFocus = useArtifactFeedback((s) => (s.focus?.artifactId === meta.id && s.focus.from === 'tray' ? s.focus : null));
+  const repinId = useArtifactFeedback((s) => (s.repin?.artifactId === meta.id ? s.repin.id : null));
+  // An ask from before this view opened (left unanswered) does not move it.
+  const focusAtOpen = useRef(useArtifactFeedback.getState().focus?.seq ?? 0);
+  const toPin = useRef<(id: string, repin: boolean) => void>(() => undefined);
+  toPin.current = (id, repin) => {
+    const pin = useArtifactFeedback.getState().pins[meta.id]?.find((p) => p.id === id);
+    if (!pin || kind === 'whiteboard' || extType) return;
+    if (fileMode) {
+      if (file.dirty) {
+        toast('Save or discard your changes to this file first: comments show on the preview.', 'info');
+        if (repin) useArtifactFeedback.getState().setRepin(null);
+        return;
+      }
+      setSelected(null);
+    }
+    const page = kind === 'design' && pin.page && pin.page !== meta.entry ? pin.page : null;
+    if (mode !== 'preview') setMode('preview');
+    setPreviewPage(page);
+    if (!repin) return;
+    if (onDraft && !page) {
+      toast('The preview shows your unsaved changes. Save them, then Re-pin.', 'info');
+      useArtifactFeedback.getState().setRepin(null);
+      return;
+    }
+    setTool('comment');
+  };
+  useEffect(() => {
+    if (pinFocus && pinFocus.seq > focusAtOpen.current) toPin.current(pinFocus.id, false);
+  }, [pinFocus]);
+  useEffect(() => {
+    if (repinId) toPin.current(repinId, true);
+  }, [repinId]);
+  // Re-pin does not outlive the view it was asked in.
+  useEffect(
+    () => () => {
+      const store = useArtifactFeedback.getState();
+      if (store.repin?.artifactId === meta.id) store.setRepin(null);
+    },
+    [meta.id],
+  );
+
   // More actions › Export (exportDesign.ts): a design's saved version, rendered by main. In web mode only
   // when the server has a headless Chromium to render it in, and then as browser downloads. One at a time.
   const webExport = isWebMode();

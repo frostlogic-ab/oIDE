@@ -72,6 +72,13 @@
   white-space: nowrap;
 }
 .oide-md-pins li[data-oide-pin]::before { left: -37px; }
+/* A tray row asked to show its comment: the block is outlined a moment (Comments.tsx). */
+.oide-md-pins [data-oide-flash] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+  background: rgba(122, 162, 247, 0.12);
+  border-radius: 2px;
+}
 
 /* A kanban card's image (kanban-boards.md › Images): framed, never wider than the panel. */
 .oide-md img[data-card-image] { display: block; max-height: 480px; border: 1px solid var(--color-line-2); border-radius: 8px; background: var(--color-chrome); cursor: zoom-in; }

@@ -101,7 +101,7 @@ import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { FALLBACK_PRESETS, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
-import { useArtifactFeedback, usePins } from './feedbackStore';
+import { useArtifactFeedback, useLostPins, usePins } from './feedbackStore';
 import { DesignRulesBar } from './DesignRules';
 import { HistoryButton, HistoryList, StopFirstDialog, useNow, type HistoryControl } from './AgentHistory';
 import {
@@ -187,8 +187,15 @@ function ModePicker({ mode, modes, onChange, disabled }: { mode: PermissionMode;
 
 /* ------------------------------------------------------------------ feedback tray */
 
-/** A pin's marker, where it points, the quoted text and the comment (every row of the tray). */
-function PinSummary({ pin, muted, children }: { pin: FeedbackPin; muted?: boolean; children?: ReactNode }) {
+/** Whether a tray row can show its pin in the preview (a design element, or a doc block). */
+const locatable = (pin: FeedbackPin) => Boolean(pin.selector) || pin.blockIndex !== undefined;
+
+/**
+ * A pin's marker, where it points, the quoted text and the comment (every row of the tray). Where it
+ * points is a button that shows the pin in the preview (outlined and scrolled to); a pin whose element
+ * the preview could not find on this version says so, with Re-pin and Remove.
+ */
+function PinSummary({ pin, muted, children, onShow, lost }: { pin: FeedbackPin; muted?: boolean; children?: ReactNode; onShow?: () => void; lost?: ReactNode }) {
   return (
     <>
       <span
@@ -201,10 +208,23 @@ function PinSummary({ pin, muted, children }: { pin: FeedbackPin; muted?: boolea
         {pin.n}
       </span>
       <div className="flex-1 min-w-0 flex flex-col gap-0.5 text-[12px]">
-        <span className="font-mono text-[11px] text-ink-3 truncate" title={pinWhere(pin)}>
-          <span className="sr-only">Comment {pin.n} on </span>
-          {pinWhere(pin)}
-        </span>
+        {onShow ? (
+          <button
+            type="button"
+            onClick={onShow}
+            title="Show it in the preview"
+            className="-mx-1 px-1 rounded-sm border-0 bg-transparent text-left font-mono text-[11px] text-ink-3 truncate hover:bg-raised hover:text-link focus-visible:text-link"
+          >
+            <span className="sr-only">Show comment {pin.n} in the preview: </span>
+            {pinWhere(pin)}
+          </button>
+        ) : (
+          <span className="font-mono text-[11px] text-ink-3 truncate" title={pinWhere(pin)}>
+            <span className="sr-only">Comment {pin.n} on </span>
+            {pinWhere(pin)}
+          </span>
+        )}
+        {lost}
         {pin.text && (
           <span className="text-ink-3 truncate" title={pin.text}>
             &ldquo;{pin.text}&rdquo;
@@ -215,6 +235,9 @@ function PinSummary({ pin, muted, children }: { pin: FeedbackPin; muted?: boolea
     </>
   );
 }
+
+/** How long a row opened from its marker stays marked. */
+const PIN_FLASH_MS = 2000;
 
 const TRAY_LINK = 'h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[11.5px] hover:bg-raised';
 const TRAY_GROUP = 'flex items-center gap-1.5 w-full px-3 py-1.5 border-0 border-b border-line-2 bg-transparent text-left text-[11.5px] text-ink-3 hover:bg-raised';
@@ -232,6 +255,7 @@ export function FeedbackTray({
   onSend,
   sending,
   disabledReason,
+  onCompare,
 }: {
   artifactId: string;
   kind: ArtifactKind;
@@ -241,6 +265,8 @@ export function FeedbackTray({
   onSend: () => void;
   sending: boolean;
   disabledReason?: string;
+  /** Open the view's Compare on two versions (an addressed pin's sent version against the new one). */
+  onCompare?: (from: number, to: number) => void;
 }) {
   const titleId = useId();
   const reasonId = useId();
@@ -248,15 +274,64 @@ export function FeedbackTray({
   const [openSent, setOpenSent] = useState<ReadonlySet<number>>(() => new Set());
   const [showResolved, setShowResolved] = useState(false);
   const store = useArtifactFeedback.getState;
+  const lost = useLostPins(artifactId);
+  // A marker clicked in the preview: open its row (its Sent group too), scroll to it and mark it a moment.
+  const focus = useArtifactFeedback((s) => (s.focus?.artifactId === artifactId && s.focus.from === 'marker' ? s.focus : null));
+  const [flashed, setFlashed] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const shown = useRef(0);
+  useEffect(() => {
+    if (!focus || focus.seq === shown.current) return;
+    const pin = pins.find((p) => p.id === focus.id);
+    if (!pin) return;
+    shown.current = focus.seq;
+    useArtifactFeedback.getState().clearFocus(focus.seq);
+    const st = pinState(pin, versions);
+    if (st.kind === 'sent') setOpenSent((prev) => (prev.has(st.version) ? prev : new Set([...prev, st.version])));
+    if (st.kind === 'resolved') setShowResolved(true);
+    setFlashed(pin.id);
+  }, [focus, pins, versions]);
+  useEffect(() => {
+    if (!flashed) return;
+    const row = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-pin-id]') ?? []).find((el) => el.dataset.pinId === flashed);
+    row?.scrollIntoView?.({ block: 'nearest' });
+    row?.focus({ preventScroll: true });
+    const timer = setTimeout(() => setFlashed(null), PIN_FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [flashed, openSent, showResolved]);
   if (!pins.length) return null;
+  const isLost = (p: FeedbackPin) => Boolean(p.selector) && (p.page ?? '') === lost.page && lost.ids.includes(p.id);
+  const show = (p: FeedbackPin) => (locatable(p) ? () => store().focusPin(artifactId, p.id, 'tray') : undefined);
+  const lostNote = (p: FeedbackPin) =>
+    isLost(p) ? (
+      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-warn">
+        <span>Element not found on this version.</span>
+        <button
+          type="button"
+          aria-label={`Re-pin comment ${p.n}`}
+          title="Turn Comment on and click the element this comment is about now"
+          onClick={() => {
+            store().setRepin({ artifactId, id: p.id });
+          }}
+          className={TRAY_LINK}
+        >
+          Re-pin
+        </button>
+        <button type="button" aria-label={`Remove comment ${p.n} (element not found)`} onClick={() => store().remove(artifactId, [p.id])} className={TRAY_LINK}>
+          Remove
+        </button>
+      </span>
+    ) : undefined;
+  const rowClass = (p: FeedbackPin) => cn('flex items-start gap-2 px-3 py-2 border-b border-line-2 outline-none transition-colors', flashed === p.id && 'bg-selected');
+  const rowProps = (p: FeedbackPin) => ({ 'data-pin-id': p.id, tabIndex: -1, className: rowClass(p) });
   const unsent: FeedbackPin[] = [];
-  const addressed: Array<{ pin: FeedbackPin; version: number }> = [];
+  const addressed: Array<{ pin: FeedbackPin; sent: number; version: number }> = [];
   const sentBy = new Map<number, FeedbackPin[]>();
   const resolved: FeedbackPin[] = [];
   for (const p of pins) {
     const st = pinState(p, versions);
     if (st.kind === 'open') unsent.push(p);
-    else if (st.kind === 'addressed') addressed.push({ pin: p, version: st.version });
+    else if (st.kind === 'addressed') addressed.push({ pin: p, sent: st.sent, version: st.version });
     else if (st.kind === 'sent') sentBy.set(st.version, [...(sentBy.get(st.version) ?? []), p]);
     else resolved.push(p);
   }
@@ -294,13 +369,13 @@ export function FeedbackTray({
           </>
         )}
       </div>
-      <div className="max-h-[260px] overflow-auto">
+      <div ref={list} className="max-h-[260px] overflow-auto">
         {unsent.length > 0 && (
           <ul aria-label="Not sent" className="m-0 p-0 list-none">
             {unsent.map((p) => (
-              <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
+              <li key={p.id} {...rowProps(p)}>
                 <Checkbox checked={p.checked} onChange={(v) => store().update(artifactId, p.id, { checked: v })} label={<span className="sr-only">Send comment {p.n}</span>} className="mt-0.5" />
-                <PinSummary pin={p}>
+                <PinSummary pin={p} onShow={show(p)} lost={lostNote(p)}>
                   {editing?.id === p.id ? (
                     <div className="flex flex-col gap-1.5 mt-1">
                       <label className="sr-only" htmlFor={`${titleId}-${p.id}`}>
@@ -360,14 +435,44 @@ export function FeedbackTray({
             ))}
           </ul>
         )}
+        {addressed.length > 1 && (
+          <div className="flex items-center gap-1.5 px-3 py-1 border-b border-line-2 text-[11.5px] text-ink-3">
+            <span className="flex-1">{addressed.length} comments may be addressed</span>
+            <button
+              type="button"
+              title="Mark every one of them addressed"
+              onClick={() => {
+                store().resolve(artifactId, addressed.map((a) => a.pin.id));
+                trackArtifactPinReview(kind, 'resolve_all');
+              }}
+              className={TRAY_LINK}
+            >
+              Resolve all
+            </button>
+          </div>
+        )}
         {addressed.length > 0 && (
           <ul aria-label="Sent, a newer version landed" className="m-0 p-0 list-none">
-            {addressed.map(({ pin: p, version: v }) => (
-              <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
-                <PinSummary pin={p} muted />
+            {addressed.map(({ pin: p, sent, version: v }) => (
+              <li key={p.id} {...rowProps(p)}>
+                <PinSummary pin={p} muted onShow={show(p)} lost={lostNote(p)} />
                 <div className="flex flex-col items-end gap-0.5 shrink-0">
                   <span className="text-[11px] text-review whitespace-nowrap">Addressed in v{v}?</span>
                   <div className="flex items-center gap-0.5">
+                    {onCompare && (
+                      <button
+                        type="button"
+                        aria-label={`See what changed for comment ${p.n}: v${sent} to v${v}`}
+                        title={`Compare v${sent}, when you sent it, with v${v}`}
+                        onClick={() => {
+                          onCompare(sent, v);
+                          trackArtifactPinReview(kind, 'compare');
+                        }}
+                        className={TRAY_LINK}
+                      >
+                        Compare
+                      </button>
+                    )}
                     <button type="button" aria-label={`Resolve comment ${p.n}`} title={`v${v} addressed it`} onClick={() => {
                         store().resolve(artifactId, [p.id]);
                         trackArtifactPinReview(kind, 'resolve');
@@ -381,7 +486,7 @@ export function FeedbackTray({
             ))}
           </ul>
         )}
-        {sentGroups.map(([v, list]) => {
+        {sentGroups.map(([v, group]) => {
           const expanded = openSent.has(v);
           return (
             <div key={v}>
@@ -400,13 +505,13 @@ export function FeedbackTray({
                 <span>
                   Sent · v{v}
                 </span>
-                <span>({list.length})</span>
+                <span>({group.length})</span>
               </button>
               {expanded && (
                 <ul aria-label={`Sent on v${v}`} className="m-0 p-0 list-none">
-                  {list.map((p) => (
-                    <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
-                      <PinSummary pin={p} muted />
+                  {group.map((p) => (
+                    <li key={p.id} {...rowProps(p)}>
+                      <PinSummary pin={p} muted onShow={show(p)} lost={lostNote(p)} />
                       <div className="flex items-center gap-0.5 shrink-0">{remove(p)}</div>
                     </li>
                   ))}
@@ -424,7 +529,7 @@ export function FeedbackTray({
             {showResolved && (
               <ul aria-label="Resolved" className="m-0 p-0 list-none">
                 {resolved.map((p) => (
-                  <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
+                  <li key={p.id} {...rowProps(p)}>
                     <PinSummary pin={p} muted />
                     <div className="flex items-center gap-0.5 shrink-0">
                       {reopen(p)}
@@ -556,6 +661,7 @@ export function AgentPanel({
           onCollapse={onCollapse}
           history={history}
           switcher={switcher}
+          {...(onCompare ? { onCompare } : {})}
         />
       ) : (
         <StartAgent
@@ -566,6 +672,7 @@ export function AgentPanel({
           history={history}
           switcher={switcher}
           onStarted={(a) => select(a.id)}
+          {...(onCompare ? { onCompare } : {})}
           {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})}
         />
       )}
@@ -864,6 +971,7 @@ function AgentSession({
   onCollapse,
   history,
   switcher,
+  onCompare,
 }: {
   agent: AgentSummary;
   meta: ArtifactMeta;
@@ -872,6 +980,7 @@ function AgentSession({
   onCollapse: () => void;
   history: HistoryControl;
   switcher: ReactNode;
+  onCompare?: (from: number, to: number) => void;
 }) {
   const { rows, ctx, hasMore, loading, leadEvents } = useConversationRows(agent);
   const warnAt = useSettings((s) => s.settings?.agents.contextWarnAt);
@@ -973,7 +1082,7 @@ function AgentSession({
       />
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         {pending && <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />}
-        <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} />
+        <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
         <div ref={composerBox} className="contents">
         <Composer
@@ -1120,6 +1229,7 @@ function StartAgent({
   history,
   switcher,
   onStarted,
+  onCompare,
 }: {
   meta: ArtifactMeta;
   version: number;
@@ -1131,6 +1241,7 @@ function StartAgent({
   switcher: ReactNode;
   /** The new conversation started: the panel selects it. */
   onStarted: (agent: AgentSummary) => void;
+  onCompare?: (from: number, to: number) => void;
 }) {
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
@@ -1324,7 +1435,7 @@ function StartAgent({
             <span className="basis-full text-[12px] text-ink-3 leading-[1.45]">This artifact has no project. The agent uses the settings of the project you pick; it still works only on this artifact.</span>
           </form>
         )}
-        <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={sendFeedback} sending={busy === 'feedback'} />
+        <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={sendFeedback} sending={busy === 'feedback'} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} disabled={busy !== null} />}
         <div className="relative" {...atts.dropProps}>
           <div className={cn('flex flex-col gap-2 py-2 pr-2 pl-3 border bg-card rounded-xl', atts.dragging ? 'border-accent' : 'border-line-3')}>
