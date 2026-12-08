@@ -218,23 +218,28 @@ describe('ArtifactStore: designs linked to cards (kanban-boards.md › Designs)'
   it("refuses a doc, an unknown id, another project's design and a repo design of an untrusted project, with a reason", async () => {
     const { s, store, p } = setup();
     const { meta, cardId } = await boardWithCard(store, p.id);
-    const link = (artifactId: string) => store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId }], { author: 'agent:a1' }).catch((e: unknown) => e as Error);
+    /** The refusal, or undefined when the link was saved. */
+    const link = (artifactId: string): Promise<Error | undefined> =>
+      store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId }], { author: 'agent:a1' }).then(
+        () => undefined,
+        (e: unknown) => e as Error,
+      );
     const doc = await store.create({ title: 'Spec', kind: 'doc', projectId: p.id });
-    expect((await link(doc.id)).message).toMatch(/Spec is a doc: a card links only designs and whiteboards/);
-    expect((await link('no-such-design')).message).toMatch(/No design with id no-such-design/);
+    expect((await link(doc.id))?.message).toMatch(/Spec is a doc: a card links only designs and whiteboards/);
+    expect((await link('no-such-design'))?.message).toMatch(/No design with id no-such-design/);
     // Another project's repo design (trusted or not): never on this board.
     const other = s.projects.open(tempDir('oide-other-'), { name: 'other', trusted: true });
     const theirs = await store.create({ title: 'Their screen', kind: 'design', projectId: other.id, location: 'repo', content: html });
-    expect((await link(theirs.id)).message).toMatch(/not available to this board/);
+    expect((await link(theirs.id))?.message).toMatch(/not available to this board/);
     // This project's repo design while the project is untrusted (SEC-26), then once it is trusted.
     const ours = await store.create({ title: 'Our screen', kind: 'design', projectId: p.id, location: 'repo', content: html });
-    expect((await link(ours.id)).message).toMatch(/not available to this board/);
+    expect((await link(ours.id))?.message).toMatch(/not available to this board/);
     expect((await store.readBoard(meta.id)).meta.version).toBe(2);
     s.projects.setTrusted(p.id, true);
-    await link(ours.id);
+    expect(await link(ours.id)).toBeUndefined();
     // A design of no project (personal) is visible to every board.
     const personal = await store.create({ title: 'Personal', kind: 'design', content: html });
-    await link(personal.id);
+    expect(await link(personal.id)).toBeUndefined();
     expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toEqual([ours.id, personal.id]);
   });
 
