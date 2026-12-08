@@ -12,14 +12,23 @@
  *   `artifacts.writeFiles` right after. Files dropped on the dialog (or the grid) open the import.
  * The primary button stays disabled until the choice can go, with the reason beside it as its
  * `aria-describedby`.
+ *
+ * Creating a design can start from something (Start from): screenshots pasted, dropped or added (Add
+ * image), a Sketch, and a description (Describe it). With any of them, Create makes the design and
+ * starts its agent with them (`artifacts.startAgent`, startDesign.ts); the screen then opens it on the
+ * Agent panel. Start from takes images only: while Design is chosen, a drop of images attaches there, and a
+ * drop with any other file opens the Files import as before.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { classifyClaudeLink, type ArtifactKind, type ArtifactMeta, type Project } from '@oide/protocol';
-import { Button, Dialog, IconButton, SegmentedControl, Select, TextField } from '@oide/ui';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { classifyClaudeLink, type AgentSummary, type ArtifactKind, type ArtifactMeta, type Project } from '@oide/protocol';
+import { Button, Dialog, IconButton, SegmentedControl, Select, TextArea, TextField } from '@oide/ui';
+import { AttachFileButton, AttachmentTray, SketchButton, useAttachments, type AttachmentsState } from '../../components/Attachments';
+import { isImageType } from '../../lib/attachments';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } from './drop';
-import { KIND_LABEL, baseName, entryCandidates, kindFromFiles, validateTitle } from './model';
+import { KIND_LABEL, baseName, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
+import { startDesign } from './startDesign';
 
 type Location = 'repo' | 'app-data';
 /** 'blank' is creating a new artifact in oIDE (the default); 'link' and 'files' are the imports. */
@@ -99,7 +108,11 @@ export interface NewArtifactDialogProps {
   onClose: () => void;
   projects: Project[];
   defaultProjectId?: string;
-  onCreated: (meta: ArtifactMeta) => void;
+  /**
+   * The new artifact. `agent` is set when it started from a reference (Start from): the design's agent,
+   * or `null` when it could not start (a toast said why). Either way the screen opens it on the Agent panel.
+   */
+  onCreated: (meta: ArtifactMeta, agent?: AgentSummary | null) => void;
   /** Files dropped on the Artifacts grid: the dialog opens on Files with them chosen. */
   initialDrop?: DroppedFiles | null;
 }
@@ -122,6 +135,9 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const [locationPicked, setLocationPicked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Start from (designs): Describe it, and the images (pasted, dropped, Add image, Sketch). */
+  const [describe, setDescribe] = useState('');
+  const atts = useAttachments({ disabled: busy, imagesOnly: true });
   /** The first field of the current choice (one stable ref, so switching choices doesn't move focus). */
   const firstField = useRef<HTMLElement | null>(null);
   /** Set when the user moves between creating and importing: the button they pressed goes away. */
@@ -167,6 +183,8 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     setProblems([]);
     setEntry('');
     setError(null);
+    setDescribe('');
+    atts.clear();
   };
   const close = () => {
     reset();
@@ -197,7 +215,15 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     !chosen.files.length &&
     !chosen.images.length &&
     !locationPicked &&
+    !describe &&
+    !atts.items.length &&
     projectId === (defaultProjectId ?? '');
+
+  /** Start from shows for a new design; what is in it goes to the design's agent. */
+  const startsFrom = from === 'blank' && blankKind === 'design';
+  const sketches = atts.items.filter((i) => i.key in atts.sketches).length;
+  const reference: DesignReference = { text: describe, images: atts.items.length - sketches, sketches };
+  const withAgent = startsFrom && hasReference(reference);
 
   const names = useMemo(() => [...chosen.files.map((f) => f.name), ...chosen.images.map((i) => i.name)], [chosen]);
   // A board.json may be a kanban board or an Excalidraw scene: unless a page makes it a design, main
@@ -229,7 +255,13 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
             : undefined
         : !title.trim()
           ? 'Give it a title first.'
-          : undefined;
+          : withAgent && !projectId
+            ? projects.length
+              ? "Choose a project: the design's agent runs in one."
+              : "Add a project first: the design's agent runs in one."
+            : startsFrom && atts.busy
+              ? 'Attaching…'
+              : undefined;
 
   const addDrop = (r: DropResult) => {
     setError(null);
@@ -238,7 +270,23 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     setChosen((c) => withFiles(c, r.files, r.images));
     setProblems(r.problems);
   };
-  const { dragging, dropProps } = useFileDrop(addDrop, busy);
+  const fileDrop = useFileDrop(addDrop, busy);
+  const dragging = fileDrop.dragging;
+  // A new design takes dropped images for Start from; a drop with any other file opens the Files import.
+  const dropProps = {
+    ...fileDrop.dropProps,
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (startsFrom && !busy && files.length > 0 && files.every((f) => isImageType(f.type))) {
+        e.preventDefault();
+        e.stopPropagation();
+        fileDrop.cancel();
+        void atts.addFiles(files);
+        return;
+      }
+      fileDrop.dropProps.onDrop(e);
+    },
+  };
 
   const pick = async (folder: boolean) => {
     setError(null);
@@ -291,6 +339,19 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
             toast(`Created ${meta.title}, but couldn't add the dropped images: ${ipcErrorMessage(err)}`, 'error');
           }
         }
+      } else if (withAgent) {
+        const started = await startDesign({
+          title: title.trim(),
+          projectId,
+          location: location_,
+          from: referenceFrom(reference),
+          text: referenceBrief(reference),
+          attachments: atts.attachments,
+        });
+        if (started.error) toast(`Created ${started.meta.title}, but its agent couldn't start: ${started.error}`, 'error');
+        reset();
+        onCreated(started.meta, started.agent);
+        return;
       } else {
         meta = await oide.invoke('artifacts.create', { title: title.trim(), kind: blankKind, ...(projectId ? { projectId } : {}), location: location_ });
       }
@@ -373,6 +434,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     >
       <form
         {...dropProps}
+        onPaste={startsFrom ? atts.onPaste : undefined}
         className="relative flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -381,7 +443,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
       >
         {dragging && (
           <div aria-hidden="true" className="absolute -inset-2 z-10 rounded-lg border-2 border-dashed border-accent bg-panel/90 flex items-center justify-center text-[13px] text-ink pointer-events-none">
-            Drop the files to add them
+            {startsFrom ? 'Drop images to start the design from them, other files to import them' : 'Drop the files to add them'}
           </div>
         )}
         {importing && (
@@ -481,6 +543,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
               </span>
               <SegmentedControl label="Kind" variant="inset" size={28} options={KIND_OPTIONS} value={blankKind} onChange={setBlankKind} className="self-start" />
             </div>
+            {startsFrom && <StartFrom value={describe} onChange={setDescribe} atts={atts} disabled={busy} />}
           </>
         )}
 
@@ -498,6 +561,34 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
         <button type="submit" hidden />
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * Start from (new designs): a description and images, both optional. Paste and drop work on the whole
+ * dialog (the form's handlers); Add image and Sketch are the pills under the description.
+ */
+function StartFrom({ value, onChange, atts, disabled }: { value: string; onChange: (v: string) => void; atts: AttachmentsState; disabled: boolean }) {
+  return (
+    <fieldset className="m-0 p-0 border-0 flex flex-col gap-2 min-w-0">
+      <legend className="text-[12px] font-semibold text-ink-2 mb-2">
+        Start from <span className="font-normal text-ink-3">(optional)</span>
+      </legend>
+      <TextArea
+        label="Describe it"
+        rows={3}
+        value={value}
+        maxLength={10_000}
+        placeholder="A pricing page: three plans side by side, a monthly / yearly switch, an FAQ below"
+        hint="Paste or drop a screenshot, add an image or sketch the layout. With any of these, Create starts the design's agent with them."
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <AttachmentTray state={atts} />
+      <div className="flex items-center gap-2 flex-wrap">
+        <AttachFileButton state={atts} variant="pill" label="Add image" disabled={disabled} />
+        <SketchButton state={atts} surface="new_artifact" variant="pill" disabled={disabled} />
+      </div>
+    </fieldset>
   );
 }
 

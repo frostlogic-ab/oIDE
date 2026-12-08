@@ -51,8 +51,14 @@ export interface AttachmentsState {
 
 const hasFiles = (e: DragEvent<HTMLElement>) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
-/** Paste, drop and Attach file for one prompt input. */
-export function useAttachments({ disabled = false }: { disabled?: boolean } = {}): AttachmentsState {
+/** "<name> is not an image: …" for an input that takes images only. */
+export const notAnImage = (name: string) => `${name} is not an image: only screenshots, mock-ups and sketches can be attached here.`;
+
+/**
+ * Paste, drop and Attach file for one prompt input. `imagesOnly` (New artifact › Start from): other
+ * files are refused with a line each instead of attached by path.
+ */
+export function useAttachments({ disabled = false, imagesOnly = false }: { disabled?: boolean; imagesOnly?: boolean } = {}): AttachmentsState {
   const [items, setItems] = useState<AttachmentsState['items']>([]);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -62,8 +68,12 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const depth = useRef(0);
+  /** Bumped by `clear`: a paste, drop or pick still being read when the message is sent or the form reset is dropped. */
+  const generation = useRef(0);
 
-  const add = useCallback((incoming: readonly MessageAttachment[], extraErrors: string[] = []) => {
+  const add = useCallback((all: readonly MessageAttachment[], extraErrors: string[] = []) => {
+    const incoming = imagesOnly ? all.filter((a) => a.kind === 'image') : all;
+    const refused = imagesOnly ? all.filter((a) => a.kind !== 'image').map((a) => notAnImage(attachmentName(a))) : [];
     const { added, errors } = withinLimits(
       itemsRef.current.map((i) => i.attachment),
       incoming,
@@ -71,15 +81,16 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
     const next = [...itemsRef.current, ...added.map((attachment) => ({ key: `att-${++nextKey}`, attachment }))];
     itemsRef.current = next;
     setItems(next);
-    const all = [...extraErrors, ...errors];
-    setError(all.length ? all.join(' ') : null);
-  }, []);
+    const lines = [...extraErrors, ...refused, ...errors];
+    setError(lines.length ? lines.join(' ') : null);
+  }, [imagesOnly]);
 
   const fromMain = useCallback((r: PickedAttachments) => add(r.attachments, rejectedMessages(r.rejected)), [add]);
 
   const addFiles = useCallback(
     async (files: readonly File[]) => {
       if (disabled || !files.length) return;
+      const gen = generation.current;
       setBusy(true);
       try {
         const images: MessageAttachment[] = [];
@@ -92,7 +103,8 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
             } catch (err) {
               errors.push((err as Error).message);
             }
-          } else others.push(f);
+          } else if (imagesOnly) errors.push(notAnImage(f.name || 'That file'));
+          else others.push(f);
         }
         let picked: PickedAttachments = { attachments: [], rejected: [] };
         if (others.length) {
@@ -103,27 +115,30 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
           const missing = others.length - picked.attachments.length - picked.rejected.length;
           if (bridge?.attachDropped && missing > 0) errors.push(`${missing === 1 ? 'One item' : `${missing} items`} could not be attached (not a file on this computer).`);
         }
+        if (gen !== generation.current) return;
         add([...images, ...picked.attachments], [...errors, ...rejectedMessages(picked.rejected)]);
       } catch (err) {
-        setError(ipcErrorMessage(err));
+        if (gen === generation.current) setError(ipcErrorMessage(err));
       } finally {
         setBusy(false);
       }
     },
-    [add, disabled],
+    [add, disabled, imagesOnly],
   );
 
   const pick = useCallback(async () => {
     if (disabled) return;
+    const gen = generation.current;
     setBusy(true);
     try {
-      fromMain(await oide.invoke('dialog.pickFiles', { title: 'Attach files' }));
+      const picked = await oide.invoke('dialog.pickFiles', { title: imagesOnly ? 'Add images' : 'Attach files' });
+      if (gen === generation.current) fromMain(picked);
     } catch (err) {
       setError(`Could not attach: ${ipcErrorMessage(err)}`);
     } finally {
       setBusy(false);
     }
-  }, [disabled, fromMain]);
+  }, [disabled, fromMain, imagesOnly]);
 
   const remove = useCallback((key: string) => {
     const next = itemsRef.current.filter((i) => i.key !== key);
@@ -139,6 +154,7 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
   }, []);
 
   const clear = useCallback(() => {
+    generation.current++;
     itemsRef.current = [];
     setItems([]);
     setError(null);

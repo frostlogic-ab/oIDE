@@ -92,6 +92,16 @@ describe('boardPlanBrief', () => {
     expect(boardPlanBrief({ ...input, images: 3 })).toContain('The person attached 3 screenshots with the goal');
   });
 
+  it('asks to link the design on every card that builds it only when a design is in the context', () => {
+    const input = { board: defaultBoard(ids), boardId: 'b1', boardTitle: 'Backlog', goal: 'Build the design Checkout', projectPath: '/p' };
+    expect(boardPlanBrief(input)).not.toMatch(/designs/);
+    expect(boardPlanBrief({ ...input, designs: [] })).not.toMatch(/designs/);
+    const one = boardPlanBrief({ ...input, designs: [{ id: 'd1', title: 'Checkout' }] });
+    expect(one).toContain(`The goal's context has a design: "Checkout" (artifact id d1). Set designs on every card that builds part of it (add_card with designs: [the artifact id], or update_card)`);
+    expect(one.indexOf('artifact id d1')).toBeLessThan(one.indexOf('## How to plan'));
+    expect(boardPlanBrief({ ...input, designs: [{ id: 'd1', title: 'Checkout' }, { id: 'd2', title: 'Cart' }] })).toContain(`has designs: "Checkout" (artifact id d1), "Cart" (artifact id d2). Set designs on every card that builds part of one`);
+  });
+
   it('leaves properties out on a board without Priority or Effort', () => {
     expect(boardPlanBrief({ board: plainBoard(), boardId: 'b1', boardTitle: 'Todo', goal: 'x', projectPath: '/p' })).toContain('props: leave them out');
   });

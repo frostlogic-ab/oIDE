@@ -4,6 +4,14 @@ import { Id } from './agent.js';
 export const ArtifactKind = z.enum(['design', 'doc', 'whiteboard', 'board']);
 export type ArtifactKind = z.infer<typeof ArtifactKind>;
 
+/**
+ * What a new artifact started from (New artifact › Create, telemetry `artifact_created`): nothing
+ * (`blank`), a description or pasted/added images (`reference`), a Sketch drawn in the dialog
+ * (`sketch`), or a whiteboard's Turn into a design (`whiteboard`). The last three start the design's agent.
+ */
+export const ArtifactCreatedFrom = z.enum(['blank', 'reference', 'sketch', 'whiteboard']);
+export type ArtifactCreatedFrom = z.infer<typeof ArtifactCreatedFrom>;
+
 /* ---------------------------------------------------------------- multi-file artifacts (ADR 0014) */
 
 /** Limits for one artifact (every version is a full snapshot of its files). */

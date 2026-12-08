@@ -897,8 +897,9 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   /**
    * Plan with an agent, simulated: a planning agent (`boardPlan`) that, a moment later, adds two cards with
    * criteria to the plan column and makes the second wait for the first, through the same check main runs.
+   * As the brief asks (`boardPlanBrief`), both cards link the designs in the goal's context.
    */
-  const runPlanningAgent = (a: MockArtifact, agentId: string, goal: string) => {
+  const runPlanningAgent = (a: MockArtifact, agentId: string, goal: string, designs: string[] = []) => {
     const said = goal.replace(/\s+/g, ' ').trim().slice(0, 60);
     setTimeout(() => {
       const cur = ctx.getAgent?.(agentId) ?? agentFor.get(agentId);
@@ -919,6 +920,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         title,
         body: `## Why\n\n${why}\n\n## What to build\n\n${what}\n\n## Acceptance criteria\n\n${criteria.map((c) => `- [ ] ${c}`).join('\n')}`,
         props: { Priority: priority, Effort: effort },
+        ...(designs.length ? { designs } : {}),
       });
       const added = commit([
         card(`Design: ${said}`, 'The work needs a shape before it is built.', 'Write down the approach and the modules it touches.', ['The approach names every module that changes', 'pnpm typecheck passes'], 'P1', 'S'),
@@ -933,7 +935,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   };
 
   const handlers: ParsedHandlers = {
-    'artifacts.planBoard': ({ id, projectId, goal, attachments, mode, model }) => {
+    'artifacts.planBoard': ({ id, projectId, goal, context, attachments, mode, model }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a kanban board.`);
       // As main: it starts alongside the board's live conversations, up to the cap.
@@ -963,7 +965,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       addConversation(id, agentId);
       putAgent(summary);
       ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
-      runPlanningAgent(a, agentId, goal);
+      const designs = (context ?? []).flatMap((c) => (c.kind === 'artifact' && artifacts.get(c.id)?.meta.kind === 'design' ? [c.id] : []));
+      runPlanningAgent(a, agentId, goal, designs);
       return summary;
     },
     'agents.capture': ({ agentId, id }) => {
