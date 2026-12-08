@@ -127,6 +127,16 @@ Injected interfaces (`ports.ts`):
   is removed again. A cancelled launch never sets the status. `.oide/setup` runs again on the next
   launch until it has succeeded once (a failed or cancelled setup is not skipped by Resume; this
   is kept in memory, so it does not survive an app restart).
+- Setup (`services/agent-setup.ts`, the provider's `runSetup`): a trusted project's `.oide/setup`; when it
+  declares none, the install line for the lockfile at the new worktree's root (`default-setup.ts`, the same
+  line a base-check worktree gets: [verification › Base comparison](verification.md#not-caused-by-this-branch-the-base-comparison)),
+  e.g. `pnpm install --frozen-lockfile --prefer-offline` for a `pnpm-lock.yaml`, so the builder and the
+  gate's base run see the same `node_modules`. `"installDependencies": false` in `.oide/config.json` turns
+  the install off. Both run the same way: 30-minute timeout, output lines on the tile as `[setup] …`, the
+  status detail `Setup: running .oide/setup` or `Setup: installing dependencies (<lockfile>)`, and a
+  failure ends the launch with `Setup failed: <output tail>` and status `error`. Nothing runs for an
+  untrusted project, a reviewer (`reviewOf`), `project-folder` or `artifact-folder` agents, or a
+  worktree path that is the user's own checkout.
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
 - Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.
