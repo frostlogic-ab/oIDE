@@ -39,8 +39,8 @@ import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-
  * - `unwrap` (Ungroup): removes an element's start and end tags, keeping what is inside;
  * - `insert` (the Insert tools, Assets): writes one of the fixed templates (`designInsertKind`), or a
  *   copy of a block's own source (an element marked `data-oide-block`, on any page; the copy loses the
- *   mark and is named after the block), last inside `intoSrc`, right after `afterSrc`, or last in a
- *   page's `body`; its element is `<path>:<newId>`. Any other HTML is refused (`unsupported`);
+ *   mark and is named after the block), last inside `intoSrc`, right after `afterSrc`, right before
+ *   `beforeSrc` (an Assets drop or a placing click on the preview), or last in a page's `body`; its element is `<path>:<newId>`. Any other HTML is refused (`unsupported`);
  * - `image` (Replace image): points an `img` at an image of the design (its `srcset` goes);
  * - `block` (Make a block): sets (or with '' removes) its `data-oide-block`.
  * An image is named from the design's root (`assets/hero.png`) and written relative to the page
@@ -223,11 +223,16 @@ function fileOfRef(src: string): string | undefined {
 function refsOf(edit: DesignEdit): string[] {
   if (edit.kind === 'wrap') return edit.srcs;
   if (edit.kind === 'move') return [edit.src, (edit.beforeSrc ?? edit.intoSrc)!];
-  if (edit.kind === 'insert') return edit.intoSrc !== undefined ? [edit.intoSrc] : edit.afterSrc !== undefined ? [edit.afterSrc] : [];
+  if (edit.kind === 'insert') {
+    const anchor = insertAnchor(edit);
+    return anchor !== undefined ? [anchor] : [];
+  }
   return [edit.src];
 }
+/** The element an `insert` is placed by (inside, after or before it), or undefined at the end of a page. */
+const insertAnchor = (edit: Extract<DesignEdit, { kind: 'insert' }>): string | undefined => edit.intoSrc ?? edit.afterSrc ?? edit.beforeSrc;
 /** The file an `insert` goes into. */
-const insertFile = (edit: Extract<DesignEdit, { kind: 'insert' }>): string | undefined => edit.page ?? fileOfRef((edit.intoSrc ?? edit.afterSrc)!);
+const insertFile = (edit: Extract<DesignEdit, { kind: 'insert' }>): string | undefined => edit.page ?? fileOfRef(insertAnchor(edit)!);
 
 const IMAGE_EXT = new RegExp(`\\.(?:${DESIGN_IMAGE_EXTENSIONS.join('|')})$`, 'i');
 /** A page's reference to an image of the design (protocol `designRelativePath`). */
@@ -352,7 +357,7 @@ function intoPlace(doc: FileDoc, target: Located, skip?: number): { at: number; 
   return { at: e, pre: '', post: '', indent: null };
 }
 
-/** `insert`: a fixed template or a block's copy, inside, after an element or at the end of the page. */
+/** `insert`: a fixed template or a block's copy, inside, after or before an element, or at the end of the page. */
 function insert(doc: FileDoc, edit: Extract<DesignEdit, { kind: 'insert' }>, ctx: DesignEditContext): Refusal | null {
   const text = doc.text;
   const nl = doc.nl;
@@ -388,6 +393,16 @@ function insert(doc: FileDoc, edit: Extract<DesignEdit, { kind: 'insert' }>, ctx
     const ind = doc.indentAt(el.start);
     if (ind !== null && /^[ \t\r]*(\n|$)/.test(text.slice(el.end))) {
       pre = `${nl}${ind}`;
+      indent = ind;
+    }
+  } else if (edit.beforeSrc !== undefined) {
+    const el = doc.locate(edit.beforeSrc);
+    if (!el) return 'moved';
+    if (FIXED.test(el.tag)) return 'unsupported';
+    at = el.start;
+    const ind = doc.indentAt(el.start);
+    if (ind !== null) {
+      post = `${nl}${ind}`;
       indent = ind;
     }
   } else {
@@ -619,7 +634,7 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
   const jsxByFile = new Map<string, Array<{ index: number; line: number; column: number; edit: JsxEdit['edit'] }>>();
   const images = new Set<string>();
   edits.forEach((edit, index) => {
-    const anchor = edit.kind === 'wrap' ? undefined : edit.kind === 'insert' ? (edit.intoSrc ?? edit.afterSrc) : edit.src;
+    const anchor = edit.kind === 'wrap' ? undefined : edit.kind === 'insert' ? insertAnchor(edit) : edit.src;
     const ref = anchor === undefined ? undefined : parseSourceRef(anchor);
     // A React reference (`App.jsx:12:5`): property edits, and a template inserted into an element, in design-edits-jsx.ts.
     if (ref && 'line' in ref) {

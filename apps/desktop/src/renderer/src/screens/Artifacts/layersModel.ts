@@ -2,7 +2,8 @@
  * The Layers panel's model (screen-artifacts.md › Layers panel), as pure helpers over the frame's
  * `oide-tree` (its elements in document order, each with a depth):
  * - `treeShape`: each row's parent and children;
- * - `visibleRows`: the rows shown with some collapsed;
+ * - `visibleRows`: the rows shown with some collapsed; `filterRows`: those the filter finds;
+ * - `rangeRows`: a Shift+click range of shown rows;
  * - `planAction` / `planDrop`: what a Layers action or a drop in the tree changes, as a structural
  *   edit of one element (`StructureOp`), or why it can't.
  */
@@ -51,6 +52,34 @@ export function visibleRows(nodes: readonly PreviewTreeNode[], shape: TreeShape,
   walk(shape.top);
   return out;
 }
+
+/**
+ * Layers › the filter: the rows whose name, tag or kind holds `query` (case-insensitive), with their
+ * ancestors (for context, shown open), in document order. `match` says which rows matched themselves.
+ */
+export function filterRows(nodes: readonly PreviewTreeNode[], shape: TreeShape, query: string): { rows: number[]; match: Set<number> } {
+  const q = query.trim().toLowerCase();
+  const match = new Set<number>();
+  if (!q) return { rows: [], match };
+  const keep = new Set<number>();
+  nodes.forEach((n, i) => {
+    if (![n.name, n.tag, n.kind].some((t) => t.toLowerCase().includes(q))) return;
+    match.add(i);
+    for (let p: number = i; p !== -1 && !keep.has(p); p = shape.parent[p] ?? -1) keep.add(p);
+  });
+  return { rows: [...keep].sort((a, b) => a - b), match };
+}
+
+/** Shift+click: the shown rows from `anchor` to `to` (both in), ordered so `to` comes last; just `to` when the anchor is not shown. */
+export function rangeRows(rows: readonly number[], anchor: number | null, to: number): number[] {
+  const a = anchor === null ? -1 : rows.indexOf(anchor);
+  const b = rows.indexOf(to);
+  if (a === -1 || b === -1) return [to];
+  return a <= b ? rows.slice(a, b + 1) : rows.slice(b, a + 1).reverse();
+}
+
+/** The rows that hold other rows (Alt+click on a chevron opens or closes them all). */
+export const branchRows = (shape: TreeShape): number[] => shape.children.flatMap((kids, i) => (kids.length ? [i] : []));
 
 /** The row's ancestors, nearest first. */
 export function ancestorsOf(shape: TreeShape, i: number): number[] {

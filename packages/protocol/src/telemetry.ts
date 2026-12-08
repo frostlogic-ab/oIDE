@@ -1167,14 +1167,17 @@ export const TELEMETRY_EVENTS = {
   design_layers_action: def({
     from: 'renderer',
     question:
-      "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename) and hide elements in the preview, and which actions do they use? Never the elements, their names or the design.",
-    props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide']) }),
+      "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename), hide elements in the preview (and show them all again), filter the list and select ranges of rows, and which actions do they use? Never the elements, their names, the filter text or the design.",
+    props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide', 'show_all', 'filter', 'range_select']) }),
   }),
   design_insert: def({
     from: 'renderer',
     question:
-      "Do people add things to a design by hand (the Insert tools: a frame, text, an image, a button, a field, a divider; a reusable block from Assets) and replace images or make blocks, and which do they use? Never the content, file names, block names or the design.",
-    props: z.object({ what: z.enum(['frame', 'text', 'image', 'button', 'input', 'divider', 'block', 'replace_image', 'make_block']) }),
+      "Do people add things to a design by hand (the Insert tools: a frame, text, an image, a button, a field, a divider; a reusable block from Assets), and where (at the selection, where they drop or click, at the end of the page); and do they replace images and make, rename or unmark blocks? Never the content, file names, block names or the design.",
+    props: z.object({
+      what: z.enum(['frame', 'text', 'image', 'button', 'input', 'divider', 'block', 'replace_image', 'make_block', 'rename_block', 'unblock']),
+      place: z.enum(['selection', 'drop', 'click', 'end']).optional(),
+    }),
   }),
   design_canvas_action: def({
     from: 'renderer',

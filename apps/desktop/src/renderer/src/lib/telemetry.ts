@@ -201,7 +201,7 @@ export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
 export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes' | 'layers' | 'insert';
 
 /** A Layers panel action (`design_layers_action`). */
-export type DesignLayersAction = 'duplicate' | 'delete' | 'group' | 'ungroup' | 'move_up' | 'move_down' | 'drag' | 'rename' | 'hide';
+export type DesignLayersAction = 'duplicate' | 'delete' | 'group' | 'ungroup' | 'move_up' | 'move_down' | 'drag' | 'rename' | 'hide' | 'show_all' | 'filter' | 'range_select';
 
 /** One Layers panel action: restructure (pending like every direct edit) or hide in the preview. Never the element, its name or the design. */
 export function trackDesignLayersAction(action: DesignLayersAction): void {
@@ -210,12 +210,14 @@ export function trackDesignLayersAction(action: DesignLayersAction): void {
 }
 
 /** What the Insert tools and Assets add or change (`design_insert`). */
-export type DesignInsertWhat = 'frame' | 'text' | 'image' | 'button' | 'input' | 'divider' | 'block' | 'replace_image' | 'make_block';
+export type DesignInsertWhat = 'frame' | 'text' | 'image' | 'button' | 'input' | 'divider' | 'block' | 'replace_image' | 'make_block' | 'rename_block' | 'unblock';
+/** Where an insert went: by the selection, where it was dropped or clicked, at the end of the page. */
+export type DesignInsertPlace = 'selection' | 'drop' | 'click' | 'end';
 
-/** One insert (a tool, a block or an image from Assets), an image replaced or a block made. Never the content, names or the design. */
-export function trackDesignInsert(what: DesignInsertWhat): void {
+/** One insert (a tool, a block or an image from Assets) and where it went, an image replaced, or a block made, renamed or unmarked. Never the content, names or the design. */
+export function trackDesignInsert(what: DesignInsertWhat, place?: DesignInsertPlace): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'design_insert', props: { what } });
+  send({ type: 'event', name: 'design_insert', props: { what, ...(place ? { place } : {}) } });
 }
 
 /** A gesture on the design canvas (`design_canvas_action`). */
