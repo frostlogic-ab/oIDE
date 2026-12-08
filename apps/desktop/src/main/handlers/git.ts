@@ -162,7 +162,7 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     if (!agent.review?.evidence?.some((e) => e.id === id)) throw new IpcError('This screenshot is not on the review of this agent.', 'not_found');
     const shot = await s.capture.read(agentId, id);
     if (!shot) throw new IpcError('This screenshot is no longer available.', 'not_found');
-    return { mediaType: 'image/png' as const, dataBase64: shot.png.toString('base64'), width: shot.width, height: shot.height };
+    return { mediaType: 'image/png' as const, dataBase64: shot.png.toString('base64'), width: shot.width, height: shot.height, ...(shot.pageWidth ? { pageWidth: shot.pageWidth } : {}) };
   });
   // Review › Compare with design (ADR 0041 amendment): the designs linked on the agent's card, and one
   // of them rendered at a screenshot's width. Only a design linked on that agent's own card.

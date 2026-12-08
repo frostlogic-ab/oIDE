@@ -14,6 +14,7 @@ import { SummaryPanel } from './SummaryPanel';
 import { parseHunks, reverseApply, sidesFromHunks } from './diff';
 import ReviewScreen from './index';
 import { UnifiedDiff } from './UnifiedDiff';
+import { pageFromCaption } from './DesignCompare';
 import { gateNotApplying } from './verification';
 
 afterEach(cleanup);
@@ -186,7 +187,8 @@ describe('Review screen evidence (ADR 0041)', () => {
       const a = useAgents.getState().byId['a-webhook']!;
       useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));
       invoke.mockImplementation(async (command, input) => {
-        if (command === 'review.evidence') return { mediaType: 'image/png', dataBase64: PNG, width: 390, height: 844 } as never;
+        // A 2x display: the PNG is 780 pixels wide, the page was captured 390 CSS pixels wide.
+        if (command === 'review.evidence') return { mediaType: 'image/png', dataBase64: PNG, width: 780, height: 1688, pageWidth: 390 } as never;
         if (command === 'review.designs') return designs as never;
         if (command === 'review.designShot') return { mediaType: 'image/png', dataBase64: DESIGN_PNG, width: 390, height: 900, version: 7 } as never;
         return real(command, input as never);
@@ -204,10 +206,13 @@ describe('Review screen evidence (ADR 0041)', () => {
     });
 
     it("shows the screenshot and the design rendered at the screenshot's width, with its version, and switches to Overlay", async () => {
-      const { invoke, block } = await open([{ status: 'available', id: 'art-d1', title: 'Settings', version: 7 }]);
+      const { invoke, block } = await open([{ status: 'available', id: 'art-d1', title: 'Settings', version: 7, pages: ['index.html', 'pages/billing.html', 'pages/settings.html'] }]);
       fireEvent.click(await within(block).findByRole('button', { name: 'Compare with design: Settings: matches pages/settings.html' }));
       const dialog = await screen.findByRole('dialog', { name: 'Compare with design' });
-      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390 }));
+      // The page the caption names, at the CSS width the screenshot was captured at (not the PNG's 780).
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390, page: 'pages/settings.html' }));
+      const pagePicker = within(dialog).getByRole('combobox', { name: 'Page' }) as HTMLSelectElement;
+      expect(pagePicker.value).toBe('pages/settings.html');
       // Both images, side by side, and the design's version.
       expect(within(dialog).getByRole('img', { name: 'Built: Settings: matches pages/settings.html' }).getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
       expect((await within(dialog).findByRole('img', { name: 'Design v7' })).getAttribute('src')).toBe(`data:image/png;base64,${DESIGN_PNG}`);
@@ -230,6 +235,21 @@ describe('Review screen evidence (ADR 0041)', () => {
 
       fireEvent.click(within(dialog).getByRole('radio', { name: 'Side by side' }));
       expect(within(dialog).getByTestId('compare-side-by-side')).toBeTruthy();
+
+      // Another page of the design; the entry renders as the preview opens it (no page).
+      fireEvent.change(pagePicker, { target: { value: 'pages/billing.html' } });
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390, page: 'pages/billing.html' }));
+      fireEvent.change(pagePicker, { target: { value: 'index.html' } });
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390 }));
+    });
+
+    it('reads the design page out of the caption', () => {
+      const pages = ['index.html', 'pages/settings.html', 'settings.html', 'pages/billing.html'];
+      expect(pageFromCaption('Settings: matches pages/settings.html', pages)).toBe('pages/settings.html');
+      expect(pageFromCaption('Matches settings.html.', pages)).toBe('settings.html');
+      expect(pageFromCaption('Billing (billing.html)', pages)).toBe('pages/billing.html');
+      expect(pageFromCaption('The home page', pages)).toBeUndefined();
+      expect(pageFromCaption('mysettings.html', pages)).toBeUndefined();
     });
 
     it('says so when the linked design was deleted or is not visible, and never asks main to render it', async () => {

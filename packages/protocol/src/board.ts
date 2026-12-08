@@ -1450,6 +1450,16 @@ export const CRITERIA_LINE = 'The acceptance criteria above are how this work wi
 export const FOUND_ON_THE_WAY_LINE =
   "If you find a problem this card did not cause (a flaky test, a bug elsewhere, a slow suite), do not fix it in this branch: file it with oIDE's propose_card tool (title, why, evidence) and carry on. Fix it here only when this card cannot pass without it, and then propose the card as well.";
 
+/**
+ * The card a goal written by `goalForCard` names (its `board_read {"id","cardId"}` line), or undefined.
+ * Main uses it only to word an agent's prompt before the agent is linked to its card (the link is made
+ * a moment after a person starts it from the card); never to grant access to anything.
+ */
+export function cardRefOfGoal(goal: string): { boardId: string; cardId: string } | undefined {
+  const m = /Read the card in full with oIDE's board_read tool \{"id":"([A-Za-z0-9._-]{1,128})","cardId":"([A-Za-z0-9_-]{1,64})"\}/.exec(goal);
+  return m ? { boardId: m[1]!, cardId: m[2]! } : undefined;
+}
+
 /** The brief's line for one linked design (`goalForCard`). */
 export function designLine(d: { id: string; title: string }, approvedOnly = false): string {
   const title = d.title.replace(/\s+/g, ' ').trim().slice(0, 200);

@@ -44,7 +44,8 @@ export function EvidenceBlock({ agent }: { agent: AgentSummary }) {
         .then((img) => {
           if (!live) return;
           const image: ImageAttachment = { kind: 'image', mediaType: img.mediaType, dataBase64: img.dataBase64, name: shotName(e, i) };
-          setShots((s) => ({ ...s, [e.id]: { state: 'ready', image, width: img.width ?? 0, height: img.height ?? 0 } }));
+          // The CSS width the page was captured at (the PNG can be wider on a scaled display): the design renders at it.
+          setShots((s) => ({ ...s, [e.id]: { state: 'ready', image, width: img.pageWidth ?? img.width ?? 0, height: img.height ?? 0 } }));
         })
         .catch((err: unknown) => {
           if (live) setShots((s) => ({ ...s, [e.id]: { state: 'missing', message: ipcErrorMessage(err) } }));
@@ -120,7 +121,7 @@ export function EvidenceBlock({ agent }: { agent: AgentSummary }) {
       {comparing !== null && compared?.state === 'ready' && (
         <DesignCompareDialog
           agentId={agent.id}
-          shot={{ name: shotName(evidence[comparing]!, comparing), dataBase64: compared.image.dataBase64, width: compared.width, height: compared.height }}
+          shot={{ name: shotName(evidence[comparing]!, comparing), caption: evidence[comparing]!.caption, dataBase64: compared.image.dataBase64, width: compared.width, height: compared.height }}
           designs={designs}
           onClose={() => setComparing(null)}
         />

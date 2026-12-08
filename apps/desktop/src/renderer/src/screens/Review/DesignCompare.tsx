@@ -8,7 +8,10 @@ import { trackDesignCompareOpened } from '../../lib/telemetry';
 /** One screenshot of the review, ready to compare: its image and its pixel size. */
 export interface CompareShot {
   name: string;
+  /** The agent's caption: the builder names the design page it matches there ("Settings: matches pages/settings.html"). */
+  caption: string;
   dataBase64: string;
+  /** The CSS width the page was captured at: the design renders at the same width. */
   width: number;
   height: number;
 }
@@ -30,6 +33,27 @@ export function designUnavailable(d: ReviewDesign): string | undefined {
 /** The width the design renders at: the screenshot's, within what a capture takes. */
 function renderWidth(w: number): number {
   return Math.round(Math.min(EVIDENCE_LIMITS.maxWidth, Math.max(EVIDENCE_LIMITS.minWidth, w)));
+}
+
+/**
+ * The design page a caption names (the builder captions each screenshot with the page it matches), or
+ * undefined: the longest of `pages` written whole in the caption, else the one whose file name is.
+ */
+export function pageFromCaption(caption: string, pages: readonly string[]): string | undefined {
+  const named = (p: string) => {
+    let from = 0;
+    for (let i = caption.indexOf(p, from); i >= 0; i = caption.indexOf(p, from)) {
+      const before = caption[i - 1] ?? ' ';
+      const after = caption[i + p.length] ?? ' ';
+      if (!/[\w./-]/.test(before) && !/[\w/-]/.test(after)) return true;
+      from = i + 1;
+    }
+    return false;
+  };
+  const whole = [...pages].sort((a, b) => b.length - a.length).find(named);
+  if (whole) return whole;
+  const byName = pages.filter((p) => p.includes('/') && named(p.slice(p.lastIndexOf('/') + 1)));
+  return byName.length === 1 ? byName[0] : undefined;
 }
 
 /** The name a design shows under in the picker. */
@@ -54,6 +78,12 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
   const [image, setImage] = useState<DesignImage>({ state: 'loading' });
   const design = designs.find((d) => d.id === designId) ?? first;
   const unavailable = design ? designUnavailable(design) : 'This card links no design.';
+  const pages = design?.status === 'available' ? design.pages : [];
+  // The page the caption names, else the entry; the person can pick another.
+  const [pagePick, setPagePick] = useState<{ designId: string; page: string } | null>(null);
+  const page = pagePick && pagePick.designId === design?.id && pages.includes(pagePick.page) ? pagePick.page : (pageFromCaption(shot.caption, pages) ?? pages[0]);
+  // The entry is rendered as the design preview opens it (a React design on its generated page).
+  const pageArg = page && page !== pages[0] ? { page } : {};
 
   useEffect(() => trackDesignCompareOpened('side_by_side'), []);
 
@@ -62,7 +92,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
     let live = true;
     setImage({ state: 'loading' });
     oide
-      .invoke('review.designShot', { agentId, artifactId: design.id, width: renderWidth(shot.width) })
+      .invoke('review.designShot', { agentId, artifactId: design.id, width: renderWidth(shot.width), ...pageArg })
       .then((img) => {
         if (live) setImage({ state: 'ready', dataBase64: img.dataBase64, version: img.version });
       })
@@ -73,7 +103,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the design, its version and the width name the image
-  }, [agentId, design?.id, design?.status === 'available' ? design.version : -1, shot.width]);
+  }, [agentId, design?.id, design?.status === 'available' ? design.version : -1, shot.width, page]);
 
   const changeMode = (m: DesignCompareMode) => {
     if (m === mode) return;
@@ -113,6 +143,18 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
                 {designs.map((d, i) => (
                   <option key={d.id} value={d.id}>
                     {designLabel(d, i)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {pages.length > 1 && design && (
+            <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
+              Page
+              <select value={page} onChange={(e) => setPagePick({ designId: design.id, page: e.target.value })} className="h-[28px] max-w-[260px] rounded-[6px] border border-line-3 bg-chrome text-ink text-[12px] font-mono px-2">
+                {pages.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
                   </option>
                 ))}
               </select>

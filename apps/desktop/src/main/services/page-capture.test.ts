@@ -117,6 +117,10 @@ describe('PageCaptureService (ADR 0041)', () => {
     expect(await capture.checkEvidence('agt-1', [{ id: out.id }])).toEqual([{ id: out.id, caption: 'Settings page' }]);
     expect(await capture.checkEvidence('agt-1', [{ id: out.id, caption: 'Own words' }, { id: out.id }])).toEqual([{ id: out.id, caption: 'Own words' }]);
     expect((await capture.read('agt-1', out.id))?.width).toBe(128);
+    // The CSS width it was rendered at is kept beside the PNG (Review › Compare with design renders the design at it).
+    expect((await capture.read('agt-1', out.id))?.pageWidth).toBe(EVIDENCE_LIMITS.defaultWidth);
+    const phone = await capture.capture('agt-1', { url: `${base}/`, width: 390 });
+    expect(await capture.read('agt-1', phone.id)).toMatchObject({ width: 39, pageWidth: 390 });
   });
 
   it('follows a redirect within the first origin', async () => {

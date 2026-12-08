@@ -551,7 +551,6 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     files: (id) => artifacts.files(id),
     previewUrl: (meta) => previewUrlOf(meta),
     ...(platform.captureArtifactPage ? { render: platform.captureArtifactPage } : {}),
-    linkedOnSomeCard: async (id) => (await artifacts.cardsLinking(id, 1)).length > 0,
     log: ctx.log,
   });
   const mcp = new OideMcpServer({
@@ -923,12 +922,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
   // The builder's contract names the designs on its card (ADR 0041 amendment "Review compares with the design").
-  agents.linkedDesigns = (spec, agentId) =>
-    designCompare.forBuilder(
-      agentId,
-      spec.projectId,
-      (spec.context ?? []).flatMap((c) => (c.kind === 'artifact' ? [c.id] : [])),
-    );
+  agents.linkedDesigns = (spec, agentId) => designCompare.forBuilder(agentId, spec);
   // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends
   // (its top-level result) or its process ends (Stop, Pause, a crash). Not on user text: the CLI writes
   // some itself mid-turn (auto-compaction, interrupts).

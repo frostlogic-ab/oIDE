@@ -1,5 +1,5 @@
-import { EVIDENCE_LIMITS, cardDesigns, type ArtifactFile, type ArtifactMeta, type DesignShot, type KanbanBoard, type ReviewDesign } from '@oide/protocol';
-import { designPageUrl } from './artifact-capture.js';
+import { EVIDENCE_LIMITS, cardDesigns, cardRefOfGoal, isSafeArtifactPath, type ArtifactFile, type ArtifactMeta, type DesignShot, type KanbanBoard, type ReviewDesign } from '@oide/protocol';
+import { DESIGN_PAGE, designPageUrl } from './artifact-capture.js';
 import { pngSize, type CapturePageFn } from './page-capture.js';
 
 /**
@@ -48,8 +48,6 @@ export interface DesignCompareDeps {
   previewUrl(meta: ArtifactMeta): string;
   /** Renders an `oide-artifact://` page (desktop only, `captureArtifactPage`). None: no compare. */
   render?: CapturePageFn;
-  /** Whether any board card links this design (`ArtifactStore.cardsLinking`): see `forBuilder`. */
-  linkedOnSomeCard?(id: string): Promise<boolean>;
   log?: { warn(msg: string, err?: unknown): void };
 }
 
@@ -69,7 +67,7 @@ export class DesignCompareService {
     return !!this.d.render;
   }
 
-  /** The designs linked on this agent's cards, in link order, each available, deleted or hidden. */
+  /** The designs linked on this agent's cards, in link order, each available (with its pages), deleted or hidden. */
   async designs(agentId: string): Promise<ReviewDesign[]> {
     const out: ReviewDesign[] = [];
     const seen = new Set<string>();
@@ -82,7 +80,7 @@ export class DesignCompareService {
         if (meta?.kind === 'whiteboard') continue;
         if (!meta) out.push({ status: 'deleted', id });
         else if (!this.visible(meta, projectId)) out.push({ status: 'hidden', id });
-        else out.push({ status: 'available', id, title: meta.title.slice(0, 500), version: meta.version });
+        else out.push({ status: 'available', id, title: meta.title.slice(0, 500), version: meta.version, pages: await this.pages(meta) });
       }
     }
     return out;
@@ -90,20 +88,32 @@ export class DesignCompareService {
 
   /**
    * The designs a builder's contract names (args.ts `designCaptureContract`): the available designs on
-   * its card. An agent a person just started from a card is linked to it a moment after it starts, so
-   * until the board-follow index has that link, a design context chip of its project that a card links
-   * stands in (Start an agent adds the card's designs as chips).
+   * its card. A person's Start an agent links the agent to its card a moment after it starts, so until
+   * the board-follow index has that link, the card its own goal names (`cardRefOfGoal`, the line
+   * `goalForCard` writes) stands in, read now and on a board of its project. Only the prompt's wording
+   * depends on this; Review (`designs`, `shot`) goes by the agent's linked card alone.
    */
-  async forBuilder(agentId: string, projectId: string, contextIds: readonly string[]): Promise<string[]> {
+  async forBuilder(agentId: string, spec: { projectId: string; goal: string }): Promise<string[]> {
     const fromCard = (await this.designs(agentId)).flatMap((d) => (d.status === 'available' ? [d.id] : []));
-    if (fromCard.length || !this.d.linkedOnSomeCard) return fromCard;
-    const out: string[] = [];
-    for (const id of new Set(contextIds)) {
-      const meta = this.d.meta(id);
-      if (!meta || !this.visible(meta, projectId)) continue;
-      if (await this.d.linkedOnSomeCard(id).catch(() => false)) out.push(id);
-    }
-    return out;
+    if (fromCard.length) return fromCard;
+    const ref = cardRefOfGoal(spec.goal);
+    if (!ref) return [];
+    const read = await this.d.readBoard(ref.boardId).catch(() => undefined);
+    if (!read || (read.meta.projectId && read.meta.projectId !== spec.projectId)) return [];
+    const card = read.board.cards.find((c) => c.id === ref.cardId);
+    return card
+      ? cardDesigns(card).filter((id) => {
+          const meta = this.d.meta(id);
+          return !!meta && this.visible(meta, read.meta.projectId);
+        })
+      : [];
+  }
+
+  /** A design's pages for the picker: its entry, then its other .html and .svg files (at most 50). */
+  private async pages(meta: ArtifactMeta): Promise<string[]> {
+    const files = await this.d.files(meta.id).catch((): ArtifactFile[] => []);
+    const rest = files.map((f) => f.path).filter((p) => p !== meta.entry && DESIGN_PAGE.test(p) && isSafeArtifactPath(p) && p.length <= 512);
+    return [meta.entry, ...rest.sort((a, b) => a.localeCompare(b))].slice(0, 50);
   }
 
   /** The design `artifactId`, linked on this agent's card, rendered `width` CSS pixels wide (whole page). */

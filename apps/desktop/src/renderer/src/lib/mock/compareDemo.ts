@@ -84,7 +84,7 @@ export function withCompareDemo(bridge: OideBridge, agentId: string): OideBridge
       const s = SHOTS.find((x) => x.id === i.id);
       if (s) return { mediaType: 'image/png', dataBase64: draw(s.id, s.width, s.height, true), width: s.width, height: s.height } as CommandOutput<K>;
     }
-    if (command === 'review.designs' && i?.agentId === agentId) return [{ status: 'available', id: 'art-webhook-design', title: 'Webhook settings', version: 7 }] as CommandOutput<K>;
+    if (command === 'review.designs' && i?.agentId === agentId) return [{ status: 'available', id: 'art-webhook-design', title: 'Webhook settings', version: 7, pages: ['index.html'] }] as CommandOutput<K>;
     if (command === 'review.designShot' && i?.agentId === agentId) {
       const w = Number(i.width);
       const h = w < 600 ? 844 : 800;

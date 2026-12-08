@@ -77,11 +77,11 @@ describe('DesignCompareService (Review › Compare with design)', () => {
   it("lists the designs linked on the agent's card: available with title and version, deleted, hidden; never a whiteboard", async () => {
     const { svc } = world();
     expect(await svc.designs('ag1')).toEqual([
-      { status: 'available', id: 'art-a', title: 'Title of art-a', version: 7 },
-      { status: 'available', id: 'art-free', title: 'Title of art-free', version: 2 },
+      { status: 'available', id: 'art-a', title: 'Title of art-a', version: 7, pages: ['index.html', 'pages/settings.html'] },
+      { status: 'available', id: 'art-free', title: 'Title of art-free', version: 2, pages: ['index.html'] },
       { status: 'hidden', id: 'art-other' },
       { status: 'deleted', id: 'art-gone' },
-      { status: 'available', id: 'art-repo', title: 'Title of art-repo', version: 7 },
+      { status: 'available', id: 'art-repo', title: 'Title of art-repo', version: 7, pages: ['index.html'] },
     ]);
     expect(await svc.designs('ag3')).toEqual([]);
   });
@@ -129,21 +129,20 @@ describe('DesignCompareService (Review › Compare with design)', () => {
     expect(renders).toHaveLength(3);
   });
 
-  it("names the card's available designs for the builder's contract; before the card link is indexed, a linked design chip stands in", async () => {
+  it("names the card's available designs for the builder's contract; before the agent is linked, only the card its own goal names", async () => {
     const { svc } = world();
-    expect(await svc.forBuilder('ag1', 'p1', [])).toEqual(['art-a', 'art-free', 'art-repo']);
-    // ag3 is on no card yet: only a design chip of its project that some card links counts.
-    const linked = new DesignCompareService({
-      cardsOf: () => [],
-      readBoard: async () => undefined,
-      meta: (id) => ({ 'art-a': meta('art-a', 'design', { projectId: 'p1' }), 'art-x': meta('art-x', 'design', { projectId: 'p1' }), 'art-other': meta('art-other', 'design', { projectId: 'p2' }), 'art-doc': meta('art-doc', 'doc') })[id],
-      trusted: () => true,
-      files: async () => [],
-      previewUrl: (m) => `oide-artifact://${m.id}/${m.entry}`,
-      linkedOnSomeCard: async (id) => id !== 'art-x',
-    });
-    expect(await linked.forBuilder('ag3', 'p1', ['art-a', 'art-x', 'art-other', 'art-doc', 'art-gone'])).toEqual(['art-a']);
-    expect(await linked.forBuilder('ag3', 'p1', [])).toEqual([]);
+    const goal = (boardId: string, cardId: string) => `Do it.
+
+This task is a ticket on a board. Read the card in full with oIDE's board_read tool {"id":"${boardId}","cardId":"${cardId}"}.`;
+    expect(await svc.forBuilder('ag1', { projectId: 'p1', goal: 'anything' })).toEqual(['art-a', 'art-free', 'art-repo']);
+    // ag3 is on no card yet: the card named in its goal (on a board of its project) counts.
+    expect(await svc.forBuilder('ag3', { projectId: 'p1', goal: goal('art-board', 'c2') })).toEqual(['art-other2']);
+    // No card named, an unknown card, or a board of another project: nothing.
+    expect(await svc.forBuilder('ag3', { projectId: 'p1', goal: 'Build the settings page like the design art-a.' })).toEqual([]);
+    expect(await svc.forBuilder('ag3', { projectId: 'p1', goal: goal('art-board', 'c9') })).toEqual([]);
+    expect(await svc.forBuilder('ag3', { projectId: 'p2', goal: goal('art-board', 'c2') })).toEqual([]);
+    // The goal never opens Review: only the agent's linked card does.
+    expect(await svc.designs('ag3')).toEqual([]);
   });
 
   it('is unavailable without a renderer (web mode)', async () => {

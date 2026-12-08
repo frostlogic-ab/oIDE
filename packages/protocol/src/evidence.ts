@@ -44,6 +44,12 @@ export const EvidenceImage = z.object({
   dataBase64: z.string().min(4),
   width: z.number().int().nonnegative().optional(),
   height: z.number().int().nonnegative().optional(),
+  /**
+   * The width in CSS pixels the page was rendered at (what `capture_page` was asked for). The PNG can be
+   * wider (a display scaled above 100%) or narrower (scaled down to fit the size limit). Missing for
+   * captures stored before it was kept.
+   */
+  pageWidth: z.number().int().positive().optional(),
 });
 export type EvidenceImage = z.infer<typeof EvidenceImage>;
 
@@ -102,7 +108,14 @@ export function screenshotsLabel(n: number): string {
  * of an untrusted project, or not a design). Only `available` ones can be rendered.
  */
 export const ReviewDesign = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('available'), id: z.string().min(1).max(128), title: z.string().max(500), version: z.number().int().nonnegative() }),
+  z.object({
+    status: z.literal('available'),
+    id: z.string().min(1).max(128),
+    title: z.string().max(500),
+    version: z.number().int().nonnegative(),
+    /** Its pages: the entry first, then the other .html and .svg files of its current version (at most 50). */
+    pages: z.array(z.string().max(512)).max(50),
+  }),
   z.object({ status: z.enum(['deleted', 'hidden']), id: z.string().min(1).max(128) }),
 ]);
 export type ReviewDesign = z.infer<typeof ReviewDesign>;

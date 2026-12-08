@@ -79,6 +79,8 @@ interface StoredMeta {
   caption: string;
   width: number;
   height: number;
+  /** The CSS width the page was rendered at (the PNG's own width can differ: display scale, fit to the size limit). */
+  pageWidth?: number;
   createdAt: number;
 }
 
@@ -192,7 +194,7 @@ export class PageCaptureService {
     try {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, `${id}.png`), out.png, { mode: 0o600 });
-      const meta: StoredMeta = { caption, width: size.width, height: size.height, createdAt: Date.now() };
+      const meta: StoredMeta = { caption, width: size.width, height: size.height, pageWidth: req.width, createdAt: Date.now() };
       await writeFile(join(dir, `${id}.json`), JSON.stringify(meta), { mode: 0o600 });
     } catch (err) {
       this.o.log?.warn('could not store a page capture', err);
@@ -231,13 +233,17 @@ export class PageCaptureService {
   }
 
   /** One screenshot of the agent, checked as a PNG, or undefined when it is not (or no longer) there. */
-  async read(agentId: string, id: string): Promise<{ png: Buffer; width: number; height: number } | undefined> {
+  async read(agentId: string, id: string): Promise<{ png: Buffer; width: number; height: number; pageWidth?: number } | undefined> {
     if (!EvidenceId.safeParse(id).success) return undefined;
     const dir = this.dirOf(agentId);
     const png = await readFile(join(dir, `${id}.png`)).catch(() => undefined);
     if (!png) return undefined;
     const size = pngSize(png);
-    return size ? { png, ...size } : undefined;
+    if (!size) return undefined;
+    // The CSS width it was rendered at, when its metadata says so (a number within the capture limits).
+    const w = (await this.meta(dir, id))?.pageWidth;
+    const pageWidth = typeof w === 'number' && Number.isInteger(w) && w >= EVIDENCE_LIMITS.minWidth && w <= EVIDENCE_LIMITS.maxWidth ? w : undefined;
+    return { png, ...size, ...(pageWidth ? { pageWidth } : {}) };
   }
 
   /**
