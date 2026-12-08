@@ -15,3 +15,4 @@ export * from './board-approvals.js';
 export { pathKey } from './util.js';
 export * from './schemas.js';
 export * from './artifact-files.js';
+export * from './design-rules.js';

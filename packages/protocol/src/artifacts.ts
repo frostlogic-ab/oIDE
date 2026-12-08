@@ -44,6 +44,61 @@ export function isSafeArtifactPath(p: string): boolean {
 export const ArtifactPath = z.string().refine(isSafeArtifactPath, 'Not a valid file path inside an artifact');
 export type ArtifactPath = z.infer<typeof ArtifactPath>;
 
+/* ------------------------------------------------------------------ design rules */
+
+/**
+ * A file of a project named by its path relative to the project root (a design's rules file): relative,
+ * forward slashes, no empty, `.` or `..` segments, no `.git` segment, no drive letter, no control
+ * characters or `<>:"|?*\`, no segment ending in a dot or space or named like a Windows device, no
+ * `~<digit>` (an 8.3 short name), at most 32 deep and 1024 characters. Main still resolves it (and
+ * its links) and checks it sits inside the project before using it.
+ */
+export function isSafeProjectFilePath(p: string): boolean {
+  if (typeof p !== 'string' || p.length === 0 || p.length > 1024) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f<>:"|?*\\]/.test(p)) return false;
+  if (p.startsWith('/')) return false;
+  const parts = p.split('/');
+  if (parts.length > 32) return false;
+  return parts.every((s) => s && s !== '.' && s !== '..' && s.toLowerCase() !== '.git' && !/[. ]$/.test(s) && !WINDOWS_RESERVED.test(s) && !/~\d/.test(s));
+}
+
+export const ProjectFilePath = z.string().refine(isSafeProjectFilePath, 'Not a file path inside the project');
+export type ProjectFilePath = z.infer<typeof ProjectFilePath>;
+
+/**
+ * Where a design's rules come from (artifacts.md › Design rules): a doc artifact (read with
+ * `artifacts_read`) or a file of the project (relative to its root, read with Read). The agent of a
+ * design reads them first and follows them. A project's default (`.oide/config.json` › `designRules`)
+ * is one of the two; a design's own choice wins, and `none` on a design turns the default off for it.
+ */
+export const DesignRulesSource = z.discriminatedUnion('source', [
+  z.object({ source: z.literal('artifact'), artifactId: Id }),
+  z.object({ source: z.literal('project_file'), path: ProjectFilePath }),
+]);
+export type DesignRulesSource = z.infer<typeof DesignRulesSource>;
+
+/** A design's own choice: a source, or `none` (no rules, not even the project's default). */
+export const DesignRules = z.discriminatedUnion('source', [...DesignRulesSource.options, z.object({ source: z.literal('none') })]);
+export type DesignRules = z.infer<typeof DesignRules>;
+
+/** Lenient on disk: a value that is not valid (a hand edit, a newer oIDE) is dropped, never fails the file. */
+export const lenientOptional = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (schema.safeParse(v).success ? v : undefined), schema.optional());
+
+/**
+ * The rules a design follows: its own choice, else the project's default. `none` (or nothing at all)
+ * is `undefined`. `projectDefault` says the source came from the project.
+ */
+export function effectiveDesignRules(own: DesignRules | undefined, projectDefault: DesignRulesSource | undefined): { rules: DesignRulesSource; projectDefault: boolean } | undefined {
+  if (own) return own.source === 'none' ? undefined : { rules: own, projectDefault: false };
+  return projectDefault ? { rules: projectDefault, projectDefault: true } : undefined;
+}
+
+/** File name of a project path (`docs/wiki/pages/design-system.md` → `design-system.md`), for the chip. */
+export function designRulesFileName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
 /** One file of an artifact version, as listed by `artifacts.files` and the MCP `artifacts_read`. */
 export const ArtifactFile = z.object({
   path: ArtifactPath,
@@ -112,6 +167,11 @@ export const ArtifactMeta = z.object({
    * still decides the storage format; the extension's viewer iframe shows and edits the content.
    */
   type: z.string().max(300).optional(),
+  /**
+   * Design rules of a design (artifacts.md › Design rules): a doc artifact or a project file its agent
+   * reads first and follows, or `none` to turn the project's default off. Unset: the project's default.
+   */
+  designRules: lenientOptional(DesignRules),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
