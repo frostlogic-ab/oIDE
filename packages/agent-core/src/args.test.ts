@@ -678,6 +678,24 @@ describe('artifact agent contract', () => {
     expect(artifactContract({ ...base, kind: 'board' })).not.toMatch(/artifact_capture/);
   });
 
+  it("explains variations (variants/<name>/index.html, a README one-liner, entry untouched) in a design's contract only", () => {
+    const base = { agentName: 'Edit Site', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-1', routed: false };
+    const design = artifactContract({ ...base, kind: 'design' });
+    expect(design).toContain('- Variations: when the user asks for variations, alternatives or directions, leave the entry file untouched');
+    expect(design).toContain('variants/<name>/index.html (or variants/<name>.jsx for a React design)');
+    expect(design).toContain('Describe each in one line in variants/<name>/README.md.');
+    expect(design).toContain('do not move a variant over the entry yourself unless asked');
+    for (const kind of ['doc', 'whiteboard', 'board', undefined]) {
+      expect(artifactContract({ ...base, ...(kind ? { kind } : {}) }), String(kind)).not.toMatch(/Variations|variants\//);
+    }
+    // Through buildLaunch, as Claude Code gets it.
+    const launch = (kind: 'design' | 'doc') => buildLaunch(spec({ artifactId: 'art-1', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'Site', kind }) })).appendSystemPrompt;
+    expect(launch('design')).toContain('- Variations:');
+    expect(launch('doc')).not.toContain('- Variations:');
+    // A worktree agent's contract never has it.
+    expect(buildLaunch(spec(), ctx()).appendSystemPrompt).not.toContain('variants/');
+  });
+
   describe('the project folder (read-only)', () => {
     const base = { agentName: 'Edit Backlog', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-b', routed: false };
 
