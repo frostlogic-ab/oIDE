@@ -334,6 +334,23 @@ git); its contract is agent-core's `artifactContract`. When the user asks, it ca
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
 
+**A design's agent sees what it made** ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md),
+amendment 2026-12-08). The artifact agent of a design (desktop only) gets `artifact_capture { page?, width?,
+height?, fullPage? }`: a screenshot of a page of its own design, returned as an image it looks at. It names only a
+file path of the current version (default: the entry; `isSafeArtifactPath`, then an `.html` or `.svg` file that
+exists); main takes the artifact from the agent's spec (`ownDesignPageUrl`, `services/artifact-capture.ts`) and
+renders `oide-artifact://<own id>/<page>` in the thumbnails' hardened hidden window with the artifact's own CSP
+(`captureArtifactPage`, `page-capture-window.ts`), so it never shows another artifact or a past version and reaches
+no new network. Captures share `capture_page`'s per-turn cap, size limits and evidence folder
+(`PageCaptureService.captureArtifact`); the Agent panel's transcript shows the image under the call. The design
+contract asks the agent, after a visual change, to capture each changed page at desktop width and at 390px and fix
+what is wrong before it ends its turn. Doc, whiteboard and board agents (and board planners) are not offered it.
+The contract knows the kind from main's `resolveArtifact` (`services/agents.ts`), which names it for every artifact
+with files (it named only boards before, so a design agent was never asked). Tests: `artifact-capture.test.ts`,
+`test/integration/artifact-agent.test.ts` (the launch prompt), `e2e/artifact-capture.spec.ts` (fake-claude's
+`capture-design`: the real hidden window renders the changed design, and the Agent panel shows the 1280 and 390px
+images). The browser mock never invents a capture: only `?conversations=design` shows a labelled placeholder.
+
 **Agent writes never overwrite a version the agent has not read.** The MCP server remembers, per agent
 and artifact, the last version the agent saw (`artifacts_read`, the `oide://artifacts/<id>` resource, or
 its own whole write or `artifacts_create`). A whole write (`content` or `files`) passes it as

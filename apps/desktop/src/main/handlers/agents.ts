@@ -126,6 +126,14 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     if (!a.supervisor.get(agentId) && !s.store.agents.get(agentId)) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
     return a.events(agentId, beforeSeq, limit);
   });
+  // A screenshot of the agent's own (capture_page, artifact_capture; ADR 0041) for its transcript: read
+  // from that agent's evidence folder only, checked as a PNG. Archived agents have no folder left.
+  router.register('agents.capture', async ({ agentId, id }) => {
+    if (!a.supervisor.get(agentId) && !s.store.agents.get(agentId)) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
+    const shot = await s.capture.read(agentId, id);
+    if (!shot) throw new IpcError('This screenshot is no longer available.', 'not_found');
+    return { mediaType: 'image/png' as const, dataBase64: shot.png.toString('base64'), width: shot.width, height: shot.height };
+  });
   router.register('agents.stopSubagent', ({ agentId, subagentId }) => {
     a.require(agentId);
     if (!a.supervisor.stopSubagent(agentId, subagentId)) throw new IpcError(`Unknown or finished subagent ${subagentId}`, 'not_found');
