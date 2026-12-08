@@ -198,7 +198,7 @@ export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
 }
 
 /** The Design panel's sections (direct edits). */
-export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes' | 'layers';
+export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes' | 'layers' | 'insert';
 
 /** A Layers panel action (`design_layers_action`). */
 export type DesignLayersAction = 'duplicate' | 'delete' | 'group' | 'ungroup' | 'move_up' | 'move_down' | 'drag' | 'rename' | 'hide';
@@ -207,6 +207,15 @@ export type DesignLayersAction = 'duplicate' | 'delete' | 'group' | 'ungroup' | 
 export function trackDesignLayersAction(action: DesignLayersAction): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'design_layers_action', props: { action } });
+}
+
+/** What the Insert tools and Assets add or change (`design_insert`). */
+export type DesignInsertWhat = 'frame' | 'text' | 'image' | 'button' | 'input' | 'divider' | 'block' | 'replace_image' | 'make_block';
+
+/** One insert (a tool, a block or an image from Assets), an image replaced or a block made. Never the content, names or the design. */
+export function trackDesignInsert(what: DesignInsertWhat): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_insert', props: { what } });
 }
 
 /**

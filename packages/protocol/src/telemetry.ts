@@ -1159,7 +1159,7 @@ export const TELEMETRY_EVENTS = {
     question:
       "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded or sent to the agent as a request (an element the source map can't edit)? Never the values, the elements or the design.",
     props: z.object({
-      section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity', 'classes', 'layers']),
+      section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity', 'classes', 'layers', 'insert']),
       outcome: z.enum(['saved', 'discarded', 'via_agent']),
       count: CountBucket,
     }),
@@ -1169,6 +1169,12 @@ export const TELEMETRY_EVENTS = {
     question:
       "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename) and hide elements in the preview, and which actions do they use? Never the elements, their names or the design.",
     props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide']) }),
+  }),
+  design_insert: def({
+    from: 'renderer',
+    question:
+      "Do people add things to a design by hand (the Insert tools: a frame, text, an image, a button, a field, a divider; a reusable block from Assets) and replace images or make blocks, and which do they use? Never the content, file names, block names or the design.",
+    props: z.object({ what: z.enum(['frame', 'text', 'image', 'button', 'input', 'divider', 'block', 'replace_image', 'make_block']) }),
   }),
   board_changed: def({
     from: 'main',

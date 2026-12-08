@@ -267,7 +267,7 @@ describe('runDesignEdits (artifact store)', () => {
   const db = openStore(':memory:');
   let t = 1_000;
   const store = new ArtifactStore({ db: db.database, appDataDir: dir, projectPath: (id) => db.projects.pathOf(id), now: () => (t += 1_000) });
-  const io = { metaOf: (id: string) => store.metaOf(id), readFile: (id: string, p: string, v?: number) => store.readFile(id, p, v), writeFiles: (id: string, c: Parameters<ArtifactStore['writeFiles']>[1]) => store.writeFiles(id, c) };
+  const io = { metaOf: (id: string) => store.metaOf(id), files: (id: string, v?: number) => store.files(id, v), readFile: (id: string, p: string, v?: number) => store.readFile(id, p, v), writeFiles: (id: string, c: Parameters<ArtifactStore['writeFiles']>[1]) => store.writeFiles(id, c) };
 
   it('makes one version with the note, which the next read sees', async () => {
     const meta = await store.create({ title: 'Page', kind: 'design', content: PAGE });

@@ -1,5 +1,22 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { isSafeArtifactPath, type ArtifactFileContent, type ArtifactMeta, type DesignEdit, type DesignEditRefusal, type DesignEditsResult, type DesignSourceInfo } from '@oide/protocol';
+import { posix } from 'node:path';
+import {
+  DESIGN_ASSET_LIMITS,
+  DESIGN_IMAGE_EXTENSIONS,
+  designInsertKind,
+  freeAssetPath,
+  isSafeArtifactPath,
+  type ArtifactFile,
+  type ArtifactFileContent,
+  type ArtifactMeta,
+  type DesignAsset,
+  type DesignAssets,
+  type DesignBlock,
+  type DesignEdit,
+  type DesignEditRefusal,
+  type DesignEditsResult,
+  type DesignSourceInfo,
+} from '@oide/protocol';
 import { applyJsxEdits, jsxSourceInfo, type JsxEdit } from './design-edits-jsx.js';
 import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
 
@@ -17,7 +34,16 @@ import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-
  * - `delete`: removes it (and its line when it has one to itself);
  * - `move`: takes it out and puts it before `beforeSrc`, or last inside `intoSrc`;
  * - `wrap` (Group): puts sibling elements in a `div` with `display: flex; flex-direction: column`;
- * - `unwrap` (Ungroup): removes an element's start and end tags, keeping what is inside.
+ * - `unwrap` (Ungroup): removes an element's start and end tags, keeping what is inside;
+ * - `insert` (the Insert tools, Assets): writes one of the fixed templates (`designInsertKind`), or a
+ *   copy of a block's own source (an element marked `data-oide-block`, on any page; the copy loses the
+ *   mark and is named after the block), last inside `intoSrc`, right after `afterSrc`, or last in a
+ *   page's `body`; its element is `<path>:<newId>`. Any other HTML is refused (`unsupported`);
+ * - `image` (Replace image): points an `img` at an image of the design (its `srcset` goes);
+ * - `block` (Make a block): sets (or with '' removes) its `data-oide-block`.
+ * An image is named from the design's root (`assets/hero.png`) and written relative to the page
+ * (`../assets/hero.png` from `pages/about.html`); a new one comes with the call (`assets`) and is
+ * renamed when the version has that file already (`hero-2.png`).
  * Edits go in the order given, on one text per file. Every element's reference is followed through
  * the edits before it, so an edit can name an element another one moved, and the new elements of
  * this call: a `wrap`'s `div` is `<path>:<newId>`, and a `duplicate`'s copies are the copied
@@ -195,8 +221,27 @@ function fileOfRef(src: string): string | undefined {
 function refsOf(edit: DesignEdit): string[] {
   if (edit.kind === 'wrap') return edit.srcs;
   if (edit.kind === 'move') return [edit.src, (edit.beforeSrc ?? edit.intoSrc)!];
+  if (edit.kind === 'insert') return edit.intoSrc !== undefined ? [edit.intoSrc] : edit.afterSrc !== undefined ? [edit.afterSrc] : [];
   return [edit.src];
 }
+/** The file an `insert` goes into. */
+const insertFile = (edit: Extract<DesignEdit, { kind: 'insert' }>): string | undefined => edit.page ?? fileOfRef((edit.intoSrc ?? edit.afterSrc)!);
+
+const IMAGE_EXT = new RegExp(`\\.(?:${DESIGN_IMAGE_EXTENSIONS.join('|')})$`, 'i');
+/** A page's reference to an image of the design (paths from its root): relative to the page's folder, each segment URL-encoded. */
+export function relativeRef(page: string, target: string): string {
+  const rel = posix.relative(posix.dirname(page), target);
+  return rel.split('/').map((seg) => (seg === '..' ? seg : encodeURIComponent(seg))).join('/');
+}
+
+/** What the edits of one call may use besides the files' text: images and blocks. */
+export interface DesignEditContext {
+  /** An image the edits name (a new asset, renamed when taken, or a file of the version): its path, or undefined. */
+  image(path: string): string | undefined;
+  /** A block's own source by its reference (`<path>:<offset>` of the version read), or undefined when it is not one. */
+  block(src: string): { html: string; indent: string; name: string } | undefined;
+}
+const NO_CONTEXT: DesignEditContext = { image: () => undefined, block: () => undefined };
 
 /** One replacement in a file's text (`start` to `end`, exclusive, becomes `text`). */
 interface Cut {
@@ -211,6 +256,8 @@ interface Cut {
  */
 class FileDoc {
   readonly refs = new Map<string, number>();
+  /** The images (paths from the design's root) the applied edits point at. */
+  readonly images = new Set<string>();
   private els: Map<number, Located> | null = null;
   readonly nl: string;
   constructor(
@@ -291,10 +338,100 @@ function lineStarts(text: string, from: number, to: number): number[] {
 
 type Refusal = DesignEditRefusal;
 
-/** One structural edit on the file; a refusal reason, or null when it went in. */
-function structural(doc: FileDoc, edit: Exclude<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' | 'class' }>): Refusal | null {
+/** Where a new last child of `target` goes: a line of its own before the end tag's when that has one. */
+function intoPlace(doc: FileDoc, target: Located, skip?: number): { at: number; pre: string; post: string; indent: string | null } {
+  const text = doc.text;
+  const e = target.endTag!.start;
+  const ind = doc.indentAt(e);
+  if (ind !== null && text.lastIndexOf('\n', e - 1) + 1 > target.startTagEnd) {
+    // The end tag has a line of its own: a new line before it, indented like the last child (else one level in).
+    const at = text.lastIndexOf('\n', e - 1) + 1;
+    const last = [...doc.elements().values()].filter((c) => c.parent === target.start && c.start !== skip).sort((a, b) => b.start - a.start)[0];
+    const childInd = (last && doc.indentAt(last.start)) ?? `${ind}${ind.includes('\t') ? '\t' : '  '}`;
+    return { at, pre: childInd, post: doc.nl, indent: childInd };
+  }
+  return { at: e, pre: '', post: '', indent: null };
+}
+
+/** `insert`: a fixed template or a block's copy, inside, after an element or at the end of the page. */
+function insert(doc: FileDoc, edit: Extract<DesignEdit, { kind: 'insert' }>, ctx: DesignEditContext): Refusal | null {
   const text = doc.text;
   const nl = doc.nl;
+  if (doc.refs.has(`${doc.file}:${edit.newId}`)) return 'unsupported';
+  let html: string;
+  let fromIndent = '';
+  let image: string | undefined;
+  if (edit.html !== undefined) {
+    const kind = designInsertKind(edit.html);
+    if (!kind) return 'unsupported';
+    html = edit.html;
+    if (kind === 'image') {
+      const m = /^<img src="([^"]+)"/.exec(html)!;
+      image = ctx.image(m[1]!);
+      if (!image) return 'missing';
+      html = `<img src="${attrText(relativeRef(doc.file, image))}"${html.slice(m[0].length)}`;
+    }
+  } else {
+    const b = ctx.block(edit.block!);
+    if (!b) return 'unsupported';
+    html = b.html;
+    fromIndent = b.indent;
+  }
+  let at: number;
+  let pre = '';
+  let post = '';
+  let indent: string | null = null;
+  if (edit.afterSrc !== undefined) {
+    const el = doc.locate(edit.afterSrc);
+    if (!el) return 'moved';
+    if (FIXED.test(el.tag) || !el.closed) return 'unsupported';
+    at = el.end;
+    const ind = doc.indentAt(el.start);
+    if (ind !== null && /^[ \t\r]*(\n|$)/.test(text.slice(el.end))) {
+      pre = `${nl}${ind}`;
+      indent = ind;
+    }
+  } else {
+    let target: Located | undefined;
+    if (edit.intoSrc !== undefined) {
+      target = doc.locate(edit.intoSrc);
+      if (!target) return 'moved';
+      if (!target.endTag || NOT_CONTAINER.test(target.tag) || /^(html|head)$/i.test(target.tag)) return 'unsupported';
+    } else {
+      if (edit.page !== doc.file) return 'unsupported';
+      target = [...doc.elements().values()].find((e) => e.tag === 'body' && e.endTag);
+    }
+    if (target) ({ at, pre, post, indent } = intoPlace(doc, target));
+    else {
+      // A page with no `</body>` written (a fragment): at its end, before `</html>` when that is written.
+      const close = /<\/html\s*>/i.exec(text);
+      at = close ? close.index : text.replace(/\s+$/, '').length;
+      pre = at > 0 ? nl : '';
+      if (close) post = nl;
+      indent = '';
+    }
+  }
+  html = html.replace(/\r?\n/g, nl);
+  if (indent !== null && html.includes('\n') && !PRE.test(html)) {
+    html = html
+      .split(nl)
+      .map((line, i) => (i === 0 || !line.startsWith(fromIndent) ? line : indent + line.slice(fromIndent.length)))
+      .join(nl);
+  }
+  doc.splice([{ start: at, end: at, text: pre + html + post }]);
+  doc.refs.set(`${doc.file}:${edit.newId}`, at + pre.length);
+  if (image) doc.images.add(image);
+  return null;
+}
+
+type StructuralEdit = Exclude<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' | 'class' | 'image' | 'block' }>;
+type PropertyEdit = Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' | 'image' | 'block' }>;
+
+/** One structural edit on the file; a refusal reason, or null when it went in. */
+function structural(doc: FileDoc, edit: StructuralEdit, ctx: DesignEditContext): Refusal | null {
+  const text = doc.text;
+  const nl = doc.nl;
+  if (edit.kind === 'insert') return insert(doc, edit, ctx);
   if (edit.kind === 'wrap') {
     const els: Located[] = [];
     for (const src of edit.srcs) {
@@ -377,16 +514,7 @@ function structural(doc: FileDoc, edit: Exclude<DesignEdit, { kind: 'style' | 't
     if (ind !== null) post = `${nl}${ind}`;
   } else {
     if (!target.endTag || NOT_CONTAINER.test(target.tag) || /^(html|head)$/i.test(target.tag)) return 'unsupported';
-    const e = target.endTag.start;
-    const ind = doc.indentAt(e);
-    if (ind !== null && text.lastIndexOf('\n', e - 1) + 1 > target.startTagEnd) {
-      // The end tag has a line of its own: a new line before it, indented like the last child (else one level in).
-      at = text.lastIndexOf('\n', e - 1) + 1;
-      const last = [...doc.elements().values()].filter((c) => c.parent === target.start && c.start !== el.start).sort((a, b) => b.start - a.start)[0];
-      const childInd = (last && doc.indentAt(last.start)) ?? `${ind}${ind.includes('\t') ? '\t' : '  '}`;
-      pre = childInd;
-      post = nl;
-    } else at = e;
+    ({ at, pre, post } = intoPlace(doc, target, el.start));
   }
   const moving = inside(doc, el);
   for (const m of moving) doc.refs.delete(m.ref);
@@ -401,7 +529,7 @@ function structural(doc: FileDoc, edit: Exclude<DesignEdit, { kind: 'style' | 't
 }
 
 /** A run of property edits (style, text, attr, rename) on the file: cut from the same text, applied at once. */
-function properties(doc: FileDoc, run: ReadonlyArray<{ index: number; edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }> }>, applied: number[], refused: DesignEditsApplied['refused']): void {
+function properties(doc: FileDoc, run: ReadonlyArray<{ index: number; edit: PropertyEdit }>, applied: number[], refused: DesignEditsApplied['refused'], ctx: DesignEditContext): void {
   const text = doc.text;
   // Per element: its style changes, attribute changes (null removes) and new text (the last edit of each wins).
   const work = new Map<number, { el: Located; style: Map<string, string>; attrs: Map<string, string | null>; text?: string }>();
@@ -415,13 +543,28 @@ function properties(doc: FileDoc, run: ReadonlyArray<{ index: number; edit: Extr
       refused.push({ index, reason: el.hasChildElements ? 'has_children' : 'unsupported' });
       continue;
     }
+    if ((edit.kind === 'image' && el.tag !== 'img') || (edit.kind === 'block' && FIXED.test(el.tag))) {
+      refused.push({ index, reason: 'unsupported' });
+      continue;
+    }
+    const image = edit.kind === 'image' ? ctx.image(edit.value) : undefined;
+    if (edit.kind === 'image' && !image) {
+      refused.push({ index, reason: 'missing' });
+      continue;
+    }
     const w = work.get(el.start) ?? { el, style: new Map<string, string>(), attrs: new Map<string, string | null>() };
-    if (edit.kind === 'style') {
+    if (image) {
+      // The new picture wins: a `srcset` would keep showing the old one.
+      w.attrs.set('src', relativeRef(doc.file, image));
+      if (el.attrs.has('srcset')) w.attrs.set('srcset', null);
+      doc.images.add(image);
+    } else if (edit.kind === 'block') w.attrs.set('data-oide-block', edit.value.trim() || null);
+    else if (edit.kind === 'style') {
       w.style.delete(edit.prop);
       w.style.set(edit.prop, cssForAttr(edit.value.trim()));
     } else if (edit.kind === 'attr') w.attrs.set(edit.prop, edit.value);
     else if (edit.kind === 'rename') w.attrs.set('data-name', edit.value.trim() || null);
-    else w.text = edit.value;
+    else if (edit.kind === 'text') w.text = edit.value;
     work.set(el.start, w);
     applied.push(index);
   }
@@ -463,28 +606,34 @@ export interface DesignEditsApplied {
   /** Indexes of the edits that went in. */
   applied: number[];
   refused: Array<{ index: number; reason: DesignEditRefusal }>;
+  /** The images (paths from the design's root) the applied edits point at. */
+  images: Set<string>;
 }
 
 /**
  * Apply edits to the files they name (`read` gives a file's text, or undefined when there is no such
  * text file), in order. Pure: nothing is written.
  */
-export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (path: string) => string | undefined): DesignEditsApplied {
+export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (path: string) => string | undefined, ctx: DesignEditContext = NO_CONTEXT): DesignEditsApplied {
   const refused: DesignEditsApplied['refused'] = [];
   const byFile = new Map<string, Array<{ index: number; edit: DesignEdit }>>();
   const jsxByFile = new Map<string, Array<{ index: number; line: number; column: number; edit: JsxEdit['edit'] }>>();
+  const images = new Set<string>();
   edits.forEach((edit, index) => {
-    const ref = edit.kind === 'wrap' ? undefined : parseSourceRef(edit.src);
-    // A React reference (`App.jsx:12:5`): property edits only, in design-edits-jsx.ts.
+    const anchor = edit.kind === 'wrap' ? undefined : edit.kind === 'insert' ? (edit.intoSrc ?? edit.afterSrc) : edit.src;
+    const ref = anchor === undefined ? undefined : parseSourceRef(anchor);
+    // A React reference (`App.jsx:12:5`): property edits, and a template inserted into an element, in design-edits-jsx.ts.
     if (ref && 'line' in ref) {
       if (!isSafeArtifactPath(ref.file)) return refused.push({ index, reason: 'missing' });
-      if (edit.kind !== 'style' && edit.kind !== 'text' && edit.kind !== 'attr' && edit.kind !== 'class') return refused.push({ index, reason: 'unsupported' });
+      const jsxInsert = edit.kind === 'insert' && edit.intoSrc !== undefined && edit.html !== undefined;
+      if (edit.kind !== 'style' && edit.kind !== 'text' && edit.kind !== 'attr' && edit.kind !== 'class' && !jsxInsert) return refused.push({ index, reason: 'unsupported' });
       const list = jsxByFile.get(ref.file) ?? [];
-      list.push({ index, line: ref.line, column: ref.column, edit });
+      list.push({ index, line: ref.line, column: ref.column, edit: edit as JsxEdit['edit'] });
       return jsxByFile.set(ref.file, list);
     }
     if (edit.kind === 'class') return refused.push({ index, reason: 'unsupported' });
-    const files = refsOf(edit).map(fileOfRef);
+    if (edit.kind === 'insert' && edit.page !== undefined && /\.(?:jsx|tsx|js|ts)$/i.test(edit.page)) return refused.push({ index, reason: 'unsupported' });
+    const files = edit.kind === 'insert' ? [insertFile(edit)] : refsOf(edit).map(fileOfRef);
     const file = files[0];
     if (!file || files.some((f) => f !== file)) return refused.push({ index, reason: 'unsupported' });
     if (!isSafeArtifactPath(file)) return refused.push({ index, reason: 'missing' });
@@ -521,35 +670,95 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
     if (text === undefined) continue;
     const doc = new FileDoc(file, text);
     const before = applied.length;
-    let run: Array<{ index: number; edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }> }> = [];
+    let run: Array<{ index: number; edit: PropertyEdit }> = [];
     const flush = () => {
-      if (run.length) properties(doc, run, applied, refused);
+      if (run.length) properties(doc, run, applied, refused, ctx);
       run = [];
     };
     for (const { index, edit } of list) {
       if (edit.kind === 'class') continue; // refused above: React only
-      if (edit.kind === 'style' || edit.kind === 'text' || edit.kind === 'attr' || edit.kind === 'rename') {
+      if (edit.kind === 'style' || edit.kind === 'text' || edit.kind === 'attr' || edit.kind === 'rename' || edit.kind === 'image' || edit.kind === 'block') {
         run.push({ index, edit });
         continue;
       }
       flush();
-      const reason = structural(doc, edit);
+      const reason = structural(doc, edit, ctx);
       if (reason) refused.push({ index, reason });
       else applied.push(index);
     }
     flush();
-    if (applied.length > before) files.set(file, doc.text);
+    if (applied.length > before) {
+      files.set(file, doc.text);
+      for (const i of doc.images) images.add(i);
+    }
   }
   applied.sort((a, b) => a - b);
   refused.sort((a, b) => a.index - b.index);
-  return { files, applied, refused };
+  return { files, applied, refused, images };
 }
 
 /** What `runDesignEdits` needs of the artifact store. */
 export interface DesignEditStore {
   metaOf(id: string): ArtifactMeta;
+  files(id: string, version?: number): Promise<ArtifactFile[]>;
   readFile(id: string, path: string, version?: number): Promise<ArtifactFileContent>;
-  writeFiles(id: string, change: { files: Array<{ path: string; encoding: 'utf8'; data: string }>; author: string; note: string; baseVersion: number }): Promise<ArtifactMeta>;
+  writeFiles(id: string, change: { files: Array<{ path: string; encoding: 'utf8' | 'base64'; data: string }>; author: string; note: string; baseVersion: number }): Promise<ArtifactMeta>;
+}
+
+const BLOCK_ATTR = 'data-oide-block';
+const BLOCK_REF = /^(.+):(\d{1,9})$/;
+const HTML_PAGE = /\.html?$/i;
+
+/**
+ * A block's copy from its own source: the element's text with its mark (`data-oide-block`) and any
+ * `data-oide-src` taken out, named after the block (`data-name`) unless it has a name; and the
+ * indentation of its first line, so the lines after it can be indented where it goes.
+ */
+function blockCopy(text: string, el: Located, name: string): { html: string; indent: string } {
+  const cuts: Cut[] = [];
+  for (const a of [BLOCK_ATTR, 'data-oide-src']) {
+    const at = el.attrs.get(a);
+    if (at) cuts.push({ start: at.start - (/\s/.test(text[at.start - 1] ?? '') ? 1 : 0) - el.start, end: at.end - el.start, text: '' });
+  }
+  if (!el.attrs.has('data-name') && name) cuts.push({ start: el.afterName - el.start, end: el.afterName - el.start, text: ` data-name="${attrText(name)}"` });
+  let html = text.slice(el.start, el.end);
+  for (const c of cuts.sort((a, b) => b.start - a.start)) html = html.slice(0, c.start) + c.text + html.slice(c.end);
+  html = html.replace(/\s+data-oide-src\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  const ls = text.lastIndexOf('\n', el.start - 1) + 1;
+  const before = text.slice(ls, el.start);
+  return { html, indent: /^[ \t]*$/.test(before) ? before : '' };
+}
+
+/** The blocks of one HTML page: its elements marked `data-oide-block`. */
+function blocksOf(file: string, text: string): DesignBlock[] {
+  const out: DesignBlock[] = [];
+  for (const el of elementsOf(text).values()) {
+    const name = el.attrs.get(BLOCK_ATTR)?.value.replace(/\s+/g, ' ').trim();
+    if (name && el.closed && !FIXED.test(el.tag)) out.push({ name: name.slice(0, 100), file, src: `${file}:${el.start}`, tag: el.tag.slice(0, 40) });
+  }
+  return out.sort((a, b) => Number(a.src.slice(file.length + 1)) - Number(b.src.slice(file.length + 1)));
+}
+
+/** At most this many pages are read for blocks. */
+const BLOCK_PAGES_MAX = 60;
+
+/**
+ * `artifacts.designAssets` (Assets panel): the blocks of every HTML page of the version (elements
+ * marked `data-oide-block`), and its image files.
+ */
+export async function designAssets(store: Pick<DesignEditStore, 'files' | 'readFile'>, input: { id: string; version?: number }): Promise<DesignAssets> {
+  const files = await store.files(input.id, input.version);
+  const images = files.filter((f) => IMAGE_EXT.test(f.path)).map((f) => ({ path: f.path, size: f.size }));
+  const blocks: DesignBlock[] = [];
+  for (const f of files.filter((x) => x.text && HTML_PAGE.test(x.path) && x.size <= SOURCE_MAP_MAX_BYTES).slice(0, BLOCK_PAGES_MAX)) {
+    try {
+      const c = await store.readFile(input.id, f.path, input.version);
+      if (c.encoding === 'utf8') blocks.push(...blocksOf(f.path, c.data));
+    } catch {
+      // Gone meanwhile: no blocks from it.
+    }
+  }
+  return { blocks: blocks.slice(0, 500), images: images.slice(0, 500) };
 }
 
 /** A store error with a code the IPC layer passes on (`conflict`). */
@@ -567,35 +776,72 @@ class DesignEditError extends Error {
  * with `conflict` when the artifact moved on from `baseVersion` and `over` is not the version it is
  * at now; with `over`, the edited files of `baseVersion` are written on top of it (Keep mine).
  */
-export async function runDesignEdits(store: DesignEditStore, input: { id: string; baseVersion: number; edits: readonly DesignEdit[]; over?: number }): Promise<DesignEditsResult> {
+export async function runDesignEdits(store: DesignEditStore, input: { id: string; baseVersion: number; edits: readonly DesignEdit[]; over?: number; assets?: readonly DesignAsset[] }): Promise<DesignEditsResult> {
   const meta = store.metaOf(input.id);
   const writeOn = input.over ?? input.baseVersion;
   if (meta.version !== writeOn || (input.over !== undefined && input.baseVersion > input.over)) {
     throw new DesignEditError(`${meta.title} changed since you opened it (now v${meta.version}, your Design panel edits are on v${input.baseVersion}).`, 'conflict');
   }
   if (meta.kind !== 'design') throw new DesignEditError(`${meta.title} is not a design.`, 'invalid_input');
+  const version = input.baseVersion === meta.version ? undefined : input.baseVersion;
   const wanted = new Set<string>();
+  /** Blocks this call marks (`block` edits), by reference: they may be inserted before they are saved. */
+  const marked = new Map<string, string>();
+  const add = (file: string | undefined) => file && isSafeArtifactPath(file) && wanted.add(file);
   for (const e of input.edits) {
     for (const src of refsOf(e)) {
       const ref = parseSourceRef(src);
-      const file = ref && 'line' in ref ? ref.file : fileOfRef(src);
-      if (file && isSafeArtifactPath(file)) wanted.add(file);
+      add(ref && 'line' in ref ? ref.file : fileOfRef(src));
     }
+    if (e.kind === 'insert') {
+      add(e.page);
+      if (e.block !== undefined) add(BLOCK_REF.exec(e.block)?.[1]);
+    }
+    if (e.kind === 'block') marked.set(e.src, e.value.trim());
   }
   const texts = new Map<string, string>();
   for (const path of wanted) {
     try {
-      const c = await store.readFile(input.id, path, input.baseVersion === meta.version ? undefined : input.baseVersion);
+      const c = await store.readFile(input.id, path, version);
       if (c.encoding === 'utf8') texts.set(path, c.data);
     } catch {
       // Not a file of that version: its edits are refused as missing.
     }
   }
-  const result = applyDesignEditsToFiles(input.edits, (p) => texts.get(p));
+  // Images: a new one goes to `assets/<name>` (renamed when the version has that file), an existing one must be a file of the version.
+  const needsFiles = (input.assets?.length ?? 0) > 0 || input.edits.some((e) => e.kind === 'image' || (e.kind === 'insert' && e.html?.startsWith('<img')));
+  const existing = needsFiles ? new Set((await store.files(input.id, version)).map((f) => f.path)) : new Set<string>();
+  const assetPath = new Map<string, string>();
+  const assetData = new Map<string, string>();
+  for (const a of input.assets ?? []) {
+    if (assetPath.has(a.path)) continue;
+    const bytes = Buffer.from(a.data, 'base64');
+    if (!bytes.length || bytes.length > DESIGN_ASSET_LIMITS.bytes) throw new DesignEditError(`${a.path} is empty or larger than ${DESIGN_ASSET_LIMITS.bytes / 1024 / 1024} MB.`, 'invalid_input');
+    const path = freeAssetPath(a.path.slice('assets/'.length), [...existing, ...assetPath.values()]);
+    assetPath.set(a.path, path);
+    assetData.set(path, bytes.toString('base64'));
+  }
+  const elementsByFile = new Map<string, Map<number, Located>>();
+  const ctx: DesignEditContext = {
+    image: (p) => assetPath.get(p) ?? (existing.has(p) && IMAGE_EXT.test(p) ? p : undefined),
+    block: (src) => {
+      const m = BLOCK_REF.exec(src);
+      const text = m ? texts.get(m[1]!) : undefined;
+      if (!m || text === undefined || !HTML_PAGE.test(m[1]!)) return undefined;
+      let els = elementsByFile.get(m[1]!);
+      if (!els) elementsByFile.set(m[1]!, (els = elementsOf(text)));
+      const el = els.get(Number(m[2]));
+      const name = marked.get(src) ?? el?.attrs.get(BLOCK_ATTR)?.value.trim();
+      if (!el || !name || !el.closed || FIXED.test(el.tag)) return undefined;
+      return { ...blockCopy(text, el, name), name };
+    },
+  };
+  const result = applyDesignEditsToFiles(input.edits, (p) => texts.get(p), ctx);
   const changed = [...result.files].filter(([p, t]) => t !== texts.get(p));
   if (!result.applied.length || !changed.length) return { meta: null, applied: 0, refused: result.refused };
+  const newImages = [...result.images].filter((p) => assetData.has(p));
   const next = await store.writeFiles(input.id, {
-    files: changed.map(([path, data]) => ({ path, encoding: 'utf8' as const, data })),
+    files: [...changed.map(([path, data]) => ({ path, encoding: 'utf8' as const, data })), ...newImages.map((path) => ({ path, encoding: 'base64' as const, data: assetData.get(path)! }))],
     author: 'user',
     note: designEditNote(result.applied.length),
     baseVersion: writeOn,

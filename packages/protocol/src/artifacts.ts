@@ -931,6 +931,12 @@ export const PreviewSelected = z.object({
   textOnly: z.boolean().optional(),
   /** Its index in the last `oide-tree` the frame posted (the Layers panel's row), when it is in that tree. */
   node: z.number().int().nonnegative().max(PREVIEW_TREE_LIMITS.nodes).optional(),
+  /** An `img`'s alt text (Design panel › Image). */
+  alt: z.string().max(300).optional(),
+  /** Its `data-oide-block` name: it is a reusable block (Assets). */
+  block: z.string().max(100).optional(),
+  /** Whether it can hold elements (an Insert tool puts the new one inside it, last, rather than after it). */
+  container: z.boolean().optional(),
 });
 export type PreviewSelected = z.infer<typeof PreviewSelected>;
 /**
@@ -997,6 +1003,8 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-layers-key'), action: LayersAction }),
   /** Select: Alt+1 pressed inside the frame (show or hide the Layers panel). */
   z.object({ type: z.literal('oide-layers-toggle') }),
+  /** Select: F (Frame) or T (Text) pressed inside the frame (the Insert tools). */
+  z.object({ type: z.literal('oide-insert-key'), what: z.enum(['frame', 'text']) }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 
@@ -1088,6 +1096,105 @@ export const DesignEditClass = z.string().max(TAILWIND_CLASS_MAX).refine(isTailw
  * later edits in the same call can name them.
  */
 export const DesignEditNewId = z.string().regex(/^n\d{1,6}$/);
+/**
+ * Insert tools (screen-artifacts.md › Insert and Assets): the only HTML an `insert` edit may carry,
+ * written by main as it is. Frame is a flex column with padding 16 and gap 8; Image is
+ * `designImageHtml` (an `assets/` file and its alt text). A React design gets the JSX forms.
+ */
+export const DESIGN_INSERT_TEMPLATES = {
+  frame: '<div data-name="Frame" style="display: flex; flex-direction: column; padding: 16px; gap: 8px;"></div>',
+  text: '<p>Text</p>',
+  button: '<button type="button">Button</button>',
+  input: '<input type="text" placeholder="Placeholder">',
+  divider: '<hr>',
+} as const;
+export type DesignInsertTemplate = keyof typeof DESIGN_INSERT_TEMPLATES;
+/** The same templates in JSX (a React design: inserted into a static parent only). */
+export const DESIGN_INSERT_JSX: Record<DesignInsertTemplate, string> = {
+  frame: `<div data-name="Frame" style={{ display: 'flex', flexDirection: 'column', padding: 16, gap: 8 }}></div>`,
+  text: '<p>Text</p>',
+  button: '<button type="button">Button</button>',
+  input: '<input type="text" placeholder="Placeholder" />',
+  divider: '<hr />',
+};
+/** What an `insert` may carry, in characters (a template; a block is copied by main from its own source). */
+export const DESIGN_INSERT_HTML_MAX = 1000;
+/** Images the Insert tool, Replace and Assets take, and how many and how large in one save. */
+export const DESIGN_ASSET_LIMITS = {
+  /** Bytes of one image. */
+  bytes: 5 * 1024 * 1024,
+  /** New images in one call. */
+  files: 10,
+  /** A file name's characters (without `assets/`). */
+  name: 100,
+} as const;
+export const DESIGN_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'] as const;
+const IMAGE_NAME = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${DESIGN_ASSET_LIMITS.name - 1}}\\.(?:${DESIGN_IMAGE_EXTENSIONS.join('|')})$`, 'i');
+/** An image of a design's `assets/` folder (`assets/hero.png`): one segment, a plain name, an image extension. */
+export function isDesignAssetPath(p: string): boolean {
+  if (!p.startsWith('assets/')) return false;
+  const name = p.slice('assets/'.length);
+  return IMAGE_NAME.test(name) && !/\.\./.test(name) && isSafeArtifactPath(p);
+}
+export const DesignAssetPath = z.string().max(DESIGN_ASSET_LIMITS.name + 7).refine(isDesignAssetPath, 'Expected assets/<name> with an image extension');
+/** A picked file's name as an asset's (`My photo (1).PNG` → `My-photo-1.png`), or null when it is not an image. */
+export function designAssetName(fileName: string): string | null {
+  const base = fileName.split(/[\\/]/).pop() ?? '';
+  const m = /^(.*)\.([A-Za-z0-9]+)$/.exec(base);
+  if (!m) return null;
+  const ext = m[2]!.toLowerCase();
+  if (!(DESIGN_IMAGE_EXTENSIONS as readonly string[]).includes(ext)) return null;
+  const stem = m[1]!.normalize('NFKD').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/\.{2,}/g, '.').replace(/^[-._]+|[-._]+$/g, '').slice(0, DESIGN_ASSET_LIMITS.name - ext.length - 1) || 'image';
+  return `${stem}.${ext}`;
+}
+/** `assets/<name>` not in `taken` (case-folded): `hero.png`, then `hero-2.png`, `hero-3.png`, … */
+export function freeAssetPath(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((p) => p.toLowerCase()));
+  const m = /^(.*?)(\.[^.]+)$/.exec(name)!;
+  for (let n = 1; ; n++) {
+    const p = `assets/${n === 1 ? name : `${m[1]}-${n}${m[2]}`}`;
+    if (!used.has(p.toLowerCase())) return p;
+  }
+}
+/** The Image template's alt text: one line, no quotes or angle brackets, at most 300 characters. */
+const ALT_TEXT = /^[^"<>&\r\n]{0,300}$/;
+/** Image's HTML: `<img src="assets/hero.png" alt="…">` (the path is from the design's root; main writes it relative to the page). */
+export function designImageHtml(path: string, alt = ''): string {
+  return `<img src="${path}" alt="${alt.replace(/["<>&\r\n]/g, ' ')}">`;
+}
+/** Which fixed template `html` is (`image` for `designImageHtml`), or null: an `insert` of anything else is refused. */
+export function designInsertKind(html: string): DesignInsertTemplate | 'image' | null {
+  for (const [k, v] of Object.entries(DESIGN_INSERT_TEMPLATES)) if (html === v) return k as DesignInsertTemplate;
+  const img = /^<img src="([^"]+)" alt="([^"]*)">$/.exec(html);
+  return img && isDesignAssetPath(img[1]!) && ALT_TEXT.test(img[2]!) ? 'image' : null;
+}
+/** A new image of a save (`artifacts.applyDesignEdits` `assets`): the path the edits name, and its bytes in base64. */
+export const DesignAsset = z.object({
+  path: DesignAssetPath,
+  data: z
+    .string()
+    .max(Math.ceil(DESIGN_ASSET_LIMITS.bytes / 3) * 4)
+    .regex(/^[A-Za-z0-9+/]*={0,2}$/, 'Expected base64'),
+});
+export type DesignAsset = z.infer<typeof DesignAsset>;
+/**
+ * A reusable block of a design (Assets › Blocks, `artifacts.designBlocks`): an element of an HTML page
+ * marked `data-oide-block="<name>"`, its reference, and the start of its source (for the list).
+ */
+export const DesignBlock = z.object({
+  name: z.string().max(100),
+  file: ArtifactPath,
+  src: z.string().max(600),
+  tag: z.string().max(40),
+});
+export type DesignBlock = z.infer<typeof DesignBlock>;
+/** The design's blocks and its images (Assets), read from one version. */
+export const DesignAssets = z.object({
+  blocks: z.array(DesignBlock).max(500),
+  images: z.array(z.object({ path: ArtifactPath, size: z.number().int().nonnegative() })).max(ARTIFACT_LIMITS.files),
+});
+export type DesignAssets = z.infer<typeof DesignAssets>;
+
 /** The name the Layers panel shows (`data-name`): one line, at most 100 characters; '' removes it. */
 export const DesignEditName = z.string().max(100).refine((v) => !/[\r\n<>]/.test(v), 'One line, no < or >');
 /**
@@ -1113,6 +1220,23 @@ export const DesignEdit = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('wrap'), srcs: z.array(DesignEditSrc).min(1).max(DESIGN_EDIT_LIMITS.wrap), newId: DesignEditNewId }),
   z.object({ kind: z.literal('unwrap'), src: DesignEditSrc }),
   z.object({ kind: z.literal('rename'), src: DesignEditSrc, value: DesignEditName }),
+  z
+    .object({
+      kind: z.literal('insert'),
+      /** One of the fixed templates (`designInsertKind`); or `block` instead. */
+      html: z.string().max(DESIGN_INSERT_HTML_MAX).optional(),
+      /** A block's reference (`<path>:<offset>`, an element with `data-oide-block`): main copies its own source. */
+      block: DesignEditSrc.optional(),
+      /** Last child of this element, after this one, or at the end of this page's `body` (its root). */
+      intoSrc: DesignEditSrc.optional(),
+      afterSrc: DesignEditSrc.optional(),
+      page: ArtifactPath.optional(),
+      newId: DesignEditNewId,
+    })
+    .refine((e) => (e.html === undefined) !== (e.block === undefined), 'Exactly one of html and block')
+    .refine((e) => [e.intoSrc, e.afterSrc, e.page].filter((x) => x !== undefined).length === 1, 'Exactly one of intoSrc, afterSrc and page'),
+  z.object({ kind: z.literal('image'), src: DesignEditSrc, value: DesignAssetPath }),
+  z.object({ kind: z.literal('block'), src: DesignEditSrc, value: DesignEditName }),
 ]);
 export type DesignEdit = z.infer<typeof DesignEdit>;
 /**
