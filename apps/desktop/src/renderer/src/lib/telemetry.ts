@@ -198,7 +198,7 @@ export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
 }
 
 /** The Design panel's sections (direct edits). */
-export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity';
+export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes';
 
 /**
  * Design panel direct edits leaving the pending list: saved, discarded, or sent to the agent as a

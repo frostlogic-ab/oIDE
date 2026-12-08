@@ -6,16 +6,21 @@
  * Shift+Ctrl/Cmd+Z here or in the frame) walk the steps and tell the frame what to show. Each page
  * load gets the pending edits again. Save is the Viewer's (one version through
  * `artifacts.applyDesignEdits`); edits the source map cannot write go to the agent as a request.
+ *
+ * A React element (`App.jsx:12:5`) is read in its own source (`artifacts.designSource`): the
+ * classes of a `className` string become the Classes chips (`class` edits), and text written as an
+ * expression (`{title}`) is edited as a request for the agent. An element made N times from one JSX
+ * (`instances`) says "Edits all N" before anything changes.
  */
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { ArtifactMeta, PreviewSelected, PreviewSourceMap } from '@oide/protocol';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { classesOf, classesReplacedBy, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignSourceInfo, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
 import { oide, ipcErrorMessage } from '../../lib/bridge';
 import { trackDesignEdit } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import type { DesignPanelEdit } from './DesignPanel';
 import { SYSTEM_FONTS, type StyleChange } from './DesignEditor';
-import { askMessage, effectiveEdits, frameMessages, isAllowedStyle, isWritableSrc, sectionCounts, splitEdits, undoMessages, type DesignEditSection, type PendingEdit } from './designEdits';
+import { askMessage, effectiveEdits, frameMessages, isAllowedStyle, isReactSrc, isWritableSrc, sectionCounts, splitEdits, undoMessages, type DesignEditSection, type PendingEdit } from './designEdits';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { artifactAgentOf, type DesignStyles } from './model';
@@ -58,10 +63,27 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   const blocked =
     outside ??
     (stale ? `Your Design panel edits are on v${draft!.baseVersion} and the design is now at v${savedVersion}: choose Keep mine or Use theirs above first.` : saving ? 'Saving…' : undefined);
-  const live = useRef({ selection, page, map, blocked, savedVersion });
-  live.current = { selection, page, map, blocked, savedVersion };
+  // A React selection's own source: its className classes and what its text is (null while read).
+  const reactSrc = map === 'on' && isReactSrc(selection?.src) ? selection!.src! : undefined;
+  const [source, setSource] = useState<{ key: string; info: DesignSourceInfo } | null>(null);
+  const sourceKey = reactSrc ? `${meta.id}\0${savedVersion}\0${reactSrc}` : '';
+  useEffect(() => {
+    if (!reactSrc) return;
+    let on = true;
+    oide
+      .invoke('artifacts.designSource', { id: meta.id, version: savedVersion, src: reactSrc })
+      .then((info) => on && setSource({ key: sourceKey, info }))
+      .catch(() => on && setSource({ key: sourceKey, info: { found: false, classes: null, classCode: false, text: 'none' } }));
+    return () => {
+      on = false;
+    };
+  }, [meta.id, savedVersion, reactSrc, sourceKey]);
+  const info = source?.key === sourceKey ? source.info : null;
 
-  /** Whether main can write edits of this element (an HTML page with the map, and a source for it). */
+  const live = useRef({ selection, page, map, blocked, savedVersion, info });
+  live.current = { selection, page, map, blocked, savedVersion, info };
+
+  /** Whether main can write edits of this element (a page with the map, and a source for it). */
   const writable = (src: string | undefined) => live.current.map === 'on' && isWritableSrc(src);
 
   const record = useCallback(
@@ -100,7 +122,9 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   /** The frame's text edited in place: a step, or (blocked) put back. */
   const onTextEdited = useCallback(
     (m: { selector: string; page: string; src?: string; text: string }) => {
-      const edit: PendingEdit = { ...(m.src ? { src: m.src } : {}), writable: writable(m.src), selector: m.selector, page: m.page, kind: 'text', prop: 'text', value: m.text, section: 'text' };
+      // Text written as code (`{title}`) can only change through the agent.
+      const code = !!m.src && m.src === live.current.selection?.src && live.current.info?.text === 'expression';
+      const edit: PendingEdit = { ...(m.src ? { src: m.src } : {}), writable: writable(m.src) && !code, selector: m.selector, page: m.page, kind: 'text', prop: 'text', value: m.text, section: 'text' };
       if (live.current.blocked) {
         for (const msg of undoMessages(useArtifactDrafts.getState().design[meta.id]?.steps ?? [], { edits: [edit] })) post(msg);
         toast(live.current.blocked, 'info');
@@ -109,6 +133,25 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       record([edit]);
     },
     [meta.id, post, record],
+  );
+
+  /** The classes the chips show now (set below), for an added class to replace its group's. */
+  const shownClasses = useRef<readonly string[] | null>(null);
+  /**
+   * Classes chips: add or remove one class of the selection's className. An added class takes the
+   * place of its utility group's (same variants): both kept, Tailwind's CSS order would pick.
+   */
+  const onClass = useCallback(
+    (cls: string, on: boolean) => {
+      const sel = live.current.selection;
+      if (!sel?.src || live.current.blocked) return;
+      const base = { src: sel.src, writable: writable(sel.src), selector: sel.selector, page: sel.page, kind: 'class' as const, section: 'classes' as const };
+      const replaced = on ? classesReplacedBy(shownClasses.current ?? [], cls) : [];
+      const edits: PendingEdit[] = [...replaced.map((c) => ({ ...base, prop: c, value: 'remove' })), { ...base, prop: cls, value: on ? 'add' : 'remove' }];
+      for (const m of frameMessages(edits.map((edit) => ({ edit, value: edit.value })))) post(m);
+      record(edits);
+    },
+    [post, record],
   );
 
   const undo = useCallback(() => {
@@ -187,14 +230,35 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     : map === 'too-large'
       ? 'This page is too large for direct edits (over 2 MB), so changes here go to the agent as a request.'
       : selection.src && !isWritableSrc(selection.src)
-        ? 'React designs are changed by their agent: changes here go to it as a request.'
+        ? 'This element comes from a script file, so changes here go to the agent as a request.'
         : !selection.src || map !== 'on'
           ? "This element is not written in the page's HTML (a script makes it), so changes here go to the agent as a request."
           : undefined;
 
+  // The Classes chips: the source's classes as Save will leave them: the pending class edits of this
+  // element applied, and its field edits written as main writes them (tailwind.ts).
+  const classes = useMemo(() => {
+    if (!reactSrc || !info || (info.classes === null && !info.classCode)) return undefined;
+    if (!info.classes) return { classes: null, code: info.classCode };
+    let text = info.classes.join(' ');
+    for (const e of effectiveEdits(steps ?? [])) {
+      if (e.src !== reactSrc) continue;
+      if (e.kind === 'class') text = toggleClass(text, e.prop, e.value === 'add');
+      else if (e.kind === 'style') {
+        const change = tailwindFor(e.prop, e.value);
+        if (change) text = editClassList(text, change);
+      }
+    }
+    return { classes: classesOf(text), code: info.classCode };
+  }, [reactSrc, info, steps]);
+  shownClasses.current = classes?.classes ?? null;
+
   const edit: DesignPanelEdit = {
     ...(blocked ? { blocked } : {}),
     ...(askReason ? { askReason } : {}),
+    ...(reactSrc && (selection?.instances ?? 1) > 1 ? { instances: selection!.instances! } : {}),
+    ...(classes ? { classes: { ...classes, onChange: onClass } } : {}),
+    ...(reactSrc && info?.text === 'expression' && selection?.textOnly ? { textNote: 'Its text is written as code, so a text edit goes to the agent as a request.' } : {}),
     onStyle,
     fonts,
     swatches,

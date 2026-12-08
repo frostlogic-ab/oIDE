@@ -370,7 +370,8 @@ export function Viewer({
   /**
    * Save the Design panel's edits: one version through `artifacts.applyDesignEdits` (on top of the
    * conflict's version when one is open: Keep mine). Edits main refused (their element moved) are
-   * named and dropped; requests for the agent stay.
+   * named and dropped; requests for the agent stay, and so do edits main refused as code
+   * (`expression`: a React text or className written as JavaScript), now as requests.
    */
   const saveDesign = async () => {
     const d = useArtifactDrafts.getState().design[meta.id];
@@ -388,8 +389,13 @@ export function Viewer({
       const refused = new Set(r.refused.map((x) => x.index));
       keepDesignEdits(meta.id, (e) => !e.writable, r.meta?.version);
       trackDesignEdit('saved', sectionCounts(pairs.filter((_, i) => !refused.has(i)).map((p) => p[0])));
-      if (r.refused.length) {
-        const names = r.refused.map((x) => refusedLabel(pairs[x.index]![0], x.reason));
+      // Text or classes written as code (`{title}`, `className={cx(…)}`) stay as requests for the agent.
+      const toAsk = r.refused.filter((x) => x.reason === 'expression').map((x) => ({ ...pairs[x.index]![0], writable: false }));
+      if (toAsk.length) useArtifactDrafts.getState().pushDesign(meta.id, r.meta?.version ?? d.baseVersion, { edits: toAsk });
+      const dropped = r.refused.filter((x) => x.reason !== 'expression');
+      if (toAsk.length) toast(`${toAsk.length === 1 ? 'One change is' : `${toAsk.length} changes are`} written as code in the design: use Ask the agent to make ${toAsk.length === 1 ? 'it' : 'them'}.`, 'info');
+      if (dropped.length) {
+        const names = dropped.map((x) => refusedLabel(pairs[x.index]![0], x.reason));
         toast(`${names.length === 1 ? 'One change was' : `${names.length} changes were`} not saved and dropped: ${names.slice(0, 3).join('; ')}${names.length > 3 ? '…' : ''}`, 'warning');
       }
       if (r.meta) {

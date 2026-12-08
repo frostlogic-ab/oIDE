@@ -1,6 +1,7 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { isSafeArtifactPath, type ArtifactFileContent, type ArtifactMeta, type DesignEdit, type DesignEditRefusal, type DesignEditsResult } from '@oide/protocol';
-import { parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
+import { isSafeArtifactPath, type ArtifactFileContent, type ArtifactMeta, type DesignEdit, type DesignEditRefusal, type DesignEditsResult, type DesignSourceInfo } from '@oide/protocol';
+import { applyJsxEdits, jsxSourceInfo, type JsxEdit } from './design-edits-jsx.js';
+import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
 
 /**
  * Direct edits from the Design panel (`artifacts.applyDesignEdits`, screen-artifacts.md › Design
@@ -13,8 +14,9 @@ import { parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
  * - `attr`: sets one of a few text attributes (`alt`, `title`, `aria-label`, `placeholder`).
  * Every offset is one of the file as it was read, so all edits of a file are cut from the same text
  * and applied from the end. A reference that no longer lands on a start tag (the file changed) is
- * refused, as is a React reference (`App.jsx:12:5`: its own card) and text for an element with
- * children. Values were checked by the IPC schema (allow-listed property, bounded value).
+ * refused, as is text for an element with children and a `class` edit (React only). A React
+ * design's reference (`App.jsx:12:5`) goes to design-edits-jsx.ts, which writes Tailwind classes or
+ * the `style={{ … }}` object. Values were checked by the IPC schema (allow-listed property, bounded value).
  */
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -150,10 +152,17 @@ export interface DesignEditsApplied {
 export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (path: string) => string | undefined): DesignEditsApplied {
   const refused: DesignEditsApplied['refused'] = [];
   const byFile = new Map<string, Array<{ index: number; offset: number; edit: DesignEdit }>>();
+  const jsxByFile = new Map<string, Array<{ index: number; line: number; column: number; edit: DesignEdit }>>();
   edits.forEach((edit, index) => {
     const ref = parseSourceRef(edit.src);
-    if (!ref || !('offset' in ref)) return refused.push({ index, reason: 'unsupported' });
+    if (!ref) return refused.push({ index, reason: 'unsupported' });
     if (!isSafeArtifactPath(ref.file)) return refused.push({ index, reason: 'missing' });
+    if ('line' in ref) {
+      const list = jsxByFile.get(ref.file) ?? [];
+      list.push({ index, line: ref.line, column: ref.column, edit });
+      return jsxByFile.set(ref.file, list);
+    }
+    if (edit.kind === 'class') return refused.push({ index, reason: 'unsupported' });
     const list = byFile.get(ref.file) ?? [];
     list.push({ index, offset: ref.offset, edit });
     byFile.set(ref.file, list);
@@ -161,16 +170,30 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
 
   const files = new Map<string, string>();
   const applied: number[] = [];
-  for (const [file, list] of byFile) {
+  /** The file's text, or undefined with its edits refused (no such file, or too large). */
+  const textOf = (file: string, list: ReadonlyArray<{ index: number }>) => {
     const text = read(file);
-    if (text === undefined) {
-      for (const e of list) refused.push({ index: e.index, reason: 'missing' });
-      continue;
+    const reason = text === undefined ? 'missing' : Buffer.byteLength(text, 'utf8') > SOURCE_MAP_MAX_BYTES ? 'unsupported' : null;
+    if (reason) for (const e of list) refused.push({ index: e.index, reason });
+    return reason ? undefined : text;
+  };
+  for (const [file, list] of jsxByFile) {
+    const text = textOf(file, list);
+    if (text === undefined) continue;
+    const located: JsxEdit[] = [];
+    for (const e of list) {
+      const offset = offsetOf(text, e.line, e.column);
+      if (offset === -1 || text[offset] !== '<') refused.push({ index: e.index, reason: 'moved' });
+      else located.push({ index: e.index, offset, edit: e.edit });
     }
-    if (Buffer.byteLength(text, 'utf8') > SOURCE_MAP_MAX_BYTES) {
-      for (const e of list) refused.push({ index: e.index, reason: 'unsupported' });
-      continue;
-    }
+    const r = applyJsxEdits(text, located);
+    applied.push(...r.applied);
+    refused.push(...r.refused);
+    if (r.applied.length) files.set(file, r.text);
+  }
+  for (const [file, list] of byFile) {
+    const text = textOf(file, list);
+    if (text === undefined) continue;
     const elements = elementsOf(text);
     // Per element: its style changes, attribute changes and new text (the last edit of each wins).
     const work = new Map<number, { el: Located; style: Map<string, string>; attrs: Map<string, string>; text?: string }>();
@@ -184,6 +207,7 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
         refused.push({ index, reason: el.hasChildElements ? 'has_children' : 'unsupported' });
         continue;
       }
+      if (edit.kind === 'class') continue; // refused above: React only
       const w = work.get(offset) ?? { el, style: new Map<string, string>(), attrs: new Map<string, string>() };
       if (edit.kind === 'style') {
         w.style.delete(edit.prop);
@@ -258,7 +282,7 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
   const wanted = new Set<string>();
   for (const e of input.edits) {
     const ref = parseSourceRef(e.src);
-    if (ref && 'offset' in ref && isSafeArtifactPath(ref.file)) wanted.add(ref.file);
+    if (ref && isSafeArtifactPath(ref.file)) wanted.add(ref.file);
   }
   const texts = new Map<string, string>();
   for (const path of wanted) {
@@ -279,4 +303,24 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
     baseVersion: writeOn,
   });
   return { meta: next, applied: result.applied.length, refused: result.refused };
+}
+
+/**
+ * `artifacts.designSource`: what the Design panel can edit of a React element (its `className`
+ * classes, whether its text is plain), read from the file of `version` (the current one when absent).
+ */
+export async function designSourceInfo(store: Pick<DesignEditStore, 'readFile'>, input: { id: string; version?: number; src: string }): Promise<DesignSourceInfo> {
+  const none: DesignSourceInfo = { found: false, classes: null, classCode: false, text: 'none' };
+  const ref = parseSourceRef(input.src);
+  if (!ref || !('line' in ref) || !isSafeArtifactPath(ref.file)) return none;
+  let text: string;
+  try {
+    const c = await store.readFile(input.id, ref.file, input.version);
+    if (c.encoding !== 'utf8' || Buffer.byteLength(c.data, 'utf8') > SOURCE_MAP_MAX_BYTES) return none;
+    text = c.data;
+  } catch {
+    return none;
+  }
+  const offset = offsetOf(text, ref.line, ref.column);
+  return offset === -1 || text[offset] !== '<' ? none : jsxSourceInfo(text, offset);
 }

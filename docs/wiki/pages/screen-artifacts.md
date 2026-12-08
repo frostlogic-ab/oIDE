@@ -407,8 +407,9 @@ A Figma-style inspector for designs, whose fields edit an HTML design directly (
 
 The Design panel's fields change the selected element (select the heading, type 32 in Size, pick a
 colour, set Gap to 24) without a prompt: the change shows in the preview at once, Save writes it into
-the design's own file as one version. React designs follow in their own card: there the fields work as
-a request for the agent (below).
+the design's own file as one version. In a React design (`.jsx` / `.tsx`) the edit speaks the
+design's own language: in a Tailwind design changing a button's fill swaps its `bg-slate-800` for
+`bg-indigo-600` in `App.jsx`, and a size of 30px swaps `text-xl` for `text-3xl` (below).
 
 - **Fields** (`DesignEditor.tsx`, `DesignEditFields.tsx`): **Layout**: W and H with **Fixed / Hug /
   Fill** (`Npx`, `fit-content`, `100%`, or `flex: 1` along a flex parent's direction: the frame reports
@@ -441,13 +442,30 @@ a request for the agent (below).
   is named in a toast and dropped. When someone else saves meanwhile, the conflict banner appears (for
   Design panel edits any new version is one): **Keep mine** writes the edits on the version they were
   made on over the new one (`over`), **Use theirs** drops them.
+- **React designs** (references `App.jsx:12:5`, the JSX element's `<`): main writes Tailwind classes
+  when the element's `className` is a string (or it has none in a design that writes Tailwind classes)
+  and the value has a utility: the unprefixed class of that group is replaced (`md:text-xl`,
+  `hover:bg-…` are left alone) or one is added (`p-4` plus a top padding of 32px gives `p-4 pt-8`), the
+  default palette by name, off-scale values as arbitrary ones (`text-[33px]`, `bg-[#123456]`). Anything
+  else (`className={cx(…)}`, a font family) goes into the `style={{ … }}` object
+  ([artifacts.md](artifacts.md#direct-edits)). Selecting a React element reads its source
+  (`artifacts.designSource`): a **Classes** section shows its `className` classes as chips, as Save
+  will leave them (pending field edits included: pick indigo-600 as the fill and the chip reads
+  `bg-indigo-600`). × removes one; the field adds one with completion of the default theme's
+  utilities, taking the place of its utility group's class with the same variants (`rounded-full`
+  replaces `rounded-lg`, `pt-8` keeps `p-4`: both kept, Tailwind's CSS order would pick). Each is a
+  pending edit, shown live since the preview's Tailwind build styles new classes at once. A
+  `className` written as code shows no chips and says so. An element made several times from one JSX (a `.map`, `instances: N`) says **Edits all N**
+  before anything changes. Text written as plain JSX text is replaced; text written as code (`{title}`)
+  says so, and its edit is a request for the agent, as is any edit main refuses as code (`expression`:
+  kept after Save, with a toast, for Ask the agent).
 - **Ask the agent**: an element the source map cannot edit (no `data-oide-src`: made by a script, a
-  page over 2 MB; or a React design) keeps the fields usable; a note says so, and its changes are
+  page over 2 MB) keeps the fields usable; a note says so, and its changes are
   requests, shown live by selector but not saved. **Ask the agent (N)** sends them to the selected
   conversation (or starts one) as one line per element: "On index.html › `main > h2`: set font-size
-  32px, color #1E2430".
-- Telemetry: `design_edit` (`section`, `outcome`: saved, discarded, via_agent, `count` bucket; no values;
-  [telemetry.md](telemetry.md)).
+  32px, color #1E2430" (class chips: "add the class `md:text-xl`").
+- Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
+  via_agent, `count` bucket; no values; [telemetry.md](telemetry.md)).
 
 ### Styles and variables
 

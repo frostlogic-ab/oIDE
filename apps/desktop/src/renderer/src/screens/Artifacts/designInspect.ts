@@ -4,31 +4,19 @@
  * the selection's CSS (Copy CSS) and its closest Tailwind classes (Copy as Tailwind, best effort).
  * Every input is an untrusted string from the frame: it is parsed, never applied.
  */
-import type { PreviewSelected } from '@oide/protocol';
+import { colourHex, type PreviewSelected } from '@oide/protocol';
 
 type Sides = { top: number; right: number; bottom: number; left: number };
 
 const round = (n: number) => Math.round(n * 100) / 100;
-const hex2 = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0').toUpperCase();
 
 /**
- * `rgb(122, 162, 247)` / `rgba(0, 0, 0, 0.2)` / `rgb(0 0 0 / 20%)` / `#7aa2f7` as `#7AA2F7` (with an
- * alpha byte when not opaque). Null for anything else (named colours, `color(…)`, `oklch(…)`).
+ * `rgb(122, 162, 247)` / `rgba(0, 0, 0, 0.2)` / `rgb(0 0 0 / 20%)` / `#7aa2f7` / `oklch(0.511 0.262
+ * 276.966)` (Tailwind v4's palette, as the browser computes it) as `#7AA2F7` (with an alpha byte when
+ * not opaque; OKLCH clipped to sRGB). Null for anything else (named colours, `color(…)`).
  */
 export function cssHex(value: string | undefined): string | null {
-  if (!value) return null;
-  const v = value.trim();
-  const h = /^#([0-9a-f]{3,8})$/i.exec(v)?.[1];
-  if (h && [3, 4, 6, 8].includes(h.length)) {
-    const full = h.length <= 4 ? [...h].map((c) => c + c).join('') : h;
-    return `#${full.toUpperCase()}`;
-  }
-  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i.exec(v);
-  if (!m) return null;
-  let a = m[4] === undefined ? 1 : Number(m[4]) / (m[5] ? 100 : 1);
-  if (!Number.isFinite(a)) a = 1;
-  a = Math.max(0, Math.min(1, a));
-  return `#${hex2(Number(m[1]))}${hex2(Number(m[2]))}${hex2(Number(m[3]))}${a < 1 ? hex2(a * 255) : ''}`;
+  return value ? colourHex(value) : null;
 }
 
 /** A colour that paints nothing (`transparent`, zero alpha). */
