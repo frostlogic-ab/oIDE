@@ -584,6 +584,21 @@ export type DesignLinkSource = 'claude' | 'figma';
 /** How the UI names a link source ("Open in Figma", "Retrieved from claude.ai"). */
 export const DESIGN_LINK_SOURCE_LABELS: Record<DesignLinkSource, string> = { claude: 'claude.ai', figma: 'Figma' };
 
+/**
+ * New artifact › Import from a Figma link (ADR 0047): whether the user's Claude Code CLI has a Figma
+ * MCP server, from its own `claude mcp list`, checked before any agent starts. `connected`: a Figma
+ * server answers; `needs-auth`: one is added but not signed in (`/mcp` in Claude Code); `failed`: one
+ * is added but did not answer; `missing`: none; `unknown`: the CLI could not tell (not found, timed out).
+ */
+export const FigmaConnectorState = z.enum(['connected', 'needs-auth', 'failed', 'missing', 'unknown']);
+export type FigmaConnectorState = z.infer<typeof FigmaConnectorState>;
+export const FigmaConnectorStatus = z.object({
+  state: FigmaConnectorState,
+  /** The Figma server's name in the CLI (`claude.ai Figma`, `figma`, `plugin:…:figma`). */
+  server: z.string().max(200).optional(),
+});
+export type FigmaConnectorStatus = z.infer<typeof FigmaConnectorStatus>;
+
 export type FigmaLinkInfo = { ok: true; url: string; type: 'figma'; fileKey: string; nodeId: string } | { ok: false; reason: string };
 
 /** Figma's own host, exactly (`figma.com` redirects there). Look-alikes such as `figma.com.evil.io` never match. */

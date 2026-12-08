@@ -15,20 +15,27 @@
  * `aria-describedby`.
  *
  * Creating a design can start from something (Start from): screenshots pasted, dropped or added (Add
- * image), a Sketch, and a description (Describe it). With any of them, Create makes the design and
- * starts its agent with them (`artifacts.startAgent`, startDesign.ts); the screen then opens it on the
- * Agent panel. Start from takes images only: while Design is chosen, a drop of images attaches there, and a
- * drop with any other file opens the Files import as before.
+ * image), a Sketch, and a description (Describe it). With any of them, Create makes the design, keeps
+ * the images in it under `references/`, and starts its agent with them (`artifacts.startAgent`,
+ * startDesign.ts); the screen then opens it on the Agent panel. The title is then optional (derived
+ * from the description or the first image), and Ctrl/Cmd+Enter creates from any field. Start from takes
+ * images only: a drop of nothing but images (on the grid or the dialog) opens New design with them
+ * attached; a drop with any other file opens the Files import as before. Closing with a description or
+ * images in Start from asks "Discard this design brief?" first.
+ *
+ * A Figma link is checked before Retrieve: main asks the user's CLI (`claude mcp list`) whether it has a
+ * Figma MCP server (`artifacts.figmaConnector`), and a missing or signed-out one is shown with the fix
+ * before any agent starts ("Retrieve anyway" skips it; a check that cannot answer never blocks).
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { classifyDesignLink, type AgentSummary, type ArtifactKind, type ArtifactMeta, type Project } from '@oide/protocol';
-import { Button, Dialog, IconButton, SegmentedControl, Select, TextArea, TextField } from '@oide/ui';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { classifyDesignLink, type AgentSummary, type ArtifactKind, type ArtifactMeta, type FigmaConnectorStatus, type MessageAttachment, type Project } from '@oide/protocol';
+import { Button, Dialog, IconButton, SegmentedControl, Select, Spinner, TextArea, TextField } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments, type AttachmentsState } from '../../components/Attachments';
 import { isImageType } from '../../lib/attachments';
-import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { ipcErrorMessage, modEnterLabel, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } from './drop';
-import { KIND_LABEL, baseName, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
+import { KIND_LABEL, baseName, derivedDesignTitle, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
 import { startDesign } from './startDesign';
 
 type Location = 'repo' | 'app-data';
@@ -106,6 +113,43 @@ function useLinkCheck(raw: string, touched: boolean) {
   return { link, error, shown, figma };
 }
 
+/** Dropped images (the drop bridge's inline images) as Start from attachments. */
+const asAttachments = (images: readonly DroppedImage[]): MessageAttachment[] => images.map((i) => ({ kind: 'image', mediaType: i.mediaType, dataBase64: i.dataBase64, name: i.name }));
+
+/** A drop of nothing but images (no file by path): it starts a design (Start from) instead of an import. */
+export const onlyImages = (d: Pick<DroppedFiles, 'files' | 'images'>): boolean => d.files.length === 0 && d.images.length > 0;
+
+type FigmaCheck = { state: 'idle' } | { state: 'checking' } | FigmaConnectorStatus;
+
+/**
+ * The Figma connector of the user's CLI (ADR 0047), asked of main once a Figma link is in the field
+ * (and again on Check again). A check that fails is `unknown`: it never blocks Retrieve.
+ */
+function useFigmaConnector(active: boolean, projectId: string) {
+  const [check, setCheck] = useState<FigmaCheck>({ state: 'idle' });
+  const run = useRef(0);
+  const ask = (refresh: boolean) => {
+    const n = ++run.current;
+    setCheck({ state: 'checking' });
+    oide.invoke('artifacts.figmaConnector', { ...(projectId ? { projectId } : {}), ...(refresh ? { refresh } : {}) }).then(
+      (r) => n === run.current && setCheck(r),
+      () => n === run.current && setCheck({ state: 'unknown' }),
+    );
+  };
+  useEffect(() => {
+    if (!active) {
+      run.current++;
+      setCheck({ state: 'idle' });
+      return;
+    }
+    ask(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `ask` is recreated each render; the check follows the link and the project only.
+  }, [active, projectId]);
+  /** The connector is not usable (missing, waiting for sign-in, failing): Retrieve waits for the fix or "Retrieve anyway". */
+  const blocked = check.state === 'missing' || check.state === 'needs-auth' || check.state === 'failed';
+  return { check, blocked, checking: check.state === 'checking', recheck: () => ask(true) };
+}
+
 export interface NewArtifactDialogProps {
   open: boolean;
   onClose: () => void;
@@ -116,7 +160,10 @@ export interface NewArtifactDialogProps {
    * or `null` when it could not start (a toast said why). Either way the screen opens it on the Agent panel.
    */
   onCreated: (meta: ArtifactMeta, agent?: AgentSummary | null) => void;
-  /** Files dropped on the Artifacts grid: the dialog opens on Files with them chosen. */
+  /**
+   * Files dropped on the Artifacts grid: the dialog opens on Files with them chosen, or, when they are
+   * all images, on New design with them attached to Start from.
+   */
   initialDrop?: DroppedFiles | null;
 }
 
@@ -141,6 +188,11 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   /** Start from (designs): Describe it, and the images (pasted, dropped, Add image, Sketch). */
   const [describe, setDescribe] = useState('');
   const atts = useAttachments({ disabled: busy, imagesOnly: true });
+  /** "Discard this design brief?" is open. */
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  /** Retrieve anyway: the user goes on without the Figma connector the check did not find. */
+  const [figmaOverride, setFigmaOverride] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   /** The first field of the current choice (one stable ref, so switching choices doesn't move focus). */
   const firstField = useRef<HTMLElement | null>(null);
   /** Set when the user moves between creating and importing: the button they pressed goes away. */
@@ -150,6 +202,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
 
   const linkCheck = useLinkCheck(url, urlTouched);
   const cameFromCheck = useLinkCheck(cameFrom, cameFromTouched);
+  const figma = useFigmaConnector(open && from === 'link' && linkCheck.figma && !linkCheck.error, projectId);
 
   // Start each use from the current scope (the dialog stays mounted between uses), on creating a
   // new artifact: importing is the exception. A layout effect, so a drop opens straight on the
@@ -157,15 +210,21 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   useLayoutEffect(() => {
     if (!open) return;
     const p = defaultProjectId ?? '';
-    const start: StartFrom = initialDrop ? 'files' : 'blank';
+    // Screenshots alone start a design (Start from); anything else dropped is an import.
+    const designFromDrop = initialDrop ? onlyImages(initialDrop) : false;
+    const start: StartFrom = initialDrop && !designFromDrop ? 'files' : 'blank';
     setFrom(start);
     setProjectId(p);
     setLocationPicked(false);
     setLocation(defaultLocation(start, p));
-    if (initialDrop) {
+    if (initialDrop && designFromDrop) {
+      setBlankKind('design');
+      atts.add(asAttachments(initialDrop.images), initialDrop.problems);
+    } else if (initialDrop) {
       setChosen((c) => withFiles(c, initialDrop.files, initialDrop.images));
       setProblems(initialDrop.problems);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `atts.add` is stable; this runs once per opening (or new drop).
   }, [open, defaultProjectId, initialDrop]);
 
   useEffect(() => {
@@ -187,11 +246,20 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     setEntry('');
     setError(null);
     setDescribe('');
+    setFigmaOverride(false);
+    setConfirmDiscard(false);
     atts.clear();
   };
   const close = () => {
     reset();
     onClose();
+  };
+  /** What Start from holds (a description, images or sketches): closing asks before throwing it away. */
+  const hasBrief = describe.trim() !== '' || atts.items.length > 0;
+  /** Esc, the × and Cancel: a design brief is never cleared without a question. */
+  const requestClose = () => {
+    if (hasBrief && !busy) setConfirmDiscard(true);
+    else close();
   };
 
   const switchTo = (f: StartFrom) => {
@@ -227,6 +295,10 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const sketches = atts.items.filter((i) => i.key in atts.sketches).length;
   const reference: DesignReference = { text: describe, images: atts.items.length - sketches, sketches };
   const withAgent = startsFrom && hasReference(reference);
+  /** A design with a brief may go without a title: one is derived from the description or the first image. */
+  const imageNames = atts.items.filter((i) => !(i.key in atts.sketches)).flatMap((i) => (i.attachment.kind === 'image' && i.attachment.name ? [i.attachment.name] : []));
+  const derivedTitle = withAgent ? derivedDesignTitle(describe, imageNames) : '';
+  const figmaBlocked = from === 'link' && linkCheck.figma && !linkCheck.error && !figmaOverride && figma.blocked;
 
   const names = useMemo(() => [...chosen.files.map((f) => f.name), ...chosen.images.map((i) => i.name)], [chosen]);
   // A board.json may be a kanban board or an Excalidraw scene: unless a page makes it a design, main
@@ -247,7 +319,11 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
             ? projects.length
               ? 'Choose the project the agent runs in.'
               : 'Add a project first: the agent runs in one.'
-            : undefined
+            : linkCheck.figma && figma.checking && !figmaOverride
+              ? 'Checking the Figma connector of your Claude Code CLI…'
+              : figmaBlocked
+                ? 'Connect Figma in Claude Code first, or retrieve anyway.'
+                : undefined
       : from === 'files'
         ? !chosen.files.length && !chosen.folder
           ? chosen.images.length
@@ -256,8 +332,10 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
           : cameFromCheck.error
             ? 'Fix the link it came from, or clear it.'
             : undefined
-        : !title.trim()
-          ? 'Give it a title first.'
+        : !title.trim() && !withAgent
+          ? startsFrom
+            ? 'Give it a title, or describe it or add an image first.'
+            : 'Give it a title first.'
           : withAgent && !projectId
             ? projects.length
               ? "Choose a project: the design's agent runs in one."
@@ -275,15 +353,21 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   };
   const fileDrop = useFileDrop(addDrop, busy);
   const dragging = fileDrop.dragging;
-  // A new design takes dropped images for Start from; a drop with any other file opens the Files import.
+  // A drop of nothing but images starts a design (Start from), unless files are already chosen for an
+  // import or a link is being imported; a drop with any other file opens the Files import.
+  const imagesStartDesign = from === 'blank' || (from === 'files' && !chosen.files.length && !chosen.folder && !chosen.images.length);
   const dropProps = {
     ...fileDrop.dropProps,
     onDrop: (e: DragEvent<HTMLElement>) => {
       const files = Array.from(e.dataTransfer?.files ?? []);
-      if (startsFrom && !busy && files.length > 0 && files.every((f) => isImageType(f.type))) {
+      if (imagesStartDesign && !busy && files.length > 0 && files.every((f) => isImageType(f.type))) {
         e.preventDefault();
         e.stopPropagation();
         fileDrop.cancel();
+        if (!startsFrom) {
+          switchTo('blank');
+          setBlankKind('design');
+        }
         void atts.addFiles(files);
         return;
       }
@@ -345,14 +429,16 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
         }
       } else if (withAgent) {
         const started = await startDesign({
-          title: title.trim(),
+          title: title.trim() || derivedTitle,
           projectId,
           location: location_,
           from: referenceFrom(reference),
           text: referenceBrief(reference),
           attachments: atts.attachments,
+          keepReferences: true,
         });
         if (started.error) toast(`Created ${started.meta.title}, but its agent couldn't start: ${started.error}`, 'error');
+        if (started.referencesError) toast(`Created ${started.meta.title}, but couldn't keep the reference images in it: ${started.referencesError}`, 'error');
         reset();
         onCreated(started.meta, started.agent);
         return;
@@ -407,172 +493,309 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const setFirst = (el: HTMLElement | null) => {
     firstField.current = el;
   };
+  /** Ctrl/Cmd+Enter creates (or imports) from any field, the description included. */
+  const onFormKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return;
+    // The Sketch dialog is a portal: its keys bubble here through React but are not this form's.
+    if (!(e.target instanceof Node) || !formRef.current?.contains(e.target)) return;
+    e.preventDefault();
+    void submit();
+  };
 
   return (
-    <Dialog
-      open={open}
-      onClose={close}
-      title="New artifact"
-      description={
-        importing ? 'Bring in a design, doc or whiteboard you already have, from claude.ai, Figma or files.' : 'A design, doc, whiteboard or kanban board that you and your agents can read and edit.'
-      }
-      width={560}
-      showClose
-      dismissOnScrim={pristine && !busy}
-      initialFocus={firstField}
-      footer={
-        <>
-          {reason && (
-            <span id={reasonId} className="mr-auto self-center text-[12px] text-ink-3 leading-[1.45] min-w-0">
-              {reason}
-            </span>
-          )}
-          <Button size={32} onClick={close}>
-            Cancel
-          </Button>
-          <Button size={32} variant="primary" onClick={() => void submit()} disabled={busy || Boolean(reason)} aria-describedby={reason ? reasonId : undefined}>
-            {from === 'link' ? (busy ? 'Starting…' : 'Retrieve') : from === 'files' ? (busy ? 'Importing…' : 'Import') : busy ? 'Creating…' : 'Create'}
-          </Button>
-        </>
-      }
-    >
-      <form
-        {...dropProps}
-        onPaste={startsFrom ? atts.onPaste : undefined}
-        className="relative flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        {dragging && (
-          <div aria-hidden="true" className="absolute -inset-2 z-10 rounded-lg border-2 border-dashed border-accent bg-panel/90 flex items-center justify-center text-[13px] text-ink pointer-events-none">
-            {startsFrom ? 'Drop images to start the design from them, other files to import them' : 'Drop the files to add them'}
-          </div>
-        )}
-        {importing && (
-          <div className="flex flex-col gap-2">
-            <span className="text-[12px] font-semibold text-ink-2" aria-hidden="true">
-              Import from
-            </span>
-            <SegmentedControl label="Import from" variant="inset" size={28} options={IMPORT_OPTIONS} value={from} onChange={switchTo} className="self-start" />
-          </div>
-        )}
-
-        {from === 'link' && (
+    <>
+      <Dialog
+        open={open && !confirmDiscard}
+        onClose={requestClose}
+        title="New artifact"
+        description={
+          importing ? 'Bring in a design, doc or whiteboard you already have, from claude.ai, Figma or files.' : 'A design, doc, whiteboard or kanban board that you and your agents can read and edit.'
+        }
+        width={560}
+        showClose
+        dismissOnScrim={pristine && !busy}
+        initialFocus={firstField}
+        footer={
           <>
-            <TextField
-              ref={setFirst}
-              label="Link"
-              mono
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                setError(null);
-              }}
-              onBlur={() => url && setUrlTouched(true)}
-              placeholder="https://claude.ai/… or https://www.figma.com/design/…"
-              error={linkCheck.shown ? <span role="alert">{linkCheck.shown}</span> : undefined}
-              hint={
-                linkCheck.figma
-                  ? "An agent reads the frame with the Figma connector of your Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can follow it on the Wall."
-                  : "An agent opens the link with your Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in when it's done."
-              }
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder={linkCheck.figma ? "Uses the frame's name" : "Uses the artifact's own title"} />
-              {linkCheck.figma ? (
-                <Select label="Kind" options={KIND_OPTIONS.filter((o) => o.value === 'design')} value="design" disabled onChange={() => undefined} />
-              ) : (
-                <Select label="Kind" options={[{ value: '', label: 'Detect' }, ...LINK_KIND_OPTIONS]} value={kind} onChange={(e) => setKind(e.target.value as ArtifactKind | '')} />
-              )}
-            </div>
-          </>
-        )}
-
-        {from === 'files' && (
-          <>
-            <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-line-3 px-3 py-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Button ref={setFirst} size={28} icon="file" onClick={() => void pick(false)}>
-                  Choose files…
-                </Button>
-                <Button size={28} icon="folder" onClick={() => void pick(true)}>
-                  Choose a folder…
-                </Button>
-                <span className="text-[12px] text-ink-3">or drop files here</span>
-              </div>
-              <span id={listId} className="text-[12px] text-ink-2" aria-live="polite">
-                {chosenSummary}
+            {reason && (
+              <span id={reasonId} className="mr-auto self-center text-[12px] text-ink-3 leading-[1.45] min-w-0">
+                {reason}
               </span>
-              {chosenRows.length > 0 && (
-                <ul aria-labelledby={listId} className="m-0 p-0 list-none max-h-[132px] overflow-auto rounded-md border border-line-2 bg-chrome">
-                  {chosenRows.map((r) => (
-                    <li key={r.key} className="flex items-center gap-2 pl-2.5 pr-0.5 h-7 border-b border-line-2 last:border-b-0">
-                      <span className="flex-1 min-w-0 truncate font-mono text-[12px] text-ink-2" title={r.title}>
-                        {r.name}
-                      </span>
-                      <IconButton icon="close" size={28} iconSize={13} aria-label={`Remove ${r.name}`} onClick={() => removeChosen(r.key)} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {problems.map((p) => (
-                <ErrorLine key={p}>{p}</ErrorLine>
-              ))}
-            </div>
-            {pages.length > 1 && (
-              <Select label="Opens on" hint="The page the preview shows first." options={pages.map((p) => ({ value: p, label: p }))} value={opensOn} onChange={(e) => setEntry(e.target.value)} />
             )}
-            <div className="grid grid-cols-2 gap-3">
-              <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="From the files" />
-              <Select
-                label="Kind"
-                options={[{ value: '', label: detected ? `Detect (${KIND_LABEL[detected]})` : 'Detect' }, ...KIND_OPTIONS]}
-                value={kind}
-                onChange={(e) => setKind(e.target.value as ArtifactKind | '')}
-              />
-            </div>
-            <TextField
-              label="Came from (optional)"
-              mono
-              value={cameFrom}
-              onChange={(e) => setCameFrom(e.target.value)}
-              onBlur={() => cameFrom && setCameFromTouched(true)}
-              placeholder="https://claude.ai/… or https://www.figma.com/design/…"
-              error={cameFromCheck.shown ? <span role="alert">{cameFromCheck.shown}</span> : undefined}
-              hint="The claude.ai or Figma link these files came from: Open in claude.ai (or Figma) and Update use it."
-            />
+            <Button size={32} onClick={requestClose}>
+              Cancel
+            </Button>
+            <Button size={32} variant="primary" onClick={() => void submit()} disabled={busy || Boolean(reason)} aria-describedby={reason ? reasonId : undefined}>
+              {from === 'link' ? (busy ? 'Starting…' : 'Retrieve') : from === 'files' ? (busy ? 'Importing…' : 'Import') : busy ? 'Creating…' : 'Create'}
+            </Button>
           </>
-        )}
-
-        {from === 'blank' && (
-          <>
-            <TextField ref={setFirst} label="Title" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="Checkout flow" required />
+        }
+      >
+        <form
+          ref={formRef}
+          {...dropProps}
+          onKeyDown={onFormKeyDown}
+          onPaste={startsFrom ? atts.onPaste : undefined}
+          className="relative flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          {dragging && (
+            <div aria-hidden="true" className="absolute -inset-2 z-10 rounded-lg border-2 border-dashed border-accent bg-panel/90 flex items-center justify-center text-[13px] text-ink pointer-events-none">
+              {imagesStartDesign ? 'Drop images to start a design from them, other files to import them' : 'Drop the files to add them'}
+            </div>
+          )}
+          {importing && (
             <div className="flex flex-col gap-2">
               <span className="text-[12px] font-semibold text-ink-2" aria-hidden="true">
-                Kind
+                Import from
               </span>
-              <SegmentedControl label="Kind" variant="inset" size={28} options={KIND_OPTIONS} value={blankKind} onChange={setBlankKind} className="self-start" />
+              <SegmentedControl label="Import from" variant="inset" size={28} options={IMPORT_OPTIONS} value={from} onChange={switchTo} className="self-start" />
             </div>
-            {startsFrom && <StartFrom value={describe} onChange={setDescribe} atts={atts} disabled={busy} />}
-          </>
-        )}
+          )}
 
-        {projectField}
-        <LocationField
-          value={projectId ? location : 'app-data'}
-          onChange={(l) => {
-            setLocation(l);
-            setLocationPicked(true);
-          }}
-          hasProject={Boolean(projectId)}
+          {from === 'link' && (
+            <>
+              <TextField
+                ref={setFirst}
+                label="Link"
+                mono
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setError(null);
+                  setFigmaOverride(false);
+                }}
+                onBlur={() => url && setUrlTouched(true)}
+                placeholder="https://claude.ai/… or https://www.figma.com/design/…"
+                error={linkCheck.shown ? <span role="alert">{linkCheck.shown}</span> : undefined}
+                hint={
+                  linkCheck.figma
+                    ? "An agent reads the frame with the Figma connector of your Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can follow it on the Wall."
+                    : "An agent opens the link with your Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in when it's done."
+                }
+              />
+              {linkCheck.figma && !linkCheck.error && (
+                <FigmaConnectorNote
+                  check={figma.check}
+                  overridden={figmaOverride}
+                  onRecheck={() => {
+                    setFigmaOverride(false);
+                    figma.recheck();
+                  }}
+                  onOverride={() => setFigmaOverride(true)}
+                />
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder={linkCheck.figma ? "Uses the frame's name" : "Uses the artifact's own title"} />
+                {linkCheck.figma ? (
+                  <Select label="Kind" options={KIND_OPTIONS.filter((o) => o.value === 'design')} value="design" disabled onChange={() => undefined} />
+                ) : (
+                  <Select label="Kind" options={[{ value: '', label: 'Detect' }, ...LINK_KIND_OPTIONS]} value={kind} onChange={(e) => setKind(e.target.value as ArtifactKind | '')} />
+                )}
+              </div>
+            </>
+          )}
+
+          {from === 'files' && (
+            <>
+              <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-line-3 px-3 py-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button ref={setFirst} size={28} icon="file" onClick={() => void pick(false)}>
+                    Choose files…
+                  </Button>
+                  <Button size={28} icon="folder" onClick={() => void pick(true)}>
+                    Choose a folder…
+                  </Button>
+                  <span className="text-[12px] text-ink-3">or drop files here</span>
+                </div>
+                <span id={listId} className="text-[12px] text-ink-2" aria-live="polite">
+                  {chosenSummary}
+                </span>
+                {chosenRows.length > 0 && (
+                  <ul aria-labelledby={listId} className="m-0 p-0 list-none max-h-[132px] overflow-auto rounded-md border border-line-2 bg-chrome">
+                    {chosenRows.map((r) => (
+                      <li key={r.key} className="flex items-center gap-2 pl-2.5 pr-0.5 h-7 border-b border-line-2 last:border-b-0">
+                        <span className="flex-1 min-w-0 truncate font-mono text-[12px] text-ink-2" title={r.title}>
+                          {r.name}
+                        </span>
+                        <IconButton icon="close" size={28} iconSize={13} aria-label={`Remove ${r.name}`} onClick={() => removeChosen(r.key)} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {problems.map((p) => (
+                  <ErrorLine key={p}>{p}</ErrorLine>
+                ))}
+              </div>
+              {pages.length > 1 && (
+                <Select label="Opens on" hint="The page the preview shows first." options={pages.map((p) => ({ value: p, label: p }))} value={opensOn} onChange={(e) => setEntry(e.target.value)} />
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="From the files" />
+                <Select
+                  label="Kind"
+                  options={[{ value: '', label: detected ? `Detect (${KIND_LABEL[detected]})` : 'Detect' }, ...KIND_OPTIONS]}
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value as ArtifactKind | '')}
+                />
+              </div>
+              <TextField
+                label="Came from (optional)"
+                mono
+                value={cameFrom}
+                onChange={(e) => setCameFrom(e.target.value)}
+                onBlur={() => cameFrom && setCameFromTouched(true)}
+                placeholder="https://claude.ai/… or https://www.figma.com/design/…"
+                error={cameFromCheck.shown ? <span role="alert">{cameFromCheck.shown}</span> : undefined}
+                hint="The claude.ai or Figma link these files came from: Open in claude.ai (or Figma) and Update use it."
+              />
+            </>
+          )}
+
+          {from === 'blank' && (
+            <>
+              <TextField
+                ref={setFirst}
+                label={startsFrom ? 'Title (optional with a description or an image)' : 'Title'}
+                value={title}
+                maxLength={200}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={derivedTitle || 'Checkout flow'}
+                required={!startsFrom}
+              />
+              <div className="flex flex-col gap-2">
+                <span className="text-[12px] font-semibold text-ink-2" aria-hidden="true">
+                  Kind
+                </span>
+                <SegmentedControl label="Kind" variant="inset" size={28} options={KIND_OPTIONS} value={blankKind} onChange={setBlankKind} className="self-start" />
+              </div>
+              {startsFrom && <StartFrom value={describe} onChange={setDescribe} atts={atts} disabled={busy} />}
+              {startsFrom && <span className="text-[12px] text-ink-3 -mt-2">{modEnterLabel()} creates.</span>}
+            </>
+          )}
+
+          {projectField}
+          <LocationField
+            value={projectId ? location : 'app-data'}
+            onChange={(l) => {
+              setLocation(l);
+              setLocationPicked(true);
+            }}
+            hasProject={Boolean(projectId)}
+          />
+          {error && <ErrorLine>{error}</ErrorLine>}
+          <ModeSwitch importing={importing} disabled={busy} onChange={changeMode} />
+          <button type="submit" hidden />
+        </form>
+      </Dialog>
+      {open && confirmDiscard && (
+        <Dialog
+          open
+          onClose={() => setConfirmDiscard(false)}
+          title="Discard this design brief?"
+          description={discardDescription(describe, atts.items.length - sketches, sketches)}
+          dismissOnScrim={false}
+          footer={
+            <>
+              <Button size={32} onClick={() => setConfirmDiscard(false)}>
+                Keep editing
+              </Button>
+              <Button size={32} variant="danger" onClick={close}>
+                Discard
+              </Button>
+            </>
+          }
         />
-        {error && <ErrorLine>{error}</ErrorLine>}
-        <ModeSwitch importing={importing} disabled={busy} onChange={changeMode} />
-        <button type="submit" hidden />
-      </form>
-    </Dialog>
+      )}
+    </>
+  );
+}
+
+/** What "Discard this design brief?" throws away, in a line. */
+export function discardDescription(text: string, images: number, sketches: number): string {
+  const parts = [
+    ...(text.trim() ? ['the description'] : []),
+    ...(images ? [images === 1 ? 'the image' : `the ${images} images`] : []),
+    ...(sketches ? [sketches === 1 ? 'the sketch' : `the ${sketches} sketches`] : []),
+  ];
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : (parts[0] ?? 'the brief');
+  const plural = parts.length > 1 || images > 1 || sketches > 1;
+  return `${list.charAt(0).toUpperCase()}${list.slice(1)} ${plural ? 'are' : 'is'} not kept, and can't be brought back.`;
+}
+
+/** Figma's remote MCP server, as Figma's own guide adds it to Claude Code. */
+const FIGMA_MCP_ADD = 'claude mcp add --transport http figma https://mcp.figma.com/mcp';
+const CLAUDE_CONNECTORS_URL = 'https://claude.ai/settings/connectors';
+const CLAUDE_CODE_MCP_DOCS_URL = 'https://code.claude.com/docs/en/mcp';
+
+const openUrl = (url: string) => void oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
+
+/**
+ * The Figma connector check under a Figma link (ADR 0047): a status line while checking or once found;
+ * nothing when the CLI could not tell; else what is wrong, the fix, Check again and Retrieve anyway.
+ */
+function FigmaConnectorNote({ check, overridden, onRecheck, onOverride }: { check: FigmaCheck; overridden: boolean; onRecheck: () => void; onOverride: () => void }) {
+  if (check.state === 'checking')
+    return (
+      <span role="status" className="flex items-center gap-2 text-[12px] text-ink-3 -mt-2">
+        <Spinner size={12} aria-hidden="true" /> Checking the Figma connector of your Claude Code CLI…
+      </span>
+    );
+  if (check.state === 'connected')
+    return (
+      <span role="status" className="text-[12px] text-ink-3 -mt-2">
+        Figma connector found{check.server ? <> (<span className="font-mono">{check.server}</span>)</> : null}.
+      </span>
+    );
+  if (check.state !== 'missing' && check.state !== 'needs-auth' && check.state !== 'failed') return null;
+  const server = check.server ? <span className="font-mono">{check.server}</span> : 'Figma';
+  return (
+    <div role={overridden ? undefined : 'alert'} className="flex flex-col gap-2 rounded-lg border border-line-3 bg-chrome px-3 py-2.5 text-[12px] leading-[1.5] text-ink-2">
+      {check.state === 'missing' ? (
+        <>
+          <span className="text-warn font-semibold">Figma isn't connected to your Claude Code CLI, so an agent can't read the frame.</span>
+          <span>
+            Connect Figma in claude.ai › Settings › Connectors (Claude Code picks it up), or add Figma's MCP server in a terminal:{' '}
+            <code className="font-mono text-ink break-all">{FIGMA_MCP_ADD}</code>, then run <code className="font-mono text-ink">/mcp</code> in Claude Code to sign in to Figma.
+          </span>
+        </>
+      ) : check.state === 'needs-auth' ? (
+        <>
+          <span className="text-warn font-semibold">{server} is added to your Claude Code CLI but isn't signed in.</span>
+          <span>
+            Run <code className="font-mono text-ink">/mcp</code> in Claude Code, pick Figma and sign in, then check again.
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="text-warn font-semibold">{server} is added to your Claude Code CLI but didn't answer.</span>
+          <span>
+            If it's the Figma desktop app's server, open the app and turn on its MCP server; else check it with <code className="font-mono text-ink">/mcp</code> in Claude Code.
+          </span>
+        </>
+      )}
+      <div className="flex items-center gap-1 flex-wrap -ml-2.5">
+        <Button variant="ghost" size={28} icon="refresh" onClick={onRecheck}>
+          Check again
+        </Button>
+        {check.state === 'missing' && (
+          <Button variant="ghost" size={28} icon="external-link" onClick={() => openUrl(CLAUDE_CONNECTORS_URL)}>
+            claude.ai connectors
+          </Button>
+        )}
+        <Button variant="ghost" size={28} icon="external-link" onClick={() => openUrl(CLAUDE_CODE_MCP_DOCS_URL)}>
+          Claude Code MCP guide
+        </Button>
+        {!overridden && (
+          <Button variant="ghost" size={28} onClick={onOverride} className="ml-auto">
+            Retrieve anyway
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -592,7 +815,7 @@ function StartFrom({ value, onChange, atts, disabled }: { value: string; onChang
         value={value}
         maxLength={10_000}
         placeholder="A pricing page: three plans side by side, a monthly / yearly switch, an FAQ below"
-        hint="Paste or drop a screenshot, add an image or sketch the layout. With any of these, Create starts the design's agent with them."
+        hint="Paste or drop a screenshot, add an image or sketch the layout. With any of these, Create starts the design's agent with them; the images stay in the design, under references/."
         onChange={(e) => onChange(e.target.value)}
       />
       <AttachmentTray state={atts} />

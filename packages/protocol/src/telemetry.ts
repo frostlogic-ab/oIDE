@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
-import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
+import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
@@ -933,6 +933,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Why are imports refused before anything is created (no content, a bad link, the wrong kind, too big, a file name that is not allowed)?',
     props: z.object({ reason: z.enum(['no_content', 'bad_link', 'wrong_kind', 'too_large', 'stub_content', 'bad_path', 'other']) }),
+  }),
+  figma_connector_checked: def({
+    from: 'main',
+    question:
+      'When people paste a Figma link in New artifact, is the Figma connector of their Claude Code CLI there (connected, waiting for sign-in, failing or missing), and do they press Check again after fixing it (ADR 0047)?',
+    props: z.object({ state: FigmaConnectorState, refresh: z.boolean() }),
   }),
   artifact_retrieval_started: def({
     from: 'main',

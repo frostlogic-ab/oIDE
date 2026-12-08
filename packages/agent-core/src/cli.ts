@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, posix, resolve, win32 } from 'node:path';
-import { TESTED_AGY_RANGE, TESTED_CLI_RANGE, TESTED_CODEX_RANGE, type CliInfo, type CliModel } from '@oide/protocol';
+import { TESTED_AGY_RANGE, TESTED_CLI_RANGE, TESTED_CODEX_RANGE, type CliInfo, type CliModel, type FigmaConnectorStatus } from '@oide/protocol';
 import { allowListEnv, cliCommand, findOnPath, nodeBinary } from './args.js';
 import { AGY_ENV_ALLOW_LIST } from './acp/launch.js';
 import { CODEX_ENV_ALLOW_LIST } from './codex/launch.js';
@@ -125,7 +125,7 @@ export function parseHelpFeatures(help: string): Record<string, boolean> {
   return features;
 }
 
-function run(file: string, args: string[], timeoutMs: number, extraEnvKeys: readonly string[] = []): Promise<{ stdout: string; stderr: string; code: number | null }> {
+function run(file: string, args: string[], timeoutMs: number, extraEnvKeys: readonly string[] = [], cwd?: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
   const env = allowListEnv(process.env);
   for (const k of extraEnvKeys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
   const target = resolveSpawn(file, args);
@@ -138,6 +138,7 @@ function run(file: string, args: string[], timeoutMs: number, extraEnvKeys: read
         windowsHide: true,
         env,
         maxBuffer: 4 * 1024 * 1024,
+        ...(cwd ? { cwd } : {}),
         ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       },
       (err, stdout, stderr) => {
@@ -207,6 +208,77 @@ export async function detectCli(pathOverride?: string, opts: DetectOptions = {})
     signedIn: 'unknown',
     features: help.code === 0 ? parseHelpFeatures(help.stdout) : {},
   };
+}
+
+// ---------------------------------------------------------------- MCP servers (`claude mcp list`)
+
+/** The health `claude mcp list` reports for one MCP server. */
+export type McpServerHealth = 'connected' | 'needs-auth' | 'failed' | 'not-configured' | 'unknown';
+
+export interface ListedMcpServer {
+  name: string;
+  /** Its URL or command, as the CLI prints it ('' when it has none). */
+  target: string;
+  health: McpServerHealth;
+}
+
+/**
+ * One server line of `claude mcp list` (recorded with 2.1.333):
+ * `claude.ai Figma: https://mcp.figma.com/mcp - ✔ Connected`,
+ * `plugin:product-management:figma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication`,
+ * `plugin:sales:gmail:  (HTTP) - - Not configured`, `x: cmd  - ✘ Failed to connect — …`.
+ */
+const MCP_LIST_LINE = /^(.+?): (.*?) - ([✔✓!✘✗⚠-]) (.+)$/u;
+
+function mcpHealth(mark: string, text: string): McpServerHealth {
+  if (/^connected/i.test(text)) return 'connected';
+  if (/needs auth/i.test(text)) return 'needs-auth';
+  if (/^failed/i.test(text)) return 'failed';
+  if (/not configured/i.test(text)) return 'not-configured';
+  if (mark === '✔' || mark === '✓') return 'connected';
+  if (mark === '✘' || mark === '✗') return 'failed';
+  return 'unknown';
+}
+
+/** Parse `claude mcp list`: one entry per server line; the "Checking MCP server health…" line and blanks are skipped. */
+export function parseMcpList(stdout: string): ListedMcpServer[] {
+  const out: ListedMcpServer[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const m = MCP_LIST_LINE.exec(raw.trim());
+    if (!m) continue;
+    out.push({ name: m[1]!.trim(), target: m[2]!.replace(/\s*\((?:HTTP|SSE|stdio)\)\s*$/i, '').trim(), health: mcpHealth(m[3]!, m[4]!.trim()) });
+  }
+  return out;
+}
+
+/** A Figma MCP server: named for Figma, or Figma's remote server, or the Figma desktop app's local one (port 3845). */
+export function isFigmaServer(s: Pick<ListedMcpServer, 'name' | 'target'>): boolean {
+  return /figma/i.test(s.name) || /(^|[/.])figma\.com(?=[:/]|$)/i.test(s.target) || /^https?:\/\/(127\.0\.0\.1|localhost):3845(\/|$)/i.test(s.target);
+}
+
+/** The best Figma server in a `claude mcp list` (ADR 0047): a connected one first, then one waiting for sign-in, then a failing one. */
+export function figmaConnectorFrom(servers: readonly ListedMcpServer[]): FigmaConnectorStatus {
+  const figma = servers.filter(isFigmaServer);
+  for (const health of ['connected', 'needs-auth', 'failed', 'unknown'] as const) {
+    const hit = figma.find((s) => s.health === health);
+    if (hit) return { state: health, server: hit.name.slice(0, 200) };
+  }
+  return { state: 'missing' };
+}
+
+/**
+ * Runs the user's own `claude mcp list` (the CLI's command: it reads the CLI's own MCP config and
+ * checks each server's health; no model call, oIDE reads no config or credential file) in `cwd`
+ * with the agent env allow-list. `null` when it could not run or answered nothing usable.
+ */
+export async function listMcpServers(cliPath: string, opts: { cwd?: string; timeoutMs?: number } = {}): Promise<ListedMcpServer[] | null> {
+  const cmd = cliCommand(cliPath);
+  const r = await run(cmd.command, [...cmd.args, 'mcp', 'list'], opts.timeoutMs ?? 45_000, [], opts.cwd);
+  if (r.code !== 0 && !r.stdout.trim()) return null;
+  const servers = parseMcpList(r.stdout);
+  // "No MCP servers configured." is a real, empty answer; anything else without a server line is not.
+  if (!servers.length && !/no mcp servers/i.test(r.stdout)) return null;
+  return servers;
 }
 
 // ---------------------------------------------------------------- Antigravity (ADR 0030)

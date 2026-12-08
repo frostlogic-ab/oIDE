@@ -12,6 +12,7 @@ import {
   REACT_DESIGN_ENTRY,
   parseBoard,
   classifyDesignLink,
+  isSafeArtifactPath,
   DESIGN_LINK_SOURCE_LABELS,
   reactVariantPreviewPath,
   type AgentStatus,
@@ -993,6 +994,78 @@ export function referenceBrief(ref: DesignReference): string {
     ? 'Follow the layout of the sketch: where each block sits, its size and its labels. Fill in the visual design; do not copy the hand-drawn look.'
     : 'Follow its layout, structure and content, in a design of your own: do not copy logos or brand assets.';
   return [text ? `Make this design: ${text}` : 'Make this design from the attached reference.', `${what}. ${how}`].join('\n\n');
+}
+
+/** The longest title derived from a description (New artifact › Create with no title). */
+const DERIVED_TITLE_MAX = 60;
+
+/**
+ * The title of a design created with no title (New artifact › Start from): the description's first
+ * clause ("A pricing page: three plans…" → "A pricing page"), cut at a word under 60 characters;
+ * else the first image's name without its extension ("Design from checkout"); else "New design".
+ */
+export function derivedDesignTitle(text: string, imageNames: readonly string[] = []): string {
+  const first =
+    text
+      .trim()
+      .split(/\r?\n|[:;.!?](?:\s|$)|\s[-–—]\s/)[0]
+      ?.replace(/\s+/g, ' ')
+      .trim() ?? '';
+  if (first) {
+    let t = first;
+    if (t.length > DERIVED_TITLE_MAX) {
+      const cut = t.slice(0, DERIVED_TITLE_MAX + 1);
+      const space = cut.lastIndexOf(' ');
+      t = `${(space > 20 ? cut.slice(0, space) : cut.slice(0, DERIVED_TITLE_MAX)).replace(/[\s,]+$/, '')}…`;
+    }
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  const stem = imageNames.map((n) => n.replace(/\.[A-Za-z0-9]+$/, '').trim()).find(Boolean);
+  return stem ? `Design from ${stem}`.slice(0, 200) : 'New design';
+}
+
+/** The folder of a design started from images where those images are kept (New artifact › Start from). */
+export const REFERENCES_DIR = 'references';
+
+/**
+ * Where each Start from image is saved in the new design: `references/<its name>`, made a safe
+ * artifact path and unique ("shot.png", "shot-2.png"); an image with no name gets `reference-<n>`.
+ */
+export function referencePaths(
+  images: ReadonlyArray<{ name?: string | undefined; mediaType: string }>,
+): string[] {
+  const used = new Set<string>();
+  return images.map((img, i) => {
+    const ext = img.mediaType === 'image/jpeg' ? 'jpg' : (img.mediaType.split('/')[1] ?? 'png');
+    const raw = (img.name ?? '').split(/[\\/]/).pop() ?? '';
+    const clean = raw
+      .replace(/[^A-Za-z0-9._ -]+/g, '-')
+      .replace(/^[.\s-]+/, '')
+      .trim();
+    const named =
+      clean && /\.[A-Za-z0-9]+$/.test(clean)
+        ? clean
+        : clean
+          ? `${clean}.${ext}`
+          : `reference-${i + 1}.${ext}`;
+    const dot = named.lastIndexOf('.');
+    const [stem, suffix] = [named.slice(0, dot), named.slice(dot)];
+    let candidate = named;
+    for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${stem}-${n}${suffix}`;
+    // A name a file can't have in an artifact (a Windows device name such as CON.png): a plain one.
+    if (!isSafeArtifactPath(`${REFERENCES_DIR}/${candidate}`)) {
+      candidate = `reference-${i + 1}.${ext}`;
+      for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `reference-${i + 1}-${n}.${ext}`;
+    }
+    used.add(candidate.toLowerCase());
+    return `${REFERENCES_DIR}/${candidate}`;
+  });
+}
+
+/** Added to a Start from brief once its images are saved in the design (`referencePaths`). */
+export function referencesNote(paths: readonly string[]): string {
+  const list = paths.join(', ');
+  return `The ${paths.length === 1 ? 'image is' : 'images are'} also saved in this design's files (${list}), so later conversations can look at ${paths.length === 1 ? 'it' : 'them'} again. Keep the ${REFERENCES_DIR}/ folder as it is, and don't use those files in the pages.`;
 }
 
 /** Turn into a design…: the new design's title. */
