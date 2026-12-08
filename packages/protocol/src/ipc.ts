@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ArtifactCreatedFrom, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactPins, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactPins, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -1032,6 +1032,34 @@ export const Commands = {
       z.object({ type: z.literal('image'), url: z.string().regex(/^data:image\/(?:jpeg|png);base64,/), version: z.number().int() }),
       z.object({ type: z.literal('text'), content: z.string(), truncated: z.boolean(), version: z.number().int() }),
       z.object({ type: z.literal('none') }),
+    ]),
+  ),
+  /**
+   * A design's More actions › Export (artifacts.md › Export). Main renders the page (the entry, or `page`:
+   * an HTML or SVG file of the current version) in the hidden, sandboxed window the thumbnails use, with
+   * the artifact's own CSP, at `width` x `height` CSS pixels (default 1280 x 800); `fullPage` grows it to
+   * the page's height. `png` and `pdf` are written where the user says in the native save dialog main
+   * shows; `clipboard` puts the PNG on the clipboard; `files` copies every file of the current version
+   * into a new folder inside the one the user picks in the native folder dialog (an existing name gets a
+   * suffix, nothing is overwritten). The renderer never gives a path: the input is strict, so one is
+   * refused. Desktop only (`unavailable` in web mode). `cancelled`: the user closed the dialog.
+   */
+  'artifacts.export': cmd(
+    z
+      .object({
+        id: Id,
+        format: ArtifactExportFormat,
+        width: z.number().int().min(ARTIFACT_EXPORT_LIMITS.minWidth).max(ARTIFACT_EXPORT_LIMITS.maxWidth).optional(),
+        height: z.number().int().min(ARTIFACT_EXPORT_LIMITS.minHeight).max(ARTIFACT_EXPORT_LIMITS.maxHeight).optional(),
+        fullPage: z.boolean().optional(),
+        page: ArtifactPath.optional(),
+      })
+      .strict(),
+    z.discriminatedUnion('status', [
+      /** `name`: the file or folder written (its base name only); `files`: how many files went into it. */
+      z.object({ status: z.literal('saved'), name: z.string().max(260), files: z.number().int().nonnegative().optional() }),
+      z.object({ status: z.literal('copied') }),
+      z.object({ status: z.literal('cancelled') }),
     ]),
   ),
   /**

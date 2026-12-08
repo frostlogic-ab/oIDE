@@ -2,6 +2,7 @@ import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { designPageUrl } from '../services/artifact-capture.js';
+import { exportDesign } from '../services/artifact-export.js';
 import { PreviewDraftError, previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
@@ -247,6 +248,27 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.thumbnail', ({ id }) => {
     metaOf(id);
     return wrap(s.thumbnails.get(id));
+  });
+
+  // A design's More actions › Export (services/artifact-export.ts): main renders it in the hidden
+  // thumbnail window and writes only where the user said in a native dialog main shows itself.
+  router.register('artifacts.export', (input) => {
+    const p = s.platform;
+    return wrap(
+      exportDesign(
+        {
+          files: (id) => a.files(id),
+          readFile: (id, path) => a.readFile(id, path),
+          previewUrl: previewUrlOf,
+          pickFolder: (title) => p.pickFolder(title),
+          ...(p.exportArtifactPage ? { render: p.exportArtifactPage } : {}),
+          ...(p.pickSavePath ? { pickSavePath: (o) => p.pickSavePath!(o) } : {}),
+          ...(p.copyImage ? { copyImage: (png) => p.copyImage!(png) } : {}),
+        },
+        metaOf(input.id),
+        input,
+      ),
+    );
   });
 
   // ------------------------------------------------------------ multi-file artifacts (ADR 0014)
