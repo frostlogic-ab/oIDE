@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -205,6 +205,8 @@ export class AgentsService {
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** `capture_page` is offered (desktop, ADR 0041): set by core.ts. */
   capturePages: (() => boolean) | undefined;
+  /** Designs linked on the card an agent builds (ADR 0041 amendment): set by core.ts. */
+  linkedDesigns: ((spec: AgentSpec, agentId: string) => Promise<readonly string[]>) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
   releaseFolder: ((path: string) => Promise<void>) | undefined;
   /** Event appends: a full disk or a locked database queues events (bounded) and tells the user once. */
@@ -565,6 +567,7 @@ export class AgentsService {
       },
       startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       capturePages: () => this.capturePages?.() ?? false,
+      linkedDesigns: (spec, agentId) => this.linkedDesigns?.(spec, agentId) ?? [],
       // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
       gateChecks: async (spec, _agentId, cwd) => (this.checks ? this.checks.gateChecksFor({ projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
       designRules: (artifactId) => o.designRules?.(artifactId),

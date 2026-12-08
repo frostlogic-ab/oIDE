@@ -4,7 +4,7 @@ import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, Art
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
-import { EvidenceId, EvidenceImage } from './evidence.js';
+import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
@@ -519,6 +519,22 @@ export const Commands = {
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
   /** One screenshot of an agent's review (ADR 0041): only from that agent's own evidence folder, checked as PNG. */
   'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
+  /**
+   * Review › Compare with design (ADR 0041 amendment): the designs linked on the board card of this
+   * agent (kanban-boards.md › Designs), each available (title, version), deleted or hidden. Empty when
+   * the agent is on no card or its card links none.
+   */
+  'review.designs': cmd(z.object({ agentId: Id }), z.array(ReviewDesign).max(BOARD_LIMITS.designs)),
+  /**
+   * A design linked on the agent's card rendered at `width` CSS pixels as a PNG (its entry, or `page`:
+   * an .html or .svg file of its current version), in the same hidden window and with the same CSP as
+   * `artifact_capture`. Refused for a design not linked on the agent's card, deleted or not visible to
+   * the board's project. Cached per design version, width and page.
+   */
+  'review.designShot': cmd(
+    z.object({ agentId: Id, artifactId: Id, width: z.number().int().min(EVIDENCE_LIMITS.minWidth).max(EVIDENCE_LIMITS.maxWidth), page: ArtifactPath.optional() }),
+    DesignShot,
+  ),
   /**
    * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
    * reviewer agent on its branch. Refused with the reason when it cannot start (see `review.reviewerState`).

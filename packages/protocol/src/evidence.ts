@@ -44,6 +44,12 @@ export const EvidenceImage = z.object({
   dataBase64: z.string().min(4),
   width: z.number().int().nonnegative().optional(),
   height: z.number().int().nonnegative().optional(),
+  /**
+   * The width in CSS pixels the page was rendered at (what `capture_page` was asked for). The PNG can be
+   * wider (a display scaled above 100%) or narrower (scaled down to fit the size limit). Missing for
+   * captures stored before it was kept.
+   */
+  pageWidth: z.number().int().positive().optional(),
 });
 export type EvidenceImage = z.infer<typeof EvidenceImage>;
 
@@ -93,3 +99,31 @@ export function sameCaptureOrigin(first: URL | string, next: string): boolean {
 export function screenshotsLabel(n: number): string {
   return `${n} screenshot${n === 1 ? '' : 's'}`;
 }
+
+/**
+ * Review › Compare with design (ADR 0041, amendment "Review compares with the design"): a design linked on the agent's board
+ * card (kanban-boards.md › Designs), as `review.designs` lists it. `available`: a design the card's
+ * project may see, with its title and current version; `deleted`: the link names an artifact that is
+ * gone; `hidden`: it is no longer a design the board's project may see (another project, a repo design
+ * of an untrusted project, or not a design). Only `available` ones can be rendered.
+ */
+export const ReviewDesign = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('available'),
+    id: z.string().min(1).max(128),
+    title: z.string().max(500),
+    version: z.number().int().nonnegative(),
+    /** Its pages: the entry first, then the other .html and .svg files of its current version (at most 50). */
+    pages: z.array(z.string().max(512)).max(50),
+  }),
+  z.object({ status: z.enum(['deleted', 'hidden']), id: z.string().min(1).max(128) }),
+]);
+export type ReviewDesign = z.infer<typeof ReviewDesign>;
+
+/** The design rendered at a width (`review.designShot`): the PNG and the design version it shows. */
+export const DesignShot = EvidenceImage.extend({ version: z.number().int().nonnegative() });
+export type DesignShot = z.infer<typeof DesignShot>;
+
+/** How Compare with design shows the two images (telemetry `review_design_compare_opened.mode`). */
+export const DesignCompareMode = z.enum(['side_by_side', 'overlay']);
+export type DesignCompareMode = z.infer<typeof DesignCompareMode>;

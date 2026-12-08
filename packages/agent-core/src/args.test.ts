@@ -137,6 +137,21 @@ describe('buildLaunch', () => {
     expect(buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx({ capturePages: true })).appendSystemPrompt).not.toMatch(/capture_page/);
   });
 
+  it("asks for screenshots at the design's widths, captioned with the design page, only when the card links designs (ADR 0041 amendment)", () => {
+    const LINE = /This card links the design art-d1\. Capture the pages that implement it with mcp__oide__capture_page at the widths the design is laid out for .*caption each screenshot with the design page it matches/;
+    const linked = buildLaunch(spec(), ctx({ capturePages: true, linkedDesigns: ['art-d1'] })).appendSystemPrompt;
+    expect(linked).toMatch(LINE);
+    expect(buildLaunch(spec(), ctx({ capturePages: true, linkedDesigns: ['art-d1', 'art-d2'] })).appendSystemPrompt).toMatch(/This card links the designs art-d1, art-d2\. Capture the pages that implement them/);
+    // No linked design: only the general screenshot line.
+    const plain = buildLaunch(spec(), ctx({ capturePages: true })).appendSystemPrompt;
+    expect(plain).toMatch(/mcp__oide__capture_page/);
+    expect(plain).not.toMatch(/This card links/);
+    expect(buildLaunch(spec(), ctx({ capturePages: true, linkedDesigns: [] })).appendSystemPrompt).not.toMatch(/This card links/);
+    // Without capture_page (web mode) or for a reviewer there is nothing to capture with.
+    expect(buildLaunch(spec(), ctx({ linkedDesigns: ['art-d1'] })).appendSystemPrompt).not.toMatch(/This card links/);
+    expect(buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx({ capturePages: true, linkedDesigns: ['art-d1'] })).appendSystemPrompt).not.toMatch(/This card links/);
+  });
+
   it('adds context chips to the first message, artifacts by MCP id and path', () => {
     const p = buildLaunch(
       spec({ context: [{ kind: 'artifact', id: 'art-1', title: 'Login design' }, { kind: 'file', path: 'src/login.ts' }, { kind: 'url', url: 'https://example.com/spec' }] }),

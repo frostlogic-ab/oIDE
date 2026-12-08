@@ -1199,6 +1199,16 @@ small displays (1024x768 on Windows), and `e2e/evidence.spec.ts` checks the 1280
   are left out, and the message says how many.
 - Main refuses an evidence id the agent did not capture. Images live in the agent's folder in app data
   and go with it. Security: [security](security.md#capture-window-screenshots-of-the-running-app).
+- **Against the design.** When the card the agent builds links designs
+  ([kanban-boards](kanban-boards.md#designs)), the contract adds a line (`designCaptureContract`,
+  `packages/agent-core/src/args.ts`): capture the pages that implement them at the widths the design is
+  laid out for (its desktop width, and 390 when it has a phone layout) and caption each screenshot with
+  the design page it matches. Main resolves the card's designs at every launch (`linkedDesigns`,
+  `DesignCompareService.forBuilder`). A person's Start an agent links the agent to its card only after
+  it starts, so until then the card its own goal names (`cardRefOfGoal`: the `board_read` line
+  `goalForCard` writes, on a board of its project) stands in; that only words the prompt, and Review goes
+  by the linked card alone. Review then shows each screenshot beside the design rendered at its
+  width ([screen-review](screen-review.md#compare-with-design)).
 
 ### Telemetry
 
@@ -1211,6 +1221,7 @@ reviewer's earlier pass was kept; `base_failing`: a failed check failed on main 
 rerun by their failing test files only. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
+`review_design_compare_opened { mode }` when a person compares a screenshot with the linked design.
 
 ### Flow numbers
 

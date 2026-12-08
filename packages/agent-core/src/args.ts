@@ -60,6 +60,13 @@ export interface LaunchContext {
   startAgents?: boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract asks for screenshots as evidence. */
   capturePages?: boolean;
+  /**
+   * Designs linked on the board card this agent builds (kanban-boards.md › Designs), as main resolved
+   * them (still there and visible to the project): artifact ids. With `capturePages`, the contract asks
+   * for screenshots at the design's widths, captioned with the design page each matches, so Review can
+   * show each beside the design (ADR 0041 amendment "Review compares with the design").
+   */
+  linkedDesigns?: readonly string[];
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
   firstAttachments?: readonly MessageAttachment[];
   /**
@@ -606,7 +613,17 @@ export function gateAwareTechniques(picked: readonly Technique[], checks: readon
 export const CAPTURE_CONTRACT =
   '- When the task changes what a user sees and a local dev server can run, start it, capture the changed screens with mcp__oide__capture_page (http://localhost with its port), look at them, and pass their ids with a short caption as `evidence` to submit_for_review.';
 
-export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; gateChecks?: readonly GateCheck[] }): string {
+/**
+ * ADR 0041 amendment "Review compares with the design": the card links designs, so the screenshots are
+ * taken at the widths the design is laid out for and say which design page each one matches; Review
+ * then shows each beside the design rendered at the same width.
+ */
+export function designCaptureContract(designs: readonly string[]): string {
+  const which = designs.length === 1 ? `the design ${designs[0]}` : `the designs ${designs.join(', ')}`;
+  return `- This card links ${which}. Capture the pages that implement ${designs.length === 1 ? 'it' : 'them'} with mcp__oide__capture_page at the widths the design is laid out for (read it with mcp__oide__artifacts_read: its desktop width, and 390 when it has a phone layout), and caption each screenshot with the design page it matches (for example "Settings: matches pages/settings.html"), so Review can show it beside the design at the same width.`;
+}
+
+export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[] }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
     `You work in ${opts.branch ? `your own git worktree on branch ${opts.branch}` : 'this directory'} (${opts.cwd}). Other agents work in parallel in their own worktrees; stay inside yours.`,
@@ -621,6 +638,7 @@ export function oideContract(opts: { agentName: string; agentId: string; cwd: st
     ...prContract(opts),
     ...(opts.startAgents ? startAgentsContract() : []),
     ...(opts.capturePages ? [CAPTURE_CONTRACT] : []),
+    ...(opts.capturePages && opts.linkedDesigns?.length ? [designCaptureContract(opts.linkedDesigns)] : []),
   ];
   if (opts.autoTitle) {
     lines.push(
@@ -1111,7 +1129,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       : [
     spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
-      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}) }),
+      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');
