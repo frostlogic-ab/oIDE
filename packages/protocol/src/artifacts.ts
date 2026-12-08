@@ -592,6 +592,44 @@ export const PreviewPicked = z.object({
 });
 export type PreviewPicked = z.infer<typeof PreviewPicked>;
 
+/** The design checks the picker runs on `{ type: 'oide-check' }` (Preview › Check). */
+export const DESIGN_CHECK_RULES = ['contrast', 'alt', 'name', 'tap-size', 'overflow'] as const;
+export const DesignCheckRule = z.enum(DESIGN_CHECK_RULES);
+export type DesignCheckRule = z.infer<typeof DesignCheckRule>;
+/** At most this many findings in one check result. */
+export const MAX_DESIGN_CHECK_FINDINGS = 100;
+const CheckPx = z.number().finite().min(0).max(1_000_000);
+/**
+ * One problem the checks found: the rule, where (selector and tag, as for a pick), the start of the
+ * element's text, and the numbers the renderer words the finding from (contrast ratio and what it
+ * needs; box size; how far past the page's width). The frame sends no prose of its own.
+ */
+export const DesignCheckFinding = z.object({
+  rule: DesignCheckRule,
+  selector: z.string().max(500),
+  tag: z.string().max(40),
+  text: z.string().max(300).default(''),
+  ratio: z.number().finite().min(1).max(21).optional(),
+  need: z.union([z.literal(3), z.literal(4.5)]).optional(),
+  w: CheckPx.optional(),
+  h: CheckPx.optional(),
+  viewport: CheckPx.optional(),
+  by: CheckPx.optional(),
+});
+export type DesignCheckFinding = z.infer<typeof DesignCheckFinding>;
+export const PreviewCheckResult = z.object({
+  type: z.literal('oide-check-result'),
+  /** Echoes the `id` of the `oide-check` request it answers. */
+  id: z.number().int().nonnegative(),
+  page: z.string().max(500).default(''),
+  findings: z.array(DesignCheckFinding).max(MAX_DESIGN_CHECK_FINDINGS),
+  /** More problems than the cap: only the first 100 are listed. */
+  truncated: z.boolean().default(false),
+  /** The width the checks ran at (the frame's current width), and its height, in CSS pixels. */
+  viewport: z.object({ w: z.number().finite().positive(), h: z.number().finite().positive() }),
+});
+export type PreviewCheckResult = z.infer<typeof PreviewCheckResult>;
+
 /** A computed CSS value as the frame reports it: a bounded string, shown as text and never applied. */
 const CssValue = z.string().max(300).optional();
 const Px = z.number().finite();
@@ -666,6 +704,8 @@ export const PreviewTool = z.enum(['select', 'comment']);
 export type PreviewTool = z.infer<typeof PreviewTool>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
+  /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
+  PreviewCheckResult,
   /** Esc pressed inside the frame while picking or selecting. */
   z.object({ type: z.literal('oide-pick-cancel') }),
   /** The picker loaded (sent on each page load, so the screen re-sends the pick mode and the pins). */

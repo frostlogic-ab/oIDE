@@ -962,6 +962,14 @@ export const Commands = {
    * unless it is very big. `none` (nothing yet, too big, the snapshot failed): the card keeps its
    * stylised placeholder.
    */
+  /**
+   * The cards that link a design or whiteboard (kanban-boards.md › Designs): the design's "On cards"
+   * back-links in its details and open view. At most 50.
+   */
+  'artifacts.designCards': cmd(
+    z.object({ id: Id }),
+    z.array(z.object({ boardId: Id, boardTitle: z.string(), cardId: z.string().max(64), cardTitle: z.string() })).max(50),
+  ),
   'artifacts.thumbnail': cmd(
     z.object({ id: Id }),
     z.discriminatedUnion('type', [

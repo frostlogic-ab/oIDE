@@ -68,6 +68,12 @@ export const NET_SOURCE = String.raw`(function () {
  *   from the parent: `{ type: 'oide-select-nav', to }`). With a selection, holding Alt over another
  *   element draws red distance lines and posts `oide-measure` (the distances); `oide-measure-end` when
  *   Alt is released. Esc posts `oide-pick-cancel`; V / C post `oide-tool` to switch tools.
+ * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
+ *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
+ *   and numbers such as the contrast ratio or the box size; never free text of its own):
+ *   text contrast below 4.5:1 (3:1 for large text) from computed colours, `<img>` without `alt`,
+ *   controls without an accessible name, controls under 24×24 px, and elements reaching past the
+ *   right edge of the page. `{ type: 'oide-highlight', selector }` outlines one element (null clears).
  * It reads only the page's own DOM, makes no requests (the artifact CSP blocks them anyway) and posts
  * only to the parent, which treats every message as untrusted (PreviewPickerMessage in @oide/protocol).
  */
@@ -367,7 +373,178 @@ export const PICKER_SOURCE = String.raw`(function () {
       m.badge.style.top = Math.max(0, r.top - 9) + 'px';
       m.badge.style.display = 'block';
     });
+    if (flash && flashEl && flash.style.display !== 'none') place(flash, flashEl, 3);
   }
+  // ---------------------------------------------------------------- design checks (oide-check)
+  var CHECK_MAX = 100;
+  var SCAN_MAX = 10000;
+  var CONTROLS = 'a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"]';
+  function hex2(h) { return parseInt(h.length === 1 ? h + h : h, 16); }
+  function parseColor(s) {
+    s = String(s || '').trim().toLowerCase();
+    if (!s || s === 'transparent') return [0, 0, 0, 0];
+    var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,\/]\s*([\d.]+)(%?))?\s*\)$/.exec(s);
+    if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : m[5] ? +m[4] / 100 : +m[4]];
+    m = /^#([0-9a-f]{3,8})$/.exec(s);
+    if (m && m[1].length !== 5 && m[1].length !== 7) {
+      var x = m[1];
+      var n = x.length <= 4 ? 1 : 2;
+      var a = x.length === 4 || x.length === 8 ? hex2(x.substr(n * 3, n)) / 255 : 1;
+      return [hex2(x.substr(0, n)), hex2(x.substr(n, n)), hex2(x.substr(n * 2, n)), a];
+    }
+    if (s === 'white') return [255, 255, 255, 1];
+    if (s === 'black') return [0, 0, 0, 1];
+    return null;
+  }
+  function over(top, under) {
+    var a = top[3];
+    return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1];
+  }
+  function lum(c) {
+    function ch(v) { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+  }
+  // The colour behind an element: its own and its ancestors' backgrounds over a white canvas; null
+  // when an image or gradient is behind it (no way to know the colour, so no finding).
+  function backdrop(el) {
+    var layers = [];
+    for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
+      var cs = getComputedStyle(e);
+      var img = String(cs.backgroundImage || 'none');
+      if (img && img !== 'none' && img !== 'initial') return null;
+      var c = parseColor(cs.backgroundColor);
+      if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+    }
+    var bg = [255, 255, 255, 1];
+    for (var i = layers.length - 1; i >= 0; i--) bg = over(layers[i], bg);
+    return bg;
+  }
+  function shown(el, cs) {
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function hiddenFromAT(el) { return !!(el.closest && el.closest('[aria-hidden="true"]')); }
+  function ownText(el) {
+    var t = '';
+    for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) t += c.nodeValue;
+    return t.replace(/\s+/g, ' ').trim();
+  }
+  function textById(ids) {
+    return String(ids || '').split(/\s+/).map(function (id) { var e = id && document.getElementById(id); return e ? String(e.textContent || '') : ''; }).join(' ').trim();
+  }
+  function nameOf(el) {
+    var t = (el.getAttribute('aria-label') || '').trim() || textById(el.getAttribute('aria-labelledby'));
+    if (t) return t;
+    var tag = el.tagName.toLowerCase();
+    var type = String(el.getAttribute('type') || '').toLowerCase();
+    if (tag === 'input' || tag === 'select' || tag === 'textarea') {
+      if (el.labels && el.labels.length) for (var i = 0; i < el.labels.length; i++) if (String(el.labels[i].textContent || '').trim()) return 'label';
+      if (tag === 'input' && (type === 'submit' || type === 'reset')) return 'default';
+      if (tag === 'input' && type === 'button' && String(el.value || '').trim()) return 'value';
+      if (tag === 'input' && type === 'image') return (el.getAttribute('alt') || '').trim() || (el.getAttribute('title') || '').trim();
+      return (el.getAttribute('placeholder') || '').trim() || (el.getAttribute('title') || '').trim();
+    }
+    if (String(el.textContent || '').trim()) return 'text';
+    var named = el.querySelectorAll('img[alt],[aria-label],svg title,[aria-labelledby]');
+    for (var j = 0; j < named.length; j++) {
+      var n = named[j];
+      var v = n.tagName.toLowerCase() === 'title' ? n.textContent : n.getAttribute('alt') || n.getAttribute('aria-label') || textById(n.getAttribute('aria-labelledby'));
+      if (String(v || '').trim()) return 'child';
+    }
+    return (el.getAttribute('title') || '').trim();
+  }
+  // A link inside a sentence takes its size from the text (WCAG 2.5.8's inline exception).
+  function inlineInText(el, cs) {
+    if (cs.display !== 'inline' || !el.parentElement) return false;
+    return String(el.parentElement.textContent || '').trim().length > String(el.textContent || '').trim().length;
+  }
+  function clippedX(el) {
+    for (var e = el.parentElement; e && e !== document.documentElement && e !== document.body; e = e.parentElement) {
+      var o = getComputedStyle(e).overflowX;
+      if (o === 'hidden' || o === 'auto' || o === 'scroll' || o === 'clip') return true;
+    }
+    return false;
+  }
+  function round1(v) { return Math.floor(v * 10) / 10; }
+  function runCheck() {
+    var findings = [];
+    var truncated = false;
+    var vw = document.documentElement.clientWidth || window.innerWidth || 1;
+    function add(rule, el, extra) {
+      if (findings.length >= CHECK_MAX) { truncated = true; return false; }
+      var f = { rule: rule, selector: selectorOf(el), tag: el.tagName.toLowerCase().slice(0, 40), text: textOf(el).slice(0, 120) };
+      for (var k in extra) f[k] = extra[k];
+      findings.push(f);
+      return true;
+    }
+    var all = (document.body || document.documentElement).querySelectorAll('*');
+    var els = [];
+    for (var i = 0; i < all.length && els.length < SCAN_MAX; i++) {
+      var tag = all[i].tagName.toLowerCase();
+      if (ours(all[i]) || tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template' || tag === 'title' || tag === 'head' || tag === 'meta' || tag === 'link') continue;
+      els.push(all[i]);
+    }
+    var styles = els.map(function (el) { return getComputedStyle(el); });
+    // 1. Horizontal overflow: the outermost elements that reach past the right edge of the page.
+    var wide = [];
+    for (var a = 0; a < els.length && wide.length < 10; a++) {
+      var el = els[a];
+      if (styles[a].position === 'fixed' || !shown(el, styles[a])) continue;
+      var r = el.getBoundingClientRect();
+      if (r.right <= vw + 1 || r.left >= vw) continue;
+      if (wide.some(function (w) { return w.contains(el); }) || clippedX(el)) continue;
+      wide.push(el);
+      if (!add('overflow', el, { w: Math.round(r.width), viewport: Math.round(vw), by: Math.round(r.right - vw) })) break;
+    }
+    // 2. Controls without an accessible name; 3. images without alt; 4. small tap targets.
+    for (var b = 0; b < els.length; b++) {
+      var c = els[b];
+      var cs = styles[b];
+      var ctag = c.tagName.toLowerCase();
+      if (ctag === 'img') {
+        if (!c.hasAttribute('alt') && !hiddenFromAT(c) && !/^(presentation|none)$/.test(c.getAttribute('role') || '') && !add('alt', c, {})) break;
+        continue;
+      }
+      if (!c.matches(CONTROLS) || (ctag === 'input' && String(c.getAttribute('type') || '').toLowerCase() === 'hidden')) continue;
+      if (!shown(c, cs) || hiddenFromAT(c)) continue;
+      if (!nameOf(c) && !add('name', c, {})) break;
+      var box = c.getBoundingClientRect();
+      if ((box.width < 24 || box.height < 24) && !inlineInText(c, cs) && !(c.labels && c.labels.length)) {
+        if (!add('tap-size', c, { w: Math.round(box.width), h: Math.round(box.height) })) break;
+      }
+    }
+    // 5. Text contrast below 4.5:1 (3:1 for large text: 24px, or 18.66px bold).
+    for (var t = 0; t < els.length && !truncated; t++) {
+      var te = els[t];
+      if (!ownText(te) || !shown(te, styles[t])) continue;
+      var fg = parseColor(styles[t].color);
+      if (!fg || fg[3] === 0) continue;
+      var bg = backdrop(te);
+      if (!bg) continue;
+      var op = parseFloat(styles[t].opacity);
+      if (op >= 0 && op < 1) fg = [fg[0], fg[1], fg[2], fg[3] * op];
+      var l1 = lum(over(fg, bg));
+      var l2 = lum(bg);
+      var ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      var size = parseFloat(styles[t].fontSize) || 16;
+      var weight = styles[t].fontWeight === 'bold' ? 700 : parseFloat(styles[t].fontWeight) || 400;
+      var need = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
+      if (ratio < need && !add('contrast', te, { ratio: round1(ratio), need: need })) break;
+    }
+    return { findings: findings, truncated: truncated, vw: vw };
+  }
+  var flash = null;
+  var flashEl = null;
+  function highlight(sel) {
+    flashEl = null;
+    if (typeof sel === 'string' && sel.length <= 500) { try { flashEl = document.querySelector(sel); } catch (e) { flashEl = null; } }
+    if (!flashEl) { if (flash) flash.style.display = 'none'; return; }
+    if (!flash) flash = layer('border:2px solid #7AA2F7;border-radius:4px;background:rgba(122,162,247,0.18);box-shadow:0 0 0 4px rgba(122,162,247,0.25);');
+    try { flashEl.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) { /* old engine */ }
+    place(flash, flashEl, 3);
+  }
+
   window.addEventListener('message', function (e) {
     if (e.source !== host) return;
     var d = e.data;
@@ -378,7 +555,11 @@ export const PICKER_SOURCE = String.raw`(function () {
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
       pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number'; }).slice(0, 100);
       drawPins();
-    }
+    } else if (d.type === 'oide-check') {
+      var id = typeof d.id === 'number' && d.id >= 0 && d.id < 1e9 ? Math.floor(d.id) : 0;
+      var res = runCheck();
+      post({ type: 'oide-check-result', id: id, page: page(), findings: res.findings, truncated: res.truncated, viewport: { w: res.vw, h: window.innerHeight || 1 } });
+    } else if (d.type === 'oide-highlight') highlight(d.selector);
   });
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('pointerdown', swallow, true);

@@ -15,6 +15,7 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - design checks run on a preview (a count bucket per rule, whether the cap was hit);
  * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
@@ -28,6 +29,7 @@ import {
   memoryBucket,
   TELEMETRY_SCREENS,
   type ArtifactKind,
+  type DesignCheckRule,
   type SketchSurface,
   type TelemetryScreen,
   type TelemetryTrackInput,
@@ -131,6 +133,16 @@ export function trackSketchDiscarded(surface: SketchSurface): void {
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/** Preview › Check ran: a count bucket per rule and whether the 100-finding cap was hit. Never selectors, text or the page. */
+export function trackDesignCheck(counts: Record<DesignCheckRule, number>, truncated: boolean): void {
+  if (!usageOn()) return;
+  send({
+    type: 'event',
+    name: 'artifact_design_check',
+    props: { contrast: countBucket(counts.contrast), alt: countBucket(counts.alt), name: countBucket(counts.name), tap_size: countBucket(counts['tap-size']), overflow: countBucket(counts.overflow), truncated },
+  });
 }
 
 /** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile). Never the artifact. */

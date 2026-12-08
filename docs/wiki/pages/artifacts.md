@@ -284,6 +284,23 @@ and `oide-measure-end` when Alt goes up. V / C inside the frame while a tool is 
 { tool }. All of them parse with `PreviewPickerMessage` (`PreviewSelected`, `PreviewMeasure`) and count
 only from the preview frame's own window.
 
+**Design checks** (the same script; Preview › Check in [screen-artifacts](screen-artifacts.md)):
+`{ type: 'oide-check', id }` runs a bounded rule set on the page at the frame's current width (no new
+script, no network) and answers `{ type: 'oide-check-result', id, page, findings, truncated, viewport }`.
+Rules (`DesignCheckRule`): `contrast` (a text element's own text against the backgrounds behind it over a
+white canvas, from computed colours and opacity, below 4.5:1, or 3:1 for large text: 24px, or 18.66px
+bold; skipped when a background image or gradient is behind it), `alt` (`<img>` without `alt`, unless
+`aria-hidden` or `role="presentation"`/`none`), `name` (links, buttons, fields and ARIA controls with no
+aria-label, aria-labelledby, label, text, named image or svg title, value or title), `tap-size` (controls
+under 24×24 px, except links inside a sentence and labelled checkboxes and fields), `overflow` (the
+outermost elements reaching past the right edge of the page, not inside a box that clips or scrolls,
+not `position: fixed`; at most 10). It scans at most 10,000 elements and returns at most 100 findings
+(`truncated` when there were more). A finding is the rule, selector, tag, the start of its text and
+numbers only (`ratio`/`need`, `w`/`h`, `viewport`/`by`): the renderer words it (`findingDetail`), so
+the page cannot put prose of its own into a comment. `{ type: 'oide-highlight', selector }` outlines one
+element and scrolls it into view (`null` clears it). The result is accepted only from the frame's own
+window, for the `id` of the check that is pending, when it parses with `PreviewCheckResult`.
+
 **Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
 `services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`
 as its first script (`withNetReporter`: after `<head>`, else after the doctype, else at the start; the

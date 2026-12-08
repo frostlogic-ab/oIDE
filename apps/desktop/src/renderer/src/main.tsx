@@ -44,11 +44,12 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
-    // `?artifact=<id>` opens that artifact (a board, say) in Artifacts (dev screenshots).
+    // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts (dev screenshots).
     const artifactId = q.get('artifact');
     if (artifactId) {
       const { useRouter } = await import('./stores/router');
-      useRouter.getState().replace('artifacts', { artifactId, open: true });
+      const cardId = q.get('card');
+      useRouter.getState().replace('artifacts', { artifactId, open: true, ...(cardId ? { cardId } : {}) });
       // `&previewSize=mobile` (fit, desktop, tablet, mobile) picks a design Preview's Size.
       const size = q.get('previewSize');
       if (size === 'fit' || size === 'desktop' || size === 'tablet' || size === 'mobile') {

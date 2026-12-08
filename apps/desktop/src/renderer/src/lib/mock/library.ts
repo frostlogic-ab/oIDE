@@ -210,7 +210,7 @@ const BACKLOG_BOARD = (() => {
   const ops = [
     { op: 'add_card', title: 'Database backups with point-in-time restore', column: 'Proposed', props: { Priority: 'P0', Effort: 'M', Type: 'Build' } },
     { op: 'add_card', title: 'Envelope auto-approval fails open on three failed reads', column: 'Proposed', props: { Priority: 'P1', Effort: 'S', Type: 'Fix' } },
-    { op: 'add_card', title: 'Create virtual metric dialog: label Formula and Sampling rate', column: 'Approved', props: { Priority: 'P2', Effort: 'S', Type: 'Fix' }, body: '## Why\n\nThe dialog mixes two fields.\n\n## Acceptance criteria\n\n- [ ] Labels read Formula and Sampling rate\n- [ ] Tab leaves Formula' },
+    { op: 'add_card', title: 'Create virtual metric dialog: label Formula and Sampling rate', column: 'Approved', props: { Priority: 'P2', Effort: 'S', Type: 'Fix' }, designs: ['art-main-v2'], body: '## Why\n\nThe dialog mixes two fields.\n\n## Acceptance criteria\n\n- [ ] Labels read Formula and Sampling rate\n- [ ] Tab leaves Formula' },
     { op: 'add_card', title: 'Split oversized files and merge copy-pasted UI code', column: 'In progress', props: { Priority: 'P2', Effort: 'L', Type: 'Tech debt' } },
     { op: 'add_card', title: 'Tenant language and data storage live only on the Tenants page', column: 'In review', props: { Priority: 'P2', Effort: 'S', Type: 'Improve' } },
     { op: 'add_card', title: 'Signed-in users get 502 Bad Gateway: proxy header limit too small', column: 'Shipped', props: { Priority: 'P0', Effort: 'M', Type: 'Fix' } },
@@ -987,6 +987,19 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       if (a.meta.kind === 'design' || a.meta.version === 0) return { type: 'none' as const };
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
+    },
+    'artifacts.designCards': ({ id }) => {
+      getArt(id);
+      const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+      for (const a of artifacts.values()) {
+        if (a.meta.kind !== 'board' || a.meta.version === 0) continue;
+        try {
+          for (const c of parseBoard(a.content).cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title });
+        } catch {
+          // not a board that reads
+        }
+      }
+      return out.slice(0, 50);
     },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {

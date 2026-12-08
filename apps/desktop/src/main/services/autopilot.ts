@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AUTOPILOT_PACE_MS,
   AUTOPILOT_TICK_MS,
+  buildableDesigns,
   cardContentHash,
   DEFAULT_ACCOUNT,
   goalForCard,
@@ -651,7 +652,10 @@ export class AutopilotService {
     const plan = await this.startPlan(projectId);
     const techniques = await this.d.defaultTechniques(projectId);
     const isFix = ev.fixer === card.id && !!this.d.mainFix;
-    const cardGoal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true });
+    // Linked designs (kanban-boards.md › Designs): the ones still there and visible to the project, as
+    // the brief's lines and as context chips (the agent is told each one's entry file).
+    const designs = buildableDesigns(card, projectId, (id) => this.d.metaOf(id), (id) => this.d.project(id)?.trusted === true);
+    const cardGoal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true, designs });
     // The fixer's goal: its card (what oIDE wrote), and how to fix main without undoing other people's work.
     const goal = isFix ? `${cardGoal.replace('a person approved this card for work', "the person's setting Fix main on its own approved this card")}\n\n${MAIN_FIX_GOAL}` : cardGoal;
     // Pause, the switch and trust are checked again after the awaits: Pause stops starts at once.
@@ -694,7 +698,7 @@ export class AutopilotService {
         ...(plan.provider !== 'claude' ? { provider: plan.provider } : {}),
         ...(plan.accountId ? { accountId: plan.accountId } : {}),
         // The board by id: its title is not part of what the person approved (ADR 0039).
-        context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }],
+        context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }, ...designs.map((d) => ({ kind: 'artifact' as const, id: d.id, title: 'A design linked to this card' }))],
         techniques,
         extensions: [],
         autopilot: { boardId: meta.id, cardId: card.id, cardTitle: card.title.slice(0, 500), ...(isFix ? { mainFix: true as const } : {}) },

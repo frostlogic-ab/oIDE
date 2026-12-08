@@ -553,6 +553,19 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|c_other|b1/);
   });
 
+  it('board_design_linked says link or unlink, never the card or the design', () => {
+    const { o, events } = make();
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'link_artifact', cardId: 'c_secret', artifactId: 'design-secret' }] }, {});
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'unlink_artifact', cardId: 'c_secret', artifactId: 'design-secret' }] }, {});
+    expect(events).toEqual([
+      { name: 'board_changed', props: { by: 'user', area: 'design_link', ops: '1' } },
+      { name: 'board_design_linked', props: { action: 'link', by: 'user' } },
+      { name: 'board_changed', props: { by: 'user', area: 'design_link', ops: '1' } },
+      { name: 'board_design_linked', props: { action: 'unlink', by: 'user' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret|b1/);
+  });
+
   it('board_card_images_added counts the images a save carries, never their names or bytes', () => {
     const { o, events } = make();
     const path = `images/${'a'.repeat(64)}.png`;
