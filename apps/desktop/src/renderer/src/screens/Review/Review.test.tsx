@@ -177,6 +177,72 @@ describe('Review screen evidence (ADR 0041)', () => {
     expect(screen.getByRole('button', { name: 'Open screenshot: Screenshot 2' })).toBeTruthy();
   });
 
+  describe('Compare with design (ADR 0041 amendment)', () => {
+    const DESIGN_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const evidence = [{ id: 'ev-000000000000000000000001', caption: 'Settings: matches pages/settings.html' }];
+
+    async function open(designs: unknown[]) {
+      const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+      const a = useAgents.getState().byId['a-webhook']!;
+      useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));
+      invoke.mockImplementation(async (command, input) => {
+        if (command === 'review.evidence') return { mediaType: 'image/png', dataBase64: PNG, width: 390, height: 844 } as never;
+        if (command === 'review.designs') return designs as never;
+        if (command === 'review.designShot') return { mediaType: 'image/png', dataBase64: DESIGN_PNG, width: 390, height: 900, version: 7 } as never;
+        return real(command, input as never);
+      });
+      render(<ReviewScreen />);
+      const block = await screen.findByRole('region', { name: 'Evidence' });
+      await within(block).findByRole('button', { name: 'Open screenshot: Settings: matches pages/settings.html' });
+      return { invoke, block };
+    }
+
+    it('is offered only when the card links a design', async () => {
+      const { invoke, block } = await open([]);
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designs', { agentId: 'a-webhook' }));
+      expect(within(block).queryByRole('button', { name: /Compare with design/ })).toBeNull();
+    });
+
+    it("shows the screenshot and the design rendered at the screenshot's width, with its version, and switches to Overlay", async () => {
+      const { invoke, block } = await open([{ status: 'available', id: 'art-d1', title: 'Settings', version: 7 }]);
+      fireEvent.click(await within(block).findByRole('button', { name: 'Compare with design: Settings: matches pages/settings.html' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Compare with design' });
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390 }));
+      // Both images, side by side, and the design's version.
+      expect(within(dialog).getByRole('img', { name: 'Built: Settings: matches pages/settings.html' }).getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
+      expect((await within(dialog).findByRole('img', { name: 'Design v7' })).getAttribute('src')).toBe(`data:image/png;base64,${DESIGN_PNG}`);
+      expect(within(dialog).getAllByText('Design v7').length).toBeGreaterThan(0);
+      expect(within(dialog).getByTestId('compare-side-by-side')).toBeTruthy();
+      expect(within(dialog).getByRole('radio', { name: 'Side by side' }).getAttribute('aria-checked')).toBe('true');
+
+      // Overlay: a slider reveals the design over the screenshot; ← / → move it.
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Overlay' }));
+      expect(within(dialog).getByTestId('compare-overlay')).toBeTruthy();
+      expect(within(dialog).queryByTestId('compare-side-by-side')).toBeNull();
+      const slider = within(dialog).getByRole('slider', { name: 'Design shown' }) as HTMLInputElement;
+      expect(slider.value).toBe('50');
+      fireEvent.change(slider, { target: { value: '80' } });
+      expect(slider.value).toBe('80');
+      fireEvent.keyDown(within(dialog).getByTestId('compare-overlay'), { key: 'ArrowLeft' });
+      expect(slider.value).toBe('75');
+      expect(within(dialog).getByRole('img', { name: 'Built: Settings: matches pages/settings.html' })).toBeTruthy();
+      expect(within(dialog).getByRole('img', { name: 'Design v7' })).toBeTruthy();
+
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Side by side' }));
+      expect(within(dialog).getByTestId('compare-side-by-side')).toBeTruthy();
+    });
+
+    it('says so when the linked design was deleted or is not visible, and never asks main to render it', async () => {
+      const { invoke, block } = await open([{ status: 'deleted', id: 'art-gone' }, { status: 'hidden', id: 'art-other' }]);
+      fireEvent.click(await within(block).findByRole('button', { name: /Compare with design/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Compare with design' });
+      expect(within(dialog).getByText('The linked design was deleted.')).toBeTruthy();
+      fireEvent.change(within(dialog).getByRole('combobox', { name: 'Design' }), { target: { value: 'art-other' } });
+      expect(within(dialog).getByText('The linked design is not visible to this project.')).toBeTruthy();
+      expect(invoke).not.toHaveBeenCalledWith('review.designShot', expect.anything());
+    });
+  });
+
   it('shows no Evidence block for a review without screenshots', async () => {
     await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
     render(<ReviewScreen />);
