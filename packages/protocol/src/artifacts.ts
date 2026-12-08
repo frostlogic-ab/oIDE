@@ -438,6 +438,18 @@ export const REACT_DESIGN_ENTRY = 'App.jsx';
 export const HTML_DESIGN_ENTRY = 'index.html';
 
 /**
+ * A design's variations (artifacts.md › Variations): pages under `variants/<name>/index.html` or
+ * `variants/<name>.jsx`, beside the untouched entry, sharing its assets. A React variant previews
+ * through a page main generates at `variants/<name>.jsx.html` (`reactVariantPreviewPath`).
+ */
+export const DESIGN_VARIANTS_DIR = 'variants';
+/** The URL path main serves a React variant's generated preview page at. */
+export const REACT_VARIANT_PAGE = /^variants\/[^/]+\.(?:jsx|tsx)\.html$/i;
+export function reactVariantPreviewPath(page: string): string {
+  return `${page}.html`;
+}
+
+/**
  * True for React component source, the usual shape of a claude.ai design artifact: it imports from
  * `react` and has an `export default` or JSX, or it has an `export default` and JSX. HTML is never
  * React. Only the first 256 KB are scanned, with bounded patterns, so hostile input stays linear.

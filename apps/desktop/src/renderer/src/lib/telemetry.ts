@@ -164,6 +164,16 @@ export function trackDesignCanvasOpened(frames: number): void {
 }
 
 /**
+ * Design variations: Explore variations… filled the composer (`requested`, count: the number the
+ * template asks for), Use this one (`used`, count: the variations there were to choose from), Discard or
+ * Discard the others (`discarded`, count: how many went). Never names, pages or the design.
+ */
+export function trackArtifactVariants(action: 'requested' | 'used' | 'discarded', count: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_variants', props: { action, count: countBucket(count) } });
+}
+
+/**
  * The design Preview's Select tool (Design panel): the first selection and the first measure of each
  * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
  */

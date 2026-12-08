@@ -278,6 +278,28 @@ const SITE_FILES: Record<string, ArtifactFileContent> = {
   'shots/docs.png': { encoding: 'base64', data: PNG_1PX },
 };
 
+/** A landing page an agent explored three directions of (artifacts.md › Variations): the Variations view. */
+const landingPage = (title: string, css: string, body: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><style>body{margin:0;font-family:Inter,system-ui,sans-serif}${css}</style></head><body>${body}</body></html>`;
+const LANDING_FILES: Record<string, ArtifactFileContent> = {
+  'index.html': { encoding: 'utf8', data: landingPage('Relay', 'main{padding:64px;background:#fff;color:#111}h1{font-size:40px}', '<main><h1>Relay: ship webhooks that never drop</h1><p>Retries, signing and a dead-letter queue.</p><a href="#">Start free</a></main>') },
+  'variants/bold/index.html': {
+    encoding: 'utf8',
+    data: landingPage('Relay, bold', 'main{min-height:100vh;padding:72px;background:#111;color:#fff}h1{font-size:72px;line-height:1;margin:0 0 24px;letter-spacing:-2px}a{display:inline-block;margin-top:24px;padding:16px 28px;background:#F2C078;color:#111;font-weight:700;border-radius:8px;text-decoration:none}', '<main><h1>Webhooks that never drop.</h1><p>Retries, signing and a dead-letter queue, out of the box.</p><a href="#">Start free</a></main>'),
+  },
+  'variants/bold/README.md': { encoding: 'utf8', data: '# Bold\n\nHuge type on black, one loud amber call to action.\n' },
+  'variants/calm/index.html': {
+    encoding: 'utf8',
+    data: landingPage('Relay, calm', 'main{min-height:100vh;padding:96px 120px;background:#F4F1EA;color:#3B3A36}h1{font-family:Georgia,serif;font-weight:400;font-size:44px}a{color:#3B6E5A}', '<main><h1>Deliver every webhook, quietly.</h1><p>Retries, signing and a dead-letter queue, so you never think about it again.</p><a href="#">Start free →</a></main>'),
+  },
+  'variants/calm/README.md': { encoding: 'utf8', data: 'Warm paper tones, a serif headline and lots of air.\n' },
+  'variants/split/index.html': {
+    encoding: 'utf8',
+    data: landingPage('Relay, split', 'main{display:grid;grid-template-columns:1fr 1fr;min-height:100vh}section{padding:72px}.l{background:#7AA2F7;color:#0E1013}.r{background:#15181D;color:#C9CED6;font-family:monospace}h1{font-size:48px}', '<main><section class="l"><h1>Webhooks, handled.</h1><p>Retries, signing, a dead-letter queue.</p></section><section class="r"><pre>POST /hooks 200\nretry 1/5 in 2s\nsigned sha256=…</pre></section></main>'),
+  },
+  'variants/split/README.md': { encoding: 'utf8', data: 'Product left, live delivery log right: shows what it does.\n' },
+};
+
 /** A multi-file artifact: `files` at every version of `history` (the entry gets the snapshot text). */
 function multiArt(meta: Omit<ArtifactMeta, 'entry' | 'slug' | 'createdAt'> & { createdAt?: number }, files: Record<string, ArtifactFileContent>, entry: string, history: Array<[author: string, minutesAgo: number, note?: string]>): MockArtifact {
   const a = art(meta, files[entry]!.data, history);
@@ -392,6 +414,10 @@ const artifactSeed: MockArtifact[] = [
     a.meta = { ...a.meta, retrieval: { status: 'ready', agentId: 'a-figma', trigger: 'import', startedAt: ago(122), finishedAt: ago(120), retrievedAt: ago(120) } };
     return a;
   })(),
+  multiArt({ id: 'art-landing', title: 'Relay landing page', kind: 'design', projectId: 'billing-api', location: 'app-data', version: 2, updatedAt: 0 }, LANDING_FILES, 'index.html', [
+    ['user', 700, 'Created'],
+    ['agent:a-webhook', 15, 'Added 3 variations'],
+  ]),
   // A link whose first retrieval failed (what an /artifact/ link does with today's CLI).
   pendingArt(
     { id: 'art-failed-link', title: 'Pricing calculator', kind: 'design', projectId: 'oide', location: 'app-data', importedFrom: 'https://claude.ai/artifact/NFaggV4JC9X6prTgKhobKm' },

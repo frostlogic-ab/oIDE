@@ -46,6 +46,8 @@ interface FeedbackState {
   resolve: (artifactId: string, ids: readonly string[]) => void;
   /** Reopen: back to not sent (ticked), to send again. */
   reopen: (artifactId: string, ids: readonly string[]) => void;
+  /** These pins now point at `page` (Variations › Use this one: a variant's page became the entry). */
+  movePins: (artifactId: string, ids: readonly string[], page: string) => void;
   reset: () => void;
 }
 
@@ -197,6 +199,8 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
           return { ...rest, checked: true };
         }),
       ),
+    movePins: (artifactId, ids, page) =>
+      change(artifactId, (list) => (ids.length && list.some((p) => ids.includes(p.id)) ? list.map((p) => (ids.includes(p.id) ? { ...p, page: page.slice(0, ARTIFACT_PIN_LIMITS.page) } : p)) : list)),
     reset: () => {
       reading.clear();
       writing.clear();
