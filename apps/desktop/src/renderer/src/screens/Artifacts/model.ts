@@ -866,19 +866,109 @@ export function buildFeedbackMessage(input: { title: string; version: number; pi
 
 /* ------------------------------------------------------------------ preview sizes */
 
-/** The design Preview's Size switch: Fit fills the pane; the others render the page at a fixed CSS width. */
-export type PreviewSize = 'fit' | 'desktop' | 'tablet' | 'mobile';
+/**
+ * The design Preview's Size switch: Fit fills the pane; the others render the page at a fixed CSS
+ * width. Custom is a width (or width × height) the person types; Landscape (not at Fit) swaps a
+ * device's width and height, so the page is laid out at the device's height.
+ */
+export type PreviewSize = 'fit' | 'desktop' | 'tablet' | 'mobile' | 'custom';
 
-export const PREVIEW_SIZES: ReadonlyArray<{ value: PreviewSize; label: string; width?: number }> = [
+/** The named sizes with their device's width and height (as on the Canvas, `canvasModel.ts`). */
+export const PREVIEW_SIZES: ReadonlyArray<{ value: Exclude<PreviewSize, 'custom'>; label: string; width?: number; height?: number }> = [
   { value: 'fit', label: 'Fit' },
-  { value: 'desktop', label: 'Desktop', width: 1440 },
-  { value: 'tablet', label: 'Tablet', width: 768 },
-  { value: 'mobile', label: 'Mobile', width: 390 },
+  { value: 'desktop', label: 'Desktop', width: 1440, height: 900 },
+  { value: 'tablet', label: 'Tablet', width: 768, height: 1024 },
+  { value: 'mobile', label: 'Mobile', width: 390, height: 844 },
 ];
 
-/** A size's CSS width in px (undefined at Fit). */
-export function previewSizeWidth(size: PreviewSize): number | undefined {
-  return PREVIEW_SIZES.find((s) => s.value === size)?.width;
+/** A width or height kept within these bounds (CSS px; the Canvas's custom frame width). */
+export const PREVIEW_DIM = { min: 240, max: 2560 } as const;
+
+/** A device size: its CSS width and, when known, its height. */
+export interface PreviewDims {
+  w: number;
+  h?: number;
+}
+
+/** An artifact's Preview size: the choice, the Custom dimensions (kept while another size is chosen) and Landscape. */
+export interface PreviewSizing {
+  size: PreviewSize;
+  custom?: PreviewDims;
+  landscape?: boolean;
+}
+
+export const FIT_SIZING: PreviewSizing = { size: 'fit' };
+/** Custom before a width was typed. */
+export const DEFAULT_CUSTOM: PreviewDims = { w: 1280 };
+
+const clampDim = (n: number) => Math.min(PREVIEW_DIM.max, Math.max(PREVIEW_DIM.min, Math.round(n)));
+
+/** A custom width's height when none was given: the nearest device class's (as a Canvas frame's). */
+export function customHeight(width: number): number {
+  return width >= 1024 ? 900 : width >= 600 ? 1024 : 844;
+}
+
+/**
+ * The Custom field's text: "1440", "375x667", "375 × 667", "375*667 px". Each side within
+ * `PREVIEW_DIM`; anything else is null.
+ */
+export function parsePreviewDims(text: string): PreviewDims | null {
+  const m = /^\s*(\d{2,5})\s*(?:[x×*,]\s*(\d{2,5}))?\s*(?:px)?\s*$/i.exec(text);
+  if (!m) return null;
+  const w = Number(m[1]);
+  const h = m[2] === undefined ? undefined : Number(m[2]);
+  const ok = (n: number) => n >= PREVIEW_DIM.min && n <= PREVIEW_DIM.max;
+  if (!ok(w) || (h !== undefined && !ok(h))) return null;
+  return h === undefined ? { w } : { w, h };
+}
+
+/** "1440", "375×667". */
+export function formatPreviewDims(d: PreviewDims): string {
+  return d.h === undefined ? String(d.w) : `${d.w}×${d.h}`;
+}
+
+/** The device a sizing renders, portrait (undefined at Fit). */
+export function previewDevice(s: PreviewSizing): { w: number; h: number } | undefined {
+  if (s.size === 'fit') return undefined;
+  if (s.size === 'custom') {
+    const c = s.custom ?? DEFAULT_CUSTOM;
+    return { w: c.w, h: c.h ?? customHeight(c.w) };
+  }
+  const named = PREVIEW_SIZES.find((p) => p.value === s.size);
+  return named?.width && named.height ? { w: named.width, h: named.height } : undefined;
+}
+
+/** A size's CSS width in px (undefined at Fit): the device's width, or its height in Landscape. */
+export function previewSizeWidth(size: PreviewSize | PreviewSizing): number | undefined {
+  const s = typeof size === 'string' ? { size } : size;
+  const d = previewDevice(s);
+  if (!d) return undefined;
+  return clampDim(s.landscape ? d.h : d.w);
+}
+
+/**
+ * The sizing for a Canvas frame opened in Preview: the named size of that width, else Custom at that
+ * width (portrait; the other Custom dimensions are replaced).
+ */
+export function sizingForWidth(width: number): PreviewSizing {
+  const named = PREVIEW_SIZES.find((p) => p.width === width);
+  return named ? { size: named.value } : { size: 'custom', custom: { w: clampDim(width) } };
+}
+
+/** A stored sizing, checked field by field (localStorage is not trusted to hold what was written). */
+export function parsePreviewSizing(raw: unknown): PreviewSizing | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const { size, custom, landscape } = raw as Record<string, unknown>;
+  const sizes: readonly unknown[] = ['fit', 'desktop', 'tablet', 'mobile', 'custom'];
+  if (!sizes.includes(size)) return undefined;
+  const out: PreviewSizing = { size: size as PreviewSize };
+  if (custom && typeof custom === 'object') {
+    const { w, h } = custom as Record<string, unknown>;
+    const ok = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= PREVIEW_DIM.min && n <= PREVIEW_DIM.max;
+    if (ok(w)) out.custom = ok(h) ? { w, h } : { w };
+  }
+  if (landscape === true) out.landscape = true;
+  return out;
 }
 
 /** Where the design frame sits in its pane: its CSS size, the scale it is drawn at and its left offset (centred). */

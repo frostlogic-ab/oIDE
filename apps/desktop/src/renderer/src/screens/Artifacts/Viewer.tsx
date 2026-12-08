@@ -34,7 +34,7 @@
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
-import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner, cn } from '@oide/ui';
+import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner, cn, fieldClass } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackDesignEdit } from '../../lib/telemetry';
@@ -56,9 +56,9 @@ import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraft
 import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
 import { keepDesignEdits } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
-import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
+import { loadPins, useArtifactFeedback, type ContentView } from './feedbackStore';
+import { usePreviewSizes, usePreviewSizing } from './previewSizeStore';
 import { DesignCanvas, canvasPages } from './Canvas';
-import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
 import { VisualCompare } from './VisualCompare';
@@ -67,6 +67,7 @@ import { startDesign } from './startDesign';
 import { Variations } from './Variations';
 import {
   KIND_LABEL,
+  DEFAULT_CUSTOM,
   PREVIEW_SIZES,
   authorLabel,
   contentForDiff,
@@ -76,7 +77,10 @@ import {
   isPagePath,
   languageForPath,
   liveDecision,
+  sizingForWidth,
   sourceLanguage,
+  formatPreviewDims,
+  parsePreviewDims,
   previewSizeWidth,
   promotePlan,
   promoteReads,
@@ -89,6 +93,8 @@ import {
   type DesignVariant,
   type FrameFit,
   type PreviewSize,
+  type PreviewDims,
+  type PreviewSizing,
 } from './model';
 
 const SourceEditor = lazy(() => import('./SourceEditor'));
@@ -179,9 +185,16 @@ export function Viewer({
   useEffect(() => {
     if (kind !== 'whiteboard') void loadPins(meta.id);
   }, [kind, meta.id]);
-  /** The design Preview's Size (remembered per artifact while the app runs) and where the frame sits. */
-  const size = usePreviewSize(meta.id);
-  const sizeWidth = previewSizeWidth(size);
+  /** The design Preview's Size (remembered per artifact across restarts, previewSizeStore.ts) and where the frame sits. */
+  const sizing = usePreviewSizing(meta.id);
+  const sizeWidth = previewSizeWidth(sizing);
+  const changeSizing = (next: PreviewSizing, where: 'preview' | 'compare' | 'canvas', via: 'click' | 'key') => {
+    const cur = usePreviewSizes.getState().byArtifact[meta.id];
+    const changed = (cur?.size ?? 'fit') !== next.size || !!cur?.landscape !== !!next.landscape || cur?.custom?.w !== next.custom?.w || cur?.custom?.h !== next.custom?.h;
+    if (!changed) return;
+    usePreviewSizes.getState().setSizing(meta.id, next);
+    trackArtifactPreviewSize(next.size, { landscape: !!next.landscape && next.size !== 'fit', where, via });
+  };
   const [fit, setFit] = useState<FrameFit | null>(null);
   /** Preview on another page than the entry (a Canvas frame opened in Preview); null is the entry. */
   const [previewPage, setPreviewPage] = useState<string | null>(null);
@@ -196,11 +209,9 @@ export function Viewer({
   const openInPreview = (page: string, width: number) => {
     setMode('preview');
     setPreviewPage(page === meta.entry ? null : page);
-    const next = previewSizeOf(width);
-    if (next !== size) {
-      useArtifactFeedback.getState().setSize(meta.id, next);
-      trackArtifactPreviewSize(next);
-    }
+    // The frame's width as it is: its named size, else Custom at that width (portrait).
+    const named = sizingForWidth(width);
+    changeSizing(named.size === 'custom' ? named : { ...sizing, size: named.size, landscape: false }, 'canvas', 'click');
   };
   const [base, setBase] = useState(resumed ? { version: resumed.baseVersion, content: resumed.baseContent } : { version: meta.version, content: detail.content });
   const [draft, setDraft] = useState(resumed ? resumed.draft : detail.content);
@@ -676,6 +687,24 @@ export function Viewer({
   };
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
   useKeymapScope('artifact-preview-layers', { 'artifacts.layers': () => setLayersOpen(!layersOpen) }, { enabled: canSize && !fileMode });
+  // 0-4 pick a Size (Fit, Desktop, Tablet, Mobile, Custom), Shift+R turns it to landscape and back: on a
+  // design's Preview and in Compare (Visual uses the same width); not while typing.
+  const sizeWhere = canSize ? 'preview' : 'compare';
+  const sizeKey = (size: PreviewSize) => () => changeSizing({ ...sizing, size }, sizeWhere, 'key');
+  useKeymapScope(
+    'artifact-preview-size',
+    {
+      'artifacts.sizeFit': sizeKey('fit'),
+      'artifacts.sizeDesktop': sizeKey('desktop'),
+      'artifacts.sizeTablet': sizeKey('tablet'),
+      'artifacts.sizeMobile': sizeKey('mobile'),
+      'artifacts.sizeCustom': sizeKey('custom'),
+      'artifacts.sizeLandscape': () => {
+        if (sizing.size !== 'fit') changeSizing({ ...sizing, landscape: !sizing.landscape }, sizeWhere, 'key');
+      },
+    },
+    { enabled: (canSize || (view === 'compare' && kind === 'design' && !extType)) && !fileMode },
+  );
   // F / T insert a frame / a text (as in Figma); not while typing (the keymap leaves fields alone).
   useKeymapScope('artifact-preview-insert', { 'artifacts.insertFrame': () => requestInsert('frame'), 'artifacts.insertText': () => requestInsert('text') }, { enabled: canSize && !commentBlocked && !fileMode && !previewVariant });
   const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
@@ -856,15 +885,7 @@ export function Viewer({
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl label="View" options={views} value={view} onChange={setMode} />
           {canSize && (
-            <PreviewSizeControl
-              value={size}
-              fit={fit}
-              onChange={(v) => {
-                if (v === size) return;
-                useArtifactFeedback.getState().setSize(meta.id, v);
-                trackArtifactPreviewSize(v);
-              }}
-            />
+            <PreviewSizeControl sizing={sizing} fit={fit} onChange={(next) => changeSizing(next, 'preview', 'click')} />
           )}
           {canSize && previewPage && (
             <span className="flex items-center gap-1 text-[11.5px] text-ink-3">
@@ -990,6 +1011,7 @@ export function Viewer({
               agentTitle={agentTitle}
               visual={kind === 'design' && !extType}
               width={sizeWidth}
+              sizeControl={<PreviewSizeControl sizing={sizing} fit={null} onChange={(next) => changeSizing(next, 'compare', 'click')} />}
             />
           )}
         </Suspense>
@@ -1296,25 +1318,47 @@ function PreviewPane({
 
 /**
  * A design Preview's Size: Fit (the pane's width) or a fixed CSS width (Desktop 1440, Tablet 768,
- * Mobile 390), a radio group like the View switch. Beside it, the width the page is laid out at and,
- * when the pane is narrower than that, the scale it is drawn at.
+ * Mobile 390, or Custom: a typed width, or width × height), a radio group like the View switch; with
+ * Custom, its field. Then Landscape (not at Fit: the device turned, the page laid out at its height)
+ * and the width the page is laid out at and, when the pane is narrower than that, the scale it is
+ * drawn at. Shared by Preview and Compare › Visual (`fit` null: no pane measured, no scale note).
  */
-function PreviewSizeControl({ value, fit, onChange }: { value: PreviewSize; fit: FrameFit | null; onChange: (size: PreviewSize) => void }) {
-  const options = PREVIEW_SIZES.map((s) => ({
-    value: s.value,
-    label: s.width ? (
-      <>
-        {s.label} <span className="font-mono text-[11px] opacity-80">{s.width}</span>
-      </>
-    ) : (
-      s.label
-    ),
-  }));
-  const width = value === 'fit' ? fit?.w : previewSizeWidth(value);
+function PreviewSizeControl({ sizing, fit, onChange }: { sizing: PreviewSizing; fit: FrameFit | null; onChange: (next: PreviewSizing) => void }) {
+  const value = sizing.size;
+  const options: Array<{ value: PreviewSize; label: ReactNode }> = [
+    ...PREVIEW_SIZES.map((s) => ({
+      value: s.value,
+      label: s.width ? (
+        <>
+          {s.label} <span className="font-mono text-[11px] opacity-80">{s.width}</span>
+        </>
+      ) : (
+        s.label
+      ),
+    })),
+    { value: 'custom', label: 'Custom' },
+  ];
+  const width = value === 'fit' ? fit?.w : previewSizeWidth(sizing);
   const scaled = value !== 'fit' && fit && fit.scale < 1 ? Math.round(fit.scale * 100) : null;
+  const landscape = value !== 'fit' && !!sizing.landscape;
   return (
     <>
-      <SegmentedControl label="Size" options={options} value={value} onChange={onChange} />
+      <SegmentedControl label="Size" options={options} value={value} onChange={(size) => onChange({ ...sizing, size })} />
+      {value === 'custom' && <CustomSizeField dims={sizing.custom ?? DEFAULT_CUSTOM} onCommit={(custom) => onChange({ ...sizing, custom })} />}
+      <button
+        type="button"
+        aria-label="Landscape"
+        aria-pressed={landscape}
+        disabled={value === 'fit'}
+        title={value === 'fit' ? 'Landscape: pick a size first' : landscape ? 'Landscape (Shift+R): back to portrait' : 'Landscape (Shift+R): turn the device'}
+        onClick={() => onChange({ ...sizing, landscape: !landscape })}
+        className={cn(
+          'inline-flex items-center justify-center w-7 h-7 rounded-sm border disabled:opacity-50 disabled:cursor-not-allowed',
+          landscape ? 'bg-selected text-ink border-line-3' : 'bg-transparent text-ink-3 border-transparent not-disabled:hover:bg-raised not-disabled:hover:text-ink',
+        )}
+      >
+        <Icon name="rotate" size={16} />
+      </button>
       {!!width && (
         <span className="font-mono text-[11.5px] text-ink-3" title="The width the page is laid out at">
           {Math.round(width)} px
@@ -1329,6 +1373,45 @@ function PreviewSizeControl({ value, fit, onChange }: { value: PreviewSize; fit:
   );
 }
 
+/**
+ * Size › Custom: "1440" or "375×667" (also "375x667"), each side 240 to 2560. Enter or leaving the
+ * field sets it; Esc puts back the current size; anything else is marked invalid and not used.
+ */
+function CustomSizeField({ dims, onCommit }: { dims: PreviewDims; onCommit: (dims: PreviewDims) => void }) {
+  const shown = formatPreviewDims(dims);
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const parsed = parsePreviewDims(text);
+  const commit = () => {
+    if (parsed) onCommit(parsed);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label="Custom size: a width, or width × height"
+      aria-invalid={!parsed}
+      title={parsed ? 'A width (1440) or width × height (375×667), 240 to 2560 px' : 'Type a width from 240 to 2560 px, or width × height (375×667)'}
+      placeholder="1440 or 375×667"
+      spellCheck={false}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setText(shown);
+        }
+      }}
+      className={fieldClass(28, 'card', !parsed, 'w-[104px] font-mono')}
+    />
+  );
+}
+
 interface CompareProps {
   detail: Detail;
   /** Unsaved edits, when there are any (offered as a side). */
@@ -1340,6 +1423,8 @@ interface CompareProps {
   visual: boolean;
   /** The Preview's Size as a CSS width (undefined: Fit), for Visual's frames. */
   width: number | undefined;
+  /** The Size switch, shown in Visual's toolbar (so a size can be picked without leaving Compare). */
+  sizeControl?: ReactNode;
 }
 
 type CompareView = 'visual' | 'code';
@@ -1355,7 +1440,7 @@ function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number):
  * Pick two versions (or a version and your draft) and diff them; a design shows them rendered first
  * (Visual), with a Visual | Code switch.
  */
-function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: CompareProps) {
+function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, sizeControl }: CompareProps) {
   const { meta, versions } = detail;
   const latest = meta.version;
   const fallback = useMemo<{ from: CompareSide; to: CompareSide }>(
@@ -1480,6 +1565,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
           from={{ version: sidesShown.from, label: short(sidesShown.from), html: textOf(sidesShown.from) ?? '' }}
           to={{ version: sidesShown.to, label: short(sidesShown.to), html: textOf(sidesShown.to) ?? '' }}
           width={width}
+          sizeControl={sizeControl}
         />
       ) : failed ? (
         <div role="alert" className="text-[12.5px] text-bad">

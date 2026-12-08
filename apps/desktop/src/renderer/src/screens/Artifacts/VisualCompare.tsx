@@ -9,14 +9,17 @@
  * user's or an agent's code in opaque-origin sandboxes: only messages from those two windows that
  * parse as `PreviewPickerMessage` are used, and only for the scroll offset.
  *
- * The page is laid out at the Preview's Size (Fit, Desktop, Tablet, Mobile), as in Preview.
+ * The page is laid out at the Preview's Size (Fit, Desktop, Tablet, Mobile, Custom, Landscape), as in
+ * Preview; the Size switch sits in this toolbar too (`sizeControl`), so a size is picked without leaving
+ * Compare. The layout is remembered across restarts for every design (`previewSizeStore.ts`).
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { PreviewPickerMessage } from '@oide/protocol';
 import { SegmentedControl, cn } from '@oide/ui';
 import { DesignFrame } from './Preview';
+import { usePreviewSizes } from './previewSizeStore';
 
-export type CompareLayout = 'side' | 'overlay';
+export type { CompareLayout } from './previewSizeStore';
 
 export interface VisualSide {
   version: number;
@@ -33,13 +36,16 @@ export interface VisualCompareProps {
   to: VisualSide;
   /** The Preview's Size as a CSS width; undefined is Fit. */
   width?: number;
+  /** The Size switch, after Layout. */
+  sizeControl?: ReactNode;
 }
 
 const STEP = 5;
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
-export function VisualCompare({ artifactId, title, from, to, width }: VisualCompareProps) {
-  const [layout, setLayout] = useState<CompareLayout>('side');
+export function VisualCompare({ artifactId, title, from, to, width, sizeControl }: VisualCompareProps) {
+  const layout = usePreviewSizes((s) => s.compareLayout);
+  const setLayout = usePreviewSizes((s) => s.setCompareLayout);
   /** Overlay: where the divider sits, in % of the width from the left (From shows left of it). */
   const [split, setSplit] = useState(50);
   const [dragging, setDragging] = useState(false);
@@ -152,6 +158,7 @@ export function VisualCompare({ artifactId, title, from, to, width }: VisualComp
           value={layout}
           onChange={setLayout}
         />
+        {sizeControl}
         <span className="text-[11.5px] text-ink-3">{overlay ? 'Drag the divider, or focus it and use ← / →. Scrolling one scrolls both.' : 'Scrolling one scrolls both.'}</span>
       </div>
       <div

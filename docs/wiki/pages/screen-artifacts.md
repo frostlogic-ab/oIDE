@@ -147,13 +147,22 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   Home / End): docs **Preview | Code | Compare**, designs **Preview | Canvas | Code | Compare** (Canvas, below), whiteboards **Board | Compare**; and,
   on Preview of a doc or design, the **Comment** toggle (point and comment, below). On Preview of a
   design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
-  **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
-  width the page is laid out at ("390 px"; at Fit the pane's width). A fixed size renders the
+  **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, **Custom**
+  (a field: a width, "1440", or width × height, "375×667" or "375x667", each 240-2560 px; Enter or
+  leaving the field sets it, Esc puts it back, anything else is marked invalid and not used; 1280 until
+  typed), then **Landscape** (a toggle, `aria-pressed`, off at Fit: the device turned, the page laid
+  out at its height: Mobile 844, Tablet 1024, Desktop 900, Custom its height or, with none typed, the
+  nearest device class's as a Canvas frame's), then the width the page is laid out at ("390 px"; at
+  Fit the pane's width). **Shortcuts** (rebindable, not while typing): **0** Fit, **1** Desktop, **2**
+  Tablet, **3** Mobile, **4** Custom, **Shift+R** Landscape (`artifacts.sizeFit` … `artifacts.sizeLandscape`),
+  on a design's Preview and in Compare. A fixed size renders the
   `DesignFrame` (`Preview.tsx`) at that CSS width and the pane's height, centred; when the pane is
   narrower it is scaled down with a CSS transform (never wider than the pane, its CSS height grown
   so it still fills the pane) and a "Scaled to 62%" note shows (`frameFit` in `model.ts`). The
-  choice is remembered per artifact while oIDE runs (`feedbackStore.ts` `size`, Fit at first), so
-  it survives Code and back; each change reports `artifact_preview_size`. Code is the
+  choice (size, Custom width and height, Landscape) is kept per artifact on this computer like the
+  Canvas layout (`previewSizeStore.ts`, localStorage `oide.design.previewSize`, parsed field by field
+  on read, at most 200 designs; Fit at first), so it survives Code and back and a restart; each change
+  reports `artifact_preview_size`. Code is the
   Monaco editor as before (Save, Ctrl/Cmd+S, dirty tracking, conflict banners); Preview renders a
   doc's draft live, and a design's unsaved edits live too (below: a moment after typing stops, no Save). A doc or design opens on the last choice of
   Preview or Code (in memory, `feedbackStore.ts`, Preview at first), on Code when unsaved edits come
@@ -349,8 +358,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     (`artifacts.previewUrl { id, version }`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)),
     so React and multi-file versions render as they looked. Labels say who wrote each ("From v3 · edited
     by you", "To v5 · Retry policy agent", `versionShortLabel`). The page is laid out at the Preview's
-    **Size** (the switch on the Preview toolbar; Fit by default); the frames never ask "Allow this site?" (the Preview does).
-    **Layout: Side by side | Overlay.** Overlay stacks the two in one box, From left of a draggable
+    **Size**, and the same Size switch (with Custom, Landscape and the shortcuts) sits in Visual's
+    toolbar after Layout, so a size is picked without leaving Compare; the frames never ask "Allow this site?" (the Preview does).
+    **Layout: Side by side | Overlay**, remembered for every design across restarts
+    (`previewSizeStore.ts`, localStorage `oide.design.compareLayout`). Overlay stacks the two in one box, From left of a draggable
     divider (`role="slider"`, "Overlay divider") and To right of it; with the divider focused ← / →
     move it by 5%, Home / End to the edges. Switching layout keeps the same frames (no reload).
     **Synced scroll**: scrolling one frame scrolls the other to the same offset in CSS pixels (the
@@ -708,7 +719,7 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
 - **Add frame** (a dialog): Page (the design's pages) and Size (Desktop 1440, Tablet 768, Mobile 390,
   or Custom width, 240-2560 px); the frame goes right of the others, and the view zooms to fit when it
   lands off screen. Disabled at 12, with the reason. Each label's eye button (shown on hover or focus, with the ×; or a **double-click** on
-  the label) opens that page at that size in **Preview** (a custom width opens at Fit; the toolbar then
+  the label) opens that page at that size in **Preview** (a custom width opens at Custom with that width, portrait; the toolbar then
   shows the page and "Show index.html" to go back to the entry); its × removes the frame. **Drag a
   label** to move its frame.
 - **Layout kept per artifact** in UI state, never in the design's files: the frames (page, width,
@@ -1209,7 +1220,13 @@ composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `re
 keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
 390px and reports `artifact_preview_size`, a narrow pane scales it and says so, the choice survives
 Code and back, the arrow keys move it, a pick in a scaled frame places the form on the element and
-the pin records 390; no Size for docs); History on a design: a conversation's Compare opens Visual
+the pin records 390; Custom 1440 then 375×667 and Landscape lay the page out at 667, an invalid
+size is marked and not used, the choice is in localStorage and a fresh store reads it back; the
+shortcuts 0-4 and Shift+R, not while typing; a 1000px Canvas frame opens in Preview at Custom 1000, a
+Mobile one at Mobile; no Size for docs). `Editors.test.tsx` › Compare: Visual: the Size switch in
+Compare's toolbar resizes both frames (and Landscape) without leaving Compare, none in Code; Overlay
+is remembered across Code and back and in localStorage. `model.test.ts`: `parsePreviewDims`,
+`previewSizeWidth` (landscape), `sizingForWidth`, `parsePreviewSizing`. History on a design: a conversation's Compare opens Visual
 on that conversation's versions (`__oide/v/3/…`, `__oide/v/4/…`), reports `artifact_compare_opened`
 (`visual`, then `code` on the switch), and another row's Compare opens Visual again; starting the agent (intro, mode and model
 picked, `artifacts.startAgent` with text, mode and model, the panel switching to the agent,

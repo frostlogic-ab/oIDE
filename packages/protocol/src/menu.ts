@@ -42,6 +42,13 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   // A design's Preview: the Insert tools (as in Figma: F a frame, T a text).
   'artifacts.insertFrame': ['F'],
   'artifacts.insertText': ['T'],
+  // A design's Preview and Compare › Visual: the Size (0 Fit, 1 Desktop, 2 Tablet, 3 Mobile, 4 Custom) and Landscape.
+  'artifacts.sizeFit': ['0'],
+  'artifacts.sizeDesktop': ['1'],
+  'artifacts.sizeTablet': ['2'],
+  'artifacts.sizeMobile': ['3'],
+  'artifacts.sizeCustom': ['4'],
+  'artifacts.sizeLandscape': ['Shift+R'],
   // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
   // An open board: focus Search cards (the Wall's "/" is the same key on another screen).

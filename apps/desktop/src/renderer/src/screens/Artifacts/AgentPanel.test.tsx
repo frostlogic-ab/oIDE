@@ -6,7 +6,7 @@
  * (only from that frame's window, only when they parse), comments on a doc by click, and the
  * Feedback tray sending only the ticked comments. Monaco is a textarea stub.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   AgentEvent,
@@ -33,6 +33,8 @@ import { useSettings } from '../../stores/settings';
 import { useUi } from '../../stores/ui';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
+import { PREVIEW_SIZE_KEY, readPreviewSizes, usePreviewSizes } from './previewSizeStore';
+import { CANVAS_LAYOUT_KEY, useCanvasLayouts } from './canvasModel';
 import { AgentPanel } from './AgentPanel';
 import { connectArtifactOpenRequests } from './openArtifactAgent';
 import ArtifactsScreen from './index';
@@ -202,6 +204,10 @@ beforeEach(() => {
   useUi.setState({ toasts: [] });
   useArtifactDrafts.getState().reset();
   useArtifactFeedback.getState().reset();
+  localStorage.removeItem(PREVIEW_SIZE_KEY);
+  localStorage.removeItem(CANVAS_LAYOUT_KEY);
+  useCanvasLayouts.setState({ byArtifact: {} });
+  usePreviewSizes.setState({ byArtifact: {}, compareLayout: 'side' });
   resetDrafts();
   const slot = document.createElement('div');
   document.body.appendChild(slot);
@@ -900,7 +906,7 @@ describe('Preview size (designs)', () => {
     expect(frame.style.left).toBe('305px');
     expect(within(viewer).getByText('390 px')).toBeTruthy();
     expect(within(viewer).queryByText(/Scaled to/)).toBeNull();
-    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'mobile' } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'mobile', landscape: false, where: 'preview', via: 'click' } });
 
     fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
     expect(await within(viewer).findByLabelText('Source of Pricing page')).toBeTruthy();
@@ -909,7 +915,7 @@ describe('Preview size (designs)', () => {
     const back = within(viewer).getByRole('radiogroup', { name: 'Size' });
     expect(within(back).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
     await waitFor(() => expect(viewer.querySelector('iframe')?.style.width).toBe('390px'));
-    expect(useArtifactFeedback.getState().size['a-site']).toBe('mobile');
+    expect(usePreviewSizes.getState().byArtifact['a-site']?.size).toBe('mobile');
   });
 
   it('moves with the arrow keys and Home like the View switch', async () => {
@@ -920,7 +926,7 @@ describe('Preview size (designs)', () => {
     expect(within(sizes).getByRole('radio', { name: 'Desktop 1440' }).getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(within(sizes).getByRole('radio', { name: 'Desktop 1440' }));
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(within(sizes).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(sizes).getByRole('radio', { name: 'Custom' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
   });
@@ -948,6 +954,93 @@ describe('Preview size (designs)', () => {
     fireEvent.change(within(form).getByLabelText('What should change here?'), { target: { value: 'Stack the columns.' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
     expect(useArtifactFeedback.getState().pins['a-site']?.[0]).toMatchObject({ n: 1, selector: 'main > h2', width: 768 });
+  });
+
+  it('sets a Custom width or width × height, turns it to landscape, and keeps it across a restart', async () => {
+    paneOf(2000, 900);
+    const { viewer, frame } = await openDesign();
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    const landscape = within(viewer).getByRole('button', { name: 'Landscape' }) as HTMLButtonElement;
+    expect(landscape.disabled).toBe(true);
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Custom' }));
+    const field = within(viewer).getByRole('textbox', { name: /Custom size/ }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: '1440' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(frame.style.width).toBe('1440px');
+    // Out of bounds or not a size: marked, not used.
+    fireEvent.change(field, { target: { value: '99999' } });
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.blur(field);
+    expect(frame.style.width).toBe('1440px');
+    fireEvent.change(field, { target: { value: '375×667' } });
+    fireEvent.blur(field);
+    expect(frame.style.width).toBe('375px');
+    expect(landscape.disabled).toBe(false);
+    fireEvent.click(landscape);
+    expect(landscape.getAttribute('aria-pressed')).toBe('true');
+    expect(frame.style.width).toBe('667px');
+    expect(within(viewer).getByText('667 px')).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'custom', landscape: true, where: 'preview', via: 'click' } });
+    // Kept on this computer, never with the design; a fresh store (as after a restart) reads it back.
+    const stored = JSON.parse(localStorage.getItem(PREVIEW_SIZE_KEY) ?? '{}') as Record<string, unknown>;
+    expect(stored['a-site']).toEqual({ size: 'custom', custom: { w: 375, h: 667 }, landscape: true });
+    usePreviewSizes.setState({ byArtifact: readPreviewSizes() });
+    expect(usePreviewSizes.getState().byArtifact['a-site']).toEqual({ size: 'custom', custom: { w: 375, h: 667 }, landscape: true });
+  });
+
+  it('has a shortcut per size (0 Fit, 1 Desktop, 2 Tablet, 3 Mobile, 4 Custom) and Shift+R for landscape', async () => {
+    paneOf(2000, 900);
+    const { viewer, frame } = await openDesign();
+    const detach = keymap.attach(window);
+    onTestFinished(detach);
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    fireEvent.keyDown(document.body, { key: '3' });
+    expect(within(sizes).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    expect(frame.style.width).toBe('390px');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'mobile', landscape: false, where: 'preview', via: 'key' } });
+    fireEvent.keyDown(document.body, { key: 'R', shiftKey: true });
+    // Mobile turned: 844 x 390.
+    expect(frame.style.width).toBe('844px');
+    fireEvent.keyDown(document.body, { key: '2' });
+    expect(frame.style.width).toBe('1024px');
+    fireEvent.keyDown(document.body, { key: 'R', shiftKey: true });
+    expect(frame.style.width).toBe('768px');
+    fireEvent.keyDown(document.body, { key: '1' });
+    expect(frame.style.width).toBe('1440px');
+    fireEvent.keyDown(document.body, { key: '4' });
+    expect(within(sizes).getByRole('radio', { name: 'Custom' }).getAttribute('aria-checked')).toBe('true');
+    expect(frame.style.width).toBe('1280px');
+    // Not while typing in the Custom field.
+    const field = within(viewer).getByRole('textbox', { name: /Custom size/ });
+    fireEvent.keyDown(field, { key: '0' });
+    expect(within(sizes).getByRole('radio', { name: 'Custom' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(document.body, { key: '0' });
+    expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('opens a custom-width Canvas frame in Preview at its width (Custom), a named one at its size', async () => {
+    paneOf(2000, 900);
+    useCanvasLayouts.getState().setLayout('a-site', {
+      frames: [
+        { id: 'c', page: 'index.html', width: 1000, x: 0, y: 0 },
+        { id: 'm', page: 'index.html', width: 390, x: 1200, y: 0 },
+      ],
+    });
+    const { viewer } = await openDesign();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Canvas' }));
+    fireEvent.doubleClick(await within(viewer).findByText('index.html · 1000 px'));
+    const sizes = await within(viewer).findByRole('radiogroup', { name: 'Size' });
+    expect(within(sizes).getByRole('radio', { name: 'Custom' }).getAttribute('aria-checked')).toBe('true');
+    expect((within(viewer).getByRole('textbox', { name: /Custom size/ }) as HTMLInputElement).value).toBe('1000');
+    await waitFor(() => expect(viewer.querySelector('iframe')?.style.width).toBe('1000px'));
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'custom', landscape: false, where: 'canvas', via: 'click' } });
+
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Canvas' }));
+    fireEvent.doubleClick(await within(viewer).findByText('index.html · Mobile'));
+    const again = await within(viewer).findByRole('radiogroup', { name: 'Size' });
+    expect(within(again).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    // The Custom width is kept for the next time Custom is picked.
+    expect(usePreviewSizes.getState().byArtifact['a-site']).toEqual({ size: 'mobile', custom: { w: 1000 }, landscape: false });
   });
 
   it('is not offered for docs', async () => {

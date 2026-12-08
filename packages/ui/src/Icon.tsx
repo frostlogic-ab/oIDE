@@ -389,6 +389,13 @@ const P = {
       <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" />
     </>
   ),
+  /** Extra: rotate the device (Preview › Size › Landscape). */
+  rotate: (
+    <>
+      <rect x="3" y="11" width="14" height="9" rx="1.5" />
+      <path d="M13 4h2a5 5 0 0 1 5 5v2M18 9l2 2 2-2" />
+    </>
+  ),
   /** Extra: a frame or section (Layers row). */
   frame: (
     <>
