@@ -110,11 +110,15 @@ interface DesignFrameProps {
   width?: number;
   /** Where the frame sits in the box (its CSS size, scale and offset), each time it changes. */
   onFit?: (fit: FrameFit) => void;
+  /** Another page of the design than its entry (an .html file path; the Canvas shows every page). */
+  page?: string;
+  /** Ask "Allow this site?" when the page is blocked from one (default on; the Canvas's frames don't). */
+  hostPrompts?: boolean;
 }
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, pastVersion, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, pastVersion, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page, hostPrompts = true }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const [ref, box] = useBox<HTMLDivElement>();
   const width = box.w;
@@ -123,13 +127,13 @@ export function DesignFrame({ artifactId, title, html, forceInline, pastVersion,
     if (forceInline) return;
     let live = true;
     setUrl(undefined);
-    invokeOr('artifacts.previewUrl', pastVersion === undefined ? { id: artifactId } : { id: artifactId, version: pastVersion }, null)
+    invokeOr('artifacts.previewUrl', pastVersion !== undefined ? { id: artifactId, version: pastVersion } : page ? { id: artifactId, page } : { id: artifactId }, null)
       .then((r) => live && setUrl(r?.url ?? null))
       .catch(() => live && setUrl(null));
     return () => {
       live = false;
     };
-  }, [artifactId, forceInline, pastVersion, version]);
+  }, [artifactId, forceInline, pastVersion, version, page]);
 
   const PAGE = 1280;
   const scale = scaled && width ? width / PAGE : 1;
@@ -168,7 +172,8 @@ export function DesignFrame({ artifactId, title, html, forceInline, pastVersion,
     },
     [frameRef],
   );
-  const hosts = useHostPrompts(artifactId, own, !scaled && source === 'url');
+  const asks = hostPrompts && !scaled && source === 'url';
+  const hosts = useHostPrompts(artifactId, own, asks);
 
   return (
     <div ref={ref} className={cn('relative overflow-hidden', className)}>
@@ -190,7 +195,7 @@ export function DesignFrame({ artifactId, title, html, forceInline, pastVersion,
       ) : url ? (
         <iframe ref={setFrame} key={`${url}#${version ?? 0}#${hosts.reloads}`} {...common} sandbox="allow-scripts" src={url} />
       ) : null}
-      {!scaled && source === 'url' && <HostPromptBar prompts={hosts} />}
+      {asks && <HostPromptBar prompts={hosts} />}
     </div>
   );
 }

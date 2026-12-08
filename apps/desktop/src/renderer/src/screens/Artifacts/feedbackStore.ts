@@ -6,12 +6,12 @@ import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
  * - `pins`: preview comments not sent yet, per artifact id (point and comment). Leaving the screen
  *   or closing the Viewer keeps them; sending removes the sent ones.
  * - `panelOpen`: whether the Agent panel is shown or collapsed to its strip (all artifacts).
- * - `view`: Preview or Code, the content pane's last choice for docs and designs.
+ * - `view`: Preview, Canvas (designs) or Code, the content pane's last choice for docs and designs.
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
  *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
  * - `size`: per artifact id, the design Preview's Size (Fit, Desktop, Tablet, Mobile); Fit at first.
  */
-export type ContentView = 'preview' | 'code';
+export type ContentView = 'preview' | 'canvas' | 'code';
 
 interface FeedbackState {
   pins: Record<string, FeedbackPin[]>;

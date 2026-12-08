@@ -81,6 +81,7 @@ describe('artifacts handlers', () => {
     expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 0 })).toBe('invalid_input');
     expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 3 })).toBe('invalid_input');
     expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 1.5 })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 1, page: 'index.html' })).toBe('invalid_input');
     expect(await h.fails('artifacts.previewUrl', { id: 'missing', version: 1 })).toBe('not_found');
     // A React design's past version opens on the generated page.
     const app = await h.call('artifacts.create', { title: 'App', kind: 'design', content: 'export default () => <p>one</p>;\n' });
