@@ -8,7 +8,7 @@ import type { ArtifactStore } from '@oide/store';
 import type { EventTarget } from '../main/ipc/emit.js';
 import type { IpcRouter, Logger } from '../main/ipc/router.js';
 import { buildCsp } from '../main/security/csp.js';
-import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest } from '../main/services/artifact-preview.js';
+import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest, type PreviewDrafts } from '../main/services/artifact-preview.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from '../main/services/core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '../main/services/extension-ui.js';
 
@@ -41,6 +41,8 @@ export interface WebServerOptions {
   artifacts: () => ArtifactStore;
   /** The CSP of an artifact's preview pages: no network but the hosts the user allowed (ADR 0032). */
   artifactCsp?: (id: string) => string;
+  /** Unsaved edits the open view previews live (served under the draft URL). */
+  previewDrafts?: () => PreviewDrafts;
   extensionUi: ExtensionUiLookup;
   /** Dialogs still open, sent to a tab when it connects. */
   openDialogs: () => WebDialogRequest[];
@@ -292,7 +294,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
 
   const onArtifactFrame = async (res: ServerResponse, rest: string) => {
     const runtime = existsSync(o.runtimeFile) ? o.runtimeFile : undefined;
-    const hit = await resolveArtifactRequest(o.artifacts(), `${ARTIFACT_SCHEME}://${rest}`, runtime);
+    const hit = await resolveArtifactRequest(o.artifacts(), `${ARTIFACT_SCHEME}://${rest}`, runtime, o.previewDrafts?.());
     if (!hit) return send(res, 404, 'Not found');
     const body = 'body' in hit ? hit.body : await readFile(hit.file);
     const id = artifactIdOfUrl(`${ARTIFACT_SCHEME}://${rest}`);
