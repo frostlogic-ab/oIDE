@@ -163,12 +163,14 @@ menu wrapped them into each other. Now:
 ## Attachments
 
 Focus composer, Wall question reply and Spawn's goal share `components/Attachments.tsx` (`useAttachments`,
-`AttachmentTray`, `AttachFileButton`, `MessageAttachments`) and `lib/attachments.ts`.
+`AttachmentTray`, `AttachFileButton`, `SketchButton`, `MessageAttachments`) and `lib/attachments.ts`.
 
 - **Paste** (Ctrl/Cmd+V of a screenshot): PNG/JPEG/GIF/WebP images are read in the renderer as base64
   (named "Pasted image N.png"); they never touch disk except as the message payload. **Drop** files on the
   input: images the same way, other files through preload's `attachDropped` (below). **Attach file**
-  (paperclip): `dialog.pickFiles`, the native multi-file picker.
+  (paperclip): `dialog.pickFiles`, the native multi-file picker. **Sketch** (pencil, next to it): draw in an
+  Excalidraw canvas and attach the drawing as `sketch.png`; its tray chip has **Edit sketch** to reopen
+  the drawing (see [Sketch](screen-artifacts.md#sketch)).
 - Chips: thumbnail (images) or file icon, name (truncated; full name and path in the tooltip), size, remove
   button. Clicking an image's thumbnail opens it at full size in `ImagePreviewDialog` (portaled; Esc closes only
   the preview, so the Spawn dialog under it stays open). The same dialog opens sent images in the transcript. Limits, checked here and again in main: images at most 5 MB each and 20 MB together, files at most

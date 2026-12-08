@@ -1,9 +1,13 @@
-import { useCallback, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState, type ClipboardEvent, type DOMAttributes, type DragEvent, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import type { MessageAttachment, PickedAttachments } from '@oide/protocol';
-import { Dialog, Icon } from '@oide/ui';
+import { ATTACHMENT_LIMITS, type ImageAttachment, type MessageAttachment, type PickedAttachments, type SketchSurface } from '@oide/protocol';
+import { Dialog, Icon, Spinner } from '@oide/ui';
 import { attachmentBytes, attachmentName, formatSize, imageSrc, isImageType, readImage, rejectedMessages, withinLimits } from '../lib/attachments';
 import { ipcErrorMessage, oide } from '../lib/bridge';
+import type { SketchScene } from '../lib/sketch';
+
+/** The Sketch canvas: a lazy chunk, so Excalidraw loads only when someone opens it. */
+const SketchDialog = lazy(() => import('./SketchDialog'));
 
 let nextKey = 0;
 
@@ -21,6 +25,20 @@ export interface AttachmentsState {
   pick(): Promise<void>;
   remove(key: string): void;
   clear(): void;
+  /**
+   * Excalidraw scenes of the sketch attachments, by item key: in memory only, for Edit sketch.
+   * Removing the attachment (or clearing the message) forgets its scene.
+   */
+  sketches: Readonly<Record<string, SketchScene>>;
+  /** The Sketch dialog: open for a new sketch (`key: null`) or to edit the sketch with that key; `null` when closed. */
+  sketching: { key: string | null } | null;
+  openSketch(key?: string | null): void;
+  closeSketch(): void;
+  /**
+   * Adds a sketch's image, or replaces the image at `replaceKey` (Edit sketch), and keeps its scene.
+   * Returns the refusal for the user (limits), or `null` when it was attached.
+   */
+  putSketch(image: ImageAttachment, scene: SketchScene, replaceKey?: string | null): string | null;
   dismissError(): void;
   onPaste(e: ClipboardEvent<HTMLElement>): void;
   dropProps: {
@@ -39,6 +57,8 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sketches, setSketches] = useState<Record<string, SketchScene>>({});
+  const [sketching, setSketching] = useState<AttachmentsState['sketching']>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const depth = useRef(0);
@@ -110,12 +130,38 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
     itemsRef.current = next;
     setItems(next);
     setError(null);
+    setSketches((s) => {
+      if (!(key in s)) return s;
+      const rest = { ...s };
+      delete rest[key];
+      return rest;
+    });
   }, []);
 
   const clear = useCallback(() => {
     itemsRef.current = [];
     setItems([]);
     setError(null);
+    setSketches({});
+  }, []);
+
+  const putSketch = useCallback((image: ImageAttachment, scene: SketchScene, replaceKey?: string | null): string | null => {
+    const replacing = replaceKey ? itemsRef.current.some((i) => i.key === replaceKey) : false;
+    const others = itemsRef.current.filter((i) => !replacing || i.key !== replaceKey).map((i) => i.attachment);
+    const { added, errors } = withinLimits(others, [image]);
+    if (errors.length) return errors.join(' ');
+    // Nothing added and no refusal: the same image is already attached (an unchanged copy of a sketch).
+    const key = replacing ? replaceKey! : `att-${++nextKey}`;
+    if (added.length) {
+      const next = replacing
+        ? itemsRef.current.map((i) => (i.key === key ? { key, attachment: image } : i))
+        : [...itemsRef.current, { key, attachment: image }];
+      itemsRef.current = next;
+      setItems(next);
+      setSketches((s) => ({ ...s, [key]: scene }));
+    }
+    setError(null);
+    return null;
   }, []);
 
   const onPaste = (e: ClipboardEvent<HTMLElement>) => {
@@ -161,6 +207,11 @@ export function useAttachments({ disabled = false }: { disabled?: boolean } = {}
     pick,
     remove,
     clear,
+    sketches,
+    sketching,
+    openSketch: (key = null) => setSketching({ key }),
+    closeSketch: () => setSketching(null),
+    putSketch,
     dismissError: () => setError(null),
     onPaste,
     dropProps,
@@ -205,9 +256,112 @@ export function AttachFileButton({
 }
 
 /**
+ * Ends React's bubbling of an event at the Sketch dialog. The dialog is portaled to <body> but sits inside
+ * the prompt input in the React tree, so its events would reach the host's handlers: a click on the
+ * dialog's padding would open Focus from a Wall tile, a paste or drop would attach files to the message
+ * behind it. Only React's propagation ends here (the check React makes before each ancestor's handler);
+ * the native event still reaches window and document, where Excalidraw and its popovers listen (pointer
+ * move and up, paste, keys, presses outside a popover). `stopPropagation()` would stop those too.
+ */
+function endReactBubbling(e: SyntheticEvent): void {
+  e.isPropagationStopped = () => true;
+}
+
+/** Every event a host around a prompt input could react to. */
+const SKETCH_BOUNDARY: DOMAttributes<HTMLDivElement> = {
+  onClick: endReactBubbling,
+  onDoubleClick: endReactBubbling,
+  onContextMenu: endReactBubbling,
+  onMouseDown: endReactBubbling,
+  onMouseUp: endReactBubbling,
+  onPointerDown: endReactBubbling,
+  onPointerUp: endReactBubbling,
+  onTouchStart: endReactBubbling,
+  onTouchEnd: endReactBubbling,
+  onFocus: endReactBubbling,
+  onBlur: endReactBubbling,
+  onKeyDown: endReactBubbling,
+  onKeyUp: endReactBubbling,
+  onPaste: endReactBubbling,
+  onCopy: endReactBubbling,
+  onCut: endReactBubbling,
+  onDragEnter: endReactBubbling,
+  onDragOver: endReactBubbling,
+  onDragLeave: endReactBubbling,
+  onDrop: endReactBubbling,
+  onSubmit: endReactBubbling,
+  onChange: endReactBubbling,
+  onInput: endReactBubbling,
+  onWheel: endReactBubbling,
+};
+
+/**
+ * Sketch: opens a canvas (components/SketchDialog.tsx) whose drawing is attached as a PNG image, like a
+ * pasted screenshot. Same variants as Attach file (`pill`: the dashed "Sketch" pill). It also hosts
+ * the dialog when the tray's Edit sketch reopens one, so every surface with a tray needs this button.
+ * The dialog's events end at `SKETCH_BOUNDARY`, so it works the same wherever the button is placed.
+ * Disabled with Attach, and at `ATTACHMENT_LIMITS.count` attachments (the reason is the tooltip).
+ */
+export function SketchButton({
+  state,
+  surface,
+  disabled,
+  size = 30,
+  variant = 'icon',
+}: {
+  state: AttachmentsState;
+  /** Where it is, for telemetry (`sketch_attached`, `sketch_discarded`). */
+  surface: SketchSurface;
+  disabled?: boolean;
+  size?: 28 | 30;
+  variant?: 'icon' | 'pill';
+}) {
+  const full = state.items.length >= ATTACHMENT_LIMITS.count;
+  const tip = full ? `At most ${ATTACHMENT_LIMITS.count} attachments per message: remove one to add a sketch.` : 'Sketch: draw something and attach it as an image';
+  const common = 'shrink-0 inline-flex items-center justify-center bg-transparent text-ink-2 hover:text-ink disabled:opacity-50';
+  return (
+    <>
+      {/* A disabled button gets no pointer events, so the reason sits on a wrapper too. */}
+      <span title={tip} className="shrink-0 inline-flex">
+        <button
+          type="button"
+          aria-label={variant === 'icon' ? 'Sketch' : undefined}
+          title={tip}
+          disabled={disabled || state.busy || full}
+          onClick={() => state.openSketch(null)}
+          className={
+            variant === 'pill'
+              ? `${common} h-[26px] gap-1.5 px-2.5 rounded-[13px] border border-dashed border-line-hover text-[12px] hover:border-ink-4`
+              : `${common} rounded-[7px] border border-line-3 hover:bg-raised ${size === 30 ? 'w-[30px] h-[30px]' : 'w-7 h-7'}`
+          }
+        >
+          <Icon name="pencil" size={variant === 'pill' ? 13 : 15} />
+          {variant === 'pill' && 'Sketch'}
+        </button>
+      </span>
+      {state.sketching &&
+        createPortal(
+          <div className="contents" {...SKETCH_BOUNDARY}>
+            <Suspense
+              fallback={
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim">
+                  <Spinner label="Loading the sketch canvas" />
+                </div>
+              }
+            >
+              <SketchDialog state={state} editKey={state.sketching.key} surface={surface} onClose={state.closeSketch} />
+            </Suspense>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/**
  * Removable chips for pending attachments: a thumbnail for images, a file icon otherwise, with the
  * name (truncated, full name in the tooltip) and the size. `compact` is the Wall tile's one-line row.
- * Clicking an image's thumbnail opens it at full size.
+ * Clicking an image's thumbnail opens it at full size; a sketch's reopens the Sketch canvas (Edit sketch).
  */
 export function AttachmentTray({ state, compact = false, className }: { state: AttachmentsState; compact?: boolean; className?: string }) {
   const preview = useImagePreview(state);
@@ -219,10 +373,16 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
           {state.items.map(({ key, attachment: a }) => {
             const name = attachmentName(a);
             const size = formatSize(attachmentBytes(a));
+            const sketch = key in state.sketches;
             return (
               <li key={key} title={a.kind === 'file' ? `${name} · ${size} · ${a.path}` : `${name} · ${size}`} className={`shrink-0 inline-flex items-center gap-1.5 rounded-[8px] border border-line-3 bg-raised pl-1 pr-0.5 ${compact ? 'h-6 max-w-[160px]' : 'h-[30px] max-w-[240px]'}`}>
                 {a.kind === 'image' ? (
-                  <button type="button" aria-label={`Preview ${name}`} onClick={() => preview.open(key)} className="shrink-0 p-0 border-0 bg-transparent rounded-[4px] cursor-zoom-in hover:opacity-80">
+                  <button
+                    type="button"
+                    aria-label={sketch ? `Edit ${name}` : `Preview ${name}`}
+                    onClick={() => (sketch ? state.openSketch(key) : preview.open(key))}
+                    className={`shrink-0 p-0 border-0 bg-transparent rounded-[4px] hover:opacity-80 ${sketch ? 'cursor-pointer' : 'cursor-zoom-in'}`}
+                  >
                     <img src={imageSrc(a)} alt="" className={`block ${compact ? 'w-4 h-4' : 'w-[22px] h-[22px]'} rounded-[4px] object-cover bg-chrome`} />
                   </button>
                 ) : (
@@ -230,6 +390,17 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
                 )}
                 <span className={`min-w-0 truncate text-ink ${compact ? 'text-[11px]' : 'text-[12px]'}`}>{name}</span>
                 {!compact && <span className="shrink-0 font-mono text-[11px] text-ink-3">{size}</span>}
+                {sketch && !compact && (
+                  <button
+                    type="button"
+                    aria-label="Edit sketch"
+                    title="Edit sketch"
+                    onClick={() => state.openSketch(key)}
+                    className="shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-selected"
+                  >
+                    <Icon name="pencil" size={11} />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label={`Remove ${name}`}
@@ -256,9 +427,6 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
     </div>
   );
 }
-
-/** Thumbnails and file chips under a sent user message (Focus transcript); images open larger on click. */
-type ImageAttachment = Extract<MessageAttachment, { kind: 'image' }>;
 
 /**
  * The image at full size in a dialog, titled with its name and size. Portaled to <body>: callers sit in
@@ -287,6 +455,7 @@ export function useImagePreview(state: AttachmentsState | undefined) {
   };
 }
 
+/** Thumbnails and file chips under a sent user message (Focus transcript); images open larger on click. */
 export function MessageAttachments({ attachments }: { attachments: readonly MessageAttachment[] }) {
   const [open, setOpen] = useState<number | null>(null);
   const shown = open !== null ? attachments[open] : undefined;

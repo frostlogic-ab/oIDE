@@ -68,7 +68,7 @@ import {
 } from '@oide/ui';
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { MODEL_HINT, ModelPickers, SELECT } from '../../components/ModelPickers';
-import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
+import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../components/Attachments';
 import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { plural } from '../../lib/format';
@@ -1165,6 +1165,7 @@ function StartAgent({
                 className="flex-1 min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none"
               />
               <AttachFileButton state={atts} disabled={busy !== null} />
+              <SketchButton state={atts} surface="agent_panel" disabled={busy !== null} />
               <button
                 type="button"
                 aria-label={busy === 'text' ? 'Starting the agent' : 'Start the agent'}

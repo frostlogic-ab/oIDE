@@ -174,7 +174,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     project's Spawn default mode from `settings.forProject`, else Settings' default mode, else Auto;
     the lead of the project's or the default focus preset, family aliases resolved through Settings ›
     Models › Model versions; a custom-model preset falls back to Opus); a composer ("What should
-    change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file). Sending starts the
+    change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file / **Sketch**, see
+    [Sketch](#sketch) below). Sending starts the
     agent. `needs_project` shows "Run the agent under" (a project select) with Start and Cancel,
     inline; `busy` (the artifact has 3 live conversations, or is being retrieved) reloads the agents
     list and toasts main's reason with "Your message is still here." A started conversation is selected.
@@ -462,6 +463,49 @@ retrieval and `artifact_agent_started` are observed in main; the renderer report
 `artifact_agent_message` (`lib/telemetry.ts` `trackArtifactAgentMessage`) for each message to an
 artifact agent from this panel: `kind`, `feedback` (number of comments sent with it, 0 for a plain
 message) and `has_text` (whether the user typed text), never the text or the comments.
+
+## Sketch
+
+**Sketch** (pencil icon, `aria-label="Sketch"`, tooltip "Sketch: draw something and attach it as an image")
+sits next to Attach file in the Agent panel composer, and in every other prompt input with Attach: Focus's
+composer, the Wall question reply, Spawn's context row (dashed pill "Sketch") and Plan with an agent (pill
+next to "Add image"). It is `SketchButton` in `components/Attachments.tsx`, with the same `AttachmentsState`;
+it is off when Attach is, and at 10 attachments (the reason is its tooltip). The quickest way to say what a
+screen should look like: boxes, arrows, a few labels, sent as an image like a pasted screenshot.
+
+- **The canvas** (`components/SketchDialog.tsx`, a lazy chunk; Excalidraw itself stays in its own lazy chunk,
+  shared with the whiteboard editor): a modal about 90% of the window (at least 640 x 480) with the embedded
+  Excalidraw as in the whiteboard editor (dark theme on the oIDE tokens from `excalidraw-theme.css`, bundled
+  fonts through `excalidraw-env.ts`, `keepKeysInEditor` so app shortcuts do not fire; no AI, embeds, file
+  open/save, image export, and the library trigger hidden). Footer: **Attach sketch** (primary,
+  Ctrl/Cmd+Enter; off with "Draw something first." while the canvas is empty) and **Cancel**.
+- **Closing**: Esc (from the footer, or in the canvas when Excalidraw has nothing to cancel: no selection,
+  tool, menu or text being edited) and Cancel close at once when nothing is drawn; with a drawing they ask
+  "Discard this sketch?" (**Keep drawing** / **Discard**). Editing, "Discard these changes?" asks only when
+  the scene changed, and the attachment stays as it was. A press on the scrim never closes it.
+- **Export** (`lib/sketch.ts`): Excalidraw's `exportToBlob` (PNG through a canvas, no WebAssembly) of every
+  element, 24 px padding, on white whatever the canvas theme (dark lines on light read best for the model),
+  at twice the scene size for small drawings and at most 2000 px on the long side; an export over
+  `ATTACHMENT_LIMITS.imageBytes` is exported again smaller (`shrinkFactor`, a few tries, then an error in the
+  footer). It becomes an `ImageAttachment` named `sketch.png` (then `sketch-2.png`, …) added through
+  `AttachmentsState.putSketch`, so `withinLimits`, the tray and sending work as for any image.
+- **Edit again**: the state keeps each sketch's Excalidraw scene (`sketches`, by item key) in memory only. In
+  the tray a sketch's thumbnail and its **Edit sketch** button (pencil; Spawn's chip: the thumbnail) reopen the
+  dialog on that scene; Attach sketch replaces the image in place (same key and name, still one attachment).
+  Removing the attachment, or sending the message, forgets the scene. Nothing is written to disk or the store.
+- `SketchButton` hosts the dialog, portaled to `<body>` but still inside the prompt input in the React tree.
+  Its events end at `SKETCH_BOUNDARY` (clicks, presses, keys, focus, paste, drop, …): otherwise a click on
+  the dialog would reach the host (a Wall tile opens Focus on a click and the drawing is lost) and a paste
+  would attach to the message behind it. Only React's bubbling ends there (`isPropagationStopped`); the
+  native event still reaches window and document, where Excalidraw and its popovers listen.
+- Telemetry: `sketch_attached` (surface, element count bucket, `edited`) and `sketch_discarded` (surface);
+  never the image or the scene ([telemetry](telemetry.md)).
+- Tests: `components/SketchDialog.test.tsx` (Excalidraw stubbed), `lib/sketch.test.ts` (sizing helper), one
+  "Sketch next to Attach" assertion in each surface's test, and the e2e in `e2e/artifacts.spec.ts` (draw a
+  rectangle in a design's Agent panel; the tray's thumbnail is dark lines on white; no CSP violations or
+  failed font loads).
+- Bundle: the Artifacts chunk grows 0.4 kB; `SketchDialog` is 10.5 kB; the shared `Attachments` chunk
+  (16.8 kB) is now part of the first-load `index` chunk (+17 kB there, about the same in total).
 
 ## Excalidraw, CSP and bundle
 
