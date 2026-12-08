@@ -330,6 +330,11 @@ no new network. Captures share `capture_page`'s per-turn cap, size limits and ev
 (`PageCaptureService.captureArtifact`); the Agent panel's transcript shows the image under the call. The design
 contract asks the agent, after a visual change, to capture each changed page at desktop width and at 390px and fix
 what is wrong before it ends its turn. Doc, whiteboard and board agents (and board planners) are not offered it.
+The contract knows the kind from main's `resolveArtifact` (`services/agents.ts`), which names it for every artifact
+with files (it named only boards before, so a design agent was never asked). Tests: `artifact-capture.test.ts`,
+`test/integration/artifact-agent.test.ts` (the launch prompt), `e2e/artifact-capture.spec.ts` (fake-claude's
+`capture-design`: the real hidden window renders the changed design, and the Agent panel shows the 1280 and 390px
+images). The browser mock never invents a capture: only `?conversations=design` shows a labelled placeholder.
 
 **Agent writes never overwrite a version the agent has not read.** The MCP server remembers, per agent
 and artifact, the last version the agent saw (`artifacts_read`, the `oide://artifacts/<id>` resource, or

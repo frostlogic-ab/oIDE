@@ -20,6 +20,8 @@
 //   review-workflow (as review, and also writes .github/workflows/ci.yml: a path that always needs a person)
 //   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
+//   capture-design (a design's artifact agent: says whether its contract asks for artifact_capture, makes `.hero` two
+//   columns with artifacts_write, then captures its design with mcp__oide__artifact_capture at 1280 and 390px; ADR 0041)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -831,6 +833,27 @@ const SCENARIOS = {
     }
     const r = await useTool('mcp__oide__submit_for_review', { summary: `Captured ${evidence.length} screen${evidence.length === 1 ? '' : 's'}.`, checks: [{ name: 'capture', status: evidence.length ? 'passed' : 'failed' }], evidence });
     const text = `${notes.join('\n')}\n${r.ok ? 'Submitted for review.' : `Could not submit: ${r.text}`}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  // A design's agent looks at what it made (ADR 0041, amendment 2026-12-08): it edits its own design (the
+  // `.hero` rule becomes two columns), then captures it at desktop and phone width with mcp__oide__artifact_capture.
+  async 'capture-design'() {
+    const prompt = typeof flags['--append-system-prompt'] === 'string' ? flags['--append-system-prompt'] : '';
+    const id = /Your artifact has the oIDE artifact id "([^"]+)"/.exec(prompt)?.[1];
+    const asked = /capture each changed page with mcp__oide__artifact_capture/.test(prompt);
+    const notes = [`The contract ${asked ? 'asks' : 'does not ask'} for artifact_capture.`];
+    if (id) {
+      const w = await useTool('mcp__oide__artifacts_write', { id, edits: [{ path: 'index.html', oldString: '.hero{display:block}', newString: '.hero{display:grid;grid-template-columns:1fr 1fr}' }], note: 'Hero in two columns' });
+      notes.push(w.ok ? 'Made the hero two columns.' : `Could not change the hero: ${w.text.replace(/\s+/g, ' ').slice(0, 160)}`);
+    }
+    for (const [name, width] of [['desktop', 1280], ['mobile', 390]]) {
+      const r = await useTool('mcp__oide__artifact_capture', { width });
+      const out = r.ok ? safeJson(r.text.split('\n')[0]) : undefined;
+      notes.push(`${name}: ${out?.id ? `captured ${out.width}x${out.height}` : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 160)})`}`);
+    }
+    const text = notes.join('\n');
     await assistant([{ type: 'text', text }]);
     await result(text);
   },
