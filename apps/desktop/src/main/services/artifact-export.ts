@@ -16,6 +16,8 @@ import { designPageUrl } from './artifact-capture.js';
  * - `files`: the native folder dialog; every file of the current version goes into a new folder there,
  *   named after the design (`<slug>`, then `<slug> (2)`, ...): an existing folder or file is never
  *   written into or over, and each file is created exclusively.
+ * - Web mode (`download`, ADR 0025 amendment 2026-12-08): no save dialog on a server, so `png` and `pdf`
+ *   come back as the file's bytes for the browser to download; nothing is written on the server.
  */
 
 export interface ExportRenderRequest {
@@ -43,6 +45,8 @@ export interface ArtifactExportDeps {
   pickSavePath?(o: { title: string; defaultName: string; filters: Array<{ name: string; extensions: string[] }> }): Promise<string | null>;
   pickFolder(title?: string): Promise<string | null>;
   copyImage?(png: Buffer): Promise<void>;
+  /** Without a save dialog (web mode): hand `png` and `pdf` back as a download instead of `unavailable`. */
+  download?: boolean;
 }
 
 export type ExportInput = CommandInput<'artifacts.export'>;
@@ -79,9 +83,16 @@ export async function exportDesign(deps: ArtifactExportDeps, meta: ArtifactMeta,
     return { status: 'copied' };
   }
 
-  // The save path comes only from the native dialog, asked before the render so the click answers at once.
-  if (!deps.pickSavePath) throw new IpcError('Saving an export needs the desktop app.', 'unavailable');
   const ext = as;
+  if (!deps.pickSavePath) {
+    if (!deps.download) throw new IpcError('Saving an export needs the desktop app.', 'unavailable');
+    const data = await rendered(render, req);
+    if (data.length > ARTIFACT_EXPORT_LIMITS.downloadBytes) {
+      throw new IpcError(`The ${as.toUpperCase()} is too large to download (${Math.ceil(data.length / 1024 / 1024)} MB). Export it at a smaller size.`, 'export_failed');
+    }
+    return { status: 'download', name: `${exportBaseName(meta, input.page)}.${ext}`, mime: as === 'pdf' ? 'application/pdf' : 'image/png', data: data.toString('base64') };
+  }
+  // The save path comes only from the native dialog, asked before the render so the click answers at once.
   const target = await deps.pickSavePath({
     title: as === 'pdf' ? `Export ${meta.title} as PDF` : `Export ${meta.title} as PNG`,
     defaultName: `${exportBaseName(meta, input.page)}.${ext}`,

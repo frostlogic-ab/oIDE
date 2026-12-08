@@ -241,7 +241,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
 
   // A design's More actions › Export (services/artifact-export.ts): main renders it in the hidden
-  // thumbnail window and writes only where the user said in a native dialog main shows itself.
+  // thumbnail window and writes only where the user said in a native dialog main shows itself. In web
+  // mode the server's headless Chromium renders it and the file goes back as a download.
   router.register('artifacts.export', (input) => {
     const p = s.platform;
     return wrap(
@@ -254,6 +255,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
           ...(p.exportArtifactPage ? { render: p.exportArtifactPage } : {}),
           ...(p.pickSavePath ? { pickSavePath: (o) => p.pickSavePath!(o) } : {}),
           ...(p.copyImage ? { copyImage: (png) => p.copyImage!(png) } : {}),
+          // Web mode: no save dialog on a server, so a rendered PNG or PDF goes back to the browser.
+          ...(p.exportArtifactPage && !p.pickSavePath ? { download: true } : {}),
         },
         metaOf(input.id),
         input,
