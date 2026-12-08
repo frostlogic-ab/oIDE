@@ -3,12 +3,14 @@
  * - design: sandboxed <iframe> on `artifacts.previewUrl` (oide-artifact:// served by main with a
  *   CSP that allows no network but the sites the user allowed, ADR 0032: the full-size frame asks
  *   "Allow this site?" when the page is blocked from one, see HostPrompt.tsx; HTML as is, React through main's generated page and the bundled offline
- *   runtime). `sandbox="allow-scripts"` without `allow-same-origin` keeps it an opaque origin. When
- *   main has no preview URL (dev:web mock, or a past version) HTML goes in via `srcdoc` with an
- *   empty sandbox (no scripts at all); React source never does, a short notice shows instead.
- *   With `draft` (the open view's Preview while there are unsaved edits) it loads main's draft URL,
- *   which answers the edited files with their unsaved text (`artifacts.previewDraft`, draftStore.ts),
- *   and reloads on each new draft where the page was scrolled to.
+ *   runtime). `sandbox="allow-scripts"` without `allow-same-origin` keeps it an opaque origin. A past
+ *   version (History) loads `artifacts.previewUrl { id, version }`, its snapshot served read-only by
+ *   main (ADR 0048), so React and multi-file versions render as they looked. With `draft` (the open
+ *   view's Preview while there are unsaved edits) it loads main's draft URL, which answers the edited
+ *   files with their unsaved text (`artifacts.previewDraft`, draftStore.ts), and reloads on each new
+ *   draft where the page was scrolled to. When main has no preview URL (dev:web mock) HTML goes in
+ *   via `srcdoc` with an empty sandbox (no scripts at all); React source never does, a short notice
+ *   shows instead.
  * - doc: Markdown rendered with `marked`, sanitised with DOMPurify.
  * - whiteboard: read-only SVG render of the Excalidraw JSON (v1; no embedded Excalidraw editor).
  */
@@ -79,10 +81,15 @@ function useBox<T extends HTMLElement>(): [React.RefObject<T | null>, { w: numbe
 interface DesignFrameProps {
   artifactId: string;
   title: string;
-  /** HTML used when there is no preview URL (and for past versions). */
+  /** HTML used when there is no preview URL (for a past version: its entry's text). */
   html: string;
-  /** Use `html` even when main serves a preview URL (viewing an older version, unsaved edits). */
+  /** Use `html` even when main serves a preview URL (unsaved edits). */
   forceInline?: boolean;
+  /**
+   * A past version (History): the frame loads that version's snapshot, served read-only by main
+   * (ADR 0048); `html` (its entry's text) is only the fallback when main serves no URL.
+   */
+  pastVersion?: number;
   /** Render a 1280px-wide page scaled down to the box (thumbnail-style preview). */
   scaled?: boolean;
   /** Bumped after a save so the iframe reloads. */
@@ -111,27 +118,36 @@ interface DesignFrameProps {
   width?: number;
   /** Where the frame sits in the box (its CSS size, scale and offset), each time it changes. */
   onFit?: (fit: FrameFit) => void;
+  /** Another page of the design than its entry (an .html file path; the Canvas shows every page). */
+  page?: string;
+  /** Ask "Allow this site?" when the page is blocked from one (default on; the Canvas's frames don't). */
+  hostPrompts?: boolean;
 }
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, draft, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, pastVersion, scaled, version, draft, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page, hostPrompts = true }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const [ref, box] = useBox<HTMLDivElement>();
   const width = box.w;
-  const drafting = draft !== undefined;
+  // Unsaved edits apply to the current version's entry only (not a past version or another page).
+  const drafting = draft !== undefined && pastVersion === undefined && !page;
 
   useEffect(() => {
     if (forceInline) return;
     let live = true;
     setUrl(undefined);
-    invokeOr('artifacts.previewUrl', { id: artifactId, ...(drafting ? { draft: true } : {}) }, null)
+    invokeOr(
+      'artifacts.previewUrl',
+      pastVersion !== undefined ? { id: artifactId, version: pastVersion } : page ? { id: artifactId, page } : drafting ? { id: artifactId, draft: true } : { id: artifactId },
+      null,
+    )
       .then((r) => live && setUrl(r?.url ?? null))
       .catch(() => live && setUrl(null));
     return () => {
       live = false;
     };
-  }, [artifactId, forceInline, version, drafting]);
+  }, [artifactId, forceInline, pastVersion, version, page, drafting]);
 
   const PAGE = 1280;
   const scale = scaled && width ? width / PAGE : 1;
@@ -170,8 +186,9 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
     },
     [frameRef],
   );
-  const hosts = useHostPrompts(artifactId, own, !scaled && source === 'url');
-  const frameKey = `${url}#${version ?? 0}#${hosts.reloads}#${draft ?? ''}`;
+  const asks = hostPrompts && !scaled && source === 'url';
+  const hosts = useHostPrompts(artifactId, own, asks);
+  const frameKey = `${url}#${version ?? 0}#${hosts.reloads}#${drafting ? draft : ''}`;
   useKeptScroll(own, frameKey, !scaled && source === 'url');
 
   return (
@@ -179,13 +196,22 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
       {inline && fallback !== undefined ? (
         fallback
       ) : react ? (
-        <ReactNotice text={forceInline ? 'Only the saved version of a React design can be previewed. Save your changes, or use Compare to see older versions.' : 'React designs preview in the desktop app.'} scaled={scaled} />
+        <ReactNotice
+          text={
+            forceInline
+              ? 'Only the saved version of a React design can be previewed. Save your changes, or use Compare to see older versions.'
+              : pastVersion !== undefined
+                ? `v${pastVersion} of a React design can't be previewed here. Use Compare to see its code.`
+                : 'React designs preview in the desktop app.'
+          }
+          scaled={scaled}
+        />
       ) : inline ? (
         <iframe ref={setFrame} {...common} sandbox="" srcDoc={html} />
       ) : url ? (
         <iframe ref={setFrame} key={frameKey} {...common} sandbox="allow-scripts" src={url} />
       ) : null}
-      {!scaled && source === 'url' && <HostPromptBar prompts={hosts} />}
+      {asks && <HostPromptBar prompts={hosts} />}
     </div>
   );
 }
@@ -241,14 +267,17 @@ export interface ArtifactPreviewProps {
   kind: ArtifactKind;
   content: string;
   forceInline?: boolean;
+  /** A past version (History): a design loads its snapshot from main (`DesignFrame`). */
+  pastVersion?: number;
   /** Compact (detail pane) vs full (Open view). */
   compact?: boolean;
   version?: number;
   className?: string;
 }
 
-export function ArtifactPreview({ artifactId, title, kind, content, forceInline, compact, version, className }: ArtifactPreviewProps) {
-  if (kind === 'design') return <DesignFrame artifactId={artifactId} title={title} html={content} forceInline={forceInline} scaled={compact} version={version} className={cn('w-full h-full', className)} />;
+export function ArtifactPreview({ artifactId, title, kind, content, forceInline, pastVersion, compact, version, className }: ArtifactPreviewProps) {
+  if (kind === 'design')
+    return <DesignFrame artifactId={artifactId} title={title} html={content} forceInline={forceInline} {...(pastVersion !== undefined ? { pastVersion } : {})} scaled={compact} version={version} className={cn('w-full h-full', className)} />;
   if (kind === 'doc')
     return (
       <div className={cn('relative w-full h-full overflow-auto', compact && 'overflow-hidden', className)}>

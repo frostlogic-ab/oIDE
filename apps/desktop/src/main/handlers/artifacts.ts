@@ -1,13 +1,14 @@
 import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { PreviewDraftError, previewUrlOf } from '../services/artifact-preview.js';
+import { designPageUrl } from '../services/artifact-capture.js';
+import { PreviewDraftError, previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
 import { closedCards } from '../services/board-follow.js';
 import { liveOnCard } from '../services/card-changes.js';
-import { designRulesInfo, isMarkdownPath } from '../services/design-rules.js';
+import { designRulesInfo, isMarkdownPath, writeDesignRules } from '../services/design-rules.js';
 import { listCheckoutFiles } from '../services/file-search.js';
 
 const OK = { ok: true as const };
@@ -66,8 +67,27 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     const project = projectId ? s.projects.require(projectId) : undefined;
     const max = 500;
     const files = project ? (await listCheckoutFiles(project.path).catch(() => ({ paths: [] as string[] }))).paths.filter(isMarkdownPath).sort() : [];
-    return { docs: docs.map((d) => ({ id: d.id, title: d.title })), files: files.slice(0, max), truncated: files.length > max };
+    return { docs: docs.map((d) => ({ id: d.id, title: d.title })), files: files.slice(0, max), truncated: files.length > max, ...(project ? { projectTrusted: project.trusted } : {}) };
   });
+  // Write them from the project…: a repo doc set as the project's default, written by its agent from the project's code.
+  router.register('artifacts.writeDesignRules', ({ projectId, designId }) =>
+    writeDesignRules(
+      {
+        project: (id) => s.projects.get(id),
+        metaOf: (id) => a.metaOf(id),
+        saveConfig: (path, patch) => s.store.settings.saveProjectConfig(path, patch),
+        createDoc: async ({ title, projectId: pid, content }) => {
+          const meta = await wrap(a.create({ title, kind: 'doc', location: 'repo', projectId: pid, content }));
+          registerRoot(meta);
+          return meta;
+        },
+        deleteDoc: (id) => a.delete(id),
+        startAgent: (input) => s.artifactAgents.start(input),
+        setDesignRules: (id, rules) => wrap(a.setDesignRules(id, rules)),
+      },
+      { projectId, ...(designId ? { designId } : {}) },
+    ),
+  );
   router.register('artifacts.delete', async ({ id }) => {
     // A running retrieval stops first, so its agent does not hand files to an artifact that is gone.
     if (metaOf(id).retrieval?.status === 'retrieving') await s.retrieval.cancel(id).catch(() => undefined);
@@ -161,7 +181,32 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // Meta from the index only: building the URL never reads the artifact's files.
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
-  router.register('artifacts.previewUrl', ({ id, draft }) => ({ url: previewUrlOf(metaOf(id), { draft: draft === true }) }));
+  // Another page (the design canvas): checked to be an .html or .svg file of the current version.
+  // With `version`: that past version's entry, served read-only from its snapshot (ADR 0048).
+  // With `draft`: the open view's live preview of unsaved edits (the entry, under `__oide/draft/`).
+  router.register('artifacts.previewUrl', async ({ id, page, version, draft }) => {
+    const meta = metaOf(id);
+    if (draft === true) {
+      if (page !== undefined || version !== undefined) throw new IpcError('A draft preview is of the current entry: give no page or version.', 'invalid_input');
+      return { url: previewUrlOf(meta, { draft: true }) };
+    }
+    if (version !== undefined) {
+      if (page !== undefined) throw new IpcError('Give page or version, not both.', 'invalid_input');
+      let entry: string;
+      try {
+        ({ entry } = await a.versionSnapshot(id, version));
+      } catch {
+        throw new IpcError(`${meta.title} has no v${version}.`, 'invalid_input');
+      }
+      return { url: versionPreviewUrlOf(meta, version, entry) };
+    }
+    if (page === undefined) return { url: previewUrlOf(meta) };
+    try {
+      return { url: await designPageUrl({ files: (x) => a.files(x), previewUrl: previewUrlOf }, meta, page) };
+    } catch (err) {
+      throw new IpcError((err as Error).message, 'invalid_input');
+    }
+  });
   // Live preview of unsaved edits: in memory only, served under the draft URL (artifact-preview.ts).
   router.register('artifacts.previewDraft', async ({ id, path, content }) => {
     try {

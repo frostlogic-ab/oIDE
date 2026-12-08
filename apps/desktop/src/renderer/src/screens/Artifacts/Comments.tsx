@@ -17,6 +17,8 @@
  *   The srcdoc fallback (past versions, the dev mock without a URL) runs no scripts: no picker.
  *   The same frame runs the design checks (Preview › Check, DesignCheck.tsx): `oide-check` with an
  *   id, answered by `oide-check-result` for that id; `oide-highlight` outlines a finding's element.
+ *   The Design panel's Styles (DesignStyles.tsx) sends `oide-set-vars` to show variable edits live,
+ *   again after every `oide-picker-ready` (another page) until they are saved or discarded.
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
@@ -25,10 +27,12 @@ import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type Prev
 import { Button, cn } from '@oide/ui';
 import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
+import { toast } from '../../stores/ui';
 import { DesignPanel, type SelectNav } from './DesignPanel';
+import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } from './DesignStyles';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
-import { findingCounts, findingPin, pinWhere, snippet, type FeedbackPin, type FrameFit } from './model';
+import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 
@@ -211,17 +215,22 @@ export interface DesignCommentPreviewProps {
   width?: number;
   /** Where the frame sits (its CSS width and scale), for the toolbar's readout. */
   onFit?: (fit: FrameFit) => void;
+  /** The Design panel's Styles tab wrote a new version (the Viewer counts it as its own). */
+  onStylesSaved?: (meta: ArtifactMeta) => void;
+  /** Another page than the entry (a Canvas frame opened in Preview). */
+  page?: string;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version, or the live draft) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const savedPins = usePins(meta.id);
-  const drafting = draftRev !== undefined;
+  // Another page (a Canvas frame) shows its saved version: the live draft is the entry's view.
+  const drafting = draftRev !== undefined && !openPage;
   // The comments' markers point at elements of the saved version: not drawn on a draft.
   const pins = useMemo(() => (drafting ? [] : savedPins), [drafting, savedPins]);
   const [page, setPage] = useState('');
@@ -242,6 +251,14 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const selecting = tool === 'select' && pickable;
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
   useStopOnEscape(tool !== null, () => onTool(null));
+
+  // Styles (the Design panel with nothing selected): the saved files, scanned; variable edits kept
+  // while the preview is open, and shown live in the frame (sent again on each page it loads).
+  const styleFiles = useDesignStyleFiles(meta, saved, selecting);
+  const styles = useMemo(() => (styleFiles.files ? scanDesignStyles(styleFiles.files) : null), [styleFiles.files]);
+  const rules = useRulesColours(meta, selecting);
+  const [edits, setEdits] = useState<VariableEdits>({});
+  const liveVars = useRef<Record<string, string>>({});
 
   const [check, setCheck] = useState<CheckState | null>(null);
   const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
@@ -276,6 +293,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+        const vars = Object.entries(liveVars.current);
+        if (vars.length) post({ type: 'oide-set-vars', vars: vars.map(([name, value]) => ({ name, value })) });
       } else if (m.type === 'oide-check-result') {
         // Only the answer to the check that is pending; a late or unasked result is dropped.
         const c = live.current.check;
@@ -351,6 +370,28 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   }, [check]);
   // Leaving the preview mid-check frees the toolbar's Check button.
   useEffect(() => () => onChecking?.(false), [onChecking]);
+  const setLive = useCallback(
+    (vars: Record<string, string | null>) => {
+      const next = { ...liveVars.current };
+      for (const [name, value] of Object.entries(vars)) {
+        if (value === null) delete next[name];
+        else next[name] = value;
+      }
+      liveVars.current = next;
+      post({ type: 'oide-set-vars', vars: Object.entries(vars).map(([name, value]) => ({ name, value })) });
+    },
+    [post],
+  );
+  // Select off (Esc, the toggle, Comment): the Design panel and its Save / Discard bar go, so unsaved
+  // variable edits go too, and the frame shows the saved version again.
+  useEffect(() => {
+    if (selecting) return;
+    const names = Object.keys(liveVars.current);
+    if (!names.length) return;
+    setLive(Object.fromEntries(names.map((n) => [n, null])));
+    setEdits({});
+    toast('Discarded the unsaved variable changes.', 'info');
+  }, [selecting, setLive]);
   const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
   const addFindings = (indexes: readonly number[]) => {
     if (check?.status !== 'done') return;
@@ -380,7 +421,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     <div className="flex-1 min-w-0 min-h-0 flex">
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} page={openPage} />
         {check && (
           <CheckFindings
             state={check}
@@ -419,7 +460,28 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
               : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
       </span>
     </div>
-    {selecting && <DesignPanel selection={selection} measure={measure} onNav={nav} />}
+    {selecting && (
+      <DesignPanel
+        selection={selection}
+        measure={measure}
+        onNav={nav}
+        styles={styles}
+        stylesTab={
+          <StylesTab
+            meta={meta}
+            files={styleFiles.files}
+            version={styleFiles.version}
+            styles={styles}
+            rules={rules}
+            edits={edits}
+            onEdits={setEdits}
+            onLive={setLive}
+            onSaved={(next) => onStylesSaved?.(next)}
+            blocked={dirty ? 'Save or discard your changes in Code first.' : undefined}
+          />
+        }
+      />
+    )}
     </div>
   );
 }

@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { ArtifactStore, openStore } from '@oide/store';
-import { designRulesInfo, designRulesRef, type DesignRulesDeps } from './design-rules.js';
+import type { AgentSummary } from '@oide/protocol';
+import { ArtifactStore, openStore, readOideFile, writeOideFile } from '@oide/store';
+import { designRulesInfo, designRulesRef, WRITE_DESIGN_RULES_GOAL, writeDesignRules, type DesignRulesDeps, type WriteDesignRulesDeps } from './design-rules.js';
 
 const dirs: string[] = [];
 const temp = (prefix: string) => {
@@ -94,5 +95,63 @@ describe('design rules: a design follows its own choice, else the project defaul
     const { store, p, deps } = setup({ projectDefault });
     const doc = await store.create({ title: 'Notes', kind: 'doc', projectId: p.id, location: 'repo' });
     expect(await designRulesInfo(deps, doc.id)).toEqual({ hasProject: true });
+  });
+});
+
+describe('Write them from the project…', () => {
+  function writeDeps(ctx: ReturnType<typeof setup>, startAgent: WriteDesignRulesDeps['startAgent']): WriteDesignRulesDeps {
+    const { store, repo, p, deps } = ctx;
+    return {
+      metaOf: deps.metaOf,
+      project: (id) => (id === p.id ? { id: p.id, path: repo, trusted: deps.project(id)!.trusted } : undefined),
+      saveConfig: async (path, patch) => writeOideFile(path, 'config', { ...(await readOideFile(path, 'config')).value, ...patch, version: 1 }),
+      createDoc: (i) => store.create({ ...i, kind: 'doc', location: 'repo' }),
+      deleteDoc: (id) => store.delete(id),
+      startAgent,
+      setDesignRules: (id, rules) => store.setDesignRules(id, rules),
+    };
+  }
+  const config = (repo: string) => JSON.parse(readFileSync(join(repo, '.oide', 'config.json'), 'utf8')) as { designRules?: unknown };
+
+  it('creates the doc, starts its agent with the goal, sets it as the default and the design follows it', async () => {
+    const ctx = setup({ projectDefault });
+    const design = await ctx.store.create({ title: 'Home', kind: 'design', projectId: ctx.p.id, location: 'repo' });
+    await ctx.store.setDesignRules(design.id, { source: 'none' });
+    const started: Array<{ id: string; projectId: string; text: string }> = [];
+    const out = await writeDesignRules(
+      writeDeps(ctx, async (i) => {
+        started.push(i);
+        return { id: 'agent-1', artifactId: i.id } as AgentSummary;
+      }),
+      { projectId: ctx.p.id, designId: design.id },
+    );
+    expect(out.doc).toMatchObject({ title: 'Design rules', kind: 'doc', location: 'repo', projectId: ctx.p.id });
+    expect(started).toEqual([{ id: out.doc.id, projectId: ctx.p.id, text: WRITE_DESIGN_RULES_GOAL }]);
+    expect(config(ctx.repo).designRules).toEqual({ source: 'artifact', artifactId: out.doc.id });
+    expect(ctx.store.metaOf(design.id).designRules).toBeUndefined();
+  });
+
+  it('if the agent cannot start, the doc is deleted and the previous default put back', async () => {
+    const ctx = setup({ projectDefault });
+    const before = (await ctx.store.list({ kind: 'doc' })).length;
+    await expect(
+      writeDesignRules(
+        writeDeps(ctx, async () => {
+          throw new Error('MCP is down');
+        }),
+        { projectId: ctx.p.id },
+      ),
+    ).rejects.toThrow('MCP is down');
+    expect((await ctx.store.list({ kind: 'doc' })).length).toBe(before);
+    expect(config(ctx.repo).designRules).toEqual(projectDefault);
+  });
+
+  it('refuses an untrusted project and a design of another project before creating anything', async () => {
+    const untrusted = setup({ trusted: false, projectDefault });
+    await expect(writeDesignRules(writeDeps(untrusted, async () => ({}) as AgentSummary), { projectId: untrusted.p.id })).rejects.toMatchObject({ code: 'forbidden' });
+    const ctx = setup({ projectDefault });
+    const local = await ctx.store.create({ title: 'Elsewhere', kind: 'design' });
+    await expect(writeDesignRules(writeDeps(ctx, async () => ({}) as AgentSummary), { projectId: ctx.p.id, designId: local.id })).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await ctx.store.list({ kind: 'doc' })).toEqual([]);
   });
 });

@@ -151,6 +151,12 @@ export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'm
   send({ type: 'event', name: 'artifact_preview_size', props: { size } });
 }
 
+/** A design's Canvas view opened: how many frames it shows (bucketed). Never the artifact, its pages or sizes. */
+export function trackDesignCanvasOpened(frames: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_canvas_opened', props: { frames: countBucket(frames) } });
+}
+
 /**
  * The design Preview's Select tool (Design panel): the first selection and the first measure of each
  * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
@@ -158,6 +164,15 @@ export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'm
 export function trackDesignSelect(action: 'select' | 'measure' | 'copy_css' | 'copy_tailwind'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'design_select_used', props: { action } });
+}
+
+/**
+ * The Design panel's Styles tab: variable edits saved (`edit_var`) or a colour made into a variable
+ * (`make_var`). Never the names, values, colours or the design.
+ */
+export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_styles_action', props: { action } });
 }
 
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */

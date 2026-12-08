@@ -250,15 +250,15 @@ export class PageCaptureService {
    * The screenshots of a review as image attachments for the reviewer's first message, in order,
    * within the attachment limits (per image and in total). Missing or oversized ones are left out.
    */
-  async attachments(agentId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }): Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment }>> {
-    const out: Array<{ evidence: ReviewEvidence; image: ImageAttachment }> = [];
+  async attachments(agentId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }): Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment; width: number }>> {
+    const out: Array<{ evidence: ReviewEvidence; image: ImageAttachment; width: number }> = [];
     let total = 0;
     for (const e of evidence) {
       if (out.length >= limits.count) break;
       const shot = await this.read(agentId, e.id);
       if (!shot || shot.png.length > limits.imageBytes || total + shot.png.length > limits.imagesTotalBytes) continue;
       total += shot.png.length;
-      out.push({ evidence: e, image: { kind: 'image', mediaType: 'image/png', dataBase64: shot.png.toString('base64'), name: `screenshot-${out.length + 1}.png` } });
+      out.push({ evidence: e, image: { kind: 'image', mediaType: 'image/png', dataBase64: shot.png.toString('base64'), name: `screenshot-${out.length + 1}.png` }, width: shot.pageWidth ?? shot.width });
     }
     return out;
   }

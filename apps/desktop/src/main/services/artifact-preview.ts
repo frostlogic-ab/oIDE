@@ -1,7 +1,8 @@
 import { ARTIFACT_LIMITS, HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
 import { isReactEntry, safeEntry, type ArtifactStore } from '@oide/store';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { ARTIFACT_SCHEME, artifactMimeOf, resolveArtifactUrl } from './core.js';
+import { ARTIFACT_SCHEME, artifactMimeOf, fileInsideFolder, resolveArtifactUrl } from './core.js';
 
 /**
  * React designs (ADR 0013). A claude.ai design is usually a React component (`App.jsx`), which a
@@ -12,6 +13,12 @@ import { ARTIFACT_SCHEME, artifactMimeOf, resolveArtifactUrl } from './core.js';
  * beyond the web hosts the user allowed (ADR 0032).
  */
 
+/**
+ * Past versions (ADR 0048): `__oide/v/<n>/<path>` is file `<path>` of version n's snapshot
+ * (`.versions/<n>/`), served read-only with the same checks, CSP and frame scripts as the current
+ * version. The request names only the number; the store finds the folder.
+ */
+export const VERSION_PREFIX = '__oide/v/';
 /** The paths under `__oide/`; anything else there is refused. */
 export const REACT_RUNTIME_PATH = '__oide/react-runtime.js';
 /** The point-and-comment picker, loaded by every HTML page main serves (see PICKER_SOURCE). */
@@ -74,6 +81,9 @@ export const NET_SOURCE = String.raw`(function () {
  *   from the parent: `{ type: 'oide-select-nav', to }`). With a selection, holding Alt over another
  *   element draws red distance lines and posts `oide-measure` (the distances); `oide-measure-end` when
  *   Alt is released. Esc posts `oide-pick-cancel`; V / C post `oide-tool` to switch tools.
+ * - `{ type: 'oide-set-vars', vars: [{ name, value }] }` (Design panel › Styles): sets custom properties
+ *   (`--name` only, at most 200, values up to 200 characters without `; { } < >`) on the page's root
+ *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -551,6 +561,15 @@ export const PICKER_SOURCE = String.raw`(function () {
     place(flash, flashEl, 3);
   }
 
+  function setVars(list) {
+    var root = document.documentElement;
+    list.slice(0, 200).forEach(function (v) {
+      if (!v || typeof v.name !== 'string' || !/^--[A-Za-z0-9_-]{1,100}$/.test(v.name)) return;
+      if (v.value === null) root.style.removeProperty(v.name);
+      else if (typeof v.value === 'string' && v.value.length <= 200 && !/[;{}<>]/.test(v.value)) root.style.setProperty(v.name, v.value);
+    });
+  }
+
   window.addEventListener('message', function (e) {
     if (e.source !== host) return;
     var d = e.data;
@@ -566,6 +585,7 @@ export const PICKER_SOURCE = String.raw`(function () {
       var res = runCheck();
       post({ type: 'oide-check-result', id: id, page: page(), findings: res.findings, truncated: res.truncated, viewport: { w: res.vw, h: window.innerHeight || 1 } });
     } else if (d.type === 'oide-highlight') highlight(d.selector);
+    else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
     else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(Math.max(0, d.x), Math.max(0, d.y));
   });
   // The page's scroll position, so a preview reloaded with new edits opens where the user was
@@ -763,9 +783,10 @@ const HTML_MIME = 'text/html; charset=utf-8';
 /**
  * What `oide-artifact://<id>/<path>` answers: the runtime (only `__oide/react-runtime.js`, only for
  * an artifact that exists), the generated page for a React design's `index.html`, or a file inside
- * the artifact's folder (resolveArtifactUrl and its checks). Under `__oide/draft/` the same, except
- * that a file with a draft in `drafts` is answered with the draft (a React design's page is built
- * from its entry's draft). Anything else is null (404).
+ * the artifact's folder (resolveArtifactUrl and its checks). Under `__oide/v/<n>/` the same for a past
+ * version (ADR 0048). Under `__oide/draft/` the current version, except that a file with a draft in
+ * `drafts` is answered with the draft (a React design's page is built from its entry's draft).
+ * Anything else is null (404).
  */
 export async function resolveArtifactRequest(artifacts: ArtifactStore, url: string, runtimeFile: string | undefined, drafts?: PreviewDrafts): Promise<ArtifactResponse | null> {
   let u: URL;
@@ -789,9 +810,12 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
   } catch {
     return null;
   }
-  // `__oide` is oIDE's own namespace (case-folded, as Windows and macOS ignore case): one exact file.
+  // `__oide` is oIDE's own namespace (case-folded, as Windows and macOS ignore case): exact files, and
+  // past versions under `__oide/v/<n>/` (exact spelling, a plain number; ADR 0048).
   const first = rel.split(/[\\/]/)[0]?.toLowerCase().replace(/[. ]+$/, '');
   if (first === '__oide') {
+    const past = /^__oide\/v\/([1-9][0-9]{0,8})\/(.*)$/s.exec(rel);
+    if (past) return resolveVersionRequest(artifacts, meta, Number(past[1]), past[2]!);
     if (rel === PICKER_PATH) return { body: PICKER_SOURCE, mime: JS_MIME };
     if (rel === NET_PATH) return { body: NET_SOURCE, mime: JS_MIME };
     if (rel.startsWith(DRAFT_PREFIX)) return draftResponse(artifacts, meta, u, rel.slice(DRAFT_PREFIX.length), drafts);
@@ -843,6 +867,38 @@ async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: 
   return hit;
 }
 
+/**
+ * File `rel` of version `version`'s snapshot, or null: what `__oide/v/<n>/<rel>` answers. The path
+ * must be a valid artifact path (no `..`, backslash, NUL, reserved or 8.3 names), then goes through
+ * `fileInsideFolder` on the snapshot's real folder with links refused. A React design's past version
+ * answers `index.html` with the generated page of the entry that version had.
+ */
+async function resolveVersionRequest(artifacts: ArtifactStore, meta: ArtifactMeta, version: number, rel: string): Promise<ArtifactResponse | null> {
+  if (meta.version === 0 || !isSafeArtifactPath(rel)) return null;
+  let dir: string;
+  let entry: string;
+  try {
+    const snap = await artifacts.versionSnapshot(meta.id, version);
+    dir = realpathSync.native(snap.dir);
+    entry = snap.entry;
+  } catch {
+    return null;
+  }
+  const react = meta.kind === 'design' && isReactEntry(entry) && rel === HTML_DESIGN_ENTRY;
+  const hit = fileInsideFolder(dir, react ? entry : rel, { noLinks: true });
+  if (!hit) return null;
+  // Every HTML page gets the network reporter and the picker, as the current version's do.
+  if (react || /^text\/html\b/i.test(hit.mime)) {
+    try {
+      const text = await readFile(hit.file, 'utf8');
+      return react ? { body: reactPreviewPage(text), mime: HTML_MIME } : { body: withFrameScripts(text), mime: hit.mime };
+    } catch {
+      return null;
+    }
+  }
+  return hit;
+}
+
 /** The artifact id of an `oide-artifact://<id>/…` URL, or undefined. */
 export function artifactIdOfUrl(url: string): string | undefined {
   try {
@@ -867,4 +923,14 @@ export function isReactDesign(meta: Pick<ArtifactMeta, 'kind' | 'entry'>): boole
 export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, opts: { draft?: boolean } = {}): string {
   const path = isReactDesign(meta) ? HTML_DESIGN_ENTRY : safeEntry(meta);
   return `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${opts.draft ? DRAFT_PREFIX : ''}${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/**
+ * `oide-artifact://<id>/__oide/v/<n>/<entry>`: version n's entry (from `versionSnapshot`), each
+ * segment encoded, so its relative links resolve inside the same snapshot. A React entry opens on the
+ * generated page at `index.html` (ADR 0048).
+ */
+export function versionPreviewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind'>, version: number, entry: string): string {
+  const path = meta.kind === 'design' && isReactEntry(entry) ? HTML_DESIGN_ENTRY : entry;
+  return `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${VERSION_PREFIX}${version}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }

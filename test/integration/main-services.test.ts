@@ -330,6 +330,11 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     const h = await harness({ confirm: 'accept' }); // a new custom model endpoint asks first (SEC-28)
     const art = await h.call('artifacts.create', { title: 'Landing', kind: 'design', content: '<h1>Hi</h1>' });
     expect((await h.call('artifacts.previewUrl', { id: art.id })).url).toBe(`oide-artifact://${art.id}/index.html`);
+    // The design canvas asks for another page: only an .html / .svg file of the current version.
+    await h.call('artifacts.writeFiles', { id: art.id, files: [{ path: 'pages/about us.html', encoding: 'utf8', data: '<p>About</p>' }], baseVersion: 1 });
+    expect((await h.call('artifacts.previewUrl', { id: art.id, page: 'pages/about us.html' })).url).toBe(`oide-artifact://${art.id}/pages/about%20us.html`);
+    expect(await h.fails('artifacts.previewUrl', { id: art.id, page: 'missing.html' })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: art.id, page: '../../oide.db' })).toBe('invalid_input');
     const { resolveArtifactUrl } = await import('../../apps/desktop/src/main/services/core.js');
     expect(resolveArtifactUrl(h.services.artifacts, `oide-artifact://${art.id}/index.html`)?.mime).toMatch(/text\/html/);
     expect(resolveArtifactUrl(h.services.artifacts, `oide-artifact://${art.id}/../../oide.db`)).toBeNull();
@@ -338,12 +343,15 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
 
     // Live preview of unsaved edits: in memory, at the draft URL only, refused off the version's text files, gone on save.
     expect((await h.call('artifacts.previewUrl', { id: art.id, draft: true })).url).toBe(`oide-artifact://${art.id}/__oide/draft/index.html`);
+    expect(await h.fails('artifacts.previewUrl', { id: art.id, draft: true, page: 'pages/about us.html' })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: art.id, draft: true, version: 1 })).toBe('invalid_input');
+    const current = (await h.call('artifacts.get', { id: art.id })).meta.version;
     await h.call('artifacts.previewDraft', { id: art.id, path: 'index.html', content: '<h1>Draft</h1>' });
-    expect(h.services.previewDrafts.get(art.id, 'index.html', 1)).toBe('<h1>Draft</h1>');
+    expect(h.services.previewDrafts.get(art.id, 'index.html', current)).toBe('<h1>Draft</h1>');
     expect(await h.fails('artifacts.previewDraft', { id: art.id, path: 'other.html', content: 'x' })).toBe('invalid_input');
     expect(await h.fails('artifacts.previewDraft', { id: art.id, path: '../x.html', content: 'x' })).toBe('invalid_input');
     expect(await h.fails('artifacts.previewDraft', { id: 'nope', path: 'index.html', content: 'x' })).toBe('not_found');
-    expect((await h.call('artifacts.get', { id: art.id })).versions).toHaveLength(1);
+    expect((await h.call('artifacts.get', { id: art.id })).versions).toHaveLength(current);
     await h.call('artifacts.save', { id: art.id, content: '<h1>Saved</h1>' });
     expect(h.services.previewDrafts.has(art.id)).toBe(false);
 
