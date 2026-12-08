@@ -30,7 +30,7 @@ export function isImageType(type: string): type is ImageMediaType {
 }
 
 /** Base64 of a Blob without the data-URL prefix. */
-function blobBase64(blob: Blob): Promise<string> {
+export function blobBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => {
