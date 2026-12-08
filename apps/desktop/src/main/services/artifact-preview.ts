@@ -222,6 +222,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function target(e) { var el = e.target; return el && el.nodeType === 1 && !ours(el) && el !== document.documentElement ? el : null; }
   function onMove(e) {
+    if (drag) { dragMove(e); if (drag && drag.kind !== 'press') return; }
     if (!on && !selOn) return;
     var el = target(e);
     if (!el) return;
@@ -250,11 +251,12 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function onClick(e) {
     if (!on && !selOn) return;
+    if (dragged) { dragged = false; e.preventDefault(); e.stopPropagation(); return; }
     var el = target(e);
     if (!el || inEditing(e)) return;
     if (editing) commitText();
     swallow(e);
-    if (selOn) { selectEl(el); return; }
+    if (selOn) { if (e.shiftKey && selected) toggleMulti(el); else selectEl(el); return; }
     var r = el.getBoundingClientRect();
     var m = { type: 'oide-picked', selector: selectorOf(el), tag: el.tagName.toLowerCase().slice(0, 40), text: textOf(el), page: page(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: { w: window.innerWidth || 1, h: window.innerHeight || 1 } };
     var s = map === 'on' ? srcOf(el) : null;
@@ -302,6 +304,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') { e.preventDefault(); post({ type: 'oide-pick-cancel' }); return; }
     if (editable(e.target)) return;
+    if (selOn && selected && !extras.length && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
     var k = String(e.key || '').toLowerCase();
     if (!e.shiftKey && (k === 'v' || k === 'c')) { e.preventDefault(); post({ type: 'oide-tool', tool: k === 'v' ? 'select' : 'comment' }); return; }
     if (!selOn || !selected) return;
@@ -321,6 +324,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (selOn && on) setOn(false);
     if (!selOn) {
       if (editing) cancelText();
+      cancelDrag();
+      extras = [];
       selected = null;
       lastHover = null;
       endMeasure();
@@ -388,8 +393,9 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (ni >= 0) info.node = ni;
     return info;
   }
-  function selectEl(el) {
+  function selectEl(el, keep) {
     if (!usable(el)) return;
+    if (!keep && extras.length) { extras = []; selected = el; postMulti(); }
     selected = el;
     endMeasure();
     if (selHover) selHover.style.display = 'none';
@@ -397,6 +403,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     post(infoOf(el));
   }
   function drawSelection() {
+    drawMulti();
+    drawHandles();
     if (!selOn || !selected || !selected.isConnected) {
       if (selBox) selBox.style.display = 'none';
       if (selLabel) selLabel.style.display = 'none';
@@ -427,7 +435,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     }
     return d;
   }
-  function redline(x1, y1, x2, y2, v) {
+  function redline(x1, y1, x2, y2, v, list) {
     if (!(v > 0)) return;
     var line = layer('background:#F08A8A;');
     line.style.left = Math.min(x1, x2) + 'px';
@@ -438,7 +446,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     tag.textContent = String(v);
     tag.style.left = ((x1 + x2) / 2 + (x1 === x2 ? 4 : -10)) + 'px';
     tag.style.top = ((y1 + y2) / 2 + (y1 === y2 ? 4 : -7)) + 'px';
-    mlayers.push(line, tag);
+    (list || mlayers).push(line, tag);
   }
   function measureTo(el) {
     if (measuring === el || !selected) return;
@@ -685,19 +693,24 @@ export const PICKER_SOURCE = String.raw`(function () {
     }
     return list.filter(function (el) { return !ours(el); });
   }
+  // Inline styles on elements, remembering what each had first (null puts that back).
+  function styleEl(el, styles) {
+    var o = remember(el);
+    styles.forEach(function (st) {
+      if (!st || typeof st.prop !== 'string' || !/^[a-z-]{1,40}$/.test(st.prop)) return;
+      if (o && !(st.prop in o.styles)) o.styles[st.prop] = [el.style.getPropertyValue(st.prop), el.style.getPropertyPriority(st.prop)];
+      if (st.value === null) {
+        var was = o && o.styles[st.prop];
+        if (was && was[0]) el.style.setProperty(st.prop, was[0], was[1]); else el.style.removeProperty(st.prop);
+      } else if (typeof st.value === 'string' && st.value.length <= 300 && !/[;{}<>]/.test(st.value)) el.style.setProperty(st.prop, st.value);
+    });
+    return o;
+  }
   function applyStyle(d) {
     var els = targets(d);
     var styles = Array.isArray(d.styles) ? d.styles.slice(0, 100) : [];
     els.forEach(function (el) {
-      var o = remember(el);
-      styles.forEach(function (st) {
-        if (!st || typeof st.prop !== 'string' || !/^[a-z-]{1,40}$/.test(st.prop)) return;
-        if (o && !(st.prop in o.styles)) o.styles[st.prop] = [el.style.getPropertyValue(st.prop), el.style.getPropertyPriority(st.prop)];
-        if (st.value === null) {
-          var was = o && o.styles[st.prop];
-          if (was && was[0]) el.style.setProperty(st.prop, was[0], was[1]); else el.style.removeProperty(st.prop);
-        } else if (typeof st.value === 'string' && st.value.length <= 300 && !/[;{}<>]/.test(st.value)) el.style.setProperty(st.prop, st.value);
-      });
+      var o = styleEl(el, styles);
       // Classes (a React element's class chips): on adds, off removes, null puts back what the page had.
       (Array.isArray(d.classes) ? d.classes.slice(0, 100) : []).forEach(function (c) {
         if (!c || typeof c.name !== 'string' || !/^[A-Za-z0-9_\-:/.%#[\]()!,@*+=~]{1,100}$/.test(c.name)) return;
@@ -713,6 +726,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     });
     if (selected && els.indexOf(selected) !== -1) { drawSelection(); post(infoOf(selected)); }
     else reposition();
+    // Aligned or distributed: the multiple selection's boxes moved.
+    if (extras.length) postMulti();
   }
   function startText(el) {
     if (editing || !textOnly(el)) return;
@@ -848,7 +863,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (!el) return;
     if (!selOn) setSel(true);
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* old engine */ }
-    selectEl(el);
+    if (d.add === true && selected) toggleMulti(el);
+    else selectEl(el);
   }
   function setHidden(el, hide) {
     var i = hiddenEls.indexOf(el);
@@ -927,6 +943,619 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else return;
     reposition();
     queueTree();
+  }
+
+  // ---- Canvas: handles on the selection (resize, padding, gap), drag to reorder or move, smart
+  // guides, arrow-key nudges and the multiple selection (Shift+click). Every handle, guide and box is
+  // one of the picker's own layers (data-oide-picker): never part of the page, its tree or an edit.
+  var SNAP = 4;
+  var DIRS = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+  var CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
+  var SIDES = ['top', 'right', 'bottom', 'left'];
+  var PINK = '#F07FB8';
+  var PINK_FILL = 'rgba(240,127,184,0.28)';
+  var extras = [];
+  var multiBoxes = [];
+  var boxHandles = null;
+  var padHandles = null;
+  var padShade = [];
+  var gapHandles = [];
+  var gapInfo = [];
+  var guides = [];
+  var ghost = null;
+  var dropLine = null;
+  var drag = null;
+  var dragged = false;
+  function rectOf(el) { var r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.left + r.width, b: r.top + r.height, w: r.width, h: r.height }; }
+  function pxv(v) { var n = parseFloat(v); return isFinite(n) ? n : 0; }
+  function fmt(n) { var v = Math.round(n * 100) / 100; return (v === 0 ? 0 : v) + 'px'; }
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function positioned(cs) { return cs.position === 'absolute' || cs.position === 'fixed'; }
+  function isFlexD(d) { return /flex/.test(String(d || '')); }
+  function isGridD(d) { return /grid/.test(String(d || '')); }
+  function handleEl(css, name) {
+    var h = layer(css);
+    h.style.pointerEvents = 'auto';
+    h.setAttribute('data-oide-handle', name);
+    return h;
+  }
+  // The element's children that take part in its layout (shown, not positioned out of the flow).
+  function flowKids(el) {
+    var out = [];
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) {
+      if (!usable(c)) continue;
+      var cs = window.getComputedStyle(c);
+      if (cs.display === 'none' || positioned(cs)) continue;
+      out.push(c);
+    }
+    return out;
+  }
+  // The elements an edit of the selection shows on: all those made from its source (a React loop).
+  function liveEls(el) {
+    var s = map === 'on' ? el.getAttribute('data-oide-src') : null;
+    var list = s ? targets({ src: s }) : [];
+    return list.length ? list : [el];
+  }
+  function setLive(el, styles) { liveEls(el).forEach(function (x) { styleEl(x, styles); }); }
+  // Where a positioned element sits: the left / top that would put it there (its computed ones, else
+  // measured from its containing block).
+  function offsetOf(el, cs) {
+    var l = parseFloat(cs.left);
+    var t = parseFloat(cs.top);
+    if (!isFinite(l) || !isFinite(t)) {
+      var r = el.getBoundingClientRect();
+      var bl = 0;
+      var bt = 0;
+      var op = cs.position === 'fixed' ? null : el.offsetParent;
+      if (op) { var orr = op.getBoundingClientRect(); var ocs = window.getComputedStyle(op); bl = orr.left + pxv(ocs.borderLeftWidth); bt = orr.top + pxv(ocs.borderTopWidth); }
+      if (!isFinite(l)) l = r.left - bl - pxv(cs.marginLeft);
+      if (!isFinite(t)) t = r.top - bt - pxv(cs.marginTop);
+    }
+    return { left: l, top: t };
+  }
+
+  // ---- drawing the handles
+  function showHandles() { return selOn && !!selected && selected.isConnected && !extras.length && !editing && !(drag && drag.kind === 'reorder'); }
+  function drawHandles() {
+    var show = showHandles();
+    if (!show) {
+      if (boxHandles) for (var k in boxHandles) boxHandles[k].style.display = 'none';
+      if (padHandles) for (var p in padHandles) padHandles[p].style.display = 'none';
+      gapHandles.forEach(function (g) { g.style.display = 'none'; });
+      if (!drag) shade(null);
+      return;
+    }
+    var r = rectOf(selected);
+    if (!boxHandles) {
+      boxHandles = {};
+      DIRS.forEach(function (d) { boxHandles[d] = handleEl('width:8px;height:8px;border:1px solid #7AA2F7;background:#FFFFFF;border-radius:1px;cursor:' + CURSORS[d] + ';', d); });
+    }
+    DIRS.forEach(function (d) {
+      var h = boxHandles[d];
+      var x = /w/.test(d) ? r.l : /e/.test(d) ? r.r : (r.l + r.r) / 2;
+      var y = /n/.test(d) ? r.t : /s/.test(d) ? r.b : (r.t + r.b) / 2;
+      h.style.left = (x - 4) + 'px';
+      h.style.top = (y - 4) + 'px';
+      // Too small for side handles: the corners are enough.
+      h.style.display = d.length === 1 && ((d === 'n' || d === 's') ? r.w < 24 : r.h < 24) ? 'none' : 'block';
+    });
+    drawPadHandles(r);
+    drawGapHandles();
+  }
+  function padBox(el) {
+    var cs = window.getComputedStyle(el);
+    var b = { top: pxv(cs.borderTopWidth), right: pxv(cs.borderRightWidth), bottom: pxv(cs.borderBottomWidth), left: pxv(cs.borderLeftWidth) };
+    var pd = { top: pxv(cs.paddingTop), right: pxv(cs.paddingRight), bottom: pxv(cs.paddingBottom), left: pxv(cs.paddingLeft) };
+    return { b: b, p: pd };
+  }
+  function drawPadHandles(r) {
+    var tag = selected.tagName;
+    var fits = r.w >= 40 && r.h >= 40 && !/^(IMG|INPUT|TEXTAREA|SELECT|SVG|VIDEO|CANVAS|IFRAME|HR|BR)$/i.test(tag);
+    if (!padHandles) {
+      padHandles = {};
+      SIDES.forEach(function (side) {
+        var across = side === 'top' || side === 'bottom';
+        var h = handleEl('width:' + (across ? 16 : 4) + 'px;height:' + (across ? 4 : 16) + 'px;border-radius:2px;background:' + PINK + ';box-shadow:0 0 0 1px #FFFFFF;cursor:' + (across ? 'ns-resize' : 'ew-resize') + ';', 'pad-' + side);
+        h.addEventListener('mouseenter', function () { if (!drag) shade(side); });
+        h.addEventListener('mouseleave', function () { if (!drag) shade(null); });
+        padHandles[side] = h;
+      });
+    }
+    var bx = padBox(selected);
+    // At the content edge, at least 10px in so they never sit on a resize handle.
+    var top = r.t + bx.b.top + Math.max(bx.p.top, 10);
+    var bottom = r.b - bx.b.bottom - Math.max(bx.p.bottom, 10);
+    var left = r.l + bx.b.left + Math.max(bx.p.left, 10);
+    var right = r.r - bx.b.right - Math.max(bx.p.right, 10);
+    var cx = (r.l + r.r) / 2;
+    var cy = (r.t + r.b) / 2;
+    var at = { top: [cx - 8, top - 2], bottom: [cx - 8, bottom - 2], left: [left - 2, cy - 8], right: [right - 2, cy - 8] };
+    SIDES.forEach(function (side) {
+      var h = padHandles[side];
+      h.style.left = at[side][0] + 'px';
+      h.style.top = at[side][1] + 'px';
+      h.style.display = fits ? 'block' : 'none';
+    });
+  }
+  // The padding as pink areas (one side, or all with Alt while dragging), with its value.
+  function shade(side, all) {
+    padShade.forEach(function (x) { if (x.parentNode) x.parentNode.removeChild(x); });
+    padShade = [];
+    if (!side || !selected) return;
+    var r = rectOf(selected);
+    var bx = padBox(selected);
+    var il = r.l + bx.b.left;
+    var it = r.t + bx.b.top;
+    var ir = r.r - bx.b.right;
+    var ib = r.b - bx.b.bottom;
+    var areas = {
+      top: [il, it, ir - il, bx.p.top],
+      bottom: [il, ib - bx.p.bottom, ir - il, bx.p.bottom],
+      left: [il, it, bx.p.left, ib - it],
+      right: [ir - bx.p.right, it, bx.p.right, ib - it]
+    };
+    (all ? SIDES : [side]).forEach(function (s) {
+      var a = areas[s];
+      var d = layer('background:' + PINK_FILL + ';');
+      d.style.left = a[0] + 'px';
+      d.style.top = a[1] + 'px';
+      d.style.width = Math.max(0, a[2]) + 'px';
+      d.style.height = Math.max(0, a[3]) + 'px';
+      padShade.push(d);
+    });
+    var a0 = areas[side];
+    var label = layer('padding:0 4px;border-radius:3px;background:' + PINK + ';color:#0E1013;font:600 10px/14px Inter,system-ui,sans-serif;white-space:nowrap;');
+    label.textContent = String(num(bx.p[side]));
+    label.style.left = (a0[0] + a0[2] / 2 - 8) + 'px';
+    label.style.top = (a0[1] + a0[3] / 2 - 7) + 'px';
+    padShade.push(label);
+  }
+  // The gaps between a flex or grid container's children: each child's nearest neighbour to the
+  // right (on the same row) and below (in the same column).
+  function gapsOf(el) {
+    var cs = window.getComputedStyle(el);
+    var d = String(cs.display || '');
+    if (!isFlexD(d) && !isGridD(d)) return [];
+    var ks = flowKids(el);
+    if (ks.length < 2) return [];
+    var grid = isGridD(d);
+    var col = !grid && /column/.test(String(cs.flexDirection || ''));
+    var wrap = !grid && /wrap/.test(String(cs.flexWrap || '')) && !/nowrap/.test(String(cs.flexWrap || ''));
+    var rs = ks.map(rectOf);
+    var out = [];
+    function propFor(axis) {
+      var main = col ? 'y' : 'x';
+      if (!grid && !wrap && axis === main) return 'gap';
+      return axis === 'x' ? 'column-gap' : 'row-gap';
+    }
+    for (var i = 0; i < rs.length && out.length < 30; i++) {
+      var a = rs[i];
+      var right = null;
+      var below = null;
+      for (var j = 0; j < rs.length; j++) {
+        if (i === j) continue;
+        var b = rs[j];
+        if (b.l >= a.r - 0.5 && Math.min(a.b, b.b) > Math.max(a.t, b.t) && (!right || b.l < right.l)) right = b;
+        if (b.t >= a.b - 0.5 && Math.min(a.r, b.r) > Math.max(a.l, b.l) && (!below || b.t < below.t)) below = b;
+      }
+      if (right) out.push({ axis: 'x', prop: propFor('x'), v0: pxv(cs.columnGap), l: a.r, r: right.l, t: Math.max(a.t, right.t), b: Math.min(a.b, right.b) });
+      if (below) out.push({ axis: 'y', prop: propFor('y'), v0: pxv(cs.rowGap), l: Math.max(a.l, below.l), r: Math.min(a.r, below.r), t: a.b, b: below.t });
+    }
+    return out;
+  }
+  function drawGapHandles() {
+    gapInfo = drag && drag.kind === 'gap' ? gapInfo : gapsOf(selected);
+    for (var i = 0; i < gapInfo.length; i++) {
+      var g = gapInfo[i];
+      var h = gapHandles[i];
+      if (!h) {
+        h = handleEl('display:flex;align-items:center;justify-content:center;', 'gap-' + i);
+        var pill = document.createElement('div');
+        pill.style.cssText = 'pointer-events:none;border-radius:1px;background:' + PINK + ';';
+        h.appendChild(pill);
+        (function (band) {
+          band.addEventListener('mouseenter', function () { band.style.background = PINK_FILL; });
+          band.addEventListener('mouseleave', function () { if (!drag || drag.handle !== band) band.style.background = ''; });
+        })(h);
+        gapHandles[i] = h;
+      }
+      var w = g.r - g.l;
+      var ht = g.b - g.t;
+      // At least 6px to grab, centred on the gap.
+      var x = g.axis === 'x' && w < 6 ? (g.l + g.r) / 2 - 3 : g.l;
+      var y = g.axis === 'y' && ht < 6 ? (g.t + g.b) / 2 - 3 : g.t;
+      h.style.left = x + 'px';
+      h.style.top = y + 'px';
+      h.style.width = Math.max(g.axis === 'x' ? 6 : 1, w) + 'px';
+      h.style.height = Math.max(g.axis === 'y' ? 6 : 1, ht) + 'px';
+      h.style.cursor = g.axis === 'x' ? 'col-resize' : 'row-resize';
+      h.firstChild.style.width = g.axis === 'x' ? '2px' : '12px';
+      h.firstChild.style.height = g.axis === 'x' ? '12px' : '2px';
+      h.style.display = 'flex';
+    }
+    for (var k = gapInfo.length; k < gapHandles.length; k++) gapHandles[k].style.display = 'none';
+  }
+  function drawMulti() {
+    var live = extras.filter(function (x) { return x.isConnected; });
+    if (live.length !== extras.length) { extras = live; if (selected) postMulti(); }
+    var show = selOn && !!selected && extras.length > 0;
+    for (var i = 0; i < (show ? extras.length : 0); i++) {
+      if (!multiBoxes[i]) multiBoxes[i] = layer('border:2px solid #7AA2F7;');
+      place(multiBoxes[i], extras[i], 1);
+    }
+    for (var j = show ? extras.length : 0; j < multiBoxes.length; j++) multiBoxes[j].style.display = 'none';
+  }
+
+  // ---- smart guides: snap to the edges and centres of the siblings and the parent
+  function snapTargets(el) {
+    var xs = [];
+    var ys = [];
+    var rects = [];
+    var p = el.parentElement;
+    if (!p || p === document.documentElement) return { xs: xs, ys: ys, rects: rects, parent: null };
+    var pr = rectOf(p);
+    var bx = padBox(p);
+    var inner = { l: pr.l + bx.b.left + bx.p.left, t: pr.t + bx.b.top + bx.p.top, r: pr.r - bx.b.right - bx.p.right, b: pr.b - bx.b.bottom - bx.p.bottom };
+    xs.push(pr.l, (pr.l + pr.r) / 2, pr.r, inner.l, inner.r);
+    ys.push(pr.t, (pr.t + pr.b) / 2, pr.b, inner.t, inner.b);
+    for (var c = p.firstElementChild; c; c = c.nextElementSibling) {
+      if (c === el || !usable(c)) continue;
+      var r = rectOf(c);
+      if (!r.w && !r.h) continue;
+      rects.push(r);
+      xs.push(r.l, (r.l + r.r) / 2, r.r);
+      ys.push(r.t, (r.t + r.b) / 2, r.b);
+    }
+    return { xs: xs, ys: ys, rects: rects, parent: pr, inner: inner };
+  }
+  // The closest line to any of the moving ones, within SNAP px: how far to move, and where.
+  function snapTo(moving, lines) {
+    var best = null;
+    for (var i = 0; i < moving.length; i++) {
+      for (var j = 0; j < lines.length; j++) {
+        var d = lines[j] - moving[i];
+        if (Math.abs(d) <= SNAP && (!best || Math.abs(d) < Math.abs(best.d))) best = { d: d, at: lines[j] };
+      }
+    }
+    return best;
+  }
+  function clearGuides() {
+    guides.forEach(function (l) { if (l.parentNode) l.parentNode.removeChild(l); });
+    guides = [];
+  }
+  // A snapped line across the parent, and the distances from the element to its nearest neighbours.
+  function drawGuides(el, st, sx, sy) {
+    clearGuides();
+    var r = rectOf(el);
+    var pr = st.parent || r;
+    if (sx) {
+      var gx = layer('background:' + PINK + ';width:1px;');
+      gx.setAttribute('data-oide-guide', 'x');
+      gx.style.left = sx.at + 'px';
+      gx.style.top = Math.min(pr.t, r.t) + 'px';
+      gx.style.height = (Math.max(pr.b, r.b) - Math.min(pr.t, r.t)) + 'px';
+      guides.push(gx);
+    }
+    if (sy) {
+      var gy = layer('background:' + PINK + ';height:1px;');
+      gy.setAttribute('data-oide-guide', 'y');
+      gy.style.top = sy.at + 'px';
+      gy.style.left = Math.min(pr.l, r.l) + 'px';
+      gy.style.width = (Math.max(pr.r, r.r) - Math.min(pr.l, r.l)) + 'px';
+      guides.push(gy);
+    }
+    var inner = st.inner || pr;
+    var cx = (r.l + r.r) / 2;
+    var cy = (r.t + r.b) / 2;
+    var near = { left: [inner.l, r.l - inner.l], right: [inner.r, inner.r - r.r], top: [inner.t, r.t - inner.t], bottom: [inner.b, inner.b - r.b] };
+    st.rects.forEach(function (o) {
+      var vo = Math.min(o.b, r.b) > Math.max(o.t, r.t);
+      var ho = Math.min(o.r, r.r) > Math.max(o.l, r.l);
+      if (vo && o.r <= r.l && r.l - o.r < near.left[1]) near.left = [o.r, r.l - o.r];
+      if (vo && o.l >= r.r && o.l - r.r < near.right[1]) near.right = [o.l, o.l - r.r];
+      if (ho && o.b <= r.t && r.t - o.b < near.top[1]) near.top = [o.b, r.t - o.b];
+      if (ho && o.t >= r.b && o.t - r.b < near.bottom[1]) near.bottom = [o.t, o.t - r.b];
+    });
+    redline(near.left[0], cy, r.l, cy, num(near.left[1]), guides);
+    redline(r.r, cy, near.right[0], cy, num(near.right[1]), guides);
+    redline(cx, near.top[0], cx, r.t, num(near.top[1]), guides);
+    redline(cx, r.b, cx, near.bottom[0], num(near.bottom[1]), guides);
+  }
+
+  // ---- gestures
+  function onDown(e) {
+    dragged = false;
+    if (!selOn || editing || (typeof e.button === 'number' && e.button !== 0)) return;
+    var t = e.target && e.target.nodeType === 1 ? e.target : null;
+    var h = t && t.closest ? t.closest('[data-oide-handle]') : null;
+    if (h && selected && showHandles()) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      startDrag(h, e);
+      return;
+    }
+    if (!selected || e.shiftKey || extras.length) return;
+    var el = target(e);
+    if (!el || !(el === selected || selected.contains(el))) return;
+    // A press on the selection: dragging it moves it (positioned) or reorders it (in a flex or grid parent).
+    drag = { kind: 'press', x0: e.clientX, y0: e.clientY };
+  }
+  function startDrag(h, e) {
+    var name = h.getAttribute('data-oide-handle') || '';
+    var cs = window.getComputedStyle(selected);
+    var d = { handle: h, x0: e.clientX, y0: e.clientY, r: rectOf(selected), cs: cs, st: snapTargets(selected), out: null };
+    if (CURSORS[name]) {
+      var bx = padBox(selected);
+      var border = cs.boxSizing === 'border-box';
+      d.kind = 'resize';
+      d.dir = name;
+      d.w0 = d.r.w - (border ? 0 : bx.b.left + bx.b.right + bx.p.left + bx.p.right);
+      d.h0 = d.r.h - (border ? 0 : bx.b.top + bx.b.bottom + bx.p.top + bx.p.bottom);
+      d.pos = positioned(cs) ? offsetOf(selected, cs) : null;
+    } else if (/^pad-/.test(name)) {
+      d.kind = 'padding';
+      d.side = name.slice(4);
+      d.v0 = pxv(cs['padding' + cap(d.side)]);
+      // Remember the inline padding as the page has it before anything changes (Alt sets the shorthand).
+      liveEls(selected).forEach(function (x) {
+        var o = remember(x);
+        if (!o) return;
+        ['padding'].concat(SIDES.map(function (sd) { return 'padding-' + sd; })).forEach(function (pp) { if (!(pp in o.styles)) o.styles[pp] = [x.style.getPropertyValue(pp), x.style.getPropertyPriority(pp)]; });
+      });
+    } else if (/^gap-\d+$/.test(name)) {
+      var g = gapInfo[Number(name.slice(4))];
+      if (!g) return;
+      d.kind = 'gap';
+      d.gap = g;
+      h.style.background = PINK_FILL;
+    } else return;
+    drag = d;
+  }
+  function dragMove(e) {
+    var d = drag;
+    if (!d) return;
+    if (typeof e.buttons === 'number' && e.buttons === 0 && e.type === 'mousemove') { finishDrag(e); return; }
+    var dx = e.clientX - d.x0;
+    var dy = e.clientY - d.y0;
+    if (d.kind === 'press') {
+      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      var cs = window.getComputedStyle(selected);
+      var p = selected.parentElement;
+      var pd = p && p !== document.documentElement ? String(window.getComputedStyle(p).display || '') : '';
+      var base = { x0: d.x0, y0: d.y0, r: rectOf(selected), cs: cs, st: snapTargets(selected), out: null };
+      if (positioned(cs)) { base.kind = 'move'; base.pos = offsetOf(selected, cs); }
+      else if (p && (isFlexD(pd) || isGridD(pd))) { base.kind = 'reorder'; base.parent = p; base.pcs = window.getComputedStyle(p); }
+      else { drag = null; return; }
+      drag = d = base;
+      if (selHover) selHover.style.display = 'none';
+      drawHandles();
+    }
+    if (e.preventDefault) e.preventDefault();
+    if (d.kind === 'resize') resizeTo(d, dx, dy, e);
+    else if (d.kind === 'padding') padTo(d, dx, dy, e);
+    else if (d.kind === 'gap') gapTo(d, dx, dy);
+    else if (d.kind === 'move') moveTo(d, dx, dy, e);
+    else if (d.kind === 'reorder') reorderTo(d, e);
+  }
+  function resizeTo(d, dx, dy, e) {
+    var sx = /e/.test(d.dir) ? 1 : /w/.test(d.dir) ? -1 : 0;
+    var sy = /s/.test(d.dir) ? 1 : /n/.test(d.dir) ? -1 : 0;
+    var k = e.altKey ? 2 : 1;
+    var dw = sx * dx * k;
+    var dh = sy * dy * k;
+    var snapX = null;
+    var snapY = null;
+    if (!e.altKey) {
+      // The side that moves: the right / bottom one in the flow (it grows that way); a positioned
+      // element's pulled side.
+      var leftSide = sx < 0 && d.pos;
+      var topSide = sy < 0 && d.pos;
+      if (sx) { snapX = snapTo([leftSide ? d.r.l - dw : d.r.r + dw], d.st.xs); if (snapX) dw += leftSide ? -snapX.d : snapX.d; }
+      if (sy) { snapY = snapTo([topSide ? d.r.t - dh : d.r.b + dh], d.st.ys); if (snapY) dh += topSide ? -snapY.d : snapY.d; }
+    }
+    var w = d.w0 + dw;
+    var h = d.h0 + dh;
+    if (e.shiftKey && d.w0 > 0 && d.h0 > 0) {
+      var ratio = d.w0 / d.h0;
+      if (sx && (!sy || Math.abs(dw / d.w0) >= Math.abs(dh / d.h0))) h = w / ratio;
+      else w = h * ratio;
+    }
+    w = Math.max(1, Math.round(w));
+    h = Math.max(1, Math.round(h));
+    // Only what changed is written (a corner pulled sideways sets the width alone); the rest shows as the page has it.
+    var out = [];
+    var back = [];
+    if (w !== Math.round(d.w0)) out.push({ prop: 'width', value: w + 'px' }); else back.push({ prop: 'width', value: null });
+    if (h !== Math.round(d.h0)) out.push({ prop: 'height', value: h + 'px' }); else back.push({ prop: 'height', value: null });
+    if (d.pos) {
+      var mx = e.altKey ? (w - d.w0) / 2 : sx < 0 ? w - d.w0 : 0;
+      var my = e.altKey ? (h - d.h0) / 2 : sy < 0 ? h - d.h0 : 0;
+      if (mx) out.push({ prop: 'left', value: fmt(d.pos.left - mx) }); else back.push({ prop: 'left', value: null });
+      if (my) out.push({ prop: 'top', value: fmt(d.pos.top - my) }); else back.push({ prop: 'top', value: null });
+    }
+    d.out = out;
+    setLive(selected, back.concat(out));
+    drawSelection();
+    drawGuides(selected, d.st, snapX, snapY);
+  }
+  function padTo(d, dx, dy, e) {
+    var delta = d.side === 'top' ? dy : d.side === 'bottom' ? -dy : d.side === 'left' ? dx : -dx;
+    var v = Math.max(0, Math.round(d.v0 + delta)) + 'px';
+    d.out = e.altKey ? [{ prop: 'padding', value: v }] : [{ prop: 'padding-' + d.side, value: v }];
+    // Alt let go: the page's own padding back first (the shorthand, then each side as it was).
+    if (!e.altKey && d.alt) setLive(selected, [{ prop: 'padding', value: null }].concat(SIDES.map(function (s) { return { prop: 'padding-' + s, value: null }; })));
+    d.alt = !!e.altKey;
+    setLive(selected, d.out);
+    drawSelection();
+    shade(d.side, e.altKey);
+  }
+  function gapTo(d, dx, dy) {
+    var v = Math.max(0, Math.round(d.gap.v0 + (d.gap.axis === 'x' ? dx : dy)));
+    d.out = [{ prop: d.gap.prop, value: v + 'px' }];
+    setLive(selected, d.out);
+    drawSelection();
+    clearGuides();
+    var g = d.gap;
+    var cx = (g.l + g.r) / 2;
+    var cy = (g.t + g.b) / 2;
+    if (g.axis === 'x') redline(cx - v / 2, cy, cx + v / 2, cy, v, guides);
+    else redline(cx, cy - v / 2, cx, cy + v / 2, v, guides);
+  }
+  function moveTo(d, dx, dy, e) {
+    // Shift keeps to one axis.
+    if (e.shiftKey) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
+    var r = d.r;
+    var snapX = snapTo([r.l + dx, (r.l + r.r) / 2 + dx, r.r + dx], d.st.xs);
+    var snapY = snapTo([r.t + dy, (r.t + r.b) / 2 + dy, r.b + dy], d.st.ys);
+    if (snapX && !(e.shiftKey && !dx)) dx += snapX.d; else snapX = null;
+    if (snapY && !(e.shiftKey && !dy)) dy += snapY.d; else snapY = null;
+    var out = [];
+    var left = Math.round((d.pos.left + dx) * 100) / 100;
+    var top = Math.round((d.pos.top + dy) * 100) / 100;
+    if (left !== Math.round(d.pos.left * 100) / 100) out.push({ prop: 'left', value: fmt(left) });
+    if (top !== Math.round(d.pos.top * 100) / 100) out.push({ prop: 'top', value: fmt(top) });
+    d.out = out;
+    setLive(selected, [{ prop: 'left', value: fmt(left) }, { prop: 'top', value: fmt(top) }]);
+    drawSelection();
+    drawGuides(selected, d.st, snapX, snapY);
+  }
+  // Reorder: which sibling the element would go before (null: last), from the pointer and the parent's flow.
+  function slotOf(d, x, y) {
+    var pcs = d.pcs;
+    var grid = isGridD(pcs.display);
+    var wrap = !grid && /wrap/.test(String(pcs.flexWrap || '')) && !/nowrap/.test(String(pcs.flexWrap || ''));
+    var dir = String(pcs.flexDirection || 'row');
+    var sibs = flowKids(d.parent).filter(function (c) { return c !== selected; });
+    for (var i = 0; i < sibs.length; i++) {
+      var r = rectOf(sibs[i]);
+      var cx = (r.l + r.r) / 2;
+      var cy = (r.t + r.b) / 2;
+      var hit;
+      if (grid || wrap) hit = y < r.t || (y <= r.b && x < cx);
+      else if (/column/.test(dir)) hit = /reverse/.test(dir) ? y > cy : y < cy;
+      else hit = /reverse/.test(dir) ? x > cx : x < cx;
+      if (hit) return { before: sibs[i], sibs: sibs };
+    }
+    return { before: null, sibs: sibs };
+  }
+  function reorderTo(d, e) {
+    var r = d.r;
+    if (!ghost) ghost = layer('border:1px dashed #7AA2F7;background:rgba(122,162,247,0.16);border-radius:2px;');
+    ghost.setAttribute('data-oide-ghost', '');
+    ghost.style.left = (r.l + e.clientX - d.x0) + 'px';
+    ghost.style.top = (r.t + e.clientY - d.y0) + 'px';
+    ghost.style.width = r.w + 'px';
+    ghost.style.height = r.h + 'px';
+    ghost.style.display = 'block';
+    var s = slotOf(d, e.clientX, e.clientY);
+    d.slot = s;
+    if (!dropLine) dropLine = layer('background:#7AA2F7;border-radius:1px;');
+    dropLine.setAttribute('data-oide-drop-line', '');
+    var col = !isGridD(d.pcs.display) && /column/.test(String(d.pcs.flexDirection || ''));
+    var ref = s.before ? rectOf(s.before) : s.sibs.length ? rectOf(s.sibs[s.sibs.length - 1]) : rectOf(d.parent);
+    var edge = s.before ? (col ? ref.t : ref.l) - 2 : col ? ref.b + 1 : ref.r + 1;
+    if (col) { dropLine.style.left = ref.l + 'px'; dropLine.style.top = edge + 'px'; dropLine.style.width = ref.w + 'px'; dropLine.style.height = '2px'; }
+    else { dropLine.style.left = edge + 'px'; dropLine.style.top = ref.t + 'px'; dropLine.style.width = '2px'; dropLine.style.height = ref.h + 'px'; }
+    dropLine.style.display = 'block';
+  }
+  function cancelDrag() {
+    drag = null;
+    clearGuides();
+    shade(null);
+    if (ghost) ghost.style.display = 'none';
+    if (dropLine) dropLine.style.display = 'none';
+    gapHandles.forEach(function (g) { g.style.background = ''; });
+  }
+  function postEdit(action, styles) {
+    if (!selected || !styles || !styles.length) return;
+    var m = { type: 'oide-canvas-edit', action: action, selector: selectorOf(selected), page: page(), styles: styles };
+    var s = map === 'on' ? srcOf(selected) : null;
+    if (s) m.src = s.src;
+    post(m);
+  }
+  function finishDrag(e) {
+    var d = drag;
+    cancelDrag();
+    if (!d || d.kind === 'press') return;
+    dragged = true;
+    if (e) { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); }
+    if (d.kind === 'reorder') {
+      var s = d.slot;
+      if (!s) return;
+      // Where it already is: nothing to do.
+      var at = s.sibs.filter(function (c) { return selected.compareDocumentPosition(c) & 4; })[0] || null;
+      if (at === s.before) return;
+      var m = { type: 'oide-canvas-reorder', selector: selectorOf(selected), page: page(), before: s.before ? { tag: tagOf(s.before), label: layerName(s.before).slice(0, 80) } : null };
+      var me = map === 'on' ? selected.getAttribute('data-oide-src') : null;
+      if (me && me.length <= 600) m.src = me;
+      var ref = map === 'on' ? (s.before || d.parent).getAttribute('data-oide-src') : null;
+      if (ref && ref.length <= 600) { if (s.before) m.beforeSrc = ref; else m.intoSrc = ref; }
+      post(m);
+      return;
+    }
+    if (d.out && d.out.length) {
+      postEdit(d.kind, d.out);
+      drawSelection();
+      post(infoOf(selected));
+    }
+  }
+  function onUp(e) { if (drag) finishDrag(e); }
+  // Arrow keys: 1px (Shift: 10) by margin in the flow, by left / top when positioned.
+  function nudge(key, step) {
+    var cs = window.getComputedStyle(selected);
+    var dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+    var dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+    var styles;
+    if (positioned(cs)) {
+      var o = offsetOf(selected, cs);
+      styles = dx ? [{ prop: 'left', value: fmt(o.left + dx) }] : [{ prop: 'top', value: fmt(o.top + dy) }];
+    } else styles = dx ? [{ prop: 'margin-left', value: fmt(pxv(cs.marginLeft) + dx) }] : [{ prop: 'margin-top', value: fmt(pxv(cs.marginTop) + dy) }];
+    setLive(selected, styles);
+    drawSelection();
+    postEdit('nudge', styles);
+    post(infoOf(selected));
+  }
+
+  // ---- multiple selection (Shift+click, Shift+click in Layers)
+  function toggleMulti(el) {
+    if (!usable(el)) return;
+    if (!selected) { selectEl(el); return; }
+    var i = extras.indexOf(el);
+    if (el === selected) {
+      if (!extras.length) return;
+      selected = extras.pop();
+    } else if (i !== -1) extras.splice(i, 1);
+    else if (extras.length < 49) { extras.push(selected); selected = el; }
+    else return;
+    endMeasure();
+    if (selHover) selHover.style.display = 'none';
+    drawSelection();
+    post(infoOf(selected));
+    postMulti();
+  }
+  function multiItem(el) {
+    var cs = window.getComputedStyle(el);
+    var r = el.getBoundingClientRect();
+    var o = positioned(cs) ? offsetOf(el, cs) : { left: 0, top: 0 };
+    var it = { selector: selectorOf(el), tag: tagOf(el), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, position: String(cs.position || 'static').slice(0, 20), left: num(o.left), top: num(o.top) };
+    var s = map === 'on' ? el.getAttribute('data-oide-src') : null;
+    if (s && s.length <= 600) it.src = s;
+    var ni = treeOn ? treeEls.indexOf(el) : -1;
+    if (ni >= 0) it.node = ni;
+    return it;
+  }
+  function postMulti() {
+    var els = selected && extras.length ? extras.concat([selected]) : [];
+    var m = { type: 'oide-multi-selected', page: page(), items: els.map(multiItem) };
+    var p = els.length ? els[0].parentElement : null;
+    if (p && p !== document.documentElement && els.every(function (x) { return x.parentElement === p; })) {
+      var pcs = window.getComputedStyle(p);
+      m.parent = { selector: selectorOf(p), tag: tagOf(p), display: String(pcs.display || '').slice(0, 300), flexDirection: String(pcs.flexDirection || '').slice(0, 300), flexWrap: String(pcs.flexWrap || '').slice(0, 300) };
+      var ps = map === 'on' ? p.getAttribute('data-oide-src') : null;
+      if (ps && ps.length <= 600) m.parent.src = ps;
+    }
+    post(m);
   }
 
   function setVars(list) {
@@ -1014,6 +1643,9 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else if (!scrollTimer) scrollTimer = setTimeout(reportScroll, 150);
   });
   document.addEventListener('mousemove', onMove, true);
+  // Before swallow: a press on a handle or the selection starts a canvas gesture.
+  document.addEventListener('mousedown', onDown, true);
+  document.addEventListener('mouseup', onUp, true);
   document.addEventListener('pointerdown', swallow, true);
   document.addEventListener('mousedown', swallow, true);
   document.addEventListener('mouseup', swallow, true);
@@ -1022,7 +1654,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   document.addEventListener('focusout', function (e) { if (editing && e.target === editing) commitText(); }, true);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('keyup', onKeyUp, true);
-  window.addEventListener('blur', endMeasure);
+  window.addEventListener('blur', function () { endMeasure(); if (drag) finishDrag(null); });
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
   // React designs render after load: draw the pins again once the page has settled.

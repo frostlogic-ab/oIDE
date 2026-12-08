@@ -1170,6 +1170,12 @@ export const TELEMETRY_EVENTS = {
       "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename) and hide elements in the preview, and which actions do they use? Never the elements, their names or the design.",
     props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide']) }),
   }),
+  design_canvas_action: def({
+    from: 'renderer',
+    question:
+      "Do people move and resize design elements directly on the canvas (resize handles, padding and gap handles, drag to reorder, moving positioned elements and arrow-key nudges) and align or distribute a multiple selection, and which gestures do they use? Never the elements, values or the design.",
+    props: z.object({ action: z.enum(['resize', 'padding', 'gap', 'reorder', 'move', 'align', 'distribute']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:
