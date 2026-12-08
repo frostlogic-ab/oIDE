@@ -700,6 +700,19 @@ export const ProjectCheck = z.object({
 export type ProjectCheck =z.infer<typeof ProjectCheck>;
 
 /**
+ * How a fresh worktree of a trusted project gets its dependencies (wiki git-worktrees.md › Setup), as
+ * `checks.forProject` reports it for the Autopilot readiness panel: the project's `.oide/setup`; else the
+ * install line for the lockfile in the main checkout (default-setup.ts); else nothing, because the project
+ * turned it off (`"installDependencies": false`) or has no lockfile oIDE knows.
+ */
+export const ProjectSetupInfo = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('declared'), command: z.string().max(4000) }),
+  z.object({ kind: z.literal('lockfile'), lockfile: z.string().max(100), command: z.string().max(300) }),
+  z.object({ kind: z.literal('none'), reason: z.enum(['opted-out', 'no-lockfile']) }),
+]);
+export type ProjectSetupInfo = z.infer<typeof ProjectSetupInfo>;
+
+/**
  * `<repo>/.oide/checks.json`. Its own file, not a field of `config.json`: an older build strips
  * fields it does not know when it rewrites a file. Read only from the project's main checkout, and
  * run only while a person accepted this exact list on this machine.
