@@ -4,7 +4,8 @@
 # Stage 1 installs the workspace and builds the renderer, the React preview runtime and the Node web
 # server. Stage 2 is a slim Node image with git, the built app, the native runtime modules and the
 # bundled language servers. The Claude Code CLI is installed from Anthropic's npm package, unmodified,
-# when you build the image (INSTALL_CLAUDE_CLI); sign in from an oIDE terminal with `claude`.
+# when you build the image (INSTALL_CLAUDE_CLI); sign in from an oIDE terminal with `claude`. Debian's
+# `chromium` renders a design's Export › PNG / PDF (INSTALL_CHROMIUM; ADR 0025, amendment 2026-12-08).
 
 ARG NODE_IMAGE=node:24-bookworm
 
@@ -48,9 +49,13 @@ FROM ${NODE_IMAGE}-slim AS runtime
 ARG INSTALL_CLAUDE_CLI=true
 ARG CLAUDE_CLI_VERSION=latest
 ARG INSTALL_GH=false
+ARG INSTALL_CHROMIUM=true
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl git openssh-client ripgrep tini procps less nano; \
+    if [ "$INSTALL_CHROMIUM" = "true" ]; then \
+      apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji; \
+    fi; \
     if [ "$INSTALL_GH" = "true" ]; then \
       curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg; \
       echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list; \
@@ -67,7 +72,8 @@ ENV NODE_ENV=production \
     OIDE_WEB_PORT=8317 \
     OIDE_USER_DATA=/home/node/.oide-web \
     OIDE_WEB_START_PATH=/workspace \
-    OIDE_WEB_LANGUAGE_SERVERS=/app/language-servers/node_modules
+    OIDE_WEB_LANGUAGE_SERVERS=/app/language-servers/node_modules \
+    OIDE_WEB_CHROMIUM_SANDBOX=off
 
 # `node` (uid 1000) owns its home (Claude Code sign-in, git config, oIDE's profile) and /workspace.
 RUN mkdir -p /workspace /home/node/.oide-web && chown -R node:node /workspace /home/node
