@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { ArtifactMeta } from '@oide/protocol';
-import { Button } from '@oide/ui';
+import { Button, Icon } from '@oide/ui';
 import { oide } from '../../lib/bridge';
 import { trackArtifactVariants } from '../../lib/telemetry';
 import { PageNotice } from './Comments';
@@ -52,7 +52,8 @@ export function Variations({ meta, variants, currentHtml, width, used, busy, use
     return (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <Button size={28} variant="ghost" onClick={() => setComparing(null)}>
+          <Button size={28} onClick={() => setComparing(null)}>
+            <Icon name="chevron-left" size={14} />
             Back to variations
           </Button>
           <h3 className="m-0 flex-1 min-w-0 text-[13px] font-normal text-ink-2 truncate">
