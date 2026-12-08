@@ -94,7 +94,6 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       for (const m of frameMessages(edits.map((edit) => ({ edit, value: edit.value })))) post(m);
       if (!opts?.preview) record(edits);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [post, record],
   );
 
@@ -109,7 +108,6 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       }
       record([edit]);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [meta.id, post, record],
   );
 

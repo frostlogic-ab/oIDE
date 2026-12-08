@@ -284,7 +284,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
             </p>
           )}
           {edit ? (
-            <DesignEditor sel={sel} blocked={edit.blocked} onStyle={edit.onStyle} fonts={edit.fonts} swatches={edit.swatches} />
+            <DesignEditor sel={sel} blocked={edit.blocked} onStyle={edit.onStyle} fonts={edit.fonts} swatches={edit.swatches} styles={styles} />
           ) : (
           <>
           <Section title="Layout">

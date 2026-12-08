@@ -258,12 +258,14 @@ export interface ColourFieldProps {
   alpha?: boolean;
   /** The page's colours (`#RRGGBB`), offered as swatches. */
   swatches?: readonly string[];
+  /** The design's variables that hold this colour (Styles), named first. */
+  vars?: readonly string[];
   disabled?: boolean;
   onCommit: (hex: string) => void;
   onPreview?: (hex: string) => void;
 }
 
-export function ColourField({ name, value, alpha, swatches = [], disabled, onCommit, onPreview }: ColourFieldProps) {
+export function ColourField({ name, value, alpha, swatches = [], vars = [], disabled, onCommit, onPreview }: ColourFieldProps) {
   const hex = cssHex(value);
   const rgb = hex ? hexPart(hex) : '#000000';
   const pct = alphaOf(hex);
@@ -283,6 +285,15 @@ export function ColourField({ name, value, alpha, swatches = [], disabled, onCom
   }, [hex, onCommit]);
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
+      {vars.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {vars.slice(0, 3).map((v) => (
+            <span key={v} className="h-[18px] px-1 rounded-[4px] border border-line-3 bg-card font-mono text-[11px] text-link" title={`The variable ${v} holds this colour`}>
+              var({v})
+            </span>
+          ))}
+        </div>
+      )}
       <div className="flex items-center gap-1.5 min-w-0">
         <input
           ref={picker}
@@ -391,8 +402,7 @@ export function AlignGrid({ direction, justify, align, disabled, onPick }: { dir
 }
 
 type Sides = { top: number; right: number; bottom: number; left: number };
-const SIDES = ['top', 'right', 'bottom', 'left'] as const;
-export type Side = (typeof SIDES)[number];
+export type Side = 'top' | 'right' | 'bottom' | 'left';
 
 /**
  * Margin › padding › content as a box, each side a small field. Alt held while applying a side sets

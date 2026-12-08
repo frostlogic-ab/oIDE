@@ -11,6 +11,7 @@ import { cn } from '@oide/ui';
 import { AlignGrid, ChoiceButtons, ColourField, cornersOf, NumberField, SelectField, SpacingBox, splitNumber, TextValueField, type Side } from './DesignEditFields';
 import { gapOf, isTransparent, sizeLabel } from './designInspect';
 import type { DesignEditSection } from './designEdits';
+import { textStyleFor, textStyleLabel, variablesForColour, type DesignStyles } from './model';
 
 export type StyleChange = [prop: string, value: string];
 
@@ -24,6 +25,8 @@ export interface DesignEditorProps {
   fonts: readonly string[];
   /** The page's colours, as swatches. */
   swatches: readonly string[];
+  /** The design's scanned styles: colour fields name the variables holding their colour, Text its text style. */
+  styles?: DesignStyles | null;
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -103,7 +106,7 @@ const TEXT_ALIGN = [
 const CORNERS = ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'] as const;
 const CORNER_LABELS = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
 
-export function DesignEditor({ sel, blocked, onStyle, fonts, swatches }: DesignEditorProps) {
+export function DesignEditor({ sel, blocked, onStyle, fonts, swatches, styles = null }: DesignEditorProps) {
   const s = sel.style;
   const off = !!blocked;
   const flex = isFlex(s.display);
@@ -115,6 +118,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches }: DesignE
   const preview = (section: DesignEditSection, prop: string) => (value: string) => onStyle(section, [[prop, value]], { preview: true });
   const direction = s.flexDirection ?? 'row';
   const borderWidth = sel.box.border.top;
+  const textStyle = sel.text ? textStyleFor(styles, s) : undefined;
 
   const spacing = (box: 'margin' | 'padding', side: Side | 'all', value: string) => set('spacing', side === 'all' ? box : `${box}-${side}`, value);
 
@@ -184,6 +188,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches }: DesignE
       {sel.text && (
         <Section title="Text">
           {sel.textOnly && <p className="m-0 text-[11.5px] text-ink-3">Double-click the text in the preview to edit it.</p>}
+          {textStyle && <span className="text-[11.5px] text-ink-3">Style <span className="font-mono text-ink">{textStyleLabel(textStyle)}</span></span>}
           <TextValueField name="Font family" value={s.fontFamily ?? ''} list={fontsId} disabled={off} onCommit={(v) => set('text', 'font-family', v)} />
           <datalist id={fontsId}>
             {fonts.map((f) => (
@@ -197,7 +202,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches }: DesignE
             <NumberField label="Letter" name="Letter spacing" value={s.letterSpacing === 'normal' || !s.letterSpacing ? '0px' : s.letterSpacing} step={0.1} disabled={off} onCommit={(v) => set('text', 'letter-spacing', v)} onPreview={preview('text', 'letter-spacing')} />
           </Row>
           <ChoiceButtons name="Text align" value={TEXT_ALIGN.find((a) => a.value === (s.textAlign === 'start' ? 'left' : s.textAlign === 'end' ? 'right' : s.textAlign))?.value} options={TEXT_ALIGN} disabled={off} onChange={(v) => set('text', 'text-align', v)} />
-          <ColourField name="Text colour" value={s.color} swatches={swatches} disabled={off} onCommit={(v) => set('text', 'color', v)} onPreview={preview('text', 'color')} />
+          <ColourField name="Text colour" value={s.color} vars={variablesForColour(styles, s.color)} swatches={swatches} disabled={off} onCommit={(v) => set('text', 'color', v)} onPreview={preview('text', 'color')} />
         </Section>
       )}
 
@@ -212,7 +217,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches }: DesignE
         }
       >
         {s.backgroundImage && <span className="text-[11.5px] text-ink-3 font-mono break-words">{s.backgroundImage}</span>}
-        <ColourField name="Fill" value={isTransparent(s.backgroundColor) ? undefined : s.backgroundColor} alpha swatches={swatches} disabled={off} onCommit={(v) => set('fill', 'background-color', v)} onPreview={preview('fill', 'background-color')} />
+        <ColourField name="Fill" value={isTransparent(s.backgroundColor) ? undefined : s.backgroundColor} vars={isTransparent(s.backgroundColor) ? [] : variablesForColour(styles, s.backgroundColor)} alpha swatches={swatches} disabled={off} onCommit={(v) => set('fill', 'background-color', v)} onPreview={preview('fill', 'background-color')} />
       </Section>
 
       <Section title="Stroke">
