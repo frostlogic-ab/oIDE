@@ -1929,6 +1929,166 @@ describe('Layers panel (designs)', () => {
       detach();
     }
   });
+  it('Shift+click adds a row to the selection, and every selected row shows as selected', async () => {
+    const { frame, toFrame } = await openLayers();
+    fireEvent.click(row(/^hero, frame/));
+    post(selected(2, { selector: 'body > section#hero' }), frame.contentWindow);
+    fireEvent.click(row(/^pricing, frame/), { shiftKey: true });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-node', index: 4, src: 'index.html:160', add: true }, '*');
+    const it = (node: number, x: number) => ({ selector: `s${node}`, tag: 'section', src: TREE.nodes[node]!.src, node, rect: { x, y: 0, w: 10, h: 10 }, position: 'static', left: 0, top: 0 });
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [it(2, 0), it(4, 20)], parent: { selector: 'body', tag: 'body', display: 'block', flexDirection: 'row', flexWrap: 'nowrap' } }, frame.contentWindow);
+    expect(row(/^hero, frame/).getAttribute('aria-selected')).toBe('true');
+    expect(row(/^pricing, frame/).getAttribute('aria-selected')).toBe('true');
+    expect(within(layers()).getByRole('tree').getAttribute('aria-multiselectable')).toBe('true');
+  });
+});
+
+describe('Move and resize on the canvas (designs)', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const designPanel = () => screen.getByRole('complementary', { name: 'Design' });
+  const NO_BOX = { top: 0, right: 0, bottom: 0, left: 0 };
+  const selected = (extra: Record<string, unknown> = {}) => ({
+    type: 'oide-selected',
+    selector: 'main > div.card',
+    tag: 'div',
+    text: 'Card',
+    page: 'index.html',
+    rect: { x: 100, y: 100, w: 200, h: 120 },
+    viewport: { w: 1000, h: 700 },
+    box: { margin: NO_BOX, padding: NO_BOX, border: NO_BOX },
+    style: { display: 'block' },
+    path: [{ tag: 'main', label: '' }],
+    nav: { parent: true, child: false, prev: false, next: false },
+    src: 'index.html:30',
+    parent: { display: 'block', flexDirection: 'row' },
+    inline: { width: '', height: '', flex: '' },
+    ...extra,
+  });
+  const item = (n: number, x: number, extra: Record<string, unknown> = {}) => ({ selector: `.row > p:nth-of-type(${n})`, tag: 'p', src: `index.html:${n}00`, rect: { x, y: 0, w: 100, h: 40 }, position: 'static', left: 0, top: 0, ...extra });
+
+  async function onCanvas(sel = selected()) {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    post(sel, frame.contentWindow);
+    return { viewer, frame, toFrame };
+  }
+
+  it('a resize from the frame is a pending edit; Ctrl+Z reverts it, Ctrl+S saves it', async () => {
+    const { viewer, frame, toFrame } = await onCanvas();
+    post({ type: 'oide-canvas-edit', action: 'resize', selector: 'main > div.card', page: 'index.html', src: 'index.html:30', styles: [{ prop: 'width', value: '240px' }] }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:30', styles: [{ prop: 'width', value: '240px' }] }, '*');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_canvas_action', props: { action: 'resize' } });
+
+    toFrame.mockClear();
+    fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:30', styles: [{ prop: 'width', value: null }] }, '*');
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+
+    // Again, and a gap dragged on the frame's flex row: Ctrl+S writes both.
+    post({ type: 'oide-canvas-edit', action: 'resize', selector: 'main > div.card', page: 'index.html', src: 'index.html:30', styles: [{ prop: 'width', value: '240px' }] }, frame.contentWindow);
+    post({ type: 'oide-canvas-edit', action: 'gap', selector: 'main > div.row', page: 'index.html', src: 'index.html:60', styles: [{ prop: 'gap', value: '24px' }] }, frame.contentWindow);
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toEqual({
+      id: 'a-site',
+      baseVersion: 3,
+      edits: [
+        { kind: 'style', src: 'index.html:30', prop: 'width', value: '240px' },
+        { kind: 'style', src: 'index.html:60', prop: 'gap', value: '24px' },
+      ],
+    });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_canvas_action', props: { action: 'gap' } });
+  });
+
+  it('a resize sets the Size mode to Fixed: a flex: 1 along the flex parent goes', async () => {
+    const { frame, toFrame } = await onCanvas(selected({ parent: { display: 'flex', flexDirection: 'row' }, inline: { width: '', height: '', flex: '1' } }));
+    post({ type: 'oide-canvas-edit', action: 'resize', selector: 'main > div.card', page: 'index.html', src: 'index.html:30', styles: [{ prop: 'width', value: '240px' }] }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:30', styles: [{ prop: 'width', value: '240px' }, { prop: 'flex', value: null }] }, '*');
+  });
+
+  it('while the edits wait on a conflict a canvas gesture is put back in the frame', async () => {
+    const { viewer, frame, toFrame } = await onCanvas();
+    act(() => useArtifactDrafts.getState().setDesign('a-site', { baseVersion: 2, steps: [{ edits: [{ src: 'index.html:6', writable: true, selector: 'h2', page: 'index.html', kind: 'style', prop: 'color', value: 'red', section: 'fill' }] }], redo: [] }));
+    toFrame.mockClear();
+    post({ type: 'oide-canvas-edit', action: 'padding', selector: 'main > div.card', page: 'index.html', src: 'index.html:30', styles: [{ prop: 'padding-left', value: '24px' }] }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:30', styles: [{ prop: 'padding-left', value: null }] }, '*');
+    expect(useArtifactDrafts.getState().design['a-site']?.steps).toHaveLength(1);
+    expect(within(viewer).getByText(/choose Keep mine or Use theirs/)).toBeTruthy();
+  });
+
+  it('an arrow key the frame refused on an auto margin says why, and makes no edit', async () => {
+    const { frame } = await onCanvas();
+    post({ type: 'oide-canvas-refused', reason: 'auto-margin' }, frame.contentWindow);
+    expect(useUi.getState().toasts.some((t) => /margin on that side is auto/.test(t.message))).toBe(true);
+    expect(useArtifactDrafts.getState().design['a-site']).toBeUndefined();
+  });
+
+  it('a reorder drag in the frame is a move, saved with Ctrl+S', async () => {
+    const { viewer, frame, toFrame } = await onCanvas();
+    post({ type: 'oide-canvas-reorder', selector: 'main > div.card', page: 'index.html', src: 'index.html:30', beforeSrc: 'index.html:120', before: { tag: 'div', label: 'plans' } }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'move', src: 'index.html:30', beforeSrc: 'index.html:120' }, '*');
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toMatchObject({ edits: [{ kind: 'move', src: 'index.html:30', beforeSrc: 'index.html:120' }] });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_canvas_action', props: { action: 'reorder' } });
+  });
+
+  it("Align left on two flex children sets the container's align-items", async () => {
+    const { viewer, frame, toFrame } = await onCanvas();
+    post(
+      { type: 'oide-multi-selected', page: 'index.html', items: [item(1, 0), item(2, 0, { rect: { x: 40, y: 50, w: 100, h: 40 } })], parent: { selector: 'main > div.row', tag: 'div', src: 'index.html:60', display: 'flex', flexDirection: 'column', flexWrap: 'nowrap' } },
+      frame.contentWindow,
+    );
+    const bar = within(designPanel()).getByRole('toolbar', { name: 'Align and distribute' });
+    expect(within(designPanel()).getByText('2 selected')).toBeTruthy();
+    // Two: nothing to distribute yet.
+    expect(within(bar).getByRole('button', { name: 'Distribute vertically' }).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Align left' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:60', styles: [{ prop: 'align-items', value: 'flex-start' }] }, '*');
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toMatchObject({ edits: [{ kind: 'style', src: 'index.html:60', prop: 'align-items', value: 'flex-start' }] });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_canvas_action', props: { action: 'align' } });
+  });
+
+  it('Distribute horizontally on absolute children sets their left values', async () => {
+    const { frame, toFrame } = await onCanvas();
+    const abs = (n: number, x: number, left: number) => item(n, x, { position: 'absolute', left, rect: { x, y: 0, w: 40, h: 40 } });
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [abs(1, 0, 0), abs(2, 50, 50), abs(3, 230, 230), abs(4, 300, 300)] }, frame.contentWindow);
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Distribute horizontally' }));
+    // 0..40 and 300..340 stay; 180 of space between the four boxes: three gaps of 60.
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:200', styles: [{ prop: 'left', value: '100px' }] }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:300', styles: [{ prop: 'left', value: '200px' }] }, '*');
+    expect(useArtifactDrafts.getState().design['a-site']?.steps).toHaveLength(1);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_canvas_action', props: { action: 'distribute' } });
+  });
+
+  it('a mixed selection disables Align and Distribute with the reason', async () => {
+    const { frame, toFrame } = await onCanvas();
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [item(1, 0), item(2, 120, { position: 'absolute' })] }, frame.contentWindow);
+    const reason = 'The selection mixes positioned (absolute) elements with elements in the flow: arrange them separately.';
+    expect(within(designPanel()).getByText(reason)).toBeTruthy();
+    const left = within(designPanel()).getByRole('button', { name: 'Align left' });
+    expect(left.getAttribute('aria-disabled')).toBe('true');
+    toFrame.mockClear();
+    fireEvent.click(left);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-apply-style' }), '*');
+    expect(useUi.getState().toasts.some((t) => t.message === reason)).toBe(true);
+    // Back to one: the section goes.
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [] }, frame.contentWindow);
+    expect(within(designPanel()).queryByRole('toolbar', { name: 'Align and distribute' })).toBeNull();
+  });
 });
 
 describe('Insert tools and Assets (designs)', () => {

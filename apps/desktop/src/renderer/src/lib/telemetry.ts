@@ -218,6 +218,15 @@ export function trackDesignInsert(what: DesignInsertWhat): void {
   send({ type: 'event', name: 'design_insert', props: { what } });
 }
 
+/** A gesture on the design canvas (`design_canvas_action`). */
+export type DesignCanvasAction = 'resize' | 'padding' | 'gap' | 'reorder' | 'move' | 'align' | 'distribute';
+
+/** One canvas gesture: a handle dragged, an element moved or reordered, a selection aligned or distributed. Never the element, values or the design. */
+export function trackDesignCanvasAction(action: DesignCanvasAction): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_canvas_action', props: { action } });
+}
+
 /**
  * Design panel direct edits leaving the pending list: saved, discarded, or sent to the agent as a
  * request; one event per section with how many edits (bucketed). Never the values, elements or design.

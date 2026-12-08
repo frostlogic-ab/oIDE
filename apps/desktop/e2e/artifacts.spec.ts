@@ -753,6 +753,164 @@ test("Design panel on a Tailwind React design: a button's fill becomes its bg-* 
   await expect.poll(() => button.evaluate((el) => el.className), { timeout: 20_000 }).toContain('bg-indigo-600');
 });
 
+test('Canvas: resizing a card by its corner and dragging the gap of a flex row, then Ctrl+S, writes width and gap into index.html', async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const html = [
+    '<!doctype html>',
+    '<html>',
+    '<body style="margin: 0">',
+    '  <main style="padding: 40px">',
+    '    <div class="card" style="padding: 16px; background: #E6E8EB">Card</div>',
+    '    <div class="row" style="display: flex; gap: 8px; margin-top: 40px">',
+    '      <span>One</span>',
+    '      <span>Two</span>',
+    '    </div>',
+    '  </main>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+  const made = await page.evaluate(async (content) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    return (await oide.invoke('artifacts.create', { title: 'E2E canvas', kind: 'design', location: 'app-data', content })) as { id: string; entry: string };
+  }, html);
+  await page.getByRole('button', { name: /E2E canvas/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E canvas (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const card = frame.locator('.card');
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  await card.click();
+  await expect(page.getByRole('complementary', { name: 'Design' })).toBeVisible();
+  /** Drag from the centre of `from` by (dx, dy) page pixels, in steps, as a person would. */
+  const dragBy = async (from: ReturnType<typeof frame.locator>, dx: number, dy: number) => {
+    const b = (await from.boundingBox())!;
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  // The bottom-right corner, pulled 160px left: a narrower card, shown at once.
+  await dragBy(frame.locator('[data-oide-handle="se"]'), -160, 0);
+  await expect.poll(() => card.evaluate((el) => (el as HTMLElement).style.width)).toMatch(/^\d+px$/);
+  const width = await card.evaluate((el) => (el as HTMLElement).style.width);
+  await expect(viewer.getByText('Unsaved changes')).toBeVisible();
+
+  // The row: its gap handle sits between One and Two.
+  const row = frame.locator('.row');
+  const rb = (await row.boundingBox())!;
+  await row.click({ position: { x: rb.width - 8, y: rb.height / 2 } });
+  await expect(frame.locator('[data-oide-handle="gap-0"]')).toBeVisible();
+  await dragBy(frame.locator('[data-oide-handle="gap-0"]'), 40, 0);
+  await expect.poll(() => row.evaluate((el) => (el as HTMLElement).style.gap)).not.toBe('8px');
+  const gap = await row.evaluate((el) => (el as HTMLElement).style.gap);
+  await page.screenshot({ path: join(shots, 'artifact-design-canvas.png') });
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E canvas as v2/)).toBeVisible();
+  const text = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      return ((await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string }).data;
+    },
+    { id: made.id, entry: made.entry },
+  );
+  // Merged into each style attribute, the rest kept; a corner pulled sideways sets the width alone.
+  expect(text).toContain(`<div class="card" style="padding: 16px; background: #E6E8EB; width: ${width};">Card</div>`);
+  expect(text).toContain(`<div class="row" style="display: flex; gap: ${gap}; margin-top: 40px;">`);
+  expect(Number.parseFloat(width)).toBeLessThan(900);
+  expect(Number.parseFloat(gap)).toBeGreaterThan(8);
+});
+
+test('Canvas: dragging a button to reorder it in a flex row, and dragging an absolute badge held by right, then Ctrl+S, writes the move and right into index.html', async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const html = [
+    '<!doctype html>',
+    '<html>',
+    '<body style="margin: 0">',
+    '  <main style="padding: 40px; position: relative">',
+    '    <div class="row" style="display: flex; gap: 16px">',
+    '      <button class="a">Alpha</button>',
+    '      <button class="b">Beta</button>',
+    '      <button class="c">Gamma</button>',
+    '    </div>',
+    '    <div class="badge" style="position: absolute; top: 8px; right: 16px; padding: 4px">New</div>',
+    '  </main>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+  const made = await page.evaluate(async (content) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    return (await oide.invoke('artifacts.create', { title: 'E2E canvas drag', kind: 'design', location: 'app-data', content })) as { id: string; entry: string };
+  }, html);
+  await page.getByRole('button', { name: /E2E canvas drag/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E canvas drag (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const alpha = frame.locator('button.a');
+  await expect(alpha).toBeVisible({ timeout: 20_000 });
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  await alpha.click();
+  await expect(page.getByRole('complementary', { name: 'Design' })).toBeVisible();
+  const centre = async (l: ReturnType<typeof frame.locator>) => {
+    const b = (await l.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  /** A press on `from`, moved in steps to (x, y), and let go: as a person drags. */
+  const dragTo = async (from: { x: number; y: number }, x: number, y: number, during?: () => Promise<void>) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + (x - from.x) / 3, from.y + (y - from.y) / 3, { steps: 4 });
+    await page.mouse.move(x, y, { steps: 6 });
+    await during?.();
+    await page.mouse.up();
+  };
+  // Alpha past Beta's centre, before Gamma's: between them. A ghost and an insertion line follow.
+  const a = await centre(alpha);
+  const b = await centre(frame.locator('button.b'));
+  const c = await centre(frame.locator('button.c'));
+  await dragTo(a, (b.x + c.x) / 2, a.y, async () => {
+    await expect(frame.locator('[data-oide-ghost]')).toBeVisible();
+    await expect(frame.locator('[data-oide-drop-line]')).toBeVisible();
+  });
+  // Live in the frame before anything is saved.
+  await expect.poll(() => frame.locator('.row button').allTextContents()).toEqual(['Beta', 'Alpha', 'Gamma']);
+  await expect(viewer.getByText('Unsaved changes')).toBeVisible();
+
+  // The badge is held by right: 16px; dragged 60px left, it moves (right grows), never stretches.
+  const badge = frame.locator('.badge');
+  await badge.click();
+  const before = (await badge.boundingBox())!;
+  const start = await centre(badge);
+  await dragTo(start, start.x - 60, start.y);
+  await expect.poll(async () => (await badge.boundingBox())!.x).toBeLessThan(before.x - 20);
+  expect(Math.abs((await badge.boundingBox())!.width - before.width)).toBeLessThan(1);
+  const right = await badge.evaluate((el) => (el as HTMLElement).style.right);
+  expect(right).not.toBe('16px');
+  expect(await badge.evaluate((el) => (el as HTMLElement).style.left)).toBe('');
+  await page.screenshot({ path: join(shots, 'artifact-design-canvas-drag.png') });
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E canvas drag as v2/)).toBeVisible();
+  const text = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      return ((await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string }).data;
+    },
+    { id: made.id, entry: made.entry },
+  );
+  expect(text.indexOf('>Beta<')).toBeLessThan(text.indexOf('>Alpha<'));
+  expect(text.indexOf('>Alpha<')).toBeLessThan(text.indexOf('>Gamma<'));
+  expect(text).toContain(`<div class="badge" style="position: absolute; top: 8px; right: ${right}; padding: 4px;">New</div>`);
+});
+
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
   const { page } = ctx;
   await openArtifacts(page);

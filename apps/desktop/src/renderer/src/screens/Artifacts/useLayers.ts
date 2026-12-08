@@ -9,7 +9,7 @@
  * Design panel's. The eye hides an element in the preview only (`oide-hide`): never an edit.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { LayersAction, PreviewSelected, PreviewSourceMap, PreviewTool, PreviewTree } from '@oide/protocol';
+import type { LayersAction, PreviewMultiSelected, PreviewSelected, PreviewSourceMap, PreviewTool, PreviewTree } from '@oide/protocol';
 import { trackDesignLayersAction, type DesignLayersAction } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { isReactSrc, type StructureOp } from './designEdits';
@@ -24,6 +24,8 @@ export interface LayersOptions {
   pickable: boolean;
   post: (msg: unknown) => void;
   selection: PreviewSelected | null;
+  /** The Shift+click selection (its rows are selected too). */
+  multi?: PreviewMultiSelected | null;
   /** Drop the selection (its element was deleted). */
   onDeselect: () => void;
   page: string;
@@ -38,7 +40,7 @@ function withId(op: StructureOp, id: string): StructureOp {
   return op.op === 'duplicate' || op.op === 'wrap' ? { ...op, newId: id } : op;
 }
 
-export function useLayers({ open, onOpen, pickable, post, selection, onDeselect, page, map, design, tool, onTool }: LayersOptions) {
+export function useLayers({ open, onOpen, pickable, post, selection, multi = null, onDeselect, page, map, design, tool, onTool }: LayersOptions) {
   const [tree, setTree] = useState<PreviewTree | null>(null);
   /** A row was picked here: the frame's answer is the Select tool's selection even before the tool shows as on. */
   const expectSelect = useRef(false);
@@ -68,12 +70,13 @@ export function useLayers({ open, onOpen, pickable, post, selection, onDeselect,
   }, []);
 
   const select = useCallback(
-    (i: number) => {
+    (i: number, add?: boolean) => {
       const n = live.current.tree?.nodes[i];
       if (!n) return;
       if (live.current.tool !== 'select') onTool('select');
       expectSelect.current = true;
-      post({ type: 'oide-select-node', index: i, ...(n.src ? { src: n.src } : {}) });
+      // Shift+click: add the row to the selection (or take it out), as Shift+click in the preview.
+      post({ type: 'oide-select-node', index: i, ...(n.src ? { src: n.src } : {}), ...(add && live.current.selection ? { add: true } : {}) });
     },
     [onTool, post],
   );
@@ -162,6 +165,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, onDeselect,
   const panel: Omit<LayersPanelProps, 'onClose'> = {
     tree,
     selected: selection?.node ?? null,
+    also: (multi?.items ?? []).flatMap((it) => (it.node !== undefined && it.node !== selection?.node ? [it.node] : [])),
     onSelect: select,
     onAction: act,
     onRename: rename,

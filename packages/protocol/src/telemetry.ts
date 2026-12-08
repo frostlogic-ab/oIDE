@@ -1176,6 +1176,12 @@ export const TELEMETRY_EVENTS = {
       "Do people add things to a design by hand (the Insert tools: a frame, text, an image, a button, a field, a divider; a reusable block from Assets) and replace images or make blocks, and which do they use? Never the content, file names, block names or the design.",
     props: z.object({ what: z.enum(['frame', 'text', 'image', 'button', 'input', 'divider', 'block', 'replace_image', 'make_block']) }),
   }),
+  design_canvas_action: def({
+    from: 'renderer',
+    question:
+      "Do people move and resize design elements directly on the canvas (resize handles, padding and gap handles, drag to reorder, moving positioned elements and arrow-key nudges) and align or distribute a multiple selection, and which gestures do they use? Never the elements, values or the design.",
+    props: z.object({ action: z.enum(['resize', 'padding', 'gap', 'reorder', 'move', 'align', 'distribute']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:
