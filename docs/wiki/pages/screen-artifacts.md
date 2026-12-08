@@ -213,6 +213,18 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
     `/compact` asks first; Shift+Tab cycles the mode). The panel is a size container, so the
     permission prompt stacks its buttons as it does in a narrow Focus.
+- **Design check** (`DesignCheck.tsx`, Preview of a design): **Check** (checklist icon and text) on
+  the pane's toolbar, before the Select | Comment tools, asks the frame to run the design checks at its current width
+  (`oide-check`; the rules: [artifacts.md](artifacts.md)), the width the Size switch lays the page
+  out at, so Mobile (390) finds mobile overflow. Disabled with the reason when main does not serve the preview, and "Checking…" while it
+  waits (5 s, then "The preview did not answer."). The **Design check** list sits over the preview's
+  top right: "N problems found at W px." (or "No problems found…"; "First 100" when capped), a count
+  per rule with its icon, then one row per finding: the rule's icon and the finding in words
+  ("Contrast 2.8:1, needs 4.5:1", "Tap target 16×16 px, needs 24×24 px"; never colour alone) and the
+  selector. Hovering, focusing or clicking a row outlines its element in the frame and scrolls to it
+  (`oide-highlight`). **Add to feedback** turns a row into a pin with the finding as its comment
+  (`findingPin`), so **Send N to agent** sends it like any comment; the row then says **Added**.
+  **Add all** adds the rest; the close button clears the outline.
 - **Point and comment** (`Comments.tsx`, Preview of a doc or design): **Comment** (C; speech-bubble
   icon and text, `aria-pressed`) on the pane's toolbar. While on, the preview has an accent border,
   a line says what to do, and Esc (or Esc inside the frame) turns it off instead of closing the
@@ -425,6 +437,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
+| Design check | Screen → frame: `{ type: 'oide-check', id }` (a new id per click) and `{ type: 'oide-highlight', selector }` (`null` clears). Frame → screen: `oide-check-result` (`id`, page, at most 100 findings of rule, selector, tag, text and numbers, `truncated`, viewport). Counts only from the preview frame's own window, for the pending check's id, when it parses with `PreviewPickerMessage`; a late, foreign or malformed result is dropped |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
 | Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'; a design pin made at a fixed Size adds its width after where it points: "1. index.html › \`main > h2\` (at 390px) ("Pricing…"): …"), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
@@ -472,7 +485,9 @@ to it; moving artifact agents off the Wall added the
 retrieval and `artifact_agent_started` are observed in main; the renderer reports
 `artifact_agent_message` (`lib/telemetry.ts` `trackArtifactAgentMessage`) for each message to an
 artifact agent from this panel: `kind`, `feedback` (number of comments sent with it, 0 for a plain
-message) and `has_text` (whether the user typed text), never the text or the comments.
+message) and `has_text` (whether the user typed text), never the text or the comments. Preview › Check
+reports `artifact_design_check` (`trackDesignCheck`): a count bucket per rule and whether the 100 cap
+was hit, never selectors, text or the page.
 
 ## Sketch
 
@@ -601,7 +616,11 @@ with one unticked send a text with only the ticked one (exact text), the frame g
 and the markers and gets them again on `oide-picker-ready`, the unsent pin stays, comments start an
 agent when there is none (with the typed text), Esc in the frame turns Comment off, a doc block
 picked by click with its heading, marked and removed, Comment disabled with a reason on the
-`srcdoc` fallback. `model.test.ts` also covers `artifactAgentOf` (newest first, the selection kept while
+`srcdoc` fallback; design checks: results from another window, malformed ones and answers to
+another check id are ignored, the list words each finding, a row outlines its element, Add to
+feedback and Add all make pins whose sent text names the selector and the rule, a clean page says
+so (and `artifact-preview.test.ts` runs the picker in a jsdom page: each rule found once, a clean
+page none, the cap at 100). `model.test.ts` also covers `artifactAgentOf` (newest first, the selection kept while
 live, falling back to the newest; New conversation at the cap), `conversationTabs`, `adjacentConversation`,
 `conversationToEnd`, `isAgentWorking`, `pinWhere`,
 `buildFeedbackMessage` (order, ticked only, quotes, typed text, text-only, "(at 390px)" for a pin made at Mobile and nothing at Fit), `frameFit` (centred, scaled down, never wider than the pane) and `nextPinNumber`;
@@ -697,6 +716,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   removes blocks above a pin moves its marker. Design pins point at the saved version's elements
   by selector; after the agent changes the page a selector may match another element or none. Pins
   live in memory only (lost when oIDE quits). Whiteboards have no point and comment.
+- Design checks are heuristics from computed styles, not a full audit: contrast skips text over
+  images and gradients and ignores text shadows; accessible names follow a short version of the
+  accname rules; the 24×24 px rule does not measure spacing between targets; overflow looks only at
+  the right edge. They run on the saved version, on the page the frame shows, at its current width.
 
 ## One-time teaching tips
 
