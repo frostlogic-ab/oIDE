@@ -1,20 +1,31 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { isSafeArtifactPath, type ArtifactFileContent, type ArtifactMeta, type DesignEdit, type DesignEditRefusal, type DesignEditsResult } from '@oide/protocol';
-import { parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
+import { SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
 
 /**
- * Direct edits from the Design panel (`artifacts.applyDesignEdits`, screen-artifacts.md › Design
- * panel). Each edit names its element by the preview's source reference (ADR 0046): an HTML page's
- * `<path>:<offset>`, the offset of the element's start tag in the file. Main finds that tag again in
- * the saved file (as `locateSource` does) and
+ * Direct edits from the Design panel and the Layers panel (`artifacts.applyDesignEdits`,
+ * screen-artifacts.md › Direct edits, › Layers panel). Each edit names its element by the preview's
+ * source reference (ADR 0046): an HTML page's `<path>:<offset>`, the offset of the element's start tag
+ * in the file as it was read. Main finds that tag again (as `locateSource` does) and
  * - `style`: merges the declaration into the element's `style` attribute, keeping every other
  *   declaration and its place (a new one goes last; the empty value removes one);
  * - `text`: replaces the element's content, only when it holds text and no child element;
- * - `attr`: sets one of a few text attributes (`alt`, `title`, `aria-label`, `placeholder`).
- * Every offset is one of the file as it was read, so all edits of a file are cut from the same text
- * and applied from the end. A reference that no longer lands on a start tag (the file changed) is
- * refused, as is a React reference (`App.jsx:12:5`: its own card) and text for an element with
- * children. Values were checked by the IPC schema (allow-listed property, bounded value).
+ * - `attr`: sets one of a few text attributes (`alt`, `title`, `aria-label`, `placeholder`);
+ * - `rename`: sets (or with '' removes) its `data-name`, the name the Layers panel shows;
+ * - `duplicate`: copies it right after itself (on its own line when it has one);
+ * - `delete`: removes it (and its line when it has one to itself);
+ * - `move`: takes it out and puts it before `beforeSrc`, or last inside `intoSrc`;
+ * - `wrap` (Group): puts sibling elements in a `div` with `display: flex; flex-direction: column`;
+ * - `unwrap` (Ungroup): removes an element's start and end tags, keeping what is inside.
+ * Edits go in the order given, on one text per file. Every element's reference is followed through
+ * the edits before it, so an edit can name an element another one moved, and the new elements of
+ * this call: a `wrap`'s `div` is `<path>:<newId>`, and a `duplicate`'s copies are the copied
+ * elements' references with `+<newId>` (`index.html:120+n3`), as the frame names them. Only the
+ * text an edit changes is touched, and indentation is kept where the elements sit on their own lines.
+ * A reference that no longer lands on a start tag (the file changed) is refused (`moved`), as is a
+ * React reference (`App.jsx:12:5`: its own card), text for an element with children, and a
+ * structural change the file cannot take (the page's `html`, `head` or `body`, an element without
+ * its end tag, a move into itself). Values were checked by the IPC schema.
  */
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -25,27 +36,48 @@ export const designEditNote = (n: number): string => `Edited in the Design panel
 
 /** An element of the file at a start-tag offset: what an edit needs to rewrite it. */
 interface Located {
+  /** Where its start tag's `<` is. */
+  start: number;
   /** Just past the tag name (`<h1` → after `1`): where a new attribute goes. */
   afterName: number;
+  /** Just past its start tag's `>`. */
+  startTagEnd: number;
+  /** Just past the element (its end tag, or its start tag when it has none). */
+  end: number;
   /** Decoded attribute values by name, and where each is written (`name="value"`). */
   attrs: Map<string, { value: string; start: number; end: number }>;
   /** The content between the start and the end tag, when both are written. */
   content: { start: number; end: number } | null;
+  endTag: { start: number; end: number } | null;
   hasChildElements: boolean;
   tag: string;
+  /** Its parent's start-tag offset, or null when the parent has no tag in the file (an implied `body`). */
+  parent: number | null;
+  /** Whether the whole element is written (an end tag, a void element or `/>`): it can be copied and moved. */
+  closed: boolean;
 }
+
+const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+/** The page's own frame: never duplicated, deleted, moved, wrapped or unwrapped. */
+const FIXED = /^(html|head|body)$/i;
+/** Elements nothing can be moved into or unwrapped from (their content is raw text, or there is none). */
+const NOT_CONTAINER = /^(script|style|template|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+/** Elements whose content's whitespace matters: their lines are never re-indented. */
+const PRE = /<(pre|textarea|listing|plaintext)\b/i;
 
 /** Every element written in the file, by its start tag's offset. */
 function elementsOf(html: string): Map<number, Located> {
   const out = new Map<number, Located>();
   const doc = parse(html, { sourceCodeLocationInfo: true });
-  const stack: Node[] = [doc];
+  const stack: Array<{ n: Node; parent: number | null }> = [{ n: doc, parent: null }];
   while (stack.length) {
-    const n = stack.pop()!;
+    const { n, parent } = stack.pop()!;
     const el = n as Partial<Element>;
     const loc = el.sourceCodeLocation;
     const start = el.tagName !== undefined ? loc?.startTag?.startOffset : undefined;
+    let mine = parent;
     if (start !== undefined && html[start] === '<' && loc?.startTag) {
+      mine = start;
       let afterName = start + 1;
       while (afterName < html.length && !/[\s/>]/.test(html[afterName]!)) afterName++;
       const attrs = new Map<string, { value: string; start: number; end: number }>();
@@ -54,17 +86,26 @@ function elementsOf(html: string): Map<number, Located> {
         if (at && !attrs.has(a.name)) attrs.set(a.name, { value: a.value, start: at.startOffset, end: at.endOffset });
       }
       const kids = (el.childNodes ?? []) as Node[];
+      const startTagEnd = loc.startTag.endOffset;
+      const endTag = loc.endTag ? { start: loc.endTag.startOffset, end: loc.endTag.endOffset } : null;
+      const selfClosing = html[startTagEnd - 2] === '/';
       out.set(start, {
+        start,
         afterName,
+        startTagEnd,
+        end: endTag ? endTag.end : VOID.test(el.tagName!) || selfClosing ? startTagEnd : loc.endOffset,
         attrs,
-        content: loc.endTag ? { start: loc.startTag.endOffset, end: loc.endTag.startOffset } : null,
+        content: endTag ? { start: startTagEnd, end: endTag.start } : null,
+        endTag,
         hasChildElements: kids.some((k) => (k as Partial<Element>).tagName !== undefined),
         tag: el.tagName!,
+        parent,
+        closed: !!endTag || VOID.test(el.tagName!) || selfClosing,
       });
     }
-    stack.push(...((n as { childNodes?: Node[] }).childNodes ?? []));
+    for (const k of (n as { childNodes?: Node[] }).childNodes ?? []) stack.push({ n: k, parent: mine });
     const content = (n as { content?: Node }).content; // <template>
-    if (content) stack.push(content);
+    if (content) stack.push({ n: content, parent: mine });
   }
   return out;
 }
@@ -135,6 +176,284 @@ const textContent = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 /** Elements whose content is not text a person reads (or is raw text the HTML parser treats apart). */
 const NOT_TEXT = /^(script|style|template|textarea|title|svg|math|iframe|noscript)$/i;
 
+/** The wrapper Group writes around sibling elements. */
+export const GROUP_OPEN_TAG = '<div data-name="Frame" style="display: flex; flex-direction: column;">';
+
+/** A React reference (`App.jsx:12:5`): not written here (its own card). */
+const SCRIPT_REF = /\.(?:jsx|tsx):\d{1,7}:\d{1,7}$/i;
+/** `<path>:<offset>`, `<path>:<newId>`, either with `+<newId>` copies: the file it names. */
+const REF = /^(.+):((?:\d{1,9}|n\d{1,6})(?:\+n\d{1,6})*)$/;
+function fileOfRef(src: string): string | undefined {
+  if (SCRIPT_REF.test(src)) return undefined;
+  const m = REF.exec(src);
+  return m && !/\.(?:jsx|tsx)$/i.test(m[1]!) ? m[1] : undefined;
+}
+/** Every reference an edit names (the element, and a move's target or a wrap's siblings). */
+function refsOf(edit: DesignEdit): string[] {
+  if (edit.kind === 'wrap') return edit.srcs;
+  if (edit.kind === 'move') return [edit.src, (edit.beforeSrc ?? edit.intoSrc)!];
+  return [edit.src];
+}
+
+/** One replacement in a file's text (`start` to `end`, exclusive, becomes `text`). */
+interface Cut {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/**
+ * A file being edited: its text, and where each element reference's start tag is now. Every change
+ * goes through `splice`, which moves the references along (and forgets those it cut out).
+ */
+class FileDoc {
+  readonly refs = new Map<string, number>();
+  private els: Map<number, Located> | null = null;
+  readonly nl: string;
+  constructor(
+    readonly file: string,
+    public text: string,
+  ) {
+    for (const o of this.elements().keys()) this.refs.set(`${file}:${o}`, o);
+    this.nl = text.includes('\r\n') ? '\r\n' : '\n';
+  }
+  elements(): Map<number, Located> {
+    this.els ??= elementsOf(this.text);
+    return this.els;
+  }
+  locate(src: string): Located | undefined {
+    const o = this.refs.get(src);
+    return o === undefined ? undefined : this.elements().get(o);
+  }
+  /** Apply non-overlapping cuts (positions in the current text). */
+  splice(cuts: readonly Cut[]): void {
+    const sorted = [...cuts].sort((a, b) => b.start - a.start || b.end - a.end);
+    let out = this.text;
+    for (const c of sorted) out = out.slice(0, c.start) + c.text + out.slice(c.end);
+    const asc = [...cuts].sort((a, b) => a.start - b.start || a.end - b.end);
+    for (const [ref, o] of [...this.refs]) {
+      const at = mapOffset(o, asc);
+      if (at === null) this.refs.delete(ref);
+      else this.refs.set(ref, at);
+    }
+    this.text = out;
+    this.els = null;
+  }
+  /** The whitespace before `at` on its line, when only whitespace is there; else null. */
+  indentAt(at: number): string | null {
+    const ls = this.text.lastIndexOf('\n', at - 1) + 1;
+    const before = this.text.slice(ls, at);
+    return /^[ \t]*$/.test(before) ? before : null;
+  }
+  /** `start`..`end` widened to whole lines when nothing else is on them (so removing it leaves no blank line). */
+  lineSpan(start: number, end: number): { start: number; end: number } {
+    const ls = this.text.lastIndexOf('\n', start - 1) + 1;
+    const nl = this.text.indexOf('\n', end);
+    const le = nl === -1 ? this.text.length : nl + 1;
+    if (/^[ \t]*$/.test(this.text.slice(ls, start)) && /^[ \t\r]*\n?$/.test(this.text.slice(end, le)) && (nl !== -1 || ls > 0)) {
+      // The last line of the file has no newline of its own: take the one before it instead.
+      return nl === -1 ? { start: ls - 1 - (this.text[ls - 2] === '\r' ? 1 : 0), end: le } : { start: ls, end: le };
+    }
+    return { start, end };
+  }
+}
+
+/** Where an offset goes after the cuts (ascending), or null when a cut removed it. Inserting at an offset moves it along. */
+function mapOffset(o: number, cuts: readonly Cut[]): number | null {
+  let delta = 0;
+  for (const c of cuts) {
+    if (c.start === c.end) {
+      if (o >= c.start) delta += c.text.length;
+      continue;
+    }
+    if (o >= c.end) delta += c.text.length - (c.end - c.start);
+    else if (o >= c.start) return null;
+  }
+  return o + delta;
+}
+
+/** The references inside an element (itself included), with their distance from its start. */
+function inside(doc: FileDoc, el: Located): Array<{ ref: string; rel: number }> {
+  const out: Array<{ ref: string; rel: number }> = [];
+  for (const [ref, o] of doc.refs) if (o >= el.start && o < el.end) out.push({ ref, rel: o - el.start });
+  return out;
+}
+
+/** Line starts strictly between `from` and `to` (positions just after a newline). */
+function lineStarts(text: string, from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let i = text.indexOf('\n', from); i !== -1 && i + 1 < to; i = text.indexOf('\n', i + 1)) out.push(i + 1);
+  return out;
+}
+
+type Refusal = DesignEditRefusal;
+
+/** One structural edit on the file; a refusal reason, or null when it went in. */
+function structural(doc: FileDoc, edit: Exclude<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }>): Refusal | null {
+  const text = doc.text;
+  const nl = doc.nl;
+  if (edit.kind === 'wrap') {
+    const els: Located[] = [];
+    for (const src of edit.srcs) {
+      const el = doc.locate(src);
+      if (!el) return 'moved';
+      els.push(el);
+    }
+    const parent = els[0]!.parent;
+    if (new Set(els.map((e) => e.start)).size !== els.length || els.some((e) => !e.closed || FIXED.test(e.tag) || e.parent !== parent)) return 'unsupported';
+    if (doc.refs.has(`${doc.file}:${edit.newId}`)) return 'unsupported';
+    els.sort((a, b) => a.start - b.start);
+    const first = els[0]!;
+    const lastEnd = Math.max(...els.map((e) => e.end));
+    const ind = doc.indentAt(first.start);
+    const cuts: Cut[] = [];
+    const own = ind !== null && /^[ \t\r]*(\n|$)/.test(text.slice(lastEnd));
+    if (own) {
+      const unit = ind.includes('\t') ? '\t' : '  ';
+      cuts.push({ start: first.start, end: first.start, text: `${GROUP_OPEN_TAG}${nl}${ind}${unit}` });
+      if (!PRE.test(text.slice(first.start, lastEnd))) for (const ls of lineStarts(text, first.start, lastEnd)) cuts.push({ start: ls, end: ls, text: unit });
+      cuts.push({ start: lastEnd, end: lastEnd, text: `${nl}${ind}</div>` });
+    } else {
+      cuts.push({ start: first.start, end: first.start, text: GROUP_OPEN_TAG }, { start: lastEnd, end: lastEnd, text: '</div>' });
+    }
+    doc.splice(cuts);
+    doc.refs.set(`${doc.file}:${edit.newId}`, first.start);
+    return null;
+  }
+  const el = doc.locate(edit.src);
+  if (!el) return 'moved';
+  if (FIXED.test(el.tag)) return 'unsupported';
+  if (edit.kind === 'unwrap') {
+    if (!el.endTag || NOT_CONTAINER.test(el.tag)) return 'unsupported';
+    const open = doc.lineSpan(el.start, el.startTagEnd);
+    const close = doc.lineSpan(el.endTag.start, el.endTag.end);
+    const cuts: Cut[] = [
+      { start: open.start, end: open.end, text: '' },
+      { start: close.start, end: close.end, text: '' },
+    ];
+    // Lines inside move out one level, when the tags had lines of their own.
+    const ind = doc.indentAt(el.start);
+    if (ind !== null && open.end > el.startTagEnd && close.start < el.endTag.start && !PRE.test(text.slice(el.startTagEnd, el.endTag.start))) {
+      for (const ls of [open.end, ...lineStarts(text, open.end, close.start)]) {
+        if (ls >= close.start) continue;
+        const extra = /^[ \t]*/.exec(text.slice(ls, ls + 200))![0];
+        if (!extra.startsWith(ind) || extra.length <= ind.length) continue;
+        const unit = extra[ind.length] === '\t' ? 1 : Math.min(2, extra.length - ind.length);
+        cuts.push({ start: ls + ind.length, end: ls + ind.length + unit, text: '' });
+      }
+    }
+    doc.splice(cuts);
+    return null;
+  }
+  if (!el.closed) return 'unsupported';
+  if (edit.kind === 'delete') {
+    doc.splice([{ ...doc.lineSpan(el.start, el.end), text: '' }]);
+    return null;
+  }
+  const block = text.slice(el.start, el.end);
+  if (edit.kind === 'duplicate') {
+    const copies = inside(doc, el).map(({ ref, rel }) => ({ ref: `${ref}+${edit.newId}`, rel }));
+    if (copies.some((c) => doc.refs.has(c.ref))) return 'unsupported';
+    const ind = doc.indentAt(el.start);
+    const pre = ind !== null && /^[ \t\r]*(\n|$)/.test(text.slice(el.end)) ? `${nl}${ind}` : '';
+    doc.splice([{ start: el.end, end: el.end, text: pre + block }]);
+    for (const c of copies) doc.refs.set(c.ref, el.end + pre.length + c.rel);
+    return null;
+  }
+  // move
+  const target = doc.locate((edit.beforeSrc ?? edit.intoSrc)!);
+  if (!target) return 'moved';
+  if (target.start >= el.start && target.start < el.end) return 'unsupported';
+  let at: number;
+  let pre = '';
+  let post = '';
+  if (edit.beforeSrc !== undefined) {
+    if (FIXED.test(target.tag)) return 'unsupported';
+    at = target.start;
+    const ind = doc.indentAt(target.start);
+    if (ind !== null) post = `${nl}${ind}`;
+  } else {
+    if (!target.endTag || NOT_CONTAINER.test(target.tag) || /^(html|head)$/i.test(target.tag)) return 'unsupported';
+    const e = target.endTag.start;
+    const ind = doc.indentAt(e);
+    if (ind !== null && text.lastIndexOf('\n', e - 1) + 1 > target.startTagEnd) {
+      // The end tag has a line of its own: a new line before it, indented like the last child (else one level in).
+      at = text.lastIndexOf('\n', e - 1) + 1;
+      const last = [...doc.elements().values()].filter((c) => c.parent === target.start && c.start !== el.start).sort((a, b) => b.start - a.start)[0];
+      const childInd = (last && doc.indentAt(last.start)) ?? `${ind}${ind.includes('\t') ? '\t' : '  '}`;
+      pre = childInd;
+      post = nl;
+    } else at = e;
+  }
+  const moving = inside(doc, el);
+  for (const m of moving) doc.refs.delete(m.ref);
+  const gone = doc.lineSpan(el.start, el.end);
+  doc.splice([
+    { start: at, end: at, text: pre + block + post },
+    { start: gone.start, end: gone.end, text: '' },
+  ]);
+  const newStart = (gone.end <= at ? at - (gone.end - gone.start) : at) + pre.length;
+  for (const m of moving) doc.refs.set(m.ref, newStart + m.rel);
+  return null;
+}
+
+/** A run of property edits (style, text, attr, rename) on the file: cut from the same text, applied at once. */
+function properties(doc: FileDoc, run: ReadonlyArray<{ index: number; edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }> }>, applied: number[], refused: DesignEditsApplied['refused']): void {
+  const text = doc.text;
+  // Per element: its style changes, attribute changes (null removes) and new text (the last edit of each wins).
+  const work = new Map<number, { el: Located; style: Map<string, string>; attrs: Map<string, string | null>; text?: string }>();
+  for (const { index, edit } of run) {
+    const el = doc.locate(edit.src);
+    if (!el) {
+      refused.push({ index, reason: 'moved' });
+      continue;
+    }
+    if (edit.kind === 'text' && (el.hasChildElements || !el.content || NOT_TEXT.test(el.tag))) {
+      refused.push({ index, reason: el.hasChildElements ? 'has_children' : 'unsupported' });
+      continue;
+    }
+    const w = work.get(el.start) ?? { el, style: new Map<string, string>(), attrs: new Map<string, string | null>() };
+    if (edit.kind === 'style') {
+      w.style.delete(edit.prop);
+      w.style.set(edit.prop, cssForAttr(edit.value.trim()));
+    } else if (edit.kind === 'attr') w.attrs.set(edit.prop, edit.value);
+    else if (edit.kind === 'rename') w.attrs.set('data-name', edit.value.trim() || null);
+    else w.text = edit.value;
+    work.set(el.start, w);
+    applied.push(index);
+  }
+  if (!work.size) return;
+
+  // Replacements in the file's text; ranges of different elements never overlap (a text edit's
+  // element has no child tags), and one element's start-tag and content ranges are apart.
+  const cuts: Cut[] = [];
+  for (const w of work.values()) {
+    const inserts: string[] = [];
+    const removeAttr = (name: string) => {
+      const at = w.el.attrs.get(name);
+      if (at) cuts.push({ start: at.start - (/\s/.test(text[at.start - 1] ?? '') ? 1 : 0), end: at.end, text: '' });
+    };
+    const setAttr = (name: string, value: string) => {
+      const at = w.el.attrs.get(name);
+      const written = `${name}="${attrText(value)}"`;
+      if (at) cuts.push({ start: at.start, end: at.end, text: written });
+      else inserts.push(` ${written}`);
+    };
+    if (w.style.size) {
+      const merged = mergeStyle(w.el.attrs.get('style')?.value ?? '', w.style);
+      if (merged) setAttr('style', merged);
+      else removeAttr('style');
+    }
+    for (const [name, value] of w.attrs) {
+      if (value === null) removeAttr(name);
+      else setAttr(name, value);
+    }
+    if (inserts.length) cuts.push({ start: w.el.afterName, end: w.el.afterName, text: inserts.join('') });
+    if (w.text !== undefined && w.el.content) cuts.push({ start: w.el.content.start, end: w.el.content.end, text: textContent(w.text) });
+  }
+  doc.splice(cuts);
+}
+
 export interface DesignEditsApplied {
   /** The edited files' new text. */
   files: Map<string, string>;
@@ -145,18 +464,19 @@ export interface DesignEditsApplied {
 
 /**
  * Apply edits to the files they name (`read` gives a file's text, or undefined when there is no such
- * text file). Pure: nothing is written.
+ * text file), in order. Pure: nothing is written.
  */
 export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (path: string) => string | undefined): DesignEditsApplied {
   const refused: DesignEditsApplied['refused'] = [];
-  const byFile = new Map<string, Array<{ index: number; offset: number; edit: DesignEdit }>>();
+  const byFile = new Map<string, Array<{ index: number; edit: DesignEdit }>>();
   edits.forEach((edit, index) => {
-    const ref = parseSourceRef(edit.src);
-    if (!ref || !('offset' in ref)) return refused.push({ index, reason: 'unsupported' });
-    if (!isSafeArtifactPath(ref.file)) return refused.push({ index, reason: 'missing' });
-    const list = byFile.get(ref.file) ?? [];
-    list.push({ index, offset: ref.offset, edit });
-    byFile.set(ref.file, list);
+    const files = refsOf(edit).map(fileOfRef);
+    const file = files[0];
+    if (!file || files.some((f) => f !== file)) return refused.push({ index, reason: 'unsupported' });
+    if (!isSafeArtifactPath(file)) return refused.push({ index, reason: 'missing' });
+    const list = byFile.get(file) ?? [];
+    list.push({ index, edit });
+    byFile.set(file, list);
   });
 
   const files = new Map<string, string>();
@@ -171,55 +491,25 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
       for (const e of list) refused.push({ index: e.index, reason: 'unsupported' });
       continue;
     }
-    const elements = elementsOf(text);
-    // Per element: its style changes, attribute changes and new text (the last edit of each wins).
-    const work = new Map<number, { el: Located; style: Map<string, string>; attrs: Map<string, string>; text?: string }>();
-    for (const { index, offset, edit } of list) {
-      const el = elements.get(offset);
-      if (!el) {
-        refused.push({ index, reason: 'moved' });
+    const doc = new FileDoc(file, text);
+    const before = applied.length;
+    let run: Array<{ index: number; edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }> }> = [];
+    const flush = () => {
+      if (run.length) properties(doc, run, applied, refused);
+      run = [];
+    };
+    for (const { index, edit } of list) {
+      if (edit.kind === 'style' || edit.kind === 'text' || edit.kind === 'attr' || edit.kind === 'rename') {
+        run.push({ index, edit });
         continue;
       }
-      if (edit.kind === 'text' && (el.hasChildElements || !el.content || NOT_TEXT.test(el.tag))) {
-        refused.push({ index, reason: el.hasChildElements ? 'has_children' : 'unsupported' });
-        continue;
-      }
-      const w = work.get(offset) ?? { el, style: new Map<string, string>(), attrs: new Map<string, string>() };
-      if (edit.kind === 'style') {
-        w.style.delete(edit.prop);
-        w.style.set(edit.prop, cssForAttr(edit.value.trim()));
-      } else if (edit.kind === 'attr') w.attrs.set(edit.prop, edit.value);
-      else w.text = edit.value;
-      work.set(offset, w);
-      applied.push(index);
+      flush();
+      const reason = structural(doc, edit);
+      if (reason) refused.push({ index, reason });
+      else applied.push(index);
     }
-    if (!work.size) continue;
-
-    // Replacements in the file's text; ranges of different elements never overlap (a text edit's
-    // element has no child tags), and one element's start-tag and content ranges are apart.
-    const cuts: Array<{ start: number; end: number; text: string }> = [];
-    for (const w of work.values()) {
-      const inserts: string[] = [];
-      const setAttr = (name: string, value: string) => {
-        const at = w.el.attrs.get(name);
-        const written = `${name}="${attrText(value)}"`;
-        if (at) cuts.push({ start: at.start, end: at.end, text: written });
-        else inserts.push(` ${written}`);
-      };
-      if (w.style.size) {
-        const merged = mergeStyle(w.el.attrs.get('style')?.value ?? '', w.style);
-        const at = w.el.attrs.get('style');
-        if (merged) setAttr('style', merged);
-        else if (at) cuts.push({ start: at.start - (/\s/.test(text[at.start - 1] ?? '') ? 1 : 0), end: at.end, text: '' });
-      }
-      for (const [name, value] of w.attrs) setAttr(name, value);
-      if (inserts.length) cuts.push({ start: w.el.afterName, end: w.el.afterName, text: inserts.join('') });
-      if (w.text !== undefined && w.el.content) cuts.push({ start: w.el.content.start, end: w.el.content.end, text: textContent(w.text) });
-    }
-    cuts.sort((a, b) => b.start - a.start || b.end - a.end);
-    let out = text;
-    for (const c of cuts) out = out.slice(0, c.start) + c.text + out.slice(c.end);
-    files.set(file, out);
+    flush();
+    if (applied.length > before) files.set(file, doc.text);
   }
   applied.sort((a, b) => a - b);
   refused.sort((a, b) => a.index - b.index);
@@ -257,8 +547,10 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
   if (meta.kind !== 'design') throw new DesignEditError(`${meta.title} is not a design.`, 'invalid_input');
   const wanted = new Set<string>();
   for (const e of input.edits) {
-    const ref = parseSourceRef(e.src);
-    if (ref && 'offset' in ref && isSafeArtifactPath(ref.file)) wanted.add(ref.file);
+    for (const src of refsOf(e)) {
+      const file = fileOfRef(src);
+      if (file && isSafeArtifactPath(file)) wanted.add(file);
+    }
   }
   const texts = new Map<string, string>();
   for (const path of wanted) {

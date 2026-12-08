@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Commands, type DesignEdit } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
-import { applyDesignEditsToFiles, mergeStyle, runDesignEdits } from './design-edits.js';
+import { applyDesignEditsToFiles, GROUP_OPEN_TAG, mergeStyle, runDesignEdits } from './design-edits.js';
 import { withSourceMap } from './design-source-map.js';
 
 const PAGE = `<!doctype html>
@@ -92,6 +92,152 @@ describe('applyDesignEditsToFiles', () => {
   });
 });
 
+const LAYERS = `<!doctype html>
+<html>
+<head><title>Landing</title></head>
+<body>
+  <header class="top">
+    <h1>Brand</h1>
+  </header>
+  <section id="hero">
+    <h2>Hero</h2>
+    <p>Lead <b>text</b></p>
+  </section>
+  <section id="pricing">
+    <h2>Pricing</h2>
+  </section>
+  <footer>Footer</footer>
+</body>
+</html>
+`;
+
+/** The reference the frame would give the first served element that starts with this text (`<section id="hero"`). */
+function refOf(html: string, startsWith: string, path = 'index.html'): string {
+  const at = html.indexOf(startsWith);
+  if (at === -1) throw new Error(`no ${startsWith}`);
+  return `${path}:${at}`;
+}
+const applyTo = (html: string, edits: DesignEdit[]) => applyDesignEditsToFiles(edits, (p) => (p === 'index.html' ? html : undefined));
+const out = (html: string, edits: DesignEdit[]) => {
+  const r = applyTo(html, edits);
+  expect(r.refused).toEqual([]);
+  return r.files.get('index.html')!;
+};
+
+describe('applyDesignEditsToFiles: structure (Layers panel)', () => {
+  const hero = refOf(LAYERS, '<section id="hero"');
+  const pricing = refOf(LAYERS, '<section id="pricing"');
+  const footer = refOf(LAYERS, '<footer');
+  const header = refOf(LAYERS, '<header');
+  const heroBlock = '  <section id="hero">\n    <h2>Hero</h2>\n    <p>Lead <b>text</b></p>\n  </section>\n';
+  const pricingBlock = '  <section id="pricing">\n    <h2>Pricing</h2>\n  </section>\n';
+
+  it('srcOf agrees with the served map', () => {
+    expect(srcOf(LAYERS, 'footer')).toBe(footer);
+  });
+
+  it('duplicates an element on a line of its own right after it', () => {
+    expect(out(LAYERS, [{ kind: 'duplicate', src: pricing, newId: 'n1' }])).toBe(LAYERS.replace(pricingBlock, pricingBlock + pricingBlock));
+  });
+
+  it('deletes an element and its lines, leaving the rest byte-identical', () => {
+    expect(out(LAYERS, [{ kind: 'delete', src: hero }])).toBe(LAYERS.replace(heroBlock, ''));
+    // Inline: only the element goes.
+    const p = refOf(LAYERS, '<b>');
+    expect(out(LAYERS, [{ kind: 'delete', src: p }])).toBe(LAYERS.replace('<p>Lead <b>text</b></p>', '<p>Lead </p>'));
+  });
+
+  it('moves a section above another (Layers drag) and to the end of a container', () => {
+    expect(out(LAYERS, [{ kind: 'move', src: pricing, beforeSrc: hero }])).toBe(LAYERS.replace(heroBlock + pricingBlock, pricingBlock + heroBlock));
+    expect(out(LAYERS, [{ kind: 'move', src: header, intoSrc: pricing }])).toBe(
+      LAYERS.replace('  <header class="top">\n    <h1>Brand</h1>\n  </header>\n', '').replace(
+        '    <h2>Pricing</h2>\n  </section>',
+        '    <h2>Pricing</h2>\n    <header class="top">\n    <h1>Brand</h1>\n  </header>\n  </section>',
+      ),
+    );
+  });
+
+  it('wraps siblings in a flex-column div (Group), indenting the lines inside', () => {
+    expect(out(LAYERS, [{ kind: 'wrap', srcs: [pricing, hero], newId: 'n1' }])).toBe(
+      LAYERS.replace(
+        heroBlock + pricingBlock,
+        `  ${GROUP_OPEN_TAG}\n    <section id="hero">\n      <h2>Hero</h2>\n      <p>Lead <b>text</b></p>\n    </section>\n    <section id="pricing">\n      <h2>Pricing</h2>\n    </section>\n  </div>\n`,
+      ),
+    );
+  });
+
+  it('unwraps an element (Ungroup), keeping its children one level out', () => {
+    expect(out(LAYERS, [{ kind: 'unwrap', src: hero }])).toBe(LAYERS.replace(heroBlock, '  <h2>Hero</h2>\n  <p>Lead <b>text</b></p>\n'));
+    // Group then Ungroup gives the file back.
+    expect(out(LAYERS, [{ kind: 'wrap', srcs: [hero, pricing], newId: 'n2' }, { kind: 'unwrap', src: 'index.html:n2' }])).toBe(LAYERS);
+  });
+
+  it('renames (data-name) and removes the name again', () => {
+    const named = out(LAYERS, [{ kind: 'rename', src: hero, value: 'Hero "A"' }]);
+    expect(named).toBe(LAYERS.replace('<section id="hero">', '<section data-name="Hero &quot;A&quot;" id="hero">'));
+    const heroNamed = refOf(named, '<section data-name');
+    expect(out(named, [{ kind: 'rename', src: heroNamed, value: '' }])).toBe(LAYERS);
+  });
+
+  it('follows elements through earlier edits: a copy, a moved element and a new group', () => {
+    const h2 = refOf(LAYERS, '<h2>Pricing');
+    const r = out(LAYERS, [
+      { kind: 'duplicate', src: pricing, newId: 'n1' },
+      // The copy's heading, named by the frame's reference for it.
+      { kind: 'text', src: `${h2}+n1`, prop: 'text', value: 'Plans' },
+      { kind: 'move', src: `${pricing}+n1`, beforeSrc: hero },
+      { kind: 'style', src: hero, prop: 'color', value: 'red' },
+      { kind: 'wrap', srcs: [footer], newId: 'n2' },
+      { kind: 'rename', src: 'index.html:n2', value: 'Bottom' },
+    ]);
+    expect(r).toBe(
+      LAYERS.replace(heroBlock, '  <section id="pricing">\n    <h2>Plans</h2>\n  </section>\n' + heroBlock.replace('<section id="hero">', '<section style="color: red;" id="hero">')).replace(
+        '  <footer>Footer</footer>\n',
+        '  <div data-name="Bottom" style="display: flex; flex-direction: column;">\n    <footer>Footer</footer>\n  </div>\n',
+      ),
+    );
+  });
+
+  it('refuses a stale source, the page frame, a move into itself and an unknown new element', () => {
+    const r = applyTo(LAYERS, [
+      { kind: 'delete', src: `index.html:${LAYERS.indexOf('<section id="hero"') + 1}` },
+      { kind: 'move', src: hero, beforeSrc: 'index.html:7' },
+      { kind: 'delete', src: refOf(LAYERS, '<body') },
+      { kind: 'move', src: hero, intoSrc: refOf(LAYERS, '<p>') },
+      { kind: 'unwrap', src: 'index.html:n9' },
+      { kind: 'duplicate', src: 'App.jsx:3:5', newId: 'n1' },
+      { kind: 'move', src: hero, beforeSrc: 'other.html:0' },
+    ]);
+    expect(r.refused).toEqual([
+      { index: 0, reason: 'moved' },
+      { index: 1, reason: 'moved' },
+      { index: 2, reason: 'unsupported' },
+      { index: 3, reason: 'unsupported' },
+      { index: 4, reason: 'moved' },
+      { index: 5, reason: 'unsupported' },
+      { index: 6, reason: 'unsupported' },
+    ]);
+    expect(r.files.size).toBe(0);
+  });
+
+  it('refuses an edit of an element an earlier edit deleted', () => {
+    const r = applyTo(LAYERS, [
+      { kind: 'delete', src: hero },
+      { kind: 'style', src: refOf(LAYERS, '<h2>Hero'), prop: 'color', value: 'red' },
+    ]);
+    expect(r.applied).toEqual([0]);
+    expect(r.refused).toEqual([{ index: 1, reason: 'moved' }]);
+  });
+
+  it('keeps CRLF line ends', () => {
+    const crlf = LAYERS.replace(/\n/g, '\r\n');
+    const h = refOf(crlf, '<section id="hero"');
+    const p = refOf(crlf, '<section id="pricing"');
+    expect(out(crlf, [{ kind: 'move', src: p, beforeSrc: h }])).toBe(LAYERS.replace(heroBlock + pricingBlock, pricingBlock + heroBlock).replace(/\n/g, '\r\n'));
+    expect(out(crlf, [{ kind: 'delete', src: h }])).toBe(LAYERS.replace(heroBlock, '').replace(/\n/g, '\r\n'));
+  });
+});
+
 describe('artifacts.applyDesignEdits input', () => {
   const schema = Commands['artifacts.applyDesignEdits'].input;
   const base = { id: 'a1', baseVersion: 1 };
@@ -102,6 +248,16 @@ describe('artifacts.applyDesignEdits input', () => {
     expect(schema.safeParse({ ...base, edits: [{ kind: 'style', src: 'index.html:1', prop: 'color', value: 'red; background: url(x)' }] }).success).toBe(false);
     expect(schema.safeParse({ ...base, edits: [{ kind: 'text', src: 'index.html:1', prop: 'text', value: 'x'.repeat(5001) }] }).success).toBe(false);
     expect(schema.safeParse({ ...base, edits: [{ kind: 'attr', src: 'index.html:1', prop: 'onclick', value: 'x' }] }).success).toBe(false);
+  });
+  it('takes structural edits: a move names exactly one target, new ids are n<digits>, names are one line', () => {
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'move', src: 'index.html:1', beforeSrc: 'index.html:9' }] }).success).toBe(true);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'move', src: 'index.html:1' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'move', src: 'index.html:1', beforeSrc: 'index.html:9', intoSrc: 'index.html:4' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'duplicate', src: 'index.html:1', newId: 'n12' }] }).success).toBe(true);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'duplicate', src: 'index.html:1', newId: 'x"y' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'wrap', srcs: [], newId: 'n1' }] }).success).toBe(false);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'rename', src: 'index.html:1', value: 'Hero' }] }).success).toBe(true);
+    expect(schema.safeParse({ ...base, edits: [{ kind: 'rename', src: 'index.html:1', value: 'a<script>' }] }).success).toBe(false);
   });
 });
 

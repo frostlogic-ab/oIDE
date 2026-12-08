@@ -824,6 +824,8 @@ export const DESIGN_EDIT_LIMITS = {
   value: 300,
   /** An element's new text, in characters. */
   text: 5000,
+  /** Sibling elements one `wrap` (Group) takes. */
+  wrap: 50,
 } as const;
 
 /** A computed CSS value as the frame reports it: a bounded string, shown as text and never applied. */
@@ -864,6 +866,37 @@ export const PreviewSelectStyle = z.object({
   opacity: CssValue,
 });
 export type PreviewSelectStyle = z.infer<typeof PreviewSelectStyle>;
+/** The Layers panel's tree of a page (`oide-tree`): at most this many elements, this deep. */
+export const PREVIEW_TREE_LIMITS = { nodes: 2000, depth: 30 } as const;
+/** What a Layers row's icon shows: a container (frame or section), text, an image, a button, a field or an SVG. */
+export const PreviewTreeKind = z.enum(['frame', 'text', 'image', 'button', 'input', 'svg']);
+export type PreviewTreeKind = z.infer<typeof PreviewTreeKind>;
+/**
+ * One element of the page, in document order (`depth` 0 is a child of `body`). `name` is its
+ * `data-name`, else its id, else its first class, else the start of its text (untrusted text, shown
+ * as text only). `hidden`: hidden in the preview by the Layers panel's eye (never saved).
+ */
+export const PreviewTreeNode = z.object({
+  tag: z.string().max(40),
+  name: z.string().max(80).default(''),
+  kind: PreviewTreeKind,
+  depth: z.number().int().nonnegative().max(PREVIEW_TREE_LIMITS.depth),
+  src: z.string().max(600).optional(),
+  hidden: z.boolean().optional(),
+});
+export type PreviewTreeNode = z.infer<typeof PreviewTreeNode>;
+/** The page's element tree, posted while the Layers panel watches it (`oide-tree-watch`) and again after each change of the page. */
+export const PreviewTree = z.object({
+  type: z.literal('oide-tree'),
+  page: z.string().max(500).default(''),
+  nodes: z.array(PreviewTreeNode).max(PREVIEW_TREE_LIMITS.nodes),
+  /** Elements were left out (more than 2000, or deeper than 30). */
+  truncated: z.boolean().default(false),
+});
+export type PreviewTree = z.infer<typeof PreviewTree>;
+/** The Layers actions the frame's keys ask for while an element is selected (Ctrl/Cmd+D, Del, Ctrl/Cmd+G, …). */
+export const LayersAction = z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down']);
+export type LayersAction = z.infer<typeof LayersAction>;
 /** One step of the selection's ancestor path (outermost first), for the Design panel's breadcrumb. */
 export const PreviewSelectCrumb = z.object({ tag: z.string().max(40), label: z.string().max(80).default('') });
 export type PreviewSelectCrumb = z.infer<typeof PreviewSelectCrumb>;
@@ -893,6 +926,8 @@ export const PreviewSelected = z.object({
   inline: z.object({ width: CssValue, height: CssValue, flex: CssValue }).optional(),
   /** Whether its content is text only (no child elements): double-click edits that text in place. */
   textOnly: z.boolean().optional(),
+  /** Its index in the last `oide-tree` the frame posted (the Layers panel's row), when it is in that tree. */
+  node: z.number().int().nonnegative().max(PREVIEW_TREE_LIMITS.nodes).optional(),
 });
 export type PreviewSelected = z.infer<typeof PreviewSelected>;
 /**
@@ -954,6 +989,11 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-history'), redo: z.boolean() }),
   /** Select: Ctrl/Cmd+S pressed inside the frame (save the pending Design panel edits). */
   z.object({ type: z.literal('oide-save') }),
+  PreviewTree,
+  /** Select: a Layers shortcut pressed inside the frame with an element selected (it acts on the selection). */
+  z.object({ type: z.literal('oide-layers-key'), action: LayersAction }),
+  /** Select: Alt+1 pressed inside the frame (show or hide the Layers panel). */
+  z.object({ type: z.literal('oide-layers-toggle') }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 
@@ -1035,13 +1075,41 @@ const DesignEditSrc = z.string().min(3).max(600);
  * One direct edit of a design (Design panel), anchored by the element's source reference (ADR 0046):
  * merge a declaration into its `style` attribute, replace its text, or set one of a few attributes.
  */
+/**
+ * A new element's id in a draft of edits (`n1`, `n2`, …): a wrapper's reference is `<path>:<id>`, and a
+ * duplicate's elements are the copied ones' references with `+<id>` added (`index.html:120+n3`), so
+ * later edits in the same call can name them.
+ */
+export const DesignEditNewId = z.string().regex(/^n\d{1,6}$/);
+/** The name the Layers panel shows (`data-name`): one line, at most 100 characters; '' removes it. */
+export const DesignEditName = z.string().max(100).refine((v) => !/[\r\n<>]/.test(v), 'One line, no < or >');
+/**
+ * One direct edit of a design (Design panel, Layers panel), anchored by the element's source reference
+ * (ADR 0046): merge a declaration into its `style` attribute, replace its text, or set one of a few
+ * attributes; or change the structure: duplicate it (the copy goes right after it), delete it, move
+ * it before another element or to the end of one (`move`), wrap sibling elements in a flex-column
+ * `div` (`wrap`, Group), take an element's children out of it (`unwrap`, Ungroup), or set its
+ * `data-name` (`rename`).
+ */
 export const DesignEdit = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('style'), src: DesignEditSrc, prop: DesignEditCssProp, value: DesignEditCssValue }),
   z.object({ kind: z.literal('text'), src: DesignEditSrc, prop: z.literal('text'), value: z.string().max(DESIGN_EDIT_LIMITS.text) }),
   z.object({ kind: z.literal('attr'), src: DesignEditSrc, prop: DesignEditAttr, value: z.string().max(DESIGN_EDIT_LIMITS.value) }),
+  z.object({ kind: z.literal('duplicate'), src: DesignEditSrc, newId: DesignEditNewId }),
+  z.object({ kind: z.literal('delete'), src: DesignEditSrc }),
+  z
+    .object({ kind: z.literal('move'), src: DesignEditSrc, beforeSrc: DesignEditSrc.optional(), intoSrc: DesignEditSrc.optional() })
+    .refine((e) => (e.beforeSrc === undefined) !== (e.intoSrc === undefined), 'Exactly one of beforeSrc and intoSrc'),
+  z.object({ kind: z.literal('wrap'), srcs: z.array(DesignEditSrc).min(1).max(DESIGN_EDIT_LIMITS.wrap), newId: DesignEditNewId }),
+  z.object({ kind: z.literal('unwrap'), src: DesignEditSrc }),
+  z.object({ kind: z.literal('rename'), src: DesignEditSrc, value: DesignEditName }),
 ]);
 export type DesignEdit = z.infer<typeof DesignEdit>;
-/** Why main left an edit out: the file changed there, React (its own card), text of an element with children, no such file. */
+/**
+ * Why main left an edit out: the file changed there (or a new element it names was not made), React
+ * (its own card) or a change the file cannot take (the page's `html`, `head` or `body`, an element
+ * without an end tag, a move into itself), text of an element with children, no such file.
+ */
 export const DesignEditRefusal = z.enum(['moved', 'unsupported', 'has_children', 'missing']);
 export type DesignEditRefusal = z.infer<typeof DesignEditRefusal>;
 export const DesignEditsResult = z.object({

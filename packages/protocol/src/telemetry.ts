@@ -1159,10 +1159,16 @@ export const TELEMETRY_EVENTS = {
     question:
       "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout), which sections do they use, and do the edits get saved, discarded or sent to the agent as a request (an element the source map can't edit)? Never the values, the elements or the design.",
     props: z.object({
-      section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity']),
+      section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity', 'layers']),
       outcome: z.enum(['saved', 'discarded', 'via_agent']),
       count: CountBucket,
     }),
+  }),
+  design_layers_action: def({
+    from: 'renderer',
+    question:
+      "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename) and hide elements in the preview, and which actions do they use? Never the elements, their names or the design.",
+    props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide']) }),
   }),
   board_changed: def({
     from: 'main',
