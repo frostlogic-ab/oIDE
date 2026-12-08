@@ -303,6 +303,7 @@ export function StylesTab({ meta, files, version, styles, rules, edits, onEdits,
                       </span>
                     </div>
                     {problem && <span className="pl-6 text-[11px] text-bad">{problem}</span>}
+                    {v.decls.some((d) => d.nested) && <span className="pl-6 text-[11px] text-ink-3">Also set inside @media or @supports; Save leaves that value as it is.</span>}
                     {rule && (
                       <span className="pl-6 flex items-center gap-1 text-[11px] text-warn" title={`The design rules give ${v.name} as ${rule}`}>
                         <Swatch value={rule} /> Design rules: {rule}

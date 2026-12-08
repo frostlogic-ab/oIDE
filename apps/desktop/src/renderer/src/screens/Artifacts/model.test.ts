@@ -548,6 +548,46 @@ describe('styles and variables', () => {
     expect(validVariableValue(' #fff ')).toBeNull();
   });
 
+  it('an override inside @media keeps its value: the edit goes to the top-level :root only, and the base value is shown', () => {
+    const themed = ':root { --bg: #FFFFFF; }\n@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\nbody { background: var(--bg); }';
+    const darkFirst = '@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\n:root { --bg: #FFFFFF; }';
+    const bg = scanDesignStyles([{ path: 'styles.css', text: themed }]).vars[0]!;
+    expect(bg.value).toBe('#FFFFFF');
+    expect(bg.decls.map((d) => d.nested)).toEqual([false, true]);
+    expect(scanDesignStyles([{ path: 'styles.css', text: darkFirst }]).vars[0]!.value).toBe('#FFFFFF');
+    expect(applyVariableEdits([{ path: 'styles.css', text: themed }], { '--bg': '#F5F5F5' })).toEqual([{ path: 'styles.css', text: themed.replace('#FFFFFF', '#F5F5F5') }]);
+    // A new variable never lands only under the media query.
+    const plan = makeVariablePlan([{ path: 'styles.css', text: `@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\nh1 { color: #222222; }` }], 'index.html', '#222222', '--ink');
+    expect(plan.files[0]!.text).toBe(':root {\n  --ink: #222222;\n}\n\n@media (prefers-color-scheme: dark) { :root { --bg: #0E1013; } }\nh1 { color: var(--ink); }');
+  });
+
+  it('reads colours only where they are CSS: not plain scripts, not script code in a component, not url(#fragment)', () => {
+    const s = scanDesignStyles([
+      { path: 'app.js', text: "ctx.fillStyle = '#0E1013'; new Chart(el, { data: { backgroundColor: '#0E1013' } });" },
+      { path: 'App.jsx', text: "document.querySelector('#add');\nconst c = '#0E1013';\nexport default () => <><style>{`.x { color: #0E1013; }`}</style><p style={{ color: '#0E1013' }} /></>;" },
+      { path: 'icons.css', text: '.icon { fill: url(#add); stroke: url("#bad") #0E1013; }' },
+    ]);
+    expect(s.colours.map((c) => [c.key, c.files])).toEqual([
+      [
+        '#0E1013',
+        [
+          { path: 'App.jsx', count: 2 },
+          { path: 'icons.css', count: 1 },
+        ],
+      ],
+    ]);
+  });
+
+  it('refuses a value that would break the file it is written into', () => {
+    expect(validVariableValue('#fff /*')).toMatch(/comments/);
+    expect(validVariableValue('#fff`')).toMatch(/One CSS value/);
+    expect(validVariableValue('a\\62')).toMatch(/One CSS value/);
+    expect(validVariableValue('"Inter, sans-serif')).toBe('Close every quote and bracket.');
+    expect(validVariableValue('rgb(0 0 0')).toBe('Close every quote and bracket.');
+    expect(validVariableValue('"Inter", sans-serif')).toBeNull();
+    expect(validVariableValue('calc(100% - (2 * 8px))')).toBeNull();
+  });
+
   it('Make a variable replaces exactly the counted uses and declares the variable once', () => {
     const plan = makeVariablePlan(files, 'index.html', '#7AA2F7', '--brand');
     expect(plan.replaced).toBe(4);

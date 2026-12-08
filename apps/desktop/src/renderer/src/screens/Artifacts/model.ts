@@ -693,9 +693,10 @@ export interface StyleRange {
 export interface CssVariable {
   /** `--accent`. */
   name: string;
-  /** The first declaration's value. */
+  /** The first top-level declaration's value (the first override's when there is none). */
   value: string;
-  decls: Array<StyleRange & { value: string }>;
+  /** `nested`: inside `@media` / `@supports`, an override the Styles tab shows but never rewrites. */
+  decls: Array<StyleRange & { value: string; nested: boolean }>;
   uses: number;
 }
 
@@ -735,7 +736,11 @@ export interface DesignStyles {
 
 const SHEET_FILE = /\.(css|scss|less)$/i;
 const MARKUP_FILE = /\.(html?|svg)$/i;
-const SCRIPT_FILE = /\.(jsx|tsx|js|mjs|ts)$/i;
+/**
+ * Components (a React design's JSX): only their style objects and the CSS in their template strings
+ * are read. Plain scripts are not: a colour there may feed a canvas or a chart, where `var()` means nothing.
+ */
+const SCRIPT_FILE = /\.(jsx|tsx)$/i;
 /** The files the Styles tab reads: pages, stylesheets and components. */
 export function isStyleSourcePath(path: string): boolean {
   return SHEET_FILE.test(path) || MARKUP_FILE.test(path) || SCRIPT_FILE.test(path);
@@ -796,6 +801,8 @@ interface Block {
   decls: Decl[];
   /** Absolute offset just after the block's `{`. */
   open: number;
+  /** Inside another block (`@media`, `@supports`): a conditional override. */
+  nested: boolean;
 }
 
 /** Comments blanked to spaces (offsets stay the same). */
@@ -827,10 +834,14 @@ function parseBlocks(css: string, base: number): Block[] {
   const clean = blankComments(css);
   const out: Block[] = [];
   const re = /([^{}]*)\{([^{}]*)\}/g;
+  // The brace depth before each block's `{`, counted once from the start (a block found adds +1 -1).
+  let pos = 0;
+  let depth = 0;
   for (let m = re.exec(clean); m; m = re.exec(clean)) {
     const open = m.index + m[1]!.length + 1;
+    for (; pos < open - 1; pos++) depth += clean[pos] === '{' ? 1 : clean[pos] === '}' ? -1 : 0;
     const selector = m[1]!.split(';').pop()!.trim();
-    out.push({ selector, decls: parseDecls(m[2]!, base + open), open: base + open });
+    out.push({ selector, decls: parseDecls(m[2]!, base + open), open: base + open, nested: depth > 0 });
   }
   return out;
 }
@@ -874,9 +885,9 @@ const isRootSelector = (selector: string) => selector.split(',').some((s) => /(?
 interface FileParse {
   path: string;
   text: string;
-  /** Declarations with the selector of their block (inline and JSX style: none) and their rule or attribute. */
-  decls: Array<Decl & { selector?: string; group: number }>;
-  /** `:root` blocks (the offset just after `{`). */
+  /** Declarations with the selector of their block (inline and JSX style: none), their rule or attribute, and whether that rule is nested. */
+  decls: Array<Decl & { selector?: string; group: number; nested?: boolean }>;
+  /** Top-level `:root` blocks (the offset just after `{`); one inside `@media` is an override, not a home for new variables. */
   roots: number[];
   script: boolean;
 }
@@ -887,9 +898,9 @@ function parseFile(f: StyleFile): FileParse {
   let group = 0;
   const addBlocks = (blocks: Block[]) => {
     for (const b of blocks) {
-      if (isRootSelector(b.selector)) roots.push(b.open);
+      if (isRootSelector(b.selector) && !b.nested) roots.push(b.open);
       group++;
-      for (const d of b.decls) decls.push({ ...d, selector: b.selector, group });
+      for (const d of b.decls) decls.push({ ...d, selector: b.selector, group, nested: b.nested });
     }
   };
   const addGroup = (ds: Decl[]) => {
@@ -904,34 +915,29 @@ function parseFile(f: StyleFile): FileParse {
       else addGroup(parseDecls(blankComments(r.text), r.base));
     }
   } else if (script) {
-    // `:root { … }` in a template string (a React design's <style>), and inline style objects.
-    addBlocks(parseBlocks(f.text, 0).filter((b) => isRootSelector(b.selector)));
+    // CSS in template strings (a React design's <style>{`…`}</style>), and inline style objects.
+    for (const m of f.text.matchAll(/`([^`]*)`/g)) addBlocks(parseBlocks(m[1]!, m.index + 1));
     for (const ds of jsxStyleDecls(f.text)) addGroup(ds);
   }
   return { path: f.path, text: f.text, decls, roots, script };
 }
 
-/** Every colour literal the scan counts in one file: in CSS values (custom property values excluded), or anywhere in a script. */
+/**
+ * Every colour literal the scan counts in one file: in CSS declaration values only (stylesheets,
+ * `<style>`, `style=""`, a component's style objects and template-string CSS); never a custom
+ * property's own value, nor a fragment reference such as `url(#grad)`.
+ */
 function colourOccurrences(p: FileParse): Array<StyleRange & { literal: string; key: string }> {
   const out: Array<StyleRange & { literal: string; key: string }> = [];
-  const add = (literal: string, start: number) => {
-    if (/[${}]/.test(literal)) return;
-    const key = colourKey(literal);
-    if (key) out.push({ path: p.path, start, end: start + literal.length, literal, key });
-  };
-  if (p.script) {
-    const skip = p.decls.filter((d) => d.prop.startsWith('--'));
-    for (const m of p.text.matchAll(COLOUR_RE)) {
-      const at = m.index;
-      if (skip.some((d) => at >= d.start && at < d.end)) continue;
-      // `href="#add"`, `id="#bad"`: an anchor, not a colour.
-      if (/(?:href|to|id)\s*=\s*\{?\s*["'`]$/i.test(p.text.slice(Math.max(0, at - 12), at))) continue;
-      add(m[0], at);
-    }
-  } else {
-    for (const d of p.decls) {
-      if (d.prop.startsWith('--')) continue;
-      for (const m of p.text.slice(d.start, d.end).matchAll(COLOUR_RE)) add(m[0], d.start + m.index);
+  for (const d of p.decls) {
+    if (d.prop.startsWith('--')) continue;
+    const value = p.text.slice(d.start, d.end);
+    for (const m of value.matchAll(COLOUR_RE)) {
+      const literal = m[0];
+      if (/[${}]/.test(literal) || /url\(\s*['"]?$/i.test(value.slice(0, m.index))) continue;
+      const key = colourKey(literal);
+      const start = d.start + m.index;
+      if (key) out.push({ path: p.path, start, end: start + literal.length, literal, key });
     }
   }
   return out.sort((a, b) => a.start - b.start);
@@ -970,7 +976,9 @@ export function scanDesignStyles(files: readonly StyleFile[]): DesignStyles {
     for (const d of p.decls) {
       if (d.prop.startsWith('--') && d.selector !== undefined && isRootSelector(d.selector)) {
         const v = vars.get(d.prop) ?? { name: d.prop, value: d.value, decls: [], uses: 0 };
-        v.decls.push({ path: p.path, start: d.start, end: d.end, value: d.value });
+        // The value shown is the base one: a top-level declaration wins over an earlier override.
+        if (!d.nested && v.decls.every((x) => x.nested)) v.value = d.value;
+        v.decls.push({ path: p.path, start: d.start, end: d.end, value: d.value, nested: !!d.nested });
         vars.set(d.prop, v);
       }
     }
@@ -1026,18 +1034,34 @@ export function textStyleLabel(t: Pick<TextStyle, 'family' | 'size' | 'weight' |
   return [t.family, t.size ? (t.lineHeight ? `${t.size}/${t.lineHeight}` : t.size) : t.lineHeight ? `line ${t.lineHeight}` : undefined, t.weight].filter(Boolean).join(' · ');
 }
 
-/** A variable value the Styles tab accepts: one CSS value, nothing that ends the declaration or the rule. */
+/**
+ * A variable value the Styles tab accepts: one CSS value that cannot end the declaration, the rule,
+ * the `<style>` or a component's template string, nor open a comment: no `; { } < > \` or backtick,
+ * no `/*` or `*\/`, `${`, and quotes and brackets balanced.
+ */
 export function validVariableValue(value: string): string | null {
   const v = value.trim();
   if (!v) return 'Give it a value.';
   if (v.length > 200) return 'Use at most 200 characters.';
-  if (/[;{}<>]/.test(v)) return 'One CSS value, without ; { } < or >.';
+  if (/[;{}<>`\\]/.test(v) || /\/\*|\*\//.test(v)) return 'One CSS value, without ; { } < > \\ ` or comments.';
+  let quote: string | null = null;
+  let parens = 0;
+  for (const c of v) {
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') parens++;
+    else if (c === ')' && --parens < 0) break;
+  }
+  if (quote || parens !== 0) return 'Close every quote and bracket.';
   return null;
 }
 
 /**
- * Edited variable values written into every `:root` declaration of each, as the changed files only
- * (one `artifacts.writeFiles`, one version). Names that are not declared are ignored.
+ * Edited variable values written into every top-level `:root` declaration of each (the same `:root`
+ * repeated in each page's `<style>`), as the changed files only (one `artifacts.writeFiles`, one
+ * version). An override inside `@media` or `@supports` (a dark theme) keeps its own value. Names that
+ * are not declared are ignored.
  */
 export function applyVariableEdits(files: readonly StyleFile[], edits: Readonly<Record<string, string>>): StyleFile[] {
   const { vars } = scanDesignStyles(files);
@@ -1045,7 +1069,7 @@ export function applyVariableEdits(files: readonly StyleFile[], edits: Readonly<
   for (const v of vars) {
     const next = edits[v.name];
     if (next === undefined) continue;
-    for (const d of v.decls) if (d.value !== next.trim()) byPath.set(d.path, [...(byPath.get(d.path) ?? []), { start: d.start, end: d.end, value: next.trim() }]);
+    for (const d of v.decls) if (!d.nested && d.value !== next.trim()) byPath.set(d.path, [...(byPath.get(d.path) ?? []), { start: d.start, end: d.end, value: next.trim() }]);
   }
   return files.flatMap((f) => {
     const reps = byPath.get(f.path);

@@ -27,6 +27,7 @@ import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type Prev
 import { Button, cn } from '@oide/ui';
 import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
+import { toast } from '../../stores/ui';
 import { DesignPanel, type SelectNav } from './DesignPanel';
 import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } from './DesignStyles';
 import { useArtifactFeedback, usePins } from './feedbackStore';
@@ -357,6 +358,16 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
     },
     [post],
   );
+  // Select off (Esc, the toggle, Comment): the Design panel and its Save / Discard bar go, so unsaved
+  // variable edits go too, and the frame shows the saved version again.
+  useEffect(() => {
+    if (selecting) return;
+    const names = Object.keys(liveVars.current);
+    if (!names.length) return;
+    setLive(Object.fromEntries(names.map((n) => [n, null])));
+    setEdits({});
+    toast('Discarded the unsaved variable changes.', 'info');
+  }, [selecting, setLive]);
   const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
   const addFindings = (indexes: readonly number[]) => {
     if (check?.status !== 'done') return;

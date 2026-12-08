@@ -311,30 +311,36 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
 The design's colours and text styles in one place, as Figma's styles and variables: change one and
 it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selected).
 
-- **Read from the saved version**: its pages, stylesheets and components (`artifacts.files` /
-  `artifacts.readFile`, text files only, at most 60 of 512 KB each; the saved entry when main lists
-  none), scanned by pure helpers in `model.ts` (`scanDesignStyles`): custom properties declared on
-  `:root` (in a stylesheet, a page's `<style>`, or a template string of a React design) with every
-  declaration and the number of `var()` uses; colours written out as hex, `rgb()` or `hsl()` in CSS
-  values (stylesheets, `<style>`, `style=""`) and anywhere in a script, grouped by hex
-  (`#fff` = `#FFFFFF` = `rgb(255 255 255)`), not counting a variable's own value, ids, `href="#…"`,
-  entities, comments or page text; text style combinations (font family / size / weight / line height
+- **Read from the saved version**: its pages, stylesheets and components (`.jsx` / `.tsx`; plain
+  `.js` / `.ts` are not read, since a colour there may feed a canvas or a chart, where `var()` means
+  nothing) (`artifacts.files` / `artifacts.readFile`, text files only, at most 60 of 512 KB each; the
+  saved entry when main lists none), scanned by pure helpers in `model.ts` (`scanDesignStyles`):
+  custom properties declared on `:root` (in a stylesheet, a page's `<style>`, or a template string of
+  a React design) with every declaration (one inside `@media` / `@supports` is marked as an override;
+  the value shown is the top-level one) and the number of `var()` uses; colours written out as hex,
+  `rgb()` or `hsl()` in CSS declaration values only (stylesheets, `<style>`, `style=""`, a component's
+  style objects and template-string CSS), grouped by hex (`#fff` = `#FFFFFF` = `rgb(255 255 255)`),
+  not counting a variable's own value, `url(#fragment)`, ids, script code, comments or page text; text style combinations (font family / size / weight / line height
   set together by a rule, a `style` attribute or a JSX style object, `font` shorthand included);
   spacing (padding, margin, gap) and radii in use. All with counts.
 - **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
   field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
   property on the page's root; sent again on every page the frame loads, so it shows across a
   multi-page design) and the bar on top says how many changed: **Save** writes every file that
-  declares them as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
-  "Changed --accent"; `applyVariableEdits`), **Discard** puts the saved values back in the frame. The
-  Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not while
-  the Code view has unsaved edits (the bar says so). A value must be one CSS value (no `; { } < >`).
+  declares them at the top level as one version (`artifacts.writeFiles` with the version read as
+  `baseVersion`, note "Changed --accent"; `applyVariableEdits`); an override inside `@media` or
+  `@supports` (a dark theme) keeps its value, and the row says so. **Discard** puts the saved values
+  back in the frame, and so does turning Select off (a toast says the edits were discarded). The
+  Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
+  while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
+  break the file it is written into (`validVariableValue`: no semicolon, braces, angle brackets,
+  backslash, backtick or comment; quotes and brackets closed).
 - **Colours** › **In use**: each colour, "N uses in M files" (the files on hover) and **Make variable**:
   a name (`brand-blue` or `--brand-blue`; a taken name is refused), then what will change before
   anything is written: "Replaces 4 uses of #7AA2F7 with var(--brand-blue) in index.html (2), … and
   declares --brand-blue in styles.css". **Make variable** writes it as one version (`makeVariablePlan`):
-  every counted use replaced, the variable declared once in the main stylesheet (the one with a
-  `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
+  every counted use replaced, the variable declared once in the main stylesheet (in a top-level
+  `:root`, never only under `@media`; the one with a `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
   uses that does not link it (a design without a stylesheet: each page that uses the colour). A React
   design styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
   request goes to the Feedback tray for its agent.

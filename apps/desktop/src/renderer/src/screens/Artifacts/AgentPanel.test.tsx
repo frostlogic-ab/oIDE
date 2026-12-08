@@ -1217,6 +1217,24 @@ describe('Styles (Design panel with nothing selected)', () => {
     expect(calls('artifacts.writeFiles')).toEqual([]);
   });
 
+  it('turning Select off drops the unsaved edits, in the frame too', async () => {
+    const { viewer, frame, toFrame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    toFrame.mockClear();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    expect(screen.queryByRole('region', { name: 'Styles' })).toBeNull();
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Discarded the unsaved variable changes.');
+    // Another page: nothing is sent again.
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'about.html' }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    const again = await screen.findByRole('region', { name: 'Styles' });
+    expect((await within(again).findByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
   it('Make a variable previews the uses and files, then writes the declaration and the replacements as one version', async () => {
     const { styles } = await openStyles();
     fireEvent.click(within(styles).getByRole('button', { name: 'Make a variable from #0E1013' }));
