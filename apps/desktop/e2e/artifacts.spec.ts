@@ -580,6 +580,14 @@ test('Layers: dragging a section above another and pressing Ctrl+S reorders it i
   // Live in the frame, and in the tree, before anything is saved.
   await expect(layers.getByRole('treeitem').first()).toHaveAccessibleName(/^pricing, frame/);
   await page.screenshot({ path: join(shots, 'artifact-design-layers.png') });
+  // A right-click selects the row (Select turns on, the Design panel shows it) and opens its actions.
+  await layers.getByRole('treeitem', { name: /^Hero, text/ }).click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Actions for Hero' });
+  await expect(menu.getByRole('menuitem', { name: /Group into a frame/ })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Design' })).toBeVisible({ timeout: 20_000 });
+  await page.screenshot({ path: join(shots, 'artifact-design-layers-menu.png') });
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 
   await page.keyboard.press(SAVE);
   await expect(page.getByText(/Saved E2E layers as v2/)).toBeVisible();
