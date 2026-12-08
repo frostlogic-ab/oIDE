@@ -248,6 +248,41 @@ describe('Starting the artifact agent', () => {
   });
 });
 
+describe('Explore variations… (designs, artifacts.md › Variations)', () => {
+  const TEMPLATE = 'Make 3 distinct variations of index.html exploring <what to explore>. Keep index.html as it is.';
+
+  it('fills the new agent message with the template, the part to replace selected, and sends nothing by itself', async () => {
+    await open(/Pricing page/);
+    const box = within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement;
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Explore variations…' }));
+    expect(box.value).toBe(TEMPLATE);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('<what to explore>');
+    expect(calls('artifacts.startAgent')).toEqual([]);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_variants', props: { action: 'requested', count: '2-5' } });
+    // The person edits it and sends it like any message.
+    fireEvent.change(box, { target: { value: TEMPLATE.replace('<what to explore>', 'the hero') } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-site', text: 'Make 3 distinct variations of index.html exploring the hero. Keep index.html as it is.' }));
+  });
+
+  it("goes after what is typed in a running agent's composer", async () => {
+    withAgent({ status: 'done' });
+    await open(/Pricing page/);
+    const box = within(panel()).getByLabelText('Message this agent') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Darker, please.' } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Explore variations…' }));
+    await waitFor(() => expect(box.value).toBe(`Darker, please.\n\n${TEMPLATE}`));
+    await waitFor(() => expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('<what to explore>'));
+    expect(calls('agents.send')).toEqual([]);
+  });
+
+  it('is offered for designs only', async () => {
+    await open(/Retry design/);
+    expect(within(panel()).queryByRole('button', { name: 'Explore variations…' })).toBeNull();
+  });
+});
+
 describe("A board's empty state (Plan with an agent or the chat)", () => {
   let n = 0;
   const board = (): KanbanBoard => defaultBoard((p) => `${p}_${String(++n).padStart(10, '0')}`);

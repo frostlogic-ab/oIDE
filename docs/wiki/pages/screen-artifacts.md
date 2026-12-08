@@ -304,6 +304,32 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
 - Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
   [telemetry.md](telemetry.md)).
 
+### Variations
+
+Comparing a few directions of a design side by side ([artifacts.md](artifacts.md#variations): the
+`variants/` convention, the contract and how a pick is written).
+
+- **Explore variations…** (Agent panel, designs only, a ghost button above the composer, with or without a
+  conversation): fills the composer with "Make 3 distinct variations of <entry> exploring <what to explore>.
+  Keep <entry> as it is." (`variationsPrompt`; after what is typed there already), focuses it and selects
+  `<what to explore>` so typing replaces it. Nothing is sent until the person sends it.
+- **Variations** (the View switch's fourth choice, Preview | Code | Compare | Variations, shown only while the
+  design's current version has variations, `variantsOf` over the Files list): a grid of cards
+  (`Variations.tsx`, `ul` "Variations", auto-fill at 280px), each a scaled live preview (`DesignFrame` with
+  `scaled`, `noScroll` and `page`: the variant's page beside the entry; the page's path where main serves no
+  preview), the variant's name, the agent's one-liner from its `README.md` (`variantBlurb`), and:
+  - **Use this one** (primary): one new version noted "Used variant <name>" (`promotePlan`); the entry
+    editors load the new text, nothing is announced as someone else's. Disabled while the entry has unsaved
+    edits ("Save or discard your changes to the entry first."). Then a status line says "<title> now opens on
+    variant <name>. N other variations are left." with **Discard the others** (danger).
+  - **Comment**: Preview on the variant's page with the Comment tool on; a chip "Variant <name>" with
+    **Back to <entry>** sits on the toolbar while it shows. Pins record the variant's page.
+  - **Discard** (ghost): deletes its files as a new version ("Discarded variant <name>"; History restores it).
+  When none are left, the view goes back to Preview and the switch drops Variations.
+- Conflicts (someone saved meanwhile) show the Viewer's error line ("Someone saved a newer version meanwhile.
+  Try again."); nothing is written.
+- Telemetry: `artifact_variants` ([telemetry.md](telemetry.md)).
+
 ### Header (`ArtifactHeader.tsx`)
 
 Every open artifact (doc, design, whiteboard, board) uses one header shell, so Back and the title sit
@@ -617,6 +643,15 @@ malformed is ignored, the panel shows W / H, font size and colour, measure dista
 the breadcrumb send `oide-select-nav` to the frame, Copy CSS / Copy as Tailwind write the expected
 text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-tool` switch tools.
 `designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
+
+Variations: `Editors.test.tsx` › "Variations" (the view only for a design with `variants/` files, a card per
+variant with its README's one-liner; Use this one sends `artifacts.writeFiles` with the variant's page over
+`index.html` (links rebased), its files deleted, the note and `baseVersion`, then Discard the others deletes
+the rest and the view returns to Preview with the variant's text in Code; Discard one; Comment opens Preview on
+the variant's page with Back to the entry; Use waits on unsaved edits). `AgentPanel.test.tsx` › "Explore
+variations…" (fills the first-message composer with the template, `<what to explore>` selected, reports
+`artifact_variants` requested, sends only when the person does; after the text typed in a running agent's
+composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `rebaseRefs`, `variationsPrompt`.
 
 `AgentPanel.test.tsx`: the View switch opens on Preview and moves to Code and back with the arrow
 keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
