@@ -365,7 +365,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 
 ### Select and Design panel
 
-A Figma-style inspector for designs, and the first piece of direct editing (read-only for now).
+A Figma-style inspector for designs, whose fields edit an HTML design directly ([Direct edits](#direct-edits-design-panel) below).
 
 - **Tool switch** (`PreviewToolSwitch`, `Comments.tsx`): **Select (V) | Comment (C)** on the Preview
   toolbar, a group of two `aria-pressed` toggles with their key (`aria-keyshortcuts`). Select is offered
@@ -387,7 +387,7 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   With a selection: the ancestors as a breadcrumb (`nav` "Ancestors", each a button that selects that
   ancestor, the selection last with `aria-current`), then the selection (its selector and text) as a
   focusable group where Enter, Shift+Enter, Tab and Shift+Tab move the selection as in the frame.
-  Sections, read-only: **Layout** (W, H, display, position, flex direction / wrap, justify, align, gap,
+  Sections (editable, see [Direct edits](#direct-edits-design-panel); the read-only form is what the panel shows without the edit wiring): **Layout** (W, H, display, position, flex direction / wrap, justify, align, gap,
   grid columns / rows, and margin › border › padding › content as a box diagram, `role="img"` with the
   numbers in its label), **Text** (when the element has text: font, size, weight, line height, letter
   spacing, align, colour), **Fill** (background colour, gradient), **Stroke** (width, style, colour),
@@ -401,6 +401,52 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   element's box, so they hold at every preview size (the sizes card maps the frame's coordinates through
   its scale for anything the screen draws over it).
 - Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
+  [telemetry.md](telemetry.md)).
+
+### Direct edits (Design panel)
+
+The Design panel's fields change the selected element (select the heading, type 32 in Size, pick a
+colour, set Gap to 24) without a prompt: the change shows in the preview at once, Save writes it into
+the design's own file as one version. React designs follow in their own card: there the fields work as
+a request for the agent (below).
+
+- **Fields** (`DesignEditor.tsx`, `DesignEditFields.tsx`): **Layout**: W and H with **Fixed / Hug /
+  Fill** (`Npx`, `fit-content`, `100%`, or `flex: 1` along a flex parent's direction: the frame reports
+  the parent's display and direction and the element's own inline `width` / `height` / `flex`);
+  **Auto layout** for flex containers only (direction Horizontal / Vertical, Gap, align and justify as a
+  3×3 grid of `aria-pressed` buttons "Align top left"…, Space between, Wrap; writes `flex-direction`,
+  `gap`, `align-items`, `justify-content`, `flex-wrap`); a block with children offers **Add auto layout**
+  (`display: flex; flex-direction: column`). **Spacing**: margin › padding as a box, one field per side;
+  Alt held while applying sets all four (the `margin` / `padding` shorthand). **Text** (font family with
+  the page's fonts and system stacks in a datalist, size, weight, line height, letter spacing, align,
+  colour; double-click the text in the preview to edit it in place: Enter or a click away commits, Esc
+  cancels). **Fill** (system colour picker, hex, opacity %, the page's colours as swatches, Remove),
+  **Stroke** (width, style, colour), **Radius** (one value, or per corner with the link toggle),
+  **Effects** (box shadow), **Opacity** (%). Colour fields name the variables that hold their colour.
+  Number fields: arrow keys step 1 (Shift: 10), Enter or leaving applies, Esc puts the value back, and
+  dragging on the label scrubs (a live preview while dragging, one edit on release).
+- **Live**: each change is a step of pending edits (`designEdits.ts`, kept per artifact in
+  `draftStore.ts` `design` with the version it was made on) and an `oide-apply-style` to the frame (by
+  the element's `data-oide-src`, else its selector), which sets inline styles and reports the
+  selection again. Each page load gets the pending edits again. **Undo / Redo**: the panel's buttons,
+  Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z in the panel or the preview (inside the frame the picker posts
+  `oide-history`); the frame goes back to the previous pending value or the page's own.
+- **Dirty like Code**: pending edits show **Unsaved changes**, make **Save** / Ctrl/Cmd+S (also inside
+  the frame: `oide-save`) write them, survive leaving the screen (Keep as draft; the grid card shows
+  Unsaved and the screen reopens on it), and the close dialog's Discard drops them. Code is read-only
+  while they wait; the fields are read-only (with the reason) while Code has unsaved edits, since the
+  frame then shows the draft, whose offsets are not the saved file's. Save calls
+  `artifacts.applyDesignEdits { id, baseVersion, edits }` ([artifacts.md](artifacts.md#direct-edits)):
+  one version, noted "Edited in the Design panel: N changes"; an edit main refuses (its element moved)
+  is named in a toast and dropped. When someone else saves meanwhile, the conflict banner appears (for
+  Design panel edits any new version is one): **Keep mine** writes the edits on the version they were
+  made on over the new one (`over`), **Use theirs** drops them.
+- **Ask the agent**: an element the source map cannot edit (no `data-oide-src`: made by a script, a
+  page over 2 MB; or a React design) keeps the fields usable; a note says so, and its changes are
+  requests, shown live by selector but not saved. **Ask the agent (N)** sends them to the selected
+  conversation (or starts one) as one line per element: "On index.html › `main > h2`: set font-size
+  32px, color #1E2430".
+- Telemetry: `design_edit` (`section`, `outcome`: saved, discarded, via_agent, `count` bucket; no values;
   [telemetry.md](telemetry.md)).
 
 ### Styles and variables
@@ -899,6 +945,17 @@ malformed is ignored, the panel shows W / H, font size and colour, measure dista
 the breadcrumb send `oide-select-nav` to the frame, Copy CSS / Copy as Tailwind write the expected
 text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-tool` switch tools.
 `designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
+
+Direct edits: `design-edits.test.ts` (main: a font-size and colour merge into an existing `style`
+without touching other declarations, a new `style`, removal, text of one element only, refusals,
+allow-list and value limits in the IPC schema, a stale `baseVersion` gives `conflict`, Keep mine with
+`over`, one version with the note that the next read sees). `artifact-picker.test.ts` › "direct edits"
+(`oide-apply-style` by src and back to the page's own, text of a text-only element only, double-click
+edit with Enter / Esc, `oide-history`). `designEdits.test.ts` (undo values, save vs ask, frame messages,
+the request's wording). `AgentPanel.test.tsx` › "Direct edits (Design panel)": a field sends
+`oide-apply-style` and marks the view dirty, Ctrl+Z reverts it in the frame and Shift+Ctrl+Z again,
+Ctrl+S calls `artifacts.applyDesignEdits` with the pending edits, a refused edit is named and dropped,
+auto layout only for flex containers, Ask the agent sends the expected text, read-only while Code is dirty.
 
 Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
 `:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,

@@ -816,6 +816,16 @@ export const PreviewCheckResult = z.object({
 });
 export type PreviewCheckResult = z.infer<typeof PreviewCheckResult>;
 
+/** Direct edits of a design (Design panel): how many at once and how long a value may be. */
+export const DESIGN_EDIT_LIMITS = {
+  /** Edits in one call. */
+  edits: 200,
+  /** A CSS or attribute value, in characters. */
+  value: 300,
+  /** An element's new text, in characters. */
+  text: 5000,
+} as const;
+
 /** A computed CSS value as the frame reports it: a bounded string, shown as text and never applied. */
 const CssValue = z.string().max(300).optional();
 const Px = z.number().finite();
@@ -877,6 +887,12 @@ export const PreviewSelected = z.object({
   src: z.string().max(600).optional(),
   /** How many elements in the page share `src` (a React element made in a loop: editing it edits all). */
   instances: z.number().int().positive().max(1_000_000).optional(),
+  /** The parent's layout (Size › Fill writes `flex: 1` in a flex parent's direction, else `100%`). */
+  parent: z.object({ display: CssValue, flexDirection: CssValue }).optional(),
+  /** The element's own inline `width`, `height` and `flex` (Size: Fixed, Hug or Fill), as the page wrote or the panel set them. */
+  inline: z.object({ width: CssValue, height: CssValue, flex: CssValue }).optional(),
+  /** Whether its content is text only (no child elements): double-click edits that text in place. */
+  textOnly: z.boolean().optional(),
 });
 export type PreviewSelected = z.infer<typeof PreviewSelected>;
 /**
@@ -923,8 +939,119 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   /** V or C pressed inside the frame while a tool is on: switch to that tool. */
   z.object({ type: z.literal('oide-tool'), tool: PreviewTool }),
   PreviewScroll,
+  /**
+   * Select: the selected element's text was edited in place (double-click; Enter or a click away
+   * commits, Esc cancels and sends nothing). Untrusted: it becomes a pending edit the user saves.
+   */
+  z.object({
+    type: z.literal('oide-text-edited'),
+    selector: z.string().max(500),
+    page: z.string().max(500).default(''),
+    src: z.string().max(600).optional(),
+    text: z.string().max(DESIGN_EDIT_LIMITS.text),
+  }),
+  /** Select: Ctrl/Cmd+Z (`redo: false`) or Shift+Ctrl/Cmd+Z (`redo: true`) pressed inside the frame. */
+  z.object({ type: z.literal('oide-history'), redo: z.boolean() }),
+  /** Select: Ctrl/Cmd+S pressed inside the frame (save the pending Design panel edits). */
+  z.object({ type: z.literal('oide-save') }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
+
+// ------------------------------------------------------------------ direct design edits (Design panel)
+
+/**
+ * The CSS properties the Design panel may write into an element's `style` attribute
+ * (`artifacts.applyDesignEdits`, and the live `oide-apply-style` in the frame). Nothing else.
+ */
+export const DESIGN_EDIT_CSS_PROPS = [
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'text-decoration',
+  'text-transform',
+  'color',
+  'background-color',
+  'opacity',
+  'border-width',
+  'border-style',
+  'border-color',
+  'border-radius',
+  'border-top-left-radius',
+  'border-top-right-radius',
+  'border-bottom-right-radius',
+  'border-bottom-left-radius',
+  'box-shadow',
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'flex',
+  'flex-grow',
+  'flex-shrink',
+  'flex-basis',
+  'align-self',
+  'display',
+  'flex-direction',
+  'flex-wrap',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'align-items',
+  'justify-content',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+] as const;
+export const DesignEditCssProp = z.enum(DESIGN_EDIT_CSS_PROPS);
+export type DesignEditCssProp = z.infer<typeof DesignEditCssProp>;
+/** The attributes an edit may set (`kind: 'attr'`): text people read, never a URL or a handler. */
+export const DESIGN_EDIT_ATTRS = ['alt', 'title', 'aria-label', 'placeholder'] as const;
+export const DesignEditAttr = z.enum(DESIGN_EDIT_ATTRS);
+/**
+ * A CSS value an edit may write: at most 300 characters, no `; { } < > \`, no `url(`, `expression(`,
+ * `@import` or `!important` (so one declaration stays one declaration, loads nothing and cannot
+ * escape the attribute). The empty string removes the declaration.
+ */
+export function isSafeCssEditValue(v: string): boolean {
+  return v.length <= DESIGN_EDIT_LIMITS.value && !/[;{}<>\\]/.test(v) && !/url\s*\(|expression\s*\(|@import|!\s*important/i.test(v);
+}
+export const DesignEditCssValue = z.string().max(DESIGN_EDIT_LIMITS.value).refine(isSafeCssEditValue, 'Not an allowed CSS value');
+/** `<path>:<offset>` (an HTML page) or `<file>:<line>:<column>` (React), as the frame's `data-oide-src` gives it. */
+const DesignEditSrc = z.string().min(3).max(600);
+/**
+ * One direct edit of a design (Design panel), anchored by the element's source reference (ADR 0046):
+ * merge a declaration into its `style` attribute, replace its text, or set one of a few attributes.
+ */
+export const DesignEdit = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('style'), src: DesignEditSrc, prop: DesignEditCssProp, value: DesignEditCssValue }),
+  z.object({ kind: z.literal('text'), src: DesignEditSrc, prop: z.literal('text'), value: z.string().max(DESIGN_EDIT_LIMITS.text) }),
+  z.object({ kind: z.literal('attr'), src: DesignEditSrc, prop: DesignEditAttr, value: z.string().max(DESIGN_EDIT_LIMITS.value) }),
+]);
+export type DesignEdit = z.infer<typeof DesignEdit>;
+/** Why main left an edit out: the file changed there, React (its own card), text of an element with children, no such file. */
+export const DesignEditRefusal = z.enum(['moved', 'unsupported', 'has_children', 'missing']);
+export type DesignEditRefusal = z.infer<typeof DesignEditRefusal>;
+export const DesignEditsResult = z.object({
+  /** The new version, or null when every edit was refused (nothing written). */
+  meta: ArtifactMeta.nullable(),
+  applied: z.number().int().nonnegative(),
+  /** The edits left out, by their index in the request. */
+  refused: z.array(z.object({ index: z.number().int().nonnegative(), reason: DesignEditRefusal })),
+});
+export type DesignEditsResult = z.infer<typeof DesignEditsResult>;
 
 /**
  * A web host an artifact preview may load assets from (ADR 0032): a lowercase DNS name (punycode for

@@ -88,6 +88,15 @@ export const NET_SOURCE = String.raw`(function () {
  * - `{ type: 'oide-set-vars', vars: [{ name, value }] }` (Design panel › Styles): sets custom properties
  *   (`--name` only, at most 200, values up to 200 characters without `; { } < >`) on the page's root
  *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
+ * - `{ type: 'oide-apply-style', src?, selector?, styles: [{ prop, value }], text? }` (Design panel
+ *   direct edits): sets inline styles on the elements with that `data-oide-src` (else the one the
+ *   selector finds) as a live preview; `value: null` puts back what the page had, as does `text: null`
+ *   for the text (only of an element without child elements). Property names are lowercase CSS
+ *   names, values at most 300 characters without `; { } < >`. The selection is reported again.
+ *   With Select on, a double-click on a text-only element edits its text in place (Enter or a
+ *   click away posts `oide-text-edited`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
+ *   `oide-history` so the panel's Undo / Redo work from inside the frame, and Ctrl/Cmd+S posts
+ *   `oide-save`.
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -123,6 +132,10 @@ export const PICKER_SOURCE = String.raw`(function () {
   var STYLE_KEYS = ['display', 'position', 'width', 'height', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'gridTemplateColumns', 'gridTemplateRows', 'rowGap', 'columnGap', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'color', 'backgroundColor', 'backgroundImage', 'borderStyle', 'borderColor', 'borderRadius', 'boxShadow', 'opacity'];
   var pins = [];
   var marks = [];
+  // Direct edits: what the page had before the panel changed an element (per element, per property).
+  var originals = typeof WeakMap === 'function' ? new WeakMap() : null;
+  var editing = null;
+  var editingWas = '';
   // Whether this page carries the source map (ADR 0046): 'on', 'off' (a thumbnail or capture) or
   // 'too-large' (served without it). Read once, from this script's own tag.
   var me = document.currentScript;
@@ -206,8 +219,9 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (!selHover) selHover = layer('border:1px solid #7AA2F7;');
     place(selHover, el, 0);
   }
+  function inEditing(e) { return !!(editing && e.target && e.target.nodeType === 1 && editing.contains(e.target)); }
   function swallow(e) {
-    if ((!on && !selOn) || !target(e)) return;
+    if ((!on && !selOn) || !target(e) || inEditing(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
@@ -215,7 +229,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   function onClick(e) {
     if (!on && !selOn) return;
     var el = target(e);
-    if (!el) return;
+    if (!el || inEditing(e)) return;
+    if (editing) commitText();
     swallow(e);
     if (selOn) { selectEl(el); return; }
     var r = el.getBoundingClientRect();
@@ -227,6 +242,21 @@ export const PICKER_SOURCE = String.raw`(function () {
   function editable(el) { return !!(el && el.nodeType === 1 && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))); }
   function onKey(e) {
     if (!on && !selOn) return;
+    if (editing) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelText(); }
+      else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); commitText(); }
+      return;
+    }
+    if (selOn && (e.ctrlKey || e.metaKey) && !e.altKey && String(e.key || '').toLowerCase() === 'z' && !editable(e.target)) {
+      e.preventDefault();
+      post({ type: 'oide-history', redo: !!e.shiftKey });
+      return;
+    }
+    if (selOn && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 's') {
+      e.preventDefault();
+      post({ type: 'oide-save' });
+      return;
+    }
     if (selOn && e.key === 'Alt') {
       if (selected && lastHover && lastHover !== selected) measureTo(lastHover);
       return;
@@ -252,6 +282,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     selOn = v === true;
     if (selOn && on) setOn(false);
     if (!selOn) {
+      if (editing) cancelText();
       selected = null;
       lastHover = null;
       endMeasure();
@@ -308,6 +339,10 @@ export const PICKER_SOURCE = String.raw`(function () {
       style: style, path: path,
       nav: { parent: !!parentOf(el), child: !!firstChild(el), prev: !!sibling(el, false), next: !!sibling(el, true) }
     };
+    var pe = el.parentElement;
+    if (pe) { var pcs = window.getComputedStyle(pe); info.parent = { display: String(pcs.display || '').slice(0, 300), flexDirection: String(pcs.flexDirection || '').slice(0, 300) }; }
+    info.inline = { width: String(el.style.width || '').slice(0, 300), height: String(el.style.height || '').slice(0, 300), flex: String(el.style.flex || '').slice(0, 300) };
+    info.textOnly = textOnly(el);
     // Where it comes from (ADR 0046), for direct edits; never part of the selector or the CSS.
     var s = map === 'on' ? srcOf(el) : null;
     if (s) { info.src = s.src; info.instances = s.instances; }
@@ -592,6 +627,90 @@ export const PICKER_SOURCE = String.raw`(function () {
     place(flash, flashEl, 3);
   }
 
+  // ---- Direct edits (Design panel): live inline styles and text, and text edited in place.
+  function textOnly(el) { return !!el && !el.firstElementChild && !SKIP.test(el.tagName) && !/^(TEXTAREA|INPUT|SELECT|IMG|SVG|VIDEO|CANVAS|IFRAME|BR|HR)$/i.test(el.tagName); }
+  function remember(el) {
+    if (!originals) return null;
+    var o = originals.get(el);
+    if (!o) { o = { styles: {}, text: undefined }; originals.set(el, o); }
+    return o;
+  }
+  function targets(d) {
+    var list = [];
+    if (typeof d.src === 'string' && d.src.length <= 600) {
+      var all = document.querySelectorAll('[data-oide-src]');
+      for (var i = 0; i < all.length && list.length < 1000; i++) if (all[i].getAttribute('data-oide-src') === d.src) list.push(all[i]);
+    } else if (typeof d.selector === 'string' && d.selector.length <= 500) {
+      try { var one = document.querySelector(d.selector); if (one) list.push(one); } catch (e) { /* bad selector */ }
+    }
+    return list.filter(function (el) { return !ours(el); });
+  }
+  function applyStyle(d) {
+    var els = targets(d);
+    var styles = Array.isArray(d.styles) ? d.styles.slice(0, 100) : [];
+    els.forEach(function (el) {
+      var o = remember(el);
+      styles.forEach(function (st) {
+        if (!st || typeof st.prop !== 'string' || !/^[a-z-]{1,40}$/.test(st.prop)) return;
+        if (o && !(st.prop in o.styles)) o.styles[st.prop] = [el.style.getPropertyValue(st.prop), el.style.getPropertyPriority(st.prop)];
+        if (st.value === null) {
+          var was = o && o.styles[st.prop];
+          if (was && was[0]) el.style.setProperty(st.prop, was[0], was[1]); else el.style.removeProperty(st.prop);
+        } else if (typeof st.value === 'string' && st.value.length <= 300 && !/[;{}<>]/.test(st.value)) el.style.setProperty(st.prop, st.value);
+      });
+      if (d.text !== undefined && textOnly(el) && el !== editing) {
+        if (o && o.text === undefined) o.text = el.textContent;
+        if (d.text === null) { if (o && o.text !== undefined) el.textContent = o.text; }
+        else if (typeof d.text === 'string' && d.text.length <= 5000) el.textContent = d.text;
+      }
+    });
+    if (selected && els.indexOf(selected) !== -1) { drawSelection(); post(infoOf(selected)); }
+    else reposition();
+  }
+  function startText(el) {
+    if (editing || !textOnly(el)) return;
+    editing = el;
+    editingWas = el.textContent || '';
+    var o = remember(el);
+    if (o && o.text === undefined) o.text = editingWas;
+    try { el.setAttribute('contenteditable', 'plaintext-only'); } catch (e) { el.setAttribute('contenteditable', 'true'); }
+    if (!el.isContentEditable) el.setAttribute('contenteditable', 'true');
+    el.focus();
+    try { var r = document.createRange(); r.selectNodeContents(el); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) { /* old engine */ }
+  }
+  function stopText() {
+    var el = editing;
+    editing = null;
+    if (!el) return null;
+    el.removeAttribute('contenteditable');
+    try { window.getSelection().removeAllRanges(); } catch (e) { /* old engine */ }
+    return el;
+  }
+  function commitText() {
+    var el = stopText();
+    if (!el) return;
+    var text = String(el.textContent || '').slice(0, 5000);
+    if (text === editingWas) return;
+    var m = { type: 'oide-text-edited', selector: selectorOf(el), page: page(), text: text };
+    var s = map === 'on' ? srcOf(el) : null;
+    if (s) m.src = s.src;
+    post(m);
+    if (el === selected) { drawSelection(); post(infoOf(el)); }
+  }
+  function cancelText() {
+    var el = stopText();
+    if (el) { el.textContent = editingWas; drawSelection(); }
+  }
+  function onDblClick(e) {
+    if (!selOn || inEditing(e)) return;
+    var el = target(e);
+    if (!el || !usable(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (el !== selected) selectEl(el);
+    startText(el);
+  }
+
   function setVars(list) {
     var root = document.documentElement;
     list.slice(0, 200).forEach(function (v) {
@@ -617,6 +736,7 @@ export const PICKER_SOURCE = String.raw`(function () {
       post({ type: 'oide-check-result', id: id, page: page(), findings: res.findings, truncated: res.truncated, viewport: { w: res.vw, h: window.innerHeight || 1 } });
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
+    else if (d.type === 'oide-apply-style') applyStyle(d);
     else if (d.type === 'oide-scroll-sync') scrollSync = d.on === true;
     else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(scrollPx(d.x), scrollPx(d.y));
   });
@@ -676,6 +796,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   document.addEventListener('mousedown', swallow, true);
   document.addEventListener('mouseup', swallow, true);
   document.addEventListener('click', onClick, true);
+  document.addEventListener('dblclick', onDblClick, true);
+  document.addEventListener('focusout', function (e) { if (editing && e.target === editing) commitText(); }, true);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', endMeasure);

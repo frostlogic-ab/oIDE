@@ -20,7 +20,7 @@ import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
 import { openArtifactAgent } from './openArtifactAgent';
-import { draftIdsKey, useArtifactDrafts } from './draftStore';
+import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
 import { useFileDrop, type DroppedFiles } from './drop';
 import { BrokenImportBadge, FixImportPanel } from './FixImportPanel';
 import { ArtifactPreview, KindThumb } from './Preview';
@@ -159,8 +159,10 @@ export default function ArtifactsScreen() {
       store.clear(a.id);
       toast(`${a.title} now opens on another page, so your unsaved edits to the old one were discarded.`, 'warning');
     }
-    const kept = useArtifactDrafts.getState().drafts;
-    const id = routeId ? (kept[routeId] ? routeId : undefined) : leftOpen && kept[leftOpen] ? leftOpen : undefined;
+    const now = useArtifactDrafts.getState();
+    // A text draft, or Design panel edits not saved yet (draftStore.ts).
+    const kept = (x: string) => Boolean(now.drafts[x]) || hasDesignEdits(now, x);
+    const id = routeId ? (kept(routeId) ? routeId : undefined) : leftOpen && kept(leftOpen) ? leftOpen : undefined;
     store.setLastOpen(id ?? null);
     if (!id) return;
     resume.current = id;
@@ -226,6 +228,7 @@ export default function ArtifactsScreen() {
           closeViewer();
           setDetail(null);
           useArtifactDrafts.getState().clear(shown.meta.id);
+          useArtifactDrafts.getState().setDesign(shown.meta.id, null);
           toast(`Deleted ${shown.meta.title}`, 'success');
           const next = visible.find((a) => a.id !== shown.meta.id);
           useRouter.getState().replace('artifacts', next ? { artifactId: next.id } : {});
