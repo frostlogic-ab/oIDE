@@ -653,7 +653,7 @@ function DesignVerdictBlock({ design }: { design: ReviewDesignVerdict }) {
         </span>
       )}
       {design.findings.length > 0 && (
-        <ul className="m-0 pl-4 flex flex-col gap-1 text-[12.5px] text-ink-2">
+        <ul className="m-0 pl-4 list-disc flex flex-col gap-1 text-[12.5px] text-ink-2">
           {design.findings.map((f, i) => (
             <li key={i} className="whitespace-pre-wrap break-words">
               {f}
