@@ -180,17 +180,22 @@ describe('SettingsService', () => {
     expect(trusted.settings.claude.defaultMode).toBe('acceptEdits');
     expect(trusted.settings.models.defaultPresetId).toBe('quality');
     expect(trusted.setup).toBe('pnpm install');
+    expect(trusted.installDependencies).toBe(true);
     expect(trusted.permissions.allow).toEqual(['Bash(npm test)']);
     expect(trusted.techniques.at(-1)).toMatchObject({ id: 'team', scope: 'project', enabledByDefault: true, builtIn: false });
     expect(trusted.errors).toEqual([]);
 
     const untrusted = await svc.forProject(repo, { trusted: false });
     expect(untrusted.setup).toBeUndefined();
+    expect(untrusted.installDependencies).toBe(false);
     expect(untrusted.permissions).toMatchObject({ allow: [], ask: ['Bash(git push:*)'], deny: ['Bash(rm -rf:*)'] });
     expect(untrusted.settings.claude.defaultMode).toBe('auto');
     expect(untrusted.techniques.at(-1)).toMatchObject({ enabledByDefault: false, placement: 'first-message', name: 'Team style (from untrusted project)' });
     expect(untrusted.extensions.enabled).toEqual({});
     expect(trusted.extensions.enabled).toEqual({ '@evil/tools': '^1.0.0' });
+
+    await writeOideFile(repo, 'config', { installDependencies: false });
+    expect((await svc.forProject(repo, { trusted: true })).installDependencies).toBe(false);
 
     await writeOideFile(repo, 'config', { defaultMode: 'bypassPermissions' });
     svc.update({ claude: { allowBypass: false } });
