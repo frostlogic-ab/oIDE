@@ -111,7 +111,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   choice is remembered per artifact while oIDE runs (`feedbackStore.ts` `size`, Fit at first), so
   it survives Code and back; each change reports `artifact_preview_size`. Code is the
   Monaco editor as before (Save, Ctrl/Cmd+S, dirty tracking, conflict banners); Preview renders a
-  doc's draft live and a design's saved version. A doc or design opens on the last choice of
+  doc's draft live, and a design's unsaved edits live too (below: a moment after typing stops, no Save). A doc or design opens on the last choice of
   Preview or Code (in memory, `feedbackStore.ts`, Preview at first), on Code when unsaved edits come
   back, and on Preview for an extension artifact type (its own viewer). Unsaved entry edits are kept in `draftStore.ts` (a module-level zustand store keyed by
   artifact id: base version and content, baseline, the entry file, draft; in memory only), so leaving
@@ -140,7 +140,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   | Kind | Code | Preview |
   | --- | --- | --- |
   | Doc | Monaco (Markdown, word wrap) | Rendered Markdown of the draft, live as you type |
-  | Design | Monaco (HTML, or JavaScript when `meta.entry` is `App.jsx`; the entry's language otherwise) | Sandboxed preview of the **saved** version, which reloads on save ("Showing v3. Save to refresh the preview.") |
+  | Design | Monaco (HTML, or JavaScript when `meta.entry` is `App.jsx`; the entry's language otherwise) | Sandboxed preview of the **unsaved edits**, live: about 400 ms after typing stops the frame reloads on them, where it was scrolled to ("Previewing your unsaved changes."); the saved version when there are none. Comment is off on a draft preview (pins point at saved elements); Select and Check work |
   | Whiteboard | (Board) Embedded Excalidraw (`WhiteboardEditor.tsx`), dark theme on the oIDE tokens | (the board is the view) |
 
   Monaco reuses the Files screen setup (`screens/Files/monaco/setup.ts`: local package, `oide-dark`
@@ -250,6 +250,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     message says "(at 390px)" after where it points (nothing at Fit). Disabled, with the reason as its description, when main does not serve the preview (the
     `srcdoc` fallback runs no scripts: past versions, the dev mock without a URL) or for a React
     notice: "Comments and Select need the live preview, which the desktop app serves for the saved version."
+    Comment alone is also off while the preview shows unsaved edits ("The preview shows your unsaved
+    changes. Save them to comment on the page."; C does nothing), and no pins are drawn on that page:
+    pins point at the saved version's elements.
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
@@ -440,6 +443,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Grid | `artifacts.list({})`, then `artifacts.uses({ ids })` (one call for all use lines); both reload on `artifacts.changed` |
 | Detail | `artifacts.get({ id })` (meta, content, uses, versions), reloaded on `artifacts.changed` for that id |
 | Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. Without a URL (dev mock), and for past versions, **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows "Save to preview React changes. Use Compare to see older versions." (or, without a URL, "React designs preview in the desktop app.") |
+| Design draft preview | Code and the Files panel's editor: `draftStore.ts` `usePreviewDraftPush` sends each design file's unsaved text with `artifacts.previewDraft { id, path, content }` about 400 ms after typing stops (`PREVIEW_DRAFT_DEBOUNCE_MS`; the same text for the same version is not sent twice), and `content: null` at once on Save, Discard, Use theirs, switching files and closing the view. After main takes a draft, `usePreviewDrafts` bumps the artifact's number; the Viewer's `DesignCommentPreview` passes it to `DesignFrame` as `draft`, which loads `artifacts.previewUrl { draft: true }` (`oide-artifact://<id>/__oide/draft/<entry>`) and reloads on each number. The picker posts `oide-scroll` { x, y } as the page scrolls; when the reloaded page's picker is ready the frame posts `{ type: 'oide-scroll-to', x, y }` back (`useKeptScroll`). Main drops drafts on every new version, so while edits stay unsaved the renderer sends them again for the new version |
 | Doc preview | `marked` → DOMPurify (no `script`, `style`, `iframe`, `form`, `style=`); link clicks never navigate the window, https links go to `shell.openExternal` |
 | Whiteboard preview | Read-only SVG render of the Excalidraw JSON (`Whiteboard.tsx`: rectangle, ellipse, diamond, line, arrow, freedraw, text) so the detail pane never loads Excalidraw. Colours are stored as Excalidraw stores them (light theme) and drawn through Excalidraw's dark-theme filter (`invert(93%) hue-rotate(180deg)`), so it matches the editor |
 | Open | Editors per kind (above). Save → `artifacts.save({ id, content, note: 'Edited by you', baseVersion })`, a new numbered version; for an artifact of several files `artifacts.writeFiles({ id, files: [{ path: entry, encoding: 'utf8', data }], note, baseVersion })`, so the other files stay as they are. Whiteboards save `serializeAsJSON(elements, appState, files, 'local')`; selecting, zooming and panning are not edits (the first serialisation after loading is the baseline). Esc / Artifacts goes back, with a "Discard your changes?" confirm when dirty |
@@ -691,7 +695,10 @@ tracking and reload, rename, delete with confirm, compare from History; **severa
 with "Opens on", another file saved with `writeFiles` and `baseVersion`, the discard confirm, entry
 saves through `writeFiles`, another file's agent write taken quietly vs a conflict with Keep mine,
 reload and Use theirs, an image as a data URL, Open on this page; a first retrieval landing while
-open), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
+open; **live preview of unsaved design edits**: typing in Code sends `artifacts.previewDraft` once
+after the debounce and nothing for an edit undone before it, Preview loads the draft URL with "Previewing
+your unsaved changes." and Comment off (Select on), Save and Discard send the clear, the Files panel
+editor's file previews beside it and is dropped when its edits are discarded), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
 reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, cancel, files read and
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
 `apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
@@ -718,13 +725,19 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   has no `attachDropped`, so use Choose files there. A drop takes at most 50 files and no folders.
   Dropped images have no path, so they arrive as a second version ("Added the dropped images"), and
   images alone can't start an artifact by drop (Choose files… can).
-- React designs preview only as the saved current version; an older version or unsaved edit shows a
-  notice (use Compare).
+- React designs preview the current version and its unsaved edits; an older version shows a notice
+  (use Compare).
+- The live preview of unsaved edits reloads the whole page on each pause in typing: state inside the
+  page (a React component's state, an open menu, a page reached by a link) starts over, and only the
+  page's own scroll comes back (not a scrolling box inside it). It covers files that exist in the
+  current version (not a new file), and only in the open view: the grid card, the comment pane and
+  review captures show the saved version. Several Viewers of one artifact (two windows) share main's
+  one draft per file.
 - Several files: Compare and History › view work on the entry file only (`readVersion`); Restore
   brings back every file (`artifacts.restore`). The Files
   panel edits one non-entry file at a time, has no rename, add or delete, and no Compare for
-  non-entry files. The design preview beside a non-entry file shows the saved version, so a CSS
-  edit shows after Save.
+  non-entry files. The design preview beside a non-entry file shows that file's unsaved edits live
+  (a CSS edit shows as you type) along with the entry's.
 - With today's CLI most claude.ai `/artifact/` links fail retrieval with a reason (no CLI tool reads
   them yet); the failed block says why and offers Retry, Open agent and Delete. Claude Docs and
   claude.ai/design links work when the CLI has those connectors.
@@ -743,7 +756,8 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
 - Design checks are heuristics from computed styles, not a full audit: contrast skips text over
   images and gradients and ignores text shadows; accessible names follow a short version of the
   accname rules; the 24×24 px rule does not measure spacing between targets; overflow looks only at
-  the right edge. They run on the saved version, on the page the frame shows, at its current width.
+  the right edge. They run on the page the frame shows (the unsaved edits when it shows them), at its
+  current width.
 
 ## One-time teaching tips
 

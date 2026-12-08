@@ -248,8 +248,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const running = check?.status === 'running';
   useEffect(() => onChecking?.(running), [running, onChecking]);
 
-  const live = useRef({ tool, pins, page, check });
-  live.current = { tool, pins, page, check };
+  const live = useRef({ tool, pins, page, check, drafting });
+  live.current = { tool, pins, page, check, drafting };
   /** Telemetry: the first select and the first measure of each time Select is on. */
   const tracked = useRef({ select: false, measure: false });
 
@@ -282,7 +282,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         if (c?.status !== 'running' || m.id !== c.id) return;
         setCheck({ id: c.id, status: 'done', result: m });
         setAdded(new Set());
-        trackDesignCheck(findingCounts(m.findings), m.truncated);
+        trackDesignCheck(findingCounts(m.findings), m.truncated, live.current.drafting);
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
