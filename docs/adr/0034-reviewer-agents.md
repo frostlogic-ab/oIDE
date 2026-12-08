@@ -264,3 +264,27 @@ such problems with `propose_card` ([kanban-boards › Found on the way](../wiki/
 - **Consequence.** A reviewer is no longer strictly write-free: it can add proposals a person reads before approving.
   It still cannot change what it reviews, approve anything or reach the queue, so its verdict and the gate are
   unaffected.
+
+## Amendment (2026-12-08): the reviewer checks the built screens against the design
+
+The gate checked code and acceptance criteria, but not whether a user interface matches the design it was built from
+(ADR 0041: the builder captures screenshots; Review compares them with the card's design by eye). With both available
+as images, the reviewer can flag layout, hierarchy, colour and missing-element differences before a person looks.
+
+- **What the reviewer gets.** When the reviewed card links designs, its first message carries, after the builder's
+  screenshots, renders of those designs (`DesignCompareService.forReview`: the page each caption names, at that
+  screenshot's width; the same visibility rule and hidden window as Review's Compare with design), within the
+  attachment limits. The renders are listed in a data block; the message asks for a comparison and to ignore
+  placeholder content and data. No screenshots: no images, nothing asked.
+- **Contract.** `reviewerContract` gains one line: compare each screenshot with its design, ignore placeholder content,
+  answer `design` with `result` and concrete `findings`. The Codex recorder's `REVIEW_CONTRACT` mirrors it.
+- **Verdict.** `submit_verdict` takes `design: { result: matches | minor | mismatch, findings }`, required when renders
+  were attached (`designAnswerProblem`). `ReviewVerdict.design` records it, or `not_checked` (`no_evidence`, or
+  `not_rendered`) when the card links a design the reviewer could not compare; Not checked is never a failure. A
+  `mismatch` counts as a failed criterion (`normalizeVerdict`), so the gate sends the work back; the differences go in
+  the fix message once (`UserMessage` review-feedback `design`, `designSent`).
+- **Review** shows the design verdict under the reviewer verdict.
+- **Telemetry.** `reviewer_design_verdict { result }`.
+- **Consequence.** The judgement is the reviewer model's, from images: evidence, not proof, like the rest of the
+  verdict. A fix submitted without new screenshots is Not checked on its next review, so the design check depends on the
+  builder capturing the screens it changed (its contract asks for that).

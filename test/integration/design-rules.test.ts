@@ -1,7 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, makeRepo, startHarness, tempDir, type Harness } from './harness.js';
+import { WRITE_DESIGN_RULES_GOAL } from '../../apps/desktop/src/main/services/design-rules.js';
+import { cleanup, makeRepo, startHarness, tempDir, waitFor, type Harness } from './harness.js';
 
 /**
  * Design rules through the real IPC router (artifacts.md › Design rules): the project default in
@@ -21,7 +22,7 @@ afterEach(async () => {
 });
 
 async function setup(trust = true) {
-  const h = await startHarness({ trust });
+  const h = await startHarness({ trust, confirm: 'accept' });
   open.push(h);
   const repo = makeRepo();
   dirs.push(repo);
@@ -69,5 +70,43 @@ describe('design rules handlers', () => {
   it('an untrusted project cannot change its default', async () => {
     const { h, project } = await setup(false);
     expect(await h.fails('settings.saveProjectDesignRules', { projectId: project.id, rules: { source: 'project_file', path: 'docs/wiki/pages/design-system.md' } })).toBe('forbidden');
+  });
+
+  it('Write them from the project…: a repo doc "Design rules", its agent started with the fixed goal, set as the default', async () => {
+    const { h, repo, project } = await setup();
+    const design = await h.call('artifacts.create', { title: 'Settings page', kind: 'design', projectId: project.id, location: 'repo' });
+    await h.call('artifacts.setDesignRules', { id: design.id, rules: { source: 'none' } });
+
+    const { doc, agent } = await h.call('artifacts.writeDesignRules', { projectId: project.id, designId: design.id });
+    expect(doc).toMatchObject({ title: 'Design rules', kind: 'doc', location: 'repo', projectId: project.id });
+    expect(agent).toMatchObject({ artifactId: doc.id, workIn: 'artifact-folder', projectId: project.id });
+    // Its first message is the fixed goal: every value with the file it came from, nothing it did not find.
+    const events = await waitFor(async () => {
+      const e = await h.call('agents.events', { agentId: agent.id, limit: 500 });
+      return e.some((x) => x.type === 'user-text') && e;
+    }, 'the goal reached the agent');
+    expect(events.find((e) => e.type === 'user-text')).toMatchObject({ text: WRITE_DESIGN_RULES_GOAL });
+    expect(WRITE_DESIGN_RULES_GOAL).toMatch(/Tailwind/);
+    expect(WRITE_DESIGN_RULES_GOAL).toMatch(/hex value/);
+    expect(WRITE_DESIGN_RULES_GOAL).toMatch(/file it came from/);
+    expect(WRITE_DESIGN_RULES_GOAL).toMatch(/only what you found/);
+
+    // The project's default is the new doc (in .oide/config.json, shared through git) and the design follows it.
+    const rules = { source: 'artifact', artifactId: doc.id } as const;
+    expect(await h.call('settings.projectDesignRules', { projectId: project.id })).toEqual({ trusted: true, rules, label: 'Design rules' });
+    expect(JSON.parse(readFileSync(join(repo, '.oide', 'config.json'), 'utf8')).designRules).toEqual(rules);
+    const info = await h.call('artifacts.designRules', { id: design.id });
+    expect(info.own).toBeUndefined();
+    expect(info.effective).toMatchObject({ rules, projectDefault: true, label: 'Design rules' });
+    // The picker lists it among the project's repo docs.
+    expect((await h.call('artifacts.designRulesOptions', { projectId: project.id, repoOnly: true })).docs).toContainEqual({ id: doc.id, title: 'Design rules' });
+  });
+
+  it('Write them from the project… needs a trusted project and a design of that project', async () => {
+    const { h, project } = await setup(false);
+    expect(await h.call('artifacts.designRulesOptions', { projectId: project.id })).toMatchObject({ projectTrusted: false });
+    expect(await h.fails('artifacts.writeDesignRules', { projectId: project.id })).toBe('forbidden');
+    // Nothing was created.
+    expect((await h.call('artifacts.list', { kind: 'doc' })).length).toBe(0);
   });
 });

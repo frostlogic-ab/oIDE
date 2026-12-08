@@ -211,13 +211,16 @@ describe('commands', () => {
     o.command('artifacts.setDesignRules', { id: 'd1', rules: null }, {});
     o.command('settings.saveProjectDesignRules', { projectId: 'p1', rules: { source: 'artifact', artifactId: 'doc-1' } }, { ok: true });
     o.command('settings.saveProjectDesignRules', { projectId: 'p1', rules: null }, { ok: true });
+    // Write them from the project…: the agent writes the project's default.
+    o.command('artifacts.writeDesignRules', { projectId: 'p1', designId: 'd1' }, { doc: { id: 'doc-1' }, agent: { id: 'a1' } });
     expect(events).toEqual([
       { name: 'artifact_design_rules_set', props: { source: 'project_file', project_default: false } },
       { name: 'artifact_design_rules_set', props: { source: 'none', project_default: false } },
       { name: 'artifact_design_rules_set', props: { source: 'artifact', project_default: true } },
       { name: 'artifact_design_rules_set', props: { source: 'none', project_default: true } },
+      { name: 'artifact_design_rules_set', props: { source: 'generated', project_default: true } },
     ]);
-    expect(JSON.stringify(events)).not.toMatch(/secret-plan|doc-1|d1|p1/);
+    expect(JSON.stringify(events)).not.toMatch(/secret-plan|doc-1|d1|p1|a1/);
   });
 
   it('quick open: one event per run of keystrokes, with the last result count bucketed', async () => {

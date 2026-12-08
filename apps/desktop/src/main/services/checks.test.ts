@@ -204,6 +204,19 @@ describe('ChecksService: lists and acceptance', () => {
     expect(existsSync(join(s.worktree, 'pwned'))).toBe(false);
   });
 
+  it('says how a fresh worktree gets its dependencies: .oide/setup, else the lockfile install, else none', async () => {
+    const s = setup();
+    expect((await s.svc.forProject('p1')).setup).toEqual({ kind: 'none', reason: 'no-lockfile' });
+    writeFileSync(join(s.project.path, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0');
+    expect((await s.svc.forProject('p1')).setup).toEqual({ kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile --prefer-offline' });
+    const eff = (o: { setup?: string; installDependencies?: boolean }): Partial<ChecksServiceOptions> => ({ settings: { get: () => s.settings, forProject: async () => ({ checks: [], errors: [], ...o }) } });
+    const declared = setup({ extra: eff({ setup: 'make deps', installDependencies: true }) });
+    expect((await declared.svc.forProject('p1')).setup).toEqual({ kind: 'declared', command: 'make deps' });
+    const off = setup({ projectPath: s.project.path, extra: eff({ installDependencies: false }) });
+    expect((await off.svc.forProject('p1')).setup).toEqual({ kind: 'none', reason: 'opted-out' });
+    expect((await setup({ trusted: false }).svc.forProject('p1')).setup).toBeUndefined();
+  });
+
   it('an untrusted project has no checks and never runs one', async () => {
     const s = setup({ trusted: false, checks: [{ id: 'x', command: node("require('fs').writeFileSync('ran','x')") }] });
     const info = await s.svc.forProject('p1');
