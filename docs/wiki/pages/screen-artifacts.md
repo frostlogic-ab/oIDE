@@ -313,6 +313,13 @@ open artifact's header, so this layout adds to the design rather than departing 
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
 
+- **Designs on cards** ([kanban-boards.md › Designs](kanban-boards.md#designs)): the card panel's
+  **Designs** row (`Board/CardDesigns.tsx`: thumbnail, title that opens the design, Unlink, "Design
+  deleted", **Link a design…**), an image icon with the count on board cards, and on a design or
+  whiteboard the **On cards** section in the detail pane and an "On cards:" strip under the open
+  view's header (`DesignCards.tsx`, `artifacts.designCards`). A link opens the board on that card
+  (`cardId` on the artifacts route, `BoardViewer`'s `initialCardId`).
+
 - **Grid and detail pane**: a **Boards** kind tab; the thumbnail and the 190px preview are
   `BoardMini` (each column's coloured label and count over its first cards; the preview is a
   `role="img"` "Board: <title>, N columns, M cards"); `KindThumb` draws four lanes for version 0.
@@ -475,7 +482,8 @@ is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot
 `cancelRetrieval`, `files`, `readFile`, `writeFiles`, `importFiles`, `dialog.pickArtifactFiles`,
 `retrieval` / `fileCount` on `ArtifactMeta` (version 0 allowed) and change `retrieval` on
 `artifacts.changed`; the screen uses all of them and needed no further contract change.
-`artifacts.import` and `dialog.pickFile` are no longer used by this screen. The artifact agent
+`artifacts.import` and `dialog.pickFile` are no longer used by this screen. Designs on cards added
+`artifacts.designCards` and `cardId` on the artifacts route. The artifact agent
 added `artifacts.startAgent`, `agents.setModel` (and the `model-changed` event), `artifactId` and
 `effort` on `AgentSummary`, `workIn: 'artifact-folder'` and `PreviewPickerMessage` (main side and
 the picker script: [artifacts.md](artifacts.md)); the Select tool added `PreviewSelected`,

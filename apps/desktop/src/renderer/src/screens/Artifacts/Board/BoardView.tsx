@@ -428,6 +428,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         .map((c) => ({ title: c.title, column: board.columns.find((x) => x.id === c.column)?.name }))
     : [];
   const linked = card.agents.map((id) => agents[id]).filter((a): a is AgentSummary => !!a);
+  const designs = card.designs?.length ?? 0;
   const tileRef = useRef<HTMLDivElement>(null);
   const blockedRef = useRef<HTMLLIElement>(null);
   const notApprovedRef = useRef<HTMLLIElement>(null);
@@ -558,8 +559,16 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             ))}
           </ul>
         )}
-        {(card.comments.length > 0 || card.agents.length > 0) && (
+        {(card.comments.length > 0 || card.agents.length > 0 || designs > 0) && (
           <div className="flex items-center gap-2.5 text-[11.5px] text-ink-3 min-w-0">
+            {designs > 0 && (
+              // Linked designs (kanban-boards.md › Designs): an icon and the count.
+              <span className="inline-flex items-center gap-1 shrink-0" title={plural(designs, 'linked design')}>
+                <Icon name="image" size={12} />
+                <span aria-hidden="true">{designs}</span>
+                <span className="sr-only">{plural(designs, 'linked design')}</span>
+              </span>
+            )}
             {card.comments.length > 0 && <span>{plural(card.comments.length, 'comment')}</span>}
             {linked.slice(-2).map((a) => (
               <span key={a.id} className="inline-flex items-center gap-1 min-w-0" title={`${a.title}: ${a.status}`}>

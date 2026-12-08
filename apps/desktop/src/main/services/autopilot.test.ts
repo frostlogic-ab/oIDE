@@ -213,6 +213,36 @@ async function ready(h: ReturnType<typeof harness>, ...titles: string[]) {
 }
 
 describe('AutopilotService (ADR 0039)', () => {
+  it("gives the agent the card's linked designs as context chips and brief lines (kanban-boards.md › Designs)", async () => {
+    const h = harness();
+    const metas: Record<string, ArtifactMeta> = {
+      'design-1': { id: 'design-1', title: 'Login screen', kind: 'design', projectId: 'p1', location: 'repo', version: 2 } as ArtifactMeta,
+      'design-other': { id: 'design-other', title: 'Theirs', kind: 'design', projectId: 'p2', location: 'app-data', version: 1 } as ArtifactMeta,
+      'doc-1': { id: 'doc-1', title: 'Notes', kind: 'doc', projectId: 'p1', location: 'app-data', version: 1 } as ArtifactMeta,
+    };
+    const boardMeta = h.deps.metaOf('board-1');
+    h.deps.metaOf = (id) => metas[id] ?? (id === 'board-1' ? boardMeta : undefined);
+    // One visible design, one deleted since, one of another project and a doc (a board file from git can name anything).
+    h.edit([{ op: 'update_card', cardId: h.cardOf('First'), designs: ['design-1', 'design-gone', 'design-other', 'doc-1'] }]);
+    await ready(h, 'First');
+    const spec = h.spawned[0]!;
+    expect(spec.context).toEqual([
+      { kind: 'artifact', id: 'board-1', title: 'The kanban board of this card' },
+      { kind: 'artifact', id: 'design-1', title: 'A design linked to this card' },
+    ]);
+    expect(spec.goal).toContain('This card links the design artifact design-1: read it with artifacts_read and build to match it.');
+    expect(spec.goal).not.toContain('design-gone');
+    expect(spec.goal).not.toContain('design-other');
+  });
+
+  it('a design linked after the approval voids it: nothing starts until a person approves again', async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    h.edit([{ op: 'link_artifact', cardId: h.cardOf('First'), artifactId: 'design-1' }], 'agent:agt-other');
+    await h.svc.setEnabled('board-1', true);
+    expect(h.spawned).toHaveLength(0);
+  });
+
   it('starts the first approved card at once: worktree, capped mode, the account Spawn preselects, only approved content in the goal', async () => {
     const h = harness({ defaultMode: 'bypassPermissions' });
     h.edit([{ op: 'update_card', cardId: h.cardOf('First'), props: { Priority: 'P1' }, body: 'Do the first thing.' }]);

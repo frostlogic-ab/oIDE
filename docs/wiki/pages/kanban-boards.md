@@ -108,7 +108,8 @@ nothing in the file counts (SEC-26).
 
 - **Record** (`BoardApprovals` in `packages/store/src/board-approvals.ts`, `ui_state` key
   `boardapproval:<boardId>`): per card `{ columnId, contentHash, approvedAt }`. `contentHash` is the
-  sha256 of `cardApprovalContent(card)` (title, body, blockers; not properties or comments).
+  sha256 of `cardApprovalContent(card)` (title, body, blockers and, when it has any, the linked designs
+  ([Designs](#designs)); not properties or comments). A card without designs hashes as it did before designs.
 - **Written** by main only, in the user's path, for what the user saw: `artifacts.boardApply { id,
   ops, seen? }` (author `user`) approves a card the batch added into the queue column, or an existing
   card it moved there whose `cardContentHash` before the batch equals `seen[cardId]` (the screen sends
@@ -568,6 +569,49 @@ person closes or rewrites while its agent works changes what happens to that wor
 - **Telemetry**: `board_change_reached_agent { kind: stop_offered | stopped | changes_sent | landing_refused, autopilot }`
   ([telemetry](telemetry.md)).
 - Tests: `apps/desktop/src/main/services/card-changes.test.ts`, `git.test.ts` (the landing guard).
+
+## Designs
+
+A card links the design (or whiteboard) it builds, so the agent that builds the card gets the design
+itself, not only screenshots in the description. The base for design-to-code work (plan a build from a
+design, check the result against it).
+
+- **Model** (`board.ts`): `BoardCard.designs?: string[]`, artifact ids in link order, at most 10
+  (`BOARD_LIMITS.designs`); missing means none. Ops `link_artifact { cardId, artifactId }` (linking one
+  already there changes nothing; an 11th is refused) and `unlink_artifact { cardId, artifactId }`;
+  `add_card` / `update_card` take `designs`, the whole list (`[]` clears it). A file with a design
+  linked twice is mended when read. History: "Linked a design to "X"" / "Unlinked a design from "X"";
+  telemetry area `design_link` (`boardOpsArea`).
+- **Main checks each new link** (`ArtifactStore.checkDesignLinks`, under the board's lock, so every path:
+  `artifacts.boardApply`, an agent's `board_update` through `mcpArtifacts.updateBoard`, a planning
+  agent, Autopilot): a link the batch adds (`newDesignLinks(before, after)`) must be a design or
+  whiteboard of no project or of the board's project, and not a repo artifact of an untrusted project
+  (SEC-26; the store's `trusted` option). Otherwise the batch is refused with a reason ("Spec is a doc:
+  a card links only designs and whiteboards", "No design with id …", "… not available to this board").
+  Links already on the board are not checked again: a design deleted later leaves a dangling id.
+- **Approval**: the linked designs reach the agent, so they are part of what a person approves
+  ([Approval by a person](#approval-by-a-person)): an agent linking a design to an approved card voids
+  the approval.
+- **Builders** (`buildableDesigns(card, projectId, metaOf, trusted)`): the linked designs still there,
+  still a design or whiteboard and visible to the project (a board file pulled from git can name
+  anything). For each, `goalForCard(…, { designs })` adds the line "This card links the design "<title>"
+  (artifact <id>): read it with artifacts_read and build to match it." (Autopilot's approved-only goal
+  names it by id: "the design artifact <id>"), and the spawn spec gets it as an `artifact` context chip,
+  so the agent is told its entry file (`describeContext`). Start an agent (card panel) and Autopilot both
+  do this; Autopilot's chip is titled "A design linked to this card".
+- **Planning agents** (`checkPlanningOps`) may set `designs` on `add_card` / `update_card` and use
+  `link_artifact` / `unlink_artifact` on the cards they added (still in the plan column).
+- **Agents**: `board_read` with `cardId` shows `designs` (ids); in the list, `designs: <count>`.
+- **Card panel** (`Board/CardDesigns.tsx`): a **Designs** row after Found on the way: each linked design
+  with its thumbnail (`ArtifactThumbnail`, `artifacts.thumbnail`), its title as a link that opens it
+  (Artifacts, open), and Unlink; a deleted one (or one not visible to the project) shows "Design deleted"
+  with Unlink. **Link a design…** searches the designs and whiteboards the board's project may see
+  (`linkableTo`, the store's rule). Board cards show an image icon with the count ("N linked designs").
+- **Back-links**: a design's details pane has an **On cards** section and its open view a strip
+  "On cards: <card> (<board>)", from `artifacts.designCards { id }` (`ArtifactStore.cardsLinking`: the
+  boards of the design's project, at most 50 cards). A link opens the board on that card (route
+  `artifacts { artifactId, open, cardId }`).
+- **Telemetry**: `board_design_linked { action: link | unlink, by: user | agent }`.
 
 ## Images
 
