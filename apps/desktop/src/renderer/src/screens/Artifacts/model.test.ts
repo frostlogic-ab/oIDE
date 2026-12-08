@@ -27,6 +27,7 @@ import {
   rebaseRefs,
   variantBlurb,
   variantsOf,
+  variationsPrompt,
   isAgentWorking,
   nextPinNumber,
   pinWhere,
@@ -470,6 +471,15 @@ describe('variations (artifacts.md › Variations)', () => {
     expect(variantsOf(paths('variants/a.html', 'variants/a/index.html'))[0]).toMatchObject({ page: 'variants/a/index.html', files: ['variants/a.html', 'variants/a/index.html'] });
     // Numbered names sort as numbers.
     expect(variantsOf(paths('variants/v10/index.html', 'variants/v2/index.html')).map((v) => v.name)).toEqual(['v2', 'v10']);
+  });
+
+  it('variationsPrompt: the template after what is typed, with the part to replace located', () => {
+    const p = variationsPrompt('index.html');
+    expect(p.text).toBe('Make 3 distinct variations of index.html exploring <what to explore>. Keep index.html as it is.');
+    expect(p.text.slice(...p.select)).toBe('<what to explore>');
+    const q = variationsPrompt('App.jsx', 'Dark mode first.  ');
+    expect(q.text.startsWith('Dark mode first.\n\nMake 3 distinct variations of App.jsx exploring ')).toBe(true);
+    expect(q.text.slice(...q.select)).toBe('<what to explore>');
   });
 
   it('variantBlurb: the first line of text, without markdown, short', () => {

@@ -447,6 +447,22 @@ export function variantsOf(files: readonly Pick<ArtifactFile, 'path'>[]): Design
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
+/** How many variations Explore variations… asks for (the person can change it before sending). */
+export const VARIATIONS_ASKED = 3;
+/** The part of the template the person replaces (selected when the composer is filled). */
+export const VARIATIONS_WHAT = '<what to explore>';
+
+/**
+ * Agent panel › Explore variations…: the message it puts in the composer, after what is typed there
+ * already, and where `VARIATIONS_WHAT` sits in it (to select it). The contract says how to write them.
+ */
+export function variationsPrompt(page: string, typed = ''): { text: string; select: [number, number] } {
+  const before = typed.trim() ? `${typed.trimEnd()}\n\n` : '';
+  const head = `${before}Make ${VARIATIONS_ASKED} distinct variations of ${page} exploring `;
+  const text = `${head}${VARIATIONS_WHAT}. Keep ${page} as it is.`;
+  return { text, select: [head.length, head.length + VARIATIONS_WHAT.length] };
+}
+
 /** The one-liner of a variant's README: its first line of text (a heading only when there is nothing else). */
 export function variantBlurb(readme: string): string {
   const lines = readme.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -470,6 +486,12 @@ export interface PromotePlan {
 
 const REBASED = /\.(html?|css|svg)$/i;
 
+/** The files of a variant Use this one moves (its page and its folder's files but the README): read these for `promotePlan`. */
+export function promoteReads(variant: DesignVariant): string[] {
+  const folder = `${VARIANT_PREFIX}${variant.name}/`;
+  return variant.files.filter((p) => p === variant.page || (p.startsWith(folder) && p !== variant.readme));
+}
+
 /**
  * Variations › Use this one, as one `artifacts.writeFiles`: the variant's page replaces the entry, the
  * other files of its folder (not its README) move beside the entry, relative links in the moved pages
@@ -484,10 +506,7 @@ export function promotePlan(input: { entry: string; variant: DesignVariant; cont
   const pageTarget = sameKind ? entry : joinPath(entryDir, variant.react ? REACT_DESIGN_ENTRY : HTML_DESIGN_ENTRY);
   const folder = `${VARIANT_PREFIX}${variant.name}/`;
   const moved = new Map<string, string>();
-  for (const p of variant.files) {
-    if (p === variant.page) moved.set(p, pageTarget);
-    else if (p.startsWith(folder) && p !== variant.readme) moved.set(p, joinPath(entryDir, p.slice(folder.length)));
-  }
+  for (const p of promoteReads(variant)) moved.set(p, p === variant.page ? pageTarget : joinPath(entryDir, p.slice(folder.length)));
   const files: PromotePlan['files'] = [];
   for (const [from, to] of moved) {
     const c = input.contents[from];

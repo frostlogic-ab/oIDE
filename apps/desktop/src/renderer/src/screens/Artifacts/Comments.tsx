@@ -193,13 +193,15 @@ export interface DesignCommentPreviewProps {
   width?: number;
   /** Where the frame sits (its CSS width and scale), for the toolbar's readout. */
   onFit?: (fit: FrameFit) => void;
+  /** Another page than the entry (Variations › Comment opens Preview on a variation's page). */
+  page?: string;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, page: openOn }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
@@ -359,7 +361,7 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
     <div className="flex-1 min-w-0 min-h-0 flex">
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openOn ? { page: openOn, fallback: <PageNotice page={openOn} /> } : {})} />
         {check && (
           <CheckFindings
             state={check}
@@ -397,6 +399,17 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
       </span>
     </div>
     {selecting && <DesignPanel selection={selection} measure={measure} onNav={nav} />}
+    </div>
+  );
+}
+
+/** Stands in for another page of the design where main serves no preview (the web mock). */
+export function PageNotice({ page }: { page: string }) {
+  return (
+    <div role="note" className="absolute inset-0 flex items-center justify-center bg-raised text-ink-2 text-center p-4 text-[12.5px]">
+      <span>
+        <span className="font-mono">{page}</span> previews in the desktop app.
+      </span>
     </div>
   );
 }

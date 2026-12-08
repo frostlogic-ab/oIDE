@@ -108,6 +108,17 @@ const SITE: FileSet = {
   'shots/home.png': { encoding: 'base64', data: 'iVBORw0KGgo=' },
 };
 
+/** A landing page with three variations an agent wrote under variants/ (artifacts.md › Variations). */
+const LAND: FileSet = {
+  'index.html': { encoding: 'utf8', data: '<link rel="stylesheet" href="site.css"><h1>Land</h1>' },
+  'site.css': { encoding: 'utf8', data: 'h1{color:red}' },
+  'variants/bold/index.html': { encoding: 'utf8', data: '<link rel="stylesheet" href="../../site.css"><h1>Bold</h1>' },
+  'variants/bold/README.md': { encoding: 'utf8', data: '# Bold\n\nBig type and a loud hero.\n' },
+  'variants/calm/index.html': { encoding: 'utf8', data: '<h1>Calm</h1>' },
+  'variants/calm/README.md': { encoding: 'utf8', data: 'Soft colours, lots of air.' },
+  'variants/split/index.html': { encoding: 'utf8', data: '<h1>Split</h1>' },
+};
+
 let arts: Record<string, Art>;
 let listeners: Map<string, Set<(p: unknown) => void>>;
 let saveError: string | null;
@@ -131,6 +142,12 @@ function seed() {
       versions: [{ version: 1, ts: now, author: 'agent:ag-fix' }],
       snapshots: { 1: SITE['index.html']!.data },
       files: { 1: SITE },
+    },
+    'a-land': {
+      meta: meta('a-land', 'Landing page', 'design', 1, { entry: 'index.html', fileCount: Object.keys(LAND).length }),
+      versions: [{ version: 1, ts: now, author: 'agent:ag-fix' }],
+      snapshots: { 1: LAND['index.html']!.data },
+      files: { 1: LAND },
     },
   };
 }
@@ -861,6 +878,90 @@ describe('Artifacts of several files', () => {
     await waitFor(() => expect((within(viewer).getByLabelText('Source of Docs site') as HTMLTextAreaElement).value).toBe('<h1>About</h1>'));
     await waitFor(() => expect(fileButton('about.html').textContent).toBe('about.htmlOpens on'));
     expect(within(viewer).getByRole('radio', { name: 'Code' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('Variations (artifacts.md › Variations)', () => {
+  const variations = (viewer: HTMLElement) => within(viewer).getByRole('list', { name: 'Variations' });
+
+  it('shows the Variations view only while the design has variants/ files: a grid of previews with names and one-liners', async () => {
+    const site = await openArtifact(/Docs site/);
+    await waitFor(() => expect(calls('artifacts.files')).toContainEqual({ id: 'a-site' }));
+    expect(within(site).getByRole('radio', { name: 'Compare' })).toBeTruthy();
+    expect(within(site).queryByRole('radio', { name: 'Variations' })).toBeNull();
+    cleanup();
+
+    const viewer = await openArtifact(/Landing page/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    const grid = variations(viewer);
+    expect(within(grid).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['Variant bold', 'Variant calm', 'Variant split']);
+    // A live, scaled preview per variant (the web mock has no preview URL: the page's notice stands in).
+    expect(await within(grid).findByText('variants/bold/index.html')).toBeTruthy();
+    await waitFor(() => expect(within(grid).getByText('Big type and a loud hero.')).toBeTruthy());
+    expect(within(grid).getByText('Soft colours, lots of air.')).toBeTruthy();
+  });
+
+  it('Use this one moves the variant over the entry as one version, then Discard the others removes the rest', async () => {
+    const viewer = await openArtifact(/Landing page/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Use variant bold' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toEqual({
+      id: 'a-land',
+      files: [{ path: 'index.html', encoding: 'utf8', data: '<link rel="stylesheet" href="site.css"><h1>Bold</h1>' }],
+      deletes: ['variants/bold/README.md', 'variants/bold/index.html'],
+      note: 'Used variant bold',
+      baseVersion: 1,
+    });
+    expect(calls('artifacts.readFile')).toContainEqual({ id: 'a-land', path: 'variants/bold/index.html', version: 1 });
+    expect(arts['a-land']!.versions[0]).toMatchObject({ version: 2, note: 'Used variant bold' });
+    // The entry is the variant now: what Preview opens on, and what Code edits.
+    expect(arts['a-land']!.snapshots[2]).toBe('<link rel="stylesheet" href="site.css"><h1>Bold</h1>');
+    const status = await within(viewer).findByText(/now opens on variant/);
+    expect(status.closest('[role="status"]')!.textContent).toMatch(/Landing page now opens on variant bold\. 2 other variations are left\./);
+    await waitFor(() => expect(within(variations(viewer)).getAllByRole('listitem')).toHaveLength(2));
+    expect(within(viewer).queryByText(/Updated by/)).toBeNull();
+
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Discard the others' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(2));
+    expect(calls('artifacts.writeFiles')[1]).toEqual({
+      id: 'a-land',
+      deletes: ['variants/calm/README.md', 'variants/calm/index.html', 'variants/split/index.html'],
+      note: 'Discarded variants calm, split',
+      baseVersion: 2,
+    });
+    // No variations left: the view goes back to Preview and the switch drops Variations.
+    await waitFor(() => expect(within(viewer).queryByRole('radio', { name: 'Variations' })).toBeNull());
+    expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    expect((within(viewer).getByLabelText('Source of Landing page') as HTMLTextAreaElement).value).toBe('<link rel="stylesheet" href="site.css"><h1>Bold</h1>');
+    expect(Object.keys(arts['a-land']!.files![3]!)).toEqual(['index.html', 'site.css']);
+  });
+
+  it('Discard deletes one variant folder; Comment opens Preview on its page with the Comment tool', async () => {
+    const viewer = await openArtifact(/Landing page/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Discard variant calm' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toEqual([{ id: 'a-land', deletes: ['variants/calm/README.md', 'variants/calm/index.html'], note: 'Discarded variant calm', baseVersion: 1 }]));
+    await waitFor(() => expect(within(variations(viewer)).getAllByRole('listitem')).toHaveLength(2));
+
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Comment on variant split' }));
+    expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
+    const chip = within(viewer).getAllByRole('status').find((s) => /^Variant split/.test(s.textContent ?? ''))!;
+    expect(chip).toBeTruthy();
+    expect(await within(viewer).findByText('variants/split/index.html')).toBeTruthy();
+    fireEvent.click(within(chip).getByRole('button', { name: 'Back to index.html' }));
+    expect(within(viewer).queryByText('variants/split/index.html')).toBeNull();
+  });
+
+  it('Use this one waits while the entry has unsaved edits', async () => {
+    const viewer = await openArtifact(/Landing page/);
+    const entry = (await within(viewer).findByLabelText('Source of Landing page')) as HTMLTextAreaElement;
+    fireEvent.change(entry, { target: { value: '<h1>Mine</h1>' } });
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    const use = within(variations(viewer)).getByRole('button', { name: 'Use variant bold' }) as HTMLButtonElement;
+    expect(use.disabled).toBe(true);
+    expect(use.title).toBe('Save or discard your changes to the entry first.');
   });
 });
 
