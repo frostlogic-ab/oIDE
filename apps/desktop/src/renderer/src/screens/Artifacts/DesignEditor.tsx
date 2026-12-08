@@ -198,7 +198,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches, styles = 
           <Row>
             <NumberField label="Size" name="Font size" value={s.fontSize ?? '16px'} min={1} disabled={off} onCommit={(v) => set('text', 'font-size', v)} onPreview={preview('text', 'font-size')} />
             <SelectField name="Font weight" value={s.fontWeight ?? '400'} options={WEIGHTS} disabled={off} onChange={(v) => set('text', 'font-weight', v)} />
-            <NumberField label="Line" name="Line height" value={s.lineHeight ?? 'normal'} min={0} disabled={off} onCommit={(v) => set('text', 'line-height', v)} onPreview={preview('text', 'line-height')} />
+            <NumberField label="Line" name="Line height" value={s.lineHeight ?? 'normal'} unit="" min={0} disabled={off} onCommit={(v) => set('text', 'line-height', v)} onPreview={preview('text', 'line-height')} />
             <NumberField label="Letter" name="Letter spacing" value={s.letterSpacing === 'normal' || !s.letterSpacing ? '0px' : s.letterSpacing} step={0.1} disabled={off} onCommit={(v) => set('text', 'letter-spacing', v)} onPreview={preview('text', 'letter-spacing')} />
           </Row>
           <ChoiceButtons name="Text align" value={TEXT_ALIGN.find((a) => a.value === (s.textAlign === 'start' ? 'left' : s.textAlign === 'end' ? 'right' : s.textAlign))?.value} options={TEXT_ALIGN} disabled={off} onChange={(v) => set('text', 'text-align', v)} />

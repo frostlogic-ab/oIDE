@@ -1062,8 +1062,8 @@ describe('Select and Design panel', () => {
     expect(value('Font size')).toBe('24px');
     expect(value('Font weight')).toBe('600');
     expect(value('Text colour: hex')).toBe('#7AA2F7');
-    expect(value('Margin top (Alt: all sides)')).toBe('4px');
-    expect(value('Margin bottom (Alt: all sides)')).toBe('6px');
+    expect(value('Margin top (Alt: all sides)')).toBe('4');
+    expect(value('Margin bottom (Alt: all sides)')).toBe('6');
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'select' } });
 
     // Alt over another element: the distances, until Alt goes up.

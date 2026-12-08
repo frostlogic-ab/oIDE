@@ -25,6 +25,8 @@ const round = (n: number) => Math.round(n * 100) / 100;
 export interface NumberFieldProps {
   /** Short visible label (W, Gap, Size); the drag handle. */
   label: ReactNode;
+  /** Keep the label for screen readers only (the spacing box's sides: no room). */
+  hideLabel?: boolean;
   /** The field's accessible name. */
   name: string;
   /** The current CSS value (`16px`, `1.5`, `normal`). */
@@ -44,7 +46,7 @@ export interface NumberFieldProps {
   onPreview?: (value: string) => void;
 }
 
-export function NumberField({ label, name, value, unit = 'px', min, max, step = 1, disabled, className, inputClassName, onCommit, onPreview }: NumberFieldProps) {
+export function NumberField({ label, hideLabel, name, value, unit = 'px', min, max, step = 1, disabled, className, inputClassName, onCommit, onPreview }: NumberFieldProps) {
   const id = useId();
   const [text, setText] = useState(value);
   const editing = useRef(false);
@@ -62,13 +64,14 @@ export function NumberField({ label, name, value, unit = 'px', min, max, step = 
   };
   const parsed = splitNumber(value);
   const clamp = (n: number) => round(Math.max(min ?? -Infinity, Math.min(max ?? Infinity, n)));
-  const fmt = (n: number) => `${clamp(n)}${parsed?.unit ?? unit}`;
+  // The current value's unit, else the field's (a bare number in a px field is px).
+  const fmt = (n: number) => `${clamp(n)}${parsed?.unit || unit}`;
   /** What the typed text means: a bare number gets the unit, anything else goes as written. */
   const resolve = (t: string): string | null => {
     const s = t.trim();
     if (!s) return null;
     const num = splitNumber(s);
-    if (num && !num.unit) return `${clamp(num.n)}${parsed?.unit ?? unit}`;
+    if (num && !num.unit) return `${clamp(num.n)}${parsed?.unit || unit}`;
     return s;
   };
   const commit = () => {
@@ -128,7 +131,7 @@ export function NumberField({ label, name, value, unit = 'px', min, max, step = 
       <label
         htmlFor={id}
         title={parsed && !disabled ? `${name}: drag to change` : name}
-        className={cn('shrink-0 text-[11.5px] text-ink-3 select-none min-w-[14px]', parsed && !disabled && 'cursor-ew-resize')}
+        className={cn(hideLabel ? 'sr-only' : 'shrink-0 text-[11.5px] text-ink-3 select-none min-w-[14px]', !hideLabel && parsed && !disabled && 'cursor-ew-resize')}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -411,18 +414,19 @@ export type Side = 'top' | 'right' | 'bottom' | 'left';
 export function SpacingBox({ margin, padding, content, disabled, onCommit }: { margin: Sides; padding: Sides; content: string; disabled?: boolean; onCommit: (box: 'margin' | 'padding', side: Side | 'all', value: string) => void }) {
   const field = (box: 'margin' | 'padding', s: Sides, side: Side) => (
     <NumberField
-      label={<span className="sr-only">{`${box} ${side}`}</span>}
+      label={`${box} ${side}`}
+      hideLabel
       name={`${box === 'margin' ? 'Margin' : 'Padding'} ${side} (Alt: all sides)`}
-      value={`${round(s[side])}px`}
+      value={String(round(s[side]))}
       disabled={disabled}
-      className="w-[46px]"
-      inputClassName="h-6 text-center px-0.5 text-[11px]"
+      className="w-[38px] gap-0"
+      inputClassName="h-6 text-center px-0 text-[11px]"
       onCommit={(v, { alt }) => onCommit(box, alt ? 'all' : side, v)}
     />
   );
   const ring = (box: 'margin' | 'padding', s: Sides, cls: string, inner: ReactNode) => (
-    <div className={cn('relative rounded-[6px] border px-1 py-1 grid grid-cols-[auto_1fr_auto] grid-rows-[auto_1fr_auto] items-center justify-items-center gap-0.5', cls)}>
-      <span className="absolute left-1.5 top-0.5 text-[10px] text-ink-3 pointer-events-none">{box}</span>
+    <div className={cn('relative min-w-0 rounded-[6px] border px-0.5 pt-3.5 pb-0.5 grid grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr_auto] items-center justify-items-center gap-0.5', cls)}>
+      <span className="absolute left-1.5 top-0.5 text-[10px] leading-3 text-ink-3 pointer-events-none">{box}</span>
       <span />
       {field(box, s, 'top')}
       <span />
@@ -436,7 +440,7 @@ export function SpacingBox({ margin, padding, content, disabled, onCommit }: { m
   );
   return (
     <div role="group" aria-label="Margin and padding" className="text-ink-2">
-      {ring('margin', margin, 'border-dashed border-line-3', ring('padding', padding, 'border-line-3 bg-raised w-full', <div className="rounded-[4px] bg-selected px-1.5 py-1 font-mono text-[10.5px] text-ink whitespace-nowrap">{content}</div>))}
+      {ring('margin', margin, 'border-dashed border-line-3', ring('padding', padding, 'border-line-3 bg-raised w-full', <div className="max-w-full truncate rounded-[4px] bg-selected px-1 py-0.5 font-mono text-[10px] text-ink" title={content}>{content}</div>))}
     </div>
   );
 }

@@ -427,6 +427,71 @@ test('Styles: changing --accent recolours every page of a multi-page design afte
   expect(await colour('About page')).toBe('rgb(242, 192, 120)');
 });
 
+test("Design panel: a heading's size and colour, changed by hand and saved with Ctrl+S, make one version that Compare and the next read show", async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const made = await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    return (await oide.invoke('artifacts.create', {
+      title: 'E2E direct edits',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><body><main><h1 style="margin: 0">Pricing that scales</h1><p>Plans</p></main></body></html>',
+    })) as { id: string; entry: string };
+  });
+  await page.getByRole('button', { name: /E2E direct edits/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E direct edits (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const heading = frame.getByRole('heading', { name: 'Pricing that scales' });
+  await expect(heading).toBeVisible({ timeout: 20_000 });
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  await heading.click();
+  const panel = page.getByRole('complementary', { name: 'Design' });
+  const size = panel.getByLabel('Font size', { exact: true });
+  await expect(size).toBeVisible();
+  // An h1 is 32px already (2em): 40 is a change.
+  await size.fill('40');
+  await size.press('Enter');
+  // Live in the frame before anything is saved.
+  await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontSize)).toBe('40px');
+  const hex = panel.getByLabel('Text colour: hex', { exact: true });
+  await hex.fill('#1E2430');
+  await hex.press('Enter');
+  await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(30, 36, 48)');
+  await expect(viewer.getByText('Unsaved changes')).toBeVisible();
+  await page.screenshot({ path: join(shots, 'artifact-design-direct-edits.png') });
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E direct edits as v2/)).toBeVisible();
+  await expect(viewer.getByText('Unsaved changes')).toBeHidden();
+  // What an agent's next artifacts_read gets: the merged style attribute, other declarations kept.
+  const saved = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      const file = (await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string };
+      const got = (await oide.invoke('artifacts.get', { id })) as { meta: { version: number }; versions: Array<{ version: number; note?: string }> };
+      return { text: file.data, version: got.meta.version, note: got.versions.find((v) => v.version === got.meta.version)?.note };
+    },
+    { id: made.id, entry: made.entry },
+  );
+  expect(saved.version).toBe(2);
+  expect(saved.note).toBe('Edited in the Design panel: 2 changes');
+  expect(saved.text).toContain('<h1 style="margin: 0; font-size: 40px; color: #1E2430;">Pricing that scales</h1>');
+  // The preview reloads on v2 with the saved style.
+  await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontSize), { timeout: 20_000 }).toBe('40px');
+
+  // Compare (v1 › v2) shows the change on that tag.
+  await viewer.getByRole('radio', { name: 'Compare' }).click();
+  await expect(viewer.getByText(/Comparing v1 with v2/)).toBeVisible({ timeout: 20_000 });
+  await expect(viewer.getByRole('combobox', { name: 'To' })).toContainText('edited in the Design panel: 2 changes');
+  // The changed line, on the modified side (Monaco writes spaces as U+00A0 and adds a colour swatch: whitespace normalised).
+  await expect
+    .poll(async () => ((await viewer.locator('.editor.modified .view-lines').first().textContent()) ?? '').replace(/\s+/g, ' '), { timeout: 20_000 })
+    .toContain('<h1 style="margin: 0; font-size: 40px; color: #1E2430;">');
+  await page.screenshot({ path: join(shots, 'artifact-design-direct-edits-compare.png') });
+});
+
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
   const { page } = ctx;
   await openArtifacts(page);
