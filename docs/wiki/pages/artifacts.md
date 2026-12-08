@@ -272,6 +272,8 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
 
 - `designRules { id } → DesignRulesInfo`, `setDesignRules { id, rules | null }`, `designRulesOptions { projectId? }`:
   a design's rules ([Design rules](#design-rules)).
+- `export { id, format, width?, height?, fullPage?, page? }` (strict input: no path): a design's More actions ›
+  Export ([Export](#export)).
 
 Refusals carry their reason to the router's `observeFailure` (`artifact_import_refused`). Repo artifact
 roots are registered with `ctx.roots` like the other handlers.
@@ -408,6 +410,51 @@ each card only what it needs:
 
 Plain Node (tests) has no `snapshotPage`: designs answer `none`. Telemetry:
 `artifact_thumbnail_rendered` (outcome, duration, React or not) per snapshot taken.
+
+## Export
+
+A design leaves oIDE from its open view's More actions ([screen-artifacts](screen-artifacts.md)):
+**Export PNG** (the Preview's size), **Export full page PNG**, **Export PDF**, **Copy as image** and **Save
+files to a folder…**. All five are `artifacts.export { id, format: png | pdf | clipboard | files, width?,
+height?, fullPage?, page? }` (`handlers/artifacts.ts` → `services/artifact-export.ts`):
+
+- **Only designs**: `not_found` for an unknown id; `invalid_input` for a doc, board or whiteboard, and for a
+  design with no files yet or being retrieved. `page` (default: the entry) must be an HTML or SVG file of the
+  current version (`designPageUrl`, shared with `artifact_capture`), else `invalid_input`.
+- **Where it is written comes only from a native dialog main shows itself.** The input is a strict schema,
+  so a `path` (or any other key) from the renderer is refused with `invalid_input`. PNG and PDF:
+  `Platform.pickSavePath` (`dialog.showSaveDialog`, in Downloads, named `<slug>.png` / `<slug>.pdf`, or
+  `<slug>-<page>` for another page; the OS dialog asks before replacing a file); the dialog is shown
+  before the render, so the click answers at once, and a cancel renders nothing. A name without an
+  extension gets one.
+- **Rendering**: `Platform.exportArtifactPage` = `exportArtifactPage` (`page-capture-window.ts`), the same
+  hidden, offscreen window as the thumbnails and `artifact_capture`: the default session, so the
+  oide-artifact:// handler serves the page with the artifact's own CSP (no network but the sites the
+  user allowed, `sandbox allow-scripts`); the hardened preferences (`HIDDEN_PAGE_PREFERENCES`: sandbox, no
+  Node, no preload, no devtools, no dialogs); no navigation, redirects, windows, webviews or system
+  browser; only an `oide-artifact:` URL main built. It opens at `width` x `height` CSS pixels (default
+  1280 x 800, `ARTIFACT_EXPORT_LIMITS`), waits 1 s after load for React and fonts, and for `fullPage` grows to
+  the page's own height (clamped to 16,000 px). PNG: `capturePage` at that size (what the Preview shows,
+  scrollbar included when the page scrolls). PDF: `printToPDF` of one page the size of the rendered page
+  (CSS px / 96 inches), backgrounds printed, no margins, so the text stays selectable. 30 s timeout
+  (`timeout`); a load failure or crash is `export_failed`. Renders run one at a time, with captures.
+- **Copy as image**: the PNG at the Preview's size on the system clipboard (`Platform.copyImage`, Electron's
+  `clipboard.write` with an `image/png` `ClipboardItem`).
+- **Save files to a folder…**: `Platform.pickFolder`; every file of the current version (`files`, `readFile`)
+  goes into a **new** folder inside the one picked, named `<slug>`, else `<slug> (2)`, `(3)`, … (claimed with a
+  non-recursive `mkdir`, so an existing folder is never written into), relative paths kept so links between
+  files still work, each file created with `wx` (never over an existing file). The answer names the folder
+  and the number of files.
+- Answers `{ status: 'saved', name, files? }` (a base name only), `{ status: 'copied' }` or `{ status:
+  'cancelled' }`.
+- **Web mode**: the server has no window to render in and no native dialogs on the user's machine, so the
+  platform has no `exportArtifactPage`, `pickSavePath` or `copyImage`: image exports answer `unavailable`
+  and the renderer hides the Export items.
+
+Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files), observed in main for
+an export that saved or copied something; never the design, page, name, path or image. Tests:
+`test/integration/artifact-export.test.ts` (handlers) and `e2e/artifact-export.spec.ts` (a React design in
+Electron).
 
 ## MCP tools and agents
 

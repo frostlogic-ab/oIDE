@@ -253,6 +253,9 @@ with its no-network proxy, destroyed after the capture or 15 s) is just as confi
 dialogs, popups, forms or top navigation. Its own navigation and `window.open` are refused, and it is
 marked with `blockExternalOpen` (hardening.ts), so a script setting `location` to an allow-listed https
 link never reaches `shell.openExternal` (the app window opens those links in the system browser).
+`artifact_capture` and a design's Export (`captureArtifactPage` and `exportArtifactPage` in
+`services/page-capture-window.ts`, [artifacts](artifacts.md#export)) load it the same way, in the same kind of
+window; an export writes only to a path from a native dialog main shows itself (`artifacts.export` takes no path).
 
 React designs ([ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md)) go through
 `resolveArtifactRequest` (`services/artifact-preview.ts`) first: `__oide/` is oIDE's namespace (first

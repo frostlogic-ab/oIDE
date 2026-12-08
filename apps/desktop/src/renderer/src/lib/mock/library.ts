@@ -1030,6 +1030,11 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
+    // No hidden window or native dialogs in the browser mock: export is a desktop feature.
+    'artifacts.export': ({ id }) => {
+      getArt(id);
+      return fail('unavailable', 'Exporting a design needs the desktop app.');
+    },
     'artifacts.designCards': ({ id }) => {
       getArt(id);
       const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
