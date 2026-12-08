@@ -86,3 +86,16 @@ code (`{title}`) and a `className` written as code are never rewritten: main ref
 `expression` and the panel keeps them as a request for the agent. Tailwind's scales are v4's default
 theme, which the preview's `@tailwindcss/browser` uses; a design with its own theme gets the default
 names or arbitrary values.
+
+## Amendment 2026-12-08: inserting elements, only from fixed templates and blocks
+
+The Insert tools and Assets add elements through the same writer (`insert`, `image` and `block` edits;
+[artifacts.md](../wiki/pages/artifacts.md#direct-edits)). Adding an element is still a local change to
+one place in one file, so it stays a direct edit rather than an agent request, under one rule: **the
+renderer never supplies markup.** An `insert` carries either one of a few fixed templates, compared
+exactly in main (a frame, a text, a button, a field, a divider, an image of the design with its alt
+text), or a reference to a block, an element the design already marks `data-oide-block`, which main
+copies from the file itself. Anything else is refused. Pictures picked from disk are written as
+`assets/<name>` in the same version as the edits that use them (renamed when the name is taken), never
+outside the artifact. React designs take the templates' JSX forms only into an element whose children
+are static; the rest stays with the agent.

@@ -520,6 +520,50 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
   ([telemetry.md](telemetry.md)).
 
+### Insert and Assets
+
+Add things to a design by hand, as in Figma: a frame, a text, an image, a button, a field, a divider,
+or a copy of a reusable block, without a prompt.
+
+- **Insert group** (`InsertTools.tsx`, on a design's Preview toolbar, live preview only): **Frame**
+  (F: a `div` named Frame, flex column, padding 16, gap 8), **Text** (T: a `p` that starts in edit mode
+  in the frame: type, Enter or a click away commits), **Image** (a file picker: PNG, JPEG, GIF, WebP,
+  AVIF or SVG up to 5 MB; it goes into the design as `assets/<name>`, renamed `<name>-2` when the
+  design or the pending edits have that name, and the Design panel's alt text field takes the focus),
+  **Button**, **Input**, **Divider**. Icon buttons with `aria-label` "Insert Frame"…; F and T are keymap
+  actions (`artifacts.insertFrame`, `artifacts.insertText`, rebindable, not while typing) and work
+  inside the frame with Select on (`oide-insert-key`). A tool turns Select on and inserts at the
+  selection: **inside it, last**, when it can hold elements (the frame's `container`: not an `img`,
+  `input`, `hr`, `svg`, media, …), else **right after it**; with nothing selected, at the end of the
+  page's `body`. The frame selects the new element. Not on a variation's page.
+- **Design panel › Image** (an `img` selected, `DesignPanel.tsx`): **Alt text** (Enter or leaving the
+  field applies it: an `attr` edit) and **Replace…** (a file picker, the same `assets/` copy; the frame
+  shows the picked file at once, the alt stays).
+- **Make a block** (Design panel › Block, an HTML page's element): name it (Enter) and it gets
+  `data-oide-block="<name>"`; a block says so, with **Stop being a block**.
+- **Assets** (the Layers panel's second tab, `AssetsPanel.tsx`; `role="tab"`, Left / Right switch):
+  **Blocks**: every block on any HTML page of the design (`artifacts.designAssets` for the saved
+  version, plus the pending Make a block edits: a new one is listed at once), each with a thumbnail
+  (its page served showing only that block, scaled down in a sandboxed frame; a pending one shows an
+  icon) and its page. **Images**: the design's image files with their size. Enter or a click inserts a
+  copy at the selection (as the tools do); dragging one shows a drop layer over the preview, and the
+  drop inserts it there (at the selection). A block of the same page is cloned in the frame; one of
+  another page shows the copy main will write (`html`).
+- **Edits**: all are direct edits (`designEdits.ts` structural steps `insert`, `image`, `block`; the alt
+  text an `attr` edit), pending, undoable and saved like the Layers panel's: shown live with
+  `oide-structure`, Undo reloads the frame, Save writes them through `artifacts.applyDesignEdits` with
+  the new images as `assets` ([artifacts.md](artifacts.md#direct-edits)), main copying a block from its
+  own source and refusing any HTML that is not a fixed template. New elements get ids `n1`, `n2`… like
+  groups, so the new Text's text (`index.html:n1`) is saved with it. A picked image waits in memory
+  (base64) with its step until Save or Discard.
+- **React designs**: a template goes **into** a selected element (one, not a list) and main writes its
+  JSX form when the element's children are static; one whose children are code (`{items.map(…)}`)
+  comes back as a request for **Ask the agent**, as do an insert after an element or with nothing
+  selected, images and blocks. Blocks are HTML only.
+- Telemetry: `design_insert` (`what`: frame, text, image, button, input, divider, block,
+  replace_image, make_block); the edits count in `design_edit` as section `insert`
+  ([telemetry.md](telemetry.md)).
+
 ### Styles and variables
 
 The design's colours and text styles in one place, as Figma's styles and variables: change one and
@@ -1043,6 +1087,23 @@ Ctrl+Z undoes a structural edit before Save (the frame reloads and replays the r
 (`artifacts.spec.ts`): dragging a section above another in Layers and pressing Ctrl+S reorders it in
 `index.html`.
 
+Insert and Assets: `design-edits-insert.test.ts` (a Frame into a selected container is its last child,
+after an element, at the end of `body` or of a fragment; the new element's text in the same call;
+HTML that is not a fixed template refused; an image copied to `assets/` with a free name and referenced
+relative to its page, none written when its insert is refused; a block of another page inserted as a
+copy of its own source without its mark or `data-oide-src`; a block marked in the same save; Replace
+image drops `srcset` and keeps `alt`; Make a block and back; JSX into a static parent, refused into a
+`.map`; the schema's one place and one of `html` / `block`; `designAssets` lists blocks and images).
+`artifact-picker.test.ts` › "Insert tools and Assets" (a template inserted last with its reference,
+selected and in edit mode; no script; a block cloned without its mark; Replace image live, a
+`javascript:` picture ignored; `block`, `alt`, `container` on `oide-selected`; F and T).
+`AgentPanel.test.tsx` › "Insert tools and Assets (designs)": T inserts a text in edit mode (Select on)
+and Save writes the insert and its text; Frame into a container, Divider after a leaf; Replace image
+shows the file and saves `image` with the asset under a free name, alt kept; Make a block lists it in
+Assets and Enter inserts a copy; another page's block and an image from Assets. E2E
+(`artifacts.spec.ts`): a block of `about.html` inserted from Assets and a Text typed in place, saved,
+are in `index.html` and in the reloaded preview.
+
 Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
 `:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,
 page text and variable values not counted), text style combinations, spacing and radii; edits written
@@ -1190,6 +1251,12 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   the agent, even an element with a single source and a static parent. Group takes one layer (no
   multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
   inside the page starts over).
+- Insert: a drop from Assets inserts at the selection, not at the point dropped on. Blocks come from
+  HTML pages only, and a block's copy keeps its relative URLs as written on its own page (an image of
+  `pages/about.html` written `../img/x.png` breaks in `index.html`). An inserted element's own
+  children have no source until Save (editing them before Save is a request). A block made in the
+  pending edits has no thumbnail until it is saved. In a React design only templates go in, and only
+  into an element with static children; the new element is editable after Save.
 
 - Whiteboards have no source (JSON) view; agents write the JSON directly and Compare shows it.
 - An agent write to a whiteboard you have not edited remounts Excalidraw, which resets zoom and scroll.

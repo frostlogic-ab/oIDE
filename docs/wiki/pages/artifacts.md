@@ -477,6 +477,47 @@ itself or into an element that holds no children; a wrap of elements that are no
 in two files; a React reference). Only the changed text moves: the rest of the file stays
 byte-identical, CRLF files stay CRLF.
 
+Inserts, images and blocks (the [Insert tools and Assets](screen-artifacts.md#insert-and-assets)):
+`{ kind: 'insert', html | block, intoSrc | afterSrc | page, newId }` writes a new element last inside
+`intoSrc` (on a line of its own, indented like the last child), right after `afterSrc`, or last in
+`page`'s `body` (a page with no `</body>` written gets it at its end, before `</html>` when that is
+written); its element is `<path>:<newId>`, so a later edit of the call (the new Text's text) names it.
+`html` must be one of the **fixed templates** (`@oide/protocol` `DESIGN_INSERT_TEMPLATES`: Frame
+`<div data-name="Frame" style="display: flex; flex-direction: column; padding: 16px; gap: 8px;"></div>`,
+Text `<p>Text</p>`, Button, Input, Divider `<hr>`; or Image, `designImageHtml(path, alt)`:
+`<img src="…" alt="…">` with an image of the design and alt text without quotes or angle brackets),
+compared exactly (`designInsertKind`); anything else is refused `unsupported`, so the renderer can never
+write markup of its own. `block` is a block's reference (`<path>:<offset>` of the version read, on any
+HTML page): main copies that element's own source (`blockCopy`): its `data-oide-block` (and any
+`data-oide-src`) taken out, `data-name="<block name>"` added when it has no name, its lines indented
+where it goes. An element that is not a block (no `data-oide-block`, and no `block` edit marking it
+earlier in the same call) is refused `unsupported`. `{ kind: 'image', src, value }` (Replace image)
+points an `img` at `value` and drops its `srcset` (the alt stays); `{ kind: 'block', src, value }`
+(Make a block) sets `data-oide-block` (`''` removes it; never on `html`, `head` or `body`). An image is
+named from the design's root and written relative to the page (`designRelativePath`:
+`../assets/hero.png` from `pages/about.html`, each segment URL-encoded); it must be a file of the
+version with an image extension or a **new asset** of the call: `assets: [{ path: 'assets/<name>',
+data }]` (at most 10, 5 MB each, base64; names `designAssetName`: letters, digits, `.`, `_`, `-` and an
+image extension). Main renames a new asset whose path the version has (case-folded) with `-2`, `-3`, …
+(`freeAssetPath`), follows the edits naming it, and writes only the assets an applied edit uses, in
+the same version as the edits. A React design takes a template **into** an element whose children are
+static (text and elements; `DESIGN_INSERT_JSX`, the frame as a `style={{ … }}` object); one whose
+children hold an expression (a `.map`) is refused `expression` (the panel keeps it for Ask the agent),
+and an insert after an element, at the end of a page, an image or a block in JSX `unsupported`.
+
+`artifacts.designAssets { id, version? }` (Assets): the version's **blocks** (`{ name, file, src, tag,
+html }`: every element marked `data-oide-block` in its HTML pages, at most 60 pages of up to 2 MB and
+500 blocks; `html` is the copy an insert writes, up to 100 KB, which the frame shows live) and its
+**images** (files with an image extension, with their size). A block thumbnail loads its page with
+`?oide-map=off&oide-block=<name>`: main adds `<script src="/__oide/block.js" data-name="…">` (name
+attribute-escaped), which replaces the body with a copy of that block once the page is parsed, so the
+page's own styles still apply. The picker shows these edits live (`oide-structure` `insert` with `html`
+parsed in a `<template>` so nothing runs, or `cloneSrc` for a block of the same page; `ref`, `picture`
+for an image not saved yet as a `data:image/…;base64` URL, `edit: true` to start editing a new Text;
+`image` with `picture`; `block` with `name`), and `oide-selected` adds `alt` (an `img`), `block` (its
+`data-oide-block`) and `container` (whether an insert goes inside it). F and T pressed in the frame
+with Select on post `oide-insert-key`.
+
 **Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
 `services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit
 (the Design panel) can write the design's own file. For an HTML page, `withFrameScripts(html, path)`
