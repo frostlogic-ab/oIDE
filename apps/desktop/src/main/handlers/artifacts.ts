@@ -1,7 +1,7 @@
 import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { previewUrlOf } from '../services/artifact-preview.js';
+import { previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
@@ -161,7 +161,18 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // Meta from the index only: building the URL never reads the artifact's files.
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
-  router.register('artifacts.previewUrl', ({ id }) => ({ url: previewUrlOf(metaOf(id)) }));
+  // With `version`: that past version's entry, served read-only from its snapshot (ADR 0048).
+  router.register('artifacts.previewUrl', async ({ id, version }) => {
+    const meta = metaOf(id);
+    if (version === undefined) return { url: previewUrlOf(meta) };
+    let entry: string;
+    try {
+      ({ entry } = await a.versionSnapshot(id, version));
+    } catch {
+      throw new IpcError(`${meta.title} has no v${version}.`, 'invalid_input');
+    }
+    return { url: versionPreviewUrlOf(meta, version, entry) };
+  });
   // ADR 0032: the user answered a preview's "Allow this site?" bar. The renderer reloads the frame,
   // which main then serves with the host in its CSP (and, on desktop, past the no-network proxy).
   router.register('artifacts.allowHost', ({ id, host, scope }) => {

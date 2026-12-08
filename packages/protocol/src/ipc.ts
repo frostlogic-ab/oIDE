@@ -961,7 +961,12 @@ export const Commands = {
    * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
    */
   'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
-  'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
+  /**
+   * The preview URL of the artifact's entry, or with `version` of that past version's entry
+   * (`oide-artifact://<id>/__oide/v/<n>/…`, served read-only from its snapshot, ADR 0048).
+   * `invalid_input` for version 0 or a version that does not exist (any more).
+   */
+  'artifacts.previewUrl': cmd(z.object({ id: Id, version: z.number().int().min(0).max(1_000_000_000).optional() }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
    * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from

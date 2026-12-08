@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
@@ -1952,6 +1952,15 @@ export function resolveArtifactUrl(artifacts: ArtifactStore, url: string): { fil
   } catch {
     return null;
   }
+  return fileInsideFolder(dir, rel);
+}
+
+/**
+ * A file at `rel` inside the folder `dir` (already a real path), or null: the checks of SEC-17 and
+ * SEC-32 that every preview request goes through. `noLinks` also refuses a path with a symbolic link
+ * (or junction) in any component, even one that stays inside (past versions, ADR 0048).
+ */
+export function fileInsideFolder(dir: string, rel: string, opts: { noLinks?: boolean } = {}): { file: string; mime: string } | null {
   // SEC-17: Windows and macOS file systems ignore case (and Windows trailing dots/spaces), so the
   // deny checks compare a normalised form, and run again on the real path below.
   const fold = (s: string) => s.toLowerCase().replace(/[. ]+$/, '');
@@ -1972,6 +1981,17 @@ export function resolveArtifactUrl(artifacts: ArtifactStore, url: string): { fil
   const candidate = resolve(dir, rel);
   const lexical = relative(dir, candidate);
   if (!lexical || lexical.startsWith('..') || isAbsolute(lexical)) return null;
+  if (opts.noLinks) {
+    let cur = dir;
+    for (const part of lexical.split(sep)) {
+      cur = join(cur, part);
+      try {
+        if (lstatSync(cur).isSymbolicLink()) return null;
+      } catch {
+        return null;
+      }
+    }
+  }
   let real: string;
   try {
     real = realpathSync.native(candidate);
