@@ -24,7 +24,7 @@ import { readJsx, type JsxElementInfo, type JsxObject } from '../../artifact-run
 export interface JsxEdit {
   index: number;
   offset: number;
-  edit: DesignEdit;
+  edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'class' }>;
 }
 
 export interface JsxEditsResult {

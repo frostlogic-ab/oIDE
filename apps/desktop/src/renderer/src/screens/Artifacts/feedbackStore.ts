@@ -29,6 +29,9 @@ interface FeedbackState {
   conversation: Record<string, string>;
   size: Record<string, PreviewSize>;
   setSize: (artifactId: string, size: PreviewSize) => void;
+  /** Whether a design's Preview shows the Layers panel (the last choice, while the app runs). */
+  layersOpen: boolean;
+  setLayersOpen: (open: boolean) => void;
   /** Select a conversation in an artifact's Agent panel (an agent id, or `NEW_CONVERSATION`). */
   selectConversation: (artifactId: string, agentId: string) => void;
   setPanelOpen: (open: boolean) => void;
@@ -150,6 +153,8 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     view: 'preview',
     conversation: {},
     size: {},
+    layersOpen: false,
+    setLayersOpen: (layersOpen) => set({ layersOpen }),
     setSize: (artifactId, size) => set((s) => (s.size[artifactId] === size ? s : { size: { ...s.size, [artifactId]: size } })),
     selectConversation: (artifactId, agentId) =>
       set((s) =>
@@ -204,7 +209,7 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     reset: () => {
       reading.clear();
       writing.clear();
-      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {} });
+      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {}, layersOpen: false });
     },
   };
 });

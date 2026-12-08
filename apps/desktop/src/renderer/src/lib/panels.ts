@@ -32,6 +32,7 @@ export const PANELS = {
   artifactsDetails: panel('artifacts.details', 'right', 'artifact details', 380, 300, 720),
   artifactsAgent: panel('artifacts.agent', 'left', 'agent panel', 400, 320, 720),
   artifactsDesign: panel('artifacts.design', 'right', 'design panel', 280, 240, 520),
+  artifactsLayers: panel('artifacts.layers', 'left', 'layers panel', 240, 180, 480),
   boardCard: panel('artifacts.board-card', 'right', 'card details', 420, 320, 760),
   boardReadiness: panel('artifacts.board-readiness', 'right', 'Autopilot readiness panel', 340, 280, 560),
   marketplaceCategories: panel('marketplace.categories', 'left', 'categories sidebar', 220, 180, 420),

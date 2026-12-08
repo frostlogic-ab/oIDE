@@ -1,0 +1,352 @@
+/**
+ * The Layers panel (screen-artifacts.md › Layers panel): the design page's elements as a tree, left
+ * of the preview in a design's open view (Preview), shown with the toolbar's Layers button or Alt+1.
+ * The tree comes from the frame (`oide-tree`, Comments.tsx); this component only draws it and says
+ * what the user did: select a row (the Select tool selects that element), rename it (F2), act on it
+ * (the row menu, a right-click or the keys: Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G,
+ * Ctrl/Cmd+[ / ]), drop a dragged row before, after or into another (an accent line shows where), or
+ * hide it in the preview (the eye).
+ */
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import type { LayersAction, PreviewTree, PreviewTreeKind, PreviewTreeNode } from '@oide/protocol';
+import { ContextMenu, Icon, IconButton, Menu, cn, type IconName, type MenuItem } from '@oide/ui';
+import { ResizableAside } from '../../components/ResizableAside';
+import { PANELS } from '../../lib/panels';
+import { ancestorsOf, dropZoneAt, openByDefault, planDrop, rowKey, treeShape, visibleRows, type DropZone } from './layersModel';
+
+const KIND_ICON: Record<PreviewTreeKind, IconName> = { frame: 'frame', text: 'text', image: 'image', button: 'button', input: 'input', svg: 'vector' };
+const KIND_LABEL: Record<PreviewTreeKind, string> = { frame: 'frame', text: 'text', image: 'image', button: 'button', input: 'field', svg: 'vector' };
+const INDENT = 12;
+const PAD = 6;
+const MOD = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
+
+export interface LayersPanelProps {
+  /** The frame's tree, or null until it reports one. */
+  tree: PreviewTree | null;
+  /** The selected row (the Select tool's selection), or null. */
+  selected: number | null;
+  onSelect: (i: number) => void;
+  onAction: (action: LayersAction, i: number) => void;
+  onRename: (i: number, name: string) => void;
+  onDrop: (drag: number, target: number, zone: DropZone) => void;
+  onHide: (i: number, hidden: boolean) => void;
+  onClose: () => void;
+  /** Why changes here go to the agent as requests (a React design, a page without the source map). */
+  note?: string;
+  /** Why nothing can be changed now (unsaved Code edits). */
+  blocked?: string;
+}
+
+/** A row's name: the page's own, else its tag. */
+const nameOf = (n: PreviewTreeNode) => n.name || n.tag;
+
+export function LayersPanel({ tree, selected, onSelect, onAction, onRename, onDrop, onHide, onClose, note, blocked }: LayersPanelProps) {
+  const headingId = useId();
+  const nodes = useMemo(() => tree?.nodes ?? [], [tree]);
+  const shape = useMemo(() => treeShape(nodes), [nodes]);
+  /** Rows opened or closed by hand, by their key (a source survives a new tree). */
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (i: number) => toggled[rowKey(nodes, i)] ?? openByDefault(nodes[i]!);
+  // The selection's ancestors open, so its row shows.
+  useEffect(() => {
+    if (selected === null || !nodes[selected]) return;
+    const shut = ancestorsOf(shape, selected).filter((a) => !(toggled[rowKey(nodes, a)] ?? openByDefault(nodes[a]!)));
+    if (shut.length) setToggled((t) => ({ ...t, ...Object.fromEntries(shut.map((a) => [rowKey(nodes, a), true])) }));
+  }, [selected, nodes, shape, toggled]);
+  const rows = visibleRows(nodes, shape, isOpen);
+
+  /** The row with the roving tab stop (follows the selection). */
+  const [focus, setFocus] = useState<number | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected === null) return;
+    setFocus(selected);
+    // Selected in the preview: its row comes into view (once its ancestors have opened).
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-row="${selected}"]`)?.scrollIntoView?.({ block: 'nearest' }));
+  }, [selected]);
+  const focusRow = focus !== null && rows.includes(focus) ? focus : (rows[0] ?? null);
+  const moveTo = (i: number | undefined) => {
+    if (i === undefined) return;
+    setFocus(i);
+    onSelect(i);
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-row="${i}"]`)?.focus());
+  };
+  const setOpen = (i: number, open: boolean) => setToggled((t) => ({ ...t, [rowKey(nodes, i)]: open }));
+
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ at: { x: number; y: number }; row: number } | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<{ row: number; zone: DropZone } | null>(null);
+
+  const actionOf = (e: KeyboardEvent): LayersAction | null => {
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && !e.altKey && !e.shiftKey && k === 'd') return 'duplicate';
+    if (mod && !e.altKey && k === 'g') return e.shiftKey ? 'ungroup' : 'group';
+    if (mod && !e.altKey && (k === '[' || e.code === 'BracketLeft')) return 'move_up';
+    if (mod && !e.altKey && (k === ']' || e.code === 'BracketRight')) return 'move_down';
+    if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) return 'delete';
+    return null;
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLDivElement>, i: number) => {
+    if (renaming !== null) return;
+    const at = rows.indexOf(i);
+    const act = actionOf(e);
+    if (act) {
+      e.preventDefault();
+      e.stopPropagation();
+      onAction(act, i);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const kids = shape.children[i]!;
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault();
+        moveTo(rows[at + 1]);
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        moveTo(rows[at - 1]);
+        break;
+      case 'Home':
+        e.preventDefault();
+        moveTo(rows[0]);
+        break;
+      case 'End':
+        e.preventDefault();
+        moveTo(rows[rows.length - 1]);
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        if (kids.length && !isOpen(i)) setOpen(i, true);
+        else if (kids.length) moveTo(kids[0]);
+        break;
+      case 'ArrowLeft': {
+        e.preventDefault();
+        const p = shape.parent[i] ?? -1;
+        if (kids.length && isOpen(i)) setOpen(i, false);
+        else if (p !== -1) moveTo(p);
+        break;
+      }
+      case 'F2':
+        e.preventDefault();
+        if (!blocked) setRenaming(i);
+        break;
+      case 'Enter':
+      case ' ':
+        e.preventDefault();
+        onSelect(i);
+        break;
+    }
+  };
+
+  const items = (i: number): MenuItem[] => {
+    const n = nodes[i]!;
+    const off = blocked;
+    return [
+      { id: 'rename', label: 'Rename', hint: 'F2', icon: 'pencil', disabled: !!off, title: off, onSelect: () => setRenaming(i) },
+      { id: 'duplicate', label: 'Duplicate', hint: `${MOD}D`, icon: 'copy', disabled: !!off, title: off, onSelect: () => onAction('duplicate', i) },
+      { id: 'group', label: 'Group into a frame', hint: `${MOD}G`, icon: 'frame', disabled: !!off, title: off, onSelect: () => onAction('group', i) },
+      { id: 'ungroup', label: 'Ungroup', hint: `Shift+${MOD}G`, disabled: !!off || !shape.children[i]!.length, title: off, onSelect: () => onAction('ungroup', i) },
+      { id: 'up', label: 'Move up', hint: `${MOD}[`, icon: 'arrow-up', disabled: !!off, title: off, onSelect: () => onAction('move_up', i) },
+      { id: 'down', label: 'Move down', hint: `${MOD}]`, icon: 'arrow-down', disabled: !!off, title: off, onSelect: () => onAction('move_down', i) },
+      { id: 'hide', label: n.hidden ? 'Show in preview' : 'Hide in preview', icon: n.hidden ? 'eye' : 'eye-off', onSelect: () => onHide(i, !n.hidden) },
+      { id: 'delete', label: 'Delete', hint: 'Del', icon: 'trash', danger: true, disabled: !!off, title: off, onSelect: () => onAction('delete', i) },
+    ];
+  };
+
+  const dragOver = (e: DragEvent<HTMLDivElement>, i: number) => {
+    if (drag === null || !tree) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const zone = dropZoneAt(r.height > 0 ? (e.clientY - r.top) / r.height : 0, nodes[i]!);
+    if (!planDrop(tree, drag, i, zone).ok) {
+      if (over) setOver(null);
+      return;
+    }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (over?.row !== i || over.zone !== zone) setOver({ row: i, zone });
+  };
+  const endDrag = () => {
+    setDrag(null);
+    setOver(null);
+  };
+
+  return (
+    <ResizableAside panel={PANELS.artifactsLayers} aria-labelledby={headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden mr-3">
+      <div className="h-9 shrink-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-line">
+        <Icon name="layers" size={14} className="text-ink-3" />
+        <h2 id={headingId} className="m-0 flex-1 text-[12.5px] font-semibold text-ink">
+          Layers
+        </h2>
+        <IconButton icon="close" aria-label="Close Layers (Alt+1)" title="Close Layers (Alt+1)" size={28} iconSize={14} onClick={onClose} />
+      </div>
+      {(note || blocked) && (
+        <p role="note" className="m-0 px-3 py-2 border-b border-line text-[11.5px] text-ink-3">
+          {blocked ?? note}
+        </p>
+      )}
+      <div className="flex-1 min-h-0 overflow-auto py-1">
+        {!tree ? (
+          <p className="m-0 px-3 py-2 text-[12px] text-ink-3">Reading the page…</p>
+        ) : !rows.length ? (
+          <p className="m-0 px-3 py-2 text-[12px] text-ink-3">This page has no elements yet.</p>
+        ) : (
+          <div ref={list} role="tree" aria-label="Layers" className="relative">
+            {rows.map((i) => {
+              const n = nodes[i]!;
+              const kids = shape.children[i]!.length;
+              const open = kids > 0 && isOpen(i);
+              const sel = i === selected;
+              const tab = i === focusRow;
+              const drop = over?.row === i ? over.zone : null;
+              const left = PAD + n.depth * INDENT;
+              return (
+                <div
+                  key={rowKey(nodes, i)}
+                  data-row={i}
+                  role="treeitem"
+                  aria-level={n.depth + 1}
+                  aria-expanded={kids ? open : undefined}
+                  aria-selected={sel}
+                  aria-label={`${nameOf(n)}, ${KIND_LABEL[n.kind]}${n.hidden ? ', hidden in preview' : ''}`}
+                  tabIndex={tab ? 0 : -1}
+                  draggable={renaming !== i && !blocked}
+                  onClick={() => {
+                    setFocus(i);
+                    onSelect(i);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setFocus(i);
+                    onSelect(i);
+                    setMenu({ at: { x: e.clientX, y: e.clientY }, row: i });
+                  }}
+                  onKeyDown={(e) => onKey(e, i)}
+                  onDragStart={(e) => {
+                    setDrag(i);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', nameOf(n));
+                  }}
+                  onDragOver={(e) => dragOver(e, i)}
+                  onDragLeave={() => over?.row === i && setOver(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (drag !== null && drop) onDrop(drag, i, drop);
+                    endDrag();
+                  }}
+                  onDragEnd={endDrag}
+                  className={cn(
+                    'group/row relative h-7 flex items-center gap-1.5 pr-1 text-[12.5px] cursor-default outline-none select-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]',
+                    sel ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-raised hover:text-ink',
+                    drop === 'into' && 'shadow-[inset_0_0_0_1px_var(--color-accent)]',
+                    n.hidden && 'opacity-60',
+                    drag === i && 'opacity-50',
+                  )}
+                  style={{ paddingLeft: left }}
+                >
+                  {drop && drop !== 'into' && (
+                    <span aria-hidden="true" data-testid="layers-drop-line" className={cn('absolute right-1 h-0.5 rounded-full bg-accent pointer-events-none', drop === 'before' ? 'top-0' : 'bottom-0')} style={{ left }} />
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className="w-4 h-4 shrink-0 flex items-center justify-center text-ink-3"
+                    onClick={(e) => {
+                      if (!kids) return;
+                      e.stopPropagation();
+                      setOpen(i, !open);
+                    }}
+                  >
+                    {kids > 0 && <Icon name="chevron-right" size={12} className={cn('transition-transform duration-100', open && 'rotate-90')} />}
+                  </span>
+                  <Icon name={KIND_ICON[n.kind]} size={13} className="shrink-0 text-ink-3" />
+                  {renaming === i ? (
+                    <RenameInput
+                      initial={n.name}
+                      label={`Rename ${nameOf(n)}`}
+                      onDone={(name) => {
+                        setRenaming(null);
+                        requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-row="${i}"]`)?.focus());
+                        if (name !== null && name !== n.name) onRename(i, name);
+                      }}
+                    />
+                  ) : (
+                    <span className="flex-1 min-w-0 truncate" title={`<${n.tag}>${n.name ? ` ${n.name}` : ''}`} onDoubleClick={() => !blocked && setRenaming(i)}>
+                      {nameOf(n)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    tabIndex={tab ? 0 : -1}
+                    aria-label={n.hidden ? `Show ${nameOf(n)} in preview` : `Hide ${nameOf(n)} in preview`}
+                    aria-pressed={!!n.hidden}
+                    title={n.hidden ? 'Show in preview' : 'Hide in preview (not saved)'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onHide(i, !n.hidden);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className={cn(
+                      'w-5 h-5 shrink-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink',
+                      !n.hidden && !sel && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100',
+                    )}
+                  >
+                    <Icon name={n.hidden ? 'eye-off' : 'eye'} size={13} />
+                  </button>
+                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className={cn(!sel && 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100')}>
+                    <Menu
+                      label={`Actions for ${nameOf(n)}`}
+                      align="end"
+                      portal
+                      triggerClassName="w-5 h-5 px-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
+                      trigger={<Icon name="more" size={16} />}
+                      items={items(i)}
+                    />
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {tree?.truncated && <p className="m-0 px-3 py-2 text-[11.5px] text-ink-3">Showing the first 2000 layers, 30 levels deep.</p>}
+      </div>
+      {menu && nodes[menu.row] && <ContextMenu at={menu.at} label={`Actions for ${nameOf(nodes[menu.row]!)}`} items={items(menu.row)} onClose={() => setMenu(null)} />}
+    </ResizableAside>
+  );
+}
+
+/** F2: the row's name in a field; Enter or a click away keeps it ('' removes the name), Esc gives up. */
+function RenameInput({ initial, label, onDone }: { initial: string; label: string; onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState(initial);
+  const done = useRef(false);
+  const finish = (name: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(name === null ? null : name.replace(/[\r\n<>]/g, ' ').trim().slice(0, 100));
+  };
+  return (
+    <input
+      autoFocus
+      aria-label={label}
+      value={value}
+      maxLength={100}
+      onChange={(e) => setValue(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(value);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          finish(null);
+        }
+      }}
+      onBlur={() => finish(value)}
+      onClick={(e) => e.stopPropagation()}
+      className="flex-1 min-w-0 h-5 px-1 rounded-sm border border-accent bg-card text-ink text-[12.5px] outline-none"
+    />
+  );
+}

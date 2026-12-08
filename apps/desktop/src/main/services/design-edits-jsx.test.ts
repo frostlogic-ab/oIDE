@@ -32,7 +32,7 @@ function apply(edits: DesignEdit[]) {
   return r;
 }
 const out = (r: ReturnType<typeof apply>, file: Fixture) => r.files.get(file) ?? REACT_FIXTURES[file];
-const style = (src: string, prop: Extract<DesignEdit, { kind: 'style' }>['prop'], value: string): DesignEdit => ({ kind: 'style', src, prop, value });
+const style = (src: string, prop: Extract<DesignEdit, { kind: 'style' }>['prop'], value: string): Extract<DesignEdit, { kind: 'style' }> => ({ kind: 'style', src, prop, value });
 
 describe('React designs: Tailwind classes', () => {
   it('swaps text-xl for text-3xl', () => {

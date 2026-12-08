@@ -1,0 +1,167 @@
+/**
+ * The Layers panel's model (screen-artifacts.md › Layers panel), as pure helpers over the frame's
+ * `oide-tree` (its elements in document order, each with a depth):
+ * - `treeShape`: each row's parent and children;
+ * - `visibleRows`: the rows shown with some collapsed;
+ * - `planAction` / `planDrop`: what a Layers action or a drop in the tree changes, as a structural
+ *   edit of one element (`StructureOp`), or why it can't.
+ */
+import type { LayersAction, PreviewTree, PreviewTreeNode } from '@oide/protocol';
+import type { StructureOp } from './designEdits';
+
+export interface TreeShape {
+  /** Each row's parent row, or -1 for a child of `body`. */
+  parent: number[];
+  /** Each row's child rows, in order; `children[-1]` is not used: `top` holds the rows under `body`. */
+  children: number[][];
+  top: number[];
+}
+
+export function treeShape(nodes: readonly PreviewTreeNode[]): TreeShape {
+  const parent: number[] = [];
+  const children: number[][] = nodes.map(() => []);
+  const top: number[] = [];
+  const stack: number[] = [];
+  nodes.forEach((n, i) => {
+    while (stack.length > n.depth) stack.pop();
+    const p = stack.length ? stack[stack.length - 1]! : -1;
+    parent.push(p);
+    if (p === -1) top.push(i);
+    else children[p]!.push(i);
+    stack.push(i);
+  });
+  return { parent, children, top };
+}
+
+/** A row's identity across new trees: its source, else its place. */
+export const rowKey = (nodes: readonly PreviewTreeNode[], i: number): string => nodes[i]?.src ?? `#${i}`;
+
+/** Whether a row starts open: the first two levels. */
+export const openByDefault = (n: PreviewTreeNode): boolean => n.depth < 1;
+
+/** The rows shown, in order: those whose ancestors are all open (`open(i)`). */
+export function visibleRows(nodes: readonly PreviewTreeNode[], shape: TreeShape, open: (i: number) => boolean): number[] {
+  const out: number[] = [];
+  const walk = (list: readonly number[]) => {
+    for (const i of list) {
+      out.push(i);
+      if (shape.children[i]!.length && open(i)) walk(shape.children[i]!);
+    }
+  };
+  walk(shape.top);
+  return out;
+}
+
+/** The row's ancestors, nearest first. */
+export function ancestorsOf(shape: TreeShape, i: number): number[] {
+  const out: number[] = [];
+  for (let p = shape.parent[i] ?? -1; p !== -1; p = shape.parent[p] ?? -1) out.push(p);
+  return out;
+}
+
+const siblingsOf = (shape: TreeShape, i: number) => {
+  const p = shape.parent[i] ?? -1;
+  return p === -1 ? shape.top : shape.children[p]!;
+};
+
+/** Whether `i` is `of` or inside it. */
+export function isWithin(shape: TreeShape, i: number, of: number): boolean {
+  for (let n = i; n !== -1; n = shape.parent[n] ?? -1) if (n === of) return true;
+  return false;
+}
+
+/** What an action or a drop does: the element it changes and how, or why it can't. */
+export type LayersPlan = { ok: true; row: number; src: string | undefined; op: StructureOp; detail?: string } | { ok: false; reason: string };
+
+const no = (reason: string): LayersPlan => ({ ok: false, reason });
+
+/** "the hero section" / "the h2": how a request names a row. */
+export function rowLabel(n: PreviewTreeNode): string {
+  return n.name ? `the ${n.tag} "${n.name}"` : `the ${n.tag}`;
+}
+
+/** The structural edit a Layers action makes on row `i` (`newId` for duplicate and group). */
+export function planAction(tree: PreviewTree, action: LayersAction, i: number, newId: string): LayersPlan {
+  const nodes = tree.nodes;
+  const n = nodes[i];
+  if (!n) return no('Select a layer first.');
+  const shape = treeShape(nodes);
+  const sibs = siblingsOf(shape, i);
+  const at = sibs.indexOf(i);
+  const src = n.src;
+  switch (action) {
+    case 'duplicate':
+      return { ok: true, row: i, src, op: { op: 'duplicate', newId } };
+    case 'delete':
+      return { ok: true, row: i, src, op: { op: 'delete' } };
+    case 'group':
+      return { ok: true, row: i, src, op: { op: 'wrap', srcs: src ? [src] : [], newId } };
+    case 'ungroup':
+      if (!shape.children[i]!.length) return no('Only a layer with layers inside can be ungrouped.');
+      return { ok: true, row: i, src, op: { op: 'unwrap' } };
+    case 'move_up': {
+      const prev = sibs[at - 1];
+      if (prev === undefined) return no('It is already the first in its frame.');
+      const to = nodes[prev]!;
+      if (!to.src) return { ok: true, row: i, src, op: { op: 'move', beforeSrc: '' }, detail: `before ${rowLabel(to)}` };
+      return { ok: true, row: i, src, op: { op: 'move', beforeSrc: to.src }, detail: `before ${rowLabel(to)}` };
+    }
+    case 'move_down': {
+      const next = sibs[at + 1];
+      if (next === undefined) return no('It is already the last in its frame.');
+      return placeAfter(tree, shape, i, next);
+    }
+  }
+}
+
+/** Move row `i` right after row `after` (a sibling of `after` it becomes): before the row after it, else last in their parent. */
+function placeAfter(tree: PreviewTree, shape: TreeShape, i: number, after: number): LayersPlan {
+  const nodes = tree.nodes;
+  const sibs = siblingsOf(shape, after);
+  const following = sibs.slice(sibs.indexOf(after) + 1).find((s) => s !== i);
+  const label = `after ${rowLabel(nodes[after]!)}`;
+  const src = nodes[i]!.src;
+  if (following !== undefined) return { ok: true, row: i, src, op: { op: 'move', beforeSrc: nodes[following]!.src ?? '' }, detail: label };
+  const p = shape.parent[after] ?? -1;
+  const into = p === -1 ? tree.root : nodes[p]!.src;
+  return { ok: true, row: i, src, op: { op: 'move', intoSrc: into ?? '' }, detail: label };
+}
+
+export type DropZone = 'before' | 'after' | 'into';
+
+/** Where a drag over a row would drop: its top quarter before it, its bottom quarter after it, the middle into it (a frame; else the nearer half). */
+export function dropZoneAt(ratio: number, n: PreviewTreeNode): DropZone {
+  if (n.kind === 'frame') return ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'into';
+  return ratio < 0.5 ? 'before' : 'after';
+}
+
+/** The move a drop of row `drag` on row `target` makes, or why it can't (into itself, nowhere new). */
+export function planDrop(tree: PreviewTree, drag: number, target: number, zone: DropZone): LayersPlan {
+  const nodes = tree.nodes;
+  const d = nodes[drag];
+  const t = nodes[target];
+  if (!d || !t) return no('That layer is gone.');
+  const shape = treeShape(nodes);
+  if (isWithin(shape, target, drag)) return no('A layer cannot go inside itself.');
+  if (zone === 'into') {
+    if (t.kind !== 'frame') return no('Only a frame can hold other layers.');
+    const kids = shape.children[target]!;
+    if (kids[kids.length - 1] === drag) return no('It is already there.');
+    return { ok: true, row: drag, src: d.src, op: { op: 'move', intoSrc: t.src ?? '' }, detail: `into ${rowLabel(t)}, last` };
+  }
+  const sibs = siblingsOf(shape, target);
+  const at = sibs.indexOf(target);
+  if (zone === 'before') {
+    if (sibs[at - 1] === drag) return no('It is already there.');
+    return { ok: true, row: drag, src: d.src, op: { op: 'move', beforeSrc: t.src ?? '' }, detail: `before ${rowLabel(t)}` };
+  }
+  if (sibs[at + 1] === drag) return no('It is already there.');
+  return placeAfter(tree, shape, drag, target);
+}
+
+/** Every reference a structural edit needs (its element and a move's target or a group's members). */
+export function opRefs(src: string | undefined, op: StructureOp): Array<string | undefined> {
+  if (op.op === 'move') return [src, op.beforeSrc ?? op.intoSrc];
+  if (op.op === 'wrap') return op.srcs.length ? op.srcs : [undefined];
+  return [src];
+}

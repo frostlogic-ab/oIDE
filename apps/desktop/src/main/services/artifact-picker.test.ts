@@ -150,3 +150,109 @@ describe('picker: direct edits (Design panel)', () => {
     ]);
   });
 });
+
+describe('picker: Layers panel', () => {
+  type Node = El & { style: { getPropertyValue(p: string): string }; getAttribute(k: string): string | null; parentElement: Node | null; outerHTML: string };
+  const start = () => {
+    const p = startPicker(
+      '<header data-oide-src="index.html:10" class="top"><h1 data-oide-src="index.html:30">Brand</h1></header>' +
+        '<section data-oide-src="index.html:60" id="hero" data-name="Hero"><h2 data-oide-src="index.html:90">Hero</h2><img data-oide-src="index.html:110" alt=""><button data-oide-src="index.html:130">Go</button></section>' +
+        '<section data-oide-src="index.html:160" id="pricing"><p data-oide-src="index.html:190">From $5</p></section>',
+      'on',
+    );
+    p.send({ type: 'oide-pick-mode', on: false });
+    p.send({ type: 'oide-select-mode', on: true });
+    return p;
+  };
+  const last = (posted: unknown[], type: string) => {
+    for (let i = posted.length - 1; i >= 0; i--) {
+      const r = PreviewPickerMessage.safeParse(posted[i]);
+      if (r.success && r.data.type === type) return r.data;
+    }
+    return undefined;
+  };
+
+  it('posts the tree when watched: kinds, names (data-name, id, class, text) and sources', () => {
+    const p = start();
+    p.send({ type: 'oide-tree-watch', on: true });
+    const tree = last(p.posted, 'oide-tree');
+    expect(tree?.type === 'oide-tree' && tree.nodes.map((n) => [n.tag, n.kind, n.name, n.depth, n.src])).toEqual([
+      ['header', 'frame', 'top', 0, 'index.html:10'],
+      ['h1', 'text', 'Brand', 1, 'index.html:30'],
+      ['section', 'frame', 'Hero', 0, 'index.html:60'],
+      ['h2', 'text', 'Hero', 1, 'index.html:90'],
+      ['img', 'image', '', 1, 'index.html:110'],
+      ['button', 'button', 'Go', 1, 'index.html:130'],
+      ['section', 'frame', 'pricing', 0, 'index.html:160'],
+      ['p', 'text', 'From $5', 1, 'index.html:190'],
+    ]);
+  });
+
+  it('selects a row (oide-select-node) and reports the selection with its row', () => {
+    const p = start();
+    p.send({ type: 'oide-tree-watch', on: true });
+    p.send({ type: 'oide-select-node', index: 3, src: 'index.html:90' });
+    expect(last(p.posted, 'oide-selected')).toMatchObject({ tag: 'h2', node: 3, src: 'index.html:90' });
+    // A click in the page reports the row too.
+    p.pick(p.document.querySelector('p')!);
+    expect(last(p.posted, 'oide-selected')).toMatchObject({ tag: 'p', node: 7 });
+  });
+
+  it('hides a row in the preview only, and shows it again', () => {
+    const p = start();
+    p.send({ type: 'oide-tree-watch', on: true });
+    const h1 = p.document.querySelector('h1') as Node;
+    p.send({ type: 'oide-hide', index: 1, hidden: true });
+    expect(h1.style.getPropertyValue('display')).toBe('none');
+    expect(h1.getAttribute('style')).toContain('display: none');
+    p.send({ type: 'oide-hide', index: 1, hidden: false });
+    expect(h1.getAttribute('style') ?? '').not.toContain('display');
+  });
+
+  it('shows structural edits live: duplicate (new refs), move, wrap, unwrap, rename, delete', () => {
+    const p = start();
+    const body = () => (p.document.querySelector('body') as unknown as { innerHTML: string }).innerHTML;
+    p.send({ type: 'oide-structure', op: 'duplicate', src: 'index.html:160', newId: 'n1' });
+    expect(p.document.querySelector('[data-oide-src="index.html:190+n1"]')).not.toBeNull();
+    p.send({ type: 'oide-structure', op: 'move', src: 'index.html:160+n1', beforeSrc: 'index.html:10' });
+    expect(body().indexOf('index.html:160+n1')).toBeLessThan(body().indexOf('index.html:10'));
+    p.send({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:90'], ref: 'index.html:n2' });
+    const wrapper = p.document.querySelector('[data-oide-src="index.html:n2"]') as Node;
+    expect(wrapper.getAttribute('style')).toBe('display: flex; flex-direction: column;');
+    expect((p.document.querySelector('h2') as Node).parentElement).toBe(wrapper);
+    p.send({ type: 'oide-structure', op: 'unwrap', src: 'index.html:n2' });
+    expect(p.document.querySelector('[data-oide-src="index.html:n2"]')).toBeNull();
+    expect((p.document.querySelector('h2') as Node).parentElement?.getAttribute('id')).toBe('hero');
+    p.send({ type: 'oide-structure', op: 'rename', src: 'index.html:160', name: 'Plans' });
+    expect((p.document.querySelector('[data-oide-src="index.html:160"]') as Node).getAttribute('data-name')).toBe('Plans');
+    p.send({ type: 'oide-structure', op: 'delete', src: 'index.html:10' });
+    expect(p.document.querySelector('header')).toBeNull();
+    // Never the page's body.
+    p.send({ type: 'oide-structure', op: 'delete', src: 'index.html:0' });
+    expect(p.document.querySelector('body')).not.toBeNull();
+  });
+
+  it('posts oide-layers-key for the Layers shortcuts on a selection, and oide-layers-toggle for Alt+1', () => {
+    const p = start();
+    const win = (p.document as unknown as { defaultView: { KeyboardEvent: new (t: string, i: object) => unknown } }).defaultView;
+    const h2 = p.document.querySelector('h2')!;
+    p.pick(h2);
+    const key = (init: object) => h2.dispatchEvent(new win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    key({ key: 'd', ctrlKey: true });
+    key({ key: 'Delete' });
+    key({ key: 'g', metaKey: true });
+    key({ key: 'G', ctrlKey: true, shiftKey: true });
+    key({ key: '[', ctrlKey: true });
+    key({ key: ']', ctrlKey: true });
+    key({ key: '1', code: 'Digit1', altKey: true });
+    expect(p.posted.slice(-7)).toEqual([
+      { type: 'oide-layers-key', action: 'duplicate' },
+      { type: 'oide-layers-key', action: 'delete' },
+      { type: 'oide-layers-key', action: 'group' },
+      { type: 'oide-layers-key', action: 'ungroup' },
+      { type: 'oide-layers-key', action: 'move_up' },
+      { type: 'oide-layers-key', action: 'move_down' },
+      { type: 'oide-layers-toggle' },
+    ]);
+  });
+});

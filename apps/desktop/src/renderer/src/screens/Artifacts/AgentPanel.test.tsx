@@ -1273,10 +1273,12 @@ describe('Select and Design panel', () => {
       expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
       expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
       expect(designPanel()).toBeNull();
-      expect(toFrame.mock.calls.map((c) => c[0])).toEqual([
+      expect(toFrame.mock.calls.map((c) => c[0]).filter((m) => (m as { type: string }).type !== 'oide-tree-watch')).toEqual([
         { type: 'oide-select-mode', on: false },
         { type: 'oide-pick-mode', on: true },
       ]);
+      // Select off and Layers closed: the frame stops reporting its tree.
+      expect(toFrame).toHaveBeenCalledWith({ type: 'oide-tree-watch', on: false }, '*');
       // A selection while commenting is ignored.
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(commentBtn.getAttribute('aria-pressed')).toBe('false');
@@ -1717,5 +1719,209 @@ describe('Design checks', () => {
     const { frame, list } = await startCheck();
     post(result({ findings: [] }), frame.contentWindow);
     expect(within(list).getByText('No problems found at 1024 px.')).toBeTruthy();
+  });
+});
+
+describe('Layers panel (designs)', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const layers = () => screen.getByRole('complementary', { name: 'Layers' });
+  const row = (name: RegExp) => within(layers()).getByRole('treeitem', { name });
+  const TREE = {
+    type: 'oide-tree',
+    page: 'index.html',
+    nodes: [
+      { tag: 'header', name: 'top', kind: 'frame', depth: 0, src: 'index.html:10' },
+      { tag: 'h1', name: 'Brand', kind: 'text', depth: 1, src: 'index.html:30' },
+      { tag: 'section', name: 'hero', kind: 'frame', depth: 0, src: 'index.html:60' },
+      { tag: 'h2', name: 'Hero', kind: 'text', depth: 1, src: 'index.html:90' },
+      { tag: 'section', name: 'pricing', kind: 'frame', depth: 0, src: 'index.html:160' },
+      { tag: 'img', name: '', kind: 'image', depth: 1, src: 'index.html:190' },
+    ],
+    truncated: false,
+  };
+  const selected = (node: number, extra: Record<string, unknown> = {}) => ({
+    type: 'oide-selected',
+    selector: 'body > section#pricing',
+    tag: 'section',
+    text: '',
+    page: 'index.html',
+    rect: { x: 0, y: 0, w: 100, h: 100 },
+    viewport: { w: 1000, h: 700 },
+    box: { margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+    style: { display: 'block' },
+    path: [],
+    nav: { parent: true, child: true, prev: true, next: false },
+    src: TREE.nodes[node]!.src,
+    node,
+    ...extra,
+  });
+
+  async function openLayers() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    const button = within(viewer).getByRole('button', { name: 'Layers' });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-tree-watch', on: true }, '*');
+    post(TREE, frame.contentWindow);
+    return { viewer, frame, toFrame };
+  }
+
+  it('renders the tree from the frame: names, kinds, levels, and collapses and expands', async () => {
+    await openLayers();
+    const tree = within(layers()).getByRole('tree', { name: 'Layers' });
+    expect(within(tree).getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual(['top, frame', 'Brand, text', 'hero, frame', 'Hero, text', 'pricing, frame', 'img, image']);
+    expect(row(/^hero, frame/).getAttribute('aria-level')).toBe('1');
+    expect(row(/^Hero, text/).getAttribute('aria-level')).toBe('2');
+    // Left collapses an open frame, Right opens it again.
+    fireEvent.keyDown(row(/^hero, frame/), { key: 'ArrowLeft' });
+    expect(within(layers()).queryByRole('treeitem', { name: /^Hero, text/ })).toBeNull();
+    expect(row(/^hero, frame/).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.keyDown(row(/^hero, frame/), { key: 'ArrowRight' });
+    expect(row(/^Hero, text/)).toBeTruthy();
+  });
+
+  it('syncs the selection both ways with the Select tool', async () => {
+    const { viewer, frame, toFrame } = await openLayers();
+    // A row picked here: Select turns on and the frame selects that element.
+    fireEvent.click(row(/^pricing, frame/));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-node', index: 4, src: 'index.html:160' }, '*');
+    expect(within(viewer).getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true');
+    post(selected(4), frame.contentWindow);
+    expect(row(/^pricing, frame/).getAttribute('aria-selected')).toBe('true');
+    // A click in the preview marks its row.
+    post(selected(1, { tag: 'h1', selector: 'header > h1' }), frame.contentWindow);
+    expect(row(/^Brand, text/).getAttribute('aria-selected')).toBe('true');
+    expect(row(/^pricing, frame/).getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('moves with the arrow keys and renames with F2 (a pending data-name edit)', async () => {
+    const { viewer, toFrame } = await openLayers();
+    const nodesSelected = () => toFrame.mock.calls.map((c) => c[0] as { type: string; index?: number }).filter((m) => m.type === 'oide-select-node').map((m) => m.index);
+    fireEvent.keyDown(row(/^top, frame/), { key: 'ArrowDown' });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-node', index: 1, src: 'index.html:30' }, '*');
+    fireEvent.keyDown(row(/^Brand, text/), { key: 'End' });
+    fireEvent.keyDown(row(/^img, image/), { key: 'ArrowLeft' });
+    fireEvent.keyDown(row(/^pricing, frame/), { key: 'Home' });
+    expect(nodesSelected()).toEqual([1, 5, 4, 0]);
+
+    fireEvent.keyDown(row(/^hero, frame/), { key: 'F2' });
+    const input = within(layers()).getByRole('textbox', { name: 'Rename hero' });
+    fireEvent.change(input, { target: { value: 'Hero banner' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'rename', src: 'index.html:60', name: 'Hero banner' }, '*');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toMatchObject({ edits: [{ kind: 'rename', src: 'index.html:60', value: 'Hero banner' }] });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'rename' } });
+  });
+
+  it('dragging a section above another sends the move, and Ctrl+S saves it', async () => {
+    const { viewer, toFrame } = await openLayers();
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    fireEvent.dragStart(row(/^pricing, frame/), { dataTransfer });
+    // The top quarter of the hero row: before it (an accent line marks the drop point).
+    fireEvent.dragOver(row(/^hero, frame/), { dataTransfer, clientY: 0 });
+    expect(within(layers()).getByTestId('layers-drop-line')).toBeTruthy();
+    fireEvent.drop(row(/^hero, frame/), { dataTransfer, clientY: 0 });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'move', src: 'index.html:160', beforeSrc: 'index.html:60' }, '*');
+    expect(within(layers()).queryByTestId('layers-drop-line')).toBeNull();
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toEqual({ id: 'a-site', baseVersion: 3, edits: [{ kind: 'move', src: 'index.html:160', beforeSrc: 'index.html:60' }] });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'drag' } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_edit', props: { section: 'layers', outcome: 'saved', count: '1' } });
+  });
+
+  it('a drop into itself is refused', async () => {
+    const { toFrame } = await openLayers();
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    fireEvent.dragStart(row(/^hero, frame/), { dataTransfer });
+    fireEvent.dragOver(row(/^Hero, text/), { dataTransfer, clientY: 0 });
+    fireEvent.drop(row(/^Hero, text/), { dataTransfer, clientY: 0 });
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure' }), '*');
+  });
+
+  it('Hide shows in the preview only: no pending edit, nothing saved', async () => {
+    const { viewer, frame, toFrame } = await openLayers();
+    fireEvent.click(within(layers()).getByRole('button', { name: 'Hide hero in preview' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-hide', index: 2, src: 'index.html:60', hidden: true }, '*');
+    post({ ...TREE, nodes: TREE.nodes.map((n, i) => (i === 2 ? { ...n, hidden: true } : n)) }, frame.contentWindow);
+    expect(row(/^hero, frame, hidden in preview/)).toBeTruthy();
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+    expect(useArtifactDrafts.getState().design['a-site']).toBeUndefined();
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    expect(calls('artifacts.applyDesignEdits')).toHaveLength(0);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'hide' } });
+  });
+
+  it('Ctrl+Z undoes a structural edit before Save: the frame loads the page again with the edits left', async () => {
+    const { viewer, frame, toFrame } = await openLayers();
+    fireEvent.click(row(/^pricing, frame/));
+    post(selected(4), frame.contentWindow);
+    // Duplicate from the canvas's keys (oide-layers-key), then Delete from the panel's.
+    post({ type: 'oide-layers-key', action: 'duplicate' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:160', newId: 'n1' }, '*');
+    fireEvent.keyDown(row(/^top, frame/), { key: 'Delete' });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'delete', src: 'index.html:10' }, '*');
+    expect(useArtifactDrafts.getState().design['a-site']?.steps).toHaveLength(2);
+
+    fireEvent.keyDown(layers(), { key: 'z', ctrlKey: true });
+    expect(useArtifactDrafts.getState().design['a-site']?.steps).toHaveLength(1);
+    const reloaded = viewer.querySelector('iframe')!;
+    expect(reloaded).not.toBe(frame);
+    // The new page plays the step left: the duplicate, and not the delete.
+    const again = vi.spyOn(reloaded.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, reloaded.contentWindow);
+    expect(again).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:160', newId: 'n1' }, '*');
+    expect(again).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'delete' }), '*');
+    expect(again).toHaveBeenCalledWith({ type: 'oide-tree-watch', on: true }, '*');
+
+    fireEvent.keyDown(layers(), { key: 'z', ctrlKey: true });
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    expect(calls('artifacts.applyDesignEdits')).toHaveLength(0);
+  });
+
+  it("the preview's Layers keys act on the selection with the panel closed (the frame reports its tree while Select is on)", async () => {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-tree-watch', on: true }, '*');
+    expect(screen.queryByRole('complementary', { name: 'Layers' })).toBeNull();
+    post(TREE, frame.contentWindow);
+    post(selected(3, { tag: 'h2' }), frame.contentWindow);
+    post({ type: 'oide-layers-key', action: 'group' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:90'], ref: 'index.html:n1' }, '*');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+  });
+
+  it('Alt+1 shows and hides the panel, from the view and from inside the frame', async () => {
+    const detach = keymap.attach(window);
+    try {
+      const { viewer, frame } = await openLayers();
+      post({ type: 'oide-layers-toggle' }, frame.contentWindow);
+      expect(screen.queryByRole('complementary', { name: 'Layers' })).toBeNull();
+      fireEvent.keyDown(within(viewer).getByRole('button', { name: 'Layers' }), { key: '1', code: 'Digit1', altKey: true });
+      expect(screen.getByRole('complementary', { name: 'Layers' })).toBeTruthy();
+    } finally {
+      detach();
+    }
   });
 });

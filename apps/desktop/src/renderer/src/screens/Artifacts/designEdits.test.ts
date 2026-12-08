@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, effectiveEdits, frameMessages, isWritableSrc, splitEdits, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
+import { askMessage, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
@@ -50,5 +50,44 @@ describe('design edits (Design panel)', () => {
     expect(askMessage([edit('font-size', '32px'), edit('color', '#1E2430'), edit('text', 'Hi', { kind: 'text', selector: 'p', page: '' })], 'index.html')).toBe(
       'On index.html › `main > h2`: set font-size 32px, color #1E2430\nOn index.html › `p`: set the text to "Hi"',
     );
+  });
+});
+
+describe('design edits: structure (Layers panel)', () => {
+  const struct = (structure: NonNullable<PendingEdit['structure']>, extra: Partial<PendingEdit> = {}): PendingEdit =>
+    edit(structure.op, '', { kind: 'structure', section: 'layers', structure, ...extra });
+
+  it('takes new elements as writable references', () => {
+    expect(isWritableSrc('index.html:n3')).toBe(true);
+    expect(isWritableSrc('index.html:120+n2+n5')).toBe(true);
+    expect(isWritableSrc('App.jsx:12:5+n2')).toBe(false);
+  });
+
+  it('keeps structural edits in order, collapsing property edits only between them', () => {
+    const steps: EditStep[] = [
+      { edits: [edit('color', 'red')] },
+      { edits: [struct({ op: 'duplicate', newId: 'n1' })] },
+      { edits: [edit('color', 'blue')] },
+      { edits: [edit('color', 'green')] },
+    ];
+    expect(effectiveEdits(steps).map((e) => `${e.prop}:${e.value}`)).toEqual(['color:red', 'duplicate:', 'color:green']);
+    expect(nextNewId(steps)).toBe('n2');
+    expect(toDesignEdits(effectiveEdits(steps))).toEqual([
+      { kind: 'style', src: 'index.html:6', prop: 'color', value: 'red' },
+      { kind: 'duplicate', src: 'index.html:6', newId: 'n1' },
+      { kind: 'style', src: 'index.html:6', prop: 'color', value: 'green' },
+    ]);
+    // The frame plays them back in the same order.
+    expect(replayMessages(effectiveEdits(steps))).toEqual([
+      { type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'color', value: 'red' }] },
+      { type: 'oide-structure', op: 'duplicate', src: 'index.html:6', newId: 'n1' },
+      { type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'color', value: 'green' }] },
+    ]);
+  });
+
+  it('a group (wrap) names its div in the file of its element; requests word the change', () => {
+    expect(structureMessage(struct({ op: 'wrap', srcs: ['pages/a.html:12'], newId: 'n4' }, { src: 'pages/a.html:12' }))).toEqual({ type: 'oide-structure', op: 'wrap', srcs: ['pages/a.html:12'], ref: 'pages/a.html:n4' });
+    const ask = [struct({ op: 'move', beforeSrc: '' }, { writable: false, src: undefined, detail: 'before the section "hero"' }), struct({ op: 'delete' }, { writable: false, src: undefined })];
+    expect(askMessage(ask, 'index.html')).toBe('On index.html › `main > h2`: move it before the section "hero", delete it');
   });
 });

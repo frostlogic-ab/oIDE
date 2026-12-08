@@ -467,6 +467,59 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
   via_agent, `count` bucket; no values; [telemetry.md](telemetry.md)).
 
+### Layers panel
+
+A design's page as a tree of its elements, as in Figma: reach nested, hidden or overlapping elements,
+and restructure the page (reorder, duplicate, delete, group, ungroup, rename) without a prompt.
+
+- **Where** (`LayersPanel.tsx`, wired by `useLayers.ts`): a `ResizableAside` (panel id
+  `artifacts.layers`, default 240 px) left of the frame in a design's **Preview**, shown with the
+  toolbar's **Layers** toggle (`aria-pressed`) or **Alt+1** (keymap action `artifacts.layers`; inside
+  the frame the picker posts `oide-layers-toggle`). The choice is kept while the app runs
+  (`feedbackStore.ts` `layersOpen`). It needs the live preview (main's served page with the picker).
+- **Tree**: while the panel is open, or the Select tool is on (so the preview's keys below work with
+  the panel closed), the frame watches its page (`oide-tree-watch`) and posts `oide-tree` (the
+  elements under `body` in document order, at most 2000 and 30 levels deep, `truncated` beyond; again,
+  debounced, after any change of the page's elements, and on each page load). Each row: a chevron, an
+  icon per kind (frame/section, text, image, button, field, SVG: `frame`, `text`, `image`, `button`,
+  `input`, `vector` icons), and a name: `data-name`, else the id, else the first class, else the
+  start of the text, else the tag. The first level starts open (`layersModel.ts`); a row's ancestors
+  open when it is selected. `role="tree"` with `treeitem` rows (`aria-level`, `aria-expanded`,
+  `aria-selected`, roving tab stop).
+- **Selection syncs both ways** with the Select tool: a row clicked (or reached with the arrows) sends
+  `oide-select-node { index, src }`, turning Select on; a click in the preview marks its row (the
+  frame adds `node`, the row's index, to `oide-selected` while the tree is watched).
+- **Keys** (in the tree): Up / Down move, Left closes a frame or goes to the parent, Right opens it or
+  goes to its first child, Home / End, **F2** renames (also a double-click on the name): the name goes
+  into `data-name` (empty removes it). **Ctrl/Cmd+D** duplicate, **Del** (or Backspace) delete,
+  **Ctrl/Cmd+G** group into a frame (a `div` with `display: flex; flex-direction: column`, named
+  "Frame"), **Shift+Ctrl/Cmd+G** ungroup (a layer with layers inside), **Ctrl/Cmd+[ / ]** move up /
+  down among its siblings. The same keys work in the preview while an element is selected (the
+  picker posts `oide-layers-key`), and every action is in the row's menu (…) and its right-click menu.
+- **Drag and drop** in the tree: the top quarter of a row drops before it, the bottom quarter after
+  it, the middle of a frame into it (last); other rows split in halves. An accent line (or the
+  frame's accent outline) shows the drop point; a drop into itself or one that changes nothing is
+  refused.
+- **Hide in preview** (the eye, or the row menu): `oide-hide` sets `display: none` on that element in
+  the frame only. Never an edit, never saved; a reload of the page shows it again.
+- **Edits**: every action is a structural direct edit (`designEdits.ts` `kind: 'structure'`), pending,
+  undoable and saved like the Design panel's ([Direct edits](#direct-edits-design-panel)): shown live
+  with `oide-structure`, counted in Unsaved changes, written by Save / Ctrl+S through
+  `artifacts.applyDesignEdits` as `duplicate`, `delete`, `move { beforeSrc | intoSrc }`, `wrap`,
+  `unwrap` and `rename` ([artifacts.md](artifacts.md#direct-edits)). Edits keep their order: property
+  edits collapse only between two structural ones. New elements get ids `n1`, `n2`… in the draft: a
+  group's `div` is `<path>:n1` and a duplicate's elements their originals' references with `+n2`, in
+  the frame and in main alike, so later edits (style the copy, move the group) name them. **Undo** of a
+  structural step (Ctrl/Cmd+Z, the Design panel's Undo) and Discard load the page again
+  (`DesignFrame` `reload`); the new page plays the steps left, in order.
+- **Ask the agent**: elements main cannot write (a React design, an element a script made, a page over
+  2 MB) get the same actions as requests (a note says so; nothing changes live), sent with Ask the
+  agent like the Design panel's: "On index.html › `section "hero"`: move it before the section
+  "pricing"". JSX elements are not restructured by main yet (see Gaps).
+- Telemetry: `design_layers_action` (`action`: duplicate, delete, group, ungroup, move_up, move_down,
+  drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
+  ([telemetry.md](telemetry.md)).
+
 ### Styles and variables
 
 The design's colours and text styles in one place, as Figma's styles and variables: change one and
@@ -975,6 +1028,21 @@ the request's wording). `AgentPanel.test.tsx` › "Direct edits (Design panel)":
 Ctrl+S calls `artifacts.applyDesignEdits` with the pending edits, a refused edit is named and dropped,
 auto layout only for flex containers, Ask the agent sends the expected text, read-only while Code is dirty.
 
+Layers panel: `design-edits.test.ts` › "structure (Layers panel)" (each structural edit on an HTML
+fixture gives the expected file with the rest byte-identical: duplicate, delete, move before / into,
+wrap with re-indented lines, unwrap, rename and back; references followed through earlier edits;
+CRLF kept; refusals for a stale source, the page's `body`, a move into itself, an unknown new element,
+a React reference, another file). `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
+names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
+`oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
+up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
+the request's wording). `AgentPanel.test.tsx` › "Layers panel (designs)": the tree renders from an
+`oide-tree` message, selection syncs both ways, keyboard navigation and F2 rename saved as `rename`,
+drag and drop sends the move and Ctrl+S saves it, a drop into itself is refused, Hide is not saved,
+Ctrl+Z undoes a structural edit before Save (the frame reloads and replays the rest), Alt+1. E2E
+(`artifacts.spec.ts`): dragging a section above another in Layers and pressing Ctrl+S reorders it in
+`index.html`.
+
 Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
 `:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,
 page text and variable values not counted), text style combinations, spacing and radii; edits written
@@ -1117,6 +1185,11 @@ the title in the same place. `Board.test.tsx` › The board header: what sits in
 the gear's name and tooltip, no strip for a board with no project, `/` and the narrow search button.
 
 ## Gaps
+
+- Layers restructures HTML pages only: a React design's elements (JSX) get the actions as requests for
+  the agent, even an element with a single source and a static parent. Group takes one layer (no
+  multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
+  inside the page starts over).
 
 - Whiteboards have no source (JSON) view; agents write the JSON directly and Compare shows it.
 - An agent write to a whiteboard you have not edited remounts Excalidraw, which resets zoom and scroll.

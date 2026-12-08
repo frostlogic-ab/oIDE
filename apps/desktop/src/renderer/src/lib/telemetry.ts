@@ -198,7 +198,16 @@ export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
 }
 
 /** The Design panel's sections (direct edits). */
-export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes';
+export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes' | 'layers';
+
+/** A Layers panel action (`design_layers_action`). */
+export type DesignLayersAction = 'duplicate' | 'delete' | 'group' | 'ungroup' | 'move_up' | 'move_down' | 'drag' | 'rename' | 'hide';
+
+/** One Layers panel action: restructure (pending like every direct edit) or hide in the preview. Never the element, its name or the design. */
+export function trackDesignLayersAction(action: DesignLayersAction): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_layers_action', props: { action } });
+}
 
 /**
  * Design panel direct edits leaving the pending list: saved, discarded, or sent to the agent as a

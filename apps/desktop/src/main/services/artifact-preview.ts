@@ -98,6 +98,18 @@ export const NET_SOURCE = String.raw`(function () {
  *   click away posts `oide-text-edited`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
  *   `oide-history` so the panel's Undo / Redo work from inside the frame, and Ctrl/Cmd+S posts
  *   `oide-save`.
+ * - Layers panel: `{ type: 'oide-tree-watch', on: true }` makes the frame post `oide-tree` (the
+ *   page's elements under `body` in document order, at most 2000 and 30 deep: tag, kind, a name from
+ *   `data-name`, id, first class or the start of the text, `data-oide-src`, hidden) now and again
+ *   (debounced) after each change of the page's elements; with it on, `oide-selected` carries the
+ *   element's row (`node`). `{ type: 'oide-select-node', index, src? }` selects a row's element (Select
+ *   on); `{ type: 'oide-hide', index, hidden }` hides it in the preview only (`display: none`, never
+ *   saved, gone on reload). `{ type: 'oide-structure', op, … }` shows a structural edit live by the
+ *   elements' `data-oide-src`: `duplicate` (src, newId: the copies' references get `+newId`),
+ *   `delete` (src), `move` (src, beforeSrc or intoSrc), `wrap` (srcs, ref: a flex-column `div`
+ *   around them), `unwrap` (src), `rename` (src, name: `data-name`). With Select on and an element
+ *   selected, Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key`;
+ *   Alt+1 posts `oide-layers-toggle`.
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -137,6 +149,15 @@ export const PICKER_SOURCE = String.raw`(function () {
   var originals = typeof WeakMap === 'function' ? new WeakMap() : null;
   var editing = null;
   var editingWas = '';
+  // Layers panel: the elements of the last tree posted (a row's index is its place here), and the
+  // ones hidden in the preview with what their inline display was.
+  var TREE_MAX = 2000;
+  var TREE_DEPTH = 30;
+  var treeOn = false;
+  var treeEls = [];
+  var treeTimer = null;
+  var hiddenEls = [];
+  var hiddenWas = [];
   // Whether this page carries the source map (ADR 0046): 'on', 'off' (a thumbnail or capture) or
   // 'too-large' (served without it). Read once, from this script's own tag.
   var me = document.currentScript;
@@ -242,6 +263,11 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function editable(el) { return !!(el && el.nodeType === 1 && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))); }
   function onKey(e) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'Digit1' || e.key === '1') && !editing) {
+      e.preventDefault();
+      post({ type: 'oide-layers-toggle' });
+      return;
+    }
     if (!on && !selOn) return;
     if (editing) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelText(); }
@@ -257,6 +283,17 @@ export const PICKER_SOURCE = String.raw`(function () {
       e.preventDefault();
       post({ type: 'oide-save' });
       return;
+    }
+    if (selOn && selected && !editable(e.target)) {
+      var mod = e.ctrlKey || e.metaKey;
+      var lk = String(e.key || '').toLowerCase();
+      var act = '';
+      if (mod && !e.altKey && !e.shiftKey && lk === 'd') act = 'duplicate';
+      else if (mod && !e.altKey && lk === 'g') act = e.shiftKey ? 'ungroup' : 'group';
+      else if (mod && !e.altKey && (lk === '[' || e.code === 'BracketLeft')) act = 'move_up';
+      else if (mod && !e.altKey && (lk === ']' || e.code === 'BracketRight')) act = 'move_down';
+      else if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) act = 'delete';
+      if (act) { e.preventDefault(); e.stopPropagation(); post({ type: 'oide-layers-key', action: act }); return; }
     }
     if (selOn && e.key === 'Alt') {
       if (selected && lastHover && lastHover !== selected) measureTo(lastHover);
@@ -347,6 +384,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     // Where it comes from (ADR 0046), for direct edits; never part of the selector or the CSS.
     var s = map === 'on' ? srcOf(el) : null;
     if (s) { info.src = s.src; info.instances = s.instances; }
+    var ni = treeOn ? treeEls.indexOf(el) : -1;
+    if (ni >= 0) info.node = ni;
     return info;
   }
   function selectEl(el) {
@@ -719,6 +758,177 @@ export const PICKER_SOURCE = String.raw`(function () {
     startText(el);
   }
 
+  // ---- Layers panel: the page's tree, rows selected and hidden, structural edits shown live.
+  var TEXT_TAGS = /^(H[1-6]|P|SPAN|LABEL|A|STRONG|EM|B|I|U|SMALL|BLOCKQUOTE|CODE|LI|DT|DD|FIGCAPTION|CAPTION|TH|TD|LEGEND|SUMMARY|PRE|Q|CITE|MARK|TIME|ABBR)$/;
+  function kindOf(el) {
+    var t = el.tagName.toUpperCase();
+    if (/^(IMG|PICTURE|VIDEO|CANVAS)$/.test(t)) return 'image';
+    if (t === 'SVG') return 'svg';
+    var type = String(el.getAttribute('type') || '').toLowerCase();
+    if (t === 'BUTTON' || el.getAttribute('role') === 'button' || (t === 'INPUT' && /^(button|submit|reset)$/.test(type))) return 'button';
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t)) return 'input';
+    if (TEXT_TAGS.test(t) || (!el.firstElementChild && String(el.textContent || '').trim())) return 'text';
+    return 'frame';
+  }
+  function layerName(el) {
+    var n = String(el.getAttribute('data-name') || '').replace(/\s+/g, ' ').trim();
+    if (n) return n.slice(0, 80);
+    if (el.id) return String(el.id).slice(0, 80);
+    var c = String(el.getAttribute('class') || '').trim().split(/\s+/)[0];
+    if (c) return c.slice(0, 80);
+    return textOf(el).slice(0, 40);
+  }
+  function walkTree() {
+    var nodes = [];
+    var els = [];
+    var truncated = false;
+    function visit(parent, depth) {
+      for (var c = parent.firstElementChild; c; c = c.nextElementSibling) {
+        if (!usable(c)) continue;
+        if (nodes.length >= TREE_MAX) { truncated = true; return; }
+        var n = { tag: tagOf(c), name: layerName(c), kind: kindOf(c), depth: depth };
+        var s = map === 'on' ? c.getAttribute('data-oide-src') : null;
+        if (s && s.length <= 600) n.src = s;
+        if (hiddenEls.indexOf(c) !== -1) n.hidden = true;
+        nodes.push(n);
+        els.push(c);
+        if (n.kind === 'svg' || n.kind === 'image' || n.kind === 'input' || !c.firstElementChild) continue;
+        if (depth + 1 > TREE_DEPTH) truncated = true;
+        else visit(c, depth + 1);
+      }
+    }
+    if (document.body) visit(document.body, 0);
+    treeEls = els;
+    return { nodes: nodes, truncated: truncated };
+  }
+  function postTree() {
+    if (treeTimer) { clearTimeout(treeTimer); treeTimer = null; }
+    if (!treeOn) return;
+    var t = walkTree();
+    var m = { type: 'oide-tree', page: page(), nodes: t.nodes, truncated: t.truncated };
+    var root = map === 'on' && document.body ? document.body.getAttribute('data-oide-src') : null;
+    if (root && root.length <= 600) m.root = root;
+    post(m);
+    // The selection's row may have moved: report it again.
+    if (selOn && selected && selected.isConnected) post(infoOf(selected));
+  }
+  function queueTree() { if (treeOn && !treeTimer) treeTimer = setTimeout(postTree, 120); }
+  var treeObserver = typeof MutationObserver === 'function' ? new MutationObserver(function (records) {
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      var t = r.target && r.target.nodeType === 1 ? r.target : r.target && r.target.parentNode;
+      if (t && ours(t)) continue;
+      if (r.type === 'childList') {
+        var mine = true;
+        var lists = [r.addedNodes, r.removedNodes];
+        for (var l = 0; l < 2; l++) for (var j = 0; j < lists[l].length; j++) { var n = lists[l][j]; if (!(n.nodeType === 1 && n.hasAttribute && n.hasAttribute('data-oide-picker'))) mine = false; }
+        if (mine) continue;
+      }
+      queueTree();
+      return;
+    }
+  }) : null;
+  function watchTree(v) {
+    treeOn = v === true;
+    if (treeObserver) {
+      treeObserver.disconnect();
+      if (treeOn && document.body) treeObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-name', 'id', 'class'] });
+    }
+    if (treeOn) postTree();
+    else { treeEls = []; if (treeTimer) { clearTimeout(treeTimer); treeTimer = null; } }
+  }
+  function rowEl(d) {
+    var el = typeof d.index === 'number' && d.index >= 0 && d.index < treeEls.length ? treeEls[Math.floor(d.index)] : null;
+    // The tree changed since the parent saw it: the row's source names the element.
+    if (typeof d.src === 'string' && (!el || el.getAttribute('data-oide-src') !== d.src)) el = byRef(d.src) || null;
+    return el && el.isConnected && usable(el) ? el : null;
+  }
+  function selectRow(d) {
+    var el = rowEl(d);
+    if (!el) return;
+    if (!selOn) setSel(true);
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* old engine */ }
+    selectEl(el);
+  }
+  function setHidden(el, hide) {
+    var i = hiddenEls.indexOf(el);
+    if (hide && i === -1) {
+      hiddenEls.push(el);
+      hiddenWas.push([el.style.getPropertyValue('display'), el.style.getPropertyPriority('display')]);
+      el.style.setProperty('display', 'none', 'important');
+    } else if (!hide && i !== -1) {
+      var was = hiddenWas[i];
+      hiddenEls.splice(i, 1);
+      hiddenWas.splice(i, 1);
+      if (was[0]) el.style.setProperty('display', was[0], was[1]); else el.style.removeProperty('display');
+    }
+    reposition();
+    queueTree();
+  }
+  function byRef(src) {
+    if (typeof src !== 'string' || src.length > 600) return null;
+    var all = document.querySelectorAll('[data-oide-src]');
+    for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-oide-src') === src && !ours(all[i])) return all[i];
+    return null;
+  }
+  var NEW_ID = /^n\d{1,6}$/;
+  function structure(d) {
+    var op = d.op;
+    var el = op === 'wrap' ? null : byRef(d.src);
+    if (op !== 'wrap' && (!el || el === document.body || el === document.documentElement)) return;
+    if (op === 'duplicate') {
+      if (typeof d.newId !== 'string' || !NEW_ID.test(d.newId)) return;
+      var copy = el.cloneNode(true);
+      var pairs = [[el, copy]];
+      var from = el.querySelectorAll('*');
+      var to = copy.querySelectorAll('*');
+      for (var k = 0; k < from.length && k < to.length; k++) pairs.push([from[k], to[k]]);
+      pairs.forEach(function (p) {
+        var s = p[1].getAttribute('data-oide-src');
+        if (s) p[1].setAttribute('data-oide-src', (s + '+' + d.newId).slice(0, 600));
+        var h = hiddenEls.indexOf(p[0]);
+        if (h !== -1) { var was = hiddenWas[h]; if (was[0]) p[1].style.setProperty('display', was[0], was[1]); else p[1].style.removeProperty('display'); }
+      });
+      var gap = el.nextSibling && el.nextSibling.nodeType === 3 && !String(el.nextSibling.nodeValue).trim();
+      el.parentNode.insertBefore(copy, el.nextSibling);
+      if (gap) el.parentNode.insertBefore(document.createTextNode(' '), copy);
+      if (selected === el) selectEl(copy);
+    } else if (op === 'delete') {
+      el.parentNode.removeChild(el);
+      if (selected && !selected.isConnected) { selected = null; drawSelection(); }
+    } else if (op === 'move') {
+      var t = byRef(typeof d.beforeSrc === 'string' ? d.beforeSrc : d.intoSrc);
+      if (!t || el.contains(t)) return;
+      if (typeof d.beforeSrc === 'string') t.parentNode.insertBefore(el, t); else t.appendChild(el);
+      if (selected === el) selectEl(el);
+    } else if (op === 'wrap') {
+      if (!Array.isArray(d.srcs) || typeof d.ref !== 'string' || d.ref.length > 600 || !/:n\d{1,6}$/.test(d.ref)) return;
+      var els = d.srcs.slice(0, 50).map(byRef).filter(function (x) { return x && x !== document.body; });
+      if (!els.length || els.some(function (x) { return x.parentNode !== els[0].parentNode; })) return;
+      els.sort(function (a, b) { return a.compareDocumentPosition(b) & 4 ? -1 : 1; });
+      var first = els[0];
+      var last = els[els.length - 1];
+      var w = document.createElement('div');
+      w.setAttribute('data-oide-src', d.ref);
+      w.setAttribute('data-name', 'Frame');
+      w.setAttribute('style', 'display: flex; flex-direction: column;');
+      first.parentNode.insertBefore(w, first);
+      for (var n = first; n;) { var next = n.nextSibling; w.appendChild(n); if (n === last) break; n = next; }
+      if (selected && els.indexOf(selected) !== -1) selectEl(w);
+    } else if (op === 'unwrap') {
+      var p = el.parentNode;
+      var kid = el.firstElementChild;
+      while (el.firstChild) p.insertBefore(el.firstChild, el);
+      p.removeChild(el);
+      if (selected === el) { if (kid && usable(kid)) selectEl(kid); else { selected = null; drawSelection(); } }
+    } else if (op === 'rename') {
+      if (typeof d.name !== 'string' || d.name.length > 100) return;
+      if (d.name) el.setAttribute('data-name', d.name); else el.removeAttribute('data-name');
+    } else return;
+    reposition();
+    queueTree();
+  }
+
   function setVars(list) {
     var root = document.documentElement;
     list.slice(0, 200).forEach(function (v) {
@@ -745,6 +955,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
     else if (d.type === 'oide-apply-style') applyStyle(d);
+    else if (d.type === 'oide-tree-watch') watchTree(d.on);
+    else if (d.type === 'oide-select-node') selectRow(d);
+    else if (d.type === 'oide-hide') { var hel = rowEl(d); if (hel) setHidden(hel, d.hidden === true); }
+    else if (d.type === 'oide-structure' && typeof d.op === 'string') structure(d);
     else if (d.type === 'oide-scroll-sync') scrollSync = d.on === true;
     else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(scrollPx(d.x), scrollPx(d.y));
   });

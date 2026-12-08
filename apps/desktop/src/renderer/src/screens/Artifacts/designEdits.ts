@@ -11,12 +11,29 @@
  *   refused as code (`expression`: a text or `className` written as JavaScript).
  * - `class` edits add or remove one class of a React element's `className` (the class chips):
  *   `prop` is the class, `value` `add` or `remove`.
+ * - The Layers panel's structural edits (`kind: 'structure'`: duplicate, delete, move, group, ungroup,
+ *   rename) are steps too, writable on HTML pages only (`isHtmlSrc`; a React element's are requests).
+ *   They keep their order: property edits collapse only between two of them (`effectiveEdits`), so
+ *   Save sends what the frame showed, in order. The frame shows them with `oide-structure`; Undo of
+ *   one reloads the frame, which plays the steps left again (`replayMessages`). New elements get ids
+ *   `n1`, `n2`, … (`nextNewId`): a group's `div` is `<path>:n1`, a duplicate's elements their
+ *   originals' references with `+n2`, so later edits name them as main will.
  */
 import type { DesignEdit, DesignEditRefusal, DesignEditCssProp } from '@oide/protocol';
 import { DESIGN_EDIT_CSS_PROPS, isSafeCssEditValue, isTailwindClassToken } from '@oide/protocol';
 import type { DesignEditSection } from '../../lib/telemetry';
 
 export type { DesignEditSection };
+
+/** A Layers panel change of the page's structure (main's `duplicate`, `delete`, `move`, `wrap`, `unwrap`, `rename`). */
+export type StructureOp =
+  | { op: 'duplicate'; newId: string }
+  | { op: 'delete' }
+  | { op: 'move'; beforeSrc: string; intoSrc?: undefined }
+  | { op: 'move'; intoSrc: string; beforeSrc?: undefined }
+  | { op: 'wrap'; srcs: string[]; newId: string }
+  | { op: 'unwrap' }
+  | { op: 'rename'; name: string };
 
 export interface PendingEdit {
   /** The element's source reference, when the page has one for it. */
@@ -26,12 +43,16 @@ export interface PendingEdit {
   /** Where the element is, for the frame when there is no `src` and for a request's wording. */
   selector: string;
   page: string;
-  kind: 'style' | 'text' | 'class';
-  /** A CSS property (kebab-case), `text`, or the class of a `class` edit. */
+  kind: 'style' | 'text' | 'class' | 'structure';
+  /** A CSS property (kebab-case), `text`, the class of a `class` edit, or the structural op's name. */
   prop: string;
   /** The new value ('' removes a declaration); `add` or `remove` for a `class` edit. */
   value: string;
   section: DesignEditSection;
+  /** `kind: 'structure'`: what changes. */
+  structure?: StructureOp;
+  /** `kind: 'structure'`: how a request words where it goes ("before the hero section"). */
+  detail?: string;
 }
 
 export interface EditStep {
@@ -52,12 +73,33 @@ const SCRIPT_REF = /^.+\.(?:jsx|tsx):\d{1,7}:\d{1,7}$/i;
 export function isReactSrc(src: string | undefined): src is string {
   return !!src && SCRIPT_REF.test(src);
 }
-/** Whether main can write an edit at this reference: an HTML page's `<path>:<offset>`, a React design's `<file>:<line>:<column>`. */
-export function isWritableSrc(src: string | undefined): src is string {
-  if (!src) return false;
-  if (SCRIPT_REF.test(src)) return true;
-  return /^.+:\d{1,9}$/.test(src) && !/\.(?:jsx|tsx|js|ts)$/i.test(src.replace(/:\d+$/, ''));
+/** `<path>:<offset>`, or a new element of the pending edits (`<path>:n1`, `<path>:120+n2`). */
+const HTML_REF = /^(.+):((?:\d{1,9}|n\d{1,6})(?:\+n\d{1,6})*)$/;
+/** Whether this is an HTML page's reference (or a new element's): the only kind main restructures (Layers). */
+export function isHtmlSrc(src: string | undefined): src is string {
+  const m = src ? HTML_REF.exec(src) : null;
+  return !!m && !/\.(?:jsx|tsx|js|ts)(?::|$)/i.test(m[1]!);
 }
+/** Whether main can write an edit at this reference: an HTML page's `<path>:<offset>` (or a new element's), a React design's `<file>:<line>:<column>`. */
+export function isWritableSrc(src: string | undefined): src is string {
+  return isReactSrc(src) || isHtmlSrc(src);
+}
+/** The file a reference names (`index.html:120+n2` → `index.html`). */
+export const fileOfSrc = (src: string): string => HTML_REF.exec(src)?.[1] ?? src.replace(/:[^:]*$/, '');
+
+/** The next free new-element id over the edits (`n1` when there is none yet). */
+export function nextNewId(steps: readonly EditStep[]): string {
+  let max = 0;
+  for (const s of steps)
+    for (const e of s.edits) {
+      const st = e.structure;
+      if (st && (st.op === 'duplicate' || st.op === 'wrap')) max = Math.max(max, Number(st.newId.slice(1)) || 0);
+    }
+  return `n${max + 1}`;
+}
+
+/** Whether a step changes the page's structure (Undo then reloads the frame). */
+export const hasStructure = (step: EditStep): boolean => step.edits.some((e) => e.kind === 'structure');
 
 const CSS_PROPS = new Set<string>(DESIGN_EDIT_CSS_PROPS);
 /** Whether the panel may send this declaration (main's allow-list and value rules). */
@@ -69,11 +111,26 @@ export function isAllowedStyle(prop: string, value: string): prop is DesignEditC
 const targetKey = (e: Pick<PendingEdit, 'src' | 'page' | 'selector'>) => (e.src ? `src:${e.src}` : `sel:${e.page}\0${e.selector}`);
 const editKey = (e: PendingEdit) => `${targetKey(e)}\0${e.kind}\0${e.prop}`;
 
-/** The last value of each element and property over the steps, in the order they were first set. */
+/**
+ * The edits Save sends, in order: the last value of each element and property, in the order they
+ * were first set, between two structural edits (which stay where they are).
+ */
 export function effectiveEdits(steps: readonly EditStep[]): PendingEdit[] {
-  const out = new Map<string, PendingEdit>();
-  for (const s of steps) for (const e of s.edits) out.set(editKey(e), e);
-  return [...out.values()];
+  const out: PendingEdit[] = [];
+  let run = new Map<string, PendingEdit>();
+  const flush = () => {
+    out.push(...run.values());
+    run = new Map();
+  };
+  for (const s of steps)
+    for (const e of s.edits) {
+      if (e.kind === 'structure') {
+        flush();
+        out.push(e);
+      } else run.set(editKey(e), e);
+    }
+  flush();
+  return out;
 }
 
 /** What a property of an element was before `step` (the latest value in `steps`), or null: the page's own. */
@@ -96,10 +153,72 @@ export function splitEdits(steps: readonly EditStep[]): { save: PendingEdit[]; a
 export function toDesignEdits(edits: readonly PendingEdit[]): DesignEdit[] {
   return edits.flatMap((e): DesignEdit[] => {
     if (!e.src) return [];
+    if (e.kind === 'structure') return e.structure ? [structureEdit(e.src, e.structure)] : [];
     if (e.kind === 'text') return [{ kind: 'text', src: e.src, prop: 'text', value: e.value }];
     if (e.kind === 'class') return isTailwindClassToken(e.prop) ? [{ kind: 'class', src: e.src, prop: e.value === 'remove' ? 'remove' : 'add', value: e.prop }] : [];
     return isAllowedStyle(e.prop, e.value) ? [{ kind: 'style', src: e.src, prop: e.prop, value: e.value }] : [];
   });
+}
+
+function structureEdit(src: string, s: StructureOp): DesignEdit {
+  switch (s.op) {
+    case 'duplicate':
+      return { kind: 'duplicate', src, newId: s.newId };
+    case 'delete':
+      return { kind: 'delete', src };
+    case 'move':
+      return s.beforeSrc !== undefined ? { kind: 'move', src, beforeSrc: s.beforeSrc } : { kind: 'move', src, intoSrc: s.intoSrc };
+    case 'wrap':
+      return { kind: 'wrap', srcs: s.srcs, newId: s.newId };
+    case 'unwrap':
+      return { kind: 'unwrap', src };
+    case 'rename':
+      return { kind: 'rename', src, value: s.name };
+  }
+}
+
+/** The frame message that shows a structural edit live (`oide-structure`), or null when it has no source. */
+export function structureMessage(edit: PendingEdit): Record<string, unknown> | null {
+  const s = edit.structure;
+  if (!s || !edit.src) return null;
+  switch (s.op) {
+    case 'duplicate':
+      return { type: 'oide-structure', op: 'duplicate', src: edit.src, newId: s.newId };
+    case 'delete':
+    case 'unwrap':
+      return { type: 'oide-structure', op: s.op, src: edit.src };
+    case 'move':
+      return { type: 'oide-structure', op: 'move', src: edit.src, ...(s.beforeSrc !== undefined ? { beforeSrc: s.beforeSrc } : { intoSrc: s.intoSrc }) };
+    case 'wrap':
+      return { type: 'oide-structure', op: 'wrap', srcs: s.srcs, ref: `${fileOfSrc(edit.src)}:${s.newId}` };
+    case 'rename':
+      return { type: 'oide-structure', op: 'rename', src: edit.src, name: s.name };
+  }
+}
+
+/**
+ * What the frame needs to show `edits` (in order) on the page `page`: property edits as
+ * `oide-apply-style`, structural ones (only those main can write: the others are requests, not shown)
+ * as `oide-structure`, in the order they were made.
+ */
+export function replayMessages(edits: readonly PendingEdit[], page?: string): unknown[] {
+  const out: unknown[] = [];
+  let run: PendingEdit[] = [];
+  const flush = () => {
+    out.push(...frameMessages(run.map((edit) => ({ edit, value: edit.value })), page));
+    run = [];
+  };
+  for (const e of edits) {
+    if (e.kind !== 'structure') {
+      run.push(e);
+      continue;
+    }
+    flush();
+    const m = e.writable && (page === undefined || e.page === page) ? structureMessage(e) : null;
+    if (m) out.push(m);
+  }
+  flush();
+  return out;
 }
 
 /**
@@ -122,7 +241,7 @@ export interface ApplyStyleMessage {
 export function frameMessages(values: ReadonlyArray<{ edit: PendingEdit; value: string | null }>, page?: string): ApplyStyleMessage[] {
   const by = new Map<string, ApplyStyleMessage>();
   for (const { edit, value } of values) {
-    if (page !== undefined && edit.page !== page) continue;
+    if (edit.kind === 'structure' || (page !== undefined && edit.page !== page)) continue;
     const key = targetKey(edit);
     const m = by.get(key) ?? { type: 'oide-apply-style' as const, ...(edit.src ? { src: edit.src } : { selector: edit.selector }), styles: [] };
     if (edit.kind === 'text') m.text = value;
@@ -160,18 +279,48 @@ export function askMessage(edits: readonly PendingEdit[], entry: string): string
     const key = `${e.page}\0${e.selector}`;
     const cur = by.get(key) ?? { where: `On ${e.page || entry} › \`${e.selector.replace(/`/g, "'")}\``, parts: [] };
     cur.parts.push(
-      e.kind === 'text' ? `set the text to ${quote(e.value)}` : e.kind === 'class' ? `${e.value} the class \`${e.prop}\`` : e.value === '' ? `remove ${e.prop}` : `${e.prop} ${e.value}`,
+      e.kind === 'structure'
+        ? structureWords(e)
+        : e.kind === 'text'
+          ? `set the text to ${quote(e.value)}`
+          : e.kind === 'class'
+            ? `${e.value} the class \`${e.prop}\``
+            : e.value === ''
+              ? `remove ${e.prop}`
+              : `${e.prop} ${e.value}`,
     );
     by.set(key, cur);
   }
   return [...by.values()]
     .map(({ where, parts }) => {
       // "set" once, before the first property: "set font-size 32px, color #1E2430".
-      const words = parts.map((p, i) => (/^(set|remove|add) /.test(p) || i > 0 ? p : `set ${p}`));
+      const words = parts.map((p, i) => (/^(set|remove|add) /.test(p) || ACTION_WORD.test(p) || i > 0 ? p : `set ${p}`));
       return `${where}: ${words.join(', ')}`;
     })
     .join('\n');
 }
+
+/** A structural request's words ("duplicate it", "move it before the hero section"). */
+function structureWords(e: PendingEdit): string {
+  const s = e.structure;
+  switch (s?.op) {
+    case 'duplicate':
+      return 'duplicate it (the copy right after it)';
+    case 'delete':
+      return 'delete it';
+    case 'move':
+      return `move it ${e.detail ?? (s.beforeSrc !== undefined ? 'before another element' : 'into another element')}`;
+    case 'wrap':
+      return 'group it in a frame (a div with display: flex; flex-direction: column)';
+    case 'unwrap':
+      return 'ungroup it (keep its children where it is, without it)';
+    case 'rename':
+      return s.name ? `name it ${quote(s.name, 100)} (its data-name)` : 'remove its data-name';
+    default:
+      return 'change it';
+  }
+}
+const ACTION_WORD = /^(duplicate|delete|move|group|ungroup|name|change) /;
 
 const REFUSAL: Record<DesignEditRefusal, string> = {
   moved: 'the page changed there since you selected it',
@@ -181,9 +330,11 @@ const REFUSAL: Record<DesignEditRefusal, string> = {
   expression: 'it is written as code: ask the agent',
 };
 
+const STRUCT_WHAT: Record<StructureOp['op'], string> = { duplicate: 'duplicating', delete: 'deleting', move: 'moving', wrap: 'grouping', unwrap: 'ungrouping', rename: 'the name' };
+
 /** "font-size on h2 (the page changed there since you selected it)", for the toast after Save. */
 export function refusedLabel(edit: PendingEdit, reason: DesignEditRefusal): string {
-  const what = edit.kind === 'text' ? 'the text' : edit.kind === 'class' ? `the class ${edit.prop}` : edit.prop;
+  const what = edit.kind === 'structure' ? STRUCT_WHAT[edit.structure?.op ?? 'delete'] : edit.kind === 'text' ? 'the text' : edit.kind === 'class' ? `the class ${edit.prop}` : edit.prop;
   const tag = /([a-z][\w-]*)(?:[#.:[][^>]*)?$/i.exec(edit.selector.split('>').at(-1)?.trim() ?? '')?.[1] ?? 'element';
   return `${what} on ${tag} (${REFUSAL[reason]})`;
 }
