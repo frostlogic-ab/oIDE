@@ -1066,6 +1066,12 @@ export const TELEMETRY_EVENTS = {
       scope: z.enum(['full', 'resolution']).optional(),
     }),
   }),
+  reviewer_design_verdict: def({
+    from: 'main',
+    question:
+      "When the reviewed work's card links a design, does the independent reviewer find the built screens match it (matches, minor differences, a mismatch that sends the work back), or could it not check them (no screenshots, or the design did not render)? Never the design, a screenshot or a finding.",
+    props: z.object({ result: z.enum(['matches', 'minor', 'mismatch', 'not_checked']) }),
+  }),
   page_captured: def({
     from: 'main',
     question:
