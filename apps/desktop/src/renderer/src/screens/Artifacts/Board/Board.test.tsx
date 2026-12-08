@@ -1210,6 +1210,25 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     expect(screen.getByTestId('readiness-panel')).toBeTruthy();
   });
 
+  it('checks accepted but no setup and no lockfile: the Checks station is missing and says why', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'a'.repeat(64), exists: true, errors: [], setup: { kind: 'none', reason: 'no-lockfile' } };
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('readiness-link'));
+    await screen.findByTestId('readiness-panel');
+    await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('missing'));
+    expect(station('checks').textContent).toContain('No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.');
+    expect(within(station('checks')).getByRole('button', { name: 'Open project checks…' })).toBeTruthy();
+
+    // With the lockfile install the station is ready, and the command reads in the code font.
+    checksInfo = { ...checksInfo, setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' } };
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
+    expect(station('checks').textContent).toContain('Worktrees install with pnpm install --frozen-lockfile (from pnpm-lock.yaml)');
+    expect(station('checks').querySelector('code')?.textContent).toBe('pnpm install --frozen-lockfile');
+  });
+
   it('actions open the right place: Settings on the block (Back reopens the board), or Columns and properties', async () => {
     useSettings.setState({ settings: Settings.parse(fxSettings) });
     useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });

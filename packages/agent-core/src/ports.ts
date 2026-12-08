@@ -32,8 +32,11 @@ export interface WorktreeResult {
 export interface WorktreeProvider {
   /** Create the agent's worktree (`git worktree add -b oide/<slug> <path> <base>`), or return the project folder. */
   create(input: { agentId: string; slug: string; spec: AgentSpec }): Promise<WorktreeResult>;
-  /** Run `.oide/setup` (only for trusted projects; the provider decides). Output lines go to the tile. */
-  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: () => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string }>;
+  /**
+   * Prepare a new worktree: `.oide/setup`, or the lockfile install when none is declared (only for trusted
+   * projects; the provider decides). `onStart(label)` names what runs; output lines go to the tile.
+   */
+  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string }>;
   /**
    * `git worktree remove` + branch delete, used by `remove(agentId, { deleteWorktree: true })` and
    * `archive`. Resolves `false` when it left the folder alone (the project folder itself).
@@ -105,6 +108,12 @@ export interface SettingsProvider {
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
   capturePages?(): boolean;
+  /**
+   * Designs linked on the board card this agent builds (artifact ids, still there and visible to its
+   * project), asked at every launch: with capture_page offered, the contract asks for screenshots at the
+   * design's widths, captioned with the design page each matches (ADR 0041 amendment).
+   */
+  linkedDesigns?(spec: AgentSpec, agentId: string): readonly string[] | Promise<readonly string[]>;
   /**
    * The checks oIDE's verification gate will run on this agent's work after it submits (main's
    * ChecksService.gateChecksFor), read at every launch. Empty when the gate will not run checks for it:

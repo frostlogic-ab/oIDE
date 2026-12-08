@@ -19,10 +19,13 @@ async function boot() {
   // Dev only: a plain browser (no preload) gets the in-memory mock bridge. Dead code in builds.
   if (import.meta.env.DEV && !window.oide) {
     const { createMockBridge } = await import('./lib/mock');
-    installFallbackBridge(createMockBridge());
-    console.info('[oide] running with the mock bridge (no Electron preload found)');
     // `?settings=<section>[&anchor=<block>&project=<id>]` opens Settings there (dev screenshots).
     const q = new URLSearchParams(location.search);
+    // `?review=<agentId>&compare=1`: that review gets screenshots and a linked design (Compare with design).
+    const compareAgent = q.get('compare') ? q.get('review') : null;
+    const mock = createMockBridge();
+    installFallbackBridge(compareAgent ? (await import('./lib/mock/compareDemo')).withCompareDemo(mock, compareAgent) : mock);
+    console.info('[oide] running with the mock bridge (no Electron preload found)');
     const section = q.get('settings');
     if (section) {
       const { useRouter } = await import('./stores/router');
@@ -55,6 +58,12 @@ async function boot() {
       if (size === 'fit' || size === 'desktop' || size === 'tablet' || size === 'mobile') {
         const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
         useArtifactFeedback.getState().setSize(artifactId, size);
+      }
+      // `&view=canvas` (preview, canvas, code) opens a design on that view.
+      const view = q.get('view');
+      if (view === 'preview' || view === 'canvas' || view === 'code') {
+        const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
+        useArtifactFeedback.getState().setView(view);
       }
     }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).

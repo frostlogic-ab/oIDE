@@ -244,7 +244,8 @@ roots are registered with `ctx.roots` like the other handlers.
 
 `artifacts.previewUrl` is `previewUrlOf(meta)` (meta from the index; no file is read): `oide-artifact://<id>/<entry>` with each path segment
 encoded, so relative links in the page (`site.css`, `shots/home.png`, other pages) resolve against its
-folder. A React design (any `.jsx` / `.tsx` entry, `isReactDesign`) opens on `index.html`, where
+folder. With `page` (the design Canvas, [screen-artifacts](screen-artifacts.md#canvas)) it is that page instead, through
+`designPageUrl`: an `.html` / `.svg` file of the current version, else `invalid_input`. A React design (any `.jsx` / `.tsx` entry, `isReactDesign`) opens on `index.html`, where
 `resolveArtifactRequest` answers with the generated page (ADR 0013): the entry's source as JSON in
 `<script type="application/json" id="oide-src">` (`<`, U+2028, U+2029 escaped) and
 `<script src="/__oide/react-runtime.js">`, the only `__oide/` path served. The runtime
@@ -325,7 +326,7 @@ a loop share one. The picker's tag carries
 Select tool's `oide-selected` add `src` and `instances` (how many elements share that `src`).
 Selectors, ancestor labels and Copy CSS never use the attribute. `?oide-map=off`
 (`withoutSourceMap`, `previewUrlOf(meta, { sourceMap: false })`) serves a page without the map: grid
-thumbnails and `artifact_capture` (`ownDesignPageUrl`) use it. `locateSource(fileText, src)` turns either form
+thumbnails, `artifact_capture` (`ownDesignPageUrl`) and Review's Compare with design (`DesignCompare`) use it; the design canvas's pages (`designPageUrl` through `artifacts.previewUrl`) keep the map. `locateSource(fileText, src)` turns either form
 back into the start tag's range (`{ file, start, end, tag }`), or undefined when the file no longer has
 a start tag there. The file decides the form (`parseSourceRef`): a `.jsx` / `.tsx` file only takes
 `<line>:<column>`, any other file only an offset. A JSX tag's end comes from Sucrase's tokenizer

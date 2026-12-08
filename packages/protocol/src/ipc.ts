@@ -4,7 +4,7 @@ import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, Art
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
-import { EvidenceId, EvidenceImage } from './evidence.js';
+import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
@@ -14,7 +14,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, ProjectCheck, Settings, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, ProjectCheck, ProjectSetupInfo, Settings, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -495,6 +495,8 @@ export const Commands = {
       fromRef: z.string().max(300).optional(),
       /** The project declares checks (a list, or a file that could not be read): the gate never skips them. */
       declared: z.boolean().optional(),
+      /** How a fresh worktree gets its dependencies (trusted projects only; absent when untrusted). */
+      setup: ProjectSetupInfo.optional(),
     }),
   ),
   /** Accept the list whose hash is `hash` (refused when the file changed since it was shown). */
@@ -519,6 +521,22 @@ export const Commands = {
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
   /** One screenshot of an agent's review (ADR 0041): only from that agent's own evidence folder, checked as PNG. */
   'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
+  /**
+   * Review › Compare with design (ADR 0041 amendment): the designs linked on the board card of this
+   * agent (kanban-boards.md › Designs), each available (title, version), deleted or hidden. Empty when
+   * the agent is on no card or its card links none.
+   */
+  'review.designs': cmd(z.object({ agentId: Id }), z.array(ReviewDesign).max(BOARD_LIMITS.designs)),
+  /**
+   * A design linked on the agent's card rendered at `width` CSS pixels as a PNG (its entry, or `page`:
+   * an .html or .svg file of its current version), in the same hidden window and with the same CSP as
+   * `artifact_capture`. Refused for a design not linked on the agent's card, deleted or not visible to
+   * the board's project. Cached per design version, width and page.
+   */
+  'review.designShot': cmd(
+    z.object({ agentId: Id, artifactId: Id, width: z.number().int().min(EVIDENCE_LIMITS.minWidth).max(EVIDENCE_LIMITS.maxWidth), page: ArtifactPath.optional() }),
+    DesignShot,
+  ),
   /**
    * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
    * reviewer agent on its branch. Refused with the reason when it cannot start (see `review.reviewerState`).
@@ -945,7 +963,11 @@ export const Commands = {
    * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
    */
   'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
-  'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
+  /**
+   * The `oide-artifact://` URL of a design's entry, or of another page of its current version (`page`:
+   * an .html or .svg file path; the design canvas shows every page side by side).
+   */
+  'artifacts.previewUrl': cmd(z.object({ id: Id, page: z.string().min(1).max(500).optional() }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
    * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from

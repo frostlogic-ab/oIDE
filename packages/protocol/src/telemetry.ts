@@ -1076,6 +1076,12 @@ export const TELEMETRY_EVENTS = {
       source: z.enum(['dev-server', 'artifact']),
     }),
   }),
+  review_design_compare_opened: def({
+    from: 'renderer',
+    question:
+      "When a builder's card links a design, do people compare its screenshots with the design in Review (Compare with design, ADR 0041 amendment), and do they look side by side or as an overlay? Never the design, the screenshot or the card.",
+    props: z.object({ mode: z.enum(['side_by_side', 'overlay']) }),
+  }),
   artifact_thumbnail_rendered: def({
     from: 'main',
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',
@@ -1104,6 +1110,11 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
+  }),
+  design_canvas_opened: def({
+    from: 'renderer',
+    question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
+    props: z.object({ frames: CountBucket }),
   }),
   design_select_used: def({
     from: 'renderer',
