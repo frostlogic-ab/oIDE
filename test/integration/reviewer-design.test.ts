@@ -154,7 +154,8 @@ describe('the reviewer checks the built screens against the linked design (main 
     // The builder captured its page at 1280; the design's page its caption names was rendered at that width.
     expect(pages).toEqual([{ url: PAGE, width: 1280, height: 800, fullPage: false }]);
     expect(designs[0]).toMatchObject({ width: 1280, fullPage: true });
-    expect(designs[0]!.url).toMatch(/\/pages\/settings\.html$/);
+    // A picture of the design: served without the source map (ADR 0046).
+    expect(designs[0]!.url).toMatch(/\/pages\/settings\.html\?oide-map=off$/);
 
     // The first reviewer got the screenshot and the design render as images, and answered a mismatch: recorded as fail.
     const notes = await reviewerNotes(h);
