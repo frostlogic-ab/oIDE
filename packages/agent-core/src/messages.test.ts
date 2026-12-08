@@ -266,6 +266,14 @@ describe('plan-feedback (comments on the plan, Focus › Plan)', () => {
   });
 });
 
+describe('review-feedback with a design mismatch', () => {
+  it('lists each design difference after the unmet criteria, then asks to fix them', () => {
+    const text = messageText(toStreamJson({ kind: 'review-feedback', criteria: [{ index: 1, text: 'Works' }], design: { findings: ['The primary button is outlined in the design, filled in the build.', 'The sidebar is missing.'] }, comments: [] }));
+    expect(text).toMatch(/^Acceptance criteria not met \(from the review\):\n- Criterion 1: Works\n\nThe built screens do not match the design linked on the card \(from the review; ignore placeholder content and data\):\n- The primary button is outlined in the design, filled in the build\.\n- The sidebar is missing\.\n\nMeet each criterion and fix each design difference above\./);
+    expect(messageText(toStreamJson({ kind: 'review-feedback', design: { findings: ['x'] }, comments: [] }))).toMatch(/^The built screens do not match the design[^\n]*\n- x\n\nFix each design difference above\./);
+  });
+});
+
 describe('review-feedback with unmet acceptance criteria', () => {
   it('puts each unmet criterion and the reviewer note first, then the comments', () => {
     const text = messageText(

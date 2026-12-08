@@ -640,6 +640,77 @@ describe('Review tips: checks, verdict and acceptance criteria', () => {
   });
 });
 
+describe('Review: the design verdict under the reviewer verdict (ADR 0034 amendment)', () => {
+  const verdict = (over: Record<string, unknown> = {}) => ({
+    result: 'fail' as const,
+    summary: 'Works, but not like the design.',
+    findings: 0,
+    severities: { blocker: 0, major: 0, minor: 0 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'gate' as const,
+    at: 1,
+    ...over,
+  });
+  async function panel(patch: Partial<AgentSummary>) {
+    const mock = await setupMockApp();
+    mock.invoke.mockImplementation(async (command, input) => (command === 'review.reviewerState' ? { canStart: true } : mock.real(command, input as never)));
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(settings), ui: { ...settings.ui, tipsSeen: [...TIP_IDS] } }) });
+    render(
+      <SummaryPanel
+        agent={{ ...useAgents.getState().byId['a-webhook']!, workIn: 'worktree-from-main', branch: 'billing-api/webhook-retry', worktreePath: '/Users/you/.oide/worktrees/billing-api/webhook-retry', ...patch }}
+        comments={[]}
+        onSendFeedback={async () => {}}
+        onJump={() => {}}
+      />,
+    );
+    return mock;
+  }
+  afterEach(() => useSettings.setState({ settings: null }));
+
+  it('a mismatch shows its findings, and Send feedback offers to send them back', async () => {
+    const findings = ['The primary button is outlined in the design, filled in the build.', 'The design has a sidebar; the build has none.'];
+    await panel({ reviewVerdict: verdict({ design: { result: 'mismatch', findings, designs: 2 } }) });
+    const block = screen.getByRole('group', { name: 'Design check' });
+    expect(within(block).getByText('Design: does not match')).toBeTruthy();
+    expect(within(block).getByText('Compared with 2 design renders')).toBeTruthy();
+    expect(within(block).getAllByRole('listitem').map((li) => li.textContent)).toEqual(findings);
+    // Under the reviewer verdict.
+    const verdictBox = screen.getByTestId('review-verdict');
+    expect(verdictBox.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const send = screen.getByRole('button', { name: 'Send 2 design differences to agent' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+  });
+
+  it('sent once: nothing more to send for it', async () => {
+    await panel({ reviewVerdict: verdict({ design: { result: 'mismatch', findings: ['x'] }, designSent: true }) });
+    expect(screen.getByText('Design: does not match')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Send feedback to agent' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('matches, minor differences, and Not checked: no evidence', async () => {
+    await panel({ reviewVerdict: verdict({ result: 'pass', design: { result: 'matches', findings: [], designs: 1 } }) });
+    expect(screen.getByText('Design: matches')).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Design check' })).queryAllByRole('listitem')).toHaveLength(0);
+    cleanup();
+    await panel({ reviewVerdict: verdict({ result: 'pass', design: { result: 'minor', findings: ['The title is a little larger.'], designs: 1 } }) });
+    expect(screen.getByText('Design: minor differences')).toBeTruthy();
+    expect(screen.getByText('The title is a little larger.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send feedback to agent' })).toBeTruthy();
+    cleanup();
+    await panel({ reviewVerdict: verdict({ result: 'pass', design: { result: 'not_checked', reason: 'no_evidence', findings: [] } }) });
+    expect(screen.getByText('Design: Not checked: no evidence')).toBeTruthy();
+    expect(screen.queryByText(/Compared with/)).toBeNull();
+  });
+
+  it('a verdict without a design section shows no design check', async () => {
+    await panel({ reviewVerdict: verdict() });
+    expect(screen.getByTestId('review-verdict')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Design check' })).toBeNull();
+  });
+});
+
 describe('Review: the "Changed since verified" tip (ADR 0036)', () => {
   const verified: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: Date.now() };
   async function open(verification: AgentVerification | undefined, changed: boolean) {
