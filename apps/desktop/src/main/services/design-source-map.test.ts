@@ -101,7 +101,23 @@ describe('design source map: React references', () => {
     expect(locateSource(APP, 'App.jsx:1:999')).toBeUndefined();
   });
 
-  it('parses both reference forms', () => {
+  it('finds the end of a start tag with quotes in comments, regular expressions and nested elements in its attributes', () => {
+    const tag = [`<div // don't wrap`, `    className="a" /* it's */ title={/* it's */ x}`, `    ok={/}>/.test(s)} icon={<i a=">" />}>`];
+    const text = ['export default () => (', `  ${tag[0]}`, tag[1], tag[2], "    don't", '  </div>', ');'].join('\n');
+    const div = locateSource(text, 'App.jsx:2:3')!;
+    expect(text.slice(div.start, div.end)).toBe(tag.join('\n'));
+    const i = locateSource(text, 'App.jsx:4:29')!;
+    expect(text.slice(i.start, i.end)).toBe('<i a=">" />');
+    // Not JSX that parses: nothing rather than a guess.
+    expect(locateSource('const a = <div title="x>', 'App.jsx:1:11')).toBeUndefined();
+  });
+
+  it('parses both reference forms, by the file: a React file never takes an offset, a page never a line and column', () => {
+    expect(parseSourceRef('App.jsx:12')).toBeUndefined();
+    // A lines-only reference is no offset, even where the text has a `<` (here at 8).
+    expect(locateSource('<div>\n  <p>x</p>\n</div>', 'App.jsx:8')).toBeUndefined();
+    expect(parseSourceRef('src/Board.TSX:3:7')).toEqual({ file: 'src/Board.TSX', line: 3, column: 7 });
+    expect(parseSourceRef('index.html:3:7')).toEqual({ file: 'index.html:3', offset: 7 });
     expect(parseSourceRef('pages/a:b.html:12')).toEqual({ file: 'pages/a:b.html', offset: 12 });
     expect(parseSourceRef('App.tsx:3:7')).toEqual({ file: 'App.tsx', line: 3, column: 7 });
     expect(parseSourceRef('App.tsx:0:7')).toBeUndefined();

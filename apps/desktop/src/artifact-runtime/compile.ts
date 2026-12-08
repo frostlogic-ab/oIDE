@@ -1,7 +1,7 @@
 import { transform } from 'sucrase';
-// Sucrase's own parser (the one `transform` uses; vite.runtime.config.ts points these at its ESM build).
-import { parse } from 'sucrase/dist/parser/index.js';
-import { TokenType as tt } from 'sucrase/dist/parser/tokenizer/types.js';
+import { jsxElementPositions } from './jsx-source.js';
+
+export { jsxElementPositions } from './jsx-source.js';
 
 /**
  * Compiling a React design for the offline preview (ADR 0013). Sucrase turns JSX / TypeScript and
@@ -35,47 +35,10 @@ export function compileDesign(source: string, opts: CompileOptions = {}): string
 }
 
 /**
- * Line and column (1-based) of every JSX element's `<` in `source`, in the order Sucrase writes their
- * `jsxDEV` source objects: an element's own comes after those of every element inside it (children
- * and attribute values), siblings in source order. Sucrase 3 only writes `lineNumber`, so the column
- * comes from its own tokenizer: a closing tag (`</x>`, `</>`) or a self-closing `/>` ends the element
- * opened last.
- */
-export function jsxElementPositions(source: string): Array<{ line: number; column: number }> {
-  const { tokens } = parse(source, true, true, false);
-  const starts: number[] = [];
-  const open: number[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]!;
-    if (t.type === tt.jsxTagStart) {
-      if (tokens[i + 1]?.type === tt.slash) {
-        const s = open.pop();
-        if (s !== undefined) starts.push(s);
-        while (i < tokens.length && tokens[i]!.type !== tt.jsxTagEnd) i++;
-      } else open.push(t.start);
-    } else if (t.type === tt.jsxTagEnd && tokens[i - 1]?.type === tt.slash) {
-      const s = open.pop();
-      if (s !== undefined) starts.push(s);
-    }
-  }
-  const lineStarts = [0];
-  for (let i = source.indexOf('\n'); i !== -1; i = source.indexOf('\n', i + 1)) lineStarts.push(i + 1);
-  return starts.map((off) => {
-    let lo = 0;
-    let hi = lineStarts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (lineStarts[mid]! <= off) lo = mid;
-      else hi = mid - 1;
-    }
-    return { line: lo + 1, column: off - lineStarts[lo]! + 1 };
-  });
-}
-
-/**
- * Adds `columnNumber` to each `jsxDEV` source object Sucrase wrote. If the elements found do not line
- * up with them one for one, on the same lines, the code is left with lines only (the map then says
- * `<file>:<line>`), never with a wrong column.
+ * Adds `columnNumber` to each source object Sucrase wrote (`jsxDEV`'s argument, or `__source` for an
+ * element that goes through `createElement`). If the elements found do not line up with them one for
+ * one, on the same lines, no column is added anywhere and the runtime maps nothing: never a wrong
+ * column, and never a reference without one.
  */
 function withColumns(code: string, source: string): string {
   let positions: Array<{ line: number; column: number }>;
@@ -100,6 +63,13 @@ function withColumns(code: string, source: string): string {
 type JsxFactory = (type: unknown, props: Record<string, unknown>, key?: unknown) => unknown;
 type JsxSource = { lineNumber?: unknown; columnNumber?: unknown };
 
+/** `<file>:<line>:<column>` for a host element with a full source, else undefined (no map for it). */
+function sourceRef(file: string, type: unknown, source: JsxSource | undefined): string | undefined {
+  if (typeof type !== 'string' || !source) return undefined;
+  const { lineNumber: line, columnNumber: col } = source;
+  return typeof line === 'number' && typeof col === 'number' ? `${file}:${line}:${col}` : undefined;
+}
+
 /**
  * The runtime's own `react/jsx-dev-runtime` (ADR 0046): `jsxDEV` hands every element to React's
  * production `jsx` / `jsxs`, and gives host elements (a string type: `div`, `svg`) a
@@ -112,14 +82,29 @@ export function makeJsxDevRuntime(rt: { jsx: unknown; jsxs: unknown; Fragment: u
   return {
     Fragment: rt.Fragment,
     jsxDEV(type: unknown, props: Record<string, unknown>, key: unknown, isStatic: unknown, source: JsxSource | undefined) {
-      let p = props;
-      if (typeof type === 'string' && source && typeof source.lineNumber === 'number') {
-        const col = typeof source.columnNumber === 'number' ? `:${source.columnNumber}` : '';
-        p = { ...props, 'data-oide-src': `${file}:${source.lineNumber}${col}` };
-      }
-      return (isStatic ? jsxs : jsx)(type, p, key);
+      const ref = sourceRef(file, type, source);
+      return (isStatic ? jsxs : jsx)(type, ref ? { ...props, 'data-oide-src': ref } : props, key);
     },
   };
+}
+
+/**
+ * `react` for a design compiled with the source map: Sucrase compiles an element with a `key` after a
+ * prop spread (`<li {...p} key={k}>`) to `createElement` with a `__source` prop instead of `jsxDEV`,
+ * so `createElement` maps those host elements the same way. React itself drops `__source`.
+ */
+export function withSourceCreateElement(react: Record<string, unknown>, file: string): Record<string, unknown> {
+  const createElement = react.createElement as (type: unknown, config?: Record<string, unknown> | null, ...children: unknown[]) => unknown;
+  const out: Record<string, unknown> = {
+    ...react,
+    createElement(type: unknown, config?: Record<string, unknown> | null, ...children: unknown[]) {
+      const ref = config ? sourceRef(file, type, config.__source as JsxSource | undefined) : undefined;
+      return createElement(type, ref ? { ...config, 'data-oide-src': ref } : config, ...children);
+    },
+  };
+  // `import React from 'react'` reaches it through `default` too.
+  out.default = out;
+  return out;
 }
 
 /** An ES namespace object as CommonJS interop expects it (`default` = the module itself if none). */

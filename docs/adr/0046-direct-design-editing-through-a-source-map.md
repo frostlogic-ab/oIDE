@@ -28,15 +28,20 @@ that breaks on repeated structure and does not work for JSX at all.
   explain why editing is off.
 - **React designs** compile with Sucrase `production: false`, so JSX calls `jsxDEV` with the
   element's line. Sucrase 3 writes no column, so the runtime adds it from Sucrase's own tokenizer (no
-  second parser in the bundle; the runtime grew by about 1.3 kB). The runtime's own
-  `react/jsx-dev-runtime` gives host elements `data-oide-src="<entry>:<line>:<column>"` and otherwise
-  hands every element to React's production `jsx`. Components get none. Elements made in a loop share
+  second parser in the bundle; the runtime grew by about 1.8 kB), in the order Sucrase writes its
+  source objects (an element with a `key` after a prop spread goes through `createElement`, whose
+  source comes before its children's). When they do not line up, no element is mapped rather than one
+  wrongly. The runtime's own `react/jsx-dev-runtime` and `react.createElement` give host elements
+  `data-oide-src="<entry>:<line>:<column>"` and otherwise hand every element to React's production
+  `jsx` / `createElement`. Components get none. Elements made in a loop share
   one source, and the picker reports how many (`instances`), because an edit there changes them all.
 - **Pictures carry no map.** Grid thumbnails (and captures of a design) load the preview with
   `?oide-map=off`. Selectors for comment pins and copied CSS never use the attribute.
 - **Main resolves and writes; the frame only points.** `src` comes from untrusted page code, so main
   treats it as a hint: `locateSource(fileText, src)` must find a start tag at that exact place in the
-  current file text, or the edit is refused (the file changed: pick again). Edits are small rewrites of
+  current file text, or the edit is refused (the file changed: pick again). The file's extension
+  decides the reference's form, and a JSX tag's end comes from Sucrase's tokenizer (in main too), so
+  a reference never resolves to the wrong place. Edits are small rewrites of
   that tag (attributes, inline style, text), saved as a new version through the artifact store, so
   History, Compare and the agent's next read all see them.
 - **What stays agent-only:** anything that is not a local change to one element in one file:
@@ -49,7 +54,7 @@ that breaks on repeated structure and does not work for JSX at all.
   so direct edits (built on this map by the Design panel) must take the same version check as agents: a
   write against a version you have not read is refused. This ADR adds the map and `locateSource`; no
   edit is written yet.
-- One more dependency in main (parse5, plus its `entities` dependency). Serving an HTML preview parses
+- One more dependency in main (parse5, plus its `entities` dependency), and main now bundles Sucrase's parser for `locateSource`. Serving an HTML preview parses
   it once per request, in main: a typical design page (under 200 KB) takes a few milliseconds, and a
   dense page at the 2 MB bound (about 120,000 elements) took about 220 ms on a developer laptop. If
   that shows up, cache the mapped copy per version or lower the bound.

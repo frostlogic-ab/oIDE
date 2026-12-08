@@ -17,7 +17,7 @@ import * as JsxRuntime from 'react/jsx-runtime';
 import * as Lucide from 'lucide-react';
 import * as Recharts from 'recharts';
 import '@tailwindcss/browser';
-import { asCommonJs, compileDesign, makeJsxDevRuntime, makeRequire, pickComponent, UnsupportedImportError, wrapForScript } from './compile.js';
+import { asCommonJs, compileDesign, makeJsxDevRuntime, makeRequire, pickComponent, UnsupportedImportError, withSourceCreateElement, wrapForScript } from './compile.js';
 
 const HOOK = '__oideDefine';
 
@@ -84,7 +84,13 @@ function boot(): void {
   }
   const file = (el?.getAttribute('data-file') || 'App.jsx').slice(0, 200);
   const sourceMap = el?.getAttribute('data-map') !== 'off';
-  const modules = { ...MODULES, 'react/jsx-dev-runtime': asCommonJs(makeJsxDevRuntime(JsxRuntime, file)) };
+  const modules = sourceMap
+    ? {
+        ...MODULES,
+        react: asCommonJs(withSourceCreateElement(React as unknown as Record<string, unknown>, file)),
+        'react/jsx-dev-runtime': asCommonJs(makeJsxDevRuntime(JsxRuntime, file)),
+      }
+    : MODULES;
   let code: string;
   try {
     code = compileDesign(source, { sourceMap });

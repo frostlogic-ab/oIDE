@@ -311,18 +311,26 @@ read (`readFile(…, 'utf8')`). Only tags written in the file get one: the parse
 itself. The stored file never changes. A page over `SOURCE_MAP_MAX_BYTES` (2 MB) is served without the
 map. For a React design the generated page passes `data-file` (the entry) and `data-map` to the runtime;
 `compileDesign(source, { sourceMap: true })` compiles with Sucrase `production: false`, so JSX calls
-`jsxDEV`. Sucrase 3 writes only `lineNumber`, so `jsxElementPositions` adds each element's column from
-Sucrase's own tokenizer, in the order Sucrase writes them (if they don't line up, lines only). The
-runtime's own `react/jsx-dev-runtime` (`makeJsxDevRuntime`) gives host elements
-`data-oide-src="<entry>:<line>:<column>"` (1-based) and hands everything to React's production `jsx`.
-Components get none; elements made in a loop share one. The picker's tag carries
+`jsxDEV`. Sucrase 3 writes only `lineNumber`, so `jsxElementPositions` (`artifact-runtime/jsx-source.ts`)
+adds each element's column from Sucrase's own tokenizer, in the order Sucrase writes the source objects:
+after the elements inside it for `jsxDEV`, but at the end of its start tag for an element with a `key`
+after a prop spread, which Sucrase compiles to `createElement` with a `__source` prop (`JSXRole
+.KeyAfterPropSpread`). If they still don't line up one for one on the same lines, no element gets a
+column and the runtime maps nothing (never a wrong column, never a lines-only reference). The
+runtime's own `react/jsx-dev-runtime` (`makeJsxDevRuntime`) and `react.createElement`
+(`withSourceCreateElement`) give host elements `data-oide-src="<entry>:<line>:<column>"` (1-based) and
+hand everything to React's production `jsx` / `createElement`. Components get none; elements made in
+a loop share one. The picker's tag carries
 `data-oide-map="on|off|too-large"`; `oide-picker-ready` reports it as `map`, and `oide-picked` and the
 Select tool's `oide-selected` add `src` and `instances` (how many elements share that `src`).
 Selectors, ancestor labels and Copy CSS never use the attribute. `?oide-map=off`
 (`withoutSourceMap`, `previewUrlOf(meta, { sourceMap: false })`) serves a page without the map: grid
 thumbnails and `artifact_capture` (`ownDesignPageUrl`) use it. `locateSource(fileText, src)` turns either form
 back into the start tag's range (`{ file, start, end, tag }`), or undefined when the file no longer has
-a start tag there.
+a start tag there. The file decides the form (`parseSourceRef`): a `.jsx` / `.tsx` file only takes
+`<line>:<column>`, any other file only an offset. A JSX tag's end comes from Sucrase's tokenizer
+(`jsxStartTagEnd`), so quotes in comments, regular expressions and `>` in attribute expressions never
+end it early; source that does not parse gives undefined.
 
 **Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
 `services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`

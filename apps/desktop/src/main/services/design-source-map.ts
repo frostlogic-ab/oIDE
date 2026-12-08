@@ -1,4 +1,5 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
+import { jsxStartTagEnd } from '../../artifact-runtime/jsx-source.js';
 
 /**
  * The design preview's source map (ADR 0046). Direct edits in the Design panel must land in the
@@ -79,16 +80,23 @@ export function withSourceMap(html: string, path: string): { html: string; state
 /** A parsed `data-oide-src` value: an HTML offset, or a JSX line and column (1-based). */
 export type SourceRef = { file: string; offset: number } | { file: string; line: number; column: number };
 
-/** `index.html:120` or `App.jsx:12:5`; anything else is undefined. */
+/** A React design's source file (`isReactEntry`'s extensions): its references are `<line>:<column>`. */
+const SCRIPT_FILE = /\.(?:jsx|tsx)$/i;
+
+/**
+ * `index.html:120` (an HTML page) or `App.jsx:12:5` (a React design); anything else is undefined. The
+ * file's extension decides the form, so a reference of one kind is never read as the other: a `.jsx` /
+ * `.tsx` file only takes a line and column, any other file only an offset.
+ */
 export function parseSourceRef(src: string): SourceRef | undefined {
   const jsx = /^(.+):(\d{1,7}):(\d{1,7})$/.exec(src);
-  if (jsx) {
+  if (jsx && SCRIPT_FILE.test(jsx[1]!)) {
     const line = Number(jsx[2]);
     const column = Number(jsx[3]);
     return line >= 1 && column >= 1 ? { file: jsx[1]!, line, column } : undefined;
   }
   const html = /^(.+):(\d{1,9})$/.exec(src);
-  return html ? { file: html[1]!, offset: Number(html[2]) } : undefined;
+  return html && !SCRIPT_FILE.test(html[1]!) ? { file: html[1]!, offset: Number(html[2]) } : undefined;
 }
 
 /** The start tag a `data-oide-src` points at: its range in the file's text (`end` exclusive) and name. */
@@ -105,26 +113,6 @@ function offsetOf(text: string, line: number, column: number): number {
   const lineEnd = text.indexOf('\n', at);
   const off = at + column - 1;
   return off < (lineEnd === -1 ? text.length : lineEnd) ? off : -1;
-}
-
-/**
- * The end of a JSX start tag that begins at `lt` (just past its `>`), or -1. Attribute values in
- * braces may hold any expression (`onClick={() => a > b}`), strings may hold `>`: a small scanner
- * that tracks braces and quotes (template literals are skipped whole).
- */
-function jsxTagEnd(text: string, lt: number): number {
-  let depth = 0;
-  for (let i = lt + 1; i < text.length; i++) {
-    const c = text[i]!;
-    if (c === '"' || c === "'" || c === '`') {
-      const close = text.indexOf(c, i + 1);
-      if (close === -1) return -1;
-      i = close;
-    } else if (c === '{') depth++;
-    else if (c === '}') depth--;
-    else if (c === '>' && depth === 0) return i + 1;
-  }
-  return -1;
 }
 
 /**
@@ -154,6 +142,8 @@ export function locateSource(fileText: string, src: string): SourceLocation | un
   if (start === -1 || fileText[start] !== '<') return undefined;
   const name = /^<([A-Za-z][\w.:-]*)/.exec(fileText.slice(start, start + 200));
   if (!name) return undefined;
-  const end = jsxTagEnd(fileText, start);
+  // Sucrase's tokenizer finds the tag's end: quotes in comments, regular expressions and `>` in
+  // attribute expressions never end it early.
+  const end = jsxStartTagEnd(fileText, start);
   return end === -1 ? undefined : { file: ref.file, start, end, tag: name[1]! };
 }

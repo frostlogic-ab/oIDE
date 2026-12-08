@@ -19,6 +19,7 @@
     "excalidraw-assets.ts",
     "src/main/**/*",
     "src/preload/**/*",
-    "src/server/**/*"
+    "src/server/**/*",
+    "src/artifact-runtime/sucrase-parser.d.ts"
   ]
 }
