@@ -34,6 +34,9 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   // The Agent panel's conversation switcher (an artifact has several live conversations at once).
   'artifacts.agentPrevConversation': ['Mod+Alt+ArrowLeft'],
   'artifacts.agentNextConversation': ['Mod+Alt+ArrowRight'],
+  // A design's Preview toolbar: the Select and Comment tools (Esc leaves either).
+  'artifacts.selectTool': ['V'],
+  'artifacts.commentTool': ['C'],
   // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
   // An open board: focus Search cards (the Wall's "/" is the same key on another screen).

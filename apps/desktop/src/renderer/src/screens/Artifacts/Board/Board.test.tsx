@@ -1328,6 +1328,7 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     const goal = within(dialog).getByLabelText('Goal') as HTMLTextAreaElement;
     expect(dialog.textContent).toContain('Paste a screenshot');
     expect(within(dialog).getByRole('button', { name: 'Add image' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(within(dialog).getByRole('button', { name: 'Add image' }));
     // Plain text: the paste is not taken over, so the text box inserts it.
     expect(fireEvent.paste(goal, { clipboardData: { files: [], types: ['text/plain'], getData: () => 'Fix this' } })).toBe(true);
     const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])], name, { type: 'image/png' });

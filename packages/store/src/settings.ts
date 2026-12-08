@@ -128,6 +128,11 @@ export interface EffectiveProjectSettings {
   /** `.oide/setup` command; undefined for untrusted projects. */
   setup?: string;
   /**
+   * Without a `setup`, oIDE may install dependencies from the lockfile (base-check worktrees). False for
+   * untrusted projects and when `.oide/config.json` says `"installDependencies": false`.
+   */
+  installDependencies: boolean;
+  /**
    * `.oide/checks.json` from this checkout; empty for untrusted projects. Still runs only while its
    * hash is the one a person accepted (ChecksService, ADR 0033).
    */
@@ -325,6 +330,7 @@ export class SettingsService {
       // Untrusted projects can't pre-enable extension tools (they are MCP servers).
       extensions: opts.trusted ? files.extensions : { ...files.extensions, enabled: {} },
       setup: opts.trusted ? config.setup : undefined,
+      installDependencies: opts.trusted && config.installDependencies !== false,
       checks: opts.trusted ? files.checks.checks : [],
       trusted: opts.trusted,
       errors: files.errors,

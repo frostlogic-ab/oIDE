@@ -734,7 +734,7 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   the same checks run once on the branch's **base**: `git merge-base HEAD <baseRef>` in the agent's
   worktree (the commit it starts from, or the main it last merged in). They run in a throwaway detached
   worktree (`<userData>/base-checks/<project>/<sha>`, `git worktree add --detach`), after the project's
-  `.oide/setup`, and the folder is removed afterwards. Trusted projects and the accepted list only, from
+  `.oide/setup` (or, without one, the lockfile install below), and the folder is removed afterwards. Trusted projects and the accepted list only, from
   the main checkout, like every check run. Each command waits while the CPU is busy, as a gate check run
   does (`machine`, at most 15 minutes). While it runs the state stays `checking` with the reason
   "Some checks failed. oIDE runs them on main too, to tell this branch's failures from main's."
@@ -749,12 +749,21 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   "node_modules missing") is "unknown" too. So is a type error that only says types or modules are not
   installed (TS2688, TS2307 on a package, not on a relative `./x`) when no other code failure is left, and
   any output with pnpm's node_modules-missing warning, whatever else it says: that is not main failing
-  (a base worktree without `node_modules` once held Autopilot on a `TS2688` for `deno`). The base worktree gets dependencies only from the project's
-  `.oide/setup`; without one, only a recognisable code failure (an assertion, a type error, lint errors)
-  counts as main failing, so a project that installs nothing there never parks the branch's own failures.
+  (a base worktree without `node_modules` once held Autopilot on a `TS2688` for `deno`).
   "unknown" is never kept (the next request tries again), and "failing" only for 30 minutes
   (`FAILING_TTL_MS`). Base worktrees a quit or a crash left behind are removed at startup
   (`BaseChecksService.sweep`, then `git worktree prune`).
+- **Dependencies in the base worktree.** The project's `.oide/setup` runs first when it has one. Without
+  one, oIDE runs the install line for the lockfile at the base commit's root (`default-setup.ts`, the first
+  match wins): `pnpm-lock.yaml` → `pnpm install --frozen-lockfile --prefer-offline`, `package-lock.json` →
+  `npm ci`, `yarn.lock` → `yarn install --immutable` with a `.yarnrc.yml` (Yarn 2+) else
+  `yarn install --frozen-lockfile`, `bun.lock` / `bun.lockb` → `bun install --frozen-lockfile`. None of
+  them rewrites the lockfile. It runs exactly like a declared setup (30-minute timeout, waits for the CPU;
+  when it fails every check is "unknown" with why `setup`) and counts as one; `main.log` notes at debug
+  which lockfile chose it, never the output. `"installDependencies": false` in `.oide/config.json` turns
+  it off. With no setup at all (no `.oide/setup`, no lockfile, or the install off), only a recognisable
+  code failure (an assertion, a type error, lint errors) counts as main failing (otherwise why
+  `no_setup`), so a project that installs nothing there never parks the branch's own failures.
 - **Per check, not per test.** The comparison is per declared check. When main fails one test of `Test` and
   the branch breaks another test of the same suite, the whole check fails on main, the work ends
   `base-failing`, and the builder hears about its own regression only when main is fixed and the gate runs

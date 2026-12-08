@@ -8,7 +8,7 @@ import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
-import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
+import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
 import { PrActions, ReviewDiffLink } from './ReviewActions';
@@ -490,6 +490,7 @@ function ReplyBox({ agent }: { agent: AgentSummary }) {
         className={`flex-1 min-w-0 h-7 px-2.5 rounded-sm border bg-chrome text-ink text-[12px] outline-none focus:border-warn placeholder:text-ink-3 ${atts.dragging ? 'border-warn' : 'border-warn-line'}`}
       />
       <AttachFileButton state={atts} size={28} />
+      <SketchButton state={atts} surface="wall" size={28} />
       <Button type="submit" variant="warn" disabled={busy || !ready}>
         Send
       </Button>
