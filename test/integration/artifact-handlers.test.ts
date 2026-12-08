@@ -72,6 +72,22 @@ describe('artifacts handlers', () => {
     expect((await h.call('artifacts.save', { id: art.id, content: 'restored' })).version).toBe(4);
   });
 
+  it("previewUrl with a version: the versioned URL of that version's entry, invalid_input for 0 or unknown (ADR 0048)", async () => {
+    const h = await harness();
+    const page = await h.call('artifacts.create', { title: 'Site', kind: 'design', content: '<p>one</p>' });
+    await h.call('artifacts.save', { id: page.id, content: '<p>two</p>' });
+    expect(await h.call('artifacts.previewUrl', { id: page.id })).toEqual({ url: `oide-artifact://${page.id}/index.html` });
+    expect(await h.call('artifacts.previewUrl', { id: page.id, version: 1 })).toEqual({ url: `oide-artifact://${page.id}/__oide/v/1/index.html` });
+    expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 0 })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 3 })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: page.id, version: 1.5 })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: 'missing', version: 1 })).toBe('not_found');
+    // A React design's past version opens on the generated page.
+    const app = await h.call('artifacts.create', { title: 'App', kind: 'design', content: 'export default () => <p>one</p>;\n' });
+    await h.call('artifacts.save', { id: app.id, content: 'export default () => <p>two</p>;\n' });
+    expect(await h.call('artifacts.previewUrl', { id: app.id, version: 1 })).toEqual({ url: `oide-artifact://${app.id}/__oide/v/1/index.html` });
+  });
+
   it('delete: gone from list and get, emits deleted, second delete is not_found', async () => {
     const h = await harness();
     const art = await h.call('artifacts.create', { title: 'Board', kind: 'whiteboard' });

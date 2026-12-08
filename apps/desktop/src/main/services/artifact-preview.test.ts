@@ -508,7 +508,7 @@ describe('past versions, read-only (ADR 0048)', () => {
   const ready = setup();
   const url = (id: string, rest: string) => `oide-artifact://${id}/__oide/v/${rest}`;
 
-  it('builds the versioned URL of a version\'s entry; a React entry opens on the generated page', async () => {
+  it("builds the versioned URL of a version's entry; a React entry opens on the generated page", async () => {
     const { site, app } = await ready;
     expect(site.version).toBe(3);
     expect(app.entry).toMatch(/\.jsx$/);
@@ -534,7 +534,7 @@ describe('past versions, read-only (ADR 0048)', () => {
     expect(v3 && 'file' in v3 && v3.file).toMatch(/[\\/]\.versions[\\/]3[\\/]/);
   });
 
-  it('answers a React design\'s v2 index.html with the generated page of that version\'s source', async () => {
+  it("answers a React design's v2 index.html with the generated page of that version's source", async () => {
     const { app } = await ready;
     const page = body(await resolveArtifactRequest(real, url(app.id, '2/index.html'), runtime));
     expect(page).toContain('id="oide-src"');
