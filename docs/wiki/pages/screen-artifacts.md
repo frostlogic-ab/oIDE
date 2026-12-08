@@ -101,7 +101,15 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
   Home / End): docs and designs **Preview | Code | Compare**, whiteboards **Board | Compare**; and,
-  on Preview of a doc or design, the **Comment** toggle (point and comment, below). Code is the
+  on Preview of a doc or design, the **Comment** toggle (point and comment, below). On Preview of a
+  design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
+  **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
+  width the page is laid out at ("390 px"; at Fit the pane's width). A fixed size renders the
+  `DesignFrame` (`Preview.tsx`) at that CSS width and the pane's height, centred; when the pane is
+  narrower it is scaled down with a CSS transform (never wider than the pane, its CSS height grown
+  so it still fills the pane) and a "Scaled to 62%" note shows (`frameFit` in `model.ts`). The
+  choice is remembered per artifact while oIDE runs (`feedbackStore.ts` `size`, Fit at first), so
+  it survives Code and back; each change reports `artifact_preview_size`. Code is the
   Monaco editor as before (Save, Ctrl/Cmd+S, dirty tracking, conflict banners); Preview renders a
   doc's draft live and a design's saved version. A doc or design opens on the last choice of
   Preview or Code (in memory, `feedbackStore.ts`, Preview at first), on Code when unsaved edits come
@@ -212,7 +220,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   the quoted text above it; **Add** or Ctrl/Cmd+Enter, **Cancel** or Esc). Added comments are
   numbered **pins**:
   - *Design*: the frame draws the numbered markers (the screen sends it the pins of the page it is
-    on). Disabled, with the reason as its description, when main does not serve the preview (the
+    on), so they follow the page at every Size. The form maps the pick's `rect` / `viewport` through
+    the frame's scale and centring offset, and a pin made at a fixed Size records its width: the
+    message says "(at 390px)" after where it points (nothing at Fit). Disabled, with the reason as its description, when main does not serve the preview (the
     `srcdoc` fallback runs no scripts: past versions, the dev mock without a URL) or for a React
     notice: "Comments and Select need the live preview, which the desktop app serves for the saved version."
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
@@ -423,7 +433,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
-| Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
+| Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'; a design pin made at a fixed Size adds its width after where it points: "1. index.html › \`main > h2\` (at 390px) ("Pricing…"): …"), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
 Wall, Files and Source control, and a scope chosen there filters this grid. Selection lives in the
@@ -578,7 +588,10 @@ text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-to
 `designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
 
 `AgentPanel.test.tsx`: the View switch opens on Preview and moves to Code and back with the arrow
-keys and Home (and is remembered), hide / show the panel; starting the agent (intro, mode and model
+keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
+390px and reports `artifact_preview_size`, a narrow pane scales it and says so, the choice survives
+Code and back, the arrow keys move it, a pick in a scaled frame places the form on the element and
+the pin records 390; no Size for docs); starting the agent (intro, mode and model
 picked, `artifacts.startAgent` with text, mode and model, the panel switching to the agent,
 `artifact_agent_message` with `feedback: 0`), `needs_project` answered with "Run the agent under";
 with an agent: the transcript region and its `agents.events` page, Compact through the dialog,
@@ -599,7 +612,7 @@ picked by click with its heading, marked and removed, Comment disabled with a re
 `srcdoc` fallback. `model.test.ts` also covers `artifactAgentOf` (newest first, the selection kept while
 live, falling back to the newest; New conversation at the cap), `conversationTabs`, `adjacentConversation`,
 `conversationToEnd`, `isAgentWorking`, `pinWhere`,
-`buildFeedbackMessage` (order, ticked only, quotes, typed text, text-only) and `nextPinNumber`;
+`buildFeedbackMessage` (order, ticked only, quotes, typed text, text-only, "(at 390px)" for a pin made at Mobile and nothing at Fit), `frameFit` (centred, scaled down, never wider than the pane) and `nextPinNumber`;
 `lib/mock/library.test.ts` the mock artifact agent (writes a version, two more alongside, `busy` at
 the cap, a new one after archiving, `needs_project`). `Editors.test.tsx` runs with Code remembered and switches to Preview to
 check the live doc render. `Editors.test.tsx` "Unsaved edits survive leaving the screen": draft and badge back after a remount,

@@ -763,6 +763,94 @@ describe('History (the artifact\'s conversations)', () => {
   });
 });
 
+describe('Preview size (designs)', () => {
+  /** Every element measures `w` x `h` (jsdom lays nothing out): the preview pane's size. */
+  const paneOf = (w: number, h: number) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(w);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(h);
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openDesign() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    return { viewer, frame };
+  }
+
+  it('renders the frame at 390px for Mobile, remembers it across Code and back, and reports the size', async () => {
+    paneOf(1000, 700);
+    const { viewer, frame } = await openDesign();
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(viewer).getByText('1000 px')).toBeTruthy();
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Mobile 390' }));
+    expect(frame.style.width).toBe('390px');
+    expect(frame.style.transform).toBe('');
+    // Centred in the 1000px pane.
+    expect(frame.style.left).toBe('305px');
+    expect(within(viewer).getByText('390 px')).toBeTruthy();
+    expect(within(viewer).queryByText(/Scaled to/)).toBeNull();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'mobile' } });
+
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    expect(await within(viewer).findByLabelText('Source of Pricing page')).toBeTruthy();
+    expect(within(viewer).queryByRole('radiogroup', { name: 'Size' })).toBeNull();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Preview' }));
+    const back = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    expect(within(back).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(viewer.querySelector('iframe')?.style.width).toBe('390px'));
+    expect(useArtifactFeedback.getState().size['a-site']).toBe('mobile');
+  });
+
+  it('moves with the arrow keys and Home like the View switch', async () => {
+    paneOf(1000, 700);
+    const { viewer } = await openDesign();
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    fireEvent.keyDown(within(sizes).getByRole('radio', { name: 'Fit' }), { key: 'ArrowRight' });
+    expect(within(sizes).getByRole('radio', { name: 'Desktop 1440' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(within(sizes).getByRole('radio', { name: 'Desktop 1440' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(within(sizes).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('scales a size wider than the pane down, says so, and places a pick and its pin on the clicked element', async () => {
+    paneOf(576, 600);
+    const { viewer, frame } = await openDesign();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Tablet 768' }));
+    expect(frame.style.width).toBe('768px');
+    expect(frame.style.transform).toBe('scale(0.75)');
+    // The scaled frame still fills the pane's height: 600 / 0.75.
+    expect(frame.style.height).toBe('800px');
+    expect(within(viewer).getByRole('note').textContent).toBe('Scaled to 75%');
+
+    const toggle = within(viewer).getByRole('button', { name: 'Comment' });
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    // The picker reports in the frame's own CSS pixels (a 768 x 800 viewport).
+    const picked = { type: 'oide-picked', selector: 'main > h2', tag: 'h2', text: 'Pricing that scales', page: 'index.html', rect: { x: 200, y: 100, w: 100, h: 40 }, viewport: { w: 768, h: 800 } };
+    act(() => void window.dispatchEvent(new MessageEvent('message', { data: picked, source: frame.contentWindow })));
+    const form = await within(viewer).findByRole('dialog', { name: 'Comment on the preview' });
+    // At 75%: the element is at (150, 75) and 30px high in the pane; the form goes just below it.
+    expect(form.style.left).toBe('150px');
+    expect(form.style.top).toBe('111px');
+    fireEvent.change(within(form).getByLabelText('What should change here?'), { target: { value: 'Stack the columns.' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    expect(useArtifactFeedback.getState().pins['a-site']?.[0]).toMatchObject({ n: 1, selector: 'main > h2', width: 768 });
+  });
+
+  it('is not offered for docs', async () => {
+    const viewer = await open(/Retry design/);
+    expect(within(viewer).getByRole('radiogroup', { name: 'View' })).toBeTruthy();
+    expect(within(viewer).queryByRole('radiogroup', { name: 'Size' })).toBeNull();
+  });
+});
+
 describe('Point and comment', () => {
   const picked = (extra: Record<string, unknown> = {}) => ({
     type: 'oide-picked',

@@ -50,6 +50,12 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       const cardId = q.get('card');
       useRouter.getState().replace('artifacts', { artifactId, open: true, ...(cardId ? { cardId } : {}) });
+      // `&previewSize=mobile` (fit, desktop, tablet, mobile) picks a design Preview's Size.
+      const size = q.get('previewSize');
+      if (size === 'fit' || size === 'desktop' || size === 'tablet' || size === 'mobile') {
+        const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
+        useArtifactFeedback.getState().setSize(artifactId, size);
+      }
     }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
     const click = q.get('click');
