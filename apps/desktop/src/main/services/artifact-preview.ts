@@ -110,6 +110,15 @@ export const NET_SOURCE = String.raw`(function () {
  *   around them), `unwrap` (src), `rename` (src, name: `data-name`). With Select on and an element
  *   selected, Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key`;
  *   Alt+1 posts `oide-layers-toggle`.
+ * - Canvas (Select on, one element selected): 8 resize handles, padding handles and gap handles (a flex
+ *   or grid container's), all picker layers (`data-oide-handle`). A drag sets the inline style live and,
+ *   on release, posts `oide-canvas-edit` (action resize / padding / gap / move / nudge, the styles);
+ *   dragging the selection moves a positioned element (`left` / `top`) or, in a flex or grid parent,
+ *   reorders it (ghost, insertion line) and posts `oide-canvas-reorder` (beforeSrc or intoSrc). Resize
+ *   and move snap within 4px to the siblings' and the parent's edges and centres, with guides and
+ *   distances. Arrow keys nudge (margin in the flow, left / top when positioned). Shift+click (or
+ *   `oide-select-node` with `add: true`) adds to or takes from a multiple selection, posted as
+ *   `oide-multi-selected` (each one's box, position, left / top, and the shared parent's layout).
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -1351,8 +1360,9 @@ export const PICKER_SOURCE = String.raw`(function () {
       // element's pulled side.
       var leftSide = sx < 0 && d.pos;
       var topSide = sy < 0 && d.pos;
-      if (sx) { snapX = snapTo([leftSide ? d.r.l - dw : d.r.r + dw], d.st.xs); if (snapX) dw += leftSide ? -snapX.d : snapX.d; }
-      if (sy) { snapY = snapTo([topSide ? d.r.t - dh : d.r.b + dh], d.st.ys); if (snapY) dh += topSide ? -snapY.d : snapY.d; }
+      // Only along an axis the pointer moved on: a corner pulled sideways keeps its height.
+      if (sx && dx) { snapX = snapTo([leftSide ? d.r.l - dw : d.r.r + dw], d.st.xs); if (snapX) dw += leftSide ? -snapX.d : snapX.d; }
+      if (sy && dy) { snapY = snapTo([topSide ? d.r.t - dh : d.r.b + dh], d.st.ys); if (snapY) dh += topSide ? -snapY.d : snapY.d; }
     }
     var w = d.w0 + dw;
     var h = d.h0 + dh;

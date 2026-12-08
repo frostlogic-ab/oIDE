@@ -411,12 +411,31 @@ siblings from the first to the last), `unwrap { src }`, `rename { src, name }` (
 `body` or `html`. With Select on and an element selected, Ctrl/Cmd+D, Del / Backspace, Ctrl/Cmd+G,
 Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key { action }`; Alt+1 posts `oide-layers-toggle`.
 
+[Move and resize on the canvas](screen-artifacts.md#move-and-resize-on-the-canvas): with Select on and
+one element selected, the picker draws 8 resize handles, 4 padding handles (pink, at the content edge)
+and a gap handle between each pair of neighbouring children of a flex or grid container, all as its own
+layers (`data-oide-picker`, `data-oide-handle`: never in the page's tree or an edit). Dragging one sets
+the inline style live (remembering the page's own value, as `oide-apply-style` does) and, on release,
+posts `oide-canvas-edit { action: resize | padding | gap | move | nudge, selector, page, src?, styles:
+[{ prop, value }] }` (only `DESIGN_EDIT_CSS_PROPS` and safe values parse; at most 8). A press on the
+selection and a drag moves a positioned (absolute or fixed) element (`top` / `left`) or, in a flex or
+grid parent, reorders it: a ghost and an insertion line follow the pointer and the drop posts
+`oide-canvas-reorder { selector, page, src?, beforeSrc? | intoSrc?, before: { tag, label } | null }`
+(nothing when it lands where it was). Resize and move snap within 4 px to the edges and centres of the
+siblings and the parent (border and content edges), drawing the snapped line and the distances to the
+nearest neighbours (`data-oide-guide`). Arrow keys post `nudge`: `margin-left` / `margin-top` by 1 px
+(Shift 10) in the flow, `left` / `top` when positioned. Shift+click (and `oide-select-node { add: true }`
+from Layers) adds or removes an element of a multiple selection: the frame outlines each and posts
+`oide-multi-selected { page, items: [{ selector, tag, src?, node?, rect, position, left, top }], parent? }`
+on each change (no items once it ends; `parent`, with its display, direction and wrap, when they share
+one), and again after an `oide-apply-style` moves them.
+
 ### Direct edits
 
 `artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr' | 'class', prop, value }], over? }`
 (`services/design-edits.ts`): the Design panel's Save. Zod-validated: at most 200 edits; `style` props
 only from `DESIGN_EDIT_CSS_PROPS` (type, colour, fill, stroke, radius, size, flex and auto layout,
-padding, margin, shadow, opacity), values at most 300 characters with no `; { } < > \`, `url(`,
+padding, margin, shadow, opacity, and `top` / `left` for an element moved on the canvas), values at most 300 characters with no `; { } < > \`, `url(`,
 `expression(`, `@import` or `!important` (`''` removes the declaration); `text` up to 5,000 characters;
 `attr` only `alt`, `title`, `aria-label`, `placeholder`; `class` (`prop` `add` / `remove`) one class
 token without quotes, braces, `&`, `<`, `>`, `$`, `\` or whitespace (`isTailwindClassToken`). Main reads the files of `baseVersion`, finds

@@ -520,6 +520,57 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
   ([telemetry.md](telemetry.md)).
 
+### Move and resize on the canvas
+
+Grab things as in Figma: resize a card by its corner, drag padding and gaps, drag to reorder, nudge
+with the arrows, align three buttons. HTML is a flow layout, so each gesture writes the CSS that
+means it (size, padding, gap, order, margin) rather than absolute positions; only elements that are
+already positioned (absolute or fixed) move freely.
+
+- **Handles** (drawn by the picker in the frame, in its own layer: never part of the page, the Layers
+  tree or the saved file), on the one selected element while Select is on:
+  - **Resize** (8 white squares on the edges and corners): sets `width` / `height` in px, which is the
+    Size mode **Fixed** (a `flex: 1` along a flex parent goes, as the Design panel's Fixed does). Only
+    the axes that changed are written (a corner pulled sideways sets the width alone). **Shift** keeps
+    the ratio, **Alt** resizes from the centre (twice the pull). In the flow the element grows right
+    and down; a positioned element pulled by its left or top side gets `left` / `top` too.
+  - **Padding** (pink bars at the content edge, at least 10 px in; on elements of 40 × 40 and more that
+    can hold content): drag to set that side's `padding-*`; **Alt** sets all four (`padding`). The
+    padding shows as a pink area with its value while hovering or dragging.
+  - **Gap** (a band between each pair of neighbouring children of a flex or grid container, pink on
+    hover): drag to set `gap` (a flex container's main axis without wrapping), else `column-gap` /
+    `row-gap`; the value shows as it changes.
+- **Drag the selection**: in a flex or grid parent it **reorders** (a ghost follows the pointer and an
+  accent line marks where it goes; dropping writes a `move` before that sibling, or to the end, like a
+  Layers drag); a positioned element **moves** (`left` / `top`). A block parent has no order to change.
+- **Smart guides**: resizing and moving snap within **4 px** to the edges and centres of the siblings
+  and the parent (its border and content edges); the snapped line shows in pink across the parent,
+  with the distances to the nearest neighbour on each side in red, as Alt measuring draws them.
+- **Arrow keys** nudge the selection by 1 px (Shift: 10): `margin-left` / `margin-top` in the flow,
+  `left` / `top` when positioned.
+- **Multiple selection**: **Shift+click** in the preview (or a Shift+click on a row in
+  [Layers](#layers-panel)) adds an element or takes it out; each gets an accent outline, the last one
+  is the Design panel's selection, and resize handles hide. The Design panel then starts with
+  **N selected** and an **Align and distribute** toolbar: Align left / horizontal centres / right /
+  top / vertical centres / bottom, Distribute horizontally / vertically (`arrangeModel.ts`):
+  - siblings in a **flex** container: the container's CSS. Aligning along its direction sets
+    `justify-content`, across it `align-items`; distributing along its direction sets the `gap` that
+    spaces them evenly between the first and the last (across it is off, with the reason);
+  - **positioned** elements (absolute or fixed): their own `left` / `top`;
+  - anything else is off with the reason, shown under the toolbar and in each button's title (the
+    buttons stay focusable with `aria-disabled`; pressing one says why): a mix of positioned and
+    in-flow elements, different parents, a grid or block parent ("add auto layout to it first").
+    Distribute needs three or more.
+- **Edits**: every gesture is a step of pending edits like the Design panel's
+  ([Direct edits](#direct-edits-design-panel)): live in the frame, Undo / Redo (Ctrl/Cmd+Z in the frame
+  or the panel), counted in Unsaved changes and written by Save / Ctrl+S through
+  `artifacts.applyDesignEdits` (`useCanvas.ts`). While the edits cannot change (Code unsaved, a
+  conflict) a gesture is put back in the frame with the reason. Elements the source map cannot write
+  become requests for the agent, as in the panel.
+- Telemetry: `design_canvas_action` (`action`: resize, padding, gap, reorder, move, align, distribute;
+  [telemetry.md](telemetry.md)); the edits count in `design_edit` (sections size, spacing, layout,
+  layers).
+
 ### Styles and variables
 
 The design's colours and text styles in one place, as Figma's styles and variables: change one and
@@ -1042,6 +1093,22 @@ drag and drop sends the move and Ctrl+S saves it, a drop into itself is refused,
 Ctrl+Z undoes a structural edit before Save (the frame reloads and replays the rest), Alt+1. E2E
 (`artifacts.spec.ts`): dragging a section above another in Layers and pressing Ctrl+S reorders it in
 `index.html`.
+
+Move and resize on the canvas: `artifact-picker.test.ts` › "canvas handles, guides, reorder and
+multiple selection" (a corner handle dragged 40 px posts a width of +40, Shift keeps the ratio, the
+click that ends a drag selects nothing; a padding drag posts its side, Alt all four; a reorder drag in a
+flex row shows a ghost and an insertion line and posts the move before the right sibling, or into the
+parent, and nothing when dropped in place; a positioned element snaps to a sibling edge 3 px away with
+a guide and not 6 px away; a gap handle posts `gap`; arrow nudges; Shift+click posts
+`oide-multi-selected`; handles and guides are only picker layers, never in the tree, the markup or an
+edit). `arrangeModel.test.ts` (flex align and distribute, reversed directions, wrap, positioned
+elements, the reasons). `AgentPanel.test.tsx` › "Move and resize on the canvas (designs)": a resize is
+a pending edit, Ctrl+Z reverts it, Ctrl+S saves it with a gap edit; Fixed drops `flex: 1`; a gesture
+while the edits wait on a conflict is put back; a reorder is a saved `move`; Align left on two flex
+children sets the container's `align-items`; Distribute on absolute children sets their `left`; a mixed
+selection disables both with the reason; and › "Layers panel" Shift+click. E2E (`artifacts.spec.ts`):
+resizing a card by its corner and dragging the gap of a flex row in the preview, then Ctrl+S, writes
+`width` and `gap` into `index.html`.
 
 Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
 `:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,
