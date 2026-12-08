@@ -1111,6 +1111,8 @@ export const TELEMETRY_EVENTS = {
       tap_size: CountBucket,
       overflow: CountBucket,
       truncated: z.boolean(),
+      /** The check ran on the live preview of unsaved edits (absent before it existed: the saved version). */
+      draft: z.boolean().optional(),
     }),
   }),
   artifact_preview_size: def({
