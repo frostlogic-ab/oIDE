@@ -274,7 +274,8 @@ that is gone (boards keep only their newest). `resolveArtifactRequest` answers `
 through `fileInsideFolder` on the snapshot's real folder with `noLinks` (a link or junction in any
 component is refused, even one that stays inside). The `.versions` segment is never reachable from a
 request path. Same host, so the same `cspFor(id)`; HTML pages get the network reporter and picker, and
-a React version's `index.html` is the generated page of its own source. Relative links resolve inside
+a React version's `index.html` is the generated page of its own source. A past version is read-only, so
+it carries no source map (`data-oide-map="off"`, ADR 0046). Relative links resolve inside
 the same snapshot; a root-absolute link (`/site.css`) reaches the current version, as on any page.
 
 **Live preview of unsaved edits** (`PreviewDrafts`, `services.previewDrafts`): while the user edits a
@@ -288,7 +289,8 @@ lands while a set is still listing the files wins. The drafts are served only un
 `oide-artifact://<id>/__oide/draft/<path>` (`DRAFT_PREFIX`; `previewUrl { draft: true }` gives the
 entry's, and not with `page` or `version`): a path with a draft answers with the draft (an HTML page with the frame scripts; a React
 design's `index.html` is `reactPreviewPage` of the entry's draft), every other path is the saved file
-with the same checks, CSP and scripts as above. The path after the prefix must pass `isSafeArtifactPath`
+with the same checks, CSP and scripts as above. A draft carries no source map (ADR 0046): its places
+are those of unsaved text, not of the stored file; the saved files around it keep theirs. The path after the prefix must pass `isSafeArtifactPath`
 (no `..`, `artifact.json`, `.versions`, `__oide`, backslashes). The plain URL never sees a draft, so grid
 thumbnails, the comment pane, Review's design compare and capture always render the saved version. The
 picker's `page` leaves the prefix out, and it reports the page's scroll (`oide-scroll`, at most every
@@ -339,6 +341,37 @@ window, for the `id` of the check that is pending, when it parses with `PreviewC
 sets custom properties on the page's root as a live preview of an edit (`--name` only, at most 200, values
 up to 200 characters without `; { } < >`; `null` removes one); it posts nothing back.
 
+**Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
+`services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit
+(the Design panel) can write the design's own file. For an HTML page, `withFrameScripts(html, path)`
+parses the served copy with parse5 (`sourceCodeLocationInfo`) and adds `data-oide-src="<path>:<offset>"`
+right after each start tag's name, where `<offset>` is the UTF-16 index of the tag's `<` in the file as
+read (`readFile(…, 'utf8')`). Only tags written in the file get one: the parser's own `<html>`, `<head>`,
+`<body>` and `<tbody>` do not. Ours comes first, so it overrides a `data-oide-src` the page writes
+itself. The stored file never changes. A page over `SOURCE_MAP_MAX_BYTES` (2 MB) is served without the
+map. For a React design the generated page passes `data-file` (the entry) and `data-map` to the runtime;
+`compileDesign(source, { sourceMap: true })` compiles with Sucrase `production: false`, so JSX calls
+`jsxDEV`. Sucrase 3 writes only `lineNumber`, so `jsxElementPositions` (`artifact-runtime/jsx-source.ts`)
+adds each element's column from Sucrase's own tokenizer, in the order Sucrase writes the source objects:
+after the elements inside it for `jsxDEV`, but at the end of its start tag for an element with a `key`
+after a prop spread, which Sucrase compiles to `createElement` with a `__source` prop (`JSXRole
+.KeyAfterPropSpread`). If they still don't line up one for one on the same lines, no element gets a
+column and the runtime maps nothing (never a wrong column, never a lines-only reference). The
+runtime's own `react/jsx-dev-runtime` (`makeJsxDevRuntime`) and `react.createElement`
+(`withSourceCreateElement`) give host elements `data-oide-src="<entry>:<line>:<column>"` (1-based) and
+hand everything to React's production `jsx` / `createElement`. Components get none; elements made in
+a loop share one. The picker's tag carries
+`data-oide-map="on|off|too-large"`; `oide-picker-ready` reports it as `map`, and `oide-picked` and the
+Select tool's `oide-selected` add `src` and `instances` (how many elements share that `src`).
+Selectors, ancestor labels and Copy CSS never use the attribute. `?oide-map=off`
+(`withoutSourceMap`, `previewUrlOf(meta, { sourceMap: false })`) serves a page without the map: grid
+thumbnails, `artifact_capture` (`ownDesignPageUrl`) and Review's Compare with design (`DesignCompare`) use it; the design canvas's pages (`designPageUrl` through `artifacts.previewUrl`) keep the map. `locateSource(fileText, src)` turns either form
+back into the start tag's range (`{ file, start, end, tag }`), or undefined when the file no longer has
+a start tag there. The file decides the form (`parseSourceRef`): a `.jsx` / `.tsx` file only takes
+`<line>:<column>`, any other file only an offset. A JSX tag's end comes from Sucrase's tokenizer
+(`jsxStartTagEnd`), so quotes in comments, regular expressions and `>` in attribute expressions never
+end it early; source that does not parse gives undefined.
+
 **Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
 `services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`
 as its first script (`withNetReporter`: after `<head>`, else after the doctype, else at the start; the
@@ -360,7 +393,7 @@ live sandboxed page per design (a React design compiled its JSX in each) and eve
 whiteboard read whole, each time the screen opened. `artifacts.thumbnail` (`ArtifactThumbnails`) sends
 each card only what it needs:
 
-- **design**: a JPEG of the page's first screen. Main loads `previewUrlOf(meta)` in a hidden, offscreen
+- **design**: a JPEG of the page's first screen. Main loads `previewUrlOf(meta, { sourceMap: false })` (no `data-oide-src`) in a hidden, offscreen
   window (`Platform.snapshotPage` = `snapshotArtifactPage`, 1280x800 content, ~0.9 s settle after load for React
   and fonts, 15 s timeout; the window is resized to 1280x800 right after creation, because Windows
   shrinks a new window to fit a smaller screen and a later resize is not clamped), resizes the capture to 640px wide and writes
@@ -442,7 +475,7 @@ amendment 2026-12-08). The artifact agent of a design (desktop only) gets `artif
 height?, fullPage? }`: a screenshot of a page of its own design, returned as an image it looks at. It names only a
 file path of the current version (default: the entry; `isSafeArtifactPath`, then an `.html` or `.svg` file that
 exists); main takes the artifact from the agent's spec (`ownDesignPageUrl`, `services/artifact-capture.ts`) and
-renders `oide-artifact://<own id>/<page>` in the thumbnails' hardened hidden window with the artifact's own CSP
+renders `oide-artifact://<own id>/<page>?oide-map=off` (no source map, ADR 0046) in the thumbnails' hardened hidden window with the artifact's own CSP
 (`captureArtifactPage`, `page-capture-window.ts`), so it never shows another artifact or a past version and reaches
 no new network. Captures share `capture_page`'s per-turn cap, size limits and evidence folder
 (`PageCaptureService.captureArtifact`); the Agent panel's transcript shows the image under the call. The design

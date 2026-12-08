@@ -109,10 +109,11 @@ describe('DesignCompareService (Review › Compare with design)', () => {
     const shot = await svc.shot('ag1', 'art-a', 390);
     expect(shot).toMatchObject({ mediaType: 'image/png', width: 390, height: 1200, version: 7 });
     expect(Buffer.from(shot.dataBase64, 'base64').subarray(1, 4).toString('ascii')).toBe('PNG');
-    expect(renders).toEqual([{ url: 'oide-artifact://art-a/index.html', width: 390, height: 800, fullPage: true }]);
+    // A picture: no source map (ADR 0046).
+    expect(renders).toEqual([{ url: 'oide-artifact://art-a/index.html?oide-map=off', width: 390, height: 800, fullPage: true }]);
     // A page of the design, built here from the design (never a URL from the renderer).
     await svc.shot('ag1', 'art-a', 390, 'pages/settings.html');
-    expect(renders.at(-1)!.url).toBe('oide-artifact://art-a/pages/settings.html');
+    expect(renders.at(-1)!.url).toBe('oide-artifact://art-a/pages/settings.html?oide-map=off');
     await expect(svc.shot('ag1', 'art-a', 390, 'site.css')).rejects.toMatchObject({ code: 'invalid_input' });
     await expect(svc.shot('ag1', 'art-a', 390, '../x.html')).rejects.toMatchObject({ code: 'invalid_input' });
   });
@@ -165,7 +166,7 @@ This task is a ticket on a board. Read the card in full with oIDE's board_read t
       ['art-repo', 'index.html', 390, [2]],
     ]);
     expect(out.renders[0]).toMatchObject({ title: 'Title of art-a', version: 7 });
-    expect(renders[0]).toEqual({ url: 'oide-artifact://art-a/pages/settings.html', width: 1280, height: 800, fullPage: true });
+    expect(renders[0]).toEqual({ url: 'oide-artifact://art-a/pages/settings.html?oide-map=off', width: 1280, height: 800, fullPage: true });
     // Within the count left after the screenshots.
     expect((await svc.forReview('ag1', shots, { ...limits, count: 2 })).renders).toHaveLength(2);
     // No screenshots: the designs are counted, nothing is rendered.

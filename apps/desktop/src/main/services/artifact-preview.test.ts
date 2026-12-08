@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -7,6 +7,7 @@ import { PreviewPickerMessage } from '@oide/protocol';
 import type { ArtifactMeta } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import { ARTIFACT_CSP } from './core.js';
+import { locateSource, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
 import { artifactIdOfUrl, DRAFT_PREFIX, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, PreviewDraftError, PreviewDrafts, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, versionPreviewUrlOf, withNetReporter, withPicker } from './artifact-preview.js';
 
 const root = mkdtempSync(join(tmpdir(), 'oide-preview-'));
@@ -65,7 +66,7 @@ describe('React variation preview page (artifacts.md › Variations)', () => {
 describe('React design preview page', () => {
   it('embeds the source as JSON that no source text can break out of', () => {
     const page = reactPreviewPage(SOURCE);
-    const block = /<script type="application\/json" id="oide-src">([\s\S]*?)<\/script>/.exec(page)!;
+    const block = /<script type="application\/json" id="oide-src"[^>]*>([\s\S]*?)<\/script>/.exec(page)!;
     expect(block).not.toBeNull();
     expect(block[1]).not.toMatch(/[<\u2028]/);
     expect(JSON.parse(block[1]!)).toBe(SOURCE);
@@ -74,7 +75,14 @@ describe('React design preview page', () => {
     expect(page.match(/<script/g)).toHaveLength(4);
     expect(page.indexOf(`<script src="/${NET_PATH}"></script>`)).toBeLessThan(page.indexOf('</head>'));
     expect(page).toContain(`<script src="/${REACT_RUNTIME_PATH}"></script>`);
-    expect(page).toContain(`<script src="/${PICKER_PATH}"></script>`);
+    expect(page).toContain(`<script src="/${PICKER_PATH}" data-oide-map="on"></script>`);
+  });
+
+  it('tells the runtime the entry file and whether to map the source (ADR 0046)', () => {
+    expect(reactPreviewPage(SOURCE, { file: 'src/"Board".tsx' })).toContain('id="oide-src" data-file="src/&#34;Board&#34;.tsx" data-map="on">');
+    const off = reactPreviewPage(SOURCE, { file: 'App.jsx', sourceMap: false });
+    expect(off).toContain('id="oide-src" data-file="App.jsx" data-map="off">');
+    expect(off).toContain(`<script src="/${PICKER_PATH}" data-oide-map="off"></script>`);
   });
 });
 
@@ -117,10 +125,10 @@ describe('network reporter (ADR 0032)', () => {
 
 describe('point-and-comment picker', () => {
   it('adds the picker before the last </body>, or at the end of a page without one', () => {
-    expect(withPicker('<html><body><p>x</p></BODY></html>')).toBe(`<html><body><p>x</p><script src="/${PICKER_PATH}"></script>
+    expect(withPicker('<html><body><p>x</p></BODY></html>')).toBe(`<html><body><p>x</p><script src="/${PICKER_PATH}" data-oide-map="off"></script>
 </BODY></html>`);
-    expect(withPicker('<p>x</p>')).toBe(`<p>x</p>
-<script src="/${PICKER_PATH}"></script>
+    expect(withPicker('<p>x</p>', 'on')).toBe(`<p>x</p>
+<script src="/${PICKER_PATH}" data-oide-map="on"></script>
 `);
   });
 
@@ -130,8 +138,8 @@ describe('point-and-comment picker', () => {
     expect(js?.mime).toMatch(/javascript/);
     expect(await resolveArtifactRequest(store, `oide-artifact://nope/${PICKER_PATH}`, runtime)).toBeNull();
     const page = await resolveArtifactRequest(store, 'oide-artifact://h1/index.html', runtime);
-    expect(page && 'body' in page && page.body).toBe(`<script src="/${NET_PATH}"></script><p>x</p>
-<script src="/${PICKER_PATH}"></script>
+    expect(page && 'body' in page && page.body).toBe(`<script src="/${NET_PATH}"></script><p data-oide-src="index.html:0">x</p>
+<script src="/${PICKER_PATH}" data-oide-map="on"></script>
 `);
     // Not a page: served as the file, untouched.
     expect(await resolveArtifactRequest(store, 'oide-artifact://r1/logo.svg', runtime)).toMatchObject({ file: expect.stringContaining('logo.svg') });
@@ -143,6 +151,66 @@ describe('point-and-comment picker', () => {
     expect(PICKER_SOURCE).not.toMatch(/fetch\(|XMLHttpRequest|WebSocket|sendBeacon|import\(|eval\(/);
     // Valid JavaScript.
     expect(() => new Function(PICKER_SOURCE)).not.toThrow();
+  });
+});
+
+describe('source map on served pages (ADR 0046)', () => {
+  const mapDir = join(root, 'mapped');
+  mkdirSync(join(mapDir, 'pages'), { recursive: true });
+  const PAGE = '<!doctype html>\r\n<html><head><title>Ünïcode</title></head>\r\n<body>\r\n  <main class="a"><h1>Hi</h1><p>One <b>two</b></p></main>\r\n</body></html>\r\n';
+  writeFileSync(join(mapDir, 'index.html'), PAGE);
+  writeFileSync(join(mapDir, 'pages', 'big.html'), `<p>${'x'.repeat(SOURCE_MAP_MAX_BYTES)}</p>`);
+  const mapped = {
+    metaOf: (id: string) => (id === 'm1' ? meta('m1', 'index.html') : (() => { throw new Error('Unknown artifact'); })()),
+    dirOf: (id: string) => (id === 'm1' ? mapDir : (() => { throw new Error('Unknown artifact'); })()),
+    read: async () => ({ meta: meta('m1', 'index.html'), content: PAGE }),
+  } as unknown as ArtifactStore;
+  const body = async (url: string, s: ArtifactStore = mapped) => {
+    const hit = await resolveArtifactRequest(s, url, runtime);
+    return hit && 'body' in hit ? hit.body : '';
+  };
+
+  it('marks every element of a served page with offsets that locateSource resolves back to that tag; the stored file stays byte-identical', async () => {
+    const before = readFileSync(join(mapDir, 'index.html'));
+    const served = await body('oide-artifact://m1/index.html');
+    const srcs = [...served.matchAll(/<([a-z0-9]+) data-oide-src="([^"]+)"/g)].map((m) => ({ tag: m[1]!, src: m[2]! }));
+    expect(srcs.map((s) => s.tag)).toEqual(['html', 'head', 'title', 'body', 'main', 'h1', 'p', 'b']);
+    for (const { tag, src } of srcs) {
+      expect(src).toMatch(/^index\.html:\d+$/);
+      const at = locateSource(PAGE, src);
+      expect(at?.tag).toBe(tag);
+      expect(PAGE.slice(at!.start, at!.end)).toMatch(new RegExp(`^<${tag}[ >]`));
+    }
+    expect(served).toContain(`<script src="/${PICKER_PATH}" data-oide-map="on"></script>`);
+    expect(readFileSync(join(mapDir, 'index.html')).equals(before)).toBe(true);
+  });
+
+  it('serves a page over the size bound without the map, and the picker says why', async () => {
+    const served = await body('oide-artifact://m1/pages/big.html');
+    expect(served).not.toContain('data-oide-src');
+    expect(served).toContain(`<script src="/${PICKER_PATH}" data-oide-map="too-large"></script>`);
+  });
+
+  it('serves thumbnails and captures (?oide-map=off) without the attributes', async () => {
+    const url = previewUrlOf(meta('m1', 'index.html'), { sourceMap: false });
+    expect(url).toBe('oide-artifact://m1/index.html?oide-map=off');
+    const served = await body(url);
+    expect(served).not.toContain('data-oide-src');
+    expect(served).toContain(`<script src="/${PICKER_PATH}" data-oide-map="off"></script>`);
+    // The React page tells its runtime to add none either.
+    const react = await body(previewUrlOf(meta('r1', 'App.jsx'), { sourceMap: false }), store);
+    expect(react).toContain('data-file="App.jsx" data-map="off"');
+    expect(await body(previewUrlOf(meta('r1', 'App.jsx')), store)).toContain('data-file="App.jsx" data-map="on"');
+  });
+});
+
+describe('picker: source of the picked element (ADR 0046)', () => {
+  it('reports src and instances, keeps them out of the selector, and says whether the page is mapped', () => {
+    expect(PICKER_SOURCE).toContain("m.src = s.src; m.instances = s.instances;");
+    expect(PICKER_SOURCE).toContain("post({ type: 'oide-picker-ready', page: page(), map: map });");
+    // Selectors (comment pins, CSS) are built from ids, tags and classes only.
+    const selectorOf = PICKER_SOURCE.slice(PICKER_SOURCE.indexOf('function selectorOf'), PICKER_SOURCE.indexOf('function srcOf'));
+    expect(selectorOf).not.toMatch(/getAttribute\('data-|\[data-/);
   });
 });
 
@@ -583,8 +651,10 @@ describe('past versions, read-only (ADR 0048)', () => {
     const page = await resolveArtifactRequest(real, url(site.id, '2/index.html'), runtime);
     expect(body(page)).toContain('<p>v1</p>');
     expect(body(page)).toContain(`<script src="/${NET_PATH}"></script>`);
-    expect(body(page)).toContain(`<script src="/${PICKER_PATH}"></script>`);
-    const css = await resolveArtifactRequest(real, url(site.id, '2/css/site.css'), runtime);
+    // Read-only: no source map (ADR 0046).
+    expect(body(page)).toContain(`<script src="/${PICKER_PATH}" data-oide-map="off"></script>`);
+    expect(body(page)).not.toContain('data-oide-src');
+    const css =await resolveArtifactRequest(real, url(site.id, '2/css/site.css'), runtime);
     expect(css).toMatchObject({ mime: expect.stringMatching(/text\/css/) });
     expect(css && 'file' in css && css.file).toMatch(/[\\/]\.versions[\\/]2[\\/]css[\\/]site\.css$/);
     expect(await resolveArtifactRequest(real, url(site.id, '2/shots/a.png'), runtime)).toMatchObject({ mime: 'image/png' });
@@ -601,6 +671,8 @@ describe('past versions, read-only (ADR 0048)', () => {
     expect(page).toContain('two');
     expect(page).not.toContain('three');
     expect(page).toContain(`<script src="/${REACT_RUNTIME_PATH}"></script>`);
+    // Read-only: its runtime maps nothing (ADR 0046).
+    expect(page).toMatch(/id="oide-src" data-file="[^"]+\.jsx" data-map="off"/);
   });
 
   it('refuses .., backslash, NUL, artifact.json, .versions, 8.3 names, unknown versions and other spellings', async () => {
@@ -684,6 +756,8 @@ describe('preview drafts (live preview of unsaved edits)', () => {
     expect(page).not.toContain('Hi</p>');
     // Same page shape as the saved one: the network reporter, the source block, the runtime, the picker.
     expect(page?.match(/<script/g)).toHaveLength(4);
+    // Unsaved text: its runtime maps nothing (ADR 0046).
+    expect(page).toContain('data-file="App.jsx" data-map="off"');
     // The saved URL (thumbnails, comment panes, review captures) still shows the saved version.
     expect(body(await resolveArtifactRequest(store, 'oide-artifact://r1/index.html', runtime, drafts))).toContain(JSON.stringify(SOURCE).slice(1, 20));
     expect(body(await resolveArtifactRequest(store, 'oide-artifact://r1/index.html', runtime, drafts))).not.toContain('Draft');
@@ -695,13 +769,15 @@ describe('preview drafts (live preview of unsaved edits)', () => {
     const page = await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime, drafts);
     expect(page?.mime).toMatch(/text\/html/);
     expect(body(page)).toContain('<h1>Draft</h1>');
-    expect(body(page)).toContain(`<script src="/${PICKER_PATH}"></script>`);
+    // Unsaved text: no source map (ADR 0046), its places are not the stored file's.
+    expect(body(page)).toContain(`<script src="/${PICKER_PATH}" data-oide-map="off"></script>`);
+    expect(body(page)).not.toContain('data-oide-src');
     expect(body(page)).toContain(`<script src="/${NET_PATH}"></script>`);
     // No draft for logo.svg: the file on disk, through the same folder checks.
     const logo = await resolveArtifactRequest(store, draftUrl('r1', 'logo.svg'), runtime, drafts);
     expect(logo).toMatchObject({ file: expect.stringContaining('logo.svg'), mime: 'image/svg+xml' });
-    // Without drafts at all, the draft URL is the saved version.
-    expect(body(await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime))).toContain('<p>x</p>');
+    // Without drafts at all, the draft URL is the saved version (with its source map, ADR 0046).
+    expect(body(await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime))).toContain('<p data-oide-src="index.html:0">x</p>');
   });
 
   it('refuses unsafe paths under the draft prefix, and only that exact prefix opens it', async () => {
@@ -729,7 +805,8 @@ describe('preview drafts (live preview of unsaved edits)', () => {
     await drafts.set(store, 'h1', 'index.html', '<h1>Draft</h1>');
     drafts.clear('h1', 'index.html');
     expect(drafts.has('h1')).toBe(false);
-    expect(body(await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime, drafts))).toContain('<p>x</p>');
+    // The saved page again (with its source map, ADR 0046).
+    expect(body(await resolveArtifactRequest(store, draftUrl('h1', 'index.html'), runtime, drafts))).toContain('<p data-oide-src="index.html:0">x</p>');
     // null clears too (artifacts.previewDraft with content null).
     await drafts.set(store, 'h1', 'index.html', '<h1>Draft</h1>');
     await drafts.set(store, 'h1', 'index.html', null);

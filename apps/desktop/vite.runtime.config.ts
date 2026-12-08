@@ -12,6 +12,9 @@ export default defineConfig({
   root,
   publicDir: false,
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  // compile.ts imports Sucrase's tokenizer by its CommonJS path (what Node and Vitest load); the bundle
+  // takes the ESM build `sucrase` itself resolves to, so the parser is bundled once (ADR 0046).
+  resolve: { alias: [{ find: /^sucrase\/dist\/(?!esm\/|types\/)(.*)$/, replacement: 'sucrase/dist/esm/$1' }] },
   build: {
     outDir: resolve(root, 'out/artifact-runtime'),
     emptyOutDir: true,

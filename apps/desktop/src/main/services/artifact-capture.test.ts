@@ -82,16 +82,16 @@ describe('artifact_capture: whose design main renders (ADR 0041, amendment 2026-
 
   it("builds the URL from the agent's own artifact: the entry, an HTML or SVG page of the current version", async () => {
     const { deps } = world();
-    expect(await ownDesignPageUrl(deps, 'agt-a')).toBe('oide-artifact://art-a/index.html');
-    expect(await ownDesignPageUrl(deps, 'agt-a', 'index.html')).toBe('oide-artifact://art-a/index.html');
-    expect(await ownDesignPageUrl(deps, 'agt-a', 'pages/about.html')).toBe('oide-artifact://art-a/pages/about.html');
-    expect(await ownDesignPageUrl(deps, 'agt-a', 'logo.svg')).toBe('oide-artifact://art-a/logo.svg');
+    expect(await ownDesignPageUrl(deps, 'agt-a')).toBe('oide-artifact://art-a/index.html?oide-map=off');
+    expect(await ownDesignPageUrl(deps, 'agt-a', 'index.html')).toBe('oide-artifact://art-a/index.html?oide-map=off');
+    expect(await ownDesignPageUrl(deps, 'agt-a', 'pages/about.html')).toBe('oide-artifact://art-a/pages/about.html?oide-map=off');
+    expect(await ownDesignPageUrl(deps, 'agt-a', 'logo.svg')).toBe('oide-artifact://art-a/logo.svg?oide-map=off');
     // A React design opens on its generated page, named by its entry or index.html.
-    expect(await ownDesignPageUrl(deps, 'agt-b')).toBe('oide-artifact://art-b/index.html');
-    expect(await ownDesignPageUrl(deps, 'agt-b', 'App.jsx')).toBe('oide-artifact://art-b/index.html');
-    expect(await ownDesignPageUrl(deps, 'agt-b', 'index.html')).toBe('oide-artifact://art-b/index.html');
+    expect(await ownDesignPageUrl(deps, 'agt-b')).toBe('oide-artifact://art-b/index.html?oide-map=off');
+    expect(await ownDesignPageUrl(deps, 'agt-b', 'App.jsx')).toBe('oide-artifact://art-b/index.html?oide-map=off');
+    expect(await ownDesignPageUrl(deps, 'agt-b', 'index.html')).toBe('oide-artifact://art-b/index.html?oide-map=off');
     // A React variation (artifacts.md › Variations): its generated page, when its .jsx is a file.
-    expect(await ownDesignPageUrl(deps, 'agt-b', 'variants/dark.jsx.html')).toBe('oide-artifact://art-b/variants/dark.jsx.html');
+    expect(await ownDesignPageUrl(deps, 'agt-b', 'variants/dark.jsx.html')).toBe('oide-artifact://art-b/variants/dark.jsx.html?oide-map=off');
     await expect(ownDesignPageUrl(deps, 'agt-b', 'variants/gone.jsx.html')).rejects.toThrow(/not a file of the design's current version/);
   });
 
@@ -124,7 +124,7 @@ describe('artifact_capture: whose design main renders (ADR 0041, amendment 2026-
 
     const a = await capture.captureArtifact('agt-a', { page: 'pricing.html', width: 390, fullPage: true });
     await capture.captureArtifact('agt-b', {});
-    expect(seen.map((r) => r.url)).toEqual(['oide-artifact://art-a/pricing.html', 'oide-artifact://art-b/index.html']);
+    expect(seen.map((r) => r.url)).toEqual(['oide-artifact://art-a/pricing.html?oide-map=off', 'oide-artifact://art-b/index.html?oide-map=off']);
     expect(seen[0]).toMatchObject({ width: 390, height: EVIDENCE_LIMITS.defaultHeight, fullPage: true });
     // Stored as the agent's own capture.
     expect(await capture.read('agt-a', a.id)).toBeDefined();
