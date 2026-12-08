@@ -1144,10 +1144,89 @@ describe('Variations (artifacts.md › Variations)', () => {
     await waitFor(() => expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onSplit.id)!.page).toBe('index.html'));
     expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onCalm.id)!.page).toBe('variants/calm/index.html');
 
+    // calm has a comment on its page: Discard the others asks first.
     fireEvent.click(await within(viewer).findByRole('button', { name: 'Discard the others' }));
+    const ask = await screen.findByRole('dialog', { name: 'Discard 2 variations?' });
+    expect(ask.textContent).toMatch(/One comment is pinned on their pages, and it goes with them\. Undo/);
+    expect(calls('artifacts.writeFiles')).toHaveLength(1);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Discard with the comment' }));
     await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(2));
     await waitFor(() => expect(useArtifactFeedback.getState().pins['a-land']!.map((p) => p.id)).toEqual([onSplit.id, onEntry.id]));
     await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Discarded 2 variations and the comment on them'));
+  });
+
+  it('Discard of a commented variant asks first, and Keep leaves it and its comment', async () => {
+    const pin = useArtifactFeedback.getState().add('a-land', { page: 'variants/calm/index.html', selector: 'h1', tag: 'h1', text: 'Calm', comment: 'Warmer' })!; // under the 100-pin limit: always added
+    const viewer = await openArtifact(/Relay landing/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Discard variant calm' }));
+    const ask = await screen.findByRole('dialog', { name: 'Discard variant calm?' });
+    expect(ask.textContent).toMatch(/One comment is pinned on its page, and it goes with it\./);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Keep' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Discard variant calm?' })).toBeNull());
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+    expect(useArtifactFeedback.getState().pins['a-land']!.map((p) => p.id)).toEqual([pin.id]);
+    // A variant with no comments goes at once.
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Discard variant split' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Undo on the Use this one and Discard toasts restores the version before and its comments', async () => {
+    const fb = useArtifactFeedback.getState();
+    const onSplit = fb.add('a-land', { page: 'variants/split/index.html', selector: 'h1', tag: 'h1', text: 'Split', comment: 'Bigger' })!; // under the 100-pin limit: always added
+    const onCalm = fb.add('a-land', { page: 'variants/calm/index.html', selector: 'h1', tag: 'h1', text: 'Calm', comment: 'Warmer' })!; // under the 100-pin limit: always added
+    const viewer = await openArtifact(/Relay landing/);
+    const toastFor = (text: string) => useUi.getState().toasts.find((t) => t.message.startsWith(text));
+
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Use variant split' }));
+    await waitFor(() => expect(toastFor('Relay landing now opens on variant split')?.action?.label).toBe('Undo'));
+    expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onSplit.id)!.page).toBe('index.html');
+    act(() => toastFor('Relay landing now opens on variant split')!.action!.run());
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-land', version: 1, baseVersion: 2 }]));
+    // v3 is v1 again: the three variations, the old entry text, and the comment back on the variant's page.
+    await waitFor(() => expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onSplit.id)!.page).toBe('variants/split/index.html'));
+    await waitFor(() => expect(within(variations(viewer)).getAllByRole('listitem')).toHaveLength(3));
+    expect(within(viewer).queryByText(/now opens on variant/)).toBeNull();
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Undid using variant split: Relay landing is back as v1 was and its comment.');
+
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Discard variant calm' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Discard variant calm?' })).getByRole('button', { name: 'Discard with the comment' }));
+    await waitFor(() => expect(toastFor('Discarded variant calm and the comment on it')?.action?.label).toBe('Undo'));
+    expect(useArtifactFeedback.getState().pins['a-land']!.some((p) => p.id === onCalm.id)).toBe(false);
+    await waitFor(() => expect(within(variations(viewer)).getAllByRole('listitem')).toHaveLength(2));
+    act(() => toastFor('Discarded variant calm and the comment on it')!.action!.run());
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-land', version: 1, baseVersion: 2 }, { id: 'a-land', version: 3, baseVersion: 4 }]));
+    await waitFor(() => expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onCalm.id)).toMatchObject({ page: 'variants/calm/index.html', comment: 'Warmer', n: onCalm.n }));
+    await waitFor(() => expect(within(variations(viewer)).getAllByRole('listitem')).toHaveLength(3));
+  });
+
+  it('shows the current page beside the variations; Open shows a page full size with no tool on; Compare with current puts both in Visual compare', async () => {
+    const viewer = await openArtifact(/Relay landing/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    const current = within(viewer).getByRole('region', { name: 'Current page' });
+    expect(within(current).getByRole('heading', { name: 'Current' })).toBeTruthy();
+    await waitFor(() => expect(within(current).getByTitle('Preview of Relay landing, current page').getAttribute('srcdoc')).toContain('Land'));
+
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Compare variant bold with current' }));
+    expect(within(viewer).queryByRole('list', { name: 'Variations' })).toBeNull();
+    expect(within(viewer).getByTestId('compare-from').textContent).toMatch(/From Current, index\.html/);
+    expect(within(viewer).getByTestId('compare-to').textContent).toMatch(/To Variant bold/);
+    await waitFor(() => expect(within(viewer).getByTitle('Preview of Relay landing, Current, index.html').getAttribute('srcdoc')).toContain('Land'));
+    await waitFor(() => expect(within(viewer).getByTitle('Preview of Relay landing, Variant bold').getAttribute('srcdoc')).toContain('<h1>Bold</h1>'));
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Back to variations' }));
+    expect(variations(viewer)).toBeTruthy();
+
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Open variant split' }));
+    expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
+    expect(await within(viewer).findByText('variants/split/index.html')).toBeTruthy();
+    const tools = within(viewer).getByRole('group', { name: 'Preview tool' });
+    expect(within(tools).getByRole('button', { name: /Comment/ }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Back to variations' }));
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Open the current page' }));
+    expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(viewer).queryByText('variants/split/index.html')).toBeNull();
   });
 
   it('Use this one waits while the entry has unsaved edits', async () => {

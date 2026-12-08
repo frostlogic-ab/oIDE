@@ -87,6 +87,7 @@ import {
   versionShortLabel,
   whiteboardBrief,
   type DesignVariant,
+  type FeedbackPin,
   type FrameFit,
   type PreviewSize,
 } from './model';
@@ -273,6 +274,8 @@ export function Viewer({
   const previewVariant = previewPage ? variants.find((v) => v.previewPath === previewPage) : undefined;
   /** The variant last used (Use this one), for Discard the others. */
   const [usedVariant, setUsedVariant] = useState<string | null>(null);
+  /** Variations › Discard of variants with comments on their pages: asked first (how many comments go). */
+  const [confirmDiscard, setConfirmDiscard] = useState<{ list: DesignVariant[]; comments: number } | null>(null);
   // The last variation used or discarded (or a version without them): back to the Preview, at once.
   const view: ViewerMode = mode === 'variants' && !variants.length ? 'preview' : mode;
   useEffect(() => {
@@ -543,11 +546,47 @@ export function Viewer({
     }
   };
 
+  /**
+   * The Undo on Use this one's and Discard's toasts: the version before comes back as a new one
+   * (`artifacts.restore`, only on top of the version it made: anything saved since wins) and so do the
+   * comments it moved or removed (pins live outside versions, so restoring files alone would lose them).
+   * Waits while there are unsaved edits, which the restored text would replace.
+   */
+  const undoVariants = async (o: { version: number; over: number; pins: readonly FeedbackPin[]; count: number; what: string }) => {
+    if (live.current.dirty || live.current.designDirty) {
+      toast(`Save or discard your changes to ${meta.title} first, then undo ${o.what} from History.`, 'warning');
+      return;
+    }
+    try {
+      const restored = await oide.invoke('artifacts.restore', { id: meta.id, version: o.version, baseVersion: o.over });
+      own.current.add(restored.version);
+      useArtifactFeedback.getState().putBack(meta.id, o.pins);
+      setUsedVariant(null);
+      trackArtifactVariants('undone', o.count);
+      const fresh = await oide.invoke('artifacts.get', { id: meta.id });
+      loadOther({ version: fresh.meta.version, content: fresh.content, author: 'user' }, false);
+      onSaved(fresh.meta, fresh.content);
+      const comments = o.pins.length ? (o.pins.length === 1 ? ' and its comment' : ` and its ${o.pins.length} comments`) : '';
+      toast(`Undid ${o.what}: ${meta.title} is back as v${o.version} was${comments}.`, 'success');
+    } catch (err) {
+      toast(
+        ipcErrorCode(err) === 'conflict'
+          ? `Couldn't undo ${o.what}: a newer version of ${meta.title} was saved since. History still has v${o.version}.`
+          : `Couldn't undo ${o.what}: ${ipcErrorMessage(err)}`,
+        'warning',
+      );
+    }
+  };
+  /** A toast's Undo (kept up longer than a plain success toast, so there is time to take it). */
+  const undoAction = (o: Parameters<typeof undoVariants>[0]) => ({ action: { label: 'Undo', run: () => void undoVariants(o) }, duration: 15000 });
+
   /** Variations › Use this one: the variant's page replaces the entry, as one new version (`promotePlan`). */
   const applyVariant = async (v: DesignVariant) => {
     if (saving || dirty) return;
     setSaving(true);
     setError(null);
+    const before = meta.version;
+    const count = variants.length;
     try {
       const [existing, reads] = await Promise.all([
         oide.invoke('artifacts.files', { id: meta.id, version: meta.version }),
@@ -564,13 +603,15 @@ export function Viewer({
       setUsedVariant(v.name);
       // Comments on the variant's page are on the entry now (same page, same elements).
       const fb = useArtifactFeedback.getState();
-      fb.movePins(meta.id, variantPins(fb.pins[meta.id] ?? [], v).map((p) => p.id), v.react ? HTML_DESIGN_ENTRY : next.entry);
-      trackArtifactVariants('used', variants.length);
+      const moved = variantPins(fb.pins[meta.id] ?? [], v);
+      fb.movePins(meta.id, moved.map((p) => p.id), v.react ? HTML_DESIGN_ENTRY : next.entry);
+      trackArtifactVariants('used', count);
       toast(
         plan.renamed
           ? `${meta.title} now opens on variant ${v.name}. The design already had files of the same name, so the variant's are ${plan.renamed.join(', ')}.`
           : `${meta.title} now opens on variant ${v.name}`,
         'success',
+        undoAction({ version: before, over: next.version, pins: moved, count, what: `using variant ${v.name}` }),
       );
     } catch (err) {
       setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't use variant ${v.name}: ${ipcErrorMessage(err)}`);
@@ -579,12 +620,25 @@ export function Viewer({
     }
   };
 
+  /**
+   * Variations › Discard and Discard the others: asked first when comments are pinned on those pages
+   * (they go with them; the toast's Undo brings both back), at once otherwise.
+   */
+  const requestDiscard = (list: readonly DesignVariant[]) => {
+    if (saving || !list.length) return;
+    const pins = useArtifactFeedback.getState().pins[meta.id] ?? [];
+    const comments = list.reduce((n, v) => n + variantPins(pins, v).length, 0);
+    if (comments) setConfirmDiscard({ list: [...list], comments });
+    else void discardVariants(list);
+  };
+
   /** Variations › Discard (one) and Discard the others (every one left): their files go, as one new version. */
   const discardVariants = async (list: readonly DesignVariant[]) => {
     if (saving || !list.length) return;
     setSaving(true);
     setError(null);
     const names = list.map((v) => v.name).join(', ');
+    const before = meta.version;
     try {
       const note = `Discarded ${list.length === 1 ? 'variant' : 'variants'} ${names}`.slice(0, 500);
       const next = await oide.invoke('artifacts.writeFiles', { id: meta.id, deletes: list.flatMap((v) => v.files), note, baseVersion: meta.version });
@@ -594,16 +648,28 @@ export function Viewer({
       if (previewVariant && list.includes(previewVariant)) setPreviewPage(null);
       // Their pages are gone, and the comments pinned on them with them.
       const fb = useArtifactFeedback.getState();
-      const gone = list.flatMap((v) => variantPins(fb.pins[meta.id] ?? [], v)).map((p) => p.id);
-      if (gone.length) fb.remove(meta.id, gone);
+      const gone = list.flatMap((v) => variantPins(fb.pins[meta.id] ?? [], v));
+      if (gone.length) fb.remove(meta.id, gone.map((p) => p.id));
       trackArtifactVariants('discarded', list.length);
       const comments = gone.length ? ` and ${gone.length === 1 ? 'the comment' : `the ${gone.length} comments`} on ${list.length === 1 ? 'it' : 'them'}` : '';
-      toast(list.length === 1 ? `Discarded variant ${names}${comments}` : `Discarded ${list.length} variations${comments}`, 'success');
+      toast(
+        list.length === 1 ? `Discarded variant ${names}${comments}` : `Discarded ${list.length} variations${comments}`,
+        'success',
+        undoAction({ version: before, over: next.version, pins: gone, count: list.length, what: list.length === 1 ? `discarding variant ${names}` : `discarding ${list.length} variations` }),
+      );
     } catch (err) {
       setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't discard: ${ipcErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Variations › Open: Preview full size on the variant's page (null: the entry), no tool on. */
+  const openVariant = (v: DesignVariant | null) => {
+    setMode('preview');
+    setTool(null);
+    setPreviewPage(v ? v.previewPath : null);
+    if (v) trackArtifactVariants('opened', variants.length);
   };
 
   /** Variations › Comment: Preview on the variant's page with the Comment tool on. */
@@ -878,6 +944,11 @@ export function Viewer({
               <Button size={28} variant="ghost" onClick={() => setPreviewPage(null)}>
                 Show {meta.entry}
               </Button>
+              {previewVariant && (
+                <Button size={28} variant="ghost" onClick={() => setMode('variants')}>
+                  Back to variations
+                </Button>
+              )}
             </span>
           )}
           <span className="flex-1" />
@@ -971,13 +1042,16 @@ export function Viewer({
             <Variations
               meta={meta}
               variants={variants}
+              currentHtml={base.content}
+              width={sizeWidth}
               used={usedVariant}
               busy={saving}
               useBlocked={dirty ? 'Save or discard your changes to the entry first.' : undefined}
               onUse={(v) => void applyVariant(v)}
+              onOpen={openVariant}
               onComment={commentOnVariant}
-              onDiscard={(v) => void discardVariants([v])}
-              onDiscardOthers={() => void discardVariants(variants)}
+              onDiscard={(v) => requestDiscard([v])}
+              onDiscardOthers={() => requestDiscard(variants)}
             />
           )}
           {view === 'compare' && (
@@ -1060,6 +1134,34 @@ export function Viewer({
               }}
             >
               Discard
+            </Button>
+          </>
+        }
+      />
+      <Dialog
+        open={confirmDiscard !== null}
+        onClose={() => setConfirmDiscard(null)}
+        title={confirmDiscard && confirmDiscard.list.length === 1 ? `Discard variant ${confirmDiscard.list[0]!.name}?` : `Discard ${confirmDiscard?.list.length ?? 0} variations?`}
+        description={
+          confirmDiscard
+            ? `${confirmDiscard.comments === 1 ? 'One comment is' : `${confirmDiscard.comments} comments are`} pinned on ${confirmDiscard.list.length === 1 ? 'its page' : 'their pages'}, and ${confirmDiscard.comments === 1 ? 'it goes' : 'they go'} with ${confirmDiscard.list.length === 1 ? 'it' : 'them'}. Undo on the notice that follows brings both back.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button size={32} onClick={() => setConfirmDiscard(null)}>
+              Keep
+            </Button>
+            <Button
+              size={32}
+              variant="danger"
+              onClick={() => {
+                const list = confirmDiscard?.list ?? [];
+                setConfirmDiscard(null);
+                void discardVariants(list);
+              }}
+            >
+              {confirmDiscard?.comments === 1 ? 'Discard with the comment' : 'Discard with the comments'}
             </Button>
           </>
         }

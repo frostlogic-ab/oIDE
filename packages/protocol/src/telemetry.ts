@@ -1134,8 +1134,8 @@ export const TELEMETRY_EVENTS = {
   artifact_variants: def({
     from: 'renderer',
     question:
-      'Do people explore design variations (Agent panel › Explore variations…), and do they pick one (Use this one) or throw them away (Discard)? How many variations are there to choose from?',
-    props: z.object({ action: z.enum(['requested', 'used', 'discarded']), count: CountBucket }),
+      'Do people explore design variations (Agent panel › Explore variations…), look at them full size or beside the current page, and do they pick one (Use this one) or throw them away (Discard), and do they take that back (Undo)? How many variations are there to choose from?',
+    props: z.object({ action: z.enum(['requested', 'opened', 'compared', 'used', 'discarded', 'undone']), count: CountBucket }),
   }),
   design_canvas_opened: def({
     from: 'renderer',
