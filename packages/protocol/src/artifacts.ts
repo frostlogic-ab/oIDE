@@ -890,6 +890,8 @@ export const PreviewTree = z.object({
   type: z.literal('oide-tree'),
   page: z.string().max(500).default(''),
   nodes: z.array(PreviewTreeNode).max(PREVIEW_TREE_LIMITS.nodes),
+  /** The `body`'s own `data-oide-src`, when its tag is written in the file (moves to the end of the page go into it). */
+  root: z.string().max(600).optional(),
   /** Elements were left out (more than 2000, or deeper than 30). */
   truncated: z.boolean().default(false),
 });

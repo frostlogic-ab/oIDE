@@ -6,6 +6,8 @@
  * Shift+Ctrl/Cmd+Z here or in the frame) walk the steps and tell the frame what to show. Each page
  * load gets the pending edits again. Save is the Viewer's (one version through
  * `artifacts.applyDesignEdits`); edits the source map cannot write go to the agent as a request.
+ * The Layers panel's structural edits (`onStructure`) are steps too: shown live with `oide-structure`;
+ * undoing one (or discarding them) reloads the frame (`reload`), and the new page plays the steps left.
  */
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { ArtifactMeta, PreviewSelected, PreviewSourceMap } from '@oide/protocol';
@@ -15,7 +17,23 @@ import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import type { DesignPanelEdit } from './DesignPanel';
 import { SYSTEM_FONTS, type StyleChange } from './DesignEditor';
-import { askMessage, effectiveEdits, frameMessages, isAllowedStyle, isWritableSrc, sectionCounts, splitEdits, undoMessages, type DesignEditSection, type PendingEdit } from './designEdits';
+import {
+  askMessage,
+  effectiveEdits,
+  frameMessages,
+  hasStructure,
+  isAllowedStyle,
+  isWritableSrc,
+  nextNewId,
+  replayMessages,
+  sectionCounts,
+  splitEdits,
+  structureMessage,
+  undoMessages,
+  type DesignEditSection,
+  type PendingEdit,
+  type StructureOp,
+} from './designEdits';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { artifactAgentOf, type DesignStyles } from './model';
@@ -36,6 +54,16 @@ export interface DesignEditingOptions {
   /** Save the pending edits (the Viewer's). */
   onSave?: () => void;
   saving?: boolean;
+  /** Load the page again (Undo of a structural edit, Discard): the new page plays the steps left. */
+  reload?: () => void;
+}
+
+/** The element a structural edit is about, as the Layers panel knows it. */
+export interface StructureTarget {
+  src?: string;
+  /** Its selector when it is the selection; else how a request names it. */
+  selector: string;
+  page: string;
 }
 
 const EMPTY: PendingEdit[] = [];
@@ -49,7 +77,7 @@ export function keepDesignEdits(artifactId: string, keep: (e: PendingEdit) => bo
   store.setDesign(artifactId, { baseVersion: baseVersion ?? cur.baseVersion, steps: prune(cur.steps), redo: prune(cur.redo) });
 }
 
-export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false }: DesignEditingOptions) {
+export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload }: DesignEditingOptions) {
   const draft = useArtifactDrafts((s) => s.design[meta.id]);
   const steps = draft?.steps;
   const split = useMemo(() => (steps ? splitEdits(steps) : { save: EMPTY, ask: EMPTY }), [steps]);
@@ -58,8 +86,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   const blocked =
     outside ??
     (stale ? `Your Design panel edits are on v${draft!.baseVersion} and the design is now at v${savedVersion}: choose Keep mine or Use theirs above first.` : saving ? 'Saving…' : undefined);
-  const live = useRef({ selection, page, map, blocked, savedVersion });
-  live.current = { selection, page, map, blocked, savedVersion };
+  const live = useRef({ selection, page, map, blocked, savedVersion, reload });
+  live.current = { selection, page, map, blocked, savedVersion, reload };
 
   /** Whether main can write edits of this element (an HTML page with the map, and a source for it). */
   const writable = (src: string | undefined) => live.current.map === 'on' && isWritableSrc(src);
@@ -111,23 +139,59 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [meta.id, post, record],
   );
 
+  /**
+   * A Layers panel change of the structure: one step, shown live when main can write it (the element
+   * and every element it names have an HTML source); else a request for the agent. Returns the edit,
+   * or null when nothing can be edited now.
+   */
+  const onStructure = useCallback(
+    (target: StructureTarget, make: (newId: string) => StructureOp, refs: ReadonlyArray<string | undefined>, detail?: string): PendingEdit | null => {
+      if (live.current.blocked) {
+        toast(live.current.blocked, 'info');
+        return null;
+      }
+      const d = useArtifactDrafts.getState().design[meta.id];
+      const structure = make(nextNewId([...(d?.steps ?? []), ...(d?.redo ?? [])]));
+      const edit: PendingEdit = {
+        ...(target.src ? { src: target.src } : {}),
+        writable: refs.every((r) => writable(r)),
+        selector: target.selector,
+        page: target.page,
+        kind: 'structure',
+        prop: structure.op,
+        value: '',
+        section: 'layers',
+        structure,
+        ...(detail ? { detail } : {}),
+      };
+      const m = edit.writable ? structureMessage(edit) : null;
+      if (m) post(m);
+      record([edit]);
+      return edit;
+    },
+    [meta.id, post, record],
+  );
+
   const undo = useCallback(() => {
     const store = useArtifactDrafts.getState();
     const before = store.design[meta.id]?.steps.slice(0, -1) ?? [];
     const step = store.undoDesign(meta.id);
-    if (step) for (const m of undoMessages(before, step)) post(m);
+    if (!step) return;
+    // A structural step has no inverse in the frame: load the page again, which plays the steps left.
+    if (hasStructure(step) && step.edits.some((e) => e.writable) && live.current.reload) live.current.reload();
+    else for (const m of undoMessages(before, step)) post(m);
   }, [meta.id, post]);
   const redo = useCallback(() => {
     const step = useArtifactDrafts.getState().redoDesign(meta.id);
-    if (step) for (const m of frameMessages(step.edits.map((edit) => ({ edit, value: edit.value })))) post(m);
+    if (step) for (const m of replayMessages(step.edits)) post(m);
   }, [meta.id, post]);
 
-  /** A page loaded: show the pending edits made on it again (only on the version they were made on). */
+  /** A page loaded: show the pending edits made on it again, in order (only on the version they were made on). */
   const onPickerReady = useCallback(
     (p: string) => {
       const d = useArtifactDrafts.getState().design[meta.id];
       if (!d || d.baseVersion !== live.current.savedVersion) return;
-      for (const m of frameMessages(effectiveEdits(d.steps).map((edit) => ({ edit, value: edit.value })), p)) post(m);
+      for (const m of replayMessages(effectiveEdits(d.steps), p)) post(m);
     },
     [meta.id, post],
   );
@@ -136,8 +200,10 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     const d = useArtifactDrafts.getState().design[meta.id];
     if (!d) return;
     const all = effectiveEdits(d.steps);
-    for (const m of frameMessages(all.map((edit) => ({ edit, value: null })))) post(m);
+    const reloadNow = all.some((e) => e.kind === 'structure' && e.writable) && live.current.reload;
+    if (!reloadNow) for (const m of frameMessages(all.map((edit) => ({ edit, value: null })))) post(m);
     useArtifactDrafts.getState().setDesign(meta.id, null);
+    if (reloadNow) live.current.reload!();
     trackDesignEdit('discarded', sectionCounts(all));
   }, [meta.id, post]);
 
@@ -205,5 +271,5 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onSave: () => onSave?.(),
     onAsk: () => void ask(),
   };
-  return { edit, onTextEdited, onPickerReady, onKeyDown, undo, redo, pending: split.save.length + split.ask.length };
+  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
 }

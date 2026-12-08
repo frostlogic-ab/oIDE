@@ -797,7 +797,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (treeTimer) { clearTimeout(treeTimer); treeTimer = null; }
     if (!treeOn) return;
     var t = walkTree();
-    post({ type: 'oide-tree', page: page(), nodes: t.nodes, truncated: t.truncated });
+    var m = { type: 'oide-tree', page: page(), nodes: t.nodes, truncated: t.truncated };
+    var root = map === 'on' && document.body ? document.body.getAttribute('data-oide-src') : null;
+    if (root && root.length <= 600) m.root = root;
+    post(m);
     // The selection's row may have moved: report it again.
     if (selOn && selected && selected.isConnected) post(infoOf(selected));
   }

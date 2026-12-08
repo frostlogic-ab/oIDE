@@ -34,7 +34,7 @@
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
-import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
+import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner, cn } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackDesignEdit } from '../../lib/telemetry';
@@ -162,6 +162,9 @@ export function Viewer({
   );
   /** The Preview toolbar's tool: Select (designs) or Comment, at most one; null is the plain preview. */
   const [tool, setTool] = useState<PreviewTool | null>(null);
+  /** A design Preview's Layers panel (the toolbar's Layers, Alt+1), kept while the app runs. */
+  const layersOpen = useArtifactFeedback((s) => s.layersOpen);
+  const setLayersOpen = useArtifactFeedback((s) => s.setLayersOpen);
   /** Whether the design frame is served by main with its picker (not srcdoc, not a React notice). */
   const [pickable, setPickable] = useState(false);
   /** Preview › Check: bumped per click (the design frame runs its checks once per number). */
@@ -660,6 +663,7 @@ export function Viewer({
     }
   };
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
+  useKeymapScope('artifact-preview-layers', { 'artifacts.layers': () => setLayersOpen(!layersOpen) }, { enabled: canSize && !fileMode });
   const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
   const metaLine = [
     extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
@@ -864,6 +868,20 @@ export function Viewer({
           )}
           <span className="flex-1" />
           {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
+          {canSize && (
+            <Button
+              size={28}
+              variant="ghost"
+              icon="layers"
+              aria-pressed={layersOpen}
+              title={commentBlocked ? 'Layers need the live preview, which the desktop app serves for the saved version.' : 'Show or hide Layers (Alt+1)'}
+              disabled={!!commentBlocked}
+              className={cn(layersOpen && 'bg-selected text-ink')}
+              onClick={() => setLayersOpen(!layersOpen)}
+            >
+              Layers
+            </Button>
+          )}
           {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} />}
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
@@ -912,7 +930,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} />
             ))}
           {view === 'canvas' &&
             (multi && !files ? (
@@ -1221,6 +1239,8 @@ function PreviewPane({
   page,
   onSaveEdits,
   savingEdits,
+  layersOpen,
+  onLayersOpen,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -1242,9 +1262,12 @@ function PreviewPane({
   /** Design: save the Design panel's edits. */
   onSaveEdits?: () => void;
   savingEdits?: boolean;
+  /** Design: the Layers panel (the toolbar's Layers, Alt+1). */
+  layersOpen?: boolean;
+  onLayersOpen?: (open: boolean) => void;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} layersOpen={layersOpen} onLayersOpen={onLayersOpen} />;
 }
 
 /**

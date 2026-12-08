@@ -21,6 +21,10 @@
  *   again after every `oide-picker-ready` (another page) until they are saved or discarded.
  *   Its direct edits (useDesignEditing.ts) send `oide-apply-style` the same way; the frame answers
  *   `oide-text-edited` (text edited in place), `oide-history` (Ctrl/Cmd+Z) and `oide-save` (Ctrl/Cmd+S).
+ *   The Layers panel (LayersPanel.tsx, useLayers.ts) sits left of the frame while open: it sends
+ *   `oide-tree-watch`, `oide-select-node`, `oide-hide` and (through the direct edits) `oide-structure`;
+ *   the frame answers `oide-tree`, `oide-layers-key` (Ctrl/Cmd+D, Del, … on the selection) and
+ *   `oide-layers-toggle` (Alt+1).
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
@@ -38,6 +42,8 @@ import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type Fe
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 import { useDesignEditing } from './useDesignEditing';
+import { LayersPanel } from './LayersPanel';
+import { useLayers } from './useLayers';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
 export function CommentIcon({ size = 14, className }: { size?: number; className?: string }) {
@@ -226,13 +232,16 @@ export interface DesignCommentPreviewProps {
   onSaveEdits?: () => void;
   /** Whether that save is running. */
   savingEdits?: boolean;
+  /** Whether the Layers panel shows (the toolbar's Layers, Alt+1). */
+  layersOpen?: boolean;
+  onLayersOpen?: (open: boolean) => void;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version, or the live draft) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits, layersOpen = false, onLayersOpen }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const savedPins = useMarkerPins(meta.id);
@@ -247,6 +256,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const [source, setSource] = useState<DesignSource>('loading');
   /** Whether the page shown carries the source map (direct edits need it). */
   const [sourceMap, setSourceMap] = useState<PreviewSourceMap | undefined>(undefined);
+  /** Bumped to load the page again (Undo of a Layers edit). */
+  const [reloads, setReloads] = useState(0);
   const [fit, setFit] = useState<FrameFit | null>(null);
   const fitChanged = useCallback(
     (f: FrameFit) => {
@@ -296,9 +307,15 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     post,
     ...(onSaveEdits ? { onSave: onSaveEdits } : {}),
     saving: savingEdits ?? false,
+    reload: () => setReloads((n) => n + 1),
   });
   const designRef = useRef(design);
   designRef.current = design;
+  // Layers panel: the page's tree, selected and restructured with the Select tool and the direct edits.
+  const deselect = useCallback(() => setSelection(null), []);
+  const layers = useLayers({ open: layersOpen && pickable, onOpen: onLayersOpen, pickable, post, selection, onDeselect: deselect, page, map: sourceMap, design, tool, onTool });
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
   const saveRef = useRef(onSaveEdits);
   saveRef.current = onSaveEdits;
   const pagePins = useCallback((list: readonly FeedbackPin[], p: string) => list.filter((x) => x.selector && (x.page ?? '') === p).slice(0, MAX_FRAME_PINS).map((x) => ({ n: x.n, selector: x.selector!.slice(0, 500) })), []);
@@ -318,6 +335,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         setSelection(null);
         setMeasure(null);
         designRef.current.onPickerReady(m.page);
+        layersRef.current.onReady();
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
@@ -336,7 +354,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       } else if (m.type === 'oide-tool') {
         if (now) onTool(m.tool);
       } else if (m.type === 'oide-selected') {
-        if (now !== 'select') return;
+        if (now !== 'select' && !layersRef.current.takeSelect()) return;
         setPage(m.page);
         setSelection(m);
         setMeasure(null);
@@ -361,6 +379,12 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         else designRef.current.undo();
       } else if (m.type === 'oide-save') {
         saveRef.current?.();
+      } else if (m.type === 'oide-tree') {
+        layersRef.current.onTree(m);
+      } else if (m.type === 'oide-layers-key') {
+        if (now === 'select') layersRef.current.onKey(m.action);
+      } else if (m.type === 'oide-layers-toggle') {
+        layersRef.current.toggle();
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setPage(m.page);
         setPicked(m);
@@ -454,10 +478,11 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex" onKeyDown={selecting ? design.onKeyDown : undefined}>
+    <div className="flex-1 min-w-0 min-h-0 flex" onKeyDown={selecting || (layersOpen && pickable) ? design.onKeyDown : undefined}>
+    {layersOpen && pickable && <LayersPanel {...layers.panel} onClose={() => onLayersOpen?.(false)} />}
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openPage ? { page: openPage, fallback: <PageNotice page={openPage} /> } : {})} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} reload={reloads} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openPage ? { page: openPage, fallback: <PageNotice page={openPage} /> } : {})} />
         {check && (
           <CheckFindings
             state={check}

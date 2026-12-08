@@ -94,6 +94,8 @@ interface DesignFrameProps {
   scaled?: boolean;
   /** Bumped after a save so the iframe reloads. */
   version?: number;
+  /** Bumped to load the same page again (Undo of a Layers edit: the page plays the pending edits left). */
+  reload?: number;
   /**
    * Live preview of unsaved edits: main's draft number (draftStore.ts `usePreviewDraftRev`). Set,
    * the frame loads the draft URL and reloads on each new number, keeping the scroll position.
@@ -126,7 +128,7 @@ interface DesignFrameProps {
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, pastVersion, scaled, version, draft, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page, hostPrompts = true }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, pastVersion, scaled, version, reload = 0, draft, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page, hostPrompts = true }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const [ref, box] = useBox<HTMLDivElement>();
   const width = box.w;
@@ -188,7 +190,7 @@ export function DesignFrame({ artifactId, title, html, forceInline, pastVersion,
   );
   const asks = hostPrompts && !scaled && source === 'url';
   const hosts = useHostPrompts(artifactId, own, asks);
-  const frameKey = `${url}#${version ?? 0}#${hosts.reloads}#${drafting ? draft : ''}`;
+  const frameKey = `${url}#${version ?? 0}#${hosts.reloads}#${drafting ? draft : ''}#${reload}`;
   useKeptScroll(own, frameKey, !scaled && source === 'url');
 
   return (

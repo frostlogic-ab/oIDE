@@ -186,7 +186,7 @@ const REF = /^(.+):((?:\d{1,9}|n\d{1,6})(?:\+n\d{1,6})*)$/;
 function fileOfRef(src: string): string | undefined {
   if (SCRIPT_REF.test(src)) return undefined;
   const m = REF.exec(src);
-  return m && !/\.(?:jsx|tsx)$/i.test(m[1]!) ? m[1] : undefined;
+  return m && !/\.(?:jsx|tsx)(?::|$)/i.test(m[1]!) ? m[1] : undefined;
 }
 /** Every reference an edit names (the element, and a move's target or a wrap's siblings). */
 function refsOf(edit: DesignEdit): string[] {
