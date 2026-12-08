@@ -1,13 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { PreviewPickerMessage } from '@oide/protocol';
 import type { ArtifactMeta } from '@oide/protocol';
-import type { ArtifactStore } from '@oide/store';
+import { ArtifactStore, openStore } from '@oide/store';
 import { ARTIFACT_CSP } from './core.js';
-import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, withNetReporter, withPicker } from './artifact-preview.js';
+import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, versionPreviewUrlOf, withNetReporter, withPicker } from './artifact-preview.js';
 
 const root = mkdtempSync(join(tmpdir(), 'oide-preview-'));
 const reactDir = join(root, 'react');
@@ -500,6 +500,108 @@ describe('multi-file previews (ADR 0014)', () => {
   it('a .tsx entry gets the generated React page at index.html', async () => {
     const hit = await resolveArtifactRequest(multi, 'oide-artifact://t1/index.html', runtime);
     expect(hit && 'body' in hit && hit.body).toContain('id="oide-src"');
+  });
+});
+
+describe('past versions, read-only (ADR 0048)', () => {
+  const db = openStore(':memory:');
+  let t = 1_000;
+  const real = new ArtifactStore({ db: db.database, appDataDir: join(root, 'versions-data'), projectPath: (id) => db.projects.pathOf(id), now: () => (t += 1_000) });
+  const body = (hit: Awaited<ReturnType<typeof resolveArtifactRequest>>) => (hit && 'body' in hit ? hit.body : undefined);
+  const utf8 = (path: string, data: string) => ({ path, encoding: 'utf8' as const, data });
+  /** A multi-file design at v3 (v1: the page; v2: + its CSS and image, a red rule; v3: a blue rule) and a React one at v3. */
+  const setup = async () => {
+    const site = await real.create({ title: 'Site', kind: 'design', content: '<link rel="stylesheet" href="css/site.css"><img src="shots/a.png"><p>v1</p>' });
+    await real.writeFiles(site.id, { files: [utf8('css/site.css', 'p{color:red}'), { path: 'shots/a.png', encoding: 'base64', data: Buffer.from('png').toString('base64') }] });
+    await real.writeFiles(site.id, { files: [utf8('css/site.css', 'p{color:blue}')] });
+    const app = await real.create({ title: 'App', kind: 'design', content: 'export default () => <p>one</p>;\n' });
+    await real.save(app.id, 'export default () => <p>two</p>;\n');
+    await real.save(app.id, 'export default () => <p>three</p>;\n');
+    return { site: real.metaOf(site.id), app: real.metaOf(app.id) };
+  };
+  const ready = setup();
+  const url = (id: string, rest: string) => `oide-artifact://${id}/__oide/v/${rest}`;
+
+  it("builds the versioned URL of a version's entry; a React entry opens on the generated page", async () => {
+    const { site, app } = await ready;
+    expect(site.version).toBe(3);
+    expect(app.entry).toMatch(/\.jsx$/);
+    expect(versionPreviewUrlOf(site, 2, 'index.html')).toBe(`oide-artifact://${site.id}/__oide/v/2/index.html`);
+    expect(versionPreviewUrlOf(site, 2, 'project/Main page.html')).toBe(`oide-artifact://${site.id}/__oide/v/2/project/Main%20page.html`);
+    expect(versionPreviewUrlOf(app, 2, app.entry)).toBe(`oide-artifact://${app.id}/__oide/v/2/index.html`);
+    expect((await real.versionSnapshot(site.id, 1)).entry).toBe('index.html');
+  });
+
+  it('serves the files of v2 under the versioned URL, its HTML with the frame scripts', async () => {
+    const { site } = await ready;
+    const page = await resolveArtifactRequest(real, url(site.id, '2/index.html'), runtime);
+    expect(body(page)).toContain('<p>v1</p>');
+    expect(body(page)).toContain(`<script src="/${NET_PATH}"></script>`);
+    expect(body(page)).toContain(`<script src="/${PICKER_PATH}"></script>`);
+    const css = await resolveArtifactRequest(real, url(site.id, '2/css/site.css'), runtime);
+    expect(css).toMatchObject({ mime: expect.stringMatching(/text\/css/) });
+    expect(css && 'file' in css && css.file).toMatch(/[\\/]\.versions[\\/]2[\\/]css[\\/]site\.css$/);
+    expect(await resolveArtifactRequest(real, url(site.id, '2/shots/a.png'), runtime)).toMatchObject({ mime: 'image/png' });
+    // v1 had no CSS yet; v3's is another file.
+    expect(await resolveArtifactRequest(real, url(site.id, '1/css/site.css'), runtime)).toBeNull();
+    const v3 = await resolveArtifactRequest(real, url(site.id, '3/css/site.css'), runtime);
+    expect(v3 && 'file' in v3 && v3.file).toMatch(/[\\/]\.versions[\\/]3[\\/]/);
+  });
+
+  it("answers a React design's v2 index.html with the generated page of that version's source", async () => {
+    const { app } = await ready;
+    const page = body(await resolveArtifactRequest(real, url(app.id, '2/index.html'), runtime));
+    expect(page).toContain('id="oide-src"');
+    expect(page).toContain('two');
+    expect(page).not.toContain('three');
+    expect(page).toContain(`<script src="/${REACT_RUNTIME_PATH}"></script>`);
+  });
+
+  it('refuses .., backslash, NUL, artifact.json, .versions, 8.3 names, unknown versions and other spellings', async () => {
+    const { site } = await ready;
+    for (const p of [
+      '2/a%2F..%2F..%2F..%2Fartifact.json',
+      '2/..%2Findex.html',
+      '2/css%5Csite.css',
+      '%5C%5Chost%5Cshare%5Cx',
+      '2/index.html%00',
+      '2/artifact.json',
+      '2/ARTIFACT.JSON',
+      '2/.versions/1/index.html',
+      '2/css/.versions/x',
+      '2/.VERSIONS./1/index.html',
+      '2/VERSIO~1/1/index.html',
+      '2/css/SITE~1.CSS',
+      '2/.staging/x',
+      '2/__oide/picker.js',
+      '0/index.html',
+      '01/index.html',
+      '4/index.html',
+      '99/index.html',
+      '-1/index.html',
+      '2',
+      '2/',
+    ]) {
+      expect(await resolveArtifactRequest(real, url(site.id, p), runtime), p).toBeNull();
+    }
+    expect(await resolveArtifactRequest(real, `oide-artifact://${site.id}/__OIDE/v/2/index.html`, runtime)).toBeNull();
+    expect(await resolveArtifactRequest(real, `oide-artifact://${site.id}/__oide/V/2/index.html`, runtime)).toBeNull();
+    expect(await resolveArtifactRequest(real, url('nope', '2/index.html'), runtime)).toBeNull();
+    await expect(real.versionSnapshot(site.id, 0)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(real.versionSnapshot(site.id, 4)).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('refuses a link inside the snapshot, even one that stays inside it', async () => {
+    const { site } = await ready;
+    const snap = (await real.versionSnapshot(site.id, 2)).dir;
+    // A junction (Windows, no privilege needed) or a directory link elsewhere.
+    symlinkSync(join(snap, 'css'), join(snap, 'linked'), 'junction');
+    expect(await resolveArtifactRequest(real, url(site.id, '2/css/site.css'), runtime)).not.toBeNull();
+    expect(await resolveArtifactRequest(real, url(site.id, '2/linked/site.css'), runtime)).toBeNull();
+    // A link out of the artifact to another one's folder.
+    symlinkSync(real.dirOf((await ready).app.id), join(snap, 'out'), 'junction');
+    expect(await resolveArtifactRequest(real, url(site.id, `2/out/.versions/1/${(await ready).app.entry}`), runtime)).toBeNull();
+    expect(await resolveArtifactRequest(real, url(site.id, '2/out/artifact.json'), runtime)).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@ import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { designPageUrl } from '../services/artifact-capture.js';
-import { previewUrlOf } from '../services/artifact-preview.js';
+import { previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
@@ -182,8 +182,19 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // Meta from the index only: building the URL never reads the artifact's files.
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
   // Another page (the design canvas): checked to be an .html or .svg file of the current version.
-  router.register('artifacts.previewUrl', async ({ id, page }) => {
+  // With `version`: that past version's entry, served read-only from its snapshot (ADR 0048).
+  router.register('artifacts.previewUrl', async ({ id, page, version }) => {
     const meta = metaOf(id);
+    if (version !== undefined) {
+      if (page !== undefined) throw new IpcError('Give page or version, not both.', 'invalid_input');
+      let entry: string;
+      try {
+        ({ entry } = await a.versionSnapshot(id, version));
+      } catch {
+        throw new IpcError(`${meta.title} has no v${version}.`, 'invalid_input');
+      }
+      return { url: versionPreviewUrlOf(meta, version, entry) };
+    }
     if (page === undefined) return { url: previewUrlOf(meta) };
     try {
       return { url: await designPageUrl({ files: (x) => a.files(x), previewUrl: previewUrlOf }, meta, page) };
