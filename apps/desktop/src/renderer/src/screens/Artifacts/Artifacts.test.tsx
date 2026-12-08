@@ -345,6 +345,8 @@ describe('New artifact dialog', () => {
       switch (command) {
         case 'artifacts.importLink':
           return linked;
+        case 'artifacts.figmaConnector':
+          return { state: 'connected', server: 'claude.ai Figma' };
         case 'artifacts.importFiles':
           return fromFiles;
         case 'artifacts.writeFiles':
@@ -434,6 +436,10 @@ describe('New artifact dialog', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText(/reads the frame with the Figma connector of your Claude Code CLI/)).toBeTruthy();
     expect((screen.getByRole('combobox', { name: 'Kind' }) as HTMLSelectElement).disabled).toBe(true);
+    // Retrieve waits for the Figma connector check (the mock's CLI has one) before any agent starts.
+    expectReason('Retrieve', 'Checking the Figma connector first…');
+    expect(await screen.findByText(/Figma connector found/)).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('artifacts.figmaConnector', { projectId: 'oide' });
     fireEvent.click(button('Retrieve'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(invoke).toHaveBeenCalledWith('artifacts.importLink', { url: frame, kind: 'design', projectId: 'oide', location: 'app-data' });
@@ -503,7 +509,7 @@ describe('New artifact dialog', () => {
     expect(invoke).toHaveBeenCalledWith('artifacts.writeFiles', { id: 'a-files', files: [{ path: 'hero.png', encoding: 'base64', data: 'iVBORw0K' }], baseVersion: 1, note: 'Added the dropped images' });
   });
 
-  it('Files: dropped images alone need another file, and the dev build says to use Choose files', async () => {
+  it('Files: dropped images alone start a design instead (Start from), and the dev build says to use Choose files', async () => {
     const attachDropped = vi.fn(async () => ({ attachments: [{ kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: 'AAAA', name: 'a.png' }], rejected: [] }));
     await open();
     importFrom('Files');
@@ -512,9 +518,10 @@ describe('New artifact dialog', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Dropping files needs the desktop app. Use Choose files… instead.');
     (window as { oide?: unknown }).oide = { ...bridge, attachDropped };
     dropOn(zone, [new File(['x'], 'a.png')]);
-    expect(await screen.findByText('1 file')).toBeTruthy();
-    expect(button('Import').disabled).toBe(true);
-    expect(screen.getByText(/doesn't give oIDE an image's file path/)).toBeTruthy();
+    const startFrom = await screen.findByRole('group', { name: /Start from/ });
+    expect(within(startFrom).getByRole('button', { name: 'Remove a.png' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Design' }).getAttribute('aria-checked')).toBe('true');
+    expect(button('Create').disabled).toBe(false);
   });
 
   it('Blank: needs a title, takes a kind, and creates it in the repo by default', async () => {

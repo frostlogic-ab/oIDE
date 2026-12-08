@@ -319,7 +319,7 @@ export default function ArtifactsScreen() {
       <main {...dropProps} className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4')}>
         {dragging && (
           <div aria-hidden="true" className="absolute inset-4 z-10 rounded-xl bg-ground/80 flex items-center justify-center text-[13px] text-ink pointer-events-none">
-            Drop files to make an artifact of them
+            Drop files to make an artifact of them, or screenshots to start a design
           </div>
         )}
         <div className="flex items-center gap-3 flex-wrap">

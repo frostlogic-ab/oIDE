@@ -320,7 +320,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
               ? 'Choose the project the agent runs in.'
               : 'Add a project first: the agent runs in one.'
             : linkCheck.figma && figma.checking && !figmaOverride
-              ? 'Checking the Figma connector of your Claude Code CLI…'
+              ? 'Checking the Figma connector first…'
               : figmaBlocked
                 ? 'Connect Figma in Claude Code first, or retrieve anyway.'
                 : undefined
@@ -344,8 +344,22 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
               ? 'Attaching…'
               : undefined;
 
+  // A drop of nothing but images starts a design (Start from), unless files are already chosen for an
+  // import or a link is being imported; a drop with any other file opens the Files import.
+  const imagesStartDesign = from === 'blank' || (from === 'files' && !chosen.files.length && !chosen.folder && !chosen.images.length);
+  const startDesignWith = () => {
+    if (startsFrom) return;
+    switchTo('blank');
+    setBlankKind('design');
+  };
   const addDrop = (r: DropResult) => {
     setError(null);
+    // Images the page could not tell apart before the bridge read them (no MIME type): the same rule.
+    if (!('error' in r) && imagesStartDesign && onlyImages(r)) {
+      startDesignWith();
+      atts.add(asAttachments(r.images), r.problems);
+      return;
+    }
     switchTo('files');
     if ('error' in r) return setProblems([r.error]);
     setChosen((c) => withFiles(c, r.files, r.images));
@@ -353,9 +367,6 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   };
   const fileDrop = useFileDrop(addDrop, busy);
   const dragging = fileDrop.dragging;
-  // A drop of nothing but images starts a design (Start from), unless files are already chosen for an
-  // import or a link is being imported; a drop with any other file opens the Files import.
-  const imagesStartDesign = from === 'blank' || (from === 'files' && !chosen.files.length && !chosen.folder && !chosen.images.length);
   const dropProps = {
     ...fileDrop.dropProps,
     onDrop: (e: DragEvent<HTMLElement>) => {
@@ -364,10 +375,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
         e.preventDefault();
         e.stopPropagation();
         fileDrop.cancel();
-        if (!startsFrom) {
-          switchTo('blank');
-          setBlankKind('design');
-        }
+        startDesignWith();
         void atts.addFiles(files);
         return;
       }
