@@ -895,8 +895,9 @@ describe('Variations (artifacts.md › Variations)', () => {
     fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
     const grid = variations(viewer);
     expect(within(grid).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['Variant bold', 'Variant calm', 'Variant split']);
-    // A live, scaled preview per variant (the web mock has no preview URL: the page's notice stands in).
-    expect(await within(grid).findByText('variants/bold/index.html')).toBeTruthy();
+    // A live, scaled preview per variant (no preview URL here: its page's HTML goes in through srcdoc).
+    await waitFor(() => expect(within(grid).getByTitle('Preview of Landing page, variant bold').getAttribute('srcdoc')).toContain('<h1>Bold</h1>'));
+    expect(within(grid).getByTitle('Preview of Landing page, variant split').getAttribute('srcdoc')).toBe('<h1>Split</h1>');
     await waitFor(() => expect(within(grid).getByText('Big type and a loud hero.')).toBeTruthy());
     expect(within(grid).getByText('Soft colours, lots of air.')).toBeTruthy();
   });

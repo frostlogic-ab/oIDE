@@ -31,7 +31,7 @@ export interface VariationsProps {
 }
 
 export function Variations({ meta, variants, used, busy, useBlocked, onUse, onComment, onDiscard, onDiscardOthers }: VariationsProps) {
-  const blurbs = useBlurbs(meta, variants);
+  const { blurbs, pages } = useVariantTexts(meta, variants);
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
       {used && (
@@ -55,13 +55,13 @@ export function Variations({ meta, variants, used, busy, useBlocked, onUse, onCo
               <DesignFrame
                 artifactId={meta.id}
                 title={`${meta.title}, variant ${v.name}`}
-                html=""
+                html={pages[v.name] ?? ''}
                 page={v.previewPath}
                 version={meta.version}
                 scaled
                 noScroll
-                fallback={<PageNotice page={v.page} />}
-                className="absolute inset-0"
+                {...(typeof pages[v.name] === 'string' ? {} : { fallback: pages[v.name] === null ? <PageNotice page={v.page} /> : null })}
+                className="w-full h-full"
               />
             </div>
             <div className="flex flex-col gap-1 px-3 pt-2.5 pb-3">
@@ -88,16 +88,24 @@ export function Variations({ meta, variants, used, busy, useBlocked, onUse, onCo
   );
 }
 
-/** Each variant's one-liner from its README, read once per version. */
-function useBlurbs(meta: ArtifactMeta, variants: readonly DesignVariant[]): Record<string, string> {
+/**
+ * Each variant's one-liner (its README) and its page's text, read once per version. The text is what the
+ * card shows where main serves no preview URL (the web mock: srcdoc, no scripts); null when it could not be read.
+ */
+function useVariantTexts(meta: ArtifactMeta, variants: readonly DesignVariant[]): { blurbs: Record<string, string>; pages: Record<string, string | null> } {
   const [blurbs, setBlurbs] = useState<Record<string, string>>({});
-  const key = variants.map((v) => v.readme ?? '').join('\n');
+  const [pages, setPages] = useState<Record<string, string | null>>({});
+  const key = variants.map((v) => `${v.page}|${v.readme ?? ''}`).join('\n');
   useEffect(() => {
     let on = true;
     for (const v of variants) {
+      oide
+        .invoke('artifacts.readFile', { id: meta.id, path: v.page, version: meta.version })
+        .then((c) => on && setPages((p) => ({ ...p, [v.name]: c.encoding === 'utf8' ? c.data : null })))
+        .catch(() => on && setPages((p) => ({ ...p, [v.name]: null })));
       if (!v.readme) continue;
       oide
-        .invoke('artifacts.readFile', { id: meta.id, path: v.readme })
+        .invoke('artifacts.readFile', { id: meta.id, path: v.readme, version: meta.version })
         .then((c) => on && c.encoding === 'utf8' && setBlurbs((b) => ({ ...b, [v.name]: variantBlurb(c.data) })))
         .catch(() => undefined);
     }
@@ -107,5 +115,5 @@ function useBlurbs(meta: ArtifactMeta, variants: readonly DesignVariant[]): Reco
     // The README paths and the version decide what to read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta.id, meta.version, key]);
-  return blurbs;
+  return { blurbs, pages };
 }
