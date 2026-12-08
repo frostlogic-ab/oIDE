@@ -2,7 +2,9 @@
  * The Design panel's Styles tab (shown while Select is on and nothing is selected): the design's
  * colours and text styles in one place, as a Figma user expects its styles and variables.
  * - Colours: the custom properties declared on `:root` (edit a value: live in the preview frame at
- *   once, `oide-set-vars`; Save writes every file that declares it as one version), the colours
+ *   once, `oide-set-vars`, and kept in draftStore.ts until saved or discarded; the Design panel's
+ *   footer strip, the header's Save and Ctrl+S write every file that declares it as one version:
+ *   designDrafts.ts `saveVariableEdits`), the colours
  *   written out in the HTML, CSS and JSX with how often (Make a variable: declare `--name` and use it
  *   everywhere, after a preview of the count and the files; a Tailwind React design asks its agent),
  *   and the colours the Design rules name that the design does not use. A variable whose value
@@ -21,12 +23,11 @@ import { trackDesignStyles } from '../../lib/telemetry';
 import { useProjects } from '../../stores/projects';
 import { toast } from '../../stores/ui';
 import { useDesignRules } from './DesignRules';
-import { useArtifactFeedback } from './feedbackStore';
+import { AskAgentForm } from './AskAgentForm';
+import { queueForAgent, readStyleFiles, sendToArtifactAgent } from './designDrafts';
 import {
-  applyVariableEdits,
   colourKey,
   compareWithRules,
-  isStyleSourcePath,
   makeVariableMode,
   makeVariablePlan,
   rulesColours,
@@ -38,10 +39,6 @@ import {
   type StyleFile,
 } from './model';
 
-/** At most this many files are read, each at most this big (a design, not a code base). */
-const MAX_FILES = 60;
-const MAX_FILE_BYTES = 512 * 1024;
-
 /**
  * The saved version's pages, stylesheets and components, for the Styles tab (only while `enabled`).
  * When main cannot list files (an older artifact store), the saved entry stands in.
@@ -52,25 +49,7 @@ export function useDesignStyleFiles(meta: Pick<ArtifactMeta, 'id' | 'entry'>, sa
     if (!enabled) return;
     let live = true;
     const version = saved.version;
-    const fallback = [{ path: meta.entry, text: saved.content }];
-    void (async () => {
-      let files: StyleFile[] = fallback;
-      try {
-        const list = await oide.invoke('artifacts.files', { id: meta.id });
-        const wanted = list.filter((f) => f.text && f.size <= MAX_FILE_BYTES && isStyleSourcePath(f.path)).slice(0, MAX_FILES);
-        const read = await Promise.all(
-          wanted.map(async (f) => {
-            const c = await oide.invoke('artifacts.readFile', { id: meta.id, path: f.path });
-            return c.encoding === 'utf8' ? { path: f.path, text: c.data } : null;
-          }),
-        );
-        const ok = read.filter((f): f is StyleFile => !!f);
-        if (ok.length) files = ok;
-      } catch {
-        // Listing or reading failed: the entry the preview shows is still known.
-      }
-      if (live) setState({ files, version });
-    })();
+    void readStyleFiles(meta.id, meta.entry, saved.content).then((files) => live && setState({ files, version }));
     return () => {
       live = false;
     };
@@ -119,11 +98,10 @@ export interface StylesTabProps {
   version: number;
   styles: DesignStyles | null;
   rules: RulesColour[];
+  /** The variable edits not saved yet (draftStore.ts); shown live in the frame by the preview. */
   edits: VariableEdits;
   onEdits: (edits: VariableEdits) => void;
-  /** Values to show in the frame now (`null`: back to the saved one). */
-  onLive: (vars: Record<string, string | null>) => void;
-  /** A version written from here (the preview reloads on it). */
+  /** A version written from here (Make a variable; the preview reloads on it). */
   onSaved: (meta: ArtifactMeta) => void;
   /** Why nothing can be written now (unsaved edits in the Code view). */
   blocked?: string;
@@ -187,15 +165,13 @@ interface MakeTarget {
   suggested: string;
 }
 
-export function StylesTab({ meta, files, version, styles, rules, edits, onEdits, onLive, onSaved, blocked }: StylesTabProps) {
+export function StylesTab({ meta, files, version, styles, rules, edits, onEdits, onSaved, blocked }: StylesTabProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [making, setMaking] = useState<MakeTarget | null>(null);
   const mode = useMemo(() => (files ? makeVariableMode(files, meta.entry) : 'direct'), [files, meta.entry]);
   const cmp = useMemo(() => (styles ? compareWithRules(styles, rules) : { unused: [], differs: {} as Record<string, string> }), [styles, rules]);
-  const editNames = Object.keys(edits);
-  const invalid = editNames.filter((n) => validVariableValue(edits[n]!) !== null);
-  const pending = editNames.length > 0;
+  const pending = Object.keys(edits).length > 0;
 
   if (!files || !styles) return <p className="m-0 px-3 py-2.5 text-[12px] text-ink-3">Reading the design&apos;s styles…</p>;
 
@@ -217,55 +193,17 @@ export function StylesTab({ meta, files, version, styles, rules, edits, onEdits,
   const setValue = (name: string, value: string) => {
     onEdits({ ...edits, [name]: value });
     setError(null);
-    if (validVariableValue(value) === null) onLive({ [name]: value.trim() });
-  };
-  const discard = () => {
-    onLive(Object.fromEntries(editNames.map((n) => [n, null])));
-    onEdits({});
-  };
-  const save = async () => {
-    if (!pending || invalid.length || busy || blocked) return;
-    const changed = applyVariableEdits(files, edits);
-    if (!changed.length) {
-      // Every value typed is the saved one: nothing to write, nothing lost.
-      if (editNames.every((n) => styles.vars.find((v) => v.name === n)?.value === edits[n]!.trim())) return discard();
-      // Never drop an edit silently: it stays in the field and the preview.
-      setError(`Couldn't find where to write ${editNames.join(', ')} in the files, so nothing was saved. Your edit stays in the preview; ask the agent to make the change.`);
-      return;
-    }
-    const note = editNames.length === 1 ? `Changed ${editNames[0]}` : `Changed ${editNames.length} variables`;
-    const next = await write(changed, note);
-    if (!next) return;
-    trackDesignStyles('edit_var');
-    onEdits({});
-    onLive(Object.fromEntries(editNames.map((n) => [n, null])));
-    toast(`Saved ${meta.title} as v${next.version}`, 'success');
   };
 
   const flagged = (name: string) => cmp.differs[name];
 
   return (
     <div className="flex flex-col">
-      {(pending || error) && (
-        <div role="status" className="sticky top-0 z-10 px-3 py-2 border-b border-line bg-card flex flex-wrap items-center gap-2 text-[12px]">
-          {pending && (
-            <>
-              <span className="flex-1 min-w-0 text-ink-2">
-                {plural(editNames.length, 'variable')} changed in the preview. {blocked ?? 'Save writes one version.'}
-              </span>
-              <Button size={28} variant="ghost" onClick={discard} disabled={busy}>
-                Discard
-              </Button>
-              <Button size={28} variant="primary" onClick={() => void save()} disabled={busy || invalid.length > 0 || !!blocked}>
-                {busy ? 'Saving…' : 'Save'}
-              </Button>
-            </>
-          )}
-          {error && (
-            <span role="alert" className="basis-full text-bad">
-              {error}
-            </span>
-          )}
+      {error && (
+        <div role="status" className="sticky top-0 z-10 px-3 py-2 border-b border-line bg-card text-[12px]">
+          <span role="alert" className="text-bad">
+            {error}
+          </span>
         </div>
       )}
 
@@ -456,6 +394,8 @@ function MakeVariable({
   onDone: () => void;
 }) {
   const [raw, setRaw] = useState(target.suggested);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   const named = variableName(raw, styles.vars.map((v) => v.name));
   const name = 'name' in named ? named.name : null;
   const plan = useMemo(() => (name && mode === 'direct' ? makeVariablePlan(files, meta.entry, target.key, name) : null), [files, meta.entry, target.key, name, mode]);
@@ -474,18 +414,34 @@ function MakeVariable({
     toast(`${name} now holds ${target.key}${plan.replaced ? ` in ${plural(plan.replaced, 'place')}` : ''}`, 'success');
     onDone();
   };
+  /** Ask the agent: the request is shown first (AskAgentForm), then sent or added to Feedback. */
   const ask = () => {
     if (!name) return;
     const where = colour ? ` It is used ${plural(colour.count, 'time')} (${fileList(colour.files)}).` : '';
-    useArtifactFeedback.getState().add(meta.id, {
-      page: meta.entry,
-      text: '',
-      comment: `Make a CSS variable ${name} with the value ${target.key} and use it wherever that colour is used (Tailwind classes included), so changing it once changes it everywhere.${where}`,
-    });
-    useArtifactFeedback.getState().setPanelOpen(true);
+    setAsking(`Make a CSS variable ${name} with the value ${target.key} and use it wherever that colour is used (Tailwind classes included), so changing it once changes it everywhere.${where}`);
+  };
+  const send = async (text: string) => {
+    setSending(true);
+    try {
+      await sendToArtifactAgent(meta.id, text);
+      toast('Asked the agent to make the variable.', 'success');
+      onDone();
+    } catch (err) {
+      toast(`Couldn't ask the agent: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+  const queue = (text: string) => {
+    if (!queueForAgent(meta.id, meta.entry, text)) return;
     toast('Added to the feedback for the agent: send it from the Agent panel.', 'success');
     onDone();
   };
+  if (asking !== null) return (
+    <div className="ml-5">
+      <AskAgentForm artifactId={meta.id} initial={asking} busy={sending} onCancel={() => setAsking(null)} onSend={(text) => void send(text)} onQueue={queue} />
+    </div>
+  );
 
   return (
     <div className="ml-5 p-2 rounded-md border border-line-3 bg-card flex flex-col gap-1.5">
