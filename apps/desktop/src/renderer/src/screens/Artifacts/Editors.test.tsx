@@ -222,6 +222,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'artifacts.delete':
       delete arts[i.id];
       return { ok: true };
+    case 'artifacts.export': {
+      const f = (input as { format: string }).format;
+      if (f === 'pdf') throw new Error('[export_failed] The page did not load (error -2).');
+      return f === 'clipboard' ? { status: 'copied' } : f === 'files' ? { status: 'saved', name: 'docs-site (2)', files: 4 } : { status: 'saved', name: 'docs-site.png' };
+    }
     case 'artifacts.files': {
       const a = arts[i.id]!;
       return Object.entries(a.files?.[i.version ?? a.meta.version] ?? {}).map(([path, c]) => ({ path, size: c.data.length, text: c.encoding === 'utf8' }));
@@ -725,6 +730,35 @@ describe('Rename, delete and compare', () => {
     await waitFor(() => expect(calls('artifacts.delete')).toEqual([{ id: 'a-doc' }]));
     await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
     expect(useUi.getState().toasts.map((t) => t.message)).toContain('Deleted Webhook retry design');
+  });
+
+  it('a design exports from More actions: PNG at the Preview size, full page, PDF, copy, save files', async () => {
+    const viewer = await openArtifact(/Docs site/);
+    const more = () => fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
+    more();
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items.slice(0, 5)).toEqual(['Export PNG1280 × 800', 'Export PNG, full page1280 wide', 'Export PDF', 'Copy as image', 'Save files to a folder…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Export PNG1280/ }));
+    await waitFor(() => expect(calls('artifacts.export')).toEqual([{ id: 'a-site', format: 'png', width: 1280, height: 800 }]));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Saved docs-site.png'));
+
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Save files to a folder/ }));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Saved 4 files of Docs site to docs-site (2)'));
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Copy as image/ }));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Copied Docs site as an image'));
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Export PDF/ }));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain("Couldn't export Docs site: The page did not load (error -2)."));
+    expect(calls('artifacts.export').map((c) => c.format)).toEqual(['png', 'files', 'clipboard', 'pdf']);
+    expect(calls('artifacts.export')[3]).toMatchObject({ fullPage: true });
+  });
+
+  it('a doc offers no export', async () => {
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Webhook retry design' }));
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Rename', 'Delete']);
   });
 
   it('compares two versions from History', async () => {
