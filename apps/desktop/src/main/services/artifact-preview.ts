@@ -97,6 +97,11 @@ export const NET_SOURCE = String.raw`(function () {
  *   click away posts `oide-text-edited`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
  *   `oide-history` so the panel's Undo / Redo work from inside the frame, and Ctrl/Cmd+S posts
  *   `oide-save`.
+ * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
+ *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
+ *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
+ *   whatever the page's `scroll-behavior`), retrying for a second while the page grows, without
+ *   posting that scroll back.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -732,26 +737,60 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
     else if (d.type === 'oide-apply-style') applyStyle(d);
-    else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(Math.max(0, d.x), Math.max(0, d.y));
+    else if (d.type === 'oide-scroll-sync') scrollSync = d.on === true;
+    else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(scrollPx(d.x), scrollPx(d.y));
   });
-  // The page's scroll position, so a preview reloaded with new edits opens where the user was
-  // (oide-scroll, at most every 150 ms), and oide-scroll-to puts it back: tried again for a
-  // second, as a React design renders (and grows tall enough) after load.
+  // The page's scroll position (oide-scroll): a preview reloaded with new edits opens where the user
+  // was, and Compare › Visual scrolls the other version's frame with it. At most every 150 ms; once per
+  // animation frame while the parent has turned scroll sync on (oide-scroll-sync), so the two frames
+  // move together. oide-scroll-to puts the page there: instantly (a page with scroll-behavior: smooth
+  // would animate, post its in-between offsets and pull the other frame back), tried again for a
+  // second as a React design renders (and grows tall enough) after load. An offset it was asked for is
+  // not posted back, and the person's own scroll, or a newer oide-scroll-to, stops the retries.
+  var scrollSync = false;
   var scrollTimer = null;
-  window.addEventListener('scroll', function () {
-    if (scrollTimer) return;
-    scrollTimer = setTimeout(function () {
-      scrollTimer = null;
-      post({ type: 'oide-scroll', x: Math.max(0, Math.round(window.scrollX || 0)), y: Math.max(0, Math.round(window.scrollY || 0)) });
-    }, 150);
-  });
+  var scrollQueued = false;
+  var applied = null;
+  var setting = false;
+  var scrollGen = 0;
+  function scrollPx(v) { return Math.max(0, Math.min(10000000, Math.round(v))); }
+  function scrollPos() { return { x: scrollPx(window.scrollX || 0), y: scrollPx(window.scrollY || 0) }; }
+  function scrollIsOurs(at) { return !!applied && Math.abs(applied.x - at.x) < 2 && Math.abs(applied.y - at.y) < 2; }
+  function scrollNow(x, y) {
+    setting = true;
+    try { window.scrollTo({ left: x, top: y, behavior: 'instant' }); } catch (e) {
+      try { window.scrollTo(x, y); } catch (e2) { /* old engine */ }
+    }
+    setting = false;
+    applied = scrollPos();
+  }
   function scrollBack(x, y) {
+    var gen = ++scrollGen;
     var tries = 0;
     (function go() {
-      window.scrollTo(x, y);
+      if (gen !== scrollGen) return;
+      scrollNow(x, y);
       if (++tries < 10 && (Math.abs((window.scrollY || 0) - y) > 1 || Math.abs((window.scrollX || 0) - x) > 1)) setTimeout(go, 100);
     })();
   }
+  function reportScroll() {
+    scrollTimer = null;
+    scrollQueued = false;
+    var at = scrollPos();
+    if (!scrollIsOurs(at)) post({ type: 'oide-scroll', x: at.x, y: at.y });
+  }
+  window.addEventListener('scroll', function () {
+    if (setting || scrollIsOurs(scrollPos())) return;
+    // The person scrolled: no scroll-back in progress moves the page again.
+    applied = null;
+    scrollGen++;
+    if (scrollSync) {
+      if (scrollQueued) return;
+      scrollQueued = true;
+      if (window.requestAnimationFrame) window.requestAnimationFrame(reportScroll);
+      else setTimeout(reportScroll, 16);
+    } else if (!scrollTimer) scrollTimer = setTimeout(reportScroll, 150);
+  });
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('pointerdown', swallow, true);
   document.addEventListener('mousedown', swallow, true);

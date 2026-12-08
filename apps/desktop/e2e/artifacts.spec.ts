@@ -282,6 +282,67 @@ test('History shows a past version as it looked: a multi-file version with its C
   await page.screenshot({ path: join(shots, 'artifact-history-react.png') });
 });
 
+test("Compare › Visual renders two versions of a React design side by side and overlaid, with synced scroll", async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const jsx = (text: string, bg: string, pad: number) =>
+      `export default function App() {
+  return (
+    <main style={{ background: '${bg}', padding: ${pad}, minHeight: 2400, fontFamily: 'sans-serif' }}>
+      <h1>${text}</h1>
+      <p>Plans for every team.</p>
+    </main>
+  );
+}
+`;
+    const app = (await oide.invoke('artifacts.create', { title: 'E2E compare react', kind: 'design', location: 'app-data', content: jsx('Pricing, tight', 'rgb(240, 240, 255)', 8) })) as { id: string; entry: string };
+    if (!/\.jsx$/.test(app.entry)) throw new Error(`expected a React entry, got ${app.entry}`);
+    await oide.invoke('artifacts.save', { id: app.id, content: jsx('Pricing, roomy', 'rgb(255, 244, 230)', 48) });
+  });
+
+  await page.getByRole('button', { name: /E2E compare react/ }).first().click();
+  await page.getByRole('complementary', { name: 'Artifact details' }).getByRole('button', { name: 'Compare versions' }).click();
+  const viewer = page.getByRole('region', { name: /E2E compare react \(open\)/ });
+  await expect(viewer.getByRole('radiogroup', { name: 'Compare as' }).getByRole('radio', { name: 'Visual' })).toHaveAttribute('aria-checked', 'true');
+  const from = viewer.getByTitle('Preview of E2E compare react, v1');
+  const to = viewer.getByTitle('Preview of E2E compare react, v2');
+  await expect(from).toHaveAttribute('src', /__oide\/v\/1\/index\.html$/);
+  await expect(to).toHaveAttribute('src', /__oide\/v\/2\/index\.html$/);
+  await expect(viewer.frameLocator('iframe[title$=", v1"]').getByRole('heading', { name: 'Pricing, tight' })).toBeVisible({ timeout: 20_000 });
+  await expect(viewer.frameLocator('iframe[title$=", v2"]').getByRole('heading', { name: 'Pricing, roomy' })).toBeVisible({ timeout: 20_000 });
+  await expect(viewer.getByText("can't be previewed here")).toHaveCount(0);
+
+  // Synced scroll: scrolling v1 scrolls v2 to the same offset, also on pages with smooth scrolling
+  // (the follower jumps; it does not animate and pull the page the person scrolls back).
+  const frameOf = (path: string) => page.frames().find((f) => f.url().includes(path))!;
+  const scrollOf = (path: string) => frameOf(path).evaluate(() => window.scrollY);
+  for (const path of ['/__oide/v/1/', '/__oide/v/2/']) await frameOf(path).evaluate(() => void (document.documentElement.style.scrollBehavior = 'smooth'));
+  await from.hover();
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => scrollOf('/__oide/v/1/')).toBeGreaterThan(100);
+  await expect.poll(async () => Math.abs((await scrollOf('/__oide/v/2/')) - (await scrollOf('/__oide/v/1/')))).toBeLessThan(2);
+  const scrolled = await scrollOf('/__oide/v/1/');
+  await page.waitForTimeout(1000);
+  expect(await scrollOf('/__oide/v/1/')).toBe(scrolled);
+  expect(await scrollOf('/__oide/v/2/')).toBe(scrolled);
+  await page.mouse.wheel(0, -600);
+  await expect.poll(() => scrollOf('/__oide/v/2/')).toBe(0);
+  await page.screenshot({ path: join(shots, 'artifact-compare-visual-side.png') });
+
+  await viewer.getByRole('radio', { name: 'Overlay' }).click();
+  const divider = viewer.getByRole('slider', { name: 'Overlay divider' });
+  await divider.focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await expect(divider).toHaveAttribute('aria-valuenow', '40');
+  await page.screenshot({ path: join(shots, 'artifact-compare-visual-overlay.png') });
+
+  await viewer.getByRole('radiogroup', { name: 'Compare as' }).getByRole('radio', { name: 'Code' }).click();
+  await expect(viewer.getByTestId('artifact-version-diff')).toBeVisible();
+});
+
 test('point and comment: pick an element in the design preview and queue the comment for the agent', async () => {
   const { page } = ctx;
   await openArtifacts(page);

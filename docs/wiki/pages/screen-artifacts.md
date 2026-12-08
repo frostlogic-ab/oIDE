@@ -341,7 +341,27 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   nothing selected the panel shows the design's [Styles](#styles-and-variables).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
-  lines" count. Whiteboard JSON is pretty-printed first so the diff is per property.
+  lines" count. Whiteboard JSON is pretty-printed first so the diff is per property. Docs and
+  whiteboards have only this diff (boards have their own History, never this view).
+  - **Designs: Visual | Code** (`Compare as` radio group; not extension types, and only with two
+    versions or more). A design's Compare opens on **Visual** (`VisualCompare.tsx`): the From and To
+    versions as two live `DesignFrame`s, each on its read-only versioned preview URL
+    (`artifacts.previewUrl { id, version }`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)),
+    so React and multi-file versions render as they looked. Labels say who wrote each ("From v3 · edited
+    by you", "To v5 · Retry policy agent", `versionShortLabel`). The page is laid out at the Preview's
+    **Size** (the switch on the Preview toolbar; Fit by default); the frames never ask "Allow this site?" (the Preview does).
+    **Layout: Side by side | Overlay.** Overlay stacks the two in one box, From left of a draggable
+    divider (`role="slider"`, "Overlay divider") and To right of it; with the divider focused ← / →
+    move it by 5%, Home / End to the edges. Switching layout keeps the same frames (no reload).
+    **Synced scroll**: scrolling one frame scrolls the other to the same offset in CSS pixels (the
+    picker script's `oide-scroll` / `oide-scroll-to`, see [Data flow](#data-flow)); a frame that
+    (re)loads joins at the last offset.
+  - **Code** is the diff above. "Your unsaved changes" is offered only in Code (Visual compares
+    saved versions): Compare opened on a draft (the conflict banner's Compare) opens on Code, and switching
+    to Visual with a draft side compares that version with the latest instead.
+  - Every "Compare" / "See changes" click (History's "Compare versions", the conflict and "Updated
+    by" banners, a History conversation's Compare, "Wrote v12–v15") opens Compare afresh, so a
+    design's opens on Visual even when Code was showing.
 
 ### Select and Design panel
 
@@ -741,6 +761,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Whiteboard › Turn into a design… | `whiteboardPng(saved JSON)`, then `artifacts.create({ title: '<whiteboard> design', kind: 'design', projectId, location, from: 'whiteboard' })` and `artifacts.startAgent({ id, projectId, text: whiteboardBrief(…), attachments: [png] })`; opened the same way |
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
 | Design check | Screen → frame: `{ type: 'oide-check', id }` (a new id per click) and `{ type: 'oide-highlight', selector }` (`null` clears). Frame → screen: `oide-check-result` (`id`, page, at most 100 findings of rule, selector, tag, text and numbers, `truncated`, viewport). Counts only from the preview frame's own window, for the pending check's id, when it parses with `PreviewPickerMessage`; a late, foreign or malformed result is dropped |
+| Compare › Visual scroll sync (design) | Screen → each frame on `oide-picker-ready`: `{ type: 'oide-scroll-sync', on: true }`, then `{ type: 'oide-scroll-to', x, y }` with the last offset either frame reported. Frame → screen: `oide-scroll` (`x`, `y`: the document's scroll offset in CSS pixels, 0 to 10,000,000; once per animation frame while sync is on, the same message the [draft preview](#data-flow) keeps across reloads), which the screen sends to the other frame as `oide-scroll-to`. The frame scrolls there instantly whatever the page's `scroll-behavior` (a smooth scroll would post its in-between offsets and pull the other frame back), and does not post back an offset it was scrolled to. Counts only from one of the two frames' own windows and when it parses with `PreviewPickerMessage`; used only to scroll the other frame |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
 | Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'; a design pin made at a fixed Size adds its width after where it points: "1. index.html › \`main > h2\` (at 390px) ("Pricing…"): …"), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
@@ -961,7 +982,9 @@ composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `re
 keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
 390px and reports `artifact_preview_size`, a narrow pane scales it and says so, the choice survives
 Code and back, the arrow keys move it, a pick in a scaled frame places the form on the element and
-the pin records 390; no Size for docs); starting the agent (intro, mode and model
+the pin records 390; no Size for docs); History on a design: a conversation's Compare opens Visual
+on that conversation's versions (`__oide/v/3/…`, `__oide/v/4/…`), reports `artifact_compare_opened`
+(`visual`, then `code` on the switch), and another row's Compare opens Visual again; starting the agent (intro, mode and model
 picked, `artifacts.startAgent` with text, mode and model, the panel switching to the agent,
 `artifact_agent_message` with `feedback: 0`), `needs_project` answered with "Run the agent under";
 with an agent: the transcript region and its `agents.events` page, Compact through the dialog,
@@ -1044,7 +1067,13 @@ nor carried over, focus in the open view; React design: saved version by URL, a 
 by its versioned URL and Back to latest, a notice when main serves no URL for it, never `srcdoc`), `Editors.test.tsx` (Monaco, Excalidraw and the diff editor stubbed: doc
 edit with live preview saved as v2 with `baseVersion`, agent write loaded with "Updated by",
 conflict banner with Compare / Keep mine / Use theirs, a `conflict` save error, whiteboard dirty
-tracking and reload, rename, delete with confirm, compare from History; **several files**: the tree
+tracking and reload, rename, delete with confirm, compare from History; **Compare › Visual**: a
+design's Compare opens on Visual with two frames on the From and To versions' URLs
+(`__oide/v/1/…`, `__oide/v/2/…`) and their labels, the selects swap them, Code shows the diff; Overlay's
+divider moves 5% per ← / → (and the From frame's clip with it) without reloading the frames; scroll
+from one frame reaches the other, a loading frame joins at the last offset, malformed or foreign
+messages move nothing; "Your unsaved changes" only in Code; the conflict banner's Compare opens on
+Code; docs and whiteboards keep the diff with no Visual switch and no frames; **several files**: the tree
 with "Opens on", another file saved with `writeFiles` and `baseVersion`, the discard confirm, entry
 saves through `writeFiles`, another file's agent write taken quietly vs a conflict with Keep mine,
 reload and Use theirs, an image as a data URL, Open on this page; a first retrieval landing while
@@ -1059,7 +1088,10 @@ reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, can
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
 `apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
 claude.ai link import, then back on create it makes a doc that is edited in Monaco and saved as v2; draw on a whiteboard in the
-packaged-CSP build and save v2 with bundled fonts and no CSP violations. E2E `apps/desktop/e2e/board-header.spec.ts`
+packaged-CSP build and save v2 with bundled fonts and no CSP violations; Compare › Visual on a React
+design with two versions renders both (`__oide/v/1/…`, `__oide/v/2/…`), scrolling one frame scrolls the
+other and both stay put on pages with `scroll-behavior: smooth`, Overlay's divider moves with ←, and Code shows the diff (screenshots `artifact-compare-visual-side.png`,
+`artifact-compare-visual-overlay.png`). E2E `apps/desktop/e2e/board-header.spec.ts`
 (1280×800, Agent panel open): a board's header is two rows, every row-1 control on the row's vertical
 centre (±2px), the strip right under it; Autopilot's line and an open card panel change neither row 1
 nor the header's height; `/` focuses Search cards; a doc's header has the same row height with Back and

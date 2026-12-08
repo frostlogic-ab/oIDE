@@ -76,6 +76,7 @@ import {
   validateContent,
   validateTitle,
   versionLabel,
+  versionShortLabel,
 } from './model';
 
 const now = 1_800_000_000_000;
@@ -115,6 +116,13 @@ describe('artifacts model', () => {
     expect(versionLabel({ version: 3, ts: now, author: 'agent:a1', note: 'Added a focus view' }, t, now)).toMatch(/^v3 · Window shell layout agent · added a focus view · /);
     // A card that followed its agent: oIDE moved it.
     expect(versionLabel({ version: 5, ts: now, author: 'oide', note: 'Moved "Fix login" to In review' }, t, now)).toMatch(/^v5 · oIDE · moved "Fix login" to In review · /);
+  });
+
+  it('labels versions short (who wrote it, no note or time) for Compare › Visual', () => {
+    const t = (id: string) => (id === 'a1' ? 'Window shell layout' : undefined);
+    expect(versionShortLabel({ version: 3, author: 'user' }, t)).toBe('v3 · edited by you');
+    expect(versionShortLabel({ version: 5, author: 'agent:a1' }, t)).toBe('v5 · Window shell layout agent');
+    expect(versionShortLabel({ version: 6, author: 'agent:gone' }, t)).toBe('v6 · gone agent');
   });
 
   it('only treats https claude.ai links as claude.ai', () => {

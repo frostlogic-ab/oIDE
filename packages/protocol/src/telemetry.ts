@@ -1125,6 +1125,12 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  artifact_compare_opened: def({
+    from: 'renderer',
+    question:
+      "Do people review an artifact's versions by looking at them (Compare › Visual: a design's two versions rendered side by side or overlaid) or by reading the code diff, and for which kinds of artifact?",
+    props: z.object({ view: z.enum(['visual', 'code']), kind: ArtifactKind }),
+  }),
   artifact_variants: def({
     from: 'renderer',
     question:

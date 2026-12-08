@@ -373,7 +373,7 @@ describe('picker: scroll kept across a reload of the preview', () => {
     vi.useFakeTimers();
     try {
       const p = pickerPage(PAGE);
-      const scrollTo = vi.fn((x: number, y: number) => Object.assign(p.win, { scrollX: x, scrollY: y }));
+      const scrollTo = vi.fn((o: { left: number; top: number }) => Object.assign(p.win, { scrollX: o.left, scrollY: o.top }));
       Object.assign(p.win, { scrollTo, scrollX: 0, scrollY: 640 });
       p.win.dispatchEvent(new p.win.Event('scroll'));
       p.win.dispatchEvent(new p.win.Event('scroll'));
@@ -382,7 +382,7 @@ describe('picker: scroll kept across a reload of the preview', () => {
       expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 640 }]);
       expect(PreviewPickerMessage.safeParse(p.last('oide-scroll')).success).toBe(true);
       p.send({ type: 'oide-scroll-to', x: 0, y: 320 });
-      expect(scrollTo).toHaveBeenCalledWith(0, 320);
+      expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 320, behavior: 'instant' });
       // Junk is ignored.
       p.send({ type: 'oide-scroll-to', x: 'a', y: 1 });
       expect(scrollTo).toHaveBeenCalledTimes(1);
@@ -741,6 +741,120 @@ describe('ARTIFACT_CSP (ADR 0015)', () => {
     for (const d of ['default-src', 'connect-src', 'frame-src', 'worker-src', 'form-action', 'base-uri']) {
       expect(directives.get(d)).toEqual(["'none'"]);
     }
+  });
+});
+
+describe('picker: synced scroll (Compare › Visual)', () => {
+  type ScrollToArgs = [ScrollToOptions] | [number, number];
+  interface ScrollToOptions {
+    left?: number;
+    top?: number;
+    behavior?: string;
+  }
+  /**
+   * jsdom does not scroll: scrollTo and a user scroll set scrollX / scrollY on the window, clamped to
+   * `page.maxY` (how far the page can scroll; a React design grows after load). With `smooth` (the
+   * page's `scroll-behavior: smooth`), scrollTo without `behavior: 'instant'` animates as a browser
+   * does: it returns at once and the offset moves in steps on later frames.
+   */
+  function scrollable(p: ReturnType<typeof pickerPage>, smooth = false) {
+    const w = p.win as unknown as { scrollX: number; scrollY: number; scrollTo: (...a: ScrollToArgs) => void };
+    const page = { maxY: 100_000 };
+    let at = { x: 0, y: 0 };
+    Object.defineProperty(w, 'scrollX', { get: () => at.x });
+    Object.defineProperty(w, 'scrollY', { get: () => at.y });
+    const scroll = (x: number, y: number) => {
+      at = { x, y: Math.min(y, page.maxY) };
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+    };
+    const scrollTo = vi.fn((...a: ScrollToArgs) => {
+      const [x, y, behavior] = typeof a[0] === 'object' ? [a[0].left ?? at.x, a[0].top ?? at.y, a[0].behavior] : [a[0], a[1] as number, undefined];
+      if (!smooth || behavior === 'instant') return scroll(x, y);
+      const from = at.y;
+      [1, 2, 3, 4].forEach((step) => setTimeout(() => scroll(x, from + ((y - from) * step) / 4), step * 50));
+    });
+    w.scrollTo = scrollTo;
+    return { scroll, scrollTo, page, y: () => at.y };
+  }
+  const to = (x: number, y: number) => ({ left: x, top: y, behavior: 'instant' });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('reports every 150 ms by default, and every animation frame once the parent turns sync on', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    s.scroll(0, 120);
+    await wait(40);
+    expect(p.of('oide-scroll')).toEqual([]);
+    await wait(200);
+    expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 120 }]);
+    p.send({ type: 'oide-scroll-sync', on: true });
+    s.scroll(0, 300);
+    await wait(60);
+    expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 300 });
+    expect(PreviewPickerMessage.safeParse(p.last('oide-scroll')).success).toBe(true);
+  });
+
+  it('scrolls instantly to the offset the parent sends without posting it back; junk is ignored', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    p.send({ type: 'oide-scroll-sync', on: true });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 500 });
+    expect(s.scrollTo).toHaveBeenLastCalledWith(to(0, 500));
+    await wait(200);
+    expect(p.of('oide-scroll')).toEqual([]);
+    p.send({ type: 'oide-scroll-to', x: 'a', y: -20 });
+    expect(s.scrollTo).toHaveBeenCalledTimes(1);
+    // The person scrolls on from there: that is posted.
+    s.scroll(0, 640);
+    await wait(60);
+    expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 640 });
+  });
+
+  it('scrolls instantly on a page with scroll-behavior: smooth, so no in-between offset is posted back', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p, true);
+    p.send({ type: 'oide-scroll-sync', on: true });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 600 });
+    await wait(300);
+    expect(s.y()).toBe(600);
+    expect(p.of('oide-scroll')).toEqual([]);
+  });
+
+  it('keeps trying while the page grows, until the person scrolls or a newer offset comes', async () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    s.page.maxY = 300;
+    p.send({ type: 'oide-scroll-to', x: 0, y: 900 });
+    expect(s.y()).toBe(300);
+    s.page.maxY = 2000;
+    await wait(150);
+    expect(s.y()).toBe(900);
+    // Still too short: the person scrolls meanwhile, and is not pulled back.
+    s.page.maxY = 300;
+    p.send({ type: 'oide-scroll-to', x: 0, y: 1500 });
+    s.scroll(0, 100);
+    s.page.maxY = 2000;
+    await wait(250);
+    expect(s.y()).toBe(100);
+    // A newer offset replaces an older one still being tried.
+    s.page.maxY = 300;
+    p.send({ type: 'oide-scroll-to', x: 0, y: 1500 });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 50 });
+    s.page.maxY = 2000;
+    await wait(250);
+    expect(s.y()).toBe(50);
+    expect(p.of('oide-scroll')).toEqual([{ type: 'oide-scroll', x: 0, y: 100 }]);
+  });
+
+  it('falls back to scrollTo(x, y) where the options form throws (old engines)', () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    s.scrollTo.mockImplementationOnce(() => {
+      throw new TypeError('no options');
+    });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 220 });
+    expect(s.scrollTo).toHaveBeenLastCalledWith(0, 220);
+    expect(s.y()).toBe(220);
   });
 });
 

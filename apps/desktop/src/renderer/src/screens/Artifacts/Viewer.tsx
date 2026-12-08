@@ -7,7 +7,9 @@
  * - design: Preview is the sandboxed frame of the saved version (reloads when you save); Code is
  *   Monaco (HTML).
  * - whiteboard: the embedded Excalidraw editor.
- * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits.
+ * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits; a design's
+ * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side or
+ * overlaid), with a Visual | Code switch (Visual compares saved versions: your unsaved edits are only offered in Code).
  * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
  * preview and pins a note for the agent; Select inspects an element in the Design panel
  * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
@@ -35,7 +37,7 @@ import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactM
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
-import { trackArtifactPreviewSize, trackArtifactVariants, trackDesignEdit } from '../../lib/telemetry';
+import { trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackDesignEdit } from '../../lib/telemetry';
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
@@ -58,6 +60,7 @@ import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
+import { VisualCompare } from './VisualCompare';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import { startDesign } from './startDesign';
 import { Variations } from './Variations';
@@ -80,6 +83,7 @@ import {
   validateContent,
   variantsOf,
   versionLabel,
+  versionShortLabel,
   whiteboardBrief,
   type DesignVariant,
   type FrameFit,
@@ -201,6 +205,8 @@ export function Viewer({
   const [compare, setCompare] = useState<{ from: CompareSide; to: CompareSide } | null>(
     initialCompare ?? null,
   );
+  /** Bumped by each "Compare" / "See changes" click: Compare opens afresh (a design's on Visual). */
+  const [compareKey, setCompareKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -491,6 +497,7 @@ export function Viewer({
 
   const openCompare = (sides: { from: CompareSide; to: CompareSide }) => {
     setCompare(sides);
+    setCompareKey((k) => k + 1);
     setMode('compare');
   };
 
@@ -936,11 +943,14 @@ export function Viewer({
           )}
           {view === 'compare' && (
             <Compare
+              key={compareKey}
               detail={detail}
               draft={dirty ? draft : null}
               sides={compare}
               onSides={setCompare}
               agentTitle={agentTitle}
+              visual={kind === 'design' && !extType}
+              width={sizeWidth}
             />
           )}
         </Suspense>
@@ -1279,10 +1289,26 @@ interface CompareProps {
   sides: { from: CompareSide; to: CompareSide } | null;
   onSides: (s: { from: CompareSide; to: CompareSide }) => void;
   agentTitle: (id: string) => string | undefined;
+  /** A design (not an extension type): offer Visual, and open on it. */
+  visual: boolean;
+  /** The Preview's Size as a CSS width (undefined: Fit), for Visual's frames. */
+  width: number | undefined;
 }
 
-/** Pick two versions (or a version and your draft) and diff them. */
-function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
+type CompareView = 'visual' | 'code';
+
+/** Two saved versions to render (Visual compares saved versions): a draft side becomes the latest version. */
+function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number): { from: number; to: number } {
+  if (s.from !== 'draft' && s.to !== 'draft') return { from: s.from, to: s.to };
+  const saved = s.from !== 'draft' ? s.from : s.to !== 'draft' ? s.to : undefined;
+  return saved !== undefined && saved !== latest ? { from: saved, to: latest } : { from: Math.max(1, latest - 1), to: latest };
+}
+
+/**
+ * Pick two versions (or a version and your draft) and diff them; a design shows them rendered first
+ * (Visual), with a Visual | Code switch.
+ */
+function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: CompareProps) {
   const { meta, versions } = detail;
   const latest = meta.version;
   const fallback = useMemo<{ from: CompareSide; to: CompareSide }>(
@@ -1296,6 +1322,25 @@ function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<{ additions: number; deletions: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // Visual needs two saved versions; it opens there unless asked to compare your unsaved changes.
+  const canVisual = visual && versions.length >= 2;
+  const [view, setViewState] = useState<CompareView>(() => (canVisual && !(sides && (sides.from === 'draft' || sides.to === 'draft')) ? 'visual' : 'code'));
+  const shown: CompareView = canVisual ? view : 'code';
+  useEffect(() => {
+    trackArtifactCompareOpened(shown, meta.kind);
+    // Once per Compare opened; switches are counted in setView.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const setView = (v: CompareView) => {
+    if (v === shown) return;
+    setViewState(v);
+    setStats(null);
+    trackArtifactCompareOpened(v, meta.kind);
+    // Visual compares saved versions only: a draft side becomes the latest version.
+    if (v === 'visual' && (cur.from === 'draft' || cur.to === 'draft')) onSides(servedSides(cur, latest));
+  };
+  const isVisual = shown === 'visual';
+  const sidesShown: { from: CompareSide; to: CompareSide } = isVisual ? servedSides(cur, latest) : cur;
 
   const textOf = (s: CompareSide): string | undefined =>
     s === 'draft' ? (draft ?? undefined) : s === latest ? detail.content : texts[String(s)];
@@ -1303,7 +1348,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
   useEffect(() => {
     let live = true;
     setFailed(null);
-    for (const s of [cur.from, cur.to]) {
+    for (const s of [sidesShown.from, sidesShown.to]) {
       if (s === 'draft' || s === latest || texts[String(s)] !== undefined) continue;
       oide
         .invoke('artifacts.readVersion', { id: meta.id, version: s })
@@ -1315,7 +1360,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
     };
     // texts is a cache; re-running on it would refetch nothing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur.from, cur.to, latest, meta.id]);
+  }, [sidesShown.from, sidesShown.to, latest, meta.id]);
 
   if (versions.length < 2 && draft === null) {
     return (
@@ -1326,36 +1371,53 @@ function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
   }
 
   const options = [
-    ...(draft !== null ? [{ value: 'draft', label: 'Your unsaved changes' }] : []),
+    ...(draft !== null && !isVisual ? [{ value: 'draft', label: 'Your unsaved changes' }] : []),
     ...versions.map((v) => ({ value: String(v.version), label: versionLabel(v, agentTitle) })),
   ];
   const parse = (v: string): CompareSide => (v === 'draft' ? 'draft' : Number(v));
   const name = (s: CompareSide) => (s === 'draft' ? 'your changes' : `v${s}`);
-  const a = textOf(cur.from);
-  const b = textOf(cur.to);
+  const a = textOf(sidesShown.from);
+  const b = textOf(sidesShown.to);
+  const short = (n: number) => {
+    const v = versions.find((x) => x.version === n);
+    return v ? versionShortLabel(v, agentTitle) : `v${n}`;
+  };
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
       <div className="flex items-end gap-3 flex-wrap">
+        {canVisual && (
+          <div className="pb-0.5">
+            <SegmentedControl
+              label="Compare as"
+              options={[
+                { value: 'visual', label: 'Visual' },
+                { value: 'code', label: 'Code' },
+              ]}
+              value={shown}
+              onChange={setView}
+            />
+          </div>
+        )}
         <Select
           label="From"
           size={28}
           options={options}
-          value={String(cur.from)}
-          onChange={(e) => onSides({ ...cur, from: parse(e.target.value) })}
+          value={String(sidesShown.from)}
+          onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
           containerClassName="min-w-[240px]"
         />
         <Select
           label="To"
           size={28}
           options={options}
-          value={String(cur.to)}
-          onChange={(e) => onSides({ ...cur, to: parse(e.target.value) })}
+          value={String(sidesShown.to)}
+          onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
           containerClassName="min-w-[240px]"
         />
         <span className="text-[12.5px] text-ink-3 pb-2" aria-live="polite">
-          Comparing {name(cur.from)} with {name(cur.to)}
-          {stats && (
+          Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+          {!isVisual && stats && (
             <>
               {' · '}
               <DiffStat additions={stats.additions} deletions={stats.deletions} />
@@ -1364,7 +1426,15 @@ function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
           )}
         </span>
       </div>
-      {failed ? (
+      {isVisual && sidesShown.from !== 'draft' && sidesShown.to !== 'draft' ? (
+        <VisualCompare
+          artifactId={meta.id}
+          title={meta.title}
+          from={{ version: sidesShown.from, label: short(sidesShown.from), html: textOf(sidesShown.from) ?? '' }}
+          to={{ version: sidesShown.to, label: short(sidesShown.to), html: textOf(sidesShown.to) ?? '' }}
+          width={width}
+        />
+      ) : failed ? (
         <div role="alert" className="text-[12.5px] text-bad">
           {failed}
         </div>
@@ -1375,7 +1445,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle }: CompareProps) {
           original={contentForDiff(meta.kind, a)}
           modified={contentForDiff(meta.kind, b)}
           language={sourceLanguage(meta.kind, meta.entry)}
-          label={`Changes from ${name(cur.from)} to ${name(cur.to)}`}
+          label={`Changes from ${name(sidesShown.from)} to ${name(sidesShown.to)}`}
           onStats={setStats}
         />
       )}

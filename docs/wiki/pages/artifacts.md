@@ -356,6 +356,15 @@ and `oide-measure-end` when Alt goes up. V / C inside the frame while a tool is 
 { tool }. All of them parse with `PreviewPickerMessage` (`PreviewSelected`, `PreviewMeasure`) and count
 only from the preview frame's own window.
 
+The same scroll messages carry **Compare › Visual's synced scroll** ([screen-artifacts](screen-artifacts.md)):
+`{ type: 'oide-scroll-sync', on }` makes the page report `oide-scroll` { x, y } (CSS pixels, rounded and
+clamped to 0..10,000,000) once per animation frame instead of every 150 ms. `{ type: 'oide-scroll-to', x, y }`
+(junk ignored) scrolls there at once (`behavior: 'instant'`, so a page with `scroll-behavior: smooth` does not
+animate and post its in-between offsets; `scrollTo(x, y)` where the options form throws), tries again every
+100 ms for a second while the page is too short (a React design renders after load), and never posts back an
+offset it was asked for, so two frames never chase each other. The person's own scroll, or a newer
+`oide-scroll-to`, stops those retries. `PreviewScroll` parses `oide-scroll`.
+
 **Design checks** (the same script; Preview › Check in [screen-artifacts](screen-artifacts.md)):
 `{ type: 'oide-check', id }` runs a bounded rule set on the page at the frame's current width (no new
 script, no network) and answers `{ type: 'oide-check-result', id, page, findings, truncated, viewport }`.
