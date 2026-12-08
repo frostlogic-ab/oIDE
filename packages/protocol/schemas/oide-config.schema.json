@@ -36,6 +36,44 @@
       "items": {
         "type": "string"
       }
+    },
+    "designRules": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "const": "artifact"
+            },
+            "artifactId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "source",
+            "artifactId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "const": "project_file"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "path"
+          ]
+        }
+      ]
     }
   }
 }
