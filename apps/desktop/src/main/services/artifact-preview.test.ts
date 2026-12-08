@@ -39,6 +39,10 @@ const store = {
     return d;
   },
   read: async (id: string) => ({ meta: metas[id]!, content: SOURCE }),
+  readFile: async (id: string, path: string) => {
+    if (id === 'h1' && path === 'variants/bold.jsx') return { encoding: 'utf8', data: 'export default () => <p>Bold</p>;' };
+    throw new Error(`Unknown artifact file ${path}`);
+  },
   files: async (id: string) =>
     id === 'r1'
       ? [
@@ -48,6 +52,16 @@ const store = {
         ]
       : [{ path: 'index.html', size: 8, text: true }],
 } as unknown as ArtifactStore;
+
+describe('React variation preview page (artifacts.md › Variations)', () => {
+  it('generates the page for variants/<name>.jsx at variants/<name>.jsx.html, and nothing for other paths', async () => {
+    const page = await resolveArtifactRequest(store, 'oide-artifact://h1/variants/bold.jsx.html', runtime);
+    expect(page && 'body' in page && page.body).toBe(reactPreviewPage('export default () => <p>Bold</p>;'));
+    expect(await resolveArtifactRequest(store, 'oide-artifact://h1/variants/gone.jsx.html', runtime)).toBeNull();
+    // Only directly under variants/.
+    expect(await resolveArtifactRequest(store, 'oide-artifact://h1/variants/a/b.jsx.html', runtime)).toBeNull();
+  });
+});
 
 describe('React design preview page', () => {
   it('embeds the source as JSON that no source text can break out of', () => {

@@ -1131,6 +1131,12 @@ export const TELEMETRY_EVENTS = {
       "Do people review an artifact's versions by looking at them (Compare › Visual: a design's two versions rendered side by side or overlaid) or by reading the code diff, and for which kinds of artifact?",
     props: z.object({ view: z.enum(['visual', 'code']), kind: ArtifactKind }),
   }),
+  artifact_variants: def({
+    from: 'renderer',
+    question:
+      'Do people explore design variations (Agent panel › Explore variations…), and do they pick one (Use this one) or throw them away (Discard)? How many variations are there to choose from?',
+    props: z.object({ action: z.enum(['requested', 'used', 'discarded']), count: CountBucket }),
+  }),
   design_canvas_opened: def({
     from: 'renderer',
     question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",

@@ -40,6 +40,11 @@ import {
   findingDetail,
   findingPin,
   frameFit,
+  promotePlan,
+  rebaseRefs,
+  variantBlurb,
+  variantsOf,
+  variationsPrompt,
   isAgentWorking,
   nextPinNumber,
   pinWhere,
@@ -475,6 +480,145 @@ describe('design checks', () => {
     expect(buildFeedbackMessage({ title: 'Pricing', version: 2, pins: [pin] })).toBe(
       ['Feedback on the preview of Pricing (v2):', '', '1. index.html › `main > p.muted` ("Fine print"): Contrast 2.8:1, needs 4.5:1.', '', 'Change the artifact to address this point.'].join('\n'),
     );
+  });
+});
+
+describe('variations (artifacts.md › Variations)', () => {
+  const paths = (...p: string[]) => p.map((path) => ({ path }));
+
+  it('variantsOf: folders with an index.html and single .html / .jsx pages under variants/, by name; the README when there is one', () => {
+    const files = paths(
+      'index.html',
+      'site.css',
+      'variants/bold/index.html',
+      'variants/bold/README.md',
+      'variants/bold/hero.png',
+      'variants/calm/index.html',
+      'variants/react.jsx',
+      'variants/react/README.md',
+      'variants/notes/README.md',
+      'variants/plain.html',
+      'variants/readme.txt',
+      'pages/variants/x/index.html',
+    );
+    expect(variantsOf(files)).toEqual([
+      { name: 'bold', page: 'variants/bold/index.html', previewPath: 'variants/bold/index.html', react: false, files: ['variants/bold/README.md', 'variants/bold/hero.png', 'variants/bold/index.html'], readme: 'variants/bold/README.md' },
+      { name: 'calm', page: 'variants/calm/index.html', previewPath: 'variants/calm/index.html', react: false, files: ['variants/calm/index.html'] },
+      { name: 'plain', page: 'variants/plain.html', previewPath: 'variants/plain.html', react: false, files: ['variants/plain.html'] },
+      { name: 'react', page: 'variants/react.jsx', previewPath: 'variants/react.jsx.html', react: true, files: ['variants/react.jsx', 'variants/react/README.md'], readme: 'variants/react/README.md' },
+    ]);
+    // No variants/ files: none (the Variations view stays hidden).
+    expect(variantsOf(paths('index.html', 'about.html', 'variants.html'))).toEqual([]);
+    // A folder's index.html wins over a single file of the same name.
+    expect(variantsOf(paths('variants/a.html', 'variants/a/index.html'))[0]).toMatchObject({ page: 'variants/a/index.html', files: ['variants/a.html', 'variants/a/index.html'] });
+    // Numbered names sort as numbers.
+    expect(variantsOf(paths('variants/v10/index.html', 'variants/v2/index.html')).map((v) => v.name)).toEqual(['v2', 'v10']);
+  });
+
+  it('variationsPrompt: the template after what is typed, with the part to replace located', () => {
+    const p = variationsPrompt('index.html');
+    expect(p.text).toBe('Make 3 distinct variations of index.html exploring <what to explore>. Keep index.html as it is.');
+    expect(p.text.slice(...p.select)).toBe('<what to explore>');
+    const q = variationsPrompt('App.jsx', 'Dark mode first.  ');
+    expect(q.text.startsWith('Dark mode first.\n\nMake 3 distinct variations of App.jsx exploring ')).toBe(true);
+    expect(q.text.slice(...q.select)).toBe('<what to explore>');
+  });
+
+  it('variantBlurb: the first line of text, without markdown, short', () => {
+    expect(variantBlurb('# Bold\n\nBig type, **high** contrast, one `CTA`.\nMore.')).toBe('Big type, high contrast, one CTA.');
+    expect(variantBlurb('# Only a heading\n')).toBe('Only a heading');
+    expect(variantBlurb('- A list item\n')).toBe('A list item');
+    expect(variantBlurb('   \n')).toBe('');
+    expect(variantBlurb('x'.repeat(300)).length).toBeLessThanOrEqual(200);
+  });
+
+  it('rebaseRefs: relative links keep pointing at the same files from the new place', () => {
+    const html = '<link href="../../site.css"><img src="hero.png"><a href="#top"></a><a href="https://x.example/a">x</a><img src="/abs.png"><a href="../../about.html?x=1#y">a</a><img src="../../../out.png">';
+    const moved = new Map([['variants/bold/hero.png', 'hero.png']]);
+    expect(rebaseRefs(html, 'variants/bold/index.html', 'index.html', moved)).toBe(
+      '<link href="site.css"><img src="hero.png"><a href="#top"></a><a href="https://x.example/a">x</a><img src="/abs.png"><a href="about.html?x=1#y">a</a><img src="../../../out.png">',
+    );
+    // CSS url() and @import; an entry in a folder.
+    expect(rebaseRefs("@import '../../base.css'; .h{background:url(bg.png)} .i{background:url( \"../../img/i.svg\" )}", 'variants/b/style.css', 'web/style.css', new Map([['variants/b/bg.png', 'web/bg.png']]))).toBe(
+      "@import '../base.css'; .h{background:url(bg.png)} .i{background:url( \"../img/i.svg\" )}",
+    );
+    // Encoded names resolve to the moved file.
+    expect(rebaseRefs('<img src="my%20pic.png">', 'variants/b/index.html', 'index.html', new Map([['variants/b/my pic.png', 'my pic.png']]))).toBe('<img src="my%20pic.png">');
+  });
+
+  it('promotePlan: the page over the entry, its other files beside it (not the README), links fixed, the variant deleted, one note', () => {
+    const [bold] = variantsOf(paths('index.html', 'site.css', 'variants/bold/index.html', 'variants/bold/README.md', 'variants/bold/hero.png', 'variants/bold/bold.css'));
+    const plan = promotePlan({
+      entry: 'index.html',
+      variant: bold!,
+      contents: {
+        'variants/bold/index.html': { encoding: 'utf8', data: '<link href="../../site.css"><link href="bold.css"><img src="hero.png">' },
+        'variants/bold/hero.png': { encoding: 'base64', data: 'iVBORw0KGgo=' },
+        'variants/bold/bold.css': { encoding: 'utf8', data: '.h{background:url(hero.png)}' },
+      },
+    });
+    expect(plan).toEqual({
+      files: [
+        { path: 'bold.css', encoding: 'utf8', data: '.h{background:url(hero.png)}' },
+        { path: 'hero.png', encoding: 'base64', data: 'iVBORw0KGgo=' },
+        { path: 'index.html', encoding: 'utf8', data: '<link href="site.css"><link href="bold.css"><img src="hero.png">' },
+      ],
+      deletes: ['variants/bold/README.md', 'variants/bold/bold.css', 'variants/bold/hero.png', 'variants/bold/index.html'],
+      note: 'Used variant bold',
+    });
+  });
+
+  it("promotePlan: a variant's file never overwrites one of the design's; it gets a free name and the links follow", () => {
+    const existing = ['index.html', 'style.css', 'about.html', 'pages/about.html', 'bold-style.css', 'variants/bold/index.html', 'variants/bold/style.css', 'variants/bold/pages/about.html', 'variants/calm/index.html'];
+    const [bold] = variantsOf(paths(...existing));
+    const plan = promotePlan({
+      entry: 'index.html',
+      variant: bold!,
+      existing,
+      contents: {
+        'variants/bold/index.html': { encoding: 'utf8', data: '<link href="../../style.css"><link href="style.css"><a href="pages/about.html">a</a>' },
+        'variants/bold/style.css': { encoding: 'utf8', data: 'h1{color:red}' },
+        'variants/bold/pages/about.html': { encoding: 'utf8', data: '<link href="../style.css"><link href="../../../style.css">' },
+      },
+    });
+    expect(plan.files).toEqual([
+      // The shared style.css stays; bold's own goes beside it (bold-style.css is taken too).
+      { path: 'index.html', encoding: 'utf8', data: '<link href="style.css"><link href="bold-style-2.css"><a href="pages/bold-about.html">a</a>' },
+      { path: 'pages/bold-about.html', encoding: 'utf8', data: '<link href="../bold-style-2.css"><link href="../style.css">' },
+      { path: 'bold-style-2.css', encoding: 'utf8', data: 'h1{color:red}' },
+    ]);
+    expect(plan.renamed).toEqual(['pages/bold-about.html', 'bold-style-2.css']);
+    // Nothing of the design's but the entry is written; the other variant is untouched.
+    expect(plan.files.map((f) => f.path).filter((p) => p !== 'index.html' && existing.includes(p))).toEqual([]);
+    expect(plan.deletes).toEqual(['variants/bold/index.html', 'variants/bold/pages/about.html', 'variants/bold/style.css']);
+    // Case-insensitive like the store; a React design's old entry is not overwritten by an HTML variant either.
+    const [h] = variantsOf(paths('App.jsx', 'Index.HTML', 'variants/h/index.html'));
+    expect(promotePlan({ entry: 'App.jsx', variant: h!, existing: ['App.jsx', 'Index.HTML', 'variants/h/index.html'], contents: { 'variants/h/index.html': { encoding: 'utf8', data: '<p/>' } } })).toMatchObject({
+      files: [{ path: 'h-index.html' }],
+      entry: 'h-index.html',
+    });
+  });
+
+  it('promotePlan: an entry in a folder, a React variant over a React entry, and a variant of the other kind becomes the entry', () => {
+    const [calm] = variantsOf(paths('web/home.html', 'variants/calm/index.html'));
+    expect(promotePlan({ entry: 'web/home.html', variant: calm!, contents: { 'variants/calm/index.html': { encoding: 'utf8', data: '<link href="../../web/site.css">' } } })).toEqual({
+      files: [{ path: 'web/home.html', encoding: 'utf8', data: '<link href="site.css">' }],
+      deletes: ['variants/calm/index.html'],
+      note: 'Used variant calm',
+    });
+    const [r] = variantsOf(paths('App.jsx', 'variants/dark.jsx', 'variants/dark/README.md'));
+    expect(promotePlan({ entry: 'App.jsx', variant: r!, contents: { 'variants/dark.jsx': { encoding: 'utf8', data: 'export default () => <p/>;' } } })).toEqual({
+      files: [{ path: 'App.jsx', encoding: 'utf8', data: 'export default () => <p/>;' }],
+      deletes: ['variants/dark.jsx', 'variants/dark/README.md'],
+      note: 'Used variant dark',
+    });
+    const [h] = variantsOf(paths('App.jsx', 'variants/html/index.html'));
+    expect(promotePlan({ entry: 'App.jsx', variant: h!, contents: { 'variants/html/index.html': { encoding: 'utf8', data: '<p>x</p>' } } })).toMatchObject({
+      files: [{ path: 'index.html', data: '<p>x</p>' }],
+      entry: 'index.html',
+    });
+    // A file that could not be read stops the plan (nothing half-written).
+    expect(() => promotePlan({ entry: 'index.html', variant: calm!, contents: {} })).toThrow(/could not be read/);
   });
 });
 
