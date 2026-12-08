@@ -20,15 +20,16 @@
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { DesignPanel, type SelectNav } from './DesignPanel';
+import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } from './DesignStyles';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
-import { findingCounts, findingPin, pinWhere, snippet, type FeedbackPin, type FrameFit } from './model';
+import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 
@@ -193,13 +194,15 @@ export interface DesignCommentPreviewProps {
   width?: number;
   /** Where the frame sits (its CSS width and scale), for the toolbar's readout. */
   onFit?: (fit: FrameFit) => void;
+  /** The Design panel's Styles tab wrote a new version (the Viewer counts it as its own). */
+  onStylesSaved?: (meta: ArtifactMeta) => void;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
@@ -221,6 +224,14 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
   const selecting = tool === 'select' && pickable;
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
   useStopOnEscape(tool !== null, () => onTool(null));
+
+  // Styles (the Design panel with nothing selected): the saved files, scanned; variable edits kept
+  // while the preview is open, and shown live in the frame (sent again on each page it loads).
+  const styleFiles = useDesignStyleFiles(meta, saved, selecting);
+  const styles = useMemo(() => (styleFiles.files ? scanDesignStyles(styleFiles.files) : null), [styleFiles.files]);
+  const rules = useRulesColours(meta, selecting);
+  const [edits, setEdits] = useState<VariableEdits>({});
+  const liveVars = useRef<Record<string, string>>({});
 
   const [check, setCheck] = useState<CheckState | null>(null);
   const [added, setAdded] = useState<ReadonlySet<number>>(() => new Set());
@@ -255,6 +266,8 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+        const vars = Object.entries(liveVars.current);
+        if (vars.length) post({ type: 'oide-set-vars', vars: vars.map(([name, value]) => ({ name, value })) });
       } else if (m.type === 'oide-check-result') {
         // Only the answer to the check that is pending; a late or unasked result is dropped.
         const c = live.current.check;
@@ -330,6 +343,18 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
   }, [check]);
   // Leaving the preview mid-check frees the toolbar's Check button.
   useEffect(() => () => onChecking?.(false), [onChecking]);
+  const setLive = useCallback(
+    (vars: Record<string, string | null>) => {
+      const next = { ...liveVars.current };
+      for (const [name, value] of Object.entries(vars)) {
+        if (value === null) delete next[name];
+        else next[name] = value;
+      }
+      liveVars.current = next;
+      post({ type: 'oide-set-vars', vars: Object.entries(vars).map(([name, value]) => ({ name, value })) });
+    },
+    [post],
+  );
   const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
   const addFindings = (indexes: readonly number[]) => {
     if (check?.status !== 'done') return;
@@ -396,7 +421,28 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
               : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
       </span>
     </div>
-    {selecting && <DesignPanel selection={selection} measure={measure} onNav={nav} />}
+    {selecting && (
+      <DesignPanel
+        selection={selection}
+        measure={measure}
+        onNav={nav}
+        styles={styles}
+        stylesTab={
+          <StylesTab
+            meta={meta}
+            files={styleFiles.files}
+            version={styleFiles.version}
+            styles={styles}
+            rules={rules}
+            edits={edits}
+            onEdits={setEdits}
+            onLive={setLive}
+            onSaved={(next) => onStylesSaved?.(next)}
+            blocked={dirty ? 'Save or discard your changes in Code first.' : undefined}
+          />
+        }
+      />
+    )}
     </div>
   );
 }

@@ -406,6 +406,20 @@ describe('picker: Select tool and measure', () => {
     p.click('h2');
     expect(p.posted).toHaveLength(n);
   });
+
+  it('oide-set-vars sets and removes custom properties on the root only, and refuses anything else', () => {
+    const p = pickerPage(PAGE);
+    const root = (p.doc as unknown as { documentElement: { style: CSSStyleDeclaration } }).documentElement.style;
+    p.send({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }, { name: 'color', value: 'red' }, { name: '--x', value: 'red; background: url(x)' }, { name: '--y', value: 'x'.repeat(201) }, null] });
+    expect(root.getPropertyValue('--accent')).toBe('#FF0000');
+    expect(root.getPropertyValue('color')).toBe('');
+    expect(root.getPropertyValue('--x')).toBe('');
+    expect(root.getPropertyValue('--y')).toBe('');
+    p.send({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] });
+    expect(root.getPropertyValue('--accent')).toBe('');
+    // Nothing is posted back.
+    expect(p.posted.map((m) => (m as { type: string }).type)).toEqual(['oide-picker-ready']);
+  });
 });
 
 describe('resolveArtifactRequest', () => {

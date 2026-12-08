@@ -160,6 +160,15 @@ export function trackDesignSelect(action: 'select' | 'measure' | 'copy_css' | 'c
   send({ type: 'event', name: 'design_select_used', props: { action } });
 }
 
+/**
+ * The Design panel's Styles tab: variable edits saved (`edit_var`) or a colour made into a variable
+ * (`make_var`). Never the names, values, colours or the design.
+ */
+export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_styles_action', props: { action } });
+}
+
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */
 export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_review' | 'done' | 'none', cards: number): void {
   if (!usageOn()) return;
