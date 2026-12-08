@@ -596,7 +596,7 @@ export class AgentsService {
         const entry = kind ? (typeof stored.entry === 'string' && isSafeArtifactPath(stored.entry) ? stored.entry : entryFileOf(kind)) : undefined;
         const path = entry ? resolve(r.dir, ...entry.split('/')) : undefined;
         if (path && typeof stored.fileCount === 'number' && stored.fileCount > 1) {
-          return { id, title: `${r.title} (${stored.fileCount} files; this is its entry file, the others are in the same folder)`, path };
+          return { id, title: `${r.title} (${stored.fileCount} files; this is its entry file, the others are in the same folder)`, path, ...(kind ? { kind } : {}) };
         }
         // A claude.ai import from an older oIDE that never got its content: don't hand the agent the
         // placeholder file as if it were the artifact.
@@ -610,7 +610,8 @@ export class AgentsService {
             /* unreadable: fall through with the path */
           }
         }
-        return { id, title: r.title, ...(path ? { path } : {}) };
+        // The kind picks the artifact agent's contract (a design's agent is asked to capture its pages: artifact_capture).
+        return { id, title: r.title, ...(path ? { path } : {}), ...(kind ? { kind } : {}) };
       },
     };
   }

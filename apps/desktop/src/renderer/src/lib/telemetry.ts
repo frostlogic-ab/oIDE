@@ -15,7 +15,10 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
+ * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
+ * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
@@ -25,6 +28,7 @@ import {
   memoryBucket,
   TELEMETRY_SCREENS,
   type ArtifactKind,
+  type SketchSurface,
   type TelemetryScreen,
   type TelemetryTrackInput,
   type TipId,
@@ -111,10 +115,37 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
   send({ type: 'event', name: 'artifact_agent_message', props: { kind, feedback: Math.max(0, Math.min(10_000, Math.round(feedback))), has_text: hasText } });
 }
 
+/** Attach sketch: where, how many elements (bucketed) and whether an attached sketch was edited again. Never the image or the scene. */
+export function trackSketchAttached(surface: SketchSurface, elements: number, edited: boolean): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'sketch_attached', props: { surface, elements: countBucket(elements), edited } });
+}
+
+/** A sketch with something drawn was thrown away (Discard after Esc or Cancel): where only. */
+export function trackSketchDiscarded(surface: SketchSurface): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'sketch_discarded', props: { surface } });
+}
+
 /** An answer to an artifact preview's "Allow this site?" bar (ADR 0032). Never the host. */
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile). Never the artifact. */
+export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'mobile'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_preview_size', props: { size } });
+}
+
+/**
+ * The design Preview's Select tool (Design panel): the first selection and the first measure of each
+ * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
+ */
+export function trackDesignSelect(action: 'select' | 'measure' | 'copy_css' | 'copy_tailwind'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_select_used', props: { action } });
 }
 
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */

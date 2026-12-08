@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { ArtifactMeta, UserMessage } from '@oide/protocol';
 import { Chip, Icon } from '@oide/ui';
-import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
+import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { SlashMenu, useSlashMenu } from '../../../components/SlashMenu';
 import { OnceTip } from '../../../components/OnceTip';
 import { invokeOr, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
@@ -218,6 +218,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
             className="flex-1 min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none"
           />
           <AttachFileButton state={atts} disabled={disabled} />
+          <SketchButton state={atts} surface="focus" disabled={disabled} />
           <button
             ref={triggerRef}
             type="button"

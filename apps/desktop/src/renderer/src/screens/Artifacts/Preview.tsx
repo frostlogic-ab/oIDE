@@ -17,6 +17,7 @@ import { renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
 import { HostPromptBar, useHostPrompts } from './HostPrompt';
+import { frameFit, type FrameFit } from './model';
 import { WhiteboardSvg } from './Whiteboard';
 
 export function MarkdownView({
@@ -55,20 +56,21 @@ export function MarkdownView({
   );
 }
 
-/** Width of an element, tracked with ResizeObserver. */
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+/** Width and height of an element, tracked with ResizeObserver. */
+function useBox<T extends HTMLElement>(): [React.RefObject<T | null>, { w: number; h: number }] {
   const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
+  const [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setW(el.clientWidth);
+    const read = () => setBox((b) => (b.w === el.clientWidth && b.h === el.clientHeight ? b : { w: el.clientWidth, h: el.clientHeight }));
+    read();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  return [ref, w];
+  return [ref, box];
 }
 
 interface DesignFrameProps {
@@ -94,13 +96,21 @@ interface DesignFrameProps {
   fallback?: React.ReactNode;
   /** No scrollbar in the frame (thumbnails: the page is cut at the box, nothing to scroll to). */
   noScroll?: boolean;
+  /**
+   * Render the page at this CSS width (the Preview's Size: Desktop, Tablet, Mobile) and the box's
+   * height, centred, scaled down when the box is narrower. Undefined: fill the box (Fit).
+   */
+  width?: number;
+  /** Where the frame sits in the box (its CSS size, scale and offset), each time it changes. */
+  onFit?: (fit: FrameFit) => void;
 }
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, className, frameRef, onSource, fallback, noScroll }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
-  const [ref, width] = useWidth<HTMLDivElement>();
+  const [ref, box] = useBox<HTMLDivElement>();
+  const width = box.w;
 
   useEffect(() => {
     if (forceInline) return;
@@ -116,10 +126,19 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
 
   const PAGE = 1280;
   const scale = scaled && width ? width / PAGE : 1;
-  const frameStyle = scaled && width ? { width: PAGE, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: '0 0' } : undefined;
+  // A fixed size (not thumbnails): that CSS width, centred, scaled down to the box when wider.
+  const sized = !scaled && !!fixed;
+  const fit = useMemo(() => frameFit(box, scaled ? undefined : fixed), [box, scaled, fixed]);
+  useEffect(() => onFit?.(fit), [fit, onFit]);
+  const frameStyle: React.CSSProperties | undefined =
+    scaled && width
+      ? { width: PAGE, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: '0 0' }
+      : sized
+        ? { position: 'absolute', top: 0, left: fit.left, width: fixed, height: box.h ? fit.h : '100%', ...(fit.scale < 1 ? { transform: `scale(${fit.scale})`, transformOrigin: '0 0' } : {}) }
+        : undefined;
   const common = {
     title: `Preview of ${title}`,
-    className: cn('border-0 bg-white block', !scaled && 'w-full h-full'),
+    className: cn('border-0 bg-white block', !scaled && !sized && 'w-full h-full'),
     style: frameStyle,
     referrerPolicy: 'no-referrer' as const,
     tabIndex: scaled ? -1 : 0,

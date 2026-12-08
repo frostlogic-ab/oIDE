@@ -269,6 +269,21 @@ on }`; then it outlines the hovered element, swallows pointer and click events, 
 `oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers. It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.
 
+The same script is the **Select tool** ([screen-artifacts](screen-artifacts.md#select-and-design-panel)):
+`{ type: 'oide-select-mode', on }` (exclusive with the pick mode, in the frame too) makes hover outline
+and a click select; it posts `oide-selected` { selector, tag, text, page, rect, viewport, `box` (margin,
+padding, border widths, px), `style` (computed `display`, `position`, `width` / `height`, flex and grid
+props, row / column gap, font family / size / weight, line height, letter spacing, text align, `color`,
+`backgroundColor`, `backgroundImage` only when it is a gradient with no `url(`, border style / colour,
+border radius, box shadow, opacity: strings of at most 300 characters), `path` (up to 12 ancestors from
+`body`, tag and `#id` / `.class`), `nav` (whether parent, first child, previous and next sibling exist) }.
+`{ type: 'oide-select-nav', to: 'parent' | 'child' | 'next' | 'prev' | 'up', levels? }` moves the
+selection (Enter, Shift+Enter, Tab, Shift+Tab do the same inside the frame). With a selection, Alt over
+another element draws redlines and posts `oide-measure` { tag, distances { top?, right?, bottom?, left? } }
+and `oide-measure-end` when Alt goes up. V / C inside the frame while a tool is on post `oide-tool`
+{ tool }. All of them parse with `PreviewPickerMessage` (`PreviewSelected`, `PreviewMeasure`) and count
+only from the preview frame's own window.
+
 **Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
 `services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`
 as its first script (`withNetReporter`: after `<head>`, else after the doctype, else at the start; the
@@ -321,6 +336,23 @@ artifact of an untrusted project). Its folder is `<userData>/artifact-agents/<ag
 git); its contract is agent-core's `artifactContract`. When the user asks, it can start ordinary worktree
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
+
+**A design's agent sees what it made** ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md),
+amendment 2026-12-08). The artifact agent of a design (desktop only) gets `artifact_capture { page?, width?,
+height?, fullPage? }`: a screenshot of a page of its own design, returned as an image it looks at. It names only a
+file path of the current version (default: the entry; `isSafeArtifactPath`, then an `.html` or `.svg` file that
+exists); main takes the artifact from the agent's spec (`ownDesignPageUrl`, `services/artifact-capture.ts`) and
+renders `oide-artifact://<own id>/<page>` in the thumbnails' hardened hidden window with the artifact's own CSP
+(`captureArtifactPage`, `page-capture-window.ts`), so it never shows another artifact or a past version and reaches
+no new network. Captures share `capture_page`'s per-turn cap, size limits and evidence folder
+(`PageCaptureService.captureArtifact`); the Agent panel's transcript shows the image under the call. The design
+contract asks the agent, after a visual change, to capture each changed page at desktop width and at 390px and fix
+what is wrong before it ends its turn. Doc, whiteboard and board agents (and board planners) are not offered it.
+The contract knows the kind from main's `resolveArtifact` (`services/agents.ts`), which names it for every artifact
+with files (it named only boards before, so a design agent was never asked). Tests: `artifact-capture.test.ts`,
+`test/integration/artifact-agent.test.ts` (the launch prompt), `e2e/artifact-capture.spec.ts` (fake-claude's
+`capture-design`: the real hidden window renders the changed design, and the Agent panel shows the 1280 and 390px
+images). The browser mock never invents a capture: only `?conversations=design` shows a labelled placeholder.
 
 **Agent writes never overwrite a version the agent has not read.** The MCP server remembers, per agent
 and artifact, the last version the agent saw (`artifacts_read`, the `oide://artifacts/<id>` resource, or

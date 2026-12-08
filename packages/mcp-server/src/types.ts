@@ -218,6 +218,28 @@ export interface CaptureBackend {
   checkEvidence(ctx: ArtifactContext, evidence: ReadonlyArray<{ id: string; caption?: string }>): Promise<ReviewEvidence[]>;
   /** The server refused a capture before main saw it (not a loopback URL): telemetry only. */
   refused?(ctx: ArtifactContext): void;
+  /**
+   * `artifact_capture` (ADR 0041, amendment 2026-12-08): true when this agent is the artifact agent of a
+   * design (main knows from the agent's spec). Without it, or false, the tool is not offered.
+   */
+  ownsDesign?(ctx: ArtifactContext): boolean;
+  /**
+   * Render a page of the agent's own design and store the PNG like a `capture_page` capture. Main finds
+   * the artifact from `ctx.agentId` alone and builds the URL; the agent gives only a file path. Throws
+   * with a reason the agent can act on (not its design's page, the per-turn limit, a failed render).
+   */
+  captureArtifact?(ctx: ArtifactContext, input: ArtifactCaptureInput, signal?: AbortSignal): Promise<CaptureResult>;
+  /** The server refused an `artifact_capture` before main saw it (not a safe page path): telemetry only. */
+  refusedArtifact?(ctx: ArtifactContext): void;
+}
+
+/** What an agent gives `artifact_capture`: a page of its own design (no URL, no artifact id). */
+export interface ArtifactCaptureInput {
+  /** A file path of the design's current version; the entry when left out. */
+  page?: string;
+  width?: number;
+  height?: number;
+  fullPage?: boolean;
 }
 
 export interface OideMcpServerOptions {

@@ -187,6 +187,7 @@ describe('Spawn', () => {
     it('a form-level error (attachments on a schedule) is an alert scrolled into view; focus stays put', async () => {
       render(<SpawnScreen />);
       fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Read the spec.' } });
+      expect(screen.getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(screen.getByRole('button', { name: 'Attach file' }));
       fireEvent.click(screen.getByRole('button', { name: 'Attach file' }));
       await screen.findByRole('button', { name: 'Remove spec.pdf' });
       const button = screen.getByRole('button', { name: 'Save as schedule…' });

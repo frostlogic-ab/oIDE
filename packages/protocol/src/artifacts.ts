@@ -591,12 +591,91 @@ export const PreviewPicked = z.object({
   viewport: z.object({ w: z.number().finite().positive(), h: z.number().finite().positive() }),
 });
 export type PreviewPicked = z.infer<typeof PreviewPicked>;
+
+/** A computed CSS value as the frame reports it: a bounded string, shown as text and never applied. */
+const CssValue = z.string().max(300).optional();
+const Px = z.number().finite();
+const BoxSides = z.object({ top: Px, right: Px, bottom: Px, left: Px });
+/**
+ * The subset of an element's computed style the Select tool reports (Design panel). Every value is
+ * the browser's computed string (`16px`, `rgb(122, 162, 247)`, `flex`), at most 300 characters.
+ */
+export const PreviewSelectStyle = z.object({
+  display: CssValue,
+  position: CssValue,
+  width: CssValue,
+  height: CssValue,
+  flexDirection: CssValue,
+  flexWrap: CssValue,
+  justifyContent: CssValue,
+  alignItems: CssValue,
+  gridTemplateColumns: CssValue,
+  gridTemplateRows: CssValue,
+  rowGap: CssValue,
+  columnGap: CssValue,
+  fontFamily: CssValue,
+  fontSize: CssValue,
+  fontWeight: CssValue,
+  lineHeight: CssValue,
+  letterSpacing: CssValue,
+  textAlign: CssValue,
+  color: CssValue,
+  backgroundColor: CssValue,
+  /** Only a gradient (`linear-gradient(…)`): image URLs are never reported. */
+  backgroundImage: CssValue,
+  borderStyle: CssValue,
+  borderColor: CssValue,
+  borderRadius: CssValue,
+  boxShadow: CssValue,
+  opacity: CssValue,
+});
+export type PreviewSelectStyle = z.infer<typeof PreviewSelectStyle>;
+/** One step of the selection's ancestor path (outermost first), for the Design panel's breadcrumb. */
+export const PreviewSelectCrumb = z.object({ tag: z.string().max(40), label: z.string().max(80).default('') });
+export type PreviewSelectCrumb = z.infer<typeof PreviewSelectCrumb>;
+/** Select tool: the frame selected an element (a click, or a step through the tree). */
+export const PreviewSelected = z.object({
+  type: z.literal('oide-selected'),
+  selector: z.string().max(500),
+  tag: z.string().max(40),
+  text: z.string().max(300).default(''),
+  page: z.string().max(500).default(''),
+  rect: PickRect,
+  viewport: z.object({ w: z.number().finite().positive(), h: z.number().finite().positive() }),
+  /** The box model, in CSS pixels. */
+  box: z.object({ margin: BoxSides, padding: BoxSides, border: BoxSides }),
+  style: PreviewSelectStyle,
+  /** Ancestors from the outermost (`body`) to the parent; at most 12. */
+  path: z.array(PreviewSelectCrumb).max(12).default([]),
+  /** Where Shift+Enter, Enter, Shift+Tab and Tab can go from here. */
+  nav: z.object({ parent: z.boolean(), child: z.boolean(), prev: z.boolean(), next: z.boolean() }),
+});
+export type PreviewSelected = z.infer<typeof PreviewSelected>;
+/**
+ * Select tool, Alt held over another element: the distances in CSS pixels from the selection to it
+ * (gaps when apart, insets when one holds the other); a side is missing when it has no distance.
+ */
+export const PreviewMeasure = z.object({
+  type: z.literal('oide-measure'),
+  tag: z.string().max(40),
+  distances: z.object({ top: Px.nonnegative().optional(), right: Px.nonnegative().optional(), bottom: Px.nonnegative().optional(), left: Px.nonnegative().optional() }),
+});
+export type PreviewMeasure = z.infer<typeof PreviewMeasure>;
+/** The tools of a design's Preview toolbar. */
+export const PreviewTool = z.enum(['select', 'comment']);
+export type PreviewTool = z.infer<typeof PreviewTool>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
-  /** Esc pressed inside the frame while picking. */
+  /** Esc pressed inside the frame while picking or selecting. */
   z.object({ type: z.literal('oide-pick-cancel') }),
   /** The picker loaded (sent on each page load, so the screen re-sends the pick mode and the pins). */
   z.object({ type: z.literal('oide-picker-ready'), page: z.string().max(500).default('') }),
+  PreviewSelected,
+  PreviewMeasure,
+  /** Alt released, or the pointer left the element measured to. */
+  z.object({ type: z.literal('oide-measure-end') }),
+  /** V or C pressed inside the frame while a tool is on: switch to that tool. */
+  z.object({ type: z.literal('oide-tool'), tool: PreviewTool }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 
