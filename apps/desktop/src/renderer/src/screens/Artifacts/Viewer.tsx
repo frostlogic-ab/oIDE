@@ -23,9 +23,13 @@
  * any other text file in Monaco (FilesPanel.tsx), an image inline, and a design's other pages offer
  * "Open on this page". With no files yet (version 0, a link being retrieved or a failed retrieval)
  * the retrieval status stands in for the editors.
+ *
+ * A whiteboard's More actions has Turn into a design…: a new design in the same project and location,
+ * its agent started with the saved whiteboard as a PNG (whiteboardPng.ts) and its id to read the text
+ * from (startDesign.ts); the screen then opens the design on its Agent panel.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
+import type { AgentSummary, ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -49,11 +53,13 @@ import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
+import { startDesign } from './startDesign';
 import {
   KIND_LABEL,
   PREVIEW_SIZES,
   authorLabel,
   contentForDiff,
+  designFromWhiteboardTitle,
   imageDataUrl,
   isImagePath,
   isPagePath,
@@ -63,6 +69,7 @@ import {
   previewSizeWidth,
   validateContent,
   versionLabel,
+  whiteboardBrief,
   type FrameFit,
   type PreviewSize,
 } from './model';
@@ -89,6 +96,8 @@ export interface ViewerProps {
   onMeta: (meta: ArtifactMeta) => void;
   /** A broken import was replaced by a new artifact (the empty one is deleted). */
   onReplaced: (meta: ArtifactMeta) => void;
+  /** Turn into a design… made a design (`agent`: its agent, `null` when it could not start). */
+  onDesignStarted?: (meta: ArtifactMeta, agent: AgentSummary | null) => void;
   onRename: () => void;
   onDelete: () => void;
 }
@@ -108,6 +117,7 @@ export function Viewer({
   onSaved,
   onMeta,
   onReplaced,
+  onDesignStarted,
   onRename,
   onDelete,
 }: ViewerProps) {
@@ -406,6 +416,39 @@ export function Viewer({
 
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
+
+  // Turn into a design… (whiteboards): the saved scene as a PNG, then a design whose agent starts with it.
+  const [turning, setTurning] = useState(false);
+  const turnBlocked = !meta.projectId
+    ? "This whiteboard belongs to no project, and the design's agent runs in one."
+    : dirty
+      ? "Save the whiteboard first: the design's agent reads the saved version."
+      : noFiles
+        ? 'The whiteboard has nothing saved yet.'
+        : undefined;
+  const turnIntoDesign = async () => {
+    if (turning || turnBlocked || !meta.projectId) return;
+    setTurning(true);
+    try {
+      const { whiteboardPng } = await import('./whiteboardPng');
+      const image = await whiteboardPng(base.content);
+      const started = await startDesign({
+        title: designFromWhiteboardTitle(meta.title),
+        projectId: meta.projectId,
+        location: meta.location,
+        from: 'whiteboard',
+        text: whiteboardBrief(meta),
+        attachments: [image],
+      });
+      if (started.error) toast(`Created ${started.meta.title}, but its agent couldn't start: ${started.error}`, 'error');
+      else toast(`Created ${started.meta.title}. Its agent is turning the whiteboard into a design.`, 'success');
+      onDesignStarted?.(started.meta, started.agent);
+    } catch (err) {
+      toast(`Couldn't turn ${meta.title} into a design: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setTurning(false);
+    }
+  };
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
   const canSave = fileMode ? file.dirty && !file.saving : dirty && !saving;
   const metaLine = [
@@ -455,6 +498,18 @@ export function Viewer({
               trigger={<Icon name="more" size={16} />}
               triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
               items={[
+                ...(kind === 'whiteboard' && onDesignStarted
+                  ? [
+                      {
+                        id: 'design',
+                        label: turning ? 'Turning into a design…' : 'Turn into a design…',
+                        icon: 'image' as const,
+                        disabled: turning || Boolean(turnBlocked),
+                        ...(turnBlocked ? { title: turnBlocked } : {}),
+                        onSelect: () => void turnIntoDesign(),
+                      },
+                    ]
+                  : []),
                 ...(planBuild.available && !meta.brokenImport && !noFiles
                   ? [{ id: 'plan-build', label: 'Plan the build…', disabled: planBuild.blocked !== undefined, title: planBuild.blocked, onSelect: planBuild.open }]
                   : []),

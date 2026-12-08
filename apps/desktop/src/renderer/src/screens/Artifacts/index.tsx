@@ -9,7 +9,7 @@
  * editor for the kind (Viewer.tsx).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
+import type { AgentSummary, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
@@ -19,6 +19,7 @@ import { navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { openArtifactAgent } from './openArtifactAgent';
 import { draftIdsKey, useArtifactDrafts } from './draftStore';
 import { useFileDrop, type DroppedFiles } from './drop';
 import { BrokenImportBadge, FixImportPanel } from './FixImportPanel';
@@ -240,6 +241,19 @@ export default function ArtifactsScreen() {
     if (meta.projectId && scope !== 'all' && scope !== meta.projectId) void setScope(meta.projectId);
     select(meta.id);
   };
+  /**
+   * A design whose agent started with it (New artifact › Start from, a whiteboard's Turn into a design…):
+   * opened on the Agent panel, with that conversation selected. The list is reloaded first, since the
+   * open request is only honoured for an artifact the list has.
+   */
+  const startedWithAgent = async (meta: ArtifactMeta, agent: AgentSummary | null) => {
+    setDialog(null);
+    setKind('all');
+    setQuery('');
+    if (meta.projectId && scope !== 'all' && scope !== meta.projectId) void setScope(meta.projectId);
+    await reloadList();
+    openArtifactAgent(meta.id, agent?.id);
+  };
 
   const { dragging, dropProps } = useFileDrop((r) => {
     if ('error' in r) return toast(r.error, 'error');
@@ -281,6 +295,7 @@ export default function ArtifactsScreen() {
             closeViewer();
             created(meta);
           }}
+          onDesignStarted={(meta, agent) => void startedWithAgent(meta, agent)}
           onRename={() => setDialog('rename')}
           onDelete={() => setDialog('delete')}
         />
@@ -420,9 +435,10 @@ export default function ArtifactsScreen() {
         }}
         projects={projects}
         defaultProjectId={scope === 'all' ? undefined : scope}
-        onCreated={(meta) => {
+        onCreated={(meta, agent) => {
           setDropped(null);
-          created(meta);
+          if (agent !== undefined) void startedWithAgent(meta, agent);
+          else created(meta);
         }}
         initialDrop={dropped}
       />

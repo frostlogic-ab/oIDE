@@ -13,6 +13,22 @@ import { useArtifactFeedback } from './feedbackStore';
 import ArtifactsScreen from './index';
 import { connectArtifactOpenRequests } from './openArtifactAgent';
 
+// Whiteboards: the Excalidraw editor and its PNG export are stubs (Excalidraw does not run in jsdom).
+vi.mock('./WhiteboardEditor', () => ({
+  default: (p: { content: string; onChange: (json: string, initial: boolean) => void }) => (
+    <div data-testid="whiteboard">
+      <button type="button" onClick={() => p.onChange(p.content, true)}>
+        stub: loaded
+      </button>
+      <button type="button" onClick={() => p.onChange('{"elements":[{"id":"new"}]}', false)}>
+        stub: draw
+      </button>
+    </div>
+  ),
+}));
+const whiteboardPng = vi.hoisted(() => vi.fn(async (_json: string) => ({ kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: 'iVBORw0KGgo=', name: 'whiteboard.png' })));
+vi.mock('./whiteboardPng', () => ({ whiteboardPng }));
+
 const now = Date.now();
 const meta = (id: string, title: string, kind: ArtifactMeta['kind'], projectId: string | undefined, extra: Partial<ArtifactMeta> = {}) =>
   ArtifactMeta.parse({ id, slug: id, title, kind, projectId, location: 'repo', version: 1, entry: 'x', createdAt: now, updatedAt: now, ...extra });
@@ -877,5 +893,67 @@ describe('draft store subscription', () => {
     expect(renders).toBe(afterFirst);
     act(() => useArtifactDrafts.getState().set('a-board', d));
     expect(renders).toBe(afterFirst + 1);
+  });
+});
+
+describe('Whiteboard › Turn into a design…', () => {
+  const base = invoke.getMockImplementation()!;
+  afterEach(() => invoke.mockImplementation(base));
+  const made = meta('a-made', 'Session lifecycle design', 'design', 'oide', { entry: 'index.html' });
+  const started = agent('ag-made', 'running', { title: 'Make Session lifecycle design', artifactId: 'a-made', workIn: 'artifact-folder' });
+
+  function answer() {
+    let created = false;
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      if (command === 'artifacts.create') {
+        created = true;
+        return made;
+      }
+      if (command === 'artifacts.startAgent') return started;
+      if (command === 'artifacts.list') return created ? [...list, made] : list;
+      if (command === 'artifacts.get' && (input as { id: string }).id === 'a-made') return { meta: made, content: '<p>…</p>', uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
+      return base(command, input);
+    });
+  }
+  const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input as Record<string, unknown>);
+  async function openBoard() {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-board', open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const view = await screen.findByRole('region', { name: /Session lifecycle \(open\)/ });
+    fireEvent.click(await within(view).findByRole('button', { name: 'stub: loaded' }));
+    return view;
+  }
+  const item = (view: HTMLElement) => {
+    fireEvent.click(within(view).getByRole('button', { name: 'More actions for Session lifecycle' }));
+    return screen.getByRole('menuitem', { name: /Turn into a design/ });
+  };
+
+  it('creates a design in the same project and location and starts its agent with the whiteboard as an image and its id', async () => {
+    answer();
+    const view = await openBoard();
+    fireEvent.click(item(view));
+
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(whiteboardPng).toHaveBeenCalledWith('{"elements":[]}');
+    expect(calls('artifacts.create')).toEqual([{ title: 'Session lifecycle design', kind: 'design', projectId: 'oide', location: 'repo', from: 'whiteboard' }]);
+    const start = calls('artifacts.startAgent')[0]!;
+    expect(start).toMatchObject({ id: 'a-made', projectId: 'oide', attachments: [{ kind: 'image', mediaType: 'image/png', name: 'whiteboard.png' }] });
+    expect(start.text).toContain('a-board');
+    expect(start.text).toMatch(/wireframe/);
+
+    // The new design opens on its Agent panel, with that conversation.
+    expect(await screen.findByRole('region', { name: /Session lifecycle design \(open\)/ })).toBeTruthy();
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+  });
+
+  it('waits for unsaved whiteboard edits to be saved: the agent reads the saved version', async () => {
+    answer();
+    const view = await openBoard();
+    fireEvent.click(within(view).getByRole('button', { name: 'stub: draw' }));
+    const turn = item(view);
+    expect(turn.getAttribute('aria-disabled') === 'true' || (turn as HTMLButtonElement).disabled).toBe(true);
+    expect(turn.getAttribute('title')).toMatch(/Save the whiteboard first/);
+    fireEvent.click(turn);
+    expect(calls('artifacts.create')).toEqual([]);
   });
 });
