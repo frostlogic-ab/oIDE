@@ -1087,6 +1087,19 @@ export const TELEMETRY_EVENTS = {
       'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
     props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
   }),
+  artifact_design_check: def({
+    from: 'renderer',
+    question:
+      'Do people run the design checks on a preview (Preview › Check), which problems do designs have (low contrast, missing alt text, unnamed controls, small tap targets, overflow) and how many, and does the cap of 100 findings get hit?',
+    props: z.object({
+      contrast: CountBucket,
+      alt: CountBucket,
+      name: CountBucket,
+      tap_size: CountBucket,
+      overflow: CountBucket,
+      truncated: z.boolean(),
+    }),
+  }),
   artifact_preview_size: def({
     from: 'renderer',
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',

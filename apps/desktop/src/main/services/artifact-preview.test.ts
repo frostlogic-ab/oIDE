@@ -124,6 +124,98 @@ describe('point-and-comment picker', () => {
   });
 });
 
+describe('design checks (oide-check)', () => {
+  type Finding = { rule: string; selector: string; tag: string; text: string; ratio?: number; need?: number; w?: number; h?: number };
+  type Result = { type: string; id: number; findings: Finding[]; truncated: boolean; viewport: { w: number } };
+
+  // The slice of a jsdom top page and its frame this test touches (see PageWindow below).
+  type Listener = (e: { data: unknown }) => void;
+  interface FrameWindow {
+    document: { body: { innerHTML: string } };
+    HTMLElement: { prototype: { getBoundingClientRect: (this: { style: { width: string; height: string } }) => unknown } };
+    MessageEvent: new (type: string, init: { data: unknown; source: unknown }) => unknown;
+    dispatchEvent: (e: unknown) => boolean;
+    eval: (src: string) => unknown;
+  }
+  interface TopWindow {
+    document: { querySelector: (s: string) => { contentWindow: FrameWindow } | null };
+    addEventListener: (type: string, fn: Listener) => void;
+    removeEventListener: (type: string, fn: Listener) => void;
+    close: () => void;
+  }
+  /**
+   * A test page: a frame whose parent is a top page, the picker evaluated in it, and a layout (jsdom
+   * has none) where an element's box is its inline width and height, else 200×30.
+   */
+  async function check(body: string): Promise<Result> {
+    const top = new JSDOM('<!doctype html><body><iframe></iframe></body>', { runScripts: 'outside-only' }).window as unknown as TopWindow;
+    const win = top.document.querySelector('iframe')!.contentWindow;
+    win.document.body.innerHTML = body;
+    win.HTMLElement.prototype.getBoundingClientRect = function () {
+      const px = (v: string, d: number) => (v.endsWith('px') ? parseFloat(v) : d);
+      const w = px(this.style.width, 200);
+      const h = px(this.style.height, 30);
+      return { x: 0, y: 0, left: 0, top: 0, width: w, height: h, right: w, bottom: h };
+    };
+    win.eval(PICKER_SOURCE);
+    const answer = new Promise<Result>((resolve) => {
+      const on: Listener = (e) => {
+        // (jsdom leaves `source` empty on postMessage; the frame is the only sender here.)
+        if ((e.data as { type?: string } | null)?.type !== 'oide-check-result') return;
+        top.removeEventListener('message', on);
+        resolve(e.data as Result);
+      };
+      top.addEventListener('message', on);
+    });
+    // Only messages from its parent count: one from elsewhere runs nothing.
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'oide-check', id: 99 }, source: win }));
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'oide-check', id: 7 }, source: top }));
+    const res = await answer;
+    top.close();
+    return res;
+  }
+
+  const CLEAN =
+    '<main style="background:#ffffff">' +
+    '<h1 style="color:#111111">Pricing</h1>' +
+    '<p style="color:#333333">Plans for every team. Read the <a href="#faq" style="color:#1a4fd6">FAQ</a> first.</p>' +
+    '<img src="a.png" alt="A chart"><img src="b.png" alt="">' +
+    '<button style="width:120px;height:40px;color:#ffffff;background:#1a4fd6">Buy</button>' +
+    '<button aria-label="Close" style="width:32px;height:32px"><svg aria-hidden="true"></svg></button>' +
+    '<label>Email <input type="email" style="width:200px;height:32px"></label>' +
+    '<div style="background-image:url(x.png)"><span style="color:#eeeeee">On a photo</span></div>' +
+    '</main>';
+
+  it('finds each kind of problem once, on its element', async () => {
+    const res = await check(
+      CLEAN +
+        '<p id="faint" style="color:#999999">Fine print</p>' +
+        '<img id="logo" src="logo.png">' +
+        '<button id="close" style="width:32px;height:32px"><svg></svg></button>' +
+        '<div><a id="tiny" href="#top" style="display:inline-block;width:16px;height:16px;color:#000000">Up</a></div>' +
+        '<div id="wide" style="width:2000px;height:10px"></div>',
+    );
+    expect(res).toMatchObject({ type: 'oide-check-result', id: 7, truncated: false, viewport: { w: 1024 } });
+    const by = (rule: string) => res.findings.filter((f) => f.rule === rule);
+    expect(by('contrast')).toEqual([expect.objectContaining({ selector: '#faint', tag: 'p', text: 'Fine print', ratio: 2.8, need: 4.5 })]);
+    expect(by('alt')).toEqual([expect.objectContaining({ selector: '#logo', tag: 'img' })]);
+    expect(by('name')).toEqual([expect.objectContaining({ selector: '#close', tag: 'button' })]);
+    expect(by('tap-size')).toEqual([expect.objectContaining({ selector: '#tiny', tag: 'a', w: 16, h: 16 })]);
+    expect(by('overflow')).toEqual([expect.objectContaining({ selector: '#wide', w: 2000, viewport: 1024, by: 976 })]);
+    expect(res.findings).toHaveLength(5);
+  });
+
+  it('finds nothing on a clean page', async () => {
+    expect((await check(CLEAN)).findings).toEqual([]);
+  });
+
+  it('caps the result at 100 findings', async () => {
+    const res = await check('<img src="x.png">'.repeat(150));
+    expect(res.findings).toHaveLength(100);
+    expect(res.truncated).toBe(true);
+  });
+});
+
 /**
  * The picker running in a DOM page: the page's `window.parent` is a stand-in host that records what
  * is posted to it; messages "from the host" are message events whose source is that stand-in. Boxes

@@ -4,6 +4,7 @@ import {
   ArtifactUse,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   type AgentSummary,
+  type DesignCheckFinding,
 } from '@oide/protocol';
 import {
   activeRetrieval,
@@ -17,6 +18,9 @@ import {
   conversationCompare,
   conversationVersionsLabel,
   buildFeedbackMessage,
+  findingCounts,
+  findingDetail,
+  findingPin,
   frameFit,
   isAgentWorking,
   nextPinNumber,
@@ -404,5 +408,29 @@ describe('point and comment', () => {
     expect(snippet('x'.repeat(200), 10)).toBe(`${'x'.repeat(9)}…`);
     expect(nextPinNumber([])).toBe(1);
     expect(nextPinNumber([pin(2), pin(5)])).toBe(6);
+  });
+});
+
+describe('design checks', () => {
+  const finding = (extra: Partial<DesignCheckFinding> & Pick<DesignCheckFinding, 'rule'>): DesignCheckFinding => ({ selector: 'main > p.muted', tag: 'p', text: '', ...extra });
+
+  it('words each finding from its rule and numbers', () => {
+    expect(findingDetail(finding({ rule: 'contrast', ratio: 2.8, need: 4.5 }))).toBe('Contrast 2.8:1, needs 4.5:1');
+    expect(findingDetail(finding({ rule: 'contrast', ratio: 2.1, need: 3 }))).toBe('Contrast 2.1:1, needs 3:1 (large text)');
+    expect(findingDetail(finding({ rule: 'alt', tag: 'img' }))).toBe('Alt text missing on this image');
+    expect(findingDetail(finding({ rule: 'name', tag: 'button' }))).toBe('Accessible name missing: this button has no text, aria-label or title');
+    expect(findingDetail(finding({ rule: 'name', tag: 'input' }))).toBe('Accessible name missing: this field has no label');
+    expect(findingDetail(finding({ rule: 'tap-size', tag: 'a', w: 16, h: 16 }))).toBe('Tap target 16×16 px, needs 24×24 px');
+    expect(findingDetail(finding({ rule: 'overflow', tag: 'div', w: 2000, by: 1625, viewport: 375 }))).toBe('Overflow: 2000 px wide, 1625 px past the 375 px page');
+    expect(findingCounts([finding({ rule: 'alt' }), finding({ rule: 'alt' }), finding({ rule: 'overflow' })])).toEqual({ contrast: 0, alt: 2, name: 0, 'tap-size': 0, overflow: 1 });
+  });
+
+  it('Add to feedback makes a pin whose sent message names the selector and the rule', () => {
+    const f = finding({ rule: 'contrast', ratio: 2.8, need: 4.5, text: 'Fine   print' });
+    const pin: FeedbackPin = { ...findingPin(f, 'index.html'), id: 'p1', n: 1, checked: true };
+    expect(pin).toMatchObject({ page: 'index.html', selector: 'main > p.muted', tag: 'p', text: 'Fine print', comment: 'Contrast 2.8:1, needs 4.5:1.' });
+    expect(buildFeedbackMessage({ title: 'Pricing', version: 2, pins: [pin] })).toBe(
+      ['Feedback on the preview of Pricing (v2):', '', '1. index.html › `main > p.muted` ("Fine print"): Contrast 2.8:1, needs 4.5:1.', '', 'Change the artifact to address this point.'].join('\n'),
+    );
   });
 });
