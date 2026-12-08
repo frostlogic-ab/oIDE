@@ -326,6 +326,54 @@ test('Sketch from the Agent panel of a design: draw a rectangle and attach it as
   await expect(tray).toHaveCount(0);
 });
 
+test('Styles: changing --accent recolours every page of a multi-page design after Save', async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const meta = (await oide.invoke('artifacts.create', {
+      title: 'E2E styled site',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1>Home page</h1><a href="about.html">About</a></body></html>',
+    })) as { id: string; version: number };
+    await oide.invoke('artifacts.writeFiles', {
+      id: meta.id,
+      baseVersion: meta.version,
+      files: [
+        { path: 'styles.css', encoding: 'utf8', data: ':root {\n  --accent: #7AA2F7;\n}\nh1 { color: var(--accent); }\n' },
+        { path: 'about.html', encoding: 'utf8', data: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1>About page</h1></body></html>' },
+      ],
+    });
+  });
+  await page.getByRole('button', { name: /E2E styled site/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E styled site (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const colour = (name: string) => frame.getByRole('heading', { name }).evaluate((el) => getComputedStyle(el).color);
+  await expect(frame.getByRole('heading', { name: 'Home page' })).toBeVisible({ timeout: 20_000 });
+  expect(await colour('Home page')).toBe('rgb(122, 162, 247)');
+
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  const styles = page.getByRole('region', { name: 'Styles' });
+  const field = styles.getByRole('textbox', { name: 'Value of --accent' });
+  await expect(field).toHaveValue('#7AA2F7', { timeout: 20_000 });
+  await field.fill('#F2C078');
+  // Live in the frame before anything is saved.
+  await expect.poll(() => colour('Home page')).toBe('rgb(242, 192, 120)');
+  await page.screenshot({ path: join(shots, 'artifact-styles-edit.png') });
+  await styles.getByRole('button', { name: 'Save' }).click();
+  await expect(styles.getByRole('button', { name: 'Save' })).toBeHidden();
+  await expect(page.getByText(/Saved E2E styled site as v3/)).toBeVisible();
+
+  // After Save the frame reloads from the saved files: both pages read the new value.
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  await expect(viewer.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => colour('Home page'), { timeout: 20_000 }).toBe('rgb(242, 192, 120)');
+  await frame.getByRole('link', { name: 'About' }).click();
+  await expect(frame.getByRole('heading', { name: 'About page' })).toBeVisible({ timeout: 20_000 });
+  expect(await colour('About page')).toBe('rgb(242, 192, 120)');
+});
+
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
   const { page } = ctx;
   await openArtifacts(page);
