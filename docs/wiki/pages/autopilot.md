@@ -97,6 +97,15 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
 sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
 
+**Several boards** share the slots, the pace and Max running, and take turns (round robin): of the
+boards with a card that may start, the one start of an evaluation goes to a fixer of a failing main
+first, then to the board with the fewest live Autopilot agents (one with nothing running before one
+that holds slots), then to the board served longest ago (`lastServed`, its last Autopilot start,
+fixers too; a board never served goes before all of them); ties keep the switch order. A board that
+holds (nothing eligible, main fails, the daily cap, untrusted) is skipped and keeps its place, so once
+it can start again it goes before the boards served after it. `lastServed` is kept with the rest of
+the local state and dropped when a board is deleted.
+
 **Evaluation** is serial and event-driven: an agent's status or gate state change, an agent archived
 or removed, `artifacts.changed` for a board with Autopilot on (and the list), a plan-usage or
 rate-limit change (`AccountsService` `onChange`, not token counts), a settings change, a trust change,
@@ -338,7 +347,7 @@ in order, each with its state and the one action that fixes it:
 | Project | open and trusted | Trust this project… (Settings › Projects, on the project) |
 | Board | `resolveRoles`: a queue and at least one done column | Set roles… (Columns and properties › Columns) |
 | Cards | every card in the queue has `acceptanceCriteria(body)` (count of those without; second line "No criteria: the reviewer can only guess. Plan with an agent writes cards with them.") | Open the first one (the card, beside the panel) |
-| Checks | `checks.forProject`: declared and accepted on this computer | Declare checks… (Settings › Projects › checks) / Accept (`checks.accept`, main confirms natively) |
+| Checks | `checks.forProject`: declared and accepted on this computer, and a fresh worktree gets its dependencies. Its `setup` (`ProjectSetupInfo`, the choice agent-setup.ts and base-checks.ts make) is the line, the accepted checks the second: "Setup: `<command>`" (`.oide/setup`), "Worktrees install with `<line>` (from <lockfile>)" (the main checkout's lockfile, [default-setup](verification.md#not-caused-by-this-branch-the-base-comparison)), or `missing` "No setup: checks run in worktrees without dependencies, so they may fail on main for no reason." (`"installDependencies": false`, or no lockfile) | Declare checks… (Settings › Projects › checks) / Accept (`checks.accept`, main confirms natively) / Open project checks… (no setup) |
 | Gate | `agents.verification.checks`; a second line names the reviewer (`reviewingCli`, mirrors main's `wantedReviewerCli` for Spawn's default CLI) or "Reviewer off" | Open Verify work before review (Settings › Agents) |
 | Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
 | Landing | the project's How work lands (`landingModeOf`): Manual is `off` ("Manual: you open pull requests or merge by hand"); Pull request needs the gate not all off and `git.prAvailable` (gh and a remote); Merge into main needs the gate and declared checks, and says whether it pushes | Choose… (Settings › Projects › How work lands, on the project) / Declare checks… |
@@ -524,7 +533,8 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 ## Tests
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
-accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
+accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
+boards taking turns),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
 workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
 leaving the run window, a run that failed only on jobs no runner took, fetch off, stale memory,

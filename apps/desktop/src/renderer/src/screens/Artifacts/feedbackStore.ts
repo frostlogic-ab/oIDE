@@ -12,12 +12,12 @@ import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
  *   (`loadPins`), so they outlive a restart. Sending marks them sent (with the version and the agent);
  *   the user resolves them once the agent's next version lands, or reopens them to send again.
  * - `panelOpen`: whether the Agent panel is shown or collapsed to its strip (all artifacts).
- * - `view`: Preview or Code, the content pane's last choice for docs and designs.
+ * - `view`: Preview, Canvas (designs) or Code, the content pane's last choice for docs and designs.
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
  *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
  * - `size`: per artifact id, the design Preview's Size (Fit, Desktop, Tablet, Mobile); Fit at first.
  */
-export type ContentView = 'preview' | 'code';
+export type ContentView = 'preview' | 'canvas' | 'code';
 
 /** A new pin's fields (the store numbers it and ticks it). */
 export type NewPin = Omit<FeedbackPin, 'id' | 'n' | 'checked' | 'sent' | 'resolved'>;

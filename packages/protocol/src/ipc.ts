@@ -14,7 +14,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, ProjectCheck, Settings, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, ProjectCheck, ProjectSetupInfo, Settings, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -495,6 +495,8 @@ export const Commands = {
       fromRef: z.string().max(300).optional(),
       /** The project declares checks (a list, or a file that could not be read): the gate never skips them. */
       declared: z.boolean().optional(),
+      /** How a fresh worktree gets its dependencies (trusted projects only; absent when untrusted). */
+      setup: ProjectSetupInfo.optional(),
     }),
   ),
   /** Accept the list whose hash is `hash` (refused when the file changed since it was shown). */
@@ -799,6 +801,14 @@ export const Commands = {
    */
   'artifacts.designRulesOptions': cmd(z.object({ projectId: Id.optional(), repoOnly: z.boolean().optional() }), DesignRulesOptions),
   /**
+   * Design rules › Write them from the project… (artifacts.md › Design rules): a doc "Design rules" in the
+   * project's repo location, set as the project's default (trusted projects only), and its doc agent started
+   * with a fixed goal (`WRITE_DESIGN_RULES_GOAL`): the project's colours, type, spacing, radii, shadows and
+   * components, each with the file it came from. With `designId` (a design of that project) the design
+   * follows the project's default.
+   */
+  'artifacts.writeDesignRules': cmd(z.object({ projectId: Id, designId: Id.optional() }), z.object({ doc: ArtifactMeta, agent: AgentSummary })),
+  /**
    * Import from claude.ai. `url` + `content` stores the content the user copied on claude.ai (main
    * cannot fetch it: no public content API, and oIDE never uses the claude.ai sign-in); `filePath`
    * (picked with dialog.pickFile or dropped) imports a downloaded file, with `url` kept as its origin.
@@ -968,7 +978,17 @@ export const Commands = {
    * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
    */
   'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
-  'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
+  /**
+   * The `oide-artifact://` URL of a design's entry, or of another page of its current version (`page`:
+   * an .html or .svg file path; the design canvas shows every page side by side), or of a past
+   * version's entry (`version`: `oide-artifact://<id>/__oide/v/<n>/…`, served read-only from its
+   * snapshot, ADR 0048). `invalid_input` for version 0, a version that does not exist (any more), or
+   * `page` and `version` together.
+   */
+  'artifacts.previewUrl': cmd(
+    z.object({ id: Id, page: z.string().min(1).max(500).optional(), version: z.number().int().min(0).max(1_000_000_000).optional() }),
+    z.object({ url: z.string() }),
+  ),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
    * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from

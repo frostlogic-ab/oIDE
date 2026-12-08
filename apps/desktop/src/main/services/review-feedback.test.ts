@@ -1,4 +1,4 @@
-import type { ReviewComment, UserMessage } from '@oide/protocol';
+import type { ReviewComment, ReviewVerdict, UserMessage } from '@oide/protocol';
 import { describe, expect, it } from 'vitest';
 import { sendReviewFeedback, type FeedbackDeps } from './review-feedback.js';
 
@@ -41,6 +41,27 @@ describe('sendReviewFeedback', () => {
     expect(msg.comments).toHaveLength(2);
     expect(f.marked).toEqual(['r1', 'r2']);
     expect(f.took()).toBe(false);
+  });
+
+  it("a reviewer's design mismatch goes once, with its findings, even with no comment (the gate's send-back)", () => {
+    const f = fake([]);
+    let verdict: ReviewVerdict = { result: 'fail', summary: 's', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude', fingerprint: 'f', trigger: 'gate', at: 1, design: { result: 'mismatch', findings: ['The primary button is outlined in the design, filled in the build.'] } };
+    f.deps.verdict = () => verdict;
+    f.deps.setVerdict = (_id, v) => void (verdict = v);
+    expect(sendReviewFeedback(f.deps, 'a1', undefined, { onlyReviewer: true })).toBe(true);
+    expect(f.sent[0]).toEqual({ kind: 'review-feedback', design: { findings: ['The primary button is outlined in the design, filled in the build.'] }, comments: [] });
+    expect(verdict.designSent).toBe(true);
+    expect(verdict.criteriaSent).toBeUndefined();
+    // Sent once.
+    expect(sendReviewFeedback(f.deps, 'a1', undefined, { onlyReviewer: true })).toBe(false);
+  });
+
+  it('minor design differences and a design not checked are not sent back', () => {
+    for (const design of [{ result: 'minor' as const, findings: ['x'] }, { result: 'not_checked' as const, reason: 'no_evidence' as const, findings: [] }]) {
+      const f = fake([]);
+      f.deps.verdict = () => ({ result: 'pass', summary: 's', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude', fingerprint: 'f', trigger: 'gate', at: 1, design });
+      expect(sendReviewFeedback(f.deps, 'a1', undefined, { onlyReviewer: true })).toBe(false);
+    }
   });
 
   it('returns false with nothing to send', () => {

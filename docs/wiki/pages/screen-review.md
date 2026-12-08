@@ -302,6 +302,18 @@ verdict. The renderer asks `review.reviewerState { agentId }` and shows:
   your own, and Send feedback gives them to the agent with the prefix "Reviewer (<severity>): ". A finding
   on a file outside the diff is in the verdict summary instead.
 
+### Design check
+
+When the card links a design, the reviewer compared the agent's screenshots with it
+([the design check](verification.md#the-design-check)), and Review shows the design verdict under the reviewer
+verdict: a group named "Design check" (`DesignVerdictBlock` in `SummaryPanel.tsx`) with one line
+(`designVerdictLine`): "Design: matches" (green), "Design: minor differences" (amber), "Design: does not match"
+(red), or "Design: Not checked: no evidence" / "Not checked: the design could not be rendered" (quiet grey, never
+a failure); "Compared with 2 design renders"; then each difference the reviewer listed, as plain text. A mismatch
+fails the verdict, and Send feedback sends its differences once, even with no comment ("Send 2 design differences
+to agent"); after that (`designSent`) it is not counted again. A verdict without a design section shows nothing
+here. Compare with design ([above](#compare-with-design)) is where a person checks the same pairs by eye.
+
 A verdict never merges, pushes or blocks anything: Merge locally and Open pull request work as before.
 When the gate asks for the review itself (Settings › Agents › "Verify work before review", reviewer on),
 the same verdict block shows it, with the trigger `gate`.
@@ -367,7 +379,8 @@ gate will check on its next submit:
 comment drafts (kept across lines and by Esc, cleared by Cancel / add), an archived agent's "was merged
 and archived" state with Open in Focus versus "gone" for an unknown one; `MergeDialog.test.tsx`: a
 successful merge goes to Source control once the agent is archived and stays when it is still live,
-`review.addComment` arguments (with `side`), removed-line threads, Send feedback, Viewed toggle.
+`review.addComment` arguments (with `side`), removed-line threads, Send feedback, Viewed toggle; the design
+verdict under the reviewer verdict (each result, its findings, Send feedback for a mismatch, sent once).
 
 ## Comment side
 

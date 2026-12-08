@@ -103,7 +103,9 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
       const p = project(projectId);
       const checks = p.trusted ? (lists.get(projectId) ?? []) : [];
       const hash = mockChecksHash(checks);
-      return { checks, trusted: p.trusted, accepted: checks.length === 0 || accepted.get(projectId) === hash, hash, exists: lists.has(projectId), errors: [] };
+      // A mock project installs from its lockfile, like a pnpm repository.
+      const setup = { kind: 'lockfile' as const, lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile --prefer-offline' };
+      return { checks, trusted: p.trusted, accepted: checks.length === 0 || accepted.get(projectId) === hash, hash, exists: lists.has(projectId), errors: [], ...(p.trusted ? { setup } : {}) };
     },
     'checks.accept': ({ projectId, hash }) => {
       if (!project(projectId).trusted) throw new Error('[forbidden] Checks never run in untrusted projects.');

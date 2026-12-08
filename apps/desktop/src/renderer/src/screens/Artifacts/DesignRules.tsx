@@ -9,6 +9,7 @@ import type { ArtifactMeta, DesignRules, DesignRulesInfo, DesignRulesOptions, De
 import { Button, Dialog, Icon, TextField, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
+import { openArtifactAgent } from './openArtifactAgent';
 
 /** The design's rules as main sees them, reloaded when an artifact changes (a doc can be renamed or deleted). */
 export function useDesignRules(meta: Pick<ArtifactMeta, 'id' | 'kind'>): { info: DesignRulesInfo | null; reload(): void } {
@@ -106,6 +107,11 @@ export function DesignRulesBar({ meta }: { meta: ArtifactMeta }) {
           await set(info.projectDefault ? { source: 'none' } : null);
           setPicking(false);
         }}
+        designId={meta.id}
+        onWritten={() => {
+          reload();
+          setPicking(false);
+        }}
       />
     </div>
   );
@@ -135,10 +141,21 @@ export interface DesignRulesPickerProps {
   noneLabel: string;
   onPick(rules: DesignRules | null): Promise<void>;
   onNone(): Promise<void>;
+  /** A design's picker: Write them from the project… also makes this design follow the project's default. */
+  designId?: string;
+  /** Write them from the project… created the doc, made it the project's default and started its agent. */
+  onWritten(): void;
+}
+
+/** Why Write them from the project… cannot run, if so (the reason shown under it). */
+export function writeDesignRulesBlocker(projectId: string | undefined, options: DesignRulesOptions | null): string | undefined {
+  if (!projectId) return 'This design belongs to no project, so there is no code to read. Designs in a project can.';
+  if (options?.projectTrusted === false) return 'Trust this project first: its default design rules are saved in its .oide/config.json.';
+  return undefined;
 }
 
 /** A filterable list of sources: the project default (designs), None, the doc artifacts and the project's Markdown files. */
-export function DesignRulesPicker({ open, onClose, title, description, projectId, repoDocsOnly, current, projectDefault, noneChosen, noneLabel, onPick, onNone }: DesignRulesPickerProps) {
+export function DesignRulesPicker({ open, onClose, title, description, projectId, repoDocsOnly, current, projectDefault, noneChosen, noneLabel, onPick, onNone, designId, onWritten }: DesignRulesPickerProps) {
   const [options, setOptions] = useState<DesignRulesOptions | null>(null);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -146,6 +163,7 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
   const inputRef = useRef<HTMLInputElement>(null);
   const docsId = useId();
   const filesId = useId();
+  const writeId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -199,6 +217,15 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
     </li>
   );
 
+  const blocker = writeDesignRulesBlocker(projectId, options);
+  const write = () =>
+    void run(async () => {
+      if (!projectId) return;
+      const { doc, agent } = await oide.invoke('artifacts.writeDesignRules', { projectId, ...(designId ? { designId } : {}) });
+      toast("Writing Design rules from the project's code. It is the project's default design rules.", 'success', { action: { label: 'Open', run: () => openArtifactAgent(doc.id, agent.id) } });
+      onWritten();
+    });
+
   return (
     <Dialog
       open={open}
@@ -226,6 +253,21 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
               hint: projectDefault.rules.source === 'project_file' ? projectDefault.rules.path : 'a doc',
             })}
           {row('none', noneLabel, noneChosen, () => void run(onNone))}
+          <li>
+            <button
+              type="button"
+              disabled={busy || !!blocker || (!!projectId && !options)}
+              aria-describedby={writeId}
+              onClick={write}
+              className="w-full flex items-center gap-2 min-h-8 px-2 py-1 rounded-md border-0 text-left text-[12.5px] bg-transparent text-link hover:bg-raised disabled:opacity-60 disabled:hover:bg-transparent"
+            >
+              <Icon name="pencil" size={14} className="shrink-0" />
+              <span className="truncate min-w-0">Write them from the project…</span>
+            </button>
+            <p id={writeId} className="m-0 pl-8 pr-2 text-[11.5px] text-ink-3">
+              {blocker ?? "An agent reads the project's styles and components and writes a Design rules doc, with the file each rule came from. It becomes the project's default."}
+            </p>
+          </li>
         </ul>
         <section aria-labelledby={docsId}>
           <h4 id={docsId} className="m-0 mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
