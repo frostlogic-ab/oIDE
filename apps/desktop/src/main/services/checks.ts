@@ -3,11 +3,12 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
-import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type Settings } from '@oide/protocol';
+import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun, rerunCommand } from './check-report.js';
+import { defaultInstall, type DefaultInstall } from './default-setup.js';
 
 /**
  * Measured checks (ADR 0033, wiki verification.md): oIDE runs the project's own check commands
@@ -73,7 +74,7 @@ export interface ChecksServiceOptions {
   kv: ChecksKv;
   settings: {
     get(): Settings;
-    forProject(projectPath: string, opts: { trusted: boolean }): Promise<{ checks: ProjectCheck[]; errors: string[] }>;
+    forProject(projectPath: string, opts: { trusted: boolean }): Promise<{ checks: ProjectCheck[]; errors: string[]; setup?: string; installDependencies?: boolean }>;
   };
   projects: { get(id: string): Project | undefined };
   agents: {
@@ -93,6 +94,8 @@ export interface ChecksServiceOptions {
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   /** Tests: the command runner, the fingerprint and the default branch's committed file. */
   runCommand?: typeof runShellCommand;
+  /** Tests: the lockfile install for a folder (default-setup.ts). */
+  defaultInstall?: (dir: string) => Promise<DefaultInstall | undefined>;
   mainFile?: typeof readFileOnDefaultBranch;
   fingerprint?: (cwd: string) => Promise<string>;
   /** Runs at once in the app (default 2). */
@@ -128,6 +131,8 @@ export interface ProjectChecksInfo {
    * never Verified without a check run.
    */
   declared: boolean;
+  /** How a fresh worktree gets its dependencies (trusted projects only): the readiness panel warns on none. */
+  setup?: ProjectSetupInfo;
 }
 
 /**
@@ -280,6 +285,7 @@ export class ChecksService {
     }
     const hash = checksHash(checks);
     const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
+    const setup = p.trusted ? await this.setupInfo(p.path, eff) : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -289,7 +295,19 @@ export class ChecksService {
       errors,
       ...(fromRef ? { fromRef } : {}),
       declared: checks.length > 0 || errors.length > 0,
+      ...(setup ? { setup } : {}),
     };
+  }
+
+  /**
+   * What prepares a fresh worktree, the way agent-setup.ts and base-checks.ts choose it: `.oide/setup`, else
+   * (unless turned off) the lockfile install, read here from the main checkout, else none.
+   */
+  private async setupInfo(projectPath: string, eff: { setup?: string; installDependencies?: boolean }): Promise<ProjectSetupInfo> {
+    if (eff.setup) return { kind: 'declared', command: eff.setup.slice(0, 4000) };
+    if (eff.installDependencies === false) return { kind: 'none', reason: 'opted-out' };
+    const install = await (this.o.defaultInstall ?? defaultInstall)(projectPath).catch(() => undefined);
+    return install ? { kind: 'lockfile', lockfile: install.lockfile, command: install.command } : { kind: 'none', reason: 'no-lockfile' };
   }
 
   /** A person accepted the list they were shown (`hash`): refused when the file changed since. */

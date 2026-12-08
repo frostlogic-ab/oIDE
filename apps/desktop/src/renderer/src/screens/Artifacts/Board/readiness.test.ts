@@ -80,6 +80,44 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(byId(ok, 'checks')).toMatchObject({ state: 'ready', text: '1 check accepted: Tests' });
   });
 
+  describe('Checks: how a fresh worktree gets its dependencies, once the checks are accepted', () => {
+    const accepted = (setup: NonNullable<ReadinessInput['checks']>['setup']) =>
+      byId(readinessStations(input({ checks: { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'abc', exists: true, errors: [], setup } })), 'checks');
+
+    it('a declared .oide/setup: ready, naming the command', () => {
+      expect(accepted({ kind: 'declared', command: 'make deps' })).toMatchObject({ state: 'ready', text: 'Setup: `make deps`', detail: '1 check accepted: Tests' });
+      const long = accepted({ kind: 'declared', command: 'x'.repeat(500) });
+      expect(long.text.length).toBeLessThan(140);
+      expect(long.text.endsWith('…`')).toBe(true);
+    });
+
+    it('the lockfile install: ready, naming the line and the lockfile', () => {
+      expect(accepted({ kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' })).toMatchObject({
+        state: 'ready',
+        text: 'Worktrees install with `pnpm install --frozen-lockfile` (from pnpm-lock.yaml)',
+        detail: '1 check accepted: Tests',
+      });
+    });
+
+    it('none: missing, with the place to set it', () => {
+      for (const reason of ['no-lockfile', 'opted-out'] as const) {
+        const s = accepted({ kind: 'none', reason });
+        expect(s).toMatchObject({
+          state: 'missing',
+          text: 'No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.',
+          action: { label: 'Open project checks…', do: { kind: 'checks' } },
+        });
+        expect(s.detail).toContain('.oide/config.json');
+      }
+      expect(accepted({ kind: 'none', reason: 'opted-out' }).detail).toContain('installDependencies');
+    });
+
+    it('declared but not accepted still asks to Accept first, whatever the setup', () => {
+      const s = readinessStations(input({ checks: { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'abc', exists: true, errors: [], setup: { kind: 'none', reason: 'no-lockfile' } } }));
+      expect(byId(s, 'checks')).toMatchObject({ state: 'missing', action: { do: { kind: 'accept-checks' } } });
+    });
+  });
+
   it('Gate: checks off is missing; the reviewer line names the CLI that would review', () => {
     const st = fresh();
     st.agents.verification.checks = false;

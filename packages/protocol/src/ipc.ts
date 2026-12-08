@@ -14,7 +14,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, ProjectCheck, Settings, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, ProjectCheck, ProjectSetupInfo, Settings, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -495,6 +495,8 @@ export const Commands = {
       fromRef: z.string().max(300).optional(),
       /** The project declares checks (a list, or a file that could not be read): the gate never skips them. */
       declared: z.boolean().optional(),
+      /** How a fresh worktree gets its dependencies (trusted projects only; absent when untrusted). */
+      setup: ProjectSetupInfo.optional(),
     }),
   ),
   /** Accept the list whose hash is `hash` (refused when the file changed since it was shown). */
