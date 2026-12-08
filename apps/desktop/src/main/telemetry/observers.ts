@@ -423,6 +423,15 @@ export class TelemetryObservers {
         if (images > 0) this.sink.track('board_card_images_added', { images: countBucket(images) });
         return;
       }
+      case 'artifacts.export': {
+        // Never the design, its page, the path or the image: the format only, once something left oIDE.
+        const status = (output as { status?: unknown } | undefined)?.status;
+        if (status !== 'saved' && status !== 'copied') return;
+        const i = input as { format?: unknown; fullPage?: unknown };
+        if (i.format !== 'png' && i.format !== 'pdf' && i.format !== 'clipboard' && i.format !== 'files') return;
+        this.sink.track('artifact_exported', { format: i.format === 'png' && i.fullPage === true ? 'png_full_page' : i.format });
+        return;
+      }
       case 'artifacts.boardApprove': {
         this.sink.track('board_card_approved', { via: 'button', cards: '1' });
         return;

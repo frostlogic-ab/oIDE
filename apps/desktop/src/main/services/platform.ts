@@ -3,6 +3,7 @@ import type { Cipher } from '@oide/store';
 import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
 import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
+import type { ExportRenderFn } from './artifact-export.js';
 import type { TerminalService } from './terminals.js';
 
 /**
@@ -18,6 +19,13 @@ export interface Platform {
   onPower?(handlers: { suspend: () => void; resume: () => void }): () => void;
   /** Native folder picker; null when cancelled. */
   pickFolder(title?: string): Promise<string | null>;
+  /**
+   * Native save dialog (artifacts.export): the path the user named, or null when cancelled. The dialog
+   * itself asks before replacing a file. None in web mode and plain Node.
+   */
+  pickSavePath?(o: { title: string; defaultName: string; filters: Array<{ name: string; extensions: string[] }> }): Promise<string | null>;
+  /** Put a PNG on the system clipboard (artifacts.export › Copy as image). None in web mode. */
+  copyImage?(png: Buffer): Promise<void>;
   /** Native file picker; null when cancelled. */
   pickFile(title: string | undefined, filters: Array<{ name: string; extensions: string[] }>): Promise<string | null>;
   /** Native multi-file picker (Attach file, Files › Open file…); [] when cancelled. Without it, `pickFile` picks one. */
@@ -81,6 +89,11 @@ export interface Platform {
    * CSP, for `artifact_capture` (ADR 0041, amendment 2026-12-08). None in web mode and plain Node.
    */
   captureArtifactPage?: CapturePageFn;
+  /**
+   * Renders a page of a design (`oide-artifact://`) in the same hidden window as `captureArtifactPage`
+   * and returns a PNG or PDF of it (artifacts.export). None in web mode and plain Node.
+   */
+  exportArtifactPage?: ExportRenderFn;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */
   background?: boolean;
   /** Fetch for third-party calls (custom model test, marketplace). Default global fetch. */
