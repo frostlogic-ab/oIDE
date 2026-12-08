@@ -42,11 +42,13 @@ import {
   type ArtifactKind,
   type ArtifactRetrieval,
   type ArtifactsBackend,
+  DesignRules,
 } from '@oide/protocol';
 import { z } from 'zod';
 import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pickEntry, resolveInside, walkFolder, type WalkedFile } from './artifact-files.js';
 import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, renameReplacing, type Row } from './util.js';
+import { DesignRulesPathError, resolveProjectFile } from './design-rules.js';
 import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState } from './board-approvals.js';
 
 /**
@@ -116,7 +118,7 @@ export interface ArtifactStoreOptions {
 
 /** What changed, passed to `onChange` (the `artifacts.changed` event payload minus the id). */
 export interface ArtifactChange {
-  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval' | 'approval';
+  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval' | 'approval' | 'settings';
   version?: number;
   author?: string;
 }
@@ -1195,6 +1197,49 @@ export class ArtifactStore {
       await this.writeMeta(dir, meta, { ...internal, autoTitle: false });
       this.index(meta, dir);
       this.onChange?.(id, { change: 'renamed', version: meta.version });
+      return this.flagBroken(meta);
+    });
+  }
+
+  /**
+   * A design's rules (artifacts.md › Design rules): a doc artifact, a file of the design's project
+   * (relative to its root, an existing file that really sits inside it), `none` (not even the project's
+   * default), or `undefined` to follow the project's default again. Only designs have rules. No version.
+   */
+  async setDesignRules(id: string, rules: DesignRules | undefined): Promise<ArtifactMeta> {
+    const parsed = rules === undefined ? undefined : DesignRules.safeParse(rules);
+    if (parsed && !parsed.success) throw new ArtifactError('Those design rules are not valid.', 'invalid_input', 'bad_path');
+    const next = parsed?.data;
+    const cur0 = this.metaFromIndex(id);
+    if (cur0.kind !== 'design') throw new ArtifactError('Only designs have design rules.', 'invalid_input', 'wrong_kind');
+    if (next?.source === 'artifact') {
+      if (next.artifactId === id) throw new ArtifactError('A design cannot follow itself.', 'invalid_input');
+      const r = this.d.db.prepare('SELECT kind, location, project_id FROM artifacts WHERE id = ?').get(next.artifactId) as Row | undefined;
+      if (!r) throw new ArtifactError('That doc no longer exists.', 'invalid_input');
+      if (String(r.kind) !== 'doc') throw new ArtifactError('Design rules come from a doc or a project file.', 'invalid_input', 'wrong_kind');
+      // A repo design's artifact.json is shared through git: a doc only on this computer would be missing for teammates.
+      if (cur0.location === 'repo' && (String(r.location) !== 'repo' || r.project_id !== cur0.projectId)) {
+        throw new ArtifactError("A design in the repository can follow only a doc in the same repository: teammates would not have this one. Move the doc into the project, or pick a project file.", 'invalid_input');
+      }
+    }
+    if (next?.source === 'project_file') {
+      const projectPath = cur0.projectId ? this.projectPath(cur0.projectId) : undefined;
+      if (!projectPath) throw new ArtifactError('This design belongs to no project, so it cannot follow a project file. Pick a doc instead.', 'invalid_input');
+      try {
+        await resolveProjectFile(projectPath, next.path);
+      } catch (e) {
+        if (e instanceof DesignRulesPathError) throw new ArtifactError(e.message, 'invalid_input', 'bad_path');
+        throw e;
+      }
+    }
+    return this.withLock(id, async () => {
+      const { designRules: _old, ...rest } = this.metaFromIndex(id);
+      void _old;
+      const meta = ArtifactMeta.parse({ ...rest, ...(next ? { designRules: next } : {}), updatedAt: this.now() });
+      const dir = this.dirOf(id);
+      await this.writeMeta(dir, meta);
+      this.index(meta, dir);
+      this.onChange?.(id, { change: 'settings', version: meta.version });
       return this.flagBroken(meta);
     });
   }

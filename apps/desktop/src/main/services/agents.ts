@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
+import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
@@ -132,6 +132,8 @@ export interface AgentsServiceOptions {
   codexDriver?: AgentDriver;
   /** `Services.picked`: paths picked in a native dialog or dropped this session (attachments may use only these). */
   picked?: Set<string>;
+  /** A design's rules for its artifact agent's contract (services/design-rules.ts). Unset: no rules line. */
+  designRules?: (artifactId: string) => Promise<DesignRulesRef | undefined>;
 }
 
 /**
@@ -576,6 +578,7 @@ export class AgentsService {
       capturePages: () => this.capturePages?.() ?? false,
       // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
       gateChecks: async (spec, _agentId, cwd) => (this.checks ? this.checks.gateChecksFor({ projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
+      designRules: (artifactId) => o.designRules?.(artifactId),
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;
         if (!r) return undefined;

@@ -35,6 +35,9 @@ import {
   parseBoard,
   serializeBoard,
   designEntryFor,
+  designRulesFileName,
+  effectiveDesignRules,
+  type DesignRulesSource,
   inferKindFromContent,
   isDesignContent,
   isImportStubContent,
@@ -654,6 +657,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     ['docs-site', { allow: [], ask: [], deny: [] }],
   ]);
   const projectHumanPaths = new Map<string, string[]>([['billing-api', ['src/billing/**', 'migrations/']]]);
+  /** Design rules (artifacts.md › Design rules): each project's default and the Markdown files the picker offers. */
+  const projectDesignRules = new Map<string, DesignRulesSource>([['oide', { source: 'project_file', path: 'docs/wiki/pages/design-system.md' }]]);
+  const MOCK_MARKDOWN = ['README.md', 'CLAUDE.md', 'docs/wiki/index.md', 'docs/wiki/pages/design-system.md', 'docs/wiki/pages/artifacts.md'];
+  const rulesLabel = (r: DesignRulesSource) => (r.source === 'project_file' ? designRulesFileName(r.path) : (artifacts.get(r.artifactId)?.meta.title ?? 'a deleted doc'));
   const authorized = new Set<string>(['custom-team-wiki']);
 
   const changedExt = () => ctx.emit('extensions.changed', installed);
@@ -1031,6 +1038,33 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'renamed', version: a.meta.version });
       return a.meta;
     },
+    'artifacts.designRules': ({ id }) => {
+      const a = getArt(id);
+      const projectDefault = a.meta.kind === 'design' && a.meta.projectId ? projectDesignRules.get(a.meta.projectId) : undefined;
+      const own = a.meta.kind === 'design' ? a.meta.designRules : undefined;
+      const eff = a.meta.kind === 'design' ? effectiveDesignRules(own, projectDefault) : undefined;
+      return {
+        hasProject: !!a.meta.projectId,
+        ...(own ? { own } : {}),
+        ...(projectDefault ? { projectDefault } : {}),
+        ...(eff ? { effective: { ...eff, label: rulesLabel(eff.rules) } } : {}),
+      };
+    },
+    'artifacts.setDesignRules': ({ id, rules }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'design') fail('invalid_input', 'Only designs have design rules.');
+      if (rules?.source === 'project_file' && !MOCK_MARKDOWN.includes(rules.path)) fail('invalid_input', `"${rules.path}" is not a file in the project.`);
+      const { designRules: _old, ...rest } = a.meta;
+      void _old;
+      a.meta = { ...rest, ...(rules ? { designRules: rules } : {}), updatedAt: Date.now() };
+      ctx.emit('artifacts.changed', { id, change: 'settings', version: a.meta.version });
+      return a.meta;
+    },
+    'artifacts.designRulesOptions': ({ projectId, repoOnly }) => ({
+      docs: [...artifacts.values()].filter((x) => x.meta.kind === 'doc' && (!repoOnly || (x.meta.location === 'repo' && x.meta.projectId === projectId))).map((x) => ({ id: x.meta.id, title: x.meta.title })),
+      files: projectId ? [...MOCK_MARKDOWN] : [],
+      truncated: false,
+    }),
     'artifacts.boardApply': ({ id, ops, seen, images }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a board.`);
@@ -1472,6 +1506,17 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'settings.saveProjectConfig': ({ projectId, humanPaths }) => {
       if (!projects.find((x) => x.id === projectId)?.trusted) fail('forbidden', 'Trust this project before changing its .oide/config.json');
       projectHumanPaths.set(projectId, [...humanPaths]);
+      return { ok: true as const };
+    },
+    'settings.projectDesignRules': ({ projectId }) => {
+      const rules = projectDesignRules.get(projectId);
+      const trusted = projects.find((x) => x.id === projectId)?.trusted ?? false;
+      return rules ? { trusted, rules, label: rulesLabel(rules) } : { trusted };
+    },
+    'settings.saveProjectDesignRules': ({ projectId, rules }) => {
+      if (!projects.find((x) => x.id === projectId)?.trusted) fail('forbidden', 'Trust this project before changing its .oide/config.json');
+      if (rules) projectDesignRules.set(projectId, rules);
+      else projectDesignRules.delete(projectId);
       return { ok: true as const };
     },
     'cli.openSignIn': () => ({ terminalId: 'term-signin' }),

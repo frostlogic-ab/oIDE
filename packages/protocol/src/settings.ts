@@ -3,7 +3,7 @@ import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionM
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
-import { ArtifactHost } from './artifacts.js';
+import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js';
 
 export const Technique = z.object({
   id: Id,
@@ -617,6 +617,11 @@ export const ProjectConfig = z.object({
     (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').slice(0, HUMAN_PATHS_LIMITS.patterns).map((x) => x.trim().slice(0, HUMAN_PATHS_LIMITS.patternLength)) : v),
     z.array(z.string()).optional(),
   ),
+  /**
+   * The project's default design rules (artifacts.md › Design rules): a doc artifact or a project file
+   * every design of the project follows unless it has its own choice. Trusted projects only.
+   */
+  designRules: lenientOptional(DesignRulesSource),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfig>;
 

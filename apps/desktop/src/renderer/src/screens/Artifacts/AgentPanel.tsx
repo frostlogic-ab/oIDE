@@ -23,7 +23,9 @@
  *   "Send N to agent".
  */
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -97,6 +99,7 @@ import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { FALLBACK_PRESETS, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
 import { useArtifactFeedback, usePins } from './feedbackStore';
+import { DesignRulesBar } from './DesignRules';
 import { HistoryButton, HistoryList, StopFirstDialog, useNow, type HistoryControl } from './AgentHistory';
 import {
   adjacentConversation,
@@ -378,6 +381,7 @@ export function AgentPanel({
     />
   ) : null;
   return (
+    <PanelHeaderExtra.Provider value={meta.kind === 'design' ? <DesignRulesBar meta={meta} /> : null}>
     <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container relative min-h-0 flex flex-col bg-panel border-r border-line box-border">
       {past ? (
         <PastConversation
@@ -425,6 +429,7 @@ export function AgentPanel({
         }}
       />
     </ResizableAside>
+    </PanelHeaderExtra.Provider>
   );
 }
 
@@ -624,6 +629,9 @@ export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpa
   );
 }
 
+/** A row under every view's header (a design's Design rules), set by AgentPanel. */
+const PanelHeaderExtra = createContext<ReactNode>(null);
+
 function PanelHeader({
   children,
   onCollapse,
@@ -635,6 +643,7 @@ function PanelHeader({
   history: HistoryControl;
   switcher?: ReactNode;
 }) {
+  const extra = useContext(PanelHeaderExtra);
   return (
     <>
       <div className="flex items-center gap-2 h-11 px-3 border-b border-line shrink-0 min-w-0">
@@ -649,6 +658,7 @@ function PanelHeader({
           onClick={onCollapse}
         />
       </div>
+      {extra}
       {switcher}
     </>
   );
