@@ -90,9 +90,11 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
     setReveal((r) => Math.max(0, Math.min(100, r + (e.key === 'ArrowRight' ? 5 : -5))));
   };
 
+  // Never larger than the screenshot itself (a phone shot stays at 1:1); both images share its width, so one scale.
+  const natural = { maxWidth: shot.width || undefined };
   const version = design?.status === 'available' ? (image.state === 'ready' ? image.version : design.version) : undefined;
-  const builtImg = <img src={`data:image/png;base64,${shot.dataBase64}`} alt={`Built: ${shot.name}`} className="block w-full h-auto" />;
-  const designImg = image.state === 'ready' ? <img src={`data:image/png;base64,${image.dataBase64}`} alt={`Design v${image.version}`} className="block w-full h-auto" /> : null;
+  const builtImg = <img src={`data:image/png;base64,${shot.dataBase64}`} alt={`Built: ${shot.name}`} className="block w-full h-auto" style={natural} />;
+  const designImg = image.state === 'ready' ? <img src={`data:image/png;base64,${image.dataBase64}`} alt={`Design v${image.version}`} className="block w-full h-auto" style={natural} /> : null;
   const designPlaceholder = (
     <div className="min-h-[160px] rounded-[8px] border border-line-2 bg-card flex items-center justify-center px-3 text-center text-[12px] text-ink-3" role={unavailable || image.state === 'missing' ? 'status' : undefined}>
       {unavailable ?? (image.state === 'missing' ? image.message : 'Rendering the design…')}
@@ -100,7 +102,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
   );
 
   return createPortal(
-    <Dialog open onClose={onClose} title="Compare with design" description={`${shot.name} · ${shot.width} px wide`} width="min(1200px, 92vw)" position="top" showClose>
+    <Dialog open onClose={onClose} title="Compare with design" description={`${shot.name} · ${shot.width} px wide`} width="min(1200px, 92vw)" showClose>
       <div className="flex flex-col gap-3" onKeyDown={onKeyDown}>
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl label="Compare mode" options={MODES} value={mode} onChange={changeMode} variant="inset" />
@@ -123,11 +125,11 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
           <div className="grid grid-cols-2 gap-3 max-h-[70vh] overflow-auto" data-testid="compare-side-by-side">
             <figure className="m-0 flex flex-col gap-1.5 min-w-0">
               <figcaption className={PANE_LABEL}>Built</figcaption>
-              <div className="rounded-[8px] border border-line-3 overflow-hidden bg-chrome">{builtImg}</div>
+              <div className="w-fit max-w-full rounded-[8px] border border-line-3 overflow-hidden bg-chrome">{builtImg}</div>
             </figure>
             <figure className="m-0 flex flex-col gap-1.5 min-w-0">
               <figcaption className={PANE_LABEL}>{version !== undefined ? `Design v${version}` : 'Design'}</figcaption>
-              {designImg ? <div className="rounded-[8px] border border-line-3 overflow-hidden bg-chrome">{designImg}</div> : designPlaceholder}
+              {designImg ? <div className="w-fit max-w-full rounded-[8px] border border-line-3 overflow-hidden bg-chrome">{designImg}</div> : designPlaceholder}
             </figure>
           </div>
         ) : (
@@ -138,7 +140,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
               <span className="shrink-0">Design</span>
             </label>
             <div className="max-h-[70vh] overflow-auto rounded-[8px] border border-line-3 bg-chrome" data-testid="compare-overlay">
-              <div className="relative">
+              <div className="relative w-fit max-w-full mx-auto">
                 {builtImg}
                 <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - reveal}% 0 0)` }}>
                   {designImg}

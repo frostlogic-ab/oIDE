@@ -197,6 +197,8 @@ linked on that agent's card (`DesignCompareService`, `services/design-compare.ts
 `artifact_capture` (the same hidden window, the artifact's own CSP) and caches per design version, width
 and page. Code: `DesignCompare.tsx`; tests: `Review.test.tsx`, `design-compare.test.ts`. Telemetry:
 `review_design_compare_opened { mode }` on opening (side by side) and on each mode switch.
+Dev screenshots: `?review=a-webhook&compare=1` in the browser mock gives that review two screenshots and a
+linked design (`lib/mock/compareDemo.ts`); add `&click=Compare with design: <caption>` to open it.
 
 ## Merge conflicts
 
