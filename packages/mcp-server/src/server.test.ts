@@ -979,11 +979,24 @@ describe('reviewer tools (ADR 0034)', () => {
     expect(verdicts[0]!.input).toMatchObject({ verdict: 'fail', criteria: [{ index: 1, met: true }, { index: 2, met: true }, { index: 3, met: true }, { index: 4, met: false, note: 'No test for the refusal.' }] });
   });
 
-  it('submit_verdict lists criteria in its input schema', async () => {
+  it('submit_verdict lists criteria and design in its input schema', async () => {
     const { reviewer } = await withReviews();
     const tool = (await reviewer.listTools()).tools.find((t) => t.name === 'submit_verdict')!;
-    expect(Object.keys(tool.inputSchema.properties ?? {})).toContain('criteria');
-    expect(tool.description).toMatch(/unmet criterion, makes the verdict fail/);
+    expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(['criteria', 'design']));
+    expect(tool.description).toMatch(/any unmet criterion, or a design mismatch makes the verdict fail/);
+  });
+
+  it('submit_verdict with a design mismatch: recorded as fail, the reason named, long findings cut', async () => {
+    const { reviewer, verdicts } = await withReviews();
+    const bad = await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [], design: { result: 'different' } } });
+    expect(bad.isError).toBe(true);
+    const ok = JSON.parse(
+      textOf(await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [], design: { result: 'mismatch', findings: ['The primary button is outlined in the design, filled in the build.', 'y'.repeat(5000)] } } })),
+    );
+    expect(ok).toMatchObject({ ok: true, verdict: 'fail' });
+    expect(ok.next).toMatch(/recorded as fail because it has a design mismatch/);
+    expect(verdicts[0]!.input.design!.findings[0]).toBe('The primary button is outlined in the design, filled in the build.');
+    expect(verdicts[0]!.input.design!.findings[1]!.length).toBe(REVIEW_LIMITS.designFinding);
   });
 
   it('formatReviewDiff cuts long patches and long diffs and says so', () => {

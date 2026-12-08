@@ -191,6 +191,15 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     doc artifact, the project's first; for a repo design only the project's repo docs, with a note that
     teammates get the choice through git) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
     `.markdown`, tracked and untracked, from `artifacts.designRulesOptions`); the current choice is pressed).
+    Under None, **Write them from the project…** (with a line under it saying what it does) calls
+    `artifacts.writeDesignRules`: main creates a doc "Design rules" in the project's repo location, makes it the
+    project's default and starts its doc agent with a fixed goal (read the Tailwind config, CSS custom
+    properties, theme files and shared UI components; write colours with names and hex values, type, spacing,
+    radii, shadows and the main components, each with the file it came from, and nothing it did not find). The
+    design then follows the default, the picker closes, and a toast offers **Open** (the doc with its agent).
+    It is disabled with the reason as that line when the design has no project ("This design belongs to no
+    project…") or the project is not trusted (its default lives in `.oide/config.json`). Settings › Projects'
+    picker has the same action ([artifacts › Design rules](artifacts.md#write-them-from-the-project)).
     **None** (shown while something applies) turns the rules off for this design, also the project's
     default. A choice is saved at once (`artifacts.setDesignRules`) and reaches the agent from its next
     launch: the contract has it read the rules first and follow them ([artifacts › Design rules](artifacts.md#design-rules)).
@@ -253,7 +262,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     on), so they follow the page at every Size. The form maps the pick's `rect` / `viewport` through
     the frame's scale and centring offset, and a pin made at a fixed Size records its width: the
     message says "(at 390px)" after where it points (nothing at Fit). Disabled, with the reason as its description, when main does not serve the preview (the
-    `srcdoc` fallback runs no scripts: past versions, the dev mock without a URL) or for a React
+    `srcdoc` fallback runs no scripts: the dev mock without a URL) or for a React
     notice: "Comments and Select need the live preview, which the desktop app serves for the saved version."
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
@@ -265,7 +274,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     ticked ones with whatever is typed in the composer as one text message (`buildFeedbackMessage`);
     with no agent yet it starts one with that text. Sent pins are removed; unsent ones stay while
     oIDE runs (in memory, per artifact, `feedbackStore.ts`), also after closing the Viewer.
-- **Select and Design panel** (design Preview only): see [below](#select-and-design-panel).
+- **Select and Design panel** (design Preview only): see [below](#select-and-design-panel); with
+  nothing selected the panel shows the design's [Styles](#styles-and-variables).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
   lines" count. Whiteboard JSON is pretty-printed first so the diff is per property.
@@ -289,7 +299,8 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   selection, holding **Alt** over another element draws red distance lines with their px values
   (gaps when the two are apart, insets when one holds the other) until Alt is released.
 - **Design panel** (`DesignPanel.tsx`, a `ResizableAside` right of the preview, panel id
-  `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do.
+  `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do
+  and shows the design's **Styles** ([below](#styles-and-variables)).
   With a selection: the ancestors as a breadcrumb (`nav` "Ancestors", each a button that selects that
   ancestor, the selection last with `aria-current`), then the selection (its selector and text) as a
   focusable group where Enter, Shift+Enter, Tab and Shift+Tab move the selection as in the frame.
@@ -308,6 +319,62 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   its scale for anything the screen draws over it).
 - Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
   [telemetry.md](telemetry.md)).
+
+### Styles and variables
+
+The design's colours and text styles in one place, as Figma's styles and variables: change one and
+it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selected).
+
+- **Read from the saved version**: its pages, stylesheets and components (`.jsx` / `.tsx`; plain
+  `.js` / `.ts` are not read, since a colour there may feed a canvas or a chart, where `var()` means
+  nothing) (`artifacts.files` / `artifacts.readFile`, text files only, at most 60 of 512 KB each; the
+  saved entry when main lists none), scanned by pure helpers in `model.ts` (`scanDesignStyles`):
+  custom properties declared on `:root` (in a stylesheet, a page's `<style>`, or a template string of
+  a React design) with every declaration (one inside `@media` / `@supports` is marked as an override;
+  one inside `@layer`, `@container` or a nesting wrapper is not; the value shown is the unconditional one) and the number of `var()` uses; colours written out as hex,
+  `rgb()` or `hsl()` in CSS declaration values only (stylesheets, `<style>`, `style=""`, a component's
+  style objects, values with commas kept whole, and template-string CSS), grouped by hex (`#fff` = `#FFFFFF` = `rgb(255 255 255)`),
+  not counting a variable's own value, `url(#fragment)`, ids, script code, comments or page text; text style combinations (font family / size / weight / line height
+  set together by a rule, a `style` attribute or a JSX style object, `font` shorthand included);
+  spacing (padding, margin, gap) and radii in use. All with counts.
+- **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
+  field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
+  property on the page's root; sent again on every page the frame loads, so it shows across a
+  multi-page design) and the bar on top says how many changed: **Save** writes every unconditional
+  declaration as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
+  "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
+  keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
+  that declaration written (the row says so too). If nothing can be written, the bar says so and the
+  edit stays: it is never dropped silently. **Discard** puts the saved values
+  back in the frame, and so does turning Select off (a toast says the edits were discarded). The
+  Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
+  while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
+  break the file it is written into (`validVariableValue`: no semicolon, braces, angle brackets,
+  backslash, backtick or comment; quotes and brackets closed).
+- **Colours** › **In use**: each colour, "N uses in M files" (the files on hover) and **Make variable**:
+  a name (`brand-blue` or `--brand-blue`; a taken name is refused), then what will change before
+  anything is written: "Replaces 4 uses of #7AA2F7 with var(--brand-blue) in index.html (2), … and
+  declares --brand-blue in styles.css". **Make variable** writes it as one version (`makeVariablePlan`):
+  every counted use replaced, the variable declared once in the main stylesheet (in an unconditional
+  `:root`, never only under `@media`; the one with a `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
+  uses that does not link it (a design without a stylesheet: each page that uses the colour). Another
+  stylesheet with uses gets its own declaration when some page loads it without the declaring sheet.
+  An `.svg` file with uses is its own document: it gets the declaration in a `<style>` inside its
+  `<svg>` element, so it stays well-formed XML. A React
+  design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
+  styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
+  request goes to the Feedback tray for its agent.
+- **Colours** › **From design rules** (a design with [Design rules](artifacts.md)): the colours the
+  rules name (`--accent: #7AA2F7` gives the name; otherwise the words before it on the line,
+  `rulesColours`) that the design does not use yet, each with **Add variable** (declared, nothing to
+  replace). A variable whose value differs from the colour the rules give its name is flagged
+  ("Design rules: #7AA2F8", **Use it** puts that value in the field).
+- **Text styles**, **Spacing**, **Radii**: the combinations and values in use, most used first.
+- With a selection, **Fill** and the **Text** colour name the variables holding that colour first
+  (`var(--accent)`, `variablesForColour`), and **Text** names the text style the element matches
+  (`textStyleFor`).
+- File text is only ever shown as text; swatches are painted from the parsed hex only.
+- Telemetry: `design_styles_action` (`action`: edit_var, make_var; [telemetry.md](telemetry.md)).
 
 ### Canvas
 
@@ -517,7 +584,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | --- | --- |
 | Grid | `artifacts.list({})`, then `artifacts.uses({ ids })` (one call for all use lines); both reload on `artifacts.changed` |
 | Detail | `artifacts.get({ id })` (meta, content, uses, versions), reloaded on `artifacts.changed` for that id |
-| Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. Without a URL (dev mock), and for past versions, **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows "Save to preview React changes. Use Compare to see older versions." (or, without a URL, "React designs preview in the desktop app.") |
+| Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. A past version shown from History loads `artifacts.previewUrl { id, version }`, its snapshot served read-only (`oide-artifact://<id>/__oide/v/<n>/…`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)), so multi-file and React versions render as they looked. Without a URL (dev mock, or main refuses the version), **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows a notice ("v1 of a React design can't be previewed here. Use Compare to see its code." for a past version, "React designs preview in the desktop app." without a URL). |
 | Doc preview | `marked` → DOMPurify (no `script`, `style`, `iframe`, `form`, `style=`); link clicks never navigate the window, https links go to `shell.openExternal` |
 | Whiteboard preview | Read-only SVG render of the Excalidraw JSON (`Whiteboard.tsx`: rectangle, ellipse, diamond, line, arrow, freedraw, text) so the detail pane never loads Excalidraw. Colours are stored as Excalidraw stores them (light theme) and drawn through Excalidraw's dark-theme filter (`invert(93%) hue-rotate(180deg)`), so it matches the editor |
 | Open | Editors per kind (above). Save → `artifacts.save({ id, content, note: 'Edited by you', baseVersion })`, a new numbered version; for an artifact of several files `artifacts.writeFiles({ id, files: [{ path: entry, encoding: 'utf8', data }], note, baseVersion })`, so the other files stay as they are. Whiteboards save `serializeAsJSON(elements, appState, files, 'local')`; selecting, zooming and panning are not edits (the first serialisation after loading is the baseline). Esc / Artifacts goes back, with a "Discard your changes?" confirm when dirty |
@@ -529,7 +596,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
 | Open in claude.ai | Only when `importedFrom` is an https link on claude.ai (`canOpenClaudeLink`); `shell.openExternal`. Hidden for claude.site imports: that host is not on the external-link allow-list, since anyone can publish there |
 | Agents using it | Uses grouped per agent: "writes" if it ever wrote or created, else "reads"; status dot and title from the agents store; click → Focus |
-| History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` → previewed with "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare and the preview still use the entry's text (`readVersion`) |
+| History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` (its entry's text, the fallback and what Restore hands back) and the frame loads `artifacts.previewUrl { id, version }` (that version's files served read-only, so its CSS, images and React render; no Comment or Select on it) → "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare still diffs the entry's text (`readVersion`) |
 | Fix a broken import | `FixImportPanel`: **Retrieve with an agent** → `artifacts.refresh` (as above). **Choose files…** → `dialog.pickArtifactFiles({ folder: false })`, then `artifacts.importFiles({ filePaths, url: importedFrom (only a link `classifyClaudeLink` accepts), title, projectId, location })`, then `artifacts.get` and `artifacts.delete` of the empty import only if it is still the same broken version (an agent may have written it meanwhile); the new artifact is selected |
 | New artifact › Import from a claude.ai link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
@@ -590,7 +657,8 @@ reports `artifact_design_check` (`trackDesignCheck`): a count bucket per rule an
 was hit, never selectors, text or the page.
 Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
 `designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
-is observed in main.
+is observed in main. Write them from the project… added `artifacts.writeDesignRules` and
+`DesignRulesOptions.projectTrusted`; it reports `artifact_design_rules_set` with source `generated`.
 
 ## Sketch
 
@@ -706,6 +774,18 @@ the breadcrumb send `oide-select-nav` to the frame, Copy CSS / Copy as Tailwind 
 text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-tool` switch tools.
 `designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
 
+Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
+`:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,
+page text and variable values not counted), text style combinations, spacing and radii; edits written
+to every declaration; Make a variable replaces exactly the counted uses and declares it once (or per
+page without a stylesheet); the agent for Tailwind React designs; design rules colours, unused and
+differing; the variable and text style that match a selection. `artifact-preview.test.ts`:
+`oide-set-vars` sets and removes custom properties only. `AgentPanel.test.tsx` › "Styles": an edit
+goes live to the frame (again when another page loads), Save writes one version (`writeFiles` on the
+declaring file, `edit_var`) and the preview reloads with the new value; Discard; Make a variable's
+preview and write (`make_var`); design rules colours and the flag; Fill and Text show `var(--accent)`;
+a Tailwind React design asks the agent.
+
 Variations: `Editors.test.tsx` › "Variations" (the view only for a design with `variants/` files, a card per
 variant with its README's one-liner; Use this one sends `artifacts.writeFiles` with the variant's page over
 `index.html` (links rebased), its files deleted, the note and `baseVersion`, then Discard the others deletes
@@ -780,8 +860,8 @@ Retry and Delete (no-files copy), Update with "Retrieved 2h ago", `needs_project
 inline select, `busy`, the current version kept on show during an update, reload on change
 `retrieval`, the open view at version 0; **broken imports**: badge, Retrieve with an agent,
 Choose files… imports then deletes (and keeps it when it changed), an old chat link neither retrieved
-nor carried over, focus in the open view; React design: saved version by URL and a notice for a past
-version, never `srcdoc`), `Editors.test.tsx` (Monaco, Excalidraw and the diff editor stubbed: doc
+nor carried over, focus in the open view; React design: saved version by URL, a past version from History
+by its versioned URL and Back to latest, a notice when main serves no URL for it, never `srcdoc`), `Editors.test.tsx` (Monaco, Excalidraw and the diff editor stubbed: doc
 edit with live preview saved as v2 with `baseVersion`, agent write loaded with "Updated by",
 conflict banner with Compare / Keep mine / Use theirs, a `conflict` save error, whiteboard dirty
 tracking and reload, rename, delete with confirm, compare from History; **several files**: the tree
@@ -815,9 +895,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   has no `attachDropped`, so use Choose files there. A drop takes at most 50 files and no folders.
   Dropped images have no path, so they arrive as a second version ("Added the dropped images"), and
   images alone can't start an artifact by drop (Choose files… can).
-- React designs preview only as the saved current version; an older version or unsaved edit shows a
-  notice (use Compare).
-- Several files: Compare and History › view work on the entry file only (`readVersion`); Restore
+- React designs preview unsaved edits only after Save (a notice says so); past versions render from
+  History (ADR 0048), but only in the detail pane's small frame, not in the open view.
+- Several files: Compare works on the entry file only (`readVersion`); History › view shows every file of
+  the version (ADR 0048); Restore
   brings back every file (`artifacts.restore`). The Files
   panel edits one non-entry file at a time, has no rename, add or delete, and no Compare for
   non-entry files. The design preview beside a non-entry file shows the saved version, so a CSS

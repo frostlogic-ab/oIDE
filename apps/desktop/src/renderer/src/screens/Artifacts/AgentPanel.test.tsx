@@ -53,6 +53,10 @@ let events: AgentEvent[];
 let archivedList: AgentSummary[];
 /** `artifacts.get`'s versions, newest first. */
 let versions: Array<{ version: number; ts: number; author: string }>;
+/** The open design's files (`artifacts.files` / `readFile` / `writeFiles`); unset: main lists none. */
+let designFiles: Record<string, string> | undefined;
+/** `artifacts.designRules` (unset: main has none to report). */
+let designRules: unknown;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -82,6 +86,21 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'artifacts.get': {
       const a = arts[i.id]!;
       return { meta: a.meta, content: a.content, uses: [], versions };
+    }
+    case 'artifacts.designRules':
+      if (!designRules) throw new Error('[not_implemented] artifacts.designRules');
+      return designRules;
+    case 'artifacts.files':
+      if (!designFiles) throw new Error('[not_implemented] artifacts.files');
+      return Object.entries(designFiles).map(([path, text]) => ({ path, size: text.length, text: true }));
+    case 'artifacts.readFile':
+      return { encoding: 'utf8', data: designFiles![i.path as string] };
+    case 'artifacts.writeFiles': {
+      const a = arts[i.id]!;
+      for (const f of i.files as Array<{ path: string; data: string }>) designFiles![f.path] = f.data;
+      a.meta = ArtifactMeta.parse({ ...a.meta, version: a.meta.version + 1 });
+      versions = [{ version: a.meta.version, ts: now, author: 'user' }, ...versions];
+      return a.meta;
     }
     case 'artifacts.readVersion':
       return { content: `content of v${String(i.version)}` };
@@ -128,6 +147,8 @@ beforeEach(() => {
   events = [];
   archivedList = [];
   versions = [{ version: 3, ts: now, author: 'user' }];
+  designFiles = undefined;
+  designRules = undefined;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -1159,6 +1180,177 @@ describe('Select and Design panel', () => {
     const viewer = await open(/Retry design/);
     expect(within(viewer).getByRole('button', { name: 'Comment' })).toBeTruthy();
     expect(within(viewer).queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+});
+
+describe('Styles (Design panel with nothing selected)', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const CSS = ':root {\n  --accent: #7AA2F7;\n}\nh2 { color: var(--accent); }\n.btn { background: #0E1013; padding: 8px; }\n';
+
+  async function openStyles() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    const styles = await screen.findByRole('region', { name: 'Styles' });
+    await within(styles).findByRole('textbox', { name: 'Value of --accent' });
+    return { viewer, frame, toFrame, styles };
+  }
+
+  beforeEach(() => {
+    designFiles = {
+      'index.html': '<link rel="stylesheet" href="styles.css"><main><h2>Pricing that scales</h2></main>',
+      'about.html': '<link rel="stylesheet" href="styles.css"><main><h2>About</h2></main>',
+      'styles.css': CSS,
+    };
+    arts['a-site'] = { meta: meta('a-site', 'Pricing page', 'design', { fileCount: 3 }), content: designFiles['index.html']! };
+  });
+
+  it('editing a variable shows it live in the frame (again on each page it loads), and Save writes one version', async () => {
+    const { frame, toFrame, styles } = await openStyles();
+    expect(within(styles).getByText('#0E1013')).toBeTruthy();
+    expect(within(styles).getByText('1 use in 1 file')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }] }, '*');
+    // An invalid value is not sent, and Save waits for a valid one.
+    toFrame.mockClear();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: 'red; x' } });
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
+    expect((within(styles).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    // Another page loads in the frame: the edit is sent again.
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'about.html' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }] }, '*');
+
+    const urls = calls('artifacts.previewUrl').length;
+    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toEqual({ id: 'a-site', files: [{ path: 'styles.css', encoding: 'utf8', data: CSS.replace('#7AA2F7', '#FF0000') }], note: 'Changed --accent', baseVersion: 3 });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_styles_action', props: { action: 'edit_var' } });
+    // The preview reloads on the new version, which reads --accent: #FF0000 for every page.
+    await waitFor(() => expect(calls('artifacts.previewUrl').length).toBe(urls + 1));
+    const after = await screen.findByRole('region', { name: 'Styles' });
+    await waitFor(() => expect((within(after).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#FF0000'));
+    expect(within(after).queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText(/Updated by/)).toBeNull();
+  });
+
+  it('Discard sends the saved value back to the frame and writes nothing', async () => {
+    const { toFrame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByLabelText('Pick --accent'), { target: { value: '#00ff00' } });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#00FF00' }] }, '*');
+    fireEvent.click(within(styles).getByRole('button', { name: 'Discard' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('saves a variable declared in @layer, and leaves a dark-theme override alone (the row says so)', async () => {
+    const css = '@layer base { :root { --accent: #7AA2F7; } }\n@media (prefers-color-scheme: dark) { :root { --accent: #9DBBFA; } }\nh2 { color: var(--accent); }\n';
+    designFiles!['styles.css'] = css;
+    const { styles } = await openStyles();
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(within(styles).getByText('Also overridden inside @media or @supports; Save leaves that override as it is.')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: css.replace('#7AA2F7', '#FF0000') }] });
+  });
+
+  it('turning Select off drops the unsaved edits, in the frame too', async () => {
+    const { viewer, frame, toFrame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    toFrame.mockClear();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    expect(screen.queryByRole('region', { name: 'Styles' })).toBeNull();
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Discarded the unsaved variable changes.');
+    // Another page: nothing is sent again.
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'about.html' }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    const again = await screen.findByRole('region', { name: 'Styles' });
+    expect((await within(again).findByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('Make a variable previews the uses and files, then writes the declaration and the replacements as one version', async () => {
+    const { styles } = await openStyles();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Make a variable from #0E1013' }));
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'accent' } });
+    expect(within(styles).getByText('--accent already exists.')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'ground' } });
+    expect(within(styles).getByText('Replaces 1 use of #0E1013 with var(--ground) in styles.css (1), and declares --ground in styles.css.')).toBeTruthy();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Make variable' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toEqual({
+      id: 'a-site',
+      files: [{ path: 'styles.css', encoding: 'utf8', data: ':root {\n  --ground: #0E1013;\n  --accent: #7AA2F7;\n}\nh2 { color: var(--accent); }\n.btn { background: var(--ground); padding: 8px; }\n' }],
+      note: 'Made --ground from #0E1013',
+      baseVersion: 3,
+    });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_styles_action', props: { action: 'make_var' } });
+  });
+
+  it('lists the design rules colours it does not use, flags a value that differs, and Fill and Text name the variable first', async () => {
+    arts['a-rules'] = { meta: meta('a-rules', 'Style guide', 'doc'), content: '# Colours\n\n- `--accent: #7AA2F8` brand blue\n- Needs-you amber `#F2C078`\n- Ground `#0E1013`' };
+    designRules = { own: { source: 'artifact', artifactId: 'a-rules' }, effective: { rules: { source: 'artifact', artifactId: 'a-rules' }, projectDefault: false, label: 'Style guide' }, hasProject: true };
+    const { frame, styles } = await openStyles();
+    const fromRules = await within(styles).findByRole('group', { name: 'From design rules' });
+    expect(within(fromRules).getByText('#F2C078')).toBeTruthy();
+    expect(within(fromRules).getByText('#7AA2F8')).toBeTruthy();
+    // #0E1013 is in use already: not offered again.
+    expect(within(fromRules).queryByText('#0E1013')).toBeNull();
+    expect(within(styles).getByText(/Design rules: #7AA2F8/)).toBeTruthy();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Use it' }));
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F8');
+    fireEvent.click(within(styles).getByRole('button', { name: 'Discard' }));
+
+    // A selection whose colour is a variable's value: Fill and Text show var(--accent) before the hex.
+    post(
+      {
+        type: 'oide-selected',
+        selector: 'main > h2',
+        tag: 'h2',
+        text: 'Pricing that scales',
+        page: 'index.html',
+        rect: { x: 0, y: 0, w: 320, h: 48 },
+        viewport: { w: 1000, h: 700 },
+        box: { margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+        style: { fontSize: '24px', color: 'rgb(122, 162, 247)', backgroundColor: 'rgb(122, 162, 247)' },
+        path: [],
+        nav: { parent: true, child: false, prev: false, next: false },
+      },
+      frame.contentWindow,
+    );
+    const panelEl = screen.getByRole('complementary', { name: 'Design' });
+    expect(within(panelEl).getAllByText('var(--accent)')).toHaveLength(2);
+  });
+
+  it('a Tailwind React design asks its agent to make the variable', async () => {
+    designFiles = { 'App.jsx': 'export default () => <h2 className="text-[#7AA2F7]" style={{ color: "#7AA2F7" }}>Hi</h2>;' };
+    arts['a-site'] = { meta: meta('a-site', 'Pricing page', 'design', { entry: 'App.jsx' }), content: designFiles['App.jsx']! };
+    const viewer = await open(/Pricing page/);
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    const styles = await screen.findByRole('region', { name: 'Styles' });
+    fireEvent.click(await within(styles).findByRole('button', { name: 'Make a variable from #7AA2F7' }));
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'brand' } });
+    expect(within(styles).queryByRole('button', { name: 'Make variable' })).toBeNull();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Ask the agent' }));
+    const pins = useArtifactFeedback.getState().pins['a-site']!;
+    expect(pins).toHaveLength(1);
+    expect(pins[0]!.comment).toMatch(/^Make a CSS variable --brand with the value #7AA2F7 and use it wherever that colour is used/);
+    expect(calls('artifacts.writeFiles')).toEqual([]);
   });
 });
 

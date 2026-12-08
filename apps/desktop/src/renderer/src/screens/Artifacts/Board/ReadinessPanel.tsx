@@ -13,7 +13,7 @@
  * It stays open while Settings is visited (Back returns to the board with the panel open) and refreshes
  * when settings, trust, the board or the window's focus change, so each fix shows without reopening it.
  */
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { landingModeOf, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Icon, IconButton, cn } from '@oide/ui';
@@ -117,6 +117,22 @@ function readInto<T>(read: () => Promise<T | null>, set: (v: T | null) => void):
   return () => {
     live = false;
   };
+}
+
+/** A station's line with its `backticked` parts (a command) in the code font; the backticks are not shown. */
+function withCode(text: string): ReactNode {
+  const parts = text.split('`');
+  if (parts.length < 3) return text;
+  return parts.map((p, i) =>
+    i % 2 === 1 && i < parts.length - 1 ? (
+      <code key={i} className="font-mono text-[11.5px] text-ink">
+        {p}
+      </code>
+    ) : (
+      // An unpaired last backtick stays as typed.
+      (i % 2 === 1 ? '`' : '') + p
+    ),
+  );
 }
 
 /** "Ready: 7 of 9", or undefined while the board can't be read. */
@@ -229,7 +245,7 @@ export function ReadinessPanel({
                     </span>
                     <span className={cn('text-[11px]', s.state === 'missing' ? 'text-warn' : 'text-ink-3')}>{STATE_LABEL[s.state]}</span>
                   </span>
-                  <span className="text-[12px] text-ink-2 leading-[1.45] break-words">{s.text}</span>
+                  <span className="text-[12px] text-ink-2 leading-[1.45] break-words">{withCode(s.text)}</span>
                   {s.detail && <span className="text-[12px] text-ink-3 leading-[1.45]">{s.detail}</span>}
                   {s.action && (
                     <button
