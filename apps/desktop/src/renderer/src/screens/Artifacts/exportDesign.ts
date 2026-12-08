@@ -25,7 +25,7 @@ export function designExportItems(o: { size: { width: number; height: number }; 
   const why = o.busy ? 'An export is running.' : undefined;
   return [
     { id: 'export-png', label: 'Export PNG', icon: 'image', hint: `${width} × ${height}`, title: why ?? 'The page at the size the Preview shows it', disabled: o.busy, onSelect: () => o.run({ format: 'png', width, height }) },
-    { id: 'export-png-full', label: 'Export PNG, full page', icon: 'image', hint: `${width} wide`, title: why ?? 'The whole page, top to bottom', disabled: o.busy, onSelect: () => o.run({ format: 'png', width, height, fullPage: true }) },
+    { id: 'export-png-full', label: 'Export full page PNG', icon: 'image', title: why ?? 'The whole page, top to bottom', disabled: o.busy, onSelect: () => o.run({ format: 'png', width, height, fullPage: true }) },
     { id: 'export-pdf', label: 'Export PDF', icon: 'file', title: why ?? 'The whole page as one PDF page', disabled: o.busy, onSelect: () => o.run({ format: 'pdf', width, height, fullPage: true }) },
     { id: 'export-copy', label: 'Copy as image', icon: 'copy', title: why ?? 'A PNG of the page at the size the Preview shows it', disabled: o.busy, onSelect: () => o.run({ format: 'clipboard', width, height }) },
     { id: 'export-files', label: 'Save files to a folder…', icon: 'folder', title: why ?? 'Every file of this version, into a new folder', disabled: o.busy, onSelect: () => o.run({ format: 'files' }) },

@@ -737,7 +737,7 @@ describe('Rename, delete and compare', () => {
     const more = () => fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
     more();
     const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
-    expect(items.slice(0, 5)).toEqual(['Export PNG1280 × 800', 'Export PNG, full page1280 wide', 'Export PDF', 'Copy as image', 'Save files to a folder…']);
+    expect(items.slice(0, 5)).toEqual(['Export PNG1280 × 800', 'Export full page PNG', 'Export PDF', 'Copy as image', 'Save files to a folder…']);
     fireEvent.click(screen.getByRole('menuitem', { name: /Export PNG1280/ }));
     await waitFor(() => expect(calls('artifacts.export')).toEqual([{ id: 'a-site', format: 'png', width: 1280, height: 800 }]));
     await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Saved docs-site.png'));
