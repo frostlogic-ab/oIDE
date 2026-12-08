@@ -75,6 +75,10 @@ export function ProjectDesignRules({ project }: { project: Project }) {
               await save(null);
               setPicking(false);
             }}
+            onWritten={() => {
+              load();
+              setPicking(false);
+            }}
           />
         </div>
       )}
