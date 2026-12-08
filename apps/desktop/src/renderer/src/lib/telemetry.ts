@@ -151,6 +151,12 @@ export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'm
   send({ type: 'event', name: 'artifact_preview_size', props: { size } });
 }
 
+/** A design's Canvas view opened: how many frames it shows (bucketed). Never the artifact, its pages or sizes. */
+export function trackDesignCanvasOpened(frames: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_canvas_opened', props: { frames: countBucket(frames) } });
+}
+
 /**
  * The design Preview's Select tool (Design panel): the first selection and the first measure of each
  * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
