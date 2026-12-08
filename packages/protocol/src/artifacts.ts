@@ -892,6 +892,17 @@ export type PreviewMeasure = z.infer<typeof PreviewMeasure>;
 /** The tools of a design's Preview toolbar. */
 export const PreviewTool = z.enum(['select', 'comment']);
 export type PreviewTool = z.infer<typeof PreviewTool>;
+/**
+ * The page scrolled: the document's scroll offset in CSS pixels (at most every 150 ms; once per
+ * animation frame after `{ type: 'oide-scroll-sync', on: true }`). A reload of the preview puts it
+ * back (`{ type: 'oide-scroll-to', x, y }`), and Compare › Visual scrolls the other version's frame to it.
+ */
+export const PreviewScroll = z.object({
+  type: z.literal('oide-scroll'),
+  x: z.number().finite().min(0).max(10_000_000),
+  y: z.number().finite().min(0).max(10_000_000),
+});
+export type PreviewScroll = z.infer<typeof PreviewScroll>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
   /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
@@ -911,8 +922,7 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-measure-end') }),
   /** V or C pressed inside the frame while a tool is on: switch to that tool. */
   z.object({ type: z.literal('oide-tool'), tool: PreviewTool }),
-  /** The page scrolled (at most every 150 ms): where a reload of the preview puts it back (`oide-scroll-to`). */
-  z.object({ type: z.literal('oide-scroll'), x: z.number().finite().min(0).max(10_000_000), y: z.number().finite().min(0).max(10_000_000) }),
+  PreviewScroll,
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 
