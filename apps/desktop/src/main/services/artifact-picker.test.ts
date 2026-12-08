@@ -256,3 +256,226 @@ describe('picker: Layers panel', () => {
     ]);
   });
 });
+
+describe('picker: canvas handles, guides, reorder and multiple selection', () => {
+  type Box = El & {
+    getBoundingClientRect: () => unknown;
+    style: { getPropertyValue(p: string): string };
+    getAttribute(k: string): string | null;
+    closest(s: string): unknown;
+    outerHTML: string;
+  };
+  type Win = { MouseEvent: new (t: string, i: object) => unknown; KeyboardEvent: new (t: string, i: object) => unknown };
+  /** jsdom lays nothing out: each element gets the box a browser would give it. */
+  const place = (el: El, x: number, y: number, w: number, h: number) => {
+    (el as Box).getBoundingClientRect = () => ({ left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, x, y });
+  };
+  const start = (body: string, boxes: Record<string, [number, number, number, number]>) => {
+    const p = startPicker(body, 'on');
+    p.send({ type: 'oide-pick-mode', on: false });
+    p.send({ type: 'oide-select-mode', on: true });
+    for (const [sel, b] of Object.entries(boxes)) place(p.document.querySelector(sel)!, ...b);
+    const win = (p.document as unknown as { defaultView: Win }).defaultView;
+    const q = (s: string) => p.document.querySelector(s) as Box;
+    const mouse = (el: El, type: string, x: number, y: number, init: object = {}) =>
+      el.dispatchEvent(new win.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === 'mouseup' ? 0 : 1, ...init }));
+    /** Press on `el` at (x, y), move by (dx, dy) in two steps, and let go. */
+    const drag = (el: El, x: number, y: number, dx: number, dy: number, init: object = {}, beforeUp?: () => void) => {
+      mouse(el, 'mousedown', x, y, init);
+      mouse(el, 'mousemove', x + dx / 2, y + dy / 2, init);
+      mouse(el, 'mousemove', x + dx, y + dy, init);
+      beforeUp?.();
+      mouse(el, 'mouseup', x + dx, y + dy, init);
+    };
+    const edits = () => p.posted.map((m) => PreviewPickerMessage.safeParse(m)).flatMap((r) => (r.success && (r.data.type === 'oide-canvas-edit' || r.data.type === 'oide-canvas-reorder') ? [r.data] : []));
+    return { ...p, win, q, mouse, drag, edits };
+  };
+  const CARD = '<main data-oide-src="index.html:6"><div data-oide-src="index.html:30" class="card" style="padding: 16px">Card</div></main>';
+  const CARD_BOXES: Record<string, [number, number, number, number]> = { main: [0, 0, 1000, 800], '.card': [100, 100, 200, 120] };
+
+  it('dragging a corner handle by 40px posts a width edit of +40 (Shift keeps the ratio), shown live', () => {
+    const p = start(CARD.replace('padding: 16px', 'box-sizing: border-box'), CARD_BOXES);
+    const card = p.q('.card');
+    p.pick(card);
+    const se = p.q('[data-oide-handle="se"]');
+    expect(se).not.toBeNull();
+    expect(p.document.querySelectorAll('[data-oide-handle]').length).toBeGreaterThanOrEqual(8);
+    p.drag(se, 300, 220, 40, 0);
+    expect(p.edits().at(-1)).toEqual({ type: 'oide-canvas-edit', action: 'resize', selector: 'body > main > div.card', page: 'blank', src: 'index.html:30', styles: [{ prop: 'width', value: '240px' }] });
+    expect(card.style.getPropertyValue('width')).toBe('240px');
+    // The click that ends the drag selects nothing else.
+    const before = p.posted.length;
+    p.mouse(se, 'click', 340, 220);
+    expect(p.posted.length).toBe(before);
+
+    p.drag(p.q('[data-oide-handle="se"]'), 300, 220, 40, 0, { shiftKey: true });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'resize', styles: [{ prop: 'width', value: '240px' }, { prop: 'height', value: '144px' }] });
+  });
+
+  it('a padding drag posts that side (Alt: every side), and shows the padding in pink while dragging', () => {
+    const p = start(CARD, CARD_BOXES);
+    p.pick(p.q('.card'));
+    const left = p.q('[data-oide-handle="pad-left"]');
+    p.drag(left, 126, 160, 8, 0, {}, () => expect(p.document.querySelectorAll('[data-oide-picker]').length).toBeGreaterThan(12));
+    expect(p.edits().at(-1)).toMatchObject({ type: 'oide-canvas-edit', action: 'padding', src: 'index.html:30', styles: [{ prop: 'padding-left', value: '24px' }] });
+    expect(p.q('.card').style.getPropertyValue('padding-left')).toBe('24px');
+    p.drag(p.q('[data-oide-handle="pad-top"]'), 200, 126, 0, -6, { altKey: true });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'padding', styles: [{ prop: 'padding', value: '10px' }] });
+  });
+
+  it('a reorder drag in a flex row shows a ghost and an insertion line, and posts a move before the right sibling', () => {
+    const p = start(
+      '<div data-oide-src="index.html:10" class="row" style="display: flex"><button data-oide-src="index.html:40" class="a">A</button><button data-oide-src="index.html:80" class="b">B</button><button data-oide-src="index.html:120" class="c">C</button></div>',
+      { '.row': [0, 0, 600, 50], '.a': [0, 0, 100, 50], '.b': [100, 0, 100, 50], '.c': [200, 0, 100, 50] },
+    );
+    const a = p.q('.a');
+    p.pick(a);
+    // Past B's centre and before C's: between them.
+    p.drag(a, 50, 25, 180, 0, {}, () => {
+      expect(p.q('[data-oide-ghost]')).not.toBeNull();
+      expect(p.q('[data-oide-drop-line]').style.getPropertyValue('left')).toBe('198px');
+    });
+    expect(p.edits().at(-1)).toMatchObject({ type: 'oide-canvas-reorder', src: 'index.html:40', beforeSrc: 'index.html:120', before: { tag: 'button', label: 'c' } });
+    expect(p.edits().at(-1)).not.toHaveProperty('intoSrc');
+    // Past the last one: into the row, last.
+    p.drag(a, 50, 25, 400, 0);
+    expect(p.edits().at(-1)).toMatchObject({ type: 'oide-canvas-reorder', src: 'index.html:40', intoSrc: 'index.html:10', before: null });
+    // Dropped where it is: nothing.
+    const n = p.edits().length;
+    p.drag(a, 50, 25, 20, 0);
+    expect(p.edits()).toHaveLength(n);
+  });
+
+  it('snapping: a positioned element dragged within 4px of a sibling edge snaps to it (and draws the guide), 6px away it does not', () => {
+    const body =
+      '<section data-oide-src="index.html:5" style="position: relative"><div data-oide-src="index.html:20" class="sib">S</div><div data-oide-src="index.html:50" class="abs" style="position: absolute; left: 10px; top: 200px">A</div></section>';
+    const boxes: Record<string, [number, number, number, number]> = { section: [0, 0, 800, 600], '.sib': [300, 50, 100, 100], '.abs': [10, 200, 80, 40] };
+    let p = start(body, boxes);
+    p.pick(p.q('.abs'));
+    // Its left edge lands at 297: 3px from the sibling's left edge (300).
+    p.drag(p.q('.abs'), 50, 220, 287, 0, {}, () => expect(p.q('[data-oide-guide="x"]').style.getPropertyValue('left')).toBe('300px'));
+    expect(p.edits().at(-1)).toMatchObject({ type: 'oide-canvas-edit', action: 'move', src: 'index.html:50', styles: [{ prop: 'left', value: '300px' }] });
+    expect(p.edits().at(-1)).toHaveProperty('styles', [{ prop: 'left', value: '300px' }]);
+    expect(p.q('[data-oide-guide]')).toBeNull();
+
+    p = start(body, boxes);
+    p.pick(p.q('.abs'));
+    p.drag(p.q('.abs'), 50, 220, 284, 0);
+    expect(p.edits().at(-1)).toMatchObject({ action: 'move', styles: [{ prop: 'left', value: '294px' }] });
+  });
+
+  it('a gap handle between the children of a flex row posts the gap', () => {
+    const p = start(
+      '<div data-oide-src="index.html:10" class="row" style="display: flex; gap: 8px"><p data-oide-src="index.html:40" class="a">A</p><p data-oide-src="index.html:80" class="b">B</p></div>',
+      { '.row': [0, 0, 600, 50], '.a': [0, 0, 100, 50], '.b': [108, 0, 100, 50] },
+    );
+    p.pick(p.q('.row'));
+    const gap = p.q('[data-oide-handle="gap-0"]');
+    expect(gap.style.getPropertyValue('left')).toBe('100px');
+    p.drag(gap, 104, 25, 16, 0);
+    expect(p.edits().at(-1)).toMatchObject({ type: 'oide-canvas-edit', action: 'gap', src: 'index.html:10', styles: [{ prop: 'gap', value: '24px' }] });
+  });
+
+  it('arrow keys nudge: margin in the flow (Shift: 10px), left / top when positioned', () => {
+    const p = start(CARD + '<b class="abs" data-oide-src="index.html:90" style="position: absolute; left: 4px; top: 4px">x</b>', { ...CARD_BOXES, '.abs': [4, 4, 10, 10] });
+    const key = (init: object) => p.q('.card').dispatchEvent(new p.win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    p.pick(p.q('.card'));
+    key({ key: 'ArrowRight', shiftKey: true });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', styles: [{ prop: 'margin-left', value: '10px' }] });
+    key({ key: 'ArrowUp' });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', styles: [{ prop: 'margin-top', value: '-1px' }] });
+    p.pick(p.q('.abs'));
+    key({ key: 'ArrowDown' });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', src: 'index.html:90', styles: [{ prop: 'top', value: '5px' }] });
+  });
+
+  it('a press on the selection keeps its pointerdown uncancelled (Chromium would drop the mouse events of the drag), others stay swallowed', () => {
+    const p = start(CARD + '<p class="other">x</p>', { ...CARD_BOXES, '.other': [0, 400, 100, 20] });
+    p.pick(p.q('.card'));
+    const win = p.document as unknown as { defaultView: { Event: new (t: string, i: object) => { defaultPrevented: boolean } } };
+    const down = (el: El) => {
+      const ev = new win.defaultView.Event('pointerdown', { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(down(p.q('.card'))).toBe(false);
+    expect(down(p.q('.other'))).toBe(true);
+  });
+
+  it('a positioned element held by right / bottom moves through those sides (it does not stretch)', () => {
+    const p = start('<section style="position: relative"><b class="badge" data-oide-src="index.html:40" style="position: absolute; top: 16px; right: 16px">New</b></section>', { section: [0, 0, 800, 600] });
+    const badge = p.q('.badge');
+    // Like a browser: with right set to auto the badge falls back to its static place; left: auto changes nothing.
+    badge.getBoundingClientRect = () => {
+      const right = badge.style.getPropertyValue('right');
+      const x = right === 'auto' ? 0 : 800 - (Number.parseFloat(right) || 0) - 40;
+      return { left: x, top: 16, width: 40, height: 20, right: x + 40, bottom: 36, x, y: 16 };
+    };
+    p.pick(badge);
+    const key = (init: object) => badge.dispatchEvent(new p.win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    key({ key: 'ArrowLeft' });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', styles: [{ prop: 'right', value: '17px' }] });
+    p.drag(badge, 760, 26, -50, 0);
+    expect(p.edits().at(-1)).toMatchObject({ action: 'move', styles: [{ prop: 'right', value: '67px' }] });
+    expect(badge.style.getPropertyValue('left')).toBe('');
+  });
+
+  it('an arrow key on an auto margin is refused with the reason instead of pinning it in px', () => {
+    const p = start('<main><div class="card" data-oide-src="index.html:30" style="width: 200px; margin-left: auto; margin-right: auto">C</div></main>', CARD_BOXES);
+    p.pick(p.q('.card'));
+    p.q('.card').dispatchEvent(new p.win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    expect(p.posted.at(-1)).toEqual({ type: 'oide-canvas-refused', reason: 'auto-margin' });
+    expect(PreviewPickerMessage.safeParse(p.posted.at(-1)).success).toBe(true);
+    expect(p.q('.card').style.getPropertyValue('margin-left')).toBe('auto');
+    // Up and down still nudge (its top margin is not auto).
+    p.q('.card').dispatchEvent(new p.win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', styles: [{ prop: 'margin-top', value: '1px' }] });
+  });
+
+  it('Shift+click selects several: oide-multi-selected with their boxes, positions and shared parent; a plain click ends it', () => {
+    const p = start(
+      '<div data-oide-src="index.html:10" class="row" style="display: flex; flex-direction: column"><p data-oide-src="index.html:40" class="a">A</p><p data-oide-src="index.html:80" class="b">B</p></div>',
+      { '.row': [0, 0, 600, 200], '.a': [0, 0, 100, 50], '.b': [0, 60, 120, 50] },
+    );
+    const multi = () => {
+      for (let i = p.posted.length - 1; i >= 0; i--) {
+        const r = PreviewPickerMessage.safeParse(p.posted[i]);
+        if (r.success && r.data.type === 'oide-multi-selected') return r.data;
+      }
+      return undefined;
+    };
+    p.pick(p.q('.a'));
+    p.mouse(p.q('.b'), 'click', 10, 70, { shiftKey: true, buttons: 0 });
+    expect(multi()).toMatchObject({
+      items: [
+        { tag: 'p', src: 'index.html:40', rect: { x: 0, y: 0, w: 100, h: 50 }, left: 0, top: 0 },
+        { tag: 'p', src: 'index.html:80', rect: { x: 0, y: 60, w: 120, h: 50 } },
+      ],
+      parent: { src: 'index.html:10', display: 'flex', flexDirection: 'column' },
+    });
+    // No resize handles on a multiple selection.
+    expect(p.q('[data-oide-handle="se"]').style.getPropertyValue('display')).toBe('none');
+    p.pick(p.q('.a'));
+    expect(multi()?.items).toEqual([]);
+  });
+
+  it('handles and guides are the picker’s own layers: never in the page’s tree, its markup or an edit', () => {
+    const p = start(CARD, CARD_BOXES);
+    p.send({ type: 'oide-tree-watch', on: true });
+    p.pick(p.q('.card'));
+    let seen = 0;
+    p.drag(p.q('[data-oide-handle="e"]'), 300, 160, 30, 0, {}, () => {
+      const layers = Array.from(p.document.querySelectorAll('[data-oide-handle], [data-oide-guide], [data-oide-ghost], [data-oide-drop-line]')) as Box[];
+      seen = layers.length;
+      for (const l of layers) expect(l.closest('[data-oide-picker]')).toBe(l);
+    });
+    expect(seen).toBeGreaterThan(8);
+    const main = p.q('main');
+    expect(main.outerHTML).not.toContain('data-oide-picker');
+    expect(main.outerHTML).not.toContain('data-oide-handle');
+    const tree = p.posted.map((m) => PreviewPickerMessage.safeParse(m)).filter((r) => r.success && r.data.type === 'oide-tree').at(-1);
+    expect(tree?.success && tree.data.type === 'oide-tree' && tree.data.nodes.map((n) => n.tag)).toEqual(['main', 'div']);
+    // What leaves the frame is a CSS edit of the element, nothing about the handles.
+    expect(p.edits().at(-1)).toMatchObject({ action: 'resize', styles: [{ prop: 'width', value: '198px' }] });
+  });
+});

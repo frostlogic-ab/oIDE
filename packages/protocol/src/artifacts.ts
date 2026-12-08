@@ -957,6 +957,92 @@ export const PreviewScroll = z.object({
   y: z.number().finite().min(0).max(10_000_000),
 });
 export type PreviewScroll = z.infer<typeof PreviewScroll>;
+/**
+ * Select tool, on the canvas (the frame's own handles): what a gesture on the selected element changed.
+ * `resize` (the 8 handles: `width` / `height` in px, and `top` / `left` for a positioned element pulled
+ * by its left or top side, `right` / `bottom` when those hold it), `padding` (a padding handle: one `padding-<side>`, or `padding` with Alt),
+ * `gap` (a gap handle of a flex or grid container: `gap`, `column-gap` or `row-gap`), `move` (a
+ * positioned element dragged: `left` / `top`, or `right` / `bottom` when those hold it), `nudge` (an
+ * arrow key: `margin-*` in flow, the sides that hold it when positioned). The frame already shows it; the screen makes it a pending edit (or puts it
+ * back when nothing can be edited now). Untrusted: only allow-listed properties and safe values parse.
+ */
+export const CanvasEditAction = z.enum(['resize', 'padding', 'gap', 'move', 'nudge']);
+export type CanvasEditAction = z.infer<typeof CanvasEditAction>;
+export const PreviewCanvasEdit = z.object({
+  type: z.literal('oide-canvas-edit'),
+  action: CanvasEditAction,
+  selector: z.string().max(500),
+  page: z.string().max(500).default(''),
+  src: z.string().max(600).optional(),
+  styles: z
+    .array(z.object({ prop: z.lazy(() => DesignEditCssProp), value: z.lazy(() => DesignEditCssValue) }))
+    .min(1)
+    .max(8),
+});
+export type PreviewCanvasEdit = z.infer<typeof PreviewCanvasEdit>;
+/**
+ * Select tool, on the canvas: the selected element dragged to another place among its siblings in a
+ * flex or grid parent. `beforeSrc` names the sibling it now goes before, `intoSrc` the parent when it
+ * goes last (as `move` edits do); `before` words the sibling for a request when there is no source.
+ */
+export const PreviewCanvasReorder = z.object({
+  type: z.literal('oide-canvas-reorder'),
+  selector: z.string().max(500),
+  page: z.string().max(500).default(''),
+  src: z.string().max(600).optional(),
+  beforeSrc: z.string().max(600).optional(),
+  intoSrc: z.string().max(600).optional(),
+  /** The sibling it goes before (`null`: last), for a request's words. */
+  before: z.object({ tag: z.string().max(40), label: z.string().max(80).default('') }).nullable(),
+});
+export type PreviewCanvasReorder = z.infer<typeof PreviewCanvasReorder>;
+/**
+ * Select tool, on the canvas: a gesture the frame did not make, and why. `auto-margin`: an arrow key
+ * on an element whose margin on that side is `auto` (centred, or pushed to one end), which a px
+ * margin would pin at this width.
+ */
+export const PreviewCanvasRefused = z.object({ type: z.literal('oide-canvas-refused'), reason: z.enum(['auto-margin']) });
+export type PreviewCanvasRefused = z.infer<typeof PreviewCanvasRefused>;
+/** One element of a multiple selection (Shift+click): where it is, and its `left` / `top` as CSS px. */
+export const PreviewMultiItem = z.object({
+  selector: z.string().max(500),
+  tag: z.string().max(40),
+  src: z.string().max(600).optional(),
+  node: z.number().int().nonnegative().max(PREVIEW_TREE_LIMITS.nodes).optional(),
+  rect: PickRect,
+  /** Its computed `position` (`static`, `relative`, `absolute`, `fixed`, `sticky`). */
+  position: z.string().max(20),
+  /** The `left` / `top` / `right` / `bottom` the frame would write to move it (its offsets in its containing block). */
+  left: z.number().finite(),
+  top: z.number().finite(),
+  right: z.number().finite().optional(),
+  bottom: z.number().finite().optional(),
+  /** The sides that hold a positioned element (absent: left, top): a move writes those. */
+  anchorX: z.enum(['left', 'right', 'both']).optional(),
+  anchorY: z.enum(['top', 'bottom', 'both']).optional(),
+});
+export type PreviewMultiItem = z.infer<typeof PreviewMultiItem>;
+/**
+ * Select tool: the elements selected together (Shift+click in the frame or in Layers), the last one
+ * first-hand in `oide-selected`. Posted on each change; fewer than two items ends the multiple
+ * selection. `parent` is their shared parent's layout, absent when they have different parents.
+ */
+export const PreviewMultiSelected = z.object({
+  type: z.literal('oide-multi-selected'),
+  page: z.string().max(500).default(''),
+  items: z.array(PreviewMultiItem).max(50),
+  parent: z
+    .object({
+      selector: z.string().max(500),
+      tag: z.string().max(40),
+      src: z.string().max(600).optional(),
+      display: z.string().max(300).default(''),
+      flexDirection: z.string().max(300).default(''),
+      flexWrap: z.string().max(300).default(''),
+    })
+    .optional(),
+});
+export type PreviewMultiSelected = z.infer<typeof PreviewMultiSelected>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
   /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
@@ -997,6 +1083,10 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-layers-key'), action: LayersAction }),
   /** Select: Alt+1 pressed inside the frame (show or hide the Layers panel). */
   z.object({ type: z.literal('oide-layers-toggle') }),
+  PreviewCanvasEdit,
+  PreviewCanvasReorder,
+  PreviewCanvasRefused,
+  PreviewMultiSelected,
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 
@@ -1057,6 +1147,11 @@ export const DESIGN_EDIT_CSS_PROPS = [
   'margin-right',
   'margin-bottom',
   'margin-left',
+  // A positioned (absolute or fixed) element moved on the canvas, through the sides that hold it.
+  'top',
+  'left',
+  'right',
+  'bottom',
 ] as const;
 export const DesignEditCssProp = z.enum(DESIGN_EDIT_CSS_PROPS);
 export type DesignEditCssProp = z.infer<typeof DesignEditCssProp>;

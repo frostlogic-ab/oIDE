@@ -25,7 +25,10 @@ export interface LayersPanelProps {
   tree: PreviewTree | null;
   /** The selected row (the Select tool's selection), or null. */
   selected: number | null;
-  onSelect: (i: number) => void;
+  /** Rows selected with it (Shift+click, here or in the preview). */
+  also?: readonly number[];
+  /** A row picked; `add`: Shift+click, add it to the selection (or take it out). */
+  onSelect: (i: number, add?: boolean) => void;
   onAction: (action: LayersAction, i: number) => void;
   onRename: (i: number, name: string) => void;
   onDrop: (drag: number, target: number, zone: DropZone) => void;
@@ -40,7 +43,7 @@ export interface LayersPanelProps {
 /** A row's name: the page's own, else its tag. */
 const nameOf = (n: PreviewTreeNode) => n.name || n.tag;
 
-export function LayersPanel({ tree, selected, onSelect, onAction, onRename, onDrop, onHide, onClose, note, blocked }: LayersPanelProps) {
+export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onRename, onDrop, onHide, onClose, note, blocked }: LayersPanelProps) {
   const headingId = useId();
   const nodes = useMemo(() => tree?.nodes ?? [], [tree]);
   const shape = useMemo(() => treeShape(nodes), [nodes]);
@@ -194,12 +197,12 @@ export function LayersPanel({ tree, selected, onSelect, onAction, onRename, onDr
         ) : !rows.length ? (
           <p className="m-0 px-3 py-2 text-[12px] text-ink-3">This page has no elements yet.</p>
         ) : (
-          <div ref={list} role="tree" aria-label="Layers" className="relative">
+          <div ref={list} role="tree" aria-label="Layers" aria-multiselectable="true" className="relative">
             {rows.map((i) => {
               const n = nodes[i]!;
               const kids = shape.children[i]!.length;
               const open = kids > 0 && isOpen(i);
-              const sel = i === selected;
+              const sel = i === selected || also.includes(i);
               const tab = i === focusRow;
               const drop = over?.row === i ? over.zone : null;
               const left = PAD + n.depth * INDENT;
@@ -214,9 +217,9 @@ export function LayersPanel({ tree, selected, onSelect, onAction, onRename, onDr
                   aria-label={`${nameOf(n)}, ${KIND_LABEL[n.kind]}${n.hidden ? ', hidden in preview' : ''}`}
                   tabIndex={tab ? 0 : -1}
                   draggable={renaming !== i && !blocked}
-                  onClick={() => {
+                  onClick={(e) => {
                     setFocus(i);
-                    onSelect(i);
+                    onSelect(i, e.shiftKey);
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
