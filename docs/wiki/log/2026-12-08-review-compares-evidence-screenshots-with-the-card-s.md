@@ -10,3 +10,8 @@ match (`designCaptureContract`, shown only when the card links designs). Telemet
 `review_design_compare_opened { mode }`. Pages: [screen-review](../pages/screen-review.md#compare-with-design),
 [verification](../pages/verification.md#evidence-screenshots-of-the-running-app),
 [telemetry](../pages/telemetry.md); ADR 0041 amendment.
+
+After review: Compare with design renders the design page the screenshot's caption names (with a Page
+picker), at the CSS width the screenshot was captured at (captures now keep `pageWidth`); before an agent
+is linked to its card, its prompt names only the designs of the card its own goal names. Covered end to
+end in Electron by `e2e/design-compare.spec.ts`.

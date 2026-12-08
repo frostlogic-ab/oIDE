@@ -180,22 +180,31 @@ diff stat. Tests: `Review.test.tsx`, `Wall.test.tsx`, `e2e/evidence.spec.ts`.
 ADR 0041 amendment "Review compares with the design". When the agent's board card links a design
 ([kanban-boards](kanban-boards.md#designs)), each screenshot gets **Compare with design** under its
 caption. It opens a dialog with the screenshot ("Built") and the design rendered by main at the
-screenshot's width ("Design v7": the design's version at render time), so both show at the same scale:
+screenshot's width ("Design v7": the design's version at render time), so both show at the same scale.
+The width is the CSS width the page was captured at (`EvidenceImage.pageWidth`, kept beside each capture),
+not the PNG's pixel width, which differs on a display scaled above 100% or after a capture is scaled down
+to the size limit. Each image is shown at most at that width (a phone screenshot stays at 1:1):
 
 - **Side by side** (the default): the two images in two equal columns, top-aligned, scrolling together.
 - **Overlay**: the design over the screenshot, revealed from the left up to a slider ("Design shown",
   0 to 100%); the slider's own arrow keys, or ← / → anywhere in the dialog, move it by 5%.
 - A card with more than one design gets a **Design** picker (the first available one is chosen).
+- **Page**: the design page the screenshot's caption names (the builder is asked to caption each with
+  the page it matches, e.g. "Settings: matches pages/settings.html"; `pageFromCaption` takes the longest
+  page path written whole in the caption, else a unique file name), else the design's entry. A picker
+  lists the entry and the design's other `.html` / `.svg` files when there is more than one.
 - A linked design that was deleted says "The linked design was deleted."; one the board's project can no
   longer see (another project, a repo design of an untrusted project) says "The linked design is not
   visible to this project." Neither is ever sent to main to render.
 
 The list comes from `review.designs { agentId }` (the designs on the cards the agent is linked to, and its
-Autopilot card: available with title and version, deleted or hidden; whiteboards are left out). The image
+Autopilot card: available with title, version and pages, deleted or hidden; whiteboards are left out). The image
 comes from `review.designShot { agentId, artifactId, width, page? }`, which main refuses for any design not
 linked on that agent's card (`DesignCompareService`, `services/design-compare.ts`), renders like
 `artifact_capture` (the same hidden window, the artifact's own CSP) and caches per design version, width
-and page. Code: `DesignCompare.tsx`; tests: `Review.test.tsx`, `design-compare.test.ts`. Telemetry:
+and page. Code: `DesignCompare.tsx`; tests: `Review.test.tsx`, `design-compare.test.ts`, and
+`e2e/design-compare.spec.ts` (real Electron: a two-page design linked on a card, the agent's screenshot of
+its settings page, the design's settings page rendered by main beside it at the same width). Telemetry:
 `review_design_compare_opened { mode }` on opening (side by side) and on each mode switch.
 Dev screenshots: `?review=a-webhook&compare=1` in the browser mock gives that review two screenshots and a
 linked design (`lib/mock/compareDemo.ts`); add `&click=Compare with design: <caption>` to open it.

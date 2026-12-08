@@ -151,6 +151,10 @@ design ([kanban-boards](../wiki/pages/kanban-boards.md#designs)) separately and 
   the linked designs with that status for the screen.
 - **Cached** in memory per design version, width and page (24 images), so moving between screenshots
   does not render again and a new design version does.
+- **The same width and page as the screenshot.** Each capture now keeps the CSS width it was rendered at
+  beside its PNG (`pageWidth`); Review renders the design at that width, not at the PNG's pixel width
+  (which a scaled display doubles and the size limit can shrink). Review renders the design page the
+  screenshot's caption names, else its entry, and the person can pick another page of the design.
 - **The builder is asked for comparable screenshots.** When the card links designs and `capture_page`
   is offered, the oIDE contract asks the builder to capture the pages that implement them at the
   design's widths and caption each with the design page it matches (`designCaptureContract`).

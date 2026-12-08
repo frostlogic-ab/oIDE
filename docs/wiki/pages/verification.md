@@ -1203,8 +1203,10 @@ small displays (1024x768 on Windows), and `e2e/evidence.spec.ts` checks the 1280
   `packages/agent-core/src/args.ts`): capture the pages that implement them at the widths the design is
   laid out for (its desktop width, and 390 when it has a phone layout) and caption each screenshot with
   the design page it matches. Main resolves the card's designs at every launch (`linkedDesigns`,
-  `DesignCompareService.forBuilder`; a design chip that a card links stands in until the board-follow
-  index has the agent's card). Review then shows each screenshot beside the design rendered at its
+  `DesignCompareService.forBuilder`). A person's Start an agent links the agent to its card only after
+  it starts, so until then the card its own goal names (`cardRefOfGoal`: the `board_read` line
+  `goalForCard` writes, on a board of its project) stands in; that only words the prompt, and Review goes
+  by the linked card alone. Review then shows each screenshot beside the design rendered at its
   width ([screen-review](screen-review.md#compare-with-design)).
 
 ### Telemetry
