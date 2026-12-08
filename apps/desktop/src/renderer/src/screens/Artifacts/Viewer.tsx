@@ -414,7 +414,7 @@ export function Viewer({
         actions={
           <>
             {planBuild.available && !meta.brokenImport && !noFiles && (
-              <Button size={32} icon="agents" onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.blocked}>
+              <Button size={32} icon="agents" aria-label="Plan the build…" onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.blocked}>
                 Plan the build…
               </Button>
             )}
