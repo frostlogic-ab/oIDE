@@ -4,12 +4,16 @@
  *   draftStore.ts (`design`) with the version it was made on. Undo takes the last step back and Redo
  *   brings it again; the frame is told what to show with `oide-apply-style` (`frameMessages`).
  * - Each edit names its element by the preview's source reference (`src`, ADR 0046). An HTML page's
- *   `<path>:<offset>` is `writable`: Save sends it to main (`artifacts.applyDesignEdits`), which
- *   merges it into the file. Anything else (no `src`: made by a script, a page too large for the
- *   map; a React design's `App.jsx:12:5`) is a request: "Ask the agent" words it (`askMessage`).
+ *   `<path>:<offset>` and a React design's `App.jsx:12:5` are `writable`: Save sends them to main
+ *   (`artifacts.applyDesignEdits`), which merges them into the file (a React element's Tailwind
+ *   classes, else its `style` object). Anything else (no `src`: made by a script, a page too large
+ *   for the map) is a request: "Ask the agent" words it (`askMessage`), as it does for edits main
+ *   refused as code (`expression`: a text or `className` written as JavaScript).
+ * - `class` edits add or remove one class of a React element's `className` (the class chips):
+ *   `prop` is the class, `value` `add` or `remove`.
  */
 import type { DesignEdit, DesignEditRefusal, DesignEditCssProp } from '@oide/protocol';
-import { DESIGN_EDIT_CSS_PROPS, isSafeCssEditValue } from '@oide/protocol';
+import { DESIGN_EDIT_CSS_PROPS, isSafeCssEditValue, isTailwindClassToken } from '@oide/protocol';
 import type { DesignEditSection } from '../../lib/telemetry';
 
 export type { DesignEditSection };
@@ -22,10 +26,10 @@ export interface PendingEdit {
   /** Where the element is, for the frame when there is no `src` and for a request's wording. */
   selector: string;
   page: string;
-  kind: 'style' | 'text';
-  /** A CSS property (kebab-case) or `text`. */
+  kind: 'style' | 'text' | 'class';
+  /** A CSS property (kebab-case), `text`, or the class of a `class` edit. */
   prop: string;
-  /** The new value; '' removes a declaration. */
+  /** The new value ('' removes a declaration); `add` or `remove` for a `class` edit. */
   value: string;
   section: DesignEditSection;
 }
@@ -42,11 +46,17 @@ export interface DesignEditDraft {
   redo: EditStep[];
 }
 
-/** A React design's reference (`<file>.jsx:<line>:<column>`): not written by this panel (its own card). */
-const SCRIPT_REF = /\.(?:jsx|tsx):\d+:\d+$/i;
-/** Whether main can write an edit at this reference: an HTML page's `<path>:<offset>`. */
+/** A React design's reference (`<file>.jsx:<line>:<column>`). */
+const SCRIPT_REF = /^.+\.(?:jsx|tsx):\d{1,7}:\d{1,7}$/i;
+/** Whether this is a React design's reference (its Design panel speaks Tailwind and has class chips). */
+export function isReactSrc(src: string | undefined): src is string {
+  return !!src && SCRIPT_REF.test(src);
+}
+/** Whether main can write an edit at this reference: an HTML page's `<path>:<offset>`, a React design's `<file>:<line>:<column>`. */
 export function isWritableSrc(src: string | undefined): src is string {
-  return !!src && /^.+:\d{1,9}$/.test(src) && !SCRIPT_REF.test(src) && !/\.(?:jsx|tsx|js|ts)$/i.test(src.replace(/:\d+$/, ''));
+  if (!src) return false;
+  if (SCRIPT_REF.test(src)) return true;
+  return /^.+:\d{1,9}$/.test(src) && !/\.(?:jsx|tsx|js|ts)$/i.test(src.replace(/:\d+$/, ''));
 }
 
 const CSS_PROPS = new Set<string>(DESIGN_EDIT_CSS_PROPS);
@@ -87,17 +97,22 @@ export function toDesignEdits(edits: readonly PendingEdit[]): DesignEdit[] {
   return edits.flatMap((e): DesignEdit[] => {
     if (!e.src) return [];
     if (e.kind === 'text') return [{ kind: 'text', src: e.src, prop: 'text', value: e.value }];
+    if (e.kind === 'class') return isTailwindClassToken(e.prop) ? [{ kind: 'class', src: e.src, prop: e.value === 'remove' ? 'remove' : 'add', value: e.prop }] : [];
     return isAllowedStyle(e.prop, e.value) ? [{ kind: 'style', src: e.src, prop: e.prop, value: e.value }] : [];
   });
 }
 
-/** One `oide-apply-style` per element: the styles to set (null: the page's own again) and the text. */
+/**
+ * One `oide-apply-style` per element: the styles to set (null: the page's own again), the text, and
+ * classes to add (`on: true`), remove (`false`) or put back as the page had them (`null`).
+ */
 export interface ApplyStyleMessage {
   type: 'oide-apply-style';
   src?: string;
   selector?: string;
   styles: Array<{ prop: string; value: string | null }>;
   text?: string | null;
+  classes?: Array<{ name: string; on: boolean | null }>;
 }
 
 /**
@@ -111,6 +126,7 @@ export function frameMessages(values: ReadonlyArray<{ edit: PendingEdit; value: 
     const key = targetKey(edit);
     const m = by.get(key) ?? { type: 'oide-apply-style' as const, ...(edit.src ? { src: edit.src } : { selector: edit.selector }), styles: [] };
     if (edit.kind === 'text') m.text = value;
+    else if (edit.kind === 'class') (m.classes ??= []).push({ name: edit.prop, on: value === null ? null : value === 'add' });
     else m.styles.push({ prop: edit.prop, value: value === '' ? null : value });
     by.set(key, m);
   }
@@ -143,13 +159,15 @@ export function askMessage(edits: readonly PendingEdit[], entry: string): string
   for (const e of edits) {
     const key = `${e.page}\0${e.selector}`;
     const cur = by.get(key) ?? { where: `On ${e.page || entry} › \`${e.selector.replace(/`/g, "'")}\``, parts: [] };
-    cur.parts.push(e.kind === 'text' ? `set the text to ${quote(e.value)}` : e.value === '' ? `remove ${e.prop}` : `${e.prop} ${e.value}`);
+    cur.parts.push(
+      e.kind === 'text' ? `set the text to ${quote(e.value)}` : e.kind === 'class' ? `${e.value} the class \`${e.prop}\`` : e.value === '' ? `remove ${e.prop}` : `${e.prop} ${e.value}`,
+    );
     by.set(key, cur);
   }
   return [...by.values()]
     .map(({ where, parts }) => {
       // "set" once, before the first property: "set font-size 32px, color #1E2430".
-      const words = parts.map((p, i) => (p.startsWith('set ') || p.startsWith('remove ') || i > 0 ? p : `set ${p}`));
+      const words = parts.map((p, i) => (/^(set|remove|add) /.test(p) || i > 0 ? p : `set ${p}`));
       return `${where}: ${words.join(', ')}`;
     })
     .join('\n');
@@ -160,11 +178,12 @@ const REFUSAL: Record<DesignEditRefusal, string> = {
   unsupported: 'this element cannot be edited here',
   has_children: 'it holds other elements, so its text cannot be replaced',
   missing: 'its file is gone',
+  expression: 'it is written as code: ask the agent',
 };
 
 /** "font-size on h2 (the page changed there since you selected it)", for the toast after Save. */
 export function refusedLabel(edit: PendingEdit, reason: DesignEditRefusal): string {
-  const what = edit.kind === 'text' ? 'the text' : edit.prop;
+  const what = edit.kind === 'text' ? 'the text' : edit.kind === 'class' ? `the class ${edit.prop}` : edit.prop;
   const tag = /([a-z][\w-]*)(?:[#.:[][^>]*)?$/i.exec(edit.selector.split('>').at(-1)?.trim() ?? '')?.[1] ?? 'element';
   return `${what} on ${tag} (${REFUSAL[reason]})`;
 }

@@ -14,11 +14,14 @@
  * With `edit` (an HTML design's saved version; screen-artifacts.md › Design panel) the sections are
  * fields (DesignEditor.tsx): a change shows in the frame at once and becomes a pending edit; the
  * footer has Undo, Redo, Discard and Save, and "Ask the agent" for edits the source map cannot write.
+ * A React element adds its Tailwind classes as chips (ClassChips.tsx) and, when it is made several
+ * times from one JSX (`instances`), says "Edits all N" before anything changes.
  */
 import { useId, type KeyboardEvent, type ReactNode } from 'react';
 import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
+import { ClassChips, type ClassChipsProps } from './ClassChips';
 import { DesignEditor, type DesignEditorProps } from './DesignEditor';
 import { PANELS } from '../../lib/panels';
 import { trackDesignSelect } from '../../lib/telemetry';
@@ -46,6 +49,12 @@ export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fo
   blocked?: string;
   /** Why the selection's changes go to the agent as a request instead of the file, when they do. */
   askReason?: string;
+  /** A React element made this many times from one JSX: every edit changes all of them. */
+  instances?: number;
+  /** A React element's Tailwind classes (the Classes chips). */
+  classes?: ClassChipsProps;
+  /** Why a text edit of the selection goes to the agent (its text is code). */
+  textNote?: string;
   pending: { save: number; ask: number; canUndo: boolean; canRedo: boolean; saving: boolean; asking: boolean };
   onUndo: () => void;
   onRedo: () => void;
@@ -283,6 +292,17 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
               {edit.blocked ?? edit.askReason}
             </p>
           )}
+          {edit && !edit.blocked && !edit.askReason && edit.instances && (
+            <p role="note" className="mx-3 mb-2 mt-0 px-2 py-1.5 rounded-md text-[11.5px] leading-[1.45] border border-line-3 text-ink-2">
+              <strong className="font-semibold text-ink">Edits all {edit.instances}</strong>: this element is made {edit.instances} times from one place in the code, so a change here changes every one of them.
+            </p>
+          )}
+          {edit?.textNote && !edit.blocked && (
+            <p role="note" className="mx-3 mb-2 mt-0 px-2 py-1.5 rounded-md text-[11.5px] leading-[1.45] border border-line-3 text-ink-3">
+              {edit.textNote}
+            </p>
+          )}
+          {edit?.classes && <ClassChips {...edit.classes} disabled={!!edit.blocked || edit.classes.disabled} />}
           {edit ? (
             <DesignEditor sel={sel} blocked={edit.blocked} onStyle={edit.onStyle} fonts={edit.fonts} swatches={edit.swatches} styles={styles} />
           ) : (

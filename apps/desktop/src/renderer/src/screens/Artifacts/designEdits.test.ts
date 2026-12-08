@@ -4,11 +4,28 @@ import { askMessage, effectiveEdits, frameMessages, isWritableSrc, splitEdits, t
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
 describe('design edits (Design panel)', () => {
-  it('only an HTML page reference is written by main', () => {
+  it('HTML page and React references are written by main', () => {
     expect(isWritableSrc('index.html:120')).toBe(true);
     expect(isWritableSrc('pages/a b.html:0')).toBe(true);
-    expect(isWritableSrc('App.jsx:12:5')).toBe(false);
+    expect(isWritableSrc('App.jsx:12:5')).toBe(true);
+    expect(isWritableSrc('src/Card.tsx:3:7')).toBe(true);
+    expect(isWritableSrc('App.jsx:12')).toBe(false);
     expect(isWritableSrc(undefined)).toBe(false);
+  });
+
+  it('class edits: one per class, shown in the frame, sent to main and worded for the agent', () => {
+    const add = edit('md:text-xl', 'add', { kind: 'class', src: 'App.jsx:4:7', section: 'classes' });
+    const remove = edit('font-bold', 'remove', { kind: 'class', src: 'App.jsx:4:7', section: 'classes' });
+    const steps: EditStep[] = [{ edits: [add] }, { edits: [remove] }, { edits: [{ ...add, value: 'remove' }] }];
+    expect(effectiveEdits(steps).map((e) => `${e.value} ${e.prop}`)).toEqual(['remove md:text-xl', 'remove font-bold']);
+    expect(toDesignEdits([add, remove, edit('a"b', 'add', { kind: 'class' })])).toEqual([
+      { kind: 'class', src: 'App.jsx:4:7', prop: 'add', value: 'md:text-xl' },
+      { kind: 'class', src: 'App.jsx:4:7', prop: 'remove', value: 'font-bold' },
+    ]);
+    expect(frameMessages([{ edit: add, value: 'add' }, { edit: remove, value: null }])).toEqual([
+      { type: 'oide-apply-style', src: 'App.jsx:4:7', styles: [], classes: [{ name: 'md:text-xl', on: true }, { name: 'font-bold', on: null }] },
+    ]);
+    expect(askMessage([add, remove], 'App.jsx')).toBe('On index.html › `main > h2`: add the class `md:text-xl`, remove the class `font-bold`');
   });
 
   it('keeps the last value of each property, and undo goes back to the one before (or the page)', () => {
