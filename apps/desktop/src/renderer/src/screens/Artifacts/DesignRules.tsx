@@ -30,10 +30,13 @@ export function useDesignRules(meta: Pick<ArtifactMeta, 'id' | 'kind'>): { info:
   return { info, reload };
 }
 
-/** "Follows design-system.md", "Follows design-system.md (project default)", "No design rules". */
-export function designRulesSummary(info: DesignRulesInfo | null): string {
-  if (!info?.effective) return info?.own?.source === 'none' && info.projectDefault ? 'No design rules (project default off)' : 'No design rules';
-  return `Follows ${info.effective.label}${info.effective.projectDefault ? ' (project default)' : ''}`;
+/**
+ * The chip: "Follows design-system.md" or "No design rules", and a short tag: `default` (the project's default applies) or
+ * `default off` (None on a design whose project has one).
+ */
+export function designRulesSummary(info: DesignRulesInfo | null): { text: string; tag?: string } {
+  if (!info?.effective) return info?.own?.source === 'none' && info.projectDefault ? { text: 'No design rules', tag: 'default off' } : { text: 'No design rules' };
+  return { text: `Follows ${info.effective.label}`, ...(info.effective.projectDefault ? { tag: 'default' } : {}) };
 }
 
 /** The row under the Agent panel's header of a design. Nothing for other kinds. */
@@ -54,21 +57,23 @@ export function DesignRulesBar({ meta }: { meta: ArtifactMeta }) {
   const eff = info.effective;
   const problem = eff?.problem;
   const offNone = info.own?.source !== 'none' && (!!eff || !!info.projectDefault);
+  const summary = designRulesSummary(info);
+  const tip = problem ?? (eff ? `${eff.projectDefault ? "The project's default (Settings › Projects). " : ''}The agent reads ${eff.label} before its first change and follows it.` : summary.tag ? "The project's default is off for this design." : undefined);
   return (
     <div role="group" aria-label="Design rules" className="flex items-center gap-1.5 px-3 h-9 border-b border-line shrink-0 min-w-0 text-[12px]">
-      <span className="text-ink-3 shrink-0">Design rules</span>
       <span
-        title={problem ?? (eff ? `The agent reads ${eff.label} first and follows it in every change.` : undefined)}
+        title={tip}
         className={cn(
           'inline-flex items-center gap-1 h-[22px] px-2 rounded-[11px] border min-w-0',
           problem ? 'border-warn-line bg-warn-bg-2 text-warn' : eff ? 'border-line-3 bg-card text-ink-2' : 'border-line-3 bg-panel text-ink-3',
         )}
       >
         {problem ? <Icon name="warning" size={12} className="shrink-0" /> : eff ? <Icon name={eff.rules.source === 'artifact' ? 'artifacts' : 'file'} size={12} className="shrink-0" /> : null}
-        <span className="truncate">{problem ? `Can't read ${eff!.label}` : designRulesSummary(info)}</span>
+        <span className="truncate">{problem ? `Can't read ${eff!.label}` : summary.text}</span>
+        {!problem && summary.tag && <span className="shrink-0 text-ink-3 text-[11px]">· {summary.tag}</span>}
       </span>
       <span className="flex-1" />
-      <button type="button" disabled={busy} onClick={() => setPicking(true)} className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[12px] shrink-0 hover:bg-raised disabled:opacity-60">
+      <button type="button" aria-label="Change design rules" disabled={busy} onClick={() => setPicking(true)} className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[12px] shrink-0 hover:bg-raised disabled:opacity-60">
         Change…
       </button>
       {offNone && (

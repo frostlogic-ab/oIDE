@@ -412,7 +412,7 @@ function ProjectPanel({
                 </div>
               </section>
             )}
-            <section aria-labelledby={designId}>
+            <section aria-labelledby={designId} data-testid={`design-rules-${p.id}`}>
               <GroupHeading id={designId}>Designs</GroupHeading>
               <ProjectDesignRules project={p} />
             </section>

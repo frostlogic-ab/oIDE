@@ -16,14 +16,16 @@ describe('Agent panel › Design rules', () => {
     // The mock's oide project defaults to docs/wiki/pages/design-system.md.
     const { rerender } = render(<DesignRulesBar meta={await metaOf('art-main-v2')} />);
     const bar = await screen.findByRole('group', { name: 'Design rules' });
-    await within(bar).findByText('Follows design-system.md (project default)');
+    await within(bar).findByText('Follows design-system.md');
+    expect(within(bar).getByText('· default')).toBeTruthy();
 
     fireEvent.click(within(bar).getByRole('button', { name: 'No design rules for this design' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.setDesignRules', { id: 'art-main-v2', rules: { source: 'none' } }));
     rerender(<DesignRulesBar meta={await metaOf('art-main-v2')} />);
-    await within(bar).findByText('No design rules (project default off)');
+    await within(bar).findByText('No design rules');
+    expect(within(bar).getByText('· default off')).toBeTruthy();
 
-    fireEvent.click(within(bar).getByRole('button', { name: 'Change…' }));
+    fireEvent.click(within(bar).getByRole('button', { name: 'Change design rules' }));
     const dialog = await screen.findByRole('dialog');
     // The project's Markdown files and the docs are offered; None is the current choice.
     expect(within(dialog).getByRole('button', { name: /^None/ }).getAttribute('aria-pressed')).toBe('true');
@@ -32,6 +34,7 @@ describe('Agent panel › Design rules', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: /docs\/wiki\/pages\/artifacts\.md/ }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.setDesignRules', { id: 'art-main-v2', rules: { source: 'project_file', path: 'docs/wiki/pages/artifacts.md' } }));
     await within(bar).findByText('Follows artifacts.md');
+    expect(within(bar).queryByText(/default/)).toBeNull();
   });
 
   it('is not shown for other kinds', async () => {

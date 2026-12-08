@@ -169,9 +169,11 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   kept in memory for every artifact). The artifact's agent is the newest live summary in the agents
   store whose `artifactId` is this artifact (`artifactAgentOf` in `model.ts`; archived ones never).
   - <a id="design-rules"></a>*Design rules* (designs only, `DesignRules.tsx`): a row under the header in every
-    state of the panel, "Design rules" and a chip: **Follows design-system.md**, "(project default)" when it
-    comes from Settings › Projects, the doc's title for a doc, "No design rules", or amber "Can't read …"
-    (with the reason as its tooltip) when the doc was deleted or the file moved. **Change…** opens the picker
+    state of the panel (a group named "Design rules") with a chip: **Follows design-system.md** (the doc's
+    title for a doc) with a muted "· default" tag when it comes from Settings › Projects, "No design rules"
+    ("· default off" when None turned the project's default off), or amber "Can't read …" (the reason as its
+    tooltip) when the doc was deleted or the file moved. The file name, not the path, keeps it on one line at
+    the panel's 400px default. `?artifact=<id>&click=Change%20design%20rules` opens the picker in `dev:web`. **Change…** opens the picker
     (a dialog: a filter, **Use the project default** when the project has one, **None**, then **Docs** (every
     doc artifact, the project's first) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
     `.markdown`, tracked and untracked, from `artifacts.designRulesOptions`); the current choice is pressed).
