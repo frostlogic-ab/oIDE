@@ -42,6 +42,7 @@ import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capt
 import { previewUrlOf } from './artifact-preview.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
+import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
@@ -116,6 +117,8 @@ export interface Services {
   thumbnails: ArtifactThumbnails;
   /** Screenshots of the agent's dev server as evidence on its review (`capture_page`, ADR 0041); desktop only. */
   capture: PageCaptureService;
+  /** Review › Compare with design: a design linked on the agent's card, rendered at a screenshot's width (ADR 0041 amendment). */
+  designCompare: DesignCompareService;
   /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
   artifactNetwork: ArtifactNetwork;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
@@ -533,6 +536,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
     // The outcome only: never the URL, the caption or the image.
     track: (outcome, source) => void ctx.telemetry?.service.track('page_captured', { outcome, source }),
+    log: ctx.log,
+  });
+  // Review › Compare with design (ADR 0041 amendment): only designs linked on the agent's own card(s),
+  // rendered like artifact_capture (same hidden window, the artifact's CSP).
+  const designCompare = new DesignCompareService({
+    cardsOf: (agentId) => {
+      const own = late.agents?.supervisor.spec(agentId)?.autopilot;
+      return [...(late.boardFollow?.cardsOf(agentId) ?? []), ...(own ? [{ boardId: own.boardId, cardId: own.cardId }] : [])];
+    },
+    readBoard: (boardId) => artifacts.readBoard(boardId).catch(() => undefined),
+    meta: ownDesignDeps.meta,
+    trusted: (id) => store.projects.get(id)?.trusted === true,
+    files: (id) => artifacts.files(id),
+    previewUrl: (meta) => previewUrlOf(meta),
+    ...(platform.captureArtifactPage ? { render: platform.captureArtifactPage } : {}),
     log: ctx.log,
   });
   const mcp = new OideMcpServer({
@@ -1794,6 +1812,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     budget,
     thumbnails,
     capture,
+    designCompare,
     artifactNetwork,
     humanPaths,
     cleanup: cleanupScheduler,

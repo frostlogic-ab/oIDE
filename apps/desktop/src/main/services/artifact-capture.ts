@@ -42,6 +42,15 @@ const PAGE = /\.(?:html?|svg)$/i;
 export async function ownDesignPageUrl(deps: OwnDesignDeps, agentId: string, page?: string): Promise<string> {
   const meta = ownDesign(deps, agentId);
   if (!meta) throw new Error('artifact_capture is only for the agent of a design: you are not one.');
+  return designPageUrl(deps, meta, page);
+}
+
+/**
+ * The `oide-artifact://` URL of a page of a design main already chose (`artifact_capture`'s own
+ * design, or Review's design linked on the agent's card): the entry when `page` is left out (or names
+ * the entry), else an HTML or SVG file of its current version. Throws with a reason.
+ */
+export async function designPageUrl(deps: Pick<OwnDesignDeps, 'files' | 'previewUrl'>, meta: ArtifactMeta, page?: string): Promise<string> {
   if (page === undefined || page === meta.entry || (page === HTML_DESIGN_ENTRY && isEntryPage(deps, meta))) return deps.previewUrl(meta);
   if (!isSafeArtifactPath(page)) throw new Error(`${JSON.stringify(page.slice(0, 200))} is not a file path inside the design. Give a path like pages/about.html, or leave page out for the entry.`);
   if (!PAGE.test(page)) throw new Error(`${page} is not a page: capture an .html or .svg file of the design, or leave page out for the entry (${meta.entry}).`);
@@ -51,6 +60,6 @@ export async function ownDesignPageUrl(deps: OwnDesignDeps, agentId: string, pag
 }
 
 /** A React design opens on a generated `index.html`: that path names its entry. */
-function isEntryPage(deps: OwnDesignDeps, meta: ArtifactMeta): boolean {
+function isEntryPage(deps: Pick<OwnDesignDeps, 'previewUrl'>, meta: ArtifactMeta): boolean {
   return deps.previewUrl(meta).endsWith(`/${HTML_DESIGN_ENTRY}`);
 }
