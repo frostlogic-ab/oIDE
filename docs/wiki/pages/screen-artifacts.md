@@ -545,10 +545,13 @@ or a copy of a reusable block, without a prompt.
   **Blocks**: every block on any HTML page of the design (`artifacts.designAssets` for the saved
   version, plus the pending Make a block edits: a new one is listed at once), each with a thumbnail
   (its page served showing only that block, scaled down in a sandboxed frame; a pending one shows an
-  icon) and its page. **Images**: the design's image files with their size. Enter or a click inserts a
+  icon) and its page. **Images**: the design's image files at any path (`img/logo.png` too) with their
+  size. Enter or a click inserts a
   copy at the selection (as the tools do); dragging one shows a drop layer over the preview, and the
   drop inserts it there (at the selection). A block of the same page is cloned in the frame; one of
-  another page shows the copy main will write (`html`).
+  another page shows the copy main will write (`html`). A block inside a block is a plain element in
+  the copy (only the original stays listed), and a copy going to a page in another folder has its
+  relative URLs rebased (`src`, `href`, `srcset`, `poster`, inline `url()`).
 - **Edits**: all are direct edits (`designEdits.ts` structural steps `insert`, `image`, `block`; the alt
   text an `attr` edit), pending, undoable and saved like the Layers panel's: shown live with
   `oide-structure`, Undo reloads the frame, Save writes them through `artifacts.applyDesignEdits` with
@@ -1252,8 +1255,9 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
   inside the page starts over).
 - Insert: a drop from Assets inserts at the selection, not at the point dropped on. Blocks come from
-  HTML pages only, and a block's copy keeps its relative URLs as written on its own page (an image of
-  `pages/about.html` written `../img/x.png` breaks in `index.html`). An inserted element's own
+  HTML pages only; a block's URLs in `<style>` elements or stylesheets are not rebased (its own
+  attributes and inline `url()` are), and the live copy of another page's block is written for a page
+  at the design's root (the saved copy is right for its page). An inserted element's own
   children have no source until Save (editing them before Save is a request). A block made in the
   pending edits has no thumbnail until it is saved. In a React design only templates go in, and only
   into an element with static children; the new element is editable after Save.

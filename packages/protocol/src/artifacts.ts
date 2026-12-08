@@ -1137,6 +1137,16 @@ export function isDesignAssetPath(p: string): boolean {
   return IMAGE_NAME.test(name) && !/\.\./.test(name) && isSafeArtifactPath(p);
 }
 export const DesignAssetPath = z.string().max(DESIGN_ASSET_LIMITS.name + 7).refine(isDesignAssetPath, 'Expected assets/<name> with an image extension');
+const IMAGE_EXT = new RegExp(`\\.(?:${DESIGN_IMAGE_EXTENSIONS.join('|')})$`, 'i');
+/**
+ * An image file of a design, at any path from its root (`img/logo.png`, `assets/My Photo.png`): a safe
+ * artifact path with an image extension and no `&` (it is written into an attribute as it is). What an
+ * Image insert and Replace image name; main also checks the version has the file (or the call adds it).
+ */
+export function isDesignImagePath(p: string): boolean {
+  return IMAGE_EXT.test(p) && !p.includes('&') && isSafeArtifactPath(p);
+}
+export const DesignImagePath = z.string().max(ARTIFACT_LIMITS.pathLength).refine(isDesignImagePath, 'Expected an image file of the design');
 /** A picked file's name as an asset's (`My photo (1).PNG` → `My-photo-1.png`), or null when it is not an image. */
 export function designAssetName(fileName: string): string | null {
   const base = fileName.split(/[\\/]/).pop() ?? '';
@@ -1166,11 +1176,13 @@ export function designRelativePath(page: string, target: string): string {
   const to = target.split('/');
   let i = 0;
   while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
-  return [...from.slice(i).map(() => '..'), ...to.slice(i).map((seg) => encodeURIComponent(seg))].join('/');
+  // Characters a path segment may hold as they are (`a@2x.png`) stay readable; spaces, `#`, `?` and the rest are escaped.
+  const enc = (seg: string) => encodeURIComponent(seg).replace(/%(40|24|2C|3B|3D|2B)/gi, (m) => decodeURIComponent(m));
+  return [...from.slice(i).map(() => '..'), ...to.slice(i).map(enc)].join('/');
 }
 /** The Image template's alt text: one line, no quotes or angle brackets, at most 300 characters. */
 const ALT_TEXT = /^[^"<>&\r\n]{0,300}$/;
-/** Image's HTML: `<img src="assets/hero.png" alt="…">` (the path is from the design's root; main writes it relative to the page). */
+/** Image's HTML: `<img src="assets/hero.png" alt="…">` (any image of the design, from its root; main writes it relative to the page). */
 export function designImageHtml(path: string, alt = ''): string {
   return `<img src="${path}" alt="${alt.replace(/["<>&\r\n]/g, ' ')}">`;
 }
@@ -1178,7 +1190,7 @@ export function designImageHtml(path: string, alt = ''): string {
 export function designInsertKind(html: string): DesignInsertTemplate | 'image' | null {
   for (const [k, v] of Object.entries(DESIGN_INSERT_TEMPLATES)) if (html === v) return k as DesignInsertTemplate;
   const img = /^<img src="([^"]+)" alt="([^"]*)">$/.exec(html);
-  return img && isDesignAssetPath(img[1]!) && ALT_TEXT.test(img[2]!) ? 'image' : null;
+  return img && isDesignImagePath(img[1]!) && ALT_TEXT.test(img[2]!) ? 'image' : null;
 }
 /** A new image of a save (`artifacts.applyDesignEdits` `assets`): the path the edits name, and its bytes in base64. */
 export const DesignAsset = z.object({
@@ -1249,7 +1261,7 @@ export const DesignEdit = z.discriminatedUnion('kind', [
     })
     .refine((e) => (e.html === undefined) !== (e.block === undefined), 'Exactly one of html and block')
     .refine((e) => [e.intoSrc, e.afterSrc, e.page].filter((x) => x !== undefined).length === 1, 'Exactly one of intoSrc, afterSrc and page'),
-  z.object({ kind: z.literal('image'), src: DesignEditSrc, value: DesignAssetPath }),
+  z.object({ kind: z.literal('image'), src: DesignEditSrc, value: DesignImagePath }),
   z.object({ kind: z.literal('block'), src: DesignEditSrc, value: DesignEditName }),
 ]);
 export type DesignEdit = z.infer<typeof DesignEdit>;

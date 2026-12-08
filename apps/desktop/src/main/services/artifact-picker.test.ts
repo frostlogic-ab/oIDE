@@ -305,6 +305,13 @@ describe('picker: Insert tools and Assets', () => {
     expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ block: 'Hero image' });
   });
 
+  it('a block holding another block is cloned without either mark', () => {
+    const p = startPicker('<main data-oide-src="index.html:6"><section data-oide-src="index.html:12" data-oide-block="Hero"><div data-oide-src="index.html:50" data-oide-block="CTA">Go</div></section></main>', 'on');
+    p.send({ type: 'oide-structure', op: 'insert', cloneSrc: 'index.html:12', intoSrc: 'index.html:6', ref: 'index.html:n1' });
+    expect(p.document.querySelectorAll('[data-oide-block]').length).toBe(2);
+    expect(p.document.querySelectorAll('[data-oide-block="CTA"]').length).toBe(1);
+  });
+
   it('posts oide-insert-key for F and T with Select on', () => {
     const p = start();
     const win = (p.document as unknown as { defaultView: { KeyboardEvent: new (t: string, i: object) => unknown } }).defaultView;

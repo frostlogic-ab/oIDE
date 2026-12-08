@@ -2068,4 +2068,17 @@ describe('Insert tools and Assets (designs)', () => {
     fireEvent.click(within(within(assets).getByRole('list', { name: 'Images' })).getByRole('button', { name: /assets\/logo\.png/ }));
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<img src="assets/logo.png" alt="">', ref: 'index.html:n2', picture: 'assets/logo.png' }, '*');
   });
+
+  it('an image of the design outside assets/ (or with a space in its name) inserts from Assets and saves as it is named', async () => {
+    designAssetsList = { blocks: [], images: [{ path: 'img/My logo.png', size: 2048 }] };
+    const { viewer, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Layers' }));
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Layers' })).getByRole('tab', { name: 'Assets' }));
+    const assets = screen.getByRole('complementary', { name: 'Assets' });
+    fireEvent.click(await within(assets).findByRole('button', { name: /img\/My logo\.png/ }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<img src="img/My logo.png" alt="">', ref: 'index.html:n1', picture: 'img/My%20logo.png' }, '*');
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toEqual({ id: 'a-site', baseVersion: 3, edits: [{ kind: 'insert', newId: 'n1', html: '<img src="img/My logo.png" alt="">', page: 'index.html' }] });
+  });
 });

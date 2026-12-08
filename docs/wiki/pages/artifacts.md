@@ -485,12 +485,16 @@ written); its element is `<path>:<newId>`, so a later edit of the call (the new 
 `html` must be one of the **fixed templates** (`@oide/protocol` `DESIGN_INSERT_TEMPLATES`: Frame
 `<div data-name="Frame" style="display: flex; flex-direction: column; padding: 16px; gap: 8px;"></div>`,
 Text `<p>Text</p>`, Button, Input, Divider `<hr>`; or Image, `designImageHtml(path, alt)`:
-`<img src="…" alt="…">` with an image of the design and alt text without quotes or angle brackets),
+`<img src="…" alt="…">` with an image file of the design at any path (`isDesignImagePath`: a safe
+artifact path with an image extension, no `&`) and alt text without quotes or angle brackets),
 compared exactly (`designInsertKind`); anything else is refused `unsupported`, so the renderer can never
 write markup of its own. `block` is a block's reference (`<path>:<offset>` of the version read, on any
-HTML page): main copies that element's own source (`blockCopy`): its `data-oide-block` (and any
-`data-oide-src`) taken out, `data-name="<block name>"` added when it has no name, its lines indented
-where it goes. An element that is not a block (no `data-oide-block`, and no `block` edit marking it
+HTML page): main copies that element's own source (`blockCopy`): every `data-oide-block` in it (a
+block inside the block too, so Assets lists each block once) and any `data-oide-src` taken out,
+`data-name="<block name>"` added when it has no name, its lines indented where it goes, and, going to a
+page in another folder, its relative URLs rebased (`rebaseUrl`: `src`, `href`, `poster`, `action`,
+`data`, `xlink:href`, each `srcset` candidate and `url()` in its `style`; a URL with a scheme, starting
+with `/`, `//` or `#`, or climbing out of the design stays as written). An element that is not a block (no `data-oide-block`, and no `block` edit marking it
 earlier in the same call) is refused `unsupported`. `{ kind: 'image', src, value }` (Replace image)
 points an `img` at `value` and drops its `srcset` (the alt stays); `{ kind: 'block', src, value }`
 (Make a block) sets `data-oide-block` (`''` removes it; never on `html`, `head` or `body`). An image is
@@ -508,7 +512,8 @@ and an insert after an element, at the end of a page, an image or a block in JSX
 `artifacts.designAssets { id, version? }` (Assets): the version's **blocks** (`{ name, file, src, tag,
 html }`: every element marked `data-oide-block` in its HTML pages, at most 60 pages of up to 2 MB and
 500 blocks; `html` is the copy an insert writes, up to 100 KB, which the frame shows live) and its
-**images** (files with an image extension, with their size). A block thumbnail loads its page with
+**images** (every file `isDesignImagePath` accepts, at any path, with its size). The listed `html` is
+written for a page at the design's root. A block thumbnail loads its page with
 `?oide-map=off&oide-block=<name>`: main adds `<script src="/__oide/block.js" data-name="…">` (name
 attribute-escaped), which replaces the body with a copy of that block once the page is parsed, so the
 page's own styles still apply. The picker shows these edits live (`oide-structure` `insert` with `html`

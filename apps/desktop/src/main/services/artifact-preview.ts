@@ -979,7 +979,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     queueTree();
   }
   // Insert tools: a picture shown live before it is saved is a data: URL of an image, or a path of the design.
-  function livePicture(v) { return typeof v === 'string' && v.length <= 8000000 && (/^data:image\/(png|jpeg|gif|webp|avif|svg\+xml);base64,[A-Za-z0-9+\/=]+$/.test(v) || /^[A-Za-z0-9._\-\/%]{1,600}$/.test(v)); }
+  function livePicture(v) { return typeof v === 'string' && v.length <= 8000000 && (/^data:image\/(png|jpeg|gif|webp|avif|svg\+xml);base64,[A-Za-z0-9+\/=]+$/.test(v) || /^[A-Za-z0-9._\-\/%()!'~*@$,;=+]{1,600}$/.test(v)); }
   function insertNode(d) {
     var made = null;
     if (typeof d.html === 'string' && d.html.length <= 200000) {
@@ -997,8 +997,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     }
     if (!made || made.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE|LINK|META|BASE|IFRAME|OBJECT|EMBED)$/i.test(made.tagName)) return;
     made.removeAttribute('data-oide-src');
-    var inner = made.querySelectorAll('[data-oide-src]');
-    for (var i = 0; i < inner.length; i++) inner[i].removeAttribute('data-oide-src');
+    made.removeAttribute('data-oide-block');
+    // A block inside a block is a plain element in the copy, as main writes it.
+    var inner = made.querySelectorAll('[data-oide-src], [data-oide-block]');
+    for (var i = 0; i < inner.length; i++) { inner[i].removeAttribute('data-oide-src'); inner[i].removeAttribute('data-oide-block'); }
     if (typeof d.ref === 'string' && d.ref.length <= 600 && /:n\d{1,6}$/.test(d.ref)) made.setAttribute('data-oide-src', d.ref);
     if (made.tagName === 'IMG' && livePicture(d.picture)) made.setAttribute('src', d.picture);
     var at = typeof d.intoSrc === 'string' ? byRef(d.intoSrc) : typeof d.afterSrc === 'string' ? byRef(d.afterSrc) : document.body;

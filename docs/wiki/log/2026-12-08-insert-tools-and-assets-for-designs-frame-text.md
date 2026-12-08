@@ -16,3 +16,7 @@ only that block for thumbnails ([artifacts.md › Direct edits](../pages/artifac
 React designs take templates into an element with static children; the rest is a request for the
 agent. ADR 0046 has an amendment for the rule that the renderer never supplies markup. Telemetry:
 `design_insert`, and section `insert` on `design_edit` ([telemetry.md](../pages/telemetry.md)).
+
+Review round 1: Assets › Images inserts every image it lists (an Image insert and Replace take any
+image file of the version, not only `assets/`); a block inside a copied block loses its mark; a block
+copied to a page in another folder gets its relative URLs rebased.

@@ -1,9 +1,11 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
+import { posix } from 'node:path';
 import {
   DESIGN_ASSET_LIMITS,
   DESIGN_IMAGE_EXTENSIONS,
   designInsertKind,
   designRelativePath,
+  isDesignImagePath,
   freeAssetPath,
   isSafeArtifactPath,
   type ArtifactFile,
@@ -236,7 +238,7 @@ export interface DesignEditContext {
   /** An image the edits name (a new asset, renamed when taken, or a file of the version): its path, or undefined. */
   image(path: string): string | undefined;
   /** A block's own source by its reference (`<path>:<offset>` of the version read), or undefined when it is not one. */
-  block(src: string): { html: string; indent: string; name: string } | undefined;
+  block(src: string, to: string): { html: string; indent: string; name: string } | undefined;
 }
 const NO_CONTEXT: DesignEditContext = { image: () => undefined, block: () => undefined };
 
@@ -369,7 +371,7 @@ function insert(doc: FileDoc, edit: Extract<DesignEdit, { kind: 'insert' }>, ctx
       html = `<img src="${attrText(relativeRef(doc.file, image))}"${html.slice(m[0].length)}`;
     }
   } else {
-    const b = ctx.block(edit.block!);
+    const b = ctx.block(edit.block!, doc.file);
     if (!b) return 'unsupported';
     html = b.html;
     fromIndent = b.indent;
@@ -711,28 +713,81 @@ const HTML_PAGE = /\.html?$/i;
  * `data-oide-src` taken out, named after the block (`data-name`) unless it has a name; and the
  * indentation of its first line, so the lines after it can be indented where it goes.
  */
-function blockCopy(text: string, el: Located, name: string): { html: string; indent: string } {
+function blockCopy(text: string, els: ReadonlyMap<number, Located>, el: Located, name: string, from: string, to: string): { html: string; indent: string } {
   const cuts: Cut[] = [];
-  for (const a of [BLOCK_ATTR, 'data-oide-src']) {
-    const at = el.attrs.get(a);
-    if (at) cuts.push({ start: at.start - (/\s/.test(text[at.start - 1] ?? '') ? 1 : 0) - el.start, end: at.end - el.start, text: '' });
+  const moving = posix.dirname(from) !== posix.dirname(to);
+  // Every element of the block (itself and those inside it): marks out, and its URLs for the new page.
+  for (const e of els.values()) {
+    if (e.start < el.start || e.start >= el.end) continue;
+    for (const [a, at] of e.attrs) {
+      const lower = a.toLowerCase();
+      if (lower === BLOCK_ATTR || lower === 'data-oide-src') {
+        // A block inside the block stays a plain element in the copy (only the original is listed in Assets).
+        cuts.push({ start: at.start - (/\s/.test(text[at.start - 1] ?? '') ? 1 : 0), end: at.end, text: '' });
+        continue;
+      }
+      if (!moving) continue;
+      const value = URL_ATTRS.has(lower) ? rebaseUrl(at.value, from, to) : lower === 'srcset' ? rebaseSrcset(at.value, from, to) : lower === 'style' ? rebaseCssUrls(at.value, from, to) : at.value;
+      if (value !== at.value) cuts.push({ start: at.start, end: at.end, text: `${a}="${attrText(lower === 'style' ? cssForAttr(value) : value)}"` });
+    }
   }
-  if (!el.attrs.has('data-name') && name) cuts.push({ start: el.afterName - el.start, end: el.afterName - el.start, text: ` data-name="${attrText(name)}"` });
+  if (!el.attrs.has('data-name') && name) cuts.push({ start: el.afterName, end: el.afterName, text: ` data-name="${attrText(name)}"` });
   let html = text.slice(el.start, el.end);
-  for (const c of cuts.sort((a, b) => b.start - a.start)) html = html.slice(0, c.start) + c.text + html.slice(c.end);
-  html = html.replace(/\s+data-oide-src\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  for (const c of cuts.sort((a, b) => b.start - a.start || b.end - a.end)) html = html.slice(0, c.start - el.start) + c.text + html.slice(c.end - el.start);
   const ls = text.lastIndexOf('\n', el.start - 1) + 1;
   const before = text.slice(ls, el.start);
   return { html, indent: /^[ \t]*$/.test(before) ? before : '' };
 }
 
+/** Attributes holding one URL that a block copied to a page in another folder must follow. */
+const URL_ATTRS = new Set(['src', 'href', 'poster', 'action', 'data', 'xlink:href']);
+
+/**
+ * A URL written on page `from`, as page `to` must write it to reach the same file: relative ones
+ * only (no scheme, no `/`, `//` or `#` start, not empty); one that climbs out of the design stays.
+ * Its query and fragment are kept.
+ */
+export function rebaseUrl(url: string, from: string, to: string): string {
+  const t = url.trim();
+  if (!t || /^(?:[a-z][a-z0-9+.-]*:|\/|#|\{)/i.test(t)) return url;
+  const cut = t.search(/[?#]/);
+  const path = cut === -1 ? t : t.slice(0, cut);
+  const rest = cut === -1 ? '' : t.slice(cut);
+  if (!path) return url;
+  let decoded: string;
+  try {
+    decoded = decodeURI(path);
+  } catch {
+    return url;
+  }
+  const joined = posix.normalize(posix.join(posix.dirname(from), decoded));
+  if (joined.startsWith('..') || posix.isAbsolute(joined)) return url;
+  return designRelativePath(to, joined) + rest;
+}
+/** `srcset`: each candidate's URL rebased, its descriptor kept. */
+function rebaseSrcset(v: string, from: string, to: string): string {
+  return v
+    .split(',')
+    .map((part) => part.replace(/^(\s*)(\S+)/, (_m, sp: string, u: string) => sp + rebaseUrl(u, from, to)))
+    .join(',');
+}
+/** `url(…)` in an inline style, rebased (quotes kept). */
+function rebaseCssUrls(v: string, from: string, to: string): string {
+  return v.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (m, q: string, u: string) => {
+    const r = rebaseUrl(u, from, to);
+    return r === u ? m : `url(${q}${r}${q})`;
+  });
+}
+
 /** The blocks of one HTML page: its elements marked `data-oide-block`. */
 function blocksOf(file: string, text: string): DesignBlock[] {
   const out: DesignBlock[] = [];
-  for (const el of elementsOf(text).values()) {
+  const els = elementsOf(text);
+  for (const el of els.values()) {
     const name = el.attrs.get(BLOCK_ATTR)?.value.replace(/\s+/g, ' ').trim();
     if (!name || !el.closed || FIXED.test(el.tag)) continue;
-    const { html } = blockCopy(text, el, name.slice(0, 100));
+    // As a page at the design's root would write it (the frame's live copy; main rebases it again for the page it goes into).
+    const { html } = blockCopy(text, els, el, name.slice(0, 100), file, posix.basename(file));
     out.push({ name: name.slice(0, 100), file, src: `${file}:${el.start}`, tag: el.tag.slice(0, 40), ...(html.length <= 100_000 ? { html } : {}) });
   }
   return out.sort((a, b) => Number(a.src.slice(file.length + 1)) - Number(b.src.slice(file.length + 1)));
@@ -747,7 +802,7 @@ const BLOCK_PAGES_MAX = 60;
  */
 export async function designAssets(store: Pick<DesignEditStore, 'files' | 'readFile'>, input: { id: string; version?: number }): Promise<DesignAssets> {
   const files = await store.files(input.id, input.version);
-  const images = files.filter((f) => IMAGE_EXT.test(f.path)).map((f) => ({ path: f.path, size: f.size }));
+  const images = files.filter((f) => isDesignImagePath(f.path)).map((f) => ({ path: f.path, size: f.size }));
   const blocks: DesignBlock[] = [];
   for (const f of files.filter((x) => x.text && HTML_PAGE.test(x.path) && x.size <= SOURCE_MAP_MAX_BYTES).slice(0, BLOCK_PAGES_MAX)) {
     try {
@@ -823,7 +878,7 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
   const elementsByFile = new Map<string, Map<number, Located>>();
   const ctx: DesignEditContext = {
     image: (p) => assetPath.get(p) ?? (existing.has(p) && IMAGE_EXT.test(p) ? p : undefined),
-    block: (src) => {
+    block: (src, to) => {
       const m = BLOCK_REF.exec(src);
       const text = m ? texts.get(m[1]!) : undefined;
       if (!m || text === undefined || !HTML_PAGE.test(m[1]!)) return undefined;
@@ -832,7 +887,7 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
       const el = els.get(Number(m[2]));
       const name = marked.get(src) ?? el?.attrs.get(BLOCK_ATTR)?.value.trim();
       if (!el || !name || !el.closed || FIXED.test(el.tag)) return undefined;
-      return { ...blockCopy(text, el, name), name };
+      return { ...blockCopy(text, els, el, name, m[1]!, to), name };
     },
   };
   const result = applyDesignEditsToFiles(input.edits, (p) => texts.get(p), ctx);

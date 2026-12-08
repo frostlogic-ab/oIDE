@@ -269,3 +269,95 @@ describe('runDesignEdits with images and blocks (artifact store)', () => {
     expect(a.blocks).toEqual([]);
   });
 });
+
+describe('review fixes: any image of the design, nested blocks, URLs of a block moved to another folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oide-design-insert-2-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const db = openStore(':memory:');
+  let t = 1_000;
+  const store = new ArtifactStore({ db: db.database, appDataDir: dir, projectPath: (id) => db.projects.pathOf(id), now: () => (t += 1_000) });
+  const io = {
+    metaOf: (id: string) => store.metaOf(id),
+    files: (id: string, v?: number) => store.files(id, v),
+    readFile: (id: string, p: string, v?: number) => store.readFile(id, p, v),
+    writeFiles: (id: string, c: Parameters<ArtifactStore['writeFiles']>[1]) => store.writeFiles(id, c),
+  };
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
+  const read = (id: string, path: string) => store.readFile(id, path).then((c) => c.data);
+
+  it('inserts and points an img at an image Assets lists outside assets/ or with a space in its name', async () => {
+    const about = '<body>\n  <main>\n    <img src="x.png" alt="Team">\n  </main>\n</body>\n';
+    const meta = await store.create({ title: 'Any image', kind: 'design', content: PAGE });
+    const v2 = await store.writeFiles(meta.id, {
+      files: [
+        { path: 'img/logo.png', encoding: 'base64', data: PNG },
+        { path: 'assets/My Photo.png', encoding: 'base64', data: PNG },
+        { path: 'pages/about.html', encoding: 'utf8', data: about },
+      ],
+    });
+    const listed = (await designAssets(io, { id: meta.id })).images.map((i) => i.path);
+    expect(listed).toEqual(['assets/My Photo.png', 'img/logo.png']);
+    const main = srcOf(about, 'main', 'pages/about.html');
+    const img = srcOf(about, 'img', 'pages/about.html');
+    const r = await runDesignEdits(io, {
+      id: meta.id,
+      baseVersion: v2.version,
+      edits: [
+        { kind: 'insert', html: designImageHtml('img/logo.png'), intoSrc: main, newId: 'n1' },
+        { kind: 'image', src: img, value: 'assets/My Photo.png' },
+      ],
+    });
+    expect(r.refused).toEqual([]);
+    const text = await read(meta.id, 'pages/about.html');
+    expect(text).toContain('<img src="../assets/My%20Photo.png" alt="Team">');
+    expect(text).toContain('    <img src="../img/logo.png" alt="">\n  </main>');
+    // An image the version does not have is still refused.
+    const gone = await runDesignEdits(io, { id: meta.id, baseVersion: v2.version + 1, edits: [{ kind: 'insert', html: designImageHtml('img/none.png'), intoSrc: main, newId: 'n1' }] });
+    expect(gone.refused).toEqual([{ index: 0, reason: 'missing' }]);
+  });
+
+  it('a block holding another block is copied without either mark, so Assets lists each block once', async () => {
+    const page = '<body>\n  <section data-oide-block="Hero">\n    <div data-oide-block="CTA">Go</div>\n  </section>\n  <footer></footer>\n</body>\n';
+    const meta = await store.create({ title: 'Nested', kind: 'design', content: page });
+    const hero = srcOf(page, 'section', meta.entry);
+    const footer = srcOf(page, 'footer', meta.entry);
+    const r = await runDesignEdits(io, {
+      id: meta.id,
+      baseVersion: meta.version,
+      edits: [
+        { kind: 'insert', block: hero, intoSrc: footer, newId: 'n1' },
+        { kind: 'insert', block: hero, intoSrc: footer, newId: 'n2' },
+      ],
+    });
+    expect(r.applied).toBe(2);
+    expect((await read(meta.id, meta.entry)).match(/data-oide-block/g)).toHaveLength(2);
+    expect((await designAssets(io, { id: meta.id })).blocks.map((b) => b.name)).toEqual(['Hero', 'CTA']);
+  });
+
+  it("a block copied to a page in another folder follows its relative URLs (src, href, srcset, url()); others stay", async () => {
+    const about = `<body>
+  <article data-oide-block="Card" style="background: url('../assets/bg.png') no-repeat">
+    <img src="../assets/a.png" srcset="../assets/a.png 1x, ../assets/a@2x.png 2x" alt="">
+    <a href="team.html#people">Team</a>
+    <a href="https://example.com/x">Site</a>
+    <a href="#top">Top</a>
+    <a href="../../outside.html">Out</a>
+  </article>
+</body>
+`;
+    const meta = await store.create({ title: 'Rebase', kind: 'design', content: PAGE });
+    const v2 = await store.writeFiles(meta.id, { files: [{ path: 'pages/about.html', encoding: 'utf8', data: about }] });
+    const block = srcOf(about, 'article', 'pages/about.html');
+    const r = await runDesignEdits(io, { id: meta.id, baseVersion: v2.version, edits: [{ kind: 'insert', block, page: meta.entry, newId: 'n1' }] });
+    expect(r.applied).toBe(1);
+    const text = await read(meta.id, meta.entry);
+    expect(text).toContain(`<article data-name="Card" style="background: url('assets/bg.png') no-repeat">`);
+    expect(text).toContain('<img src="assets/a.png" srcset="assets/a.png 1x, assets/a@2x.png 2x" alt="">');
+    expect(text).toContain('<a href="pages/team.html#people">Team</a>');
+    expect(text).toContain('<a href="https://example.com/x">Site</a>');
+    expect(text).toContain('<a href="#top">Top</a>');
+    expect(text).toContain('<a href="../../outside.html">Out</a>');
+    // The copy Assets shows live is written for a page at the design's root.
+    expect((await designAssets(io, { id: meta.id })).blocks[0]?.html).toContain('<img src="assets/a.png"');
+  });
+});
