@@ -1067,6 +1067,12 @@ export const TELEMETRY_EVENTS = {
       'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
     props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
   }),
+  design_select_used: def({
+    from: 'renderer',
+    question:
+      "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
+    props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:
