@@ -21,13 +21,14 @@ export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
 
 /** A planning agent's batch that oIDE refuses; `reason` says which rule it broke. */
 export class BoardPlanError extends BoardOpError {
-  // A declared field, not a constructor parameter property: Node's strip-only TypeScript mode (used by
-  // `pnpm --filter @oide/store gen:schemas`) refuses parameter properties.
+  // A plain field, not a constructor parameter property: `gen:schemas` loads this file with Node's
+  // strip-only TypeScript, which cannot run parameter properties.
   readonly reason: BoardPlanRefusal;
+
   constructor(message: string, reason: BoardPlanRefusal) {
     super(message);
-    this.name = 'BoardPlanError';
     this.reason = reason;
+    this.name = 'BoardPlanError';
   }
 }
 

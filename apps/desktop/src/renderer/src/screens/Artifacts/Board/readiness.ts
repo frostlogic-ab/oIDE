@@ -125,7 +125,7 @@ export function readinessStations(input: ReadinessInput): Station[] {
     out.push({ id: 'checks', name: 'Checks', state: 'missing', text: checks.errors.length ? `.oide/checks.json can't be read: ${checks.errors[0]}` : 'No checks declared: nothing tests the work before you see it.', action: { label: 'Declare checks…', do: { kind: 'checks' } } });
   else if (!checks.accepted)
     out.push({ id: 'checks', name: 'Checks', state: 'missing', text: `${plural(checks.checks.length, 'check')} declared, not accepted on this computer`, action: { label: 'Accept', do: { kind: 'accept-checks', hash: checks.hash } } });
-  else out.push({ id: 'checks', name: 'Checks', state: 'ready', text: `${plural(checks.checks.length, 'check')} accepted: ${checks.checks.map((c) => c.name).join(', ')}` });
+  else out.push(acceptedChecksStation(checks));
 
   // Gate
   const v = settings?.agents.verification;
@@ -196,6 +196,37 @@ export function readinessStations(input: ReadinessInput): Station[] {
     });
 
   return out;
+}
+
+/** Longer `.oide/setup` lines are cut here (the panel is narrow); the whole line is in `.oide/config.json`. */
+const SETUP_SHOWN = 120;
+
+/**
+ * Checks declared and accepted: how a fresh worktree gets its dependencies (`checks.forProject` › `setup`) is
+ * the line, the accepted checks the second. Without a setup or a lockfile the checks run where nothing is
+ * installed, and a failure on main says nothing about main (it holds Autopilot all the same): missing.
+ * An answer without `setup` (an older main) reads as before.
+ */
+function acceptedChecksStation(checks: ChecksInfo): Station {
+  const base = { id: 'checks', name: 'Checks' } as const;
+  const accepted = `${plural(checks.checks.length, 'check')} accepted: ${checks.checks.map((c) => c.name).join(', ')}`;
+  const setup = checks.setup;
+  if (!setup) return { ...base, state: 'ready', text: accepted };
+  if (setup.kind === 'declared') {
+    const cmd = setup.command.length > SETUP_SHOWN ? `${setup.command.slice(0, SETUP_SHOWN - 1)}…` : setup.command;
+    return { ...base, state: 'ready', text: `Setup: \`${cmd}\``, detail: accepted };
+  }
+  if (setup.kind === 'lockfile') return { ...base, state: 'ready', text: `Worktrees install with \`${setup.command}\` (from ${setup.lockfile})`, detail: accepted };
+  return {
+    ...base,
+    state: 'missing',
+    text: 'No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.',
+    detail:
+      setup.reason === 'opted-out'
+        ? 'This project turned the lockfile install off ("installDependencies": false). Set "setup" in .oide/config.json.'
+        : 'Set "setup" in .oide/config.json, or commit a lockfile (pnpm, npm, Yarn or Bun).',
+    action: { label: 'Open project checks…', do: { kind: 'checks' } },
+  };
 }
 
 /**
