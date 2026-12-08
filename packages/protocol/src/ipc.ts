@@ -799,6 +799,14 @@ export const Commands = {
    */
   'artifacts.designRulesOptions': cmd(z.object({ projectId: Id.optional(), repoOnly: z.boolean().optional() }), DesignRulesOptions),
   /**
+   * Design rules › Write them from the project… (artifacts.md › Design rules): a doc "Design rules" in the
+   * project's repo location, set as the project's default (trusted projects only), and its doc agent started
+   * with a fixed goal (`WRITE_DESIGN_RULES_GOAL`): the project's colours, type, spacing, radii, shadows and
+   * components, each with the file it came from. With `designId` (a design of that project) the design
+   * follows the project's default.
+   */
+  'artifacts.writeDesignRules': cmd(z.object({ projectId: Id, designId: Id.optional() }), z.object({ doc: ArtifactMeta, agent: AgentSummary })),
+  /**
    * Import from claude.ai. `url` + `content` stores the content the user copied on claude.ai (main
    * cannot fetch it: no public content API, and oIDE never uses the claude.ai sign-in); `filePath`
    * (picked with dialog.pickFile or dropped) imports a downloaded file, with `url` kept as its origin.

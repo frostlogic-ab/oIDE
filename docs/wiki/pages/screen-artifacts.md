@@ -186,6 +186,15 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     doc artifact, the project's first; for a repo design only the project's repo docs, with a note that
     teammates get the choice through git) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
     `.markdown`, tracked and untracked, from `artifacts.designRulesOptions`); the current choice is pressed).
+    Under None, **Write them from the project…** (with a line under it saying what it does) calls
+    `artifacts.writeDesignRules`: main creates a doc "Design rules" in the project's repo location, makes it the
+    project's default and starts its doc agent with a fixed goal (read the Tailwind config, CSS custom
+    properties, theme files and shared UI components; write colours with names and hex values, type, spacing,
+    radii, shadows and the main components, each with the file it came from, and nothing it did not find). The
+    design then follows the default, the picker closes, and a toast offers **Open** (the doc with its agent).
+    It is disabled with the reason as that line when the design has no project ("This design belongs to no
+    project…") or the project is not trusted (its default lives in `.oide/config.json`). Settings › Projects'
+    picker has the same action ([artifacts › Design rules](artifacts.md#write-them-from-the-project)).
     **None** (shown while something applies) turns the rules off for this design, also the project's
     default. A choice is saved at once (`artifacts.setDesignRules`) and reaches the agent from its next
     launch: the contract has it read the rules first and follow them ([artifacts › Design rules](artifacts.md#design-rules)).
@@ -511,7 +520,8 @@ reports `artifact_design_check` (`trackDesignCheck`): a count bucket per rule an
 was hit, never selectors, text or the page.
 Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
 `designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
-is observed in main.
+is observed in main. Write them from the project… added `artifacts.writeDesignRules` and
+`DesignRulesOptions.projectTrusted`; it reports `artifact_design_rules_set` with source `generated`.
 
 ## Sketch
 

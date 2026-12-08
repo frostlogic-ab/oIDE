@@ -1194,8 +1194,8 @@ export const TELEMETRY_EVENTS = {
   artifact_design_rules_set: def({
     from: 'main',
     question:
-      'Do people give designs a style guide to follow (Design rules), from a doc artifact or a project file, per design or as the project default, and how often do they turn it off for one design (`none`)?',
-    props: z.object({ source: z.enum(['artifact', 'project_file', 'none']), project_default: z.boolean() }),
+      'Do people give designs a style guide to follow (Design rules), from a doc artifact or a project file, per design or as the project default, how often do they have an agent write it from the code of the project (`generated`), and how often do they turn it off for one design (`none`)?',
+    props: z.object({ source: z.enum(['artifact', 'project_file', 'generated', 'none']), project_default: z.boolean() }),
   }),
   artifact_agent_message: def({
     from: 'renderer',
