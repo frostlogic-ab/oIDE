@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactPins, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ArtifactCreatedFrom, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactPins, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -779,7 +779,11 @@ export const Commands = {
   // Artifacts
   'artifacts.list': cmd(z.object({ projectId: Id.optional(), kind: ArtifactKind.optional() }), z.array(ArtifactMeta)),
   'artifacts.get': cmd(z.object({ id: Id }), z.object({ meta: ArtifactMeta, content: z.string(), uses: z.array(ArtifactUse), versions: z.array(ArtifactVersion) })),
-  'artifacts.create': cmd(z.object({ title: z.string(), kind: ArtifactKind, projectId: Id.optional(), location: z.enum(['repo', 'app-data']).default('app-data'), content: z.string().optional() }), ArtifactMeta),
+  /** `from`: what it started from, for telemetry only (`artifact_created`); unset is `blank`. */
+  'artifacts.create': cmd(
+    z.object({ title: z.string(), kind: ArtifactKind, projectId: Id.optional(), location: z.enum(['repo', 'app-data']).default('app-data'), content: z.string().optional(), from: ArtifactCreatedFrom.optional() }),
+    ArtifactMeta,
+  ),
   /**
    * Saves a new numbered version. With `baseVersion` (the version the editor started from), main
    * refuses with code `conflict` when someone (an agent) saved a newer version in the meantime.

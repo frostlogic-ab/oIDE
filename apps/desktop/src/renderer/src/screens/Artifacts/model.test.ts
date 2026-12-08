@@ -8,6 +8,11 @@ import {
 } from '@oide/protocol';
 import {
   activeRetrieval,
+  designFromWhiteboardTitle,
+  hasReference,
+  referenceBrief,
+  referenceFrom,
+  whiteboardBrief,
   applyVariableEdits,
   colourKey,
   compareWithRules,
@@ -445,6 +450,35 @@ describe('design checks', () => {
     expect(buildFeedbackMessage({ title: 'Pricing', version: 2, pins: [pin] })).toBe(
       ['Feedback on the preview of Pricing (v2):', '', '1. index.html › `main > p.muted` ("Fine print"): Contrast 2.8:1, needs 4.5:1.', '', 'Change the artifact to address this point.'].join('\n'),
     );
+  });
+});
+
+describe('start a design from a reference', () => {
+  it('counts a description or any image as a reference, and a sketch makes it a sketch', () => {
+    expect(hasReference({ text: '  ', images: 0, sketches: 0 })).toBe(false);
+    expect(hasReference({ text: 'A pricing page', images: 0, sketches: 0 })).toBe(true);
+    expect(hasReference({ text: '', images: 1, sketches: 0 })).toBe(true);
+    expect(referenceFrom({ text: '', images: 1, sketches: 0 })).toBe('reference');
+    expect(referenceFrom({ text: '', images: 1, sketches: 1 })).toBe('sketch');
+  });
+
+  it('briefs the agent with the description first, then what the images are', () => {
+    expect(referenceBrief({ text: ' A pricing page ', images: 0, sketches: 0 })).toBe('Make this design from scratch.\n\nA pricing page');
+    const shot = referenceBrief({ text: 'Like this, in our colours', images: 1, sketches: 0 });
+    expect(shot).toMatch(/^Make this design: Like this, in our colours\n\nThe attached image is a reference/);
+    expect(shot).toMatch(/do not copy logos/);
+    const sketch = referenceBrief({ text: '', images: 0, sketches: 2 });
+    expect(sketch).toMatch(/^Make this design from the attached reference\.\n\nThe attached sketches are wireframes\. Follow the layout/);
+    expect(referenceBrief({ text: '', images: 2, sketches: 1 })).toMatch(/sketch is a wireframe and the other images are references/);
+  });
+
+  it('names the whiteboard design and points its agent at the whiteboard id', () => {
+    expect(designFromWhiteboardTitle('Checkout')).toBe('Checkout design');
+    expect(designFromWhiteboardTitle('x'.repeat(200))).toHaveLength(200);
+    const brief = whiteboardBrief({ id: 'wb-1', title: 'Checkout' });
+    expect(brief).toContain('"Checkout" (artifact id wb-1)');
+    expect(brief).toContain('artifacts_read (id wb-1)');
+    expect(brief).toMatch(/wireframe/);
   });
 });
 
