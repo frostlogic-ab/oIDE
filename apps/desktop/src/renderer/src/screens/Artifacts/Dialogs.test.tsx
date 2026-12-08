@@ -349,6 +349,67 @@ describe('NewArtifactDialog › Start from (designs)', () => {
   });
 });
 
+describe('NewArtifactDialog › Start from takes images only', () => {
+  afterEach(() => {
+    delete (window as { oide?: unknown }).oide;
+  });
+
+  it('keeps Create off while an image is still being read, so it is never dropped from the design', async () => {
+    let answer!: (v: unknown) => void;
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'dialog.pickFiles') return new Promise((res) => (answer = res));
+      if (command === 'artifacts.create') return design;
+      if (command === 'artifacts.startAgent') return agent;
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    const onCreated = vi.fn();
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={onCreated} />);
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByText('Attaching…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(calls('artifacts.create')).toEqual([]);
+
+    await act(async () => answer({ attachments: [screenshot], rejected: [] }));
+    await screen.findByRole('button', { name: 'Remove competitor.png' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(design, agent));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ attachments: [screenshot] });
+  });
+
+  it('refuses a picked file that is not an image, and attaches nothing', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'dialog.pickFiles') return { attachments: [{ kind: 'file', path: '/home/me/Downloads/index.html', name: 'index.html', size: 120 }], rejected: [] };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={() => {}} />);
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/index\.html is not an image/);
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull();
+  });
+
+  it('attaches dropped images to Start from, and opens the Files import for a drop with other files', async () => {
+    const attachDropped = vi.fn(async () => ({ attachments: [{ kind: 'file' as const, path: '/home/me/Downloads/index.html', name: 'index.html', size: 120 }], rejected: [] }));
+    (window as { oide?: unknown }).oide = { invoke, on: () => () => {}, platform: 'win32', attachDropped };
+    setupCreate();
+    chooseKind('Design');
+    const form = () => screen.getByRole('dialog', { name: 'New artifact' }).querySelector('form')!;
+    const drop = (files: File[]) => fireEvent.drop(form(), { dataTransfer: { types: ['Files'], files } });
+
+    drop([new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' })]);
+    await screen.findByRole('button', { name: 'Remove shot.png' });
+    expect(attachDropped).not.toHaveBeenCalled();
+
+    drop([new File(['<h1>Hi</h1>'], 'index.html', { type: 'text/html' })]);
+    expect(await screen.findByText('1 file')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: /Start from/ })).toBeNull();
+  });
+});
+
 describe('NewArtifactDialog scrim dismissal › Start from', () => {
   it('keeps the dialog open on a scrim click once an image is added', async () => {
     const { onClose } = setupCreate();

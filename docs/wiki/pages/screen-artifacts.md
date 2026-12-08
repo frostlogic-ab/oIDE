@@ -81,10 +81,13 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     (textarea, 3 rows, at most 10,000 characters, hint "Paste or drop a screenshot, add an image or
     sketch the layout. With any of these, Create starts the design's agent with them."), the
     attachment tray, and two dashed pills, **Add image** (the native picker) and **Sketch** (the shared
-    `SketchButton`, telemetry surface `new_artifact`). While Design is chosen, a paste of images anywhere
-    in the dialog and a drop on it attach here (the overlay says "Drop images to start the design from
-    them") instead of opening the Files import; the limits are `ATTACHMENT_LIMITS` (as every prompt
-    input). With a description or an attachment, **Create** makes the design (`artifacts.create` with
+    `SketchButton`, telemetry surface `new_artifact`). Start from takes images only
+    (`useAttachments({ imagesOnly: true })`): another file, picked or pasted, is refused with "<name> is
+    not an image: only screenshots, mock-ups and sketches can be attached here." While Design is chosen, a
+    paste of images anywhere in the dialog attaches here, and so does a drop of images only (the overlay
+    says "Drop images to start the design from them, other files to import them"); a drop with any other
+    file opens the Files import as before. The limits are `ATTACHMENT_LIMITS` (as every prompt input).
+    While an image is still being read, Create is off with "Attaching…", so it is never left out. With a description or an attachment, **Create** makes the design (`artifacts.create` with
     `from: 'reference'`, or `'sketch'` when a sketch is attached) and starts its agent
     (`artifacts.startAgent` with the brief and the attachments, `startDesign.ts`); the dialog closes
     and the design opens on its Agent panel with that conversation selected (`openArtifactAgent`,
@@ -697,7 +700,9 @@ from; Esc, × and Cancel still close). Its "Start from" cases: Start from (Descr
 shows only for Design; Create with an added image, or with a sketch drawn in the dialog (Excalidraw
 stubbed), calls `artifacts.create` (`from: 'reference'` / `'sketch'`) then `artifacts.startAgent` with the
 attachment and the brief, and hands the agent to the screen; Create without them starts no agent; Start
-from with "No project" asks for one; an agent that cannot start still gives the design. `Artifacts.test.tsx`
+from with "No project" asks for one; an agent that cannot start still gives the design; Create waits
+("Attaching…") for an image still being read; a picked file that is not an image is refused; dropped images
+attach while a drop with an HTML file opens the Files import. `Artifacts.test.tsx`
 "Whiteboard › Turn into a design…": a design in the same project and location, its agent started with the
 PNG and the whiteboard id in the text, opened with the Agent panel; off while the whiteboard has unsaved edits.
 `model.test.ts` (filters, use lines, reads/writes grouping, version labels, claude.ai host check and

@@ -16,12 +16,14 @@
  * Creating a design can start from something (Start from): screenshots pasted, dropped or added (Add
  * image), a Sketch, and a description (Describe it). With any of them, Create makes the design and
  * starts its agent with them (`artifacts.startAgent`, startDesign.ts); the screen then opens it on the
- * Agent panel. While Design is chosen, files dropped on the dialog attach there instead of opening the import.
+ * Agent panel. Start from takes images only: while Design is chosen, a drop of images attaches there, and a
+ * drop with any other file opens the Files import as before.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { classifyClaudeLink, type AgentSummary, type ArtifactKind, type ArtifactMeta, type Project } from '@oide/protocol';
 import { Button, Dialog, IconButton, SegmentedControl, Select, TextArea, TextField } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments, type AttachmentsState } from '../../components/Attachments';
+import { isImageType } from '../../lib/attachments';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } from './drop';
@@ -135,7 +137,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const [busy, setBusy] = useState(false);
   /** Start from (designs): Describe it, and the images (pasted, dropped, Add image, Sketch). */
   const [describe, setDescribe] = useState('');
-  const atts = useAttachments({ disabled: busy });
+  const atts = useAttachments({ disabled: busy, imagesOnly: true });
   /** The first field of the current choice (one stable ref, so switching choices doesn't move focus). */
   const firstField = useRef<HTMLElement | null>(null);
   /** Set when the user moves between creating and importing: the button they pressed goes away. */
@@ -257,7 +259,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
             ? projects.length
               ? "Choose a project: the design's agent runs in one."
               : "Add a project first: the design's agent runs in one."
-            : withAgent && atts.busy
+            : startsFrom && atts.busy
               ? 'Attaching…'
               : undefined;
 
@@ -269,9 +271,22 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     setProblems(r.problems);
   };
   const fileDrop = useFileDrop(addDrop, busy);
-  // A new design takes dropped screenshots for Start from; otherwise a drop opens the Files import.
-  const dragging = startsFrom ? atts.dragging : fileDrop.dragging;
-  const dropProps = startsFrom ? atts.dropProps : fileDrop.dropProps;
+  const dragging = fileDrop.dragging;
+  // A new design takes dropped images for Start from; a drop with any other file opens the Files import.
+  const dropProps = {
+    ...fileDrop.dropProps,
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (startsFrom && !busy && files.length > 0 && files.every((f) => isImageType(f.type))) {
+        e.preventDefault();
+        e.stopPropagation();
+        fileDrop.cancel();
+        void atts.addFiles(files);
+        return;
+      }
+      fileDrop.dropProps.onDrop(e);
+    },
+  };
 
   const pick = async (folder: boolean) => {
     setError(null);
@@ -428,7 +443,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
       >
         {dragging && (
           <div aria-hidden="true" className="absolute -inset-2 z-10 rounded-lg border-2 border-dashed border-accent bg-panel/90 flex items-center justify-center text-[13px] text-ink pointer-events-none">
-            {startsFrom ? 'Drop images to start the design from them' : 'Drop the files to add them'}
+            {startsFrom ? 'Drop images to start the design from them, other files to import them' : 'Drop the files to add them'}
           </div>
         )}
         {importing && (
