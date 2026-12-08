@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, TextField, cn } from '@oide/ui';
+import { invokeOr } from '../../lib/bridge';
 import { trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { CommentForm } from './Comments';
@@ -441,18 +442,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
                   style={{ left: f.x, top: f.y, width: f.width, height: frameHeight(f.width), outlineWidth: Math.max(1, 1 / v.zoom), pointerEvents: framesLive ? 'auto' : 'none' }}
                 >
                   {on ? (
-                    <DesignFrame
-                      artifactId={meta.id}
-                      title={frameLabel(f)}
-                      html={f.page === meta.entry ? saved.content : ''}
-                      fallback={f.page === meta.entry ? undefined : <PausedFrame text="This page previews in the desktop app." />}
-                      version={saved.version}
-                      page={f.page === meta.entry ? undefined : f.page}
-                      hostPrompts={false}
-                      className="w-full h-full"
-                      frameRef={refOf(f.id)}
-                      onSource={sourceOf(f.id)}
-                    />
+                    <PageFrame meta={meta} saved={saved} frame={f} frameRef={refOf(f.id)} onSource={sourceOf(f.id)} inline={sources[f.id] === 'inline'} />
                   ) : (
                     <PausedFrame text="Paused off screen" />
                   )}
@@ -467,22 +457,23 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             if (r.x + r.w < -200 || r.x > box.w + 200 || r.y < -LABEL_H - 200 || r.y > box.h + 200) return null;
             const label = frameLabel(f);
             return (
-              <div key={f.id} role="group" aria-label={label} className="absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 120), height: LABEL_H }}>
+              <div key={f.id} role="group" aria-label={label} className="group absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 120), height: LABEL_H }}>
                 <span
-                  className={cn('truncate cursor-move px-0.5', active === f.id && tool ? 'text-accent' : 'text-ink-2')}
+                  className={cn('min-w-0 truncate cursor-move px-0.5', active === f.id && tool ? 'text-accent' : 'text-ink-2')}
                   title={`${label}. Drag to move; double-click to open in Preview.`}
                   onPointerDown={(e) => startFrameDrag(e, f.id)}
                   onDoubleClick={() => onOpenInPreview(f.page, f.width)}
                 >
                   {label}
                 </span>
-                <span className="flex-1" />
-                <button type="button" aria-label={`Open ${label} in Preview`} title="Open in Preview" className="h-5 w-5 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => onOpenInPreview(f.page, f.width)}>
-                  <Icon name="eye" size={12} />
-                </button>
-                <button type="button" aria-label={`Remove ${label}`} title="Remove frame" className="h-5 w-5 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => remove(f.id)}>
-                  <Icon name="close" size={12} />
-                </button>
+                <span className="absolute right-0 top-0 h-full flex items-center gap-0.5 pl-1 bg-ground opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                  <button type="button" aria-label={`Open ${label} in Preview`} title="Open in Preview" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => onOpenInPreview(f.page, f.width)}>
+                    <Icon name="eye" size={12} />
+                  </button>
+                  <button type="button" aria-label={`Remove ${label}`} title="Remove frame" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => remove(f.id)}>
+                    <Icon name="close" size={12} />
+                  </button>
+                </span>
               </div>
             );
           })}
@@ -530,6 +521,44 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
         }}
       />
     </div>
+  );
+}
+
+/**
+ * A frame's page. The entry is the saved version's content; another page, when main serves no preview
+ * URL (srcdoc, no scripts), is read with `artifacts.readFile` once the frame says it is inline.
+ */
+function PageFrame({ meta, saved, frame, frameRef, onSource, inline }: { meta: ArtifactMeta; saved: { version: number; content: string }; frame: CanvasFrame; frameRef: (el: HTMLIFrameElement | null) => void; onSource: (s: DesignSource) => void; inline: boolean }) {
+  const entry = frame.page === meta.entry;
+  const [html, setHtml] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (entry || !inline) return;
+    let on = true;
+    invokeOr('artifacts.readFile', { id: meta.id, path: frame.page }, null)
+      .then((c) => {
+        if (!on) return;
+        setHtml(c?.encoding === 'utf8' ? c.data : null);
+        setFailed(c?.encoding !== 'utf8');
+      })
+      .catch(() => on && setFailed(true));
+    return () => {
+      on = false;
+    };
+  }, [entry, inline, meta.id, frame.page, saved.version]);
+  return (
+    <DesignFrame
+      artifactId={meta.id}
+      title={frameLabel(frame)}
+      html={entry ? saved.content : (html ?? '')}
+      fallback={entry || html !== null ? undefined : <PausedFrame text={failed ? `Couldn't read ${frame.page}.` : 'Loading the page'} />}
+      version={saved.version}
+      page={entry ? undefined : frame.page}
+      hostPrompts={false}
+      className="w-full h-full"
+      frameRef={frameRef}
+      onSource={onSource}
+    />
   );
 }
 

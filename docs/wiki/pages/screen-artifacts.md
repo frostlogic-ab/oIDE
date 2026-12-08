@@ -319,8 +319,8 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   the current version, `designPageUrl`). The canvas is scaled by one CSS transform. A frame more than
   400 px off screen is **paused**: its `DesignFrame` is unmounted ("Paused off screen") until it comes
   back, so twelve frames never run twelve pages at once. Frames ask no "Allow this site?" (they show
-  what is allowed; Preview asks). Without the desktop app's preview URL the entry falls back to srcdoc
-  and other pages say they preview in the desktop app.
+  what is allowed; Preview asks). Without the desktop app's preview URL (dev:web, `?artifact=<id>&view=canvas`)
+  each frame falls back to srcdoc, another page than the entry read with `artifacts.readFile`.
 - **Pan and zoom**: drag the empty canvas, **Space+drag** or **middle-drag** anywhere, or scroll
   (Shift+scroll sideways) to pan; **Ctrl/Cmd+scroll** or a trackpad **pinch** zooms around the pointer
   (2% to 400%); **Shift+1** zooms to fit (`zoomToFit`: every frame inside the viewport with 48 px around,
@@ -330,7 +330,7 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   over them.
 - **Add frame** (a dialog): Page (the design's pages) and Size (Desktop 1440, Tablet 768, Mobile 390,
   or Custom width, 240-2560 px); the frame goes right of the others, and the view zooms to fit when it
-  lands off screen. Disabled at 12, with the reason. Each label's eye button (or a **double-click** on
+  lands off screen. Disabled at 12, with the reason. Each label's eye button (shown on hover or focus, with the ×; or a **double-click** on
   the label) opens that page at that size in **Preview** (a custom width opens at Fit; the toolbar then
   shows the page and "Show index.html" to go back to the entry); its × removes the frame. **Drag a
   label** to move its frame.
