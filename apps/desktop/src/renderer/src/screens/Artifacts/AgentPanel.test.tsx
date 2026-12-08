@@ -2022,6 +2022,13 @@ describe('Move and resize on the canvas (designs)', () => {
     expect(within(viewer).getByText(/choose Keep mine or Use theirs/)).toBeTruthy();
   });
 
+  it('an arrow key the frame refused on an auto margin says why, and makes no edit', async () => {
+    const { frame } = await onCanvas();
+    post({ type: 'oide-canvas-refused', reason: 'auto-margin' }, frame.contentWindow);
+    expect(useUi.getState().toasts.some((t) => /margin on that side is auto/.test(t.message))).toBe(true);
+    expect(useArtifactDrafts.getState().design['a-site']).toBeUndefined();
+  });
+
   it('a reorder drag in the frame is a move, saved with Ctrl+S', async () => {
     const { viewer, frame, toFrame } = await onCanvas();
     post({ type: 'oide-canvas-reorder', selector: 'main > div.card', page: 'index.html', src: 'index.html:30', beforeSrc: 'index.html:120', before: { tag: 'div', label: 'plans' } }, frame.contentWindow);

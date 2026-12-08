@@ -542,12 +542,18 @@ already positioned (absolute or fixed) move freely.
     `row-gap`; the value shows as it changes.
 - **Drag the selection**: in a flex or grid parent it **reorders** (a ghost follows the pointer and an
   accent line marks where it goes; dropping writes a `move` before that sibling, or to the end, like a
-  Layers drag); a positioned element **moves** (`left` / `top`). A block parent has no order to change.
+  Layers drag); a positioned element **moves** through the sides that hold it: `left` / `top`, or
+  `right` / `bottom` for one held there (a badge at `right: 16px` moves instead of stretching), or
+  both for a stretched one (found by asking the frame whether setting a side to `auto` would move it).
+  A block parent has no order to change. The press on the selection keeps its `pointerdown`
+  uncancelled (Chromium sends no mouse events after a cancelled one), so the drag can start.
 - **Smart guides**: resizing and moving snap within **4 px** to the edges and centres of the siblings
   and the parent (its border and content edges); the snapped line shows in pink across the parent,
   with the distances to the nearest neighbour on each side in red, as Alt measuring draws them.
 - **Arrow keys** nudge the selection by 1 px (Shift: 10): `margin-left` / `margin-top` in the flow,
-  `left` / `top` when positioned.
+  the sides that hold it when positioned. A margin that is `auto` on that side (a card centred with
+  `margin: 0 auto`, an item pushed with `margin-left: auto`) is not pinned to px: the frame posts
+  `oide-canvas-refused` and a toast says why.
 - **Multiple selection**: **Shift+click** in the preview (or a Shift+click on a row in
   [Layers](#layers-panel)) adds an element or takes it out; each gets an accent outline, the last one
   is the Design panel's selection, and resize handles hide. The Design panel then starts with
@@ -556,7 +562,8 @@ already positioned (absolute or fixed) move freely.
   - siblings in a **flex** container: the container's CSS. Aligning along its direction sets
     `justify-content`, across it `align-items`; distributing along its direction sets the `gap` that
     spaces them evenly between the first and the last (across it is off, with the reason);
-  - **positioned** elements (absolute or fixed): their own `left` / `top`;
+  - **positioned** elements (absolute or fixed): the sides that hold each one (`left` / `top`,
+    `right` / `bottom`, or both);
   - anything else is off with the reason, shown under the toolbar and in each button's title (the
     buttons stay focusable with `aria-disabled`; pressing one says why): a mix of positioned and
     in-flow elements, different parents, a grid or block parent ("add auto layout to it first").
@@ -1099,7 +1106,9 @@ multiple selection" (a corner handle dragged 40 px posts a width of +40, Shift k
 click that ends a drag selects nothing; a padding drag posts its side, Alt all four; a reorder drag in a
 flex row shows a ghost and an insertion line and posts the move before the right sibling, or into the
 parent, and nothing when dropped in place; a positioned element snaps to a sibling edge 3 px away with
-a guide and not 6 px away; a gap handle posts `gap`; arrow nudges; Shift+click posts
+a guide and not 6 px away; a gap handle posts `gap`; arrow nudges; a press on the selection keeps
+its `pointerdown` uncancelled; a badge held by `right` moves through `right`; an auto margin is
+refused; Shift+click posts
 `oide-multi-selected`; handles and guides are only picker layers, never in the tree, the markup or an
 edit). `arrangeModel.test.ts` (flex align and distribute, reversed directions, wrap, positioned
 elements, the reasons). `AgentPanel.test.tsx` › "Move and resize on the canvas (designs)": a resize is
@@ -1108,7 +1117,8 @@ while the edits wait on a conflict is put back; a reorder is a saved `move`; Ali
 children sets the container's `align-items`; Distribute on absolute children sets their `left`; a mixed
 selection disables both with the reason; and › "Layers panel" Shift+click. E2E (`artifacts.spec.ts`):
 resizing a card by its corner and dragging the gap of a flex row in the preview, then Ctrl+S, writes
-`width` and `gap` into `index.html`.
+`width` and `gap` into `index.html`; dragging a button between two others in a flex row (ghost and
+insertion line) and an absolute badge held by `right`, then Ctrl+S, writes the move and `right`.
 
 Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
 `:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,

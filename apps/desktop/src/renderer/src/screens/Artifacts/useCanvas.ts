@@ -7,11 +7,12 @@
  *   sets W / H in px, which is the Size mode Fixed (a `flex: 1` along a flex parent goes, as the
  *   Design panel's Fixed does).
  * - `oide-canvas-reorder`: a `move` structural edit, as a Layers drag makes it.
+ * - `oide-canvas-refused`: an arrow key on an auto margin, which a px value would pin: a toast says why.
  * - `oide-multi-selected`: the Shift+click selection; Align and Distribute (arrangeModel.ts) write
  *   the flex container's CSS or the positioned elements' `left` / `top`.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { PreviewCanvasEdit, PreviewCanvasReorder, PreviewMultiSelected, PreviewSelected } from '@oide/protocol';
+import type { PreviewCanvasEdit, PreviewCanvasRefused, PreviewCanvasReorder, PreviewMultiSelected, PreviewSelected } from '@oide/protocol';
 import { trackDesignCanvasAction, type DesignCanvasAction } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { arrangeOptions, planArrange, type ArrangeOp } from './arrangeModel';
@@ -84,6 +85,12 @@ export function useCanvas({ selection, design }: CanvasOptions) {
     [track],
   );
 
+  /** A gesture the frame did not make: say why. */
+  const onRefused = useCallback((m: PreviewCanvasRefused) => {
+    if (m.reason === 'auto-margin')
+      toast('Its margin on that side is auto (it is centred or pushed by it): nudging would pin it at this width. Change the margin in Spacing, or the parent’s alignment, instead.', 'info');
+  }, []);
+
   const onMulti = useCallback((m: PreviewMultiSelected) => setMulti(m.items.length >= 2 ? m : null), []);
   const reset = useCallback(() => setMulti(null), []);
 
@@ -103,5 +110,5 @@ export function useCanvas({ selection, design }: CanvasOptions) {
   );
 
   const arrangeProps = useMemo<ArrangeProps | undefined>(() => (multi ? { count: multi.items.length, off: arrangeOptions(multi), onArrange: arrange } : undefined), [multi, arrange]);
-  return { multi, onEdit, onReorder, onMulti, reset, arrange: arrangeProps };
+  return { multi, onEdit, onReorder, onRefused, onMulti, reset, arrange: arrangeProps };
 }

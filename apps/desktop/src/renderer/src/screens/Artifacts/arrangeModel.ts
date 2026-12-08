@@ -5,12 +5,13 @@
  * - Siblings in a flex container (auto layout): the container's CSS. Aligning along its main axis
  *   sets `justify-content`, across it `align-items`; distributing along the main axis sets the `gap`
  *   that spreads them evenly between the first and the last (as the canvas shows them now).
- * - Positioned elements (absolute or fixed): their own `left` / `top`, moved by what the canvas
- *   measured (the frame reports each one's box and its current `left` / `top`).
+ * - Positioned elements (absolute or fixed): the sides that hold them (`left` / `top`, `right` /
+ *   `bottom`, or both), moved by what the canvas measured (the frame reports each one's box, its
+ *   offsets and which sides hold it).
  * - Anything else (a mix of the two, different parents, a block or grid parent) is not offered, with
  *   the reason (`arrangeOptions`).
  */
-import type { PreviewMultiSelected } from '@oide/protocol';
+import type { PreviewMultiItem, PreviewMultiSelected } from '@oide/protocol';
 import type { StyleChange } from './DesignEditor';
 
 export type AlignOp = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
@@ -98,9 +99,22 @@ function planFlex(m: PreviewMultiSelected, op: ArrangeOp, mode: Extract<Mode, { 
   return { ok: true, changes: [{ target, changes: [['align-items', centre ? 'center' : start ? 'flex-start' : 'flex-end']] }] };
 }
 
+/**
+ * A positioned element moved by `d` along one axis, through the sides that hold it: `left` (`top`),
+ * `right` (`bottom`: a badge held by right: 16px moves instead of stretching), or both (stretched).
+ */
+function shiftBy(i: PreviewMultiItem, horizontal: boolean, d: number): StyleChange[] {
+  const anchor = horizontal ? (i.anchorX ?? 'left') : (i.anchorY ?? 'top');
+  const [near, far] = horizontal ? (['left', 'right'] as const) : (['top', 'bottom'] as const);
+  const out: StyleChange[] = [];
+  if (anchor !== far) out.push([near, px(i[near] + d)]);
+  if (anchor !== near) out.push([far, px((i[far] ?? 0) - d)]);
+  return out;
+}
+
 function planPositioned(m: PreviewMultiSelected, op: ArrangeOp): ArrangePlan {
   const horizontal = isHorizontal(op);
-  const items = m.items.map((i) => ({ i, at: horizontal ? i.rect.x : i.rect.y, size: horizontal ? i.rect.w : i.rect.h, pos: horizontal ? i.left : i.top }));
+  const items = m.items.map((i) => ({ i, at: horizontal ? i.rect.x : i.rect.y, size: horizontal ? i.rect.w : i.rect.h }));
   const moves = new Map<(typeof items)[number], number>();
   if (op === 'distribute-horizontal' || op === 'distribute-vertical') {
     const sorted = [...items].sort((a, b) => a.at - b.at);
@@ -120,11 +134,10 @@ function planPositioned(m: PreviewMultiSelected, op: ArrangeOp): ArrangePlan {
       moves.set(x, to - x.at);
     }
   }
-  const prop = horizontal ? 'left' : 'top';
   const changes: Array<{ target: ArrangeTarget; changes: StyleChange[] }> = [];
   for (const [x, d] of moves) {
     if (Math.abs(d) < 0.01) continue;
-    changes.push({ target: { ...(x.i.src ? { src: x.i.src } : {}), selector: x.i.selector, page: m.page }, changes: [[prop, px(x.pos + d)]] });
+    changes.push({ target: { ...(x.i.src ? { src: x.i.src } : {}), selector: x.i.selector, page: m.page }, changes: shiftBy(x.i, horizontal, d) });
   }
   return changes.length ? { ok: true, changes } : { ok: false, reason: 'They are already arranged that way.' };
 }

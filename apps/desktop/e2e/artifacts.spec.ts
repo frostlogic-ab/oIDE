@@ -751,6 +751,90 @@ test('Canvas: resizing a card by its corner and dragging the gap of a flex row, 
   expect(Number.parseFloat(gap)).toBeGreaterThan(8);
 });
 
+test('Canvas: dragging a button to reorder it in a flex row, and dragging an absolute badge held by right, then Ctrl+S, writes the move and right into index.html', async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const html = [
+    '<!doctype html>',
+    '<html>',
+    '<body style="margin: 0">',
+    '  <main style="padding: 40px; position: relative">',
+    '    <div class="row" style="display: flex; gap: 16px">',
+    '      <button class="a">Alpha</button>',
+    '      <button class="b">Beta</button>',
+    '      <button class="c">Gamma</button>',
+    '    </div>',
+    '    <div class="badge" style="position: absolute; top: 8px; right: 16px; padding: 4px">New</div>',
+    '  </main>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+  const made = await page.evaluate(async (content) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    return (await oide.invoke('artifacts.create', { title: 'E2E canvas drag', kind: 'design', location: 'app-data', content })) as { id: string; entry: string };
+  }, html);
+  await page.getByRole('button', { name: /E2E canvas drag/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E canvas drag (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const alpha = frame.locator('button.a');
+  await expect(alpha).toBeVisible({ timeout: 20_000 });
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  await alpha.click();
+  await expect(page.getByRole('complementary', { name: 'Design' })).toBeVisible();
+  const centre = async (l: ReturnType<typeof frame.locator>) => {
+    const b = (await l.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  /** A press on `from`, moved in steps to (x, y), and let go: as a person drags. */
+  const dragTo = async (from: { x: number; y: number }, x: number, y: number, during?: () => Promise<void>) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + (x - from.x) / 3, from.y + (y - from.y) / 3, { steps: 4 });
+    await page.mouse.move(x, y, { steps: 6 });
+    await during?.();
+    await page.mouse.up();
+  };
+  // Alpha past Beta's centre, before Gamma's: between them. A ghost and an insertion line follow.
+  const a = await centre(alpha);
+  const b = await centre(frame.locator('button.b'));
+  const c = await centre(frame.locator('button.c'));
+  await dragTo(a, (b.x + c.x) / 2, a.y, async () => {
+    await expect(frame.locator('[data-oide-ghost]')).toBeVisible();
+    await expect(frame.locator('[data-oide-drop-line]')).toBeVisible();
+  });
+  // Live in the frame before anything is saved.
+  await expect.poll(() => frame.locator('.row button').allTextContents()).toEqual(['Beta', 'Alpha', 'Gamma']);
+  await expect(viewer.getByText('Unsaved changes')).toBeVisible();
+
+  // The badge is held by right: 16px; dragged 60px left, it moves (right grows), never stretches.
+  const badge = frame.locator('.badge');
+  await badge.click();
+  const before = (await badge.boundingBox())!;
+  const start = await centre(badge);
+  await dragTo(start, start.x - 60, start.y);
+  await expect.poll(async () => (await badge.boundingBox())!.x).toBeLessThan(before.x - 20);
+  expect(Math.abs((await badge.boundingBox())!.width - before.width)).toBeLessThan(1);
+  const right = await badge.evaluate((el) => (el as HTMLElement).style.right);
+  expect(right).not.toBe('16px');
+  expect(await badge.evaluate((el) => (el as HTMLElement).style.left)).toBe('');
+  await page.screenshot({ path: join(shots, 'artifact-design-canvas-drag.png') });
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E canvas drag as v2/)).toBeVisible();
+  const text = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      return ((await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string }).data;
+    },
+    { id: made.id, entry: made.entry },
+  );
+  expect(text.indexOf('>Beta<')).toBeLessThan(text.indexOf('>Alpha<'));
+  expect(text.indexOf('>Alpha<')).toBeLessThan(text.indexOf('>Gamma<'));
+  expect(text).toContain(`<div class="badge" style="position: absolute; top: 8px; right: ${right}; padding: 4px;">New</div>`);
+});
+
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
   const { page } = ctx;
   await openArtifacts(page);

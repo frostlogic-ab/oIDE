@@ -398,6 +398,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         if (now === 'select') canvasRef.current.onReorder(m);
       } else if (m.type === 'oide-multi-selected') {
         if (now === 'select' || m.items.length < 2) canvasRef.current.onMulti(m);
+      } else if (m.type === 'oide-canvas-refused') {
+        if (now === 'select') canvasRef.current.onRefused(m);
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setPage(m.page);
         setPicked(m);

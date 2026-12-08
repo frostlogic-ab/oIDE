@@ -56,6 +56,22 @@ describe('Align and Distribute (arrangeModel)', () => {
     expect(planArrange(m, 'top')).toMatchObject({ ok: true, changes: [{ changes: [['top', '10px']] }, { changes: [['top', '10px']] }] });
   });
 
+  it('positioned elements held by right / bottom (or both sides) move through those sides', () => {
+    const m: PreviewMultiSelected = {
+      type: 'oide-multi-selected',
+      page: 'index.html',
+      items: [
+        item(1, 100, 0, 40, 20, { position: 'absolute', left: 100, right: 60 }),
+        item(2, 150, 30, 40, 20, { position: 'absolute', left: 150, right: 10, anchorX: 'right' }),
+        item(3, 120, 60, 40, 20, { position: 'absolute', left: 120, right: 40, anchorX: 'both' }),
+      ],
+    };
+    expect(planArrange(m, 'left')).toMatchObject({
+      ok: true,
+      changes: [{ target: { src: 'index.html:20' }, changes: [['right', '60px']] }, { target: { src: 'index.html:30' }, changes: [['left', '100px'], ['right', '60px']] }],
+    });
+  });
+
   it('a mixed selection offers nothing, with the reason', () => {
     const mixed: PreviewMultiSelected = { ...flex('row', [item(1, 0, 0, 10, 10), item(2, 20, 0, 10, 10, { position: 'absolute' })]) };
     expect(Object.values(arrangeOptions(mixed))).toEqual(Array(8).fill('The selection mixes positioned (absolute) elements with elements in the flow: arrange them separately.'));

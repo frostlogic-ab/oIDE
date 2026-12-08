@@ -116,7 +116,9 @@ export const NET_SOURCE = String.raw`(function () {
  *   dragging the selection moves a positioned element (`left` / `top`) or, in a flex or grid parent,
  *   reorders it (ghost, insertion line) and posts `oide-canvas-reorder` (beforeSrc or intoSrc). Resize
  *   and move snap within 4px to the siblings' and the parent's edges and centres, with guides and
- *   distances. Arrow keys nudge (margin in the flow, left / top when positioned). Shift+click (or
+ *   distances. A positioned element moves through the sides that hold it (left / top, right / bottom,
+ *   or both). Arrow keys nudge (margin in the flow, unless that margin is auto: then
+ *   `oide-canvas-refused` says why; the sides that hold it when positioned). Shift+click (or
  *   `oide-select-node` with `add: true`) adds to or takes from a multiple selection, posted as
  *   `oide-multi-selected` (each one's box, position, left / top, and the shared parent's layout).
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
@@ -254,6 +256,13 @@ export const PICKER_SOURCE = String.raw`(function () {
   function inEditing(e) { return !!(editing && e.target && e.target.nodeType === 1 && editing.contains(e.target)); }
   function swallow(e) {
     if ((!on && !selOn) || !target(e) || inEditing(e)) return;
+    // A press on the selection may become a drag (reorder, move). Chromium fires no mousedown /
+    // mousemove / mouseup after a cancelled pointerdown, so that one is only kept from the page.
+    if (e.type === 'pointerdown' && selOn && selected && !e.shiftKey && !extras.length && (e.target === selected || selected.contains(e.target))) {
+      e.stopPropagation();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
@@ -1006,21 +1015,56 @@ export const PICKER_SOURCE = String.raw`(function () {
     return list.length ? list : [el];
   }
   function setLive(el, styles) { liveEls(el).forEach(function (x) { styleEl(x, styles); }); }
-  // Where a positioned element sits: the left / top that would put it there (its computed ones, else
-  // measured from its containing block).
+  // Whether setting one inline property (important, for a moment) leaves the element's box as it is.
+  function probeSame(el, prop, value) {
+    var was = el.style.getPropertyValue(prop);
+    var pri = el.style.getPropertyPriority(prop);
+    var a = el.getBoundingClientRect();
+    el.style.setProperty(prop, value, 'important');
+    var b = el.getBoundingClientRect();
+    if (was) el.style.setProperty(prop, was, pri); else el.style.removeProperty(prop);
+    return Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+  }
+  // Where a positioned element sits: its left / top / right / bottom (computed, else measured from its
+  // containing block), and which sides hold it: left (top), right (bottom), or both (stretched). A
+  // side holds it when setting it to auto would move or resize it.
   function offsetOf(el, cs) {
+    var r = el.getBoundingClientRect();
+    var cb = { l: 0, t: 0, r: window.innerWidth || 0, b: window.innerHeight || 0 };
+    var op = cs.position === 'fixed' ? null : el.offsetParent;
+    if (op) {
+      var orr = op.getBoundingClientRect();
+      var ocs = window.getComputedStyle(op);
+      cb = { l: orr.left + pxv(ocs.borderLeftWidth), t: orr.top + pxv(ocs.borderTopWidth), r: orr.left + orr.width - pxv(ocs.borderRightWidth), b: orr.top + orr.height - pxv(ocs.borderBottomWidth) };
+    }
     var l = parseFloat(cs.left);
     var t = parseFloat(cs.top);
-    if (!isFinite(l) || !isFinite(t)) {
-      var r = el.getBoundingClientRect();
-      var bl = 0;
-      var bt = 0;
-      var op = cs.position === 'fixed' ? null : el.offsetParent;
-      if (op) { var orr = op.getBoundingClientRect(); var ocs = window.getComputedStyle(op); bl = orr.left + pxv(ocs.borderLeftWidth); bt = orr.top + pxv(ocs.borderTopWidth); }
-      if (!isFinite(l)) l = r.left - bl - pxv(cs.marginLeft);
-      if (!isFinite(t)) t = r.top - bt - pxv(cs.marginTop);
+    var rt = parseFloat(cs.right);
+    var bt = parseFloat(cs.bottom);
+    if (!isFinite(l)) l = r.left - cb.l - pxv(cs.marginLeft);
+    if (!isFinite(t)) t = r.top - cb.t - pxv(cs.marginTop);
+    if (!isFinite(rt)) rt = cb.r - r.left - r.width - pxv(cs.marginRight);
+    if (!isFinite(bt)) bt = cb.b - r.top - r.height - pxv(cs.marginBottom);
+    var rOn = !probeSame(el, 'right', 'auto');
+    var bOn = !probeSame(el, 'bottom', 'auto');
+    var ax = rOn ? (probeSame(el, 'left', 'auto') ? 'right' : 'both') : 'left';
+    var ay = bOn ? (probeSame(el, 'top', 'auto') ? 'bottom' : 'both') : 'top';
+    return { left: l, top: t, right: rt, bottom: bt, ax: ax, ay: ay };
+  }
+  // The declarations that move a positioned element by (dx, dy) through the sides that hold it (so a
+  // badge held by right: 16px moves instead of stretching). 'all': the sides not moved too, as null
+  // (shown as the page has them).
+  function shiftStyles(o, dx, dy, all) {
+    var out = [];
+    function axis(dl, near, far, vNear, vFar, anchor) {
+      dl = Math.round(dl * 100) / 100;
+      if (!dl && !all) return;
+      if (anchor !== far) out.push({ prop: near, value: dl ? fmt(vNear + dl) : null });
+      if (anchor !== near) out.push({ prop: far, value: dl ? fmt(vFar - dl) : null });
     }
-    return { left: l, top: t };
+    axis(dx, 'left', 'right', o.left, o.right, o.ax);
+    axis(dy, 'top', 'bottom', o.top, o.bottom, o.ay);
+    return out;
   }
 
   // ---- drawing the handles
@@ -1379,10 +1423,17 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (w !== Math.round(d.w0)) out.push({ prop: 'width', value: w + 'px' }); else back.push({ prop: 'width', value: null });
     if (h !== Math.round(d.h0)) out.push({ prop: 'height', value: h + 'px' }); else back.push({ prop: 'height', value: null });
     if (d.pos) {
-      var mx = e.altKey ? (w - d.w0) / 2 : sx < 0 ? w - d.w0 : 0;
-      var my = e.altKey ? (h - d.h0) / 2 : sy < 0 ? h - d.h0 : 0;
-      if (mx) out.push({ prop: 'left', value: fmt(d.pos.left - mx) }); else back.push({ prop: 'left', value: null });
-      if (my) out.push({ prop: 'top', value: fmt(d.pos.top - my) }); else back.push({ prop: 'top', value: null });
+      // The sides that hold it follow the sides pulled: left / top for the near ones, right / bottom
+      // for the far ones (half each from the centre).
+      var p = d.pos;
+      var gw = w - d.w0;
+      var gh = h - d.h0;
+      var near = { x: e.altKey ? gw / 2 : sx < 0 ? gw : 0, y: e.altKey ? gh / 2 : sy < 0 ? gh : 0 };
+      var far = { x: e.altKey ? gw / 2 : sx > 0 ? gw : 0, y: e.altKey ? gh / 2 : sy > 0 ? gh : 0 };
+      [['left', p.ax !== 'right', p.left, near.x], ['right', p.ax !== 'left', p.right, far.x], ['top', p.ay !== 'bottom', p.top, near.y], ['bottom', p.ay !== 'top', p.bottom, far.y]].forEach(function (a) {
+        if (a[1] && Math.round(a[3] * 100)) out.push({ prop: a[0], value: fmt(a[2] - a[3]) });
+        else back.push({ prop: a[0], value: null });
+      });
     }
     d.out = out;
     setLive(selected, back.concat(out));
@@ -1420,13 +1471,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     var snapY = snapTo([r.t + dy, (r.t + r.b) / 2 + dy, r.b + dy], d.st.ys);
     if (snapX && !(e.shiftKey && !dx)) dx += snapX.d; else snapX = null;
     if (snapY && !(e.shiftKey && !dy)) dy += snapY.d; else snapY = null;
-    var out = [];
-    var left = Math.round((d.pos.left + dx) * 100) / 100;
-    var top = Math.round((d.pos.top + dy) * 100) / 100;
-    if (left !== Math.round(d.pos.left * 100) / 100) out.push({ prop: 'left', value: fmt(left) });
-    if (top !== Math.round(d.pos.top * 100) / 100) out.push({ prop: 'top', value: fmt(top) });
-    d.out = out;
-    setLive(selected, [{ prop: 'left', value: fmt(left) }, { prop: 'top', value: fmt(top) }]);
+    d.out = shiftStyles(d.pos, dx, dy, false);
+    setLive(selected, shiftStyles(d.pos, dx, dy, true));
     drawSelection();
     drawGuides(selected, d.st, snapX, snapY);
   }
@@ -1517,10 +1563,18 @@ export const PICKER_SOURCE = String.raw`(function () {
     var dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
     var dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
     var styles;
-    if (positioned(cs)) {
-      var o = offsetOf(selected, cs);
-      styles = dx ? [{ prop: 'left', value: fmt(o.left + dx) }] : [{ prop: 'top', value: fmt(o.top + dy) }];
-    } else styles = dx ? [{ prop: 'margin-left', value: fmt(pxv(cs.marginLeft) + dx) }] : [{ prop: 'margin-top', value: fmt(pxv(cs.marginTop) + dy) }];
+    if (positioned(cs)) styles = shiftStyles(offsetOf(selected, cs), dx, dy, false);
+    else {
+      var side = dx ? 'left' : 'top';
+      // An auto margin (centred with margin: 0 auto, pushed with margin-left: auto) would become a
+      // fixed px value that holds at this width only: say so instead.
+      var inline = selected.style.getPropertyValue('margin-' + side);
+      if (inline === 'auto' || (pxv(cs['margin' + cap(side)]) > 0 && probeSame(selected, 'margin-' + side, 'auto'))) {
+        post({ type: 'oide-canvas-refused', reason: 'auto-margin' });
+        return;
+      }
+      styles = [{ prop: 'margin-' + side, value: fmt(pxv(cs['margin' + cap(side)]) + (dx || dy)) }];
+    }
     setLive(selected, styles);
     drawSelection();
     postEdit('nudge', styles);
@@ -1547,8 +1601,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   function multiItem(el) {
     var cs = window.getComputedStyle(el);
     var r = el.getBoundingClientRect();
-    var o = positioned(cs) ? offsetOf(el, cs) : { left: 0, top: 0 };
-    var it = { selector: selectorOf(el), tag: tagOf(el), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, position: String(cs.position || 'static').slice(0, 20), left: num(o.left), top: num(o.top) };
+    var o = positioned(cs) ? offsetOf(el, cs) : { left: 0, top: 0, right: 0, bottom: 0, ax: 'left', ay: 'top' };
+    var it = { selector: selectorOf(el), tag: tagOf(el), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, position: String(cs.position || 'static').slice(0, 20), left: num(o.left), top: num(o.top), right: num(o.right), bottom: num(o.bottom), anchorX: o.ax, anchorY: o.ay };
     var s = map === 'on' ? el.getAttribute('data-oide-src') : null;
     if (s && s.length <= 600) it.src = s;
     var ni = treeOn ? treeEls.indexOf(el) : -1;

@@ -389,6 +389,49 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', src: 'index.html:90', styles: [{ prop: 'top', value: '5px' }] });
   });
 
+  it('a press on the selection keeps its pointerdown uncancelled (Chromium would drop the mouse events of the drag), others stay swallowed', () => {
+    const p = start(CARD + '<p class="other">x</p>', { ...CARD_BOXES, '.other': [0, 400, 100, 20] });
+    p.pick(p.q('.card'));
+    const win = p.document as unknown as { defaultView: { Event: new (t: string, i: object) => { defaultPrevented: boolean } } };
+    const down = (el: El) => {
+      const ev = new win.defaultView.Event('pointerdown', { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(down(p.q('.card'))).toBe(false);
+    expect(down(p.q('.other'))).toBe(true);
+  });
+
+  it('a positioned element held by right / bottom moves through those sides (it does not stretch)', () => {
+    const p = start('<section style="position: relative"><b class="badge" data-oide-src="index.html:40" style="position: absolute; top: 16px; right: 16px">New</b></section>', { section: [0, 0, 800, 600] });
+    const badge = p.q('.badge');
+    // Like a browser: with right set to auto the badge falls back to its static place; left: auto changes nothing.
+    badge.getBoundingClientRect = () => {
+      const right = badge.style.getPropertyValue('right');
+      const x = right === 'auto' ? 0 : 800 - (Number.parseFloat(right) || 0) - 40;
+      return { left: x, top: 16, width: 40, height: 20, right: x + 40, bottom: 36, x, y: 16 };
+    };
+    p.pick(badge);
+    const key = (init: object) => badge.dispatchEvent(new p.win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    key({ key: 'ArrowLeft' });
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', styles: [{ prop: 'right', value: '17px' }] });
+    p.drag(badge, 760, 26, -50, 0);
+    expect(p.edits().at(-1)).toMatchObject({ action: 'move', styles: [{ prop: 'right', value: '67px' }] });
+    expect(badge.style.getPropertyValue('left')).toBe('');
+  });
+
+  it('an arrow key on an auto margin is refused with the reason instead of pinning it in px', () => {
+    const p = start('<main><div class="card" data-oide-src="index.html:30" style="width: 200px; margin-left: auto; margin-right: auto">C</div></main>', CARD_BOXES);
+    p.pick(p.q('.card'));
+    p.q('.card').dispatchEvent(new p.win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    expect(p.posted.at(-1)).toEqual({ type: 'oide-canvas-refused', reason: 'auto-margin' });
+    expect(PreviewPickerMessage.safeParse(p.posted.at(-1)).success).toBe(true);
+    expect(p.q('.card').style.getPropertyValue('margin-left')).toBe('auto');
+    // Up and down still nudge (its top margin is not auto).
+    p.q('.card').dispatchEvent(new p.win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(p.edits().at(-1)).toMatchObject({ action: 'nudge', styles: [{ prop: 'margin-top', value: '1px' }] });
+  });
+
   it('Shift+click selects several: oide-multi-selected with their boxes, positions and shared parent; a plain click ends it', () => {
     const p = start(
       '<div data-oide-src="index.html:10" class="row" style="display: flex; flex-direction: column"><p data-oide-src="index.html:40" class="a">A</p><p data-oide-src="index.html:80" class="b">B</p></div>',
