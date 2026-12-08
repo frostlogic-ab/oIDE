@@ -257,9 +257,6 @@ export function Viewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const retrieval = useRetrieval(meta, onMeta);
-  // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
-  const planBuild = usePlanBuild(meta);
-
   // Several files: the Files panel, and one other file open at a time (null = the entry).
   const multi = (meta.fileCount ?? 1) > 1;
   const [files, setFiles] = useState<ArtifactFile[] | null>(null);
@@ -311,6 +308,16 @@ export function Viewer({
     },
   });
   const anyDirty = dirty || file.dirty || designDirty;
+  // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions. The
+  // planner reads the saved version, so unsaved edits make it Save and plan… (off with a conflict open).
+  const planBuild = usePlanBuild(meta, {
+    unsaved: anyDirty,
+    canSave: !conflict && !file.conflict,
+    save: async () => {
+      if (file.dirty) await file.save();
+      if (live.current.dirty || live.current.designDirty) await save();
+    },
+  });
 
   // Live preview of unsaved design edits (draftStore.ts): main previews the entry's and the open
   // file's unsaved text, sent a moment after typing stops; dropped on save, discard and close.
@@ -711,8 +718,8 @@ export function Viewer({
         actions={
           <>
             {planBuild.available && !meta.brokenImport && !noFiles && (
-              <Button size={32} icon="agents" aria-label="Plan the build…" onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.blocked}>
-                Plan the build…
+              <Button size={32} icon="agents" onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.hint}>
+                {planBuild.label}
               </Button>
             )}
             {!meta.brokenImport && !noFiles && (
@@ -740,7 +747,7 @@ export function Viewer({
                     ]
                   : []),
                 ...(planBuild.available && !meta.brokenImport && !noFiles
-                  ? [{ id: 'plan-build', label: 'Plan the build…', disabled: planBuild.blocked !== undefined, title: planBuild.blocked, onSelect: planBuild.open }]
+                  ? [{ id: 'plan-build', label: planBuild.label, disabled: planBuild.blocked !== undefined, ...(planBuild.hint ? { title: planBuild.hint } : {}), onSelect: planBuild.open }]
                   : []),
                 ...(planBuild.canCreateBoard && !meta.brokenImport && !noFiles ? [{ id: 'new-board', label: 'New board', onSelect: planBuild.createBoard }] : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },

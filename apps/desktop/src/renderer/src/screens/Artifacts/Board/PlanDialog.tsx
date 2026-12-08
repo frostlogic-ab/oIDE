@@ -44,6 +44,12 @@ export interface PlanDialogProps {
   initialContext?: readonly ContextChip[];
   /** Above the goal: which board the cards go to (a design's Plan the build…). */
   boardField?: ReactNode;
+  /**
+   * Under the board: a design's "Already on N cards" choice, which may rewrite the goal (`setGoal`).
+   * `covered` goes to main with the plan (the brief lists the cards; telemetry).
+   */
+  notice?: (setGoal: (goal: string) => void) => ReactNode;
+  covered?: 'missing' | 'all';
   onClose: () => void;
   /** The planning agent started (the board's Agent panel selects it); `alongside`: the live conversations that keep going. */
   onStarted: (agent: AgentSummary, alongside: readonly AgentSummary[]) => void;
@@ -51,7 +57,7 @@ export interface PlanDialogProps {
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
 
-export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, onClose, onStarted }: PlanDialogProps) {
+export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, notice, covered, onClose, onStarted }: PlanDialogProps) {
   const [goal, setGoal] = useState(initialGoal);
   const [context, setContext] = useState<ContextChip[]>(() => [...initialContext]);
   const [busy, setBusy] = useState(false);
@@ -75,6 +81,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         goal: goal.trim(),
         context: context.slice(0, BOARD_PLAN_LIMITS.context),
         source,
+        ...(covered ? { covered } : {}),
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
       });
       onStarted(
@@ -122,6 +129,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         }}
       >
         {boardField}
+        {notice?.(setGoal)}
         <div className="flex flex-col gap-2" {...atts.dropProps}>
           <TextArea
             ref={goalRef}

@@ -117,6 +117,8 @@ export interface PlanBoardInput {
   model?: ModelSlot;
   /** Where Plan with an agent… was opened (telemetry only); the board header when not given. */
   source?: BoardPlanSource;
+  /** A design already on cards: `missing` lists those cards in the brief (plan only what they don't cover); `all` plans it again. */
+  covered?: 'missing' | 'all';
 }
 
 /** A planning agent's title: "Plan: " and the start of the goal. */
