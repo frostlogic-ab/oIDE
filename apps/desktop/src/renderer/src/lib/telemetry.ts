@@ -16,8 +16,10 @@
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
  * - design checks run on a preview (a count bucket per rule, whether the cap was hit);
+ * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
+ * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
@@ -28,6 +30,7 @@ import {
   TELEMETRY_SCREENS,
   type ArtifactKind,
   type DesignCheckRule,
+  type SketchSurface,
   type TelemetryScreen,
   type TelemetryTrackInput,
   type TipId,
@@ -114,6 +117,18 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
   send({ type: 'event', name: 'artifact_agent_message', props: { kind, feedback: Math.max(0, Math.min(10_000, Math.round(feedback))), has_text: hasText } });
 }
 
+/** Attach sketch: where, how many elements (bucketed) and whether an attached sketch was edited again. Never the image or the scene. */
+export function trackSketchAttached(surface: SketchSurface, elements: number, edited: boolean): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'sketch_attached', props: { surface, elements: countBucket(elements), edited } });
+}
+
+/** A sketch with something drawn was thrown away (Discard after Esc or Cancel): where only. */
+export function trackSketchDiscarded(surface: SketchSurface): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'sketch_discarded', props: { surface } });
+}
+
 /** An answer to an artifact preview's "Allow this site?" bar (ADR 0032). Never the host. */
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
@@ -128,6 +143,12 @@ export function trackDesignCheck(counts: Record<DesignCheckRule, number>, trunca
     name: 'artifact_design_check',
     props: { contrast: countBucket(counts.contrast), alt: countBucket(counts.alt), name: countBucket(counts.name), tap_size: countBucket(counts['tap-size']), overflow: countBucket(counts.overflow), truncated },
   });
+}
+
+/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile). Never the artifact. */
+export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'mobile'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_preview_size', props: { size } });
 }
 
 /**

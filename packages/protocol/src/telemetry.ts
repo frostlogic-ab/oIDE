@@ -37,6 +37,11 @@ export function countBucket(n: number): CountBucket {
   return '100+';
 }
 
+/** Where a Sketch was drawn: the prompt inputs that have Attach (components/SketchDialog.tsx). */
+export const SKETCH_SURFACES = ['agent_panel', 'focus', 'plan', 'spawn', 'wall', 'new_artifact'] as const;
+export const SketchSurface = z.enum(SKETCH_SURFACES);
+export type SketchSurface = z.infer<typeof SketchSurface>;
+
 export const DURATION_BUCKETS = ['<10s', '10s-1m', '1-5m', '5-15m', '15-60m', '1h+'] as const;
 export const DurationBucket = z.enum(DURATION_BUCKETS);
 export type DurationBucket = z.infer<typeof DurationBucket>;
@@ -793,6 +798,17 @@ export const TELEMETRY_EVENTS = {
       files: z.number().int().min(0).max(50),
     }),
   }),
+  sketch_attached: def({
+    from: 'renderer',
+    question:
+      'Do people draw what they mean (Sketch next to Attach) instead of describing it, where, how much do they draw, and do they go back to edit a sketch before sending?',
+    props: z.object({ surface: SketchSurface, elements: CountBucket, edited: z.boolean() }),
+  }),
+  sketch_discarded: def({
+    from: 'renderer',
+    question: 'How often is a started sketch thrown away (Discard after Esc or Cancel), and where?',
+    props: z.object({ surface: SketchSurface }),
+  }),
   file_search_used: def({
     from: 'main',
     question:
@@ -1079,6 +1095,11 @@ export const TELEMETRY_EVENTS = {
       overflow: CountBucket,
       truncated: z.boolean(),
     }),
+  }),
+  artifact_preview_size: def({
+    from: 'renderer',
+    question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
+    props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
   design_select_used: def({
     from: 'renderer',

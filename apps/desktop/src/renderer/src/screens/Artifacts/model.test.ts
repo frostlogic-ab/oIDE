@@ -21,9 +21,11 @@ import {
   findingCounts,
   findingDetail,
   findingPin,
+  frameFit,
   isAgentWorking,
   nextPinNumber,
   pinWhere,
+  previewSizeWidth,
   snippet,
   type FeedbackPin,
   authorLabel,
@@ -379,6 +381,26 @@ describe('point and comment', () => {
   it('sends only the typed text when no pin is ticked, and treats markup as text', () => {
     expect(buildFeedbackMessage({ title: 'T', version: 1, pins: [pin(1, { checked: false })], text: 'hi' })).toBe('hi');
     expect(buildFeedbackMessage({ title: 'T', version: 1, pins: [pin(1, { comment: '<b>bold</b>', heading: 'H', block: 'paragraph' })] })).toContain(': <b>bold</b>\n');
+  });
+
+  it('says the width a design pin was made at (Mobile), and nothing for a Fit pin', () => {
+    const at = { page: 'index.html', selector: 'main > h2', tag: 'h2', text: 'Pricing' };
+    const mobile = buildFeedbackMessage({ title: 'T', version: 2, pins: [pin(1, { ...at, width: previewSizeWidth('mobile') })] });
+    expect(mobile).toContain('1. index.html › `main > h2` (at 390px) ("Pricing"): Comment 1');
+    expect(previewSizeWidth('fit')).toBeUndefined();
+    const fit = buildFeedbackMessage({ title: 'T', version: 2, pins: [pin(1, at)] });
+    expect(fit).toContain('1. index.html › `main > h2` ("Pricing"): Comment 1');
+    expect(fit).not.toContain('(at ');
+  });
+
+  it('fits a fixed preview size into the pane: centred, scaled down when narrower, never wider', () => {
+    expect(frameFit({ w: 1000, h: 600 })).toEqual({ w: 1000, h: 600, scale: 1, left: 0 });
+    expect(frameFit({ w: 1000, h: 600 }, 390)).toEqual({ w: 390, h: 600, scale: 1, left: 305 });
+    const scaled = frameFit({ w: 720, h: 600 }, 1440);
+    expect(scaled).toEqual({ w: 1440, h: 1200, scale: 0.5, left: 0 });
+    expect(scaled.w * scaled.scale).toBeLessThanOrEqual(720);
+    // Not measured yet: nothing to scale to.
+    expect(frameFit({ w: 0, h: 0 }, 390).scale).toBe(1);
   });
 
   it('cuts snippets and numbers new pins after the highest', () => {

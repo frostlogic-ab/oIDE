@@ -28,7 +28,7 @@ import { useKeymapScope } from '../../lib/useKeymap';
 import { DesignPanel, type SelectNav } from './DesignPanel';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
-import { findingCounts, findingPin, pinWhere, snippet, type FeedbackPin } from './model';
+import { findingCounts, findingPin, pinWhere, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 
@@ -189,13 +189,17 @@ export interface DesignCommentPreviewProps {
   checkRequest?: number;
   /** Whether a check is waiting for the frame's answer, for the toolbar. */
   onChecking?: (running: boolean) => void;
+  /** The Size's CSS width (Desktop, Tablet, Mobile); undefined at Fit. Pins made now record it. */
+  width?: number;
+  /** Where the frame sits (its CSS width and scale), for the toolbar's readout. */
+  onFit?: (fit: FrameFit) => void;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
@@ -204,6 +208,14 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
   const [selection, setSelection] = useState<PreviewSelected | null>(null);
   const [measure, setMeasure] = useState<PreviewMeasure | null>(null);
   const [source, setSource] = useState<DesignSource>('loading');
+  const [fit, setFit] = useState<FrameFit | null>(null);
+  const fitChanged = useCallback(
+    (f: FrameFit) => {
+      setFit(f);
+      onFit?.(f);
+    },
+    [onFit],
+  );
   const pickable = source === 'url';
   const commenting = tool === 'comment';
   const selecting = tool === 'select' && pickable;
@@ -334,9 +346,12 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
     if (!el || !picked) return { left: 8, top: 8 };
     const w = el.clientWidth || picked.viewport.w;
     const h = el.clientHeight || picked.viewport.h;
-    const sx = w / picked.viewport.w;
-    const sy = h / picked.viewport.h;
-    return formPosition({ w, h }, { x: picked.rect.x * sx, y: picked.rect.y * sy, w: picked.rect.w * sx, h: picked.rect.h * sy });
+    // The frame's page (its viewport) is drawn at `fit.scale` from `fit.left` in the box: a fixed
+    // size is centred, and scaled down when the box is narrower. Fit fills the box.
+    const f = fit?.w ? fit : { w, h, scale: 1, left: 0 };
+    const sx = (f.w * f.scale) / picked.viewport.w;
+    const sy = (f.h * f.scale) / picked.viewport.h;
+    return formPosition({ w, h }, { x: f.left + picked.rect.x * sx, y: picked.rect.y * sy, w: picked.rect.w * sx, h: picked.rect.h * sy });
   };
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
@@ -344,7 +359,7 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
     <div className="flex-1 min-w-0 min-h-0 flex">
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} />
         {check && (
           <CheckFindings
             state={check}
@@ -365,7 +380,7 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
             style={formStyle()}
             onCancel={() => setPicked(null)}
             onAdd={(comment) => {
-              useArtifactFeedback.getState().add(meta.id, { page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag, text: snippet(picked.text, 300), comment });
+              useArtifactFeedback.getState().add(meta.id, { page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag, ...(width ? { width } : {}), text: snippet(picked.text, 300), comment });
               setPicked(null);
             }}
           />
