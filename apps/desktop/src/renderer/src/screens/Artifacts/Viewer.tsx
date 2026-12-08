@@ -12,7 +12,9 @@
  * preview and pins a note for the agent; Select inspects an element in the Design panel
  * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
  * design's Styles (DesignStyles.tsx), whose Save writes a version the editor takes as its own. Esc
- * leaves either.
+ * leaves either. With Select, the Design panel's fields edit an HTML design directly
+ * (useDesignEditing.ts): the edits are pending like Code's (Unsaved, Save / Ctrl+S, Keep as draft, the
+ * conflict banner) and Save writes them through `artifacts.applyDesignEdits`; Code is read-only meanwhile.
  *
  * Save writes a new numbered version (`artifacts.save` with `baseVersion`; `artifacts.writeFiles`
  * for an artifact of several files). When an agent saves while the artifact is open
@@ -33,7 +35,7 @@ import type { AgentSummary, ArtifactFile, ArtifactMeta, CommandOutput, PreviewTo
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
-import { trackArtifactPreviewSize } from '../../lib/telemetry';
+import { trackArtifactPreviewSize, trackDesignEdit } from '../../lib/telemetry';
 import { isWebMode } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
@@ -48,7 +50,9 @@ import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Co
 import { designExportItems, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
-import { useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
+import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
+import { refusedLabel, sectionCounts, splitEdits, toDesignEdits, type PendingEdit } from './designEdits';
+import { keepDesignEdits } from './useDesignEditing';
 import { useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
@@ -190,10 +194,13 @@ export function Viewer({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const own = useRef(new Set<number>());
   const dirty = baseline !== null && draft !== baseline;
-  const live = useRef({ base, dirty, entry: meta.entry });
+  // The Design panel's edits waiting for Save (draftStore.ts `design`; not the requests for the agent).
+  const designDirty = useArtifactDrafts((s) => hasDesignEdits(s, meta.id));
+  const [savingDesign, setSavingDesign] = useState(false);
+  const live = useRef({ base, dirty, designDirty, entry: meta.entry });
   /** The entry file the editor's text belongs to (`live.entry` moves as soon as an agent changes it). */
   const draftEntry = useRef(meta.entry);
-  live.current = { ...live.current, base, dirty };
+  live.current = { ...live.current, base, dirty, designDirty };
   // A kept draft of an entry file the artifact no longer opens on (an agent changed its page since):
   // it is not this file's text, so it is dropped (by the effect below) and the user is told.
   const [staleDraft] = useState(() => {
@@ -213,6 +220,16 @@ export function Viewer({
     if (dirty && baseline !== null) drafts.set(meta.id, { baseVersion: base.version, baseContent: base.content, baseline, entry: draftEntry.current, draft });
     else drafts.clear(meta.id);
   }, [dirty, baseline, draft, base, meta.id]);
+  // Design panel edits kept from an earlier visit, made on a version the artifact has moved on from:
+  // the conflict banner asks Keep mine or Use theirs (the frame shows the current version meanwhile).
+  useEffect(() => {
+    const d = useArtifactDrafts.getState().design[meta.id];
+    if (d && hasDesignEdits(useArtifactDrafts.getState(), meta.id) && d.baseVersion < meta.version) {
+      setConflict({ version: meta.version, content: detail.content, author: authorOf(meta.version) });
+    }
+    // On open only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const retrieval = useRetrieval(meta, onMeta);
   // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
   const planBuild = usePlanBuild(meta);
@@ -256,7 +273,7 @@ export function Viewer({
       onSaved(next, base.content);
     },
   });
-  const anyDirty = dirty || file.dirty;
+  const anyDirty = dirty || file.dirty || designDirty;
 
   // Live preview of unsaved design edits (draftStore.ts): main previews the entry's and the open
   // file's unsaved text, sent a moment after typing stops; dropped on save, discard and close.
@@ -282,10 +299,11 @@ export function Viewer({
       baseVersion: live.current.base.version,
       incomingVersion: incoming.version,
       ownVersions: own.current,
-      dirty: live.current.dirty,
+      dirty: live.current.dirty || live.current.designDirty,
     });
-    // A version that left the entry as it was (another file changed): no reload, no conflict.
-    if ((d === 'reload' || d === 'conflict') && incoming.content === live.current.base.content) {
+    // A version that left the entry as it was (another file changed): no reload, no conflict. Design
+    // panel edits are anchored in the version they were made on, so for them any new version is one.
+    if ((d === 'reload' || d === 'conflict') && incoming.content === live.current.base.content && !live.current.designDirty) {
       setBase({ version: incoming.version, content: incoming.content });
       return;
     }
@@ -319,7 +337,62 @@ export function Viewer({
 
   // A ref, not state: two Ctrl/Cmd+S handlers (the editor's and the view's) can fire in one tick.
   const savingNow = useRef(false);
+  /**
+   * Save the Design panel's edits: one version through `artifacts.applyDesignEdits` (on top of the
+   * conflict's version when one is open: Keep mine). Edits main refused (their element moved) are
+   * named and dropped; requests for the agent stay.
+   */
+  const saveDesign = async () => {
+    const d = useArtifactDrafts.getState().design[meta.id];
+    if (!d || savingNow.current) return;
+    const pairs = splitEdits(d.steps)
+      .save.map((e) => [e, toDesignEdits([e])[0]] as const)
+      .filter((p): p is readonly [PendingEdit, NonNullable<(typeof p)[1]>] => !!p[1]);
+    if (!pairs.length) return;
+    savingNow.current = true;
+    setSavingDesign(true);
+    setError(null);
+    const over = conflict;
+    try {
+      const r = await oide.invoke('artifacts.applyDesignEdits', { id: meta.id, baseVersion: d.baseVersion, edits: pairs.map((p) => p[1]), ...(over ? { over: over.version } : {}) });
+      const refused = new Set(r.refused.map((x) => x.index));
+      keepDesignEdits(meta.id, (e) => !e.writable, r.meta?.version);
+      trackDesignEdit('saved', sectionCounts(pairs.filter((_, i) => !refused.has(i)).map((p) => p[0])));
+      if (r.refused.length) {
+        const names = r.refused.map((x) => refusedLabel(pairs[x.index]![0], x.reason));
+        toast(`${names.length === 1 ? 'One change was' : `${names.length} changes were`} not saved and dropped: ${names.slice(0, 3).join('; ')}${names.length > 3 ? '…' : ''}`, 'warning');
+      }
+      if (r.meta) {
+        own.current.add(r.meta.version);
+        const fresh = await oide.invoke('artifacts.get', { id: meta.id });
+        loadOther({ version: fresh.meta.version, content: fresh.content, author: 'user' }, false);
+        onSaved(fresh.meta, fresh.content);
+        toast(`Saved ${meta.title} as v${r.meta.version}`, 'success');
+      }
+    } catch (err) {
+      if (ipcErrorCode(err) === 'conflict') {
+        try {
+          const fresh = await oide.invoke('artifacts.get', { id: meta.id });
+          setConflict({ version: fresh.meta.version, content: fresh.content, author: fresh.versions.find((v) => v.version === fresh.meta.version)?.author });
+        } catch {
+          setError(ipcErrorMessage(err));
+        }
+      } else setError(ipcErrorMessage(err));
+    } finally {
+      savingNow.current = false;
+      setSavingDesign(false);
+    }
+  };
+  /** Use theirs / Discard: the Design panel's pending edits go (requests for the agent too). */
+  const dropDesign = () => {
+    const d = useArtifactDrafts.getState().design[meta.id];
+    if (!d) return;
+    const { save: pending, ask } = splitEdits(d.steps);
+    useArtifactDrafts.getState().setDesign(meta.id, null);
+    trackDesignEdit('discarded', sectionCounts([...pending, ...ask]));
+  };
   const save = async () => {
+    if (!dirty && designDirty) return saveDesign();
     if (!dirty || saving || savingNow.current) return;
     const content = draft;
     const invalid = validateContent(kind, content);
@@ -482,7 +555,7 @@ export function Viewer({
     }
   };
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
-  const canSave = fileMode ? file.dirty && !file.saving : dirty && !saving;
+  const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
   const metaLine = [
     extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
     projectName || 'Personal',
@@ -521,7 +594,7 @@ export function Viewer({
             )}
             {!meta.brokenImport && !noFiles && (
               <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
-                {(fileMode ? file.saving : saving) ? 'Saving…' : 'Save'}
+                {(fileMode ? file.saving : saving || savingDesign) ? 'Saving…' : 'Save'}
               </Button>
             )}
             <Menu
@@ -564,13 +637,22 @@ export function Viewer({
             saved v{conflict.version} while you were editing. Your changes are not saved yet; saving keeps
             yours as a new version on top (v{conflict.version} stays in History).
           </span>
-          <Button size={28} onClick={() => openCompare({ from: conflict.version, to: 'draft' })}>
-            Compare
-          </Button>
-          <Button size={28} variant="primary" onClick={() => void save()} disabled={saving}>
+          {dirty && (
+            <Button size={28} onClick={() => openCompare({ from: conflict.version, to: 'draft' })}>
+              Compare
+            </Button>
+          )}
+          <Button size={28} variant="primary" onClick={() => void save()} disabled={saving || savingDesign}>
             Keep mine
           </Button>
-          <Button size={28} variant="ghost" onClick={() => loadOther(conflict, false)}>
+          <Button
+            size={28}
+            variant="ghost"
+            onClick={() => {
+              dropDesign();
+              loadOther(conflict, false);
+            }}
+          >
             Use theirs
           </Button>
         </Banner>
@@ -694,8 +776,14 @@ export function Viewer({
           )}
           {mode === 'edit' && kind !== 'whiteboard' && (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+              {designDirty && (
+                <p role="note" className="m-0 mb-2 text-[12px] text-ink-3">
+                  The code is read-only while the Design panel has unsaved edits: save or discard them first.
+                </p>
+              )}
               <SourceEditor
                 value={draft}
+                readOnly={designDirty}
                 language={sourceLanguage(kind, meta.entry)}
                 label={`Source of ${meta.title}`}
                 onChange={(v) => {
@@ -713,7 +801,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} />
             ))}
           {mode === 'canvas' &&
             (multi && !files ? (
@@ -775,7 +863,7 @@ export function Viewer({
         onClose={() => setConfirmClose(false)}
         title="Discard your changes?"
         description={
-          dirty
+          dirty || designDirty
             ? `Your edits to ${meta.title} are not saved. Keep them as a draft to come back to from the grid.${file.dirty ? ` Edits to ${otherPath} are not kept.` : ''}`
             : `Your edits to ${otherPath ?? meta.title} are not saved.`
         }
@@ -784,7 +872,7 @@ export function Viewer({
             <Button size={32} onClick={() => setConfirmClose(false)}>
               Keep editing
             </Button>
-            {dirty && (
+            {(dirty || designDirty) && (
               <Button
                 size={32}
                 onClick={() => {
@@ -801,6 +889,7 @@ export function Viewer({
               variant="danger"
               onClick={() => {
                 useArtifactDrafts.getState().clear(meta.id);
+                dropDesign();
                 onClose();
               }}
             >
@@ -1003,6 +1092,8 @@ function PreviewPane({
   onFit,
   onStylesSaved,
   page,
+  onSaveEdits,
+  savingEdits,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -1021,9 +1112,12 @@ function PreviewPane({
   onStylesSaved?: (meta: ArtifactMeta) => void;
   /** Design: another page than the entry. */
   page?: string;
+  /** Design: save the Design panel's edits. */
+  onSaveEdits?: () => void;
+  savingEdits?: boolean;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} />;
 }
 
 /**

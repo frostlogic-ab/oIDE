@@ -19,11 +19,13 @@
  *   id, answered by `oide-check-result` for that id; `oide-highlight` outlines a finding's element.
  *   The Design panel's Styles (DesignStyles.tsx) sends `oide-set-vars` to show variable edits live,
  *   again after every `oide-picker-ready` (another page) until they are saved or discarded.
+ *   Its direct edits (useDesignEditing.ts) send `oide-apply-style` the same way; the frame answers
+ *   `oide-text-edited` (text edited in place), `oide-history` (Ctrl/Cmd+Z) and `oide-save` (Ctrl/Cmd+S).
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
+import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -35,6 +37,7 @@ import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
+import { useDesignEditing } from './useDesignEditing';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
 export function CommentIcon({ size = 14, className }: { size?: number; className?: string }) {
@@ -219,13 +222,17 @@ export interface DesignCommentPreviewProps {
   onStylesSaved?: (meta: ArtifactMeta) => void;
   /** Another page than the entry (a Canvas frame opened in Preview). */
   page?: string;
+  /** Save the Design panel's pending edits (the Viewer's Save). */
+  onSaveEdits?: () => void;
+  /** Whether that save is running. */
+  savingEdits?: boolean;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version, or the live draft) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const savedPins = usePins(meta.id);
@@ -238,6 +245,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const [selection, setSelection] = useState<PreviewSelected | null>(null);
   const [measure, setMeasure] = useState<PreviewMeasure | null>(null);
   const [source, setSource] = useState<DesignSource>('loading');
+  /** Whether the page shown carries the source map (direct edits need it). */
+  const [sourceMap, setSourceMap] = useState<PreviewSourceMap | undefined>(undefined);
   const [fit, setFit] = useState<FrameFit | null>(null);
   const fitChanged = useCallback(
     (f: FrameFit) => {
@@ -275,6 +284,23 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     // only the pick mode and marker numbers with the selectors the frame itself reported.
     frame.current?.contentWindow?.postMessage(msg, '*');
   }, []);
+  // Direct edits (Design panel): pending in draftStore.ts, live in the frame, saved by the Viewer.
+  const design = useDesignEditing({
+    meta,
+    savedVersion: saved.version,
+    selection,
+    page,
+    map: sourceMap,
+    ...(dirty ? { blocked: 'Save or discard your changes in Code first: the Design panel edits the saved version.' } : {}),
+    styles,
+    post,
+    ...(onSaveEdits ? { onSave: onSaveEdits } : {}),
+    saving: savingEdits ?? false,
+  });
+  const designRef = useRef(design);
+  designRef.current = design;
+  const saveRef = useRef(onSaveEdits);
+  saveRef.current = onSaveEdits;
   const pagePins = useCallback((list: readonly FeedbackPin[], p: string) => list.filter((x) => x.selector && (x.page ?? '') === p).slice(0, MAX_FRAME_PINS).map((x) => ({ n: x.n, selector: x.selector!.slice(0, 500) })), []);
 
   useEffect(() => {
@@ -288,8 +314,10 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       if (m.type === 'oide-picker-ready') {
         // A new page: the selection there is gone.
         setPage(m.page);
+        setSourceMap(m.map);
         setSelection(null);
         setMeasure(null);
+        designRef.current.onPickerReady(m.page);
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
@@ -325,6 +353,14 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         }
       } else if (m.type === 'oide-measure-end') {
         setMeasure(null);
+      } else if (m.type === 'oide-text-edited') {
+        if (now === 'select') designRef.current.onTextEdited(m);
+      } else if (m.type === 'oide-history') {
+        if (now !== 'select') return;
+        if (m.redo) designRef.current.redo();
+        else designRef.current.undo();
+      } else if (m.type === 'oide-save') {
+        saveRef.current?.();
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setPage(m.page);
         setPicked(m);
@@ -418,7 +454,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex">
+    <div className="flex-1 min-w-0 min-h-0 flex" onKeyDown={selecting ? design.onKeyDown : undefined}>
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
         <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} page={openPage} />
@@ -452,7 +488,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         {commenting && pickable
           ? 'Click a part of the page to comment on it. Esc stops.'
           : selecting
-            ? 'Click an element to inspect it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
+            ? 'Click an element to inspect and edit it, double-click text to change it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
             : drafting && pickable
               ? 'Previewing your unsaved changes.'
               : dirty
@@ -466,6 +502,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         measure={measure}
         onNav={nav}
         styles={styles}
+        edit={design.edit}
         stylesTab={
           <StylesTab
             meta={meta}
@@ -477,7 +514,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
             onEdits={setEdits}
             onLive={setLive}
             onSaved={(next) => onStylesSaved?.(next)}
-            blocked={dirty ? 'Save or discard your changes in Code first.' : undefined}
+            blocked={dirty ? 'Save or discard your changes in Code first.' : design.pending ? 'Save or discard your Design panel edits first.' : undefined}
           />
         }
       />

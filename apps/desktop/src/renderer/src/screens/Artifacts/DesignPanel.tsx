@@ -10,11 +10,16 @@
  * Everything shown comes from the sandboxed frame (`oide-selected`, parsed with PreviewPickerMessage),
  * so it is only ever text: a swatch is painted only from a parsed hex colour, never from the frame's
  * string.
+ *
+ * With `edit` (an HTML design's saved version; screen-artifacts.md › Design panel) the sections are
+ * fields (DesignEditor.tsx): a change shows in the frame at once and becomes a pending edit; the
+ * footer has Undo, Redo, Discard and Save, and "Ask the agent" for edits the source map cannot write.
  */
 import { useId, type KeyboardEvent, type ReactNode } from 'react';
 import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
+import { DesignEditor, type DesignEditorProps } from './DesignEditor';
 import { PANELS } from '../../lib/panels';
 import { trackDesignSelect } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
@@ -32,6 +37,57 @@ export interface DesignPanelProps {
   styles?: DesignStyles | null;
   /** The Styles tab, shown while nothing is selected. */
   stylesTab?: ReactNode;
+  /** Direct edits: the fields are editable (else the panel only shows values). */
+  edit?: DesignPanelEdit;
+}
+
+export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fonts' | 'swatches'> {
+  /** Why nothing can be changed now (Code has unsaved edits, the edits wait on a conflict). */
+  blocked?: string;
+  /** Why the selection's changes go to the agent as a request instead of the file, when they do. */
+  askReason?: string;
+  pending: { save: number; ask: number; canUndo: boolean; canRedo: boolean; saving: boolean; asking: boolean };
+  onUndo: () => void;
+  onRedo: () => void;
+  onDiscard: () => void;
+  onSave: () => void;
+  onAsk: () => void;
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** The pending edits' bar: Undo, Redo, Discard and Save; Ask the agent for the requests. */
+function PendingBar({ edit }: { edit: DesignPanelEdit }) {
+  const p = edit.pending;
+  if (!p.save && !p.ask && !p.canUndo && !p.canRedo) return null;
+  return (
+    <div role="group" aria-label="Design panel edits" className="shrink-0 px-3 py-2 border-t border-line flex flex-col gap-2 bg-card">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <span className="flex-1 min-w-0 text-[12px] text-ink-2" aria-live="polite">
+          {p.save ? `${plural(p.save, 'change')} not saved` : 'No changes to save'}
+        </span>
+        <Button size={28} variant="ghost" disabled={!p.canUndo || p.saving} onClick={edit.onUndo} title="Undo (Ctrl+Z)">
+          Undo
+        </Button>
+        <Button size={28} variant="ghost" disabled={!p.canRedo || p.saving} onClick={edit.onRedo} title="Redo (Shift+Ctrl+Z)">
+          Redo
+        </Button>
+      </div>
+      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+        {p.ask > 0 && (
+          <Button size={28} disabled={p.asking} onClick={edit.onAsk} title="Send these changes to the agent as a request">
+            {p.asking ? 'Asking…' : `Ask the agent (${p.ask})`}
+          </Button>
+        )}
+        <Button size={28} variant="ghost" disabled={(!p.save && !p.ask) || p.saving} onClick={edit.onDiscard}>
+          Discard
+        </Button>
+        <Button size={28} variant="primary" disabled={!p.save || p.saving || !!edit.blocked} onClick={edit.onSave} title="Save (Ctrl+S)">
+          {p.saving ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 const round = (n: number) => String(Math.round(n * 100) / 100);
@@ -125,7 +181,7 @@ const MEASURE_SIDES = [
   ['left', 'Left'],
 ] as const;
 
-export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab }: DesignPanelProps) {
+export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit }: DesignPanelProps) {
   const headingId = useId();
   const hintId = useId();
 
@@ -222,6 +278,15 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
             </Section>
           )}
 
+          {edit && (edit.blocked || edit.askReason) && (
+            <p role="note" className={cn('mx-3 mb-2 mt-0 px-2 py-1.5 rounded-md text-[11.5px] leading-[1.45] border', edit.blocked ? 'border-line-3 text-ink-3' : 'border-warn-line text-ink-2')}>
+              {edit.blocked ?? edit.askReason}
+            </p>
+          )}
+          {edit ? (
+            <DesignEditor sel={sel} blocked={edit.blocked} onStyle={edit.onStyle} fonts={edit.fonts} swatches={edit.swatches} />
+          ) : (
+          <>
           <Section title="Layout">
             <Props
               items={[
@@ -296,9 +361,12 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
           <Section title="Opacity">
             <span className="font-mono text-[11.5px] text-ink">{s?.opacity ? `${Math.round(Number(s.opacity) * 100)}%` : '100%'}</span>
           </Section>
+          </>
+          )}
 
         </div>
       )}
+      {edit && <PendingBar edit={edit} />}
       <div className="shrink-0 p-3 border-t border-line flex flex-wrap gap-2">
         <Button size={28} icon="copy" disabled={!sel} onClick={() => void copy('css')}>
           Copy CSS

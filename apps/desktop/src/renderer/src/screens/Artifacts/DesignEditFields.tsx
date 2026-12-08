@@ -1,0 +1,440 @@
+/**
+ * The Design panel's editable fields (DesignEditor.tsx), as a Figma user expects them:
+ * - NumberField: arrow keys step by 1 (Shift: 10), Enter or leaving the field applies, Esc puts the
+ *   value back; dragging on the label scrubs (a live preview while dragging, one edit on release).
+ * - ColourField: the system colour picker, a hex field, an opacity in % (optional) and the page's
+ *   colours as swatches.
+ * - AlignGrid: auto layout's align and justify as a 3×3 grid.
+ * - SpacingBox: margin and padding per side, as a box; Alt while applying sets all four sides.
+ * Every field shows a value the frame reported (a string) and hands back a CSS value; the caller
+ * checks it against main's rules before it goes anywhere.
+ */
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { cn } from '@oide/ui';
+import { cssHex } from './designInspect';
+
+const INPUT = 'h-7 min-w-0 rounded-md border border-line-3 bg-chrome text-ink text-[12px] font-mono px-1.5 outline-none focus:border-accent disabled:opacity-60';
+
+/** A CSS length or number as a number and its unit (`16px` → 16, 'px'; `1.5` → 1.5, ''); null for keywords. */
+export function splitNumber(v: string | undefined): { n: number; unit: string } | null {
+  const m = /^\s*(-?\d*\.?\d+)\s*([a-z%]*)\s*$/i.exec(v ?? '');
+  return m ? { n: Number(m[1]), unit: m[2]!.toLowerCase() } : null;
+}
+const round = (n: number) => Math.round(n * 100) / 100;
+
+export interface NumberFieldProps {
+  /** Short visible label (W, Gap, Size); the drag handle. */
+  label: ReactNode;
+  /** The field's accessible name. */
+  name: string;
+  /** The current CSS value (`16px`, `1.5`, `normal`). */
+  value: string;
+  /** The unit a bare number gets (px by default; '' for unitless). */
+  unit?: string;
+  min?: number;
+  max?: number;
+  /** Scrubbing and arrow keys move by this much. */
+  step?: number;
+  disabled?: boolean;
+  className?: string;
+  inputClassName?: string;
+  /** Apply a value (an edit). `alt`: Alt was held (Spacing: every side). */
+  onCommit: (value: string, opts: { alt: boolean }) => void;
+  /** While dragging the label: show this value, not an edit yet. */
+  onPreview?: (value: string) => void;
+}
+
+export function NumberField({ label, name, value, unit = 'px', min, max, step = 1, disabled, className, inputClassName, onCommit, onPreview }: NumberFieldProps) {
+  const id = useId();
+  const [text, setText] = useState(value);
+  const editing = useRef(false);
+  const alt = useRef(false);
+  /** The last value handed out, so Enter and then leaving the field make one edit, not two. */
+  const sent = useRef<string | null>(null);
+  useEffect(() => {
+    sent.current = null;
+    if (!editing.current) setText(value);
+  }, [value]);
+  const send = (v: string, a: boolean) => {
+    if (v === sent.current) return;
+    sent.current = v;
+    onCommit(v, { alt: a });
+  };
+  const parsed = splitNumber(value);
+  const clamp = (n: number) => round(Math.max(min ?? -Infinity, Math.min(max ?? Infinity, n)));
+  const fmt = (n: number) => `${clamp(n)}${parsed?.unit ?? unit}`;
+  /** What the typed text means: a bare number gets the unit, anything else goes as written. */
+  const resolve = (t: string): string | null => {
+    const s = t.trim();
+    if (!s) return null;
+    const num = splitNumber(s);
+    if (num && !num.unit) return `${clamp(num.n)}${parsed?.unit ?? unit}`;
+    return s;
+  };
+  const commit = () => {
+    editing.current = false;
+    const v = resolve(text);
+    if (v === null || v === value) return setText(value);
+    send(v, alt.current);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    alt.current = e.altKey;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      editing.current = false;
+      setText(value);
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const cur = splitNumber(text) ?? parsed;
+      if (!cur) return;
+      e.preventDefault();
+      const next = fmt(cur.n + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));
+      editing.current = false;
+      setText(next);
+      send(next, e.altKey);
+    }
+  };
+
+  // Drag on the label: 1 step per 2 px, Shift for 10.
+  const drag = useRef<{ x: number; n: number; last: string | null } | null>(null);
+  const onPointerDown = (e: ReactPointerEvent<HTMLLabelElement>) => {
+    if (disabled || !parsed || e.button !== 0) return;
+    e.preventDefault();
+    drag.current = { x: e.clientX, n: parsed.n, last: null };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLLabelElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const v = fmt(d.n + Math.round((e.clientX - d.x) / 2) * step * (e.shiftKey ? 10 : 1));
+    if (v === d.last) return;
+    d.last = v;
+    setText(v);
+    onPreview?.(v);
+  };
+  const onPointerUp = (e: ReactPointerEvent<HTMLLabelElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (d.last && d.last !== value) send(d.last, e.altKey);
+    else document.getElementById(id)?.focus();
+  };
+
+  return (
+    <div className={cn('flex items-center gap-1 min-w-0', className)}>
+      <label
+        htmlFor={id}
+        title={parsed && !disabled ? `${name}: drag to change` : name}
+        className={cn('shrink-0 text-[11.5px] text-ink-3 select-none min-w-[14px]', parsed && !disabled && 'cursor-ew-resize')}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => (drag.current = null)}
+      >
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="decimal"
+        aria-label={name}
+        spellCheck={false}
+        autoComplete="off"
+        disabled={disabled}
+        value={text}
+        onChange={(e) => {
+          editing.current = true;
+          setText(e.target.value);
+        }}
+        onKeyDown={onKeyDown}
+        onKeyUp={(e) => (alt.current = e.altKey)}
+        onBlur={commit}
+        className={cn(INPUT, 'w-full', inputClassName)}
+      />
+    </div>
+  );
+}
+
+/** A text field that applies on Enter or when left (Esc puts the value back). */
+export function TextValueField({ name, value, disabled, list, placeholder, onCommit, className }: { name: string; value: string; disabled?: boolean; list?: string; placeholder?: string; onCommit: (value: string) => void; className?: string }) {
+  const [text, setText] = useState(value);
+  const editing = useRef(false);
+  const sent = useRef<string | null>(null);
+  useEffect(() => {
+    sent.current = null;
+    if (!editing.current) setText(value);
+  }, [value]);
+  const commit = () => {
+    editing.current = false;
+    const t = text.trim();
+    if (t === value.trim() || t === sent.current) return;
+    sent.current = t;
+    onCommit(t);
+  };
+  return (
+    <input
+      type="text"
+      aria-label={name}
+      spellCheck={false}
+      autoComplete="off"
+      list={list}
+      placeholder={placeholder}
+      disabled={disabled}
+      value={text}
+      onChange={(e) => {
+        editing.current = true;
+        setText(e.target.value);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          editing.current = false;
+          setText(value);
+        }
+      }}
+      onBlur={commit}
+      className={cn(INPUT, 'w-full', className)}
+    />
+  );
+}
+
+/** A native select styled like the fields. */
+export function SelectField({ name, value, options, disabled, onChange, className }: { name: string; value: string; options: ReadonlyArray<{ value: string; label: string }>; disabled?: boolean; onChange: (value: string) => void; className?: string }) {
+  const known = options.some((o) => o.value === value);
+  return (
+    <select aria-label={name} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={cn(INPUT, 'pr-1 font-sans', className)}>
+      {!known && <option value={value}>{value || '—'}</option>}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Buttons where one is chosen (text align, direction), as a radio group. */
+export function ChoiceButtons<T extends string>({ name, value, options, disabled, onChange }: { name: string; value: T | undefined; options: ReadonlyArray<{ value: T; label: string; icon?: ReactNode }>; disabled?: boolean; onChange: (value: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={name} className="flex gap-1 flex-wrap">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          aria-label={o.icon ? o.label : undefined}
+          title={o.label}
+          disabled={disabled}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            'h-7 min-w-7 px-1.5 rounded-md border text-[11.5px] flex items-center justify-center gap-1 disabled:opacity-60',
+            value === o.value ? 'border-accent bg-selected text-ink' : 'border-line-3 text-ink-2 hover:bg-raised',
+          )}
+        >
+          {o.icon ?? o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const hexPart = (h: string) => h.slice(0, 7);
+const alphaOf = (h: string | null) => (h && h.length === 9 ? Math.round((parseInt(h.slice(7), 16) / 255) * 100) : 100);
+const withAlpha = (rgb: string, pct: number) => (pct >= 100 ? rgb.toUpperCase() : `${rgb.toUpperCase()}${Math.round((Math.max(0, pct) / 100) * 255).toString(16).padStart(2, '0').toUpperCase()}`);
+
+export interface ColourFieldProps {
+  name: string;
+  /** The computed colour (`rgb(…)`), or undefined / transparent for none. */
+  value: string | undefined;
+  /** Offer an opacity field (Fill). */
+  alpha?: boolean;
+  /** The page's colours (`#RRGGBB`), offered as swatches. */
+  swatches?: readonly string[];
+  disabled?: boolean;
+  onCommit: (hex: string) => void;
+  onPreview?: (hex: string) => void;
+}
+
+export function ColourField({ name, value, alpha, swatches = [], disabled, onCommit, onPreview }: ColourFieldProps) {
+  const hex = cssHex(value);
+  const rgb = hex ? hexPart(hex) : '#000000';
+  const pct = alphaOf(hex);
+  const picker = useRef<HTMLInputElement>(null);
+  const latest = useRef<string | null>(null);
+  // The picker's `input` is a preview; its `change` (the dialog closed) is the edit.
+  useEffect(() => {
+    const el = picker.current;
+    if (!el) return;
+    const onChange = () => {
+      const v = latest.current;
+      latest.current = null;
+      if (v && v !== hex) onCommit(v);
+    };
+    el.addEventListener('change', onChange);
+    return () => el.removeEventListener('change', onChange);
+  }, [hex, onCommit]);
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <input
+          ref={picker}
+          type="color"
+          aria-label={`${name}: pick a colour`}
+          disabled={disabled}
+          value={rgb.toLowerCase()}
+          onChange={(e) => {
+            const v = withAlpha(e.target.value, pct);
+            latest.current = v;
+            onPreview?.(v);
+          }}
+          className="w-7 h-7 shrink-0 rounded-md border border-line-3 bg-chrome p-0.5 cursor-pointer disabled:opacity-60"
+        />
+        <TextValueField
+          name={`${name}: hex`}
+          value={hex ? hexPart(hex) : ''}
+          placeholder="None"
+          disabled={disabled}
+          onCommit={(t) => {
+            const h = cssHex(t.startsWith('#') ? t : `#${t}`);
+            if (h) onCommit(withAlpha(hexPart(h), h.length === 9 ? alphaOf(h) : pct));
+          }}
+        />
+        {alpha && (
+          <NumberField
+            className="w-[76px] shrink-0"
+            label="%"
+            name={`${name}: opacity`}
+            value={`${pct}%`}
+            unit="%"
+            min={0}
+            max={100}
+            disabled={disabled}
+            onCommit={(v) => {
+              const n = splitNumber(v);
+              if (n) onCommit(withAlpha(rgb, n.n));
+            }}
+          />
+        )}
+      </div>
+      {swatches.length > 0 && (
+        <div role="group" aria-label={`${name}: the page's colours`} className="flex flex-wrap gap-1">
+          {swatches.slice(0, 16).map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-label={`Use ${s}`}
+              title={s}
+              disabled={disabled}
+              onClick={() => onCommit(s)}
+              className={cn('w-[18px] h-[18px] rounded-[4px] border border-line-3 disabled:opacity-60', hex && hexPart(hex) === hexPart(s) && 'ring-2 ring-accent')}
+              style={{ background: s }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Pos = 'start' | 'center' | 'end';
+const POS: readonly Pos[] = ['start', 'center', 'end'];
+const posOf = (v: string | undefined): Pos | null => {
+  if (!v) return null;
+  if (/^(flex-start|start|left|self-start)$/.test(v)) return 'start';
+  if (v === 'center') return 'center';
+  if (/^(flex-end|end|right|self-end)$/.test(v)) return 'end';
+  return null;
+};
+const cssPos = (p: Pos) => (p === 'center' ? 'center' : `flex-${p}`);
+const ROW_NAMES = ['top', 'middle', 'bottom'];
+const COL_NAMES = ['left', 'centre', 'right'];
+
+/**
+ * Auto layout's alignment as Figma draws it: 3×3, columns left to right and rows top to bottom. In a
+ * row, the columns are `justify-content` and the rows `align-items`; in a column, the other way round.
+ */
+export function AlignGrid({ direction, justify, align, disabled, onPick }: { direction: string | undefined; justify: string | undefined; align: string | undefined; disabled?: boolean; onPick: (justify: string, align: string) => void }) {
+  const column = !!direction && direction.startsWith('column');
+  const j = posOf(justify);
+  const a = posOf(align);
+  return (
+    <div role="group" aria-label="Alignment" className="grid grid-cols-3 gap-0.5 w-[84px] p-1 rounded-md border border-line-3 bg-chrome">
+      {POS.map((y, yi) =>
+        POS.map((x, xi) => {
+          const on = column ? a === x && j === y : j === x && a === y;
+          return (
+            <button
+              key={`${y}${x}`}
+              type="button"
+              aria-pressed={on}
+              aria-label={`Align ${ROW_NAMES[yi]} ${COL_NAMES[xi]}`}
+              title={`Align ${ROW_NAMES[yi]} ${COL_NAMES[xi]}`}
+              disabled={disabled}
+              onClick={() => (column ? onPick(cssPos(y), cssPos(x)) : onPick(cssPos(x), cssPos(y)))}
+              className={cn('h-[22px] rounded-[4px] flex items-center justify-center hover:bg-raised disabled:opacity-60', on && 'bg-selected')}
+            >
+              <span aria-hidden className={cn('block rounded-full', on ? 'w-2 h-2 bg-accent' : 'w-1 h-1 bg-ink-4')} />
+            </button>
+          );
+        }),
+      )}
+    </div>
+  );
+}
+
+type Sides = { top: number; right: number; bottom: number; left: number };
+const SIDES = ['top', 'right', 'bottom', 'left'] as const;
+export type Side = (typeof SIDES)[number];
+
+/**
+ * Margin › padding › content as a box, each side a small field. Alt held while applying a side sets
+ * all four (`onCommit` gets `side: 'all'`).
+ */
+export function SpacingBox({ margin, padding, content, disabled, onCommit }: { margin: Sides; padding: Sides; content: string; disabled?: boolean; onCommit: (box: 'margin' | 'padding', side: Side | 'all', value: string) => void }) {
+  const field = (box: 'margin' | 'padding', s: Sides, side: Side) => (
+    <NumberField
+      label={<span className="sr-only">{`${box} ${side}`}</span>}
+      name={`${box === 'margin' ? 'Margin' : 'Padding'} ${side} (Alt: all sides)`}
+      value={`${round(s[side])}px`}
+      disabled={disabled}
+      className="w-[46px]"
+      inputClassName="h-6 text-center px-0.5 text-[11px]"
+      onCommit={(v, { alt }) => onCommit(box, alt ? 'all' : side, v)}
+    />
+  );
+  const ring = (box: 'margin' | 'padding', s: Sides, cls: string, inner: ReactNode) => (
+    <div className={cn('relative rounded-[6px] border px-1 py-1 grid grid-cols-[auto_1fr_auto] grid-rows-[auto_1fr_auto] items-center justify-items-center gap-0.5', cls)}>
+      <span className="absolute left-1.5 top-0.5 text-[10px] text-ink-3 pointer-events-none">{box}</span>
+      <span />
+      {field(box, s, 'top')}
+      <span />
+      {field(box, s, 'left')}
+      {inner}
+      {field(box, s, 'right')}
+      <span />
+      {field(box, s, 'bottom')}
+      <span />
+    </div>
+  );
+  return (
+    <div role="group" aria-label="Margin and padding" className="text-ink-2">
+      {ring('margin', margin, 'border-dashed border-line-3', ring('padding', padding, 'border-line-3 bg-raised w-full', <div className="rounded-[4px] bg-selected px-1.5 py-1 font-mono text-[10.5px] text-ink whitespace-nowrap">{content}</div>))}
+    </div>
+  );
+}
+
+/** Radius per corner (top-left, top-right, bottom-right, bottom-left) from a computed `border-radius`. */
+export function cornersOf(radius: string | undefined): [number, number, number, number] {
+  const first = (radius ?? '').split('/')[0]!.trim();
+  const parts = first.split(/\s+/).map((p) => splitNumber(p)?.n ?? 0);
+  const [a = 0, b = a, c = a, d = b] = parts;
+  return [a, b, c, d];
+}

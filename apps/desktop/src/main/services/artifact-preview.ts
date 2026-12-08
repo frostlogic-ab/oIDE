@@ -95,7 +95,8 @@ export const NET_SOURCE = String.raw`(function () {
  *   names, values at most 300 characters without `; { } < >`. The selection is reported again.
  *   With Select on, a double-click on a text-only element edits its text in place (Enter or a
  *   click away posts `oide-text-edited`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
- *   `oide-history` so the panel's Undo / Redo work from inside the frame.
+ *   `oide-history` so the panel's Undo / Redo work from inside the frame, and Ctrl/Cmd+S posts
+ *   `oide-save`.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -244,6 +245,11 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (selOn && (e.ctrlKey || e.metaKey) && !e.altKey && String(e.key || '').toLowerCase() === 'z' && !editable(e.target)) {
       e.preventDefault();
       post({ type: 'oide-history', redo: !!e.shiftKey });
+      return;
+    }
+    if (selOn && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 's') {
+      e.preventDefault();
+      post({ type: 'oide-save' });
       return;
     }
     if (selOn && e.key === 'Alt') {

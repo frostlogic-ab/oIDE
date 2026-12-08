@@ -794,6 +794,8 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   }),
   /** Select: Ctrl/Cmd+Z (`redo: false`) or Shift+Ctrl/Cmd+Z (`redo: true`) pressed inside the frame. */
   z.object({ type: z.literal('oide-history'), redo: z.boolean() }),
+  /** Select: Ctrl/Cmd+S pressed inside the frame (save the pending Design panel edits). */
+  z.object({ type: z.literal('oide-save') }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 

@@ -50,7 +50,7 @@ function elementsOf(html: string): Map<number, Located> {
       while (afterName < html.length && !/[\s/>]/.test(html[afterName]!)) afterName++;
       const attrs = new Map<string, { value: string; start: number; end: number }>();
       for (const a of el.attrs ?? []) {
-        const at = loc.startTag.attrs?.[a.name];
+        const at = loc.attrs?.[a.name];
         if (at && !attrs.has(a.name)) attrs.set(a.name, { value: a.value, start: at.startOffset, end: at.endOffset });
       }
       const kids = (el.childNodes ?? []) as Node[];

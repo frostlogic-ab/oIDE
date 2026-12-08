@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { oide } from '../../lib/bridge';
+import type { DesignEditDraft, EditStep } from './designEdits';
 
 /**
  * Unsaved edits to an artifact's entry (docs, designs, whiteboards), kept outside the Viewer so
@@ -13,6 +14,10 @@ import { oide } from '../../lib/bridge';
  * (the rail and Ctrl+K carry no artifact) on `lastOpenId`, the one whose Viewer was open when the
  * screen was left; closing the Viewer to the grid forgets it. Edits to another file of a multi-file
  * artifact are not kept (they live in the Files panel's own state).
+ *
+ * `design` holds the Design panel's pending direct edits per artifact (designEdits.ts): the steps
+ * Undo walks back and the ones Redo brings again, on the version they were made on. They make the
+ * view dirty and survive leaving the screen like a text draft (the grid shows Unsaved too).
  */
 export interface ArtifactDraft {
   /** The saved version the draft was started from. */
@@ -28,6 +33,15 @@ export interface ArtifactDraft {
 
 interface DraftState {
   drafts: Record<string, ArtifactDraft>;
+  /** Design panel edits not saved yet, per artifact. */
+  design: Record<string, DesignEditDraft>;
+  /** Add one step of edits (a field change, a text edited in place); Redo's steps are dropped. */
+  pushDesign: (id: string, baseVersion: number, step: EditStep) => void;
+  /** Take the last step back (returned, for the frame to revert), or bring the last undone one again. */
+  undoDesign: (id: string) => EditStep | undefined;
+  redoDesign: (id: string) => EditStep | undefined;
+  /** Replace (or with null drop) an artifact's Design panel edits. */
+  setDesign: (id: string, d: DesignEditDraft | null) => void;
   /** The artifact whose Viewer was open when the screen last unmounted (null once closed to the grid). */
   lastOpenId: string | null;
   setLastOpen: (id: string | null) => void;
@@ -38,9 +52,37 @@ interface DraftState {
   reset: () => void;
 }
 
-export const useArtifactDrafts = create<DraftState>((set) => ({
+export const useArtifactDrafts = create<DraftState>((set, get) => ({
   drafts: {},
+  design: {},
   lastOpenId: null,
+  pushDesign: (id, baseVersion, step) =>
+    set((s) => {
+      const cur = s.design[id];
+      const base = cur && cur.steps.length + cur.redo.length > 0 ? cur.baseVersion : baseVersion;
+      return { design: { ...s.design, [id]: { baseVersion: base, steps: [...(cur?.steps ?? []), step], redo: [] } } };
+    }),
+  undoDesign: (id) => {
+    const cur = get().design[id];
+    const step = cur?.steps.at(-1);
+    if (!cur || !step) return undefined;
+    set((s) => ({ design: { ...s.design, [id]: { ...cur, steps: cur.steps.slice(0, -1), redo: [...cur.redo, step] } } }));
+    return step;
+  },
+  redoDesign: (id) => {
+    const cur = get().design[id];
+    const step = cur?.redo.at(-1);
+    if (!cur || !step) return undefined;
+    set((s) => ({ design: { ...s.design, [id]: { ...cur, steps: [...cur.steps, step], redo: cur.redo.slice(0, -1) } } }));
+    return step;
+  },
+  setDesign: (id, d) =>
+    set((s) => {
+      if (d && (d.steps.length || d.redo.length)) return { design: { ...s.design, [id]: d } };
+      if (!(id in s.design)) return s;
+      const { [id]: _gone, ...rest } = s.design;
+      return { design: rest };
+    }),
   setLastOpen: (id) => set((s) => (s.lastOpenId === id ? s : { lastOpenId: id })),
   set: (id, d) =>
     set((s) => {
@@ -57,13 +99,18 @@ export const useArtifactDrafts = create<DraftState>((set) => ({
   prune: (existing) =>
     set((s) => {
       const keep = Object.entries(s.drafts).filter(([id]) => existing.has(id));
-      return keep.length === Object.keys(s.drafts).length ? s : { drafts: Object.fromEntries(keep) };
+      const keepDesign = Object.entries(s.design).filter(([id]) => existing.has(id));
+      if (keep.length === Object.keys(s.drafts).length && keepDesign.length === Object.keys(s.design).length) return s;
+      return { drafts: Object.fromEntries(keep), design: Object.fromEntries(keepDesign) };
     }),
-  reset: () => set({ drafts: {}, lastOpenId: null }),
+  reset: () => set({ drafts: {}, design: {}, lastOpenId: null }),
 }));
 
-/** The ids that have a draft, sorted: a stable string to subscribe to (no re-render per keystroke). */
-export const draftIdsKey = (s: DraftState): string => Object.keys(s.drafts).sort().join(',');
+/** Whether an artifact has Design panel edits that Save would write (not only requests for the agent). */
+export const hasDesignEdits = (s: Pick<DraftState, 'design'>, id: string): boolean => (s.design[id]?.steps ?? []).some((st) => st.edits.some((e) => e.writable));
+
+/** The ids that have a draft or Design panel edits to save, sorted: a stable string to subscribe to (no re-render per keystroke). */
+export const draftIdsKey = (s: DraftState): string => [...new Set([...Object.keys(s.drafts), ...Object.keys(s.design).filter((id) => hasDesignEdits(s, id))])].sort().join(',');
 
 /* ------------------------------------------------------------ live preview of unsaved edits */
 
