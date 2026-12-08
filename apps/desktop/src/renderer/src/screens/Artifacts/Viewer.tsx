@@ -51,7 +51,7 @@ import { designExportItems, downloadExport, exportDoneMessage, previewExportSize
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
-import { useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
+import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
@@ -164,6 +164,10 @@ export function Viewer({
   const [checkRequest, setCheckRequest] = useState(0);
   const [checking, setChecking] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  // Its comment pins, kept in oIDE's database (read once per session; whiteboards have none).
+  useEffect(() => {
+    if (kind !== 'whiteboard') void loadPins(meta.id);
+  }, [kind, meta.id]);
   /** The design Preview's Size (remembered per artifact while the app runs) and where the frame sits. */
   const size = usePreviewSize(meta.id);
   const sizeWidth = previewSizeWidth(size);

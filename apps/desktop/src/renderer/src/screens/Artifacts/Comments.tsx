@@ -30,7 +30,7 @@ import { useKeymapScope } from '../../lib/useKeymap';
 import { toast } from '../../stores/ui';
 import { DesignPanel, type SelectNav } from './DesignPanel';
 import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } from './DesignStyles';
-import { useArtifactFeedback, usePins } from './feedbackStore';
+import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
@@ -228,7 +228,7 @@ const CHECK_TIMEOUT_MS = 5000;
 export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const savedPins = usePins(meta.id);
+  const savedPins = useMarkerPins(meta.id);
   // Another page (a Canvas frame) shows its saved version: the live draft is the entry's view.
   const drafting = draftRev !== undefined && !openPage;
   // The comments' markers point at elements of the saved version: not drawn on a draft.
@@ -545,7 +545,7 @@ export interface DocCommentPreviewProps {
 export function DocCommentPreview({ meta, source, commenting, onCommenting }: DocCommentPreviewProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
-  const pins = usePins(meta.id);
+  const pins = useMarkerPins(meta.id);
   const [pick, setPick] = useState<DocPick | null>(null);
   useStopOnEscape(commenting, () => onCommenting(false));
   useEffect(() => {
