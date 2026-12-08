@@ -175,6 +175,29 @@ preview as message attachments (`ImagePreviewDialog`). Images come from main on 
 (the agent was archived) says so in its place. The Wall review tile shows "3 screenshots" next to the
 diff stat. Tests: `Review.test.tsx`, `Wall.test.tsx`, `e2e/evidence.spec.ts`.
 
+### Compare with design
+
+ADR 0041 amendment "Review compares with the design". When the agent's board card links a design
+([kanban-boards](kanban-boards.md#designs)), each screenshot gets **Compare with design** under its
+caption. It opens a dialog with the screenshot ("Built") and the design rendered by main at the
+screenshot's width ("Design v7": the design's version at render time), so both show at the same scale:
+
+- **Side by side** (the default): the two images in two equal columns, top-aligned, scrolling together.
+- **Overlay**: the design over the screenshot, revealed from the left up to a slider ("Design shown",
+  0 to 100%); the slider's own arrow keys, or ← / → anywhere in the dialog, move it by 5%.
+- A card with more than one design gets a **Design** picker (the first available one is chosen).
+- A linked design that was deleted says "The linked design was deleted."; one the board's project can no
+  longer see (another project, a repo design of an untrusted project) says "The linked design is not
+  visible to this project." Neither is ever sent to main to render.
+
+The list comes from `review.designs { agentId }` (the designs on the cards the agent is linked to, and its
+Autopilot card: available with title and version, deleted or hidden; whiteboards are left out). The image
+comes from `review.designShot { agentId, artifactId, width, page? }`, which main refuses for any design not
+linked on that agent's card (`DesignCompareService`, `services/design-compare.ts`), renders like
+`artifact_capture` (the same hidden window, the artifact's own CSP) and caches per design version, width
+and page. Code: `DesignCompare.tsx`; tests: `Review.test.tsx`, `design-compare.test.ts`. Telemetry:
+`review_design_compare_opened { mode }` on opening (side by side) and on each mode switch.
+
 ## Merge conflicts
 
 "If there's a conflict, send it back to the agent to solve, then I click Merge again" (2026-11-25).
