@@ -65,6 +65,13 @@ export interface DesignEditingOptions {
   reload?: () => void;
 }
 
+/** The element a style edit is about: its source reference when it has one, else its selector. */
+export interface StyleTarget {
+  src?: string;
+  selector: string;
+  page: string;
+}
+
 /** The element a structural edit is about, as the Layers panel knows it. */
 export interface StructureTarget {
   src?: string;
@@ -124,29 +131,48 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [meta.id],
   );
 
+  /**
+   * Style changes of any elements (the selection's fields, a canvas handle, Align on a flex container
+   * or on several positioned elements) as one step, shown in the frame at once. `shown`: the frame
+   * already shows them (a canvas gesture), so when nothing can be edited now it is put back instead.
+   * Returns whether the step was made.
+   */
+  const onTargets = useCallback(
+    (list: ReadonlyArray<{ target: StyleTarget; section: DesignEditSection; changes: StyleChange[] }>, opts?: { preview?: boolean; shown?: boolean }): boolean => {
+      const edits: PendingEdit[] = list.flatMap(({ target, section, changes }) =>
+        changes.map(([prop, value]): PendingEdit => ({
+          ...(target.src ? { src: target.src } : {}),
+          writable: writable(target.src),
+          selector: target.selector,
+          page: target.page,
+          kind: 'style',
+          prop,
+          value,
+          section,
+        })),
+      );
+      if (!edits.length) return false;
+      const blockedNow = live.current.blocked;
+      const ok = edits.every((e) => isAllowedStyle(e.prop, e.value));
+      if (blockedNow || !ok) {
+        if (opts?.shown) for (const m of undoMessages(useArtifactDrafts.getState().design[meta.id]?.steps ?? [], { edits })) post(m);
+        if (!opts?.preview) toast(blockedNow ?? 'That value cannot be used here.', blockedNow ? 'info' : 'warning');
+        return false;
+      }
+      for (const m of frameMessages(edits.map((edit) => ({ edit, value: edit.value })))) post(m);
+      if (!opts?.preview) record(edits);
+      return true;
+    },
+    [meta.id, post, record],
+  );
+
   const onStyle = useCallback(
     (section: DesignEditSection, changes: StyleChange[], opts?: { preview?: boolean }) => {
       const sel = live.current.selection;
       if (!sel || live.current.blocked) return;
-      const ok = changes.filter(([p, v]) => isAllowedStyle(p, v));
-      if (ok.length !== changes.length) {
-        if (!opts?.preview) toast('That value cannot be used here.', 'warning');
-        return;
-      }
-      const edits: PendingEdit[] = ok.map(([prop, value]) => ({
-        ...(sel.src ? { src: sel.src } : {}),
-        writable: writable(sel.src),
-        selector: sel.selector,
-        page: sel.page,
-        kind: 'style',
-        prop,
-        value,
-        section,
-      }));
-      for (const m of frameMessages(edits.map((edit) => ({ edit, value: edit.value })))) post(m);
-      if (!opts?.preview) record(edits);
+      onTargets([{ target: { ...(sel.src ? { src: sel.src } : {}), selector: sel.selector, page: sel.page }, section, changes }], opts);
     },
-    [post, record],
+    [onTargets],
   );
 
   /** The frame's text edited in place: a step, or (blocked) put back. */
@@ -337,5 +363,5 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onSave: () => onSave?.(),
     onAsk: () => void ask(),
   };
-  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onTargets, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
 }

@@ -44,6 +44,7 @@ import { isImeComposing } from '../../lib/ime';
 import { useDesignEditing } from './useDesignEditing';
 import { LayersPanel } from './LayersPanel';
 import { useLayers } from './useLayers';
+import { useCanvas } from './useCanvas';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
 export function CommentIcon({ size = 14, className }: { size?: number; className?: string }) {
@@ -311,9 +312,13 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   });
   const designRef = useRef(design);
   designRef.current = design;
+  // Move and resize on the canvas: the frame's handles, drags and multiple selection become direct edits.
+  const canvas = useCanvas({ selection, design });
+  const canvasRef = useRef(canvas);
+  canvasRef.current = canvas;
   // Layers panel: the page's tree, selected and restructured with the Select tool and the direct edits.
   const deselect = useCallback(() => setSelection(null), []);
-  const layers = useLayers({ open: layersOpen && pickable, onOpen: onLayersOpen, pickable, post, selection, onDeselect: deselect, page, map: sourceMap, design, tool, onTool });
+  const layers = useLayers({ open: layersOpen && pickable, onOpen: onLayersOpen, pickable, post, selection, multi: canvas.multi, onDeselect: deselect, page, map: sourceMap, design, tool, onTool });
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const saveRef = useRef(onSaveEdits);
@@ -334,6 +339,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         setSourceMap(m.map);
         setSelection(null);
         setMeasure(null);
+        canvasRef.current.reset();
         designRef.current.onPickerReady(m.page);
         layersRef.current.onReady();
         post({ type: 'oide-pick-mode', on: now === 'comment' });
@@ -386,6 +392,12 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         if (now === 'select') layersRef.current.onKey(m.action);
       } else if (m.type === 'oide-layers-toggle') {
         layersRef.current.toggle();
+      } else if (m.type === 'oide-canvas-edit') {
+        if (now === 'select') canvasRef.current.onEdit(m);
+      } else if (m.type === 'oide-canvas-reorder') {
+        if (now === 'select') canvasRef.current.onReorder(m);
+      } else if (m.type === 'oide-multi-selected') {
+        if (now === 'select' || m.items.length < 2) canvasRef.current.onMulti(m);
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setPage(m.page);
         setPicked(m);
@@ -406,6 +418,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     if (tool !== 'select') {
       setSelection(null);
       setMeasure(null);
+      canvasRef.current.reset();
       tracked.current = { select: false, measure: false };
     }
   }, [tool, pickable, post]);
@@ -514,7 +527,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         {commenting && pickable
           ? 'Click a part of the page to comment on it. Esc stops.'
           : selecting
-            ? 'Click an element to inspect and edit it, double-click text to change it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
+            ? 'Click an element to inspect and edit it; drag its handles to resize it or change its padding and gaps, drag it to reorder; Shift+click selects several; double-click text to change it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
             : drafting && pickable
               ? 'Previewing your unsaved changes.'
               : dirty
@@ -529,6 +542,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         onNav={nav}
         styles={styles}
         edit={design.edit}
+        {...(canvas.arrange ? { arrange: canvas.arrange } : {})}
         stylesTab={
           <StylesTab
             meta={meta}

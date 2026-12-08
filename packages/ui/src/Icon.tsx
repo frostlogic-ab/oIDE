@@ -423,6 +423,68 @@ const P = {
       <rect x="17" y="3" width="4" height="4" rx="1" />
     </>
   ),
+  /** Extra: align left edges (canvas Align). */
+  'align-left': (
+    <>
+      <path d="M4 3v18" />
+      <rect x="8" y="6" width="12" height="4" rx="1" />
+      <rect x="8" y="14" width="7" height="4" rx="1" />
+    </>
+  ),
+  /** Extra: align horizontal centres. */
+  'align-center': (
+    <>
+      <path d="M12 3v18" />
+      <rect x="5" y="6" width="14" height="4" rx="1" />
+      <rect x="8" y="14" width="8" height="4" rx="1" />
+    </>
+  ),
+  /** Extra: align right edges. */
+  'align-right': (
+    <>
+      <path d="M20 3v18" />
+      <rect x="4" y="6" width="12" height="4" rx="1" />
+      <rect x="9" y="14" width="7" height="4" rx="1" />
+    </>
+  ),
+  /** Extra: align top edges. */
+  'align-top': (
+    <>
+      <path d="M3 4h18" />
+      <rect x="6" y="8" width="4" height="12" rx="1" />
+      <rect x="14" y="8" width="4" height="7" rx="1" />
+    </>
+  ),
+  /** Extra: align vertical centres. */
+  'align-middle': (
+    <>
+      <path d="M3 12h18" />
+      <rect x="6" y="5" width="4" height="14" rx="1" />
+      <rect x="14" y="8" width="4" height="8" rx="1" />
+    </>
+  ),
+  /** Extra: align bottom edges. */
+  'align-bottom': (
+    <>
+      <path d="M3 20h18" />
+      <rect x="6" y="4" width="4" height="12" rx="1" />
+      <rect x="14" y="9" width="4" height="7" rx="1" />
+    </>
+  ),
+  /** Extra: distribute horizontally (equal spacing). */
+  'distribute-horizontal': (
+    <>
+      <path d="M3 4v16M21 4v16" />
+      <rect x="9" y="7" width="6" height="10" rx="1" />
+    </>
+  ),
+  /** Extra: distribute vertically (equal spacing). */
+  'distribute-vertical': (
+    <>
+      <path d="M4 3h16M4 21h16" />
+      <rect x="7" y="9" width="10" height="6" rx="1" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof P;

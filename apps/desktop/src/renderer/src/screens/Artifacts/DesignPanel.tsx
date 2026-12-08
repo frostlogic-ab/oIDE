@@ -19,7 +19,7 @@
  */
 import { useId, type KeyboardEvent, type ReactNode } from 'react';
 import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
-import { Button, cn } from '@oide/ui';
+import { Button, cn, Icon, type IconName } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { ClassChips, type ClassChipsProps } from './ClassChips';
 import { DesignEditor, type DesignEditorProps } from './DesignEditor';
@@ -28,6 +28,8 @@ import { trackDesignSelect } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { borderOf, colourLabel, cssHex, gapOf, isTransparent, selectionCss, selectionTailwind, sizeLabel } from './designInspect';
 import { textStyleFor, textStyleLabel, variablesForColour, type DesignStyles } from './model';
+import { ARRANGE_LABELS, ARRANGE_OPS, type ArrangeOp } from './arrangeModel';
+import type { ArrangeProps } from './useCanvas';
 
 /** Where the Select tool can step from the selection (`up` takes `levels`, for the breadcrumb). */
 export type SelectNav = 'parent' | 'child' | 'next' | 'prev' | 'up';
@@ -42,6 +44,8 @@ export interface DesignPanelProps {
   stylesTab?: ReactNode;
   /** Direct edits: the fields are editable (else the panel only shows values). */
   edit?: DesignPanelEdit;
+  /** Several elements selected (Shift+click): Align and Distribute. */
+  arrange?: ArrangeProps;
 }
 
 export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fonts' | 'swatches'> {
@@ -100,6 +104,52 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
 }
 
 const round = (n: number) => String(Math.round(n * 100) / 100);
+
+const ARRANGE_ICON: Record<ArrangeOp, IconName> = {
+  left: 'align-left',
+  center: 'align-center',
+  right: 'align-right',
+  top: 'align-top',
+  middle: 'align-middle',
+  bottom: 'align-bottom',
+  'distribute-horizontal': 'distribute-horizontal',
+  'distribute-vertical': 'distribute-vertical',
+};
+
+/**
+ * Align and Distribute for a multiple selection. An op that does not apply stays focusable with
+ * `aria-disabled` and its reason (title, and pressing it says it); one reason for all is shown.
+ */
+function ArrangeSection({ arrange, blocked }: { arrange: ArrangeProps; blocked?: string }) {
+  const reasons = [...new Set(ARRANGE_OPS.map((op) => arrange.off[op]).filter((r): r is string => !!r))];
+  const allOff = ARRANGE_OPS.every((op) => arrange.off[op]);
+  return (
+    <section aria-label="Align and distribute" className="px-3 py-2.5 border-b border-line flex flex-col gap-1.5">
+      <h3 className="m-0 text-[11.5px] font-semibold text-ink-2 uppercase tracking-[0.04em]">{arrange.count} selected</h3>
+      <div role="toolbar" aria-label="Align and distribute" className="flex flex-wrap items-center gap-1">
+        {ARRANGE_OPS.map((op, i) => {
+          const off = blocked ?? arrange.off[op];
+          return (
+            <button
+              key={op}
+              type="button"
+              aria-label={ARRANGE_LABELS[op]}
+              aria-disabled={off ? true : undefined}
+              title={off ? `${ARRANGE_LABELS[op]}: ${off}` : ARRANGE_LABELS[op]}
+              onClick={() => (blocked ? toast(blocked, 'info') : arrange.onArrange(op))}
+              className={cn('h-7 w-7 inline-flex items-center justify-center rounded-md border border-line-3 text-ink-2', off ? 'opacity-50 cursor-not-allowed' : 'hover:bg-raised hover:text-ink', i === 6 && 'ml-2')}
+            >
+              <Icon name={ARRANGE_ICON[op]} size={15} />
+            </button>
+          );
+        })}
+      </div>
+      {(blocked || allOff || reasons.length > 0) && (
+        <p className="m-0 text-[11.5px] leading-[1.45] text-ink-3">{blocked ?? (allOff ? reasons[0] : reasons.join(' '))}</p>
+      )}
+    </section>
+  );
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
@@ -190,7 +240,7 @@ const MEASURE_SIDES = [
   ['left', 'Left'],
 ] as const;
 
-export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit }: DesignPanelProps) {
+export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange }: DesignPanelProps) {
   const headingId = useId();
   const hintId = useId();
 
@@ -243,6 +293,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-auto">
+          {arrange && <ArrangeSection arrange={arrange} {...(edit?.blocked ? { blocked: edit.blocked } : {})} />}
           {sel.path.length > 0 && (
             <nav aria-label="Ancestors" className="px-3 pt-2.5">
               <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11.5px] font-mono">
