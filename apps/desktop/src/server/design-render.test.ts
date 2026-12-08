@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -95,6 +96,22 @@ const chromium = (() => {
   }
 })();
 
+/**
+ * Chromium's sandbox needs unprivileged user namespaces: as root it refuses to run sandboxed, and
+ * Ubuntu 23.10+ (GitHub's ubuntu-latest included) restricts them through AppArmor for any binary
+ * without its own profile ("No usable sandbox!"). There the test runs it as the Docker image does
+ * (`OIDE_WEB_CHROMIUM_SANDBOX=off`); what is checked here is the request routing and the dead proxy.
+ */
+const noSandbox = (() => {
+  if (process.platform !== 'linux') return false;
+  if (process.getuid?.() === 0) return true;
+  try {
+    return readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1';
+  } catch {
+    return false;
+  }
+})();
+
 /** Width and height from a PNG's IHDR. */
 function pngSize(png: Buffer): { width: number; height: number } {
   expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
@@ -130,17 +147,27 @@ describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
     return { url: `http://127.0.0.1:${(server!.address() as AddressInfo).port}/probe`, hits };
   }
 
+  /** What the renderer logged (warnings, Chromium's stderr): shown when a render fails. */
+  let logged: string[] = [];
+  const show = (out: unknown) => [JSON.stringify(out), ...logged].join('\n').slice(-4000);
+  const recording = {
+    ...silent,
+    debug: (...a: unknown[]) => void logged.push(a.map(String).join(' ')),
+    warn: (...a: unknown[]) => void logged.push(a.map((x) => (x instanceof Error ? (x.stack ?? x.message) : String(x))).join(' ')),
+  };
+
   function renderer(map: Record<string, ResolvedFile>, requested: string[], csp = artifactCsp()) {
+    logged = [];
     return createDesignRenderer({
       chromiumPath: chromium!,
-      noSandbox: process.platform === 'linux' && process.getuid?.() === 0,
+      noSandbox,
       resolve: async (url) => {
         requested.push(url);
         return map[url] ?? null;
       },
       csp: () => csp,
       hosts: () => [],
-      log: silent,
+      log: recording,
     });
   }
 
@@ -150,7 +177,7 @@ describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
     // A CSP that allows everything, so the request routing, the dead proxy (both checked above) and
     // Chromium's own local-network rules are what stand in the way.
     const out = await renderer(files(probe.url), requested, "sandbox allow-scripts; default-src * 'unsafe-inline'")({ url: 'oide-artifact://d1/index.html', width: 640, height: 400, fullPage: false, as: 'png' });
-    expect(out.ok, JSON.stringify(out)).toBe(true);
+    expect(out.ok, show(out)).toBe(true);
     if (!out.ok) return;
     expect(pngSize(out.data)).toEqual({ width: 640, height: 400 });
     expect(requested).toContain('oide-artifact://d1/site.css');
@@ -163,14 +190,14 @@ describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
     const probe = await probeServer();
     const render = renderer(files(probe.url, 1500), []);
     const full = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'png' });
-    expect(full.ok, JSON.stringify(full)).toBe(true);
+    expect(full.ok, show(full)).toBe(true);
     if (full.ok) {
       const { width, height } = pngSize(full.data);
       expect(width).toBe(500);
       expect(height).toBeGreaterThan(1500);
     }
     const pdf = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'pdf' });
-    expect(pdf.ok, JSON.stringify(pdf)).toBe(true);
+    expect(pdf.ok, show(pdf)).toBe(true);
     if (pdf.ok) expect(pdf.data.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(probe.hits).toEqual([]);
   }, 90_000);
