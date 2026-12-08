@@ -214,6 +214,14 @@ holders ([reliability](reliability.md#windows)).
 - `detectOverlaps(projectId, projectRepo, LiveWorktree[], { predict })` → `OverlapWarning[]`:
   pairwise intersection of changed files (`intersectChangedFiles`, case-folded on Windows/macOS),
   then `predictConflicts` on the two branches.
+- Agents see their peers ([ADR 0049](../../adr/0049-agents-see-their-peers.md)): main's `PeersService`
+  (`apps/desktop/src/main/services/peers.ts`) answers the `peers` MCP tool ([mcp-server](mcp-server.md))
+  for one agent: the other live branch agents of the same project (worktree exists, not archived, not in
+  the project folder; never reviewers, board planners or artifact agents, never another project), each
+  with its title, linked card title (the Autopilot card, else the first card it is linked to), status and
+  `changedFiles` against its base, uncommitted edits included, cut to 40 with the files the caller changes
+  too first (case-folded like `intersectChangedFiles`). Cheap on purpose: one diff per worktree, no
+  `predictConflicts`. File paths only, never diff contents.
 - `fetch(repo, { remote, prune, all })`, `pull(repo)` (`--ff-only`), `push(repo)` (sets upstream
   on first push). Also exported as `gitFetch/gitPull/gitPush` and `remote.*`. These are the only
   remote commands; only fetch runs without a click.
