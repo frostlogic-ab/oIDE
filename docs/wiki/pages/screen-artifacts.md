@@ -698,7 +698,10 @@ reload and Use theirs, an image as a data URL, Open on this page; a first retrie
 open; **live preview of unsaved design edits**: typing in Code sends `artifacts.previewDraft` once
 after the debounce and nothing for an edit undone before it, Preview loads the draft URL with "Previewing
 your unsaved changes." and Comment off (Select on), Save and Discard send the clear, the Files panel
-editor's file previews beside it and is dropped when its edits are discarded), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
+editor's file previews beside it and is dropped when its edits are discarded), `Preview.test.tsx` (`DesignFrame` on a draft: the draft URL asked for once, a reload per
+new draft that posts `oide-scroll-to` with the last `oide-scroll` once the new page's picker is ready,
+nothing for a page opened by a link, a page at the top or another window's messages, back to the saved
+URL when the draft is gone), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
 reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, cancel, files read and
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
 `apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
