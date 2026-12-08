@@ -1,6 +1,7 @@
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
 import { ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
-import { allowCaptureOrigin } from '../security/hardening.js';
+import { allowCaptureOrigin, blockExternalOpen } from '../security/hardening.js';
+import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { NO_NETWORK_PROXY } from '../security/proxy.js';
 import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
 
@@ -151,6 +152,62 @@ async function captureOnce(req: CaptureRequest, signal?: AbortSignal): Promise<C
 }
 
 function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+  return renderHidden(req, signal, {
+    session: ses,
+    guard: (wc, finish) => {
+      // hardening.ts lets this window navigate within its first origin only, and never opens the system browser.
+      allowCaptureOrigin(wc, first.origin);
+      guardCaptureContents(wc, first, () =>
+        finish({ ok: false, reason: 'refused', message: `The page tried to leave ${first.origin} (a redirect or navigation to another site or port), so oIDE cut the capture off. Capture a page that stays on your dev server.` }),
+      );
+    },
+    loadFailed: (code) => (code === -102 ? `Nothing answered at ${first.origin}. Start the dev server first, then capture again.` : `The page did not load (error ${code}).`),
+  });
+}
+
+/**
+ * `artifact_capture` (ADR 0041, amendment 2026-12-08): render a page of a design artifact,
+ * `oide-artifact://<id>/<page>`, as the design thumbnails do (`snapshotArtifactPage`): the default
+ * session, so the page is served by the same oide-artifact:// handler with the artifact's own CSP
+ * (`cspFor`: no network but the hosts the user allowed, `sandbox allow-scripts`), with the same hardened
+ * preferences. It may not navigate, open windows or reach the system browser. Main built the URL from
+ * the calling agent's own artifact (page-capture.ts); anything that is not an oide-artifact:// URL is refused.
+ */
+export function captureArtifactPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+  let url: URL;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return Promise.resolve({ ok: false, reason: 'refused', message: 'Not a page of an artifact.' });
+  }
+  if (url.protocol !== `${ARTIFACT_SCHEME}:`) return Promise.resolve({ ok: false, reason: 'refused', message: 'Not a page of an artifact.' });
+  const run = () =>
+    renderHidden({ ...req, url: url.href }, signal, {
+      guard: (wc) => {
+        blockExternalOpen(wc);
+        wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+        wc.on('will-navigate', (e) => e.preventDefault());
+        wc.on('will-redirect', (e) => e.preventDefault());
+        wc.on('will-attach-webview', (e) => e.preventDefault());
+      },
+      loadFailed: (code) => (code === -6 ? 'This page is not a file of the design (its current version).' : `The page did not load (error ${code}).`),
+    });
+  const next = captureChain.then(run, run);
+  captureChain = next.catch(() => undefined);
+  return next;
+}
+
+interface HiddenRender {
+  /** None: the default session (artifact pages, served by its oide-artifact:// handler). */
+  session?: Session;
+  /** Navigation and window rules of the page, set before it loads; `finish` ends the capture. */
+  guard(wc: WebContents, finish: (r: CaptureOutcome) => void): void;
+  /** The agent's sentence for a main-frame load error (a Chromium net error code). */
+  loadFailed(code: number): string;
+}
+
+/** Render `req.url` in a hidden, offscreen window and return a PNG of it within the evidence limits. */
+function renderHidden(req: CaptureRequest, signal: AbortSignal | undefined, how: HiddenRender): Promise<CaptureOutcome> {
   return new Promise<CaptureOutcome>((resolve) => {
     const win = new BrowserWindow({
       width: req.width,
@@ -161,7 +218,7 @@ function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: Abor
       focusable: false,
       paintWhenInitiallyHidden: true,
       enableLargerThanScreen: true,
-      webPreferences: { ...HIDDEN_PAGE_PREFERENCES, session: ses },
+      webPreferences: { ...HIDDEN_PAGE_PREFERENCES, ...(how.session ? { session: how.session } : {}) },
     });
     // Windows shrinks a new window to fit the display (`enableLargerThanScreen` is macOS only), so on a
     // small screen the page would render narrower than asked; a resize after creation is not clamped.
@@ -179,22 +236,18 @@ function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: Abor
       if (!win.isDestroyed()) win.destroy();
       resolve(r);
     };
-    const offOrigin = () =>
-      finish({ ok: false, reason: 'refused', message: `The page tried to leave ${first.origin} (a redirect or navigation to another site or port), so oIDE cut the capture off. Capture a page that stays on your dev server.` });
     const onAbort = () => finish({ ok: false, reason: 'error', message: 'The capture was cancelled.' });
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `The page did not load and settle within ${EVIDENCE_LIMITS.timeoutMs / 1000} seconds.` }), EVIDENCE_LIMITS.timeoutMs);
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    // hardening.ts lets this window navigate within its first origin only, and never opens the system browser.
-    allowCaptureOrigin(wc, first.origin);
-    guardCaptureContents(wc, first, offOrigin);
+    how.guard(wc, finish);
     wc.setAudioMuted(true);
     wc.on('render-process-gone', () => finish({ ok: false, reason: 'error', message: 'The page crashed while it was being captured.' }));
     wc.on('unresponsive', () => finish({ ok: false, reason: 'timeout', message: 'The page stopped responding.' }));
     wc.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
       if (!isMainFrame || code === -3) return; // -3: aborted (by a later load, or a navigation cut off above)
-      finish({ ok: false, reason: 'error', message: code === -102 ? `Nothing answered at ${first.origin}. Start the dev server first, then capture again.` : `The page did not load (error ${code}).` });
+      finish({ ok: false, reason: 'error', message: how.loadFailed(code) });
     });
     wc.once('did-finish-load', () => {
       setTimeout(() => void shoot(), SETTLE_MS);
@@ -222,7 +275,7 @@ function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: Abor
         finish({ ok: false, reason: 'error', message: 'The page could not be captured.' });
       }
     };
-    win.loadURL(first.href).catch(() => undefined); // failures arrive as did-fail-load (or the timeout)
+    win.loadURL(req.url).catch(() => undefined); // failures arrive as did-fail-load (or the timeout)
   });
 }
 

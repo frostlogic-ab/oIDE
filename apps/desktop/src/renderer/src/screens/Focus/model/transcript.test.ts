@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
-import { buildRows, eventsFor, groupByParent, lineDiff, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolMeta, type TranscriptRow } from './transcript';
+import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolMeta, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);
@@ -143,6 +143,18 @@ describe('subagent filtering by parentToolUseId', () => {
 });
 
 describe('helpers', () => {
+  it('finds the evidence id of a finished capture (capture_page, artifact_capture), for every CLI naming', () => {
+    const result = (content: string, isError = false) => ({ content, isError, seq: 2 });
+    const ok = result('{"ok":true,"id":"ev-0123456789abcdef01234567","width":390}\n[image]');
+    for (const name of ['mcp__oide__artifact_capture', 'mcp_oide_artifact_capture', 'mcp__oide__capture_page', 'mcp_oide_capture_page']) expect(captureShotId({ name, result: ok }), name).toBe('ev-0123456789abcdef01234567');
+    expect(captureShotId({ name: 'mcp__oide__artifact_capture', result: result(ok.content, true) })).toBeUndefined();
+    expect(captureShotId({ name: 'mcp__oide__artifact_capture' })).toBeUndefined();
+    expect(captureShotId({ name: 'mcp__other__artifact_capture', result: ok })).toBeUndefined();
+    expect(captureShotId({ name: 'mcp__oide__artifact_capture', result: result('{"id":"ev-../../x"}') })).toBeUndefined();
+    expect(toolLabel('mcp__oide__artifact_capture', {})).toBe('Capture the design');
+    expect(toolLabel('mcp__oide__capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
+  });
+
   it('labels tools as on the canvas', () => {
     expect(toolLabel('Bash', { command: 'npm run typecheck' })).toBe('Bash npm run typecheck');
     expect(toolLabel('Edit', { file_path: 'src/x.ts' })).toBe('Edit src/x.ts');
