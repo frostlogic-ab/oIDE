@@ -679,6 +679,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     project: (id) => projects.get(id),
     checks: (projectId) => checks.forProject(projectId),
     setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    // No `.oide/setup`: the base worktree's lockfile install runs instead, unless the project turned it off.
+    installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies,
     // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
     machine: { cpuLoad },
     // A hold that starts or ends: Autopilot evaluates at once (the next approved card starts, no restart), and

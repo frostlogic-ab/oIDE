@@ -37,6 +37,11 @@ export function countBucket(n: number): CountBucket {
   return '100+';
 }
 
+/** Where a Sketch was drawn: the prompt inputs that have Attach (components/SketchDialog.tsx). */
+export const SKETCH_SURFACES = ['agent_panel', 'focus', 'plan', 'spawn', 'wall', 'new_artifact'] as const;
+export const SketchSurface = z.enum(SKETCH_SURFACES);
+export type SketchSurface = z.infer<typeof SketchSurface>;
+
 export const DURATION_BUCKETS = ['<10s', '10s-1m', '1-5m', '5-15m', '15-60m', '1h+'] as const;
 export const DurationBucket = z.enum(DURATION_BUCKETS);
 export type DurationBucket = z.infer<typeof DurationBucket>;
@@ -793,6 +798,17 @@ export const TELEMETRY_EVENTS = {
       files: z.number().int().min(0).max(50),
     }),
   }),
+  sketch_attached: def({
+    from: 'renderer',
+    question:
+      'Do people draw what they mean (Sketch next to Attach) instead of describing it, where, how much do they draw, and do they go back to edit a sketch before sending?',
+    props: z.object({ surface: SketchSurface, elements: CountBucket, edited: z.boolean() }),
+  }),
+  sketch_discarded: def({
+    from: 'renderer',
+    question: 'How often is a started sketch thrown away (Discard after Esc or Cancel), and where?',
+    props: z.object({ surface: SketchSurface }),
+  }),
   file_search_used: def({
     from: 'main',
     question:
@@ -1066,6 +1082,12 @@ export const TELEMETRY_EVENTS = {
     question:
       'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
     props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
+  }),
+  design_select_used: def({
+    from: 'renderer',
+    question:
+      "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
+    props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
   }),
   board_changed: def({
     from: 'main',

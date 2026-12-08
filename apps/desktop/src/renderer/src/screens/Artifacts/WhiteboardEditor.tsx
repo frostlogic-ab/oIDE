@@ -13,6 +13,7 @@
  */
 import './excalidraw-env';
 import '@excalidraw/excalidraw/index.css';
+import './excalidraw-theme.css';
 import { useCallback, useMemo, useRef, type KeyboardEvent } from 'react';
 import {
   Excalidraw,

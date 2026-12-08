@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ArtifactMeta, ContextChip } from '@oide/protocol';
 import { Button, Chip, SegmentedControl, fieldClass } from '@oide/ui';
-import { AttachFileButton, useImagePreview, type AttachmentsState } from '../../../components/Attachments';
+import { AttachFileButton, SketchButton, useImagePreview, type AttachmentsState } from '../../../components/Attachments';
 import { attachmentBytes, attachmentName, formatSize, imageSrc } from '../../../lib/attachments';
 import { invokeOr } from '../../../lib/bridge';
 import { isImeComposing } from '../../../lib/ime';
@@ -25,7 +25,8 @@ function chipKey(c: ContextChip): string {
 /**
  * "Context: [Main window v2] [src/shell/StatusBar.tsx] [+ Artifact, file or URL]" under the goal.
  * `attachments`: screenshots and files pasted, dropped or picked for the goal, as chips in the same row
- * (images with a thumbnail; click one to preview it), plus the Attach file button; they go with the first message.
+ * (images with a thumbnail; click one to preview it, or a sketch to edit it), plus the Attach file and Sketch buttons;
+ * they go with the first message.
  */
 export function ContextChips({
   value,
@@ -78,10 +79,18 @@ export function ContextChips({
         ))}
         {attachments?.items.map(({ key, attachment: a }) => {
           const name = attachmentName(a);
+          // A sketch's thumbnail reopens the Sketch canvas (Edit sketch) instead of the preview.
+          const sketch = key in attachments.sketches;
           return (
             <Chip key={key} icon={a.kind === 'file' ? 'file' : undefined} onRemove={() => attachments.remove(key)} removeLabel={`Remove ${name}`} title={a.kind === 'file' ? a.path : name} className="max-w-[240px]">
               {a.kind === 'image' ? (
-                <button type="button" aria-label={`Preview ${name}`} onClick={() => preview.open(key)} className="inline-flex items-center gap-1.5 min-w-0 p-0 border-0 bg-transparent text-inherit cursor-zoom-in hover:text-link">
+                <button
+                  type="button"
+                  aria-label={sketch ? `Edit ${name}` : `Preview ${name}`}
+                  title={sketch ? 'Edit sketch' : undefined}
+                  onClick={() => (sketch ? attachments.openSketch(key) : preview.open(key))}
+                  className={`inline-flex items-center gap-1.5 min-w-0 p-0 border-0 bg-transparent text-inherit hover:text-link ${sketch ? 'cursor-pointer' : 'cursor-zoom-in'}`}
+                >
                   <img src={imageSrc(a)} alt="" className="w-4 h-4 rounded-[3px] object-cover" />
                   <span className="truncate">{name}</span>
                 </button>
@@ -102,6 +111,7 @@ export function ContextChips({
           {addLabel(kinds)}
         </button>
         {attachments && <AttachFileButton state={attachments} variant="pill" />}
+        {attachments && <SketchButton state={attachments} surface="spawn" variant="pill" />}
         {trailing}
       </div>
       {tip && (

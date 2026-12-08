@@ -174,7 +174,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     project's Spawn default mode from `settings.forProject`, else Settings' default mode, else Auto;
     the lead of the project's or the default focus preset, family aliases resolved through Settings ›
     Models › Model versions; a custom-model preset falls back to Opus); a composer ("What should
-    change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file). Sending starts the
+    change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file / **Sketch**, see
+    [Sketch](#sketch) below). Sending starts the
     agent. `needs_project` shows "Run the agent under" (a project select) with Start and Cancel,
     inline; `busy` (the artifact has 3 live conversations, or is being retrieved) reloads the agents
     list and toasts main's reason with "Your message is still here." A started conversation is selected.
@@ -204,7 +205,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
     `/compact` asks first; Shift+Tab cycles the mode). The panel is a size container, so the
     permission prompt stacks its buttons as it does in a narrow Focus.
-- **Point and comment** (`Comments.tsx`, Preview of a doc or design): **Comment** (speech-bubble
+- **Point and comment** (`Comments.tsx`, Preview of a doc or design): **Comment** (C; speech-bubble
   icon and text, `aria-pressed`) on the pane's toolbar. While on, the preview has an accent border,
   a line says what to do, and Esc (or Esc inside the frame) turns it off instead of closing the
   Viewer. A pick opens a small form at that point ("What should change here?", where it points and
@@ -213,7 +214,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   - *Design*: the frame draws the numbered markers (the screen sends it the pins of the page it is
     on). Disabled, with the reason as its description, when main does not serve the preview (the
     `srcdoc` fallback runs no scripts: past versions, the dev mock without a URL) or for a React
-    notice: "Comments need the live preview, which the desktop app serves for the saved version."
+    notice: "Comments and Select need the live preview, which the desktop app serves for the saved version."
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
@@ -224,9 +225,49 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     ticked ones with whatever is typed in the composer as one text message (`buildFeedbackMessage`);
     with no agent yet it starts one with that text. Sent pins are removed; unsent ones stay while
     oIDE runs (in memory, per artifact, `feedbackStore.ts`), also after closing the Viewer.
+- **Select and Design panel** (design Preview only): see [below](#select-and-design-panel).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
   lines" count. Whiteboard JSON is pretty-printed first so the diff is per property.
+
+### Select and Design panel
+
+A Figma-style inspector for designs, and the first piece of direct editing (read-only for now).
+
+- **Tool switch** (`PreviewToolSwitch`, `Comments.tsx`): **Select (V) | Comment (C)** on the Preview
+  toolbar, a group of two `aria-pressed` toggles with their key (`aria-keyshortcuts`). Select is offered
+  for designs only (a doc has Comment alone). At most one tool is on: turning one on turns the other
+  off; a click on the tool that is on, Esc (in the screen or inside the frame), or leaving Preview
+  returns to the plain preview. V and C are keymap actions (`artifacts.selectTool`,
+  `artifacts.commentTool`, rebindable; not while typing); pressed inside the frame while a tool is on,
+  the picker posts `oide-tool`. Both need the live preview main serves (disabled with the reason
+  otherwise).
+- **In the frame** (the picker, [artifacts.md](artifacts.md)): hover outlines the element; a click
+  selects it (accent box, and a size label "320 × 48" under it; above it when there is no room).
+  Enter selects the first child, Shift+Enter the parent, Tab / Shift+Tab the next / previous sibling
+  (Tab is left to the browser when there is no sibling, so focus can still leave the frame). With a
+  selection, holding **Alt** over another element draws red distance lines with their px values
+  (gaps when the two are apart, insets when one holds the other) until Alt is released.
+- **Design panel** (`DesignPanel.tsx`, a `ResizableAside` right of the preview, panel id
+  `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do.
+  With a selection: the ancestors as a breadcrumb (`nav` "Ancestors", each a button that selects that
+  ancestor, the selection last with `aria-current`), then the selection (its selector and text) as a
+  focusable group where Enter, Shift+Enter, Tab and Shift+Tab move the selection as in the frame.
+  Sections, read-only: **Layout** (W, H, display, position, flex direction / wrap, justify, align, gap,
+  grid columns / rows, and margin › border › padding › content as a box diagram, `role="img"` with the
+  numbers in its label), **Text** (when the element has text: font, size, weight, line height, letter
+  spacing, align, colour), **Fill** (background colour, gradient), **Stroke** (width, style, colour),
+  **Radius**, **Effects** (box shadow), **Opacity**; while Alt measures, **Distance** (the element measured to and the px up / right / down / left) comes first, under the selection.
+  Colours show a swatch and hex (`designInspect.ts` `cssHex`; the swatch is painted from the parsed hex
+  only, never from the frame's string, so a value can never load anything). **Copy CSS** (a comment
+  naming the selector, then the non-default declarations, colours in hex) and **Copy as Tailwind** (the
+  closest default-theme classes: spacing scale, `text-2xl`, `font-semibold`, `leading-8`, `rounded-xl`,
+  arbitrary values such as `w-[640px]` or `text-[#7AA2F7]` otherwise; best effort) write to the clipboard.
+- Coordinates: the frame draws every overlay itself in its own CSS pixels and W / H come from the
+  element's box, so they hold at every preview size (the sizes card maps the frame's coordinates through
+  its scale for anything the screen draws over it).
+- Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
+  [telemetry.md](telemetry.md)).
 
 ### Header (`ArtifactHeader.tsx`)
 
@@ -422,12 +463,57 @@ is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot
 `artifacts.designCards` and `cardId` on the artifacts route. The artifact agent
 added `artifacts.startAgent`, `agents.setModel` (and the `model-changed` event), `artifactId` and
 `effort` on `AgentSummary`, `workIn: 'artifact-folder'` and `PreviewPickerMessage` (main side and
-the picker script: [artifacts.md](artifacts.md)); moving artifact agents off the Wall added the
+the picker script: [artifacts.md](artifacts.md)); the Select tool added `PreviewSelected`,
+`PreviewMeasure`, `PreviewSelectStyle`, `PreviewTool` and the `oide-measure-end` / `oide-tool` messages
+to it; moving artifact agents off the Wall added the
 `artifacts.openRequested` event (main → the window used last). Telemetry ([telemetry.md](telemetry.md)):
 retrieval and `artifact_agent_started` are observed in main; the renderer reports
 `artifact_agent_message` (`lib/telemetry.ts` `trackArtifactAgentMessage`) for each message to an
 artifact agent from this panel: `kind`, `feedback` (number of comments sent with it, 0 for a plain
 message) and `has_text` (whether the user typed text), never the text or the comments.
+
+## Sketch
+
+**Sketch** (pencil icon, `aria-label="Sketch"`, tooltip "Sketch: draw something and attach it as an image")
+sits next to Attach file in the Agent panel composer, and in every other prompt input with Attach: Focus's
+composer, the Wall question reply, Spawn's context row (dashed pill "Sketch") and Plan with an agent (pill
+next to "Add image"). It is `SketchButton` in `components/Attachments.tsx`, with the same `AttachmentsState`;
+it is off when Attach is, and at 10 attachments (the reason is its tooltip). The quickest way to say what a
+screen should look like: boxes, arrows, a few labels, sent as an image like a pasted screenshot.
+
+- **The canvas** (`components/SketchDialog.tsx`, a lazy chunk; Excalidraw itself stays in its own lazy chunk,
+  shared with the whiteboard editor): a modal about 90% of the window (at least 640 x 480) with the embedded
+  Excalidraw as in the whiteboard editor (dark theme on the oIDE tokens from `excalidraw-theme.css`, bundled
+  fonts through `excalidraw-env.ts`, `keepKeysInEditor` so app shortcuts do not fire; no AI, embeds, file
+  open/save, image export, and the library trigger hidden). Footer: **Attach sketch** (primary,
+  Ctrl/Cmd+Enter; off with "Draw something first." while the canvas is empty) and **Cancel**.
+- **Closing**: Esc (from the footer, or in the canvas when Excalidraw has nothing to cancel: no selection,
+  tool, menu or text being edited) and Cancel close at once when nothing is drawn; with a drawing they ask
+  "Discard this sketch?" (**Keep drawing** / **Discard**). Editing, "Discard these changes?" asks only when
+  the scene changed, and the attachment stays as it was. A press on the scrim never closes it.
+- **Export** (`lib/sketch.ts`): Excalidraw's `exportToBlob` (PNG through a canvas, no WebAssembly) of every
+  element, 24 px padding, on white whatever the canvas theme (dark lines on light read best for the model),
+  at twice the scene size for small drawings and at most 2000 px on the long side; an export over
+  `ATTACHMENT_LIMITS.imageBytes` is exported again smaller (`shrinkFactor`, a few tries, then an error in the
+  footer). It becomes an `ImageAttachment` named `sketch.png` (then `sketch-2.png`, …) added through
+  `AttachmentsState.putSketch`, so `withinLimits`, the tray and sending work as for any image.
+- **Edit again**: the state keeps each sketch's Excalidraw scene (`sketches`, by item key) in memory only. In
+  the tray a sketch's thumbnail and its **Edit sketch** button (pencil; Spawn's chip: the thumbnail) reopen the
+  dialog on that scene; Attach sketch replaces the image in place (same key and name, still one attachment).
+  Removing the attachment, or sending the message, forgets the scene. Nothing is written to disk or the store.
+- `SketchButton` hosts the dialog, portaled to `<body>` but still inside the prompt input in the React tree.
+  Its events end at `SKETCH_BOUNDARY` (clicks, presses, keys, focus, paste, drop, …): otherwise a click on
+  the dialog would reach the host (a Wall tile opens Focus on a click and the drawing is lost) and a paste
+  would attach to the message behind it. Only React's bubbling ends there (`isPropagationStopped`); the
+  native event still reaches window and document, where Excalidraw and its popovers listen.
+- Telemetry: `sketch_attached` (surface, element count bucket, `edited`) and `sketch_discarded` (surface);
+  never the image or the scene ([telemetry](telemetry.md)).
+- Tests: `components/SketchDialog.test.tsx` (Excalidraw stubbed), `lib/sketch.test.ts` (sizing helper), one
+  "Sketch next to Attach" assertion in each surface's test, and the e2e in `e2e/artifacts.spec.ts` (draw a
+  rectangle in a design's Agent panel; the tray's thumbnail is dark lines on white; no CSP violations or
+  failed font loads).
+- Bundle: the Artifacts chunk grows 0.4 kB; `SketchDialog` is 10.5 kB; the shared `Attachments` chunk
+  (16.8 kB) is now part of the first-load `index` chunk (+17 kB there, about the same in total).
 
 ## Excalidraw, CSP and bundle
 
@@ -480,6 +566,16 @@ message) and `has_text` (whether the user typed text), never the text or the com
   pane's toolbar instead of tabs in the header.
 
 ## Tests
+
+Select and Design panel: `artifact-preview.test.ts` runs the picker in a jsdom page (select mode posts
+`oide-selected` with the box, box model and computed values of a styled element, and it parses; Enter /
+Shift+Enter / Tab / Shift+Tab and `oide-select-nav` step through the tree; Alt-hover posts the
+distances, Alt up ends them; Esc, V / C; nothing is posted while no tool is on, nor for a message from
+another window). `AgentPanel.test.tsx` › "Select and Design panel": a selection from another window or
+malformed is ignored, the panel shows W / H, font size and colour, measure distances, Shift+Enter and
+the breadcrumb send `oide-select-nav` to the frame, Copy CSS / Copy as Tailwind write the expected
+text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-tool` switch tools.
+`designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
 
 `AgentPanel.test.tsx`: the View switch opens on Preview and moves to Code and back with the arrow
 keys and Home (and is remembered), hide / show the panel; starting the agent (intro, mode and model
