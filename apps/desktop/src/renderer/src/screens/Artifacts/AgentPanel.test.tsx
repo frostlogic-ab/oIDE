@@ -564,7 +564,10 @@ describe('Several conversations at once (the switcher)', () => {
     expect(calls('agents.stop')).toEqual([]);
     expect(calls('agents.archive')).toEqual([]);
     expect(tab(/^New conversation$/).getAttribute('aria-selected')).toBe('true');
-    const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    // The draft tab has no ×; the live ones keep theirs.
+    expect(within(panel()).queryByRole('button', { name: 'End New conversation' })).toBeNull();
+    expect(within(panel()).getAllByRole('button', { name: /^End / })).toHaveLength(2);
+    const box =within(panel()).getByLabelText('Message a new agent for this artifact');
     fireEvent.change(box, { target: { value: 'Add a FAQ' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
@@ -579,14 +582,15 @@ describe('Several conversations at once (the switcher)', () => {
     );
   });
 
-  it("End conversation (the tab's menu) moves it to History without Archived; Undo brings it back as a live tab", async () => {
+  it("a tab's × ends it (to History without Archived) without selecting it first; Undo brings it back as a live tab", async () => {
     two();
     await open(/Pricing page/);
-    fireEvent.click(tab(/Make the prices bigger/));
-    fireEvent.click(
-      within(panel()).getByRole('button', { name: 'Conversation menu: Make the prices bigger' }),
-    );
-    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    // No ⋯ menu box next to the tabs any more: only the tabs and New conversation.
+    expect(within(panel()).queryByRole('button', { name: /Conversation menu/ })).toBeNull();
+    expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+    const close = within(panel()).getByRole('button', { name: 'End Make the prices bigger' });
+    expect(close.title).toBe('End conversation: it goes to History; you can continue it later.');
+    fireEvent.click(close);
     await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'chat' }]));
     expect(calls('agents.stop')).toEqual([]);
     await waitFor(() => expect(tabs().map((t) => t.textContent)).toEqual(['Rework the hero, Running']));
@@ -616,8 +620,9 @@ describe('Several conversations at once (the switcher)', () => {
   it('End conversation on one that works asks to stop it first, then stops and ends it', async () => {
     two();
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation menu: Rework the hero' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    const close = within(panel()).getByRole('button', { name: 'End Rework the hero' });
+    expect(close.title).toMatch(/^End conversation: stops its turn first\./);
+    fireEvent.click(close);
     const dialog = await screen.findByRole('dialog', { name: 'Stop it and end the conversation?' });
     expect(calls('agents.stop')).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and end the conversation' }));
@@ -627,11 +632,38 @@ describe('Several conversations at once (the switcher)', () => {
     ).toEqual(['agents.stop', 'agents.archive']);
   });
 
+  it('a middle click on a tab ends it like its × (no autoscroll): at once when idle, Stop first while it works', async () => {
+    two();
+    await open(/Pricing page/);
+    const middle = (el: HTMLElement) => {
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 });
+      fireEvent(el, down);
+      expect(down.defaultPrevented).toBe(true);
+      fireEvent.mouseUp(el, { button: 1 });
+      fireEvent(el, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+    };
+    // A right click (button 2) on a tab ends nothing.
+    fireEvent(tab(/Make the prices bigger/), new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 2 }));
+    expect(calls('agents.archive')).toEqual([]);
+    // Working: Stop first.
+    middle(tab(/Rework the hero/));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop it and end the conversation?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Stop it and end the conversation?' })).toBeNull());
+    expect(calls('agents.stop')).toEqual([]);
+    expect(calls('agents.archive')).toEqual([]);
+    // Idle: it ends at once, and the selection does not move to it.
+    middle(tab(/Make the prices bigger/));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'chat' }]));
+    expect(calls('agents.stop')).toEqual([]);
+    await waitFor(() => expect(tabs().map((t) => t.textContent)).toEqual(['Rework the hero, Running']));
+    expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('the last conversation ended: the panel is ready for a new one', async () => {
     withAgent({ status: 'done' });
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation menu: Edit Pricing page' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'End Edit Pricing page' }));
     await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
     expect(await within(panel()).findByLabelText('Message a new agent for this artifact')).toBeTruthy();
     expect(within(panel()).queryByRole('tablist')).toBeNull();

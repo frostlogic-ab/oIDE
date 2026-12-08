@@ -1220,8 +1220,10 @@ allow it, no model picker for a custom model, Stop; several conversations: the s
 status (newest selected), switching shows each one's transcript, mode and composer and a message goes to
 the selected one only, Ctrl+Alt+← / → and ← / → on a tab, the needs-you mark on a tab not selected and a
 notification (`artifacts.openRequested`) selecting it with its prompt, New conversation alongside (selected,
-then off at the cap with the reason), End conversation (no "Archived" or "Wall"; Undo brings it back as a
-live tab; asks to stop one that works; the last one ended leaves the first-message composer), History with
+then off at the cap with the reason; the draft tab has no ×), End conversation by a tab's × or a middle
+click (no `Conversation menu` button; the × does not select the tab first; no "Archived" or "Wall"; Undo
+brings it back as a live tab; asks to stop one that works; a right click ends nothing; the last one ended
+leaves the first-message composer), History with
 live ones on top (opening one selects its tab), Continue alongside (nothing ends) and off at the cap; point
 and comment: a pick from the frame's own
 window opens the form while picks from another source or malformed messages are ignored, two pins
