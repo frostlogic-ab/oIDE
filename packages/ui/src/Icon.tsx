@@ -375,6 +375,54 @@ const P = {
       <path d="M8 8.5h8M8 12h5" />
     </>
   ),
+  /** Extra: the Layers panel (stacked sheets). */
+  layers: (
+    <>
+      <path d="M12 3l9 5-9 5-9-5z" />
+      <path d="M3 13l9 5 9-5" />
+    </>
+  ),
+  /** Extra: hidden in the preview (Layers). */
+  'eye-off': (
+    <>
+      <path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.8M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" />
+    </>
+  ),
+  /** Extra: a frame or section (Layers row). */
+  frame: (
+    <>
+      <path d="M7 3v18M17 3v18M3 7h18M3 17h18" />
+    </>
+  ),
+  /** Extra: a text layer. */
+  text: (
+    <>
+      <path d="M5 6V4h14v2M12 4v16M9 20h6" />
+    </>
+  ),
+  /** Extra: a button layer. */
+  button: (
+    <>
+      <rect x="3" y="7" width="18" height="10" rx="3" />
+      <path d="M8 12h8" />
+    </>
+  ),
+  /** Extra: a field layer (input). */
+  input: (
+    <>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M7 9.5v5" />
+    </>
+  ),
+  /** Extra: an SVG layer (vector). */
+  vector: (
+    <>
+      <path d="M5 19C8 9 16 15 19 5" />
+      <rect x="3" y="17" width="4" height="4" rx="1" />
+      <rect x="17" y="3" width="4" height="4" rx="1" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof P;
