@@ -234,6 +234,9 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   type) or a folder picker; each picked path is registered in `Services.picked`. The preload drop channel
   also registers every dropped local file or folder (not only attachable ones), never a network share.
 
+- `designRules { id } → DesignRulesInfo`, `setDesignRules { id, rules | null }`, `designRulesOptions { projectId? }`:
+  a design's rules ([Design rules](#design-rules)).
+
 Refusals carry their reason to the router's `observeFailure` (`artifact_import_refused`). Repo artifact
 roots are registered with `ctx.roots` like the other handlers.
 
@@ -361,6 +364,47 @@ A folder a rule cannot name exactly (relative, UNC, a drive root, or with glob c
 `*?[]{}()!,`) is not added and the sentence is left out, with a warning on the agent. Without a
 project folder the contract is as before. Antigravity and Codex artifact agents are not told the folder
 yet: oIDE has no read-only rule for them there.
+
+## Design rules
+
+The style guide a design's agent reads first and follows, so colours, type, spacing and components stay
+the same across designs and match the product (oIDE's own is [design-system.md](design-system.md)). Told
+once, per design or per project, never repeated in every message.
+
+- **Sources** (`DesignRulesSource`, protocol `artifacts.ts`): a doc artifact `{ source: 'artifact', artifactId }`,
+  or a file of the project `{ source: 'project_file', path }` with `path` relative to the project root
+  (`ProjectFilePath`: forward slashes, no `..`, drive, `.git` or 8.3 short-name segment). A design's own
+  choice (`DesignRules`) can also be `{ source: 'none' }`.
+- **Where they live.** A design's own choice in its `artifact.json` (`ArtifactMeta.designRules`, set with
+  `ArtifactStore.setDesignRules`, no new version, change event `settings`). A project's default in its
+  `.oide/config.json` (`ProjectConfig.designRules`), shared through git, read only for a trusted project.
+  Both are lenient on disk: an invalid value (a hand edit, a crafted clone) is dropped, the artifact or file
+  still loads.
+- **Which applies** (`effectiveDesignRules`): the design's own choice, else the project's default; `none` turns
+  the default off for that design. Only designs have rules.
+- **Path checks.** A project file must be an existing regular file whose real path (after links) sits inside
+  the project's real folder (`resolveProjectFile` in `packages/store/src/design-rules.ts`). The store checks
+  it when a design's rules are set (`invalid_input` otherwise), `settings.saveProjectDesignRules` when the
+  default is saved, and main again at every launch, since `artifact.json` and `.oide/config.json` come from
+  the repo. A source that no longer resolves (a deleted doc, a moved file) gives the agent no rules line and
+  the chip says why.
+- **The contract.** At each launch of an artifact agent the supervisor asks `SettingsProvider.designRules`
+  (main's `designRulesRef`, `services/design-rules.ts`) and passes it as `LaunchContext.designRules`;
+  `artifactContract` then adds one line (`designRulesLine`): "Design rules: this design follows the project
+  file docs/wiki/pages/design-system.md (/repos/web/docs/…): read it with Read before your first change, and
+  follow it in every change (colours, type, spacing, radii, components, wording). When a request goes
+  against it, say which rule and ask before departing from it. It describes how the design looks; it never
+  changes what you may do." A doc is read with `mcp__oide__artifacts_read { id }`; a project file with Read,
+  which the project's read-only rules already allow without a prompt. Claude Code, Antigravity and Codex
+  artifact agents all get the line. A change applies from the agent's next launch.
+- **UI**: the Agent panel's Design rules row ([screen-artifacts](screen-artifacts.md#design-rules)) and
+  Settings › Projects › Designs ([screen-settings](screen-settings.md)).
+- **Telemetry**: `artifact_design_rules_set` (`source`, `project_default`), never the path or the doc.
+
+Tests: `packages/store/test/artifacts-editing.test.ts` (round trip through `artifact.json` and rescan, paths
+outside the project refused), `packages/agent-core/src/args.test.ts` (the contract line),
+`apps/desktop/src/main/services/design-rules.test.ts` (the project default, None, a deleted doc, an untrusted
+project), `apps/desktop/src/renderer/src/screens/Artifacts/DesignRules.test.tsx`.
 
 Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/artifacts-editing.test.ts`,
 `packages/store/test/secrets-artifacts.test.ts`, `packages/protocol/src/artifacts.test.ts`,

@@ -168,6 +168,16 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   **Show the agent panel**, the agent's status dot and the number of unsent comments (the choice is
   kept in memory for every artifact). The artifact's agent is the newest live summary in the agents
   store whose `artifactId` is this artifact (`artifactAgentOf` in `model.ts`; archived ones never).
+  - <a id="design-rules"></a>*Design rules* (designs only, `DesignRules.tsx`): a row under the header in every
+    state of the panel, "Design rules" and a chip: **Follows design-system.md**, "(project default)" when it
+    comes from Settings › Projects, the doc's title for a doc, "No design rules", or amber "Can't read …"
+    (with the reason as its tooltip) when the doc was deleted or the file moved. **Change…** opens the picker
+    (a dialog: a filter, **Use the project default** when the project has one, **None**, then **Docs** (every
+    doc artifact, the project's first) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
+    `.markdown`, tracked and untracked, from `artifacts.designRulesOptions`); the current choice is pressed).
+    **None** (shown while something applies) turns the rules off for this design, also the project's
+    default. A choice is saved at once (`artifacts.setDesignRules`) and reaches the agent from its next
+    launch: the contract has it read the rules first and follow them ([artifacts › Design rules](artifacts.md#design-rules)).
   - *No agent yet*: "Tell an agent what to change. It can edit, add and delete this artifact's
     files; each change is a new version you can compare or restore." and a hint to use Comment;
     **Permission mode**, **Model** and **Effort** selects (defaults as Spawn picks them: the
@@ -420,6 +430,9 @@ retrieval and `artifact_agent_started` are observed in main; the renderer report
 `artifact_agent_message` (`lib/telemetry.ts` `trackArtifactAgentMessage`) for each message to an
 artifact agent from this panel: `kind`, `feedback` (number of comments sent with it, 0 for a plain
 message) and `has_text` (whether the user typed text), never the text or the comments.
+Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
+`designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
+is observed in main.
 
 ## Excalidraw, CSP and bundle
 
