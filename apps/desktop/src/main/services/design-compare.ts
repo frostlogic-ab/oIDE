@@ -1,5 +1,6 @@
 import { EVIDENCE_LIMITS, cardDesigns, cardRefOfGoal, isSafeArtifactPath, pageFromCaption, type ArtifactFile, type ArtifactMeta, type DesignShot, type KanbanBoard, type ReviewDesign } from '@oide/protocol';
 import { DESIGN_PAGE, designPageUrl } from './artifact-capture.js';
+import { withoutSourceMap } from './artifact-scheme.js';
 import { pngSize, type CapturePageFn } from './page-capture.js';
 
 /**
@@ -187,7 +188,8 @@ export class DesignCompareService {
     const w = Math.round(Math.min(EVIDENCE_LIMITS.maxWidth, Math.max(EVIDENCE_LIMITS.minWidth, width)));
     let url: string;
     try {
-      url = await designPageUrl(this.d, meta, page);
+      // A picture: served without the source map (ADR 0046).
+      url = withoutSourceMap(await designPageUrl(this.d, meta, page));
     } catch (err) {
       throw new DesignCompareError((err as Error).message, 'invalid_input');
     }

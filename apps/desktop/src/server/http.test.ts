@@ -221,7 +221,8 @@ describe('web server: static files', () => {
     expect(asked).toEqual(['abc']);
     expect(res.headers.get('content-security-policy')).toContain('img-src https://img.example.com');
     expect(res.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts; /);
-    expect(await res.text()).toContain('<head><script src="/__oide/net.js"></script>');
+    // The network reporter right after <head> (which carries its source map, ADR 0046).
+    expect(await res.text()).toContain('<head data-oide-src="index.html:6"><script src="/__oide/net.js"></script>');
     const js = await fetch(`${base}/__oide/net.js`);
     expect(js.status).toBe(200);
     expect(await js.text()).toContain('oide-blocked-host');

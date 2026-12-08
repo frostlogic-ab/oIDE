@@ -3,6 +3,8 @@ import { isReactEntry, safeEntry, type ArtifactStore } from '@oide/store';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { ARTIFACT_SCHEME, artifactMimeOf, fileInsideFolder, resolveArtifactUrl } from './core.js';
+import { SOURCE_MAP_PARAM, withoutSourceMap } from './artifact-scheme.js';
+import { withSourceMap, type SourceMapState } from './design-source-map.js';
 
 /**
  * React designs (ADR 0013). A claude.ai design is usually a React component (`App.jsx`), which a
@@ -23,7 +25,9 @@ export const VERSION_PREFIX = '__oide/v/';
 export const REACT_RUNTIME_PATH = '__oide/react-runtime.js';
 /** The point-and-comment picker, loaded by every HTML page main serves (see PICKER_SOURCE). */
 export const PICKER_PATH = '__oide/picker.js';
-const PICKER_TAG = `<script src="/${PICKER_PATH}"></script>`;
+/** The picker tag; `data-oide-map` tells it whether the page carries the source map (ADR 0046). */
+const pickerTag = (map: SourceMapState) => `<script src="/${PICKER_PATH}" data-oide-map="${map}"></script>`;
+export { SOURCE_MAP_PARAM } from './artifact-scheme.js';
 /** The network reporter, loaded first by every HTML page main serves (see NET_SOURCE). */
 export const NET_PATH = '__oide/net.js';
 const NET_TAG = `<script src="/${NET_PATH}"></script>`;
@@ -119,6 +123,11 @@ export const PICKER_SOURCE = String.raw`(function () {
   var STYLE_KEYS = ['display', 'position', 'width', 'height', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'gridTemplateColumns', 'gridTemplateRows', 'rowGap', 'columnGap', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'color', 'backgroundColor', 'backgroundImage', 'borderStyle', 'borderColor', 'borderRadius', 'boxShadow', 'opacity'];
   var pins = [];
   var marks = [];
+  // Whether this page carries the source map (ADR 0046): 'on', 'off' (a thumbnail or capture) or
+  // 'too-large' (served without it). Read once, from this script's own tag.
+  var me = document.currentScript;
+  var map = String((me && me.getAttribute('data-oide-map')) || 'off');
+  if (map !== 'on' && map !== 'too-large') map = 'off';
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
   function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
   function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
@@ -148,6 +157,16 @@ export const PICKER_SOURCE = String.raw`(function () {
       el = p;
     }
     return parts.join(' > ').slice(0, 500);
+  }
+  // Where the element comes from in the design's files, and how many elements share that source
+  // (a React element made in a loop). Never part of a selector: pins and CSS stay source-free.
+  function srcOf(el) {
+    var v = el.getAttribute('data-oide-src');
+    if (!v || v.length > 600) return null;
+    var n = 0;
+    var all = document.querySelectorAll('[data-oide-src]');
+    for (var i = 0; i < all.length; i++) if (all[i].getAttribute('data-oide-src') === v) n++;
+    return { src: v, instances: Math.max(1, n) };
   }
   function textOf(el) { return String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300); }
   function layer(css) {
@@ -200,7 +219,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     swallow(e);
     if (selOn) { selectEl(el); return; }
     var r = el.getBoundingClientRect();
-    post({ type: 'oide-picked', selector: selectorOf(el), tag: el.tagName.toLowerCase().slice(0, 40), text: textOf(el), page: page(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: { w: window.innerWidth || 1, h: window.innerHeight || 1 } });
+    var m = { type: 'oide-picked', selector: selectorOf(el), tag: el.tagName.toLowerCase().slice(0, 40), text: textOf(el), page: page(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: { w: window.innerWidth || 1, h: window.innerHeight || 1 } };
+    var s = map === 'on' ? srcOf(el) : null;
+    if (s) { m.src = s.src; m.instances = s.instances; }
+    post(m);
   }
   function editable(el) { return !!(el && el.nodeType === 1 && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))); }
   function onKey(e) {
@@ -279,13 +301,17 @@ export const PICKER_SOURCE = String.raw`(function () {
     var path = [];
     for (var p = parentOf(el); p && path.length < 12; p = parentOf(p)) path.unshift({ tag: tagOf(p), label: labelOf(p) });
     var r = el.getBoundingClientRect();
-    return {
+    var info = {
       type: 'oide-selected', selector: selectorOf(el), tag: tagOf(el), text: textOf(el), page: page(),
       rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: { w: window.innerWidth || 1, h: window.innerHeight || 1 },
       box: { margin: sides(cs, 'margin', ''), padding: sides(cs, 'padding', ''), border: sides(cs, 'border', 'Width') },
       style: style, path: path,
       nav: { parent: !!parentOf(el), child: !!firstChild(el), prev: !!sibling(el, false), next: !!sibling(el, true) }
     };
+    // Where it comes from (ADR 0046), for direct edits; never part of the selector or the CSS.
+    var s = map === 'on' ? srcOf(el) : null;
+    if (s) { info.src = s.src; info.instances = s.instances; }
+    return info;
   }
   function selectEl(el) {
     if (!usable(el)) return;
@@ -657,14 +683,15 @@ export const PICKER_SOURCE = String.raw`(function () {
   window.addEventListener('resize', reposition);
   // React designs render after load: draw the pins again once the page has settled.
   window.addEventListener('load', function () { setTimeout(drawPins, 300); });
-  post({ type: 'oide-picker-ready', page: page() });
+  post({ type: 'oide-picker-ready', page: page(), map: map });
 })();
 `;
 
 /** An HTML page with the picker added (before the last `</body>`, else at the end). */
-export function withPicker(html: string): string {
+export function withPicker(html: string, map: SourceMapState = 'off'): string {
+  const tag = pickerTag(map);
   const at = html.toLowerCase().lastIndexOf('</body>');
-  return at === -1 ? `${html}\n${PICKER_TAG}\n` : `${html.slice(0, at)}${PICKER_TAG}\n${html.slice(at)}`;
+  return at === -1 ? `${html}\n${tag}\n` : `${html.slice(0, at)}${tag}\n${html.slice(at)}`;
 }
 
 /**
@@ -696,9 +723,14 @@ function afterDoctype(html: string): number {
   return close === -1 ? 0 : close + 1;
 }
 
-/** Every HTML page main serves: the network reporter first, the picker last. */
-export function withFrameScripts(html: string): string {
-  return withPicker(withNetReporter(html));
+/**
+ * Every HTML page main serves: the source map (ADR 0046) when `path` is given (the page's path inside
+ * the artifact) and the page is not too large, then the network reporter first and the picker last.
+ * The map goes on first, so its offsets are those of the file as stored.
+ */
+export function withFrameScripts(html: string, path?: string): string {
+  const mapped = path === undefined ? { html, state: 'off' as const } : withSourceMap(html, path);
+  return withPicker(withNetReporter(mapped.html), mapped.state);
 }
 
 /**
@@ -706,7 +738,9 @@ export function withFrameScripts(html: string): string {
  * and U+2029 escaped, so no source text can close the block or start markup (`</script>` stays a
  * string); the runtime reads it with JSON.parse. Nothing in the page comes from anywhere else.
  */
-export function reactPreviewPage(source: string): string {
+export function reactPreviewPage(source: string, opts: { file?: string; sourceMap?: boolean } = {}): string {
+  const map = opts.sourceMap === false ? 'off' : 'on';
+  const file = (opts.file ?? 'App.jsx').replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
   const json = JSON.stringify(source).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return (
     '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
@@ -714,9 +748,9 @@ export function reactPreviewPage(source: string): string {
     `${NET_TAG}\n` +
     '<title>Preview</title>\n</head>\n<body>\n' +
     '<div id="root"></div>\n' +
-    `<script type="application/json" id="oide-src">${json}</script>\n` +
+    `<script type="application/json" id="oide-src" data-file="${file}" data-map="${map}">${json}</script>\n` +
     `<script src="/${REACT_RUNTIME_PATH}"></script>\n` +
-    `${PICKER_TAG}\n` +
+    `${pickerTag(map)}\n` +
     '</body>\n</html>\n'
   );
 }
@@ -869,7 +903,8 @@ async function draftResponse(artifacts: ArtifactStore, meta: ArtifactMeta, u: UR
   if (meta.version === 0 || !isSafeArtifactPath(path)) return null;
   if (isReactDesign(meta) && path === HTML_DESIGN_ENTRY) {
     const source = drafts?.get(meta.id, safeEntry(meta), meta.version);
-    if (source !== undefined) return { body: reactPreviewPage(source), mime: HTML_MIME };
+    // Unsaved text: its places are not the stored file's, so no source map (ADR 0046).
+    if (source !== undefined) return { body: reactPreviewPage(source, { file: safeEntry(meta), sourceMap: false }), mime: HTML_MIME };
   } else {
     const draft = drafts?.get(meta.id, path, meta.version);
     if (draft !== undefined) {
@@ -885,20 +920,22 @@ async function draftResponse(artifacts: ArtifactStore, meta: ArtifactMeta, u: UR
 async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: string, rel: string): Promise<ArtifactResponse | null> {
   const id = meta.id;
   if (meta.version === 0) return null; // nothing retrieved yet
+  // `?oide-map=off` (thumbnails, captures): served without the source map (ADR 0046).
+  const sourceMap = new URL(url).searchParams.get(SOURCE_MAP_PARAM) !== 'off';
   if (isReactDesign(meta) && rel === HTML_DESIGN_ENTRY) {
     try {
       const { content } = await artifacts.read(id);
-      return { body: reactPreviewPage(content), mime: HTML_MIME };
+      return { body: reactPreviewPage(content, { file: safeEntry(meta), sourceMap }), mime: HTML_MIME };
     } catch {
       return null;
     }
   }
   const hit = resolveArtifactUrl(artifacts, url);
   // Every HTML page gets the network reporter and the point-and-comment picker (inert until the
-  // Artifacts screen turns it on).
+  // Artifacts screen turns it on), and the source map unless the URL turns it off (ADR 0046).
   if (hit && /^text\/html\b/i.test(hit.mime)) {
     try {
-      return { body: withFrameScripts(await readFile(hit.file, 'utf8')), mime: hit.mime };
+      return { body: withFrameScripts(await readFile(hit.file, 'utf8'), sourceMap ? rel : undefined), mime: hit.mime };
     } catch {
       return null;
     }
@@ -926,11 +963,12 @@ async function resolveVersionRequest(artifacts: ArtifactStore, meta: ArtifactMet
   const react = meta.kind === 'design' && isReactEntry(entry) && rel === HTML_DESIGN_ENTRY;
   const hit = fileInsideFolder(dir, react ? entry : rel, { noLinks: true });
   if (!hit) return null;
-  // Every HTML page gets the network reporter and the picker, as the current version's do.
-  if (react || /^text\/html\b/i.test(hit.mime)) {
+  // Every HTML page gets the network reporter and the picker, as the current version's do. A past
+  // version is read-only: no source map (ADR 0046), nothing to edit there.
+  if (react ||/^text\/html\b/i.test(hit.mime)) {
     try {
       const text = await readFile(hit.file, 'utf8');
-      return react ? { body: reactPreviewPage(text), mime: HTML_MIME } : { body: withFrameScripts(text), mime: hit.mime };
+      return react ? { body: reactPreviewPage(text, { file: entry, sourceMap: false }), mime: HTML_MIME } : { body: withFrameScripts(text), mime: hit.mime };
     } catch {
       return null;
     }
@@ -958,10 +996,13 @@ export function isReactDesign(meta: Pick<ArtifactMeta, 'kind' | 'entry'>): boole
  * `oide-artifact://<id>/<entry>` with each path segment encoded, so relative links in the entry
  * (`site.css`, `shots/home.png`, other pages) resolve against its folder. A React design opens on
  * the generated page at `index.html`. `draft`: the same page under DRAFT_PREFIX (unsaved edits).
+ * `sourceMap: false` (thumbnails, captures) serves the page without the `data-oide-src` attributes
+ * (ADR 0046).
  */
-export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, opts: { draft?: boolean } = {}): string {
+export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, opts: { draft?: boolean; sourceMap?: boolean } = {}): string {
   const path = isReactDesign(meta) ? HTML_DESIGN_ENTRY : safeEntry(meta);
-  return `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${opts.draft ? DRAFT_PREFIX : ''}${path.split('/').map(encodeURIComponent).join('/')}`;
+  const url = `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${opts.draft ? DRAFT_PREFIX : ''}${path.split('/').map(encodeURIComponent).join('/')}`;
+  return opts.sourceMap === false ? withoutSourceMap(url) : url;
 }
 
 /**
