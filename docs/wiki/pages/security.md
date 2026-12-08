@@ -107,6 +107,18 @@ id, checked against what was asked (picked paths realpath-resolved inside `OIDE_
 these confirmations guard against mistakes, not against a compromised renderer as they do on the
 desktop (ADR 0025).
 
+A design's Export renders in a headless Chromium on the server (ADR 0025 amendment 2026-12-08,
+`server/chromium.ts`, `server/design-render.ts`), treated like the desktop's hidden window: a fresh
+browser and temporary profile per export, driven over `--remote-debugging-pipe` (no debugging port), an
+allow-listed environment (no tokens or keys), an absolute path (no PATH lookup), downloads and
+permission prompts denied. The design's files are answered in-process with the artifact's CSP on a
+`.invalid` origin; every other request fails unless it is a subresource from a host the user allowed
+that artifact, and every connection, loopback included (`<-loopback>`), goes to a dead proxy otherwise,
+so a design cannot reach the server's ports or its network. In Docker it runs with `--no-sandbox`
+(`OIDE_WEB_CHROMIUM_SANDBOX=off`: the default seccomp profile refuses user namespaces); a page that
+escaped the renderer would run as the container's `node` user, which anyone past the proxy already
+controls.
+
 ## Programs oIDE runs (Windows planting)
 
 - `security/early-env.ts`, the first import of main, sets `NoDefaultCurrentDirectoryInExePath=1`, so

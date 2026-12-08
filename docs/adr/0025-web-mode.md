@@ -58,3 +58,47 @@ one `docker compose up`, behind a simple user and password.
   no network, no storage and an opaque origin either way.
 - Absolute (root-relative) URLs inside an artifact or extension page resolve against the server root;
   oIDE's own `/__oide/picker.js` and `/__oide/react-runtime.js` are served there for that reason.
+
+## Amendment (2026-12-08): a design's Export › PNG / PDF renders in a headless Chromium on the server
+
+A design's Export ([artifacts](../wiki/pages/artifacts.md) › Export) renders the page in a hidden window,
+which the plain-Node server did not have. The browser cannot help either: the preview frame is sandboxed
+with an opaque origin, so the app page cannot read its pixels, and having the design redraw its own DOM
+into a canvas (SVG `foreignObject`) loses canvases, video, cross-origin images and some fonts, needs CORS
+on frame files, and cannot make a PDF. So web mode gains an optional renderer: a **headless Chromium on
+the server**, the same engine as the desktop's hidden window.
+
+- **The operator's own Chromium; oIDE bundles none and adds no npm dependency.** `OIDE_WEB_CHROMIUM` (an
+  absolute path, or `off`), else the first usual install path that exists (`server/chromium.ts`
+  `findChromium`; no PATH lookup). The Docker image installs Debian's `chromium` (build arg
+  `INSTALL_CHROMIUM`, default on, about 300 MB). Without one, Export stays hidden as before. Still no
+  Electron and no Xvfb.
+- **A fresh browser per export, driven over a pipe.** `--headless --remote-debugging-pipe` (never a
+  debugging port another local process could reach), a new temporary profile deleted afterwards, an
+  allow-listed environment, downloads and permission prompts denied. A small DevTools-protocol client
+  over fds 3 and 4 (`CdpPipe`). One export at a time; 30 seconds overall.
+- **The design never touches the network.** The page opens on `https://design.oide.invalid/<page>`;
+  every request to that origin is answered in-process with what `oide-artifact://<id>/…` answers
+  (`resolveArtifactRequest`) and the artifact's own CSP (`cspFor(id)`, `sandbox allow-scripts`), so
+  root-relative URLs resolve inside the design, as on the desktop. Every other request fails
+  (`design-render.ts` `routeRequest`), except subresources from `https://<host>` for hosts the user
+  allowed that artifact ([ADR 0032](0032-artifact-previews-ask-before-loading-from-a-site.md)). As a backstop for what
+  the protocol does not see (WebSocket, WebRTC), all connections, loopback included (`<-loopback>`), go
+  to a proxy that does not exist, bypassed only for those hosts; WebRTC may use only the proxy. A design
+  cannot reach the server's own ports or its network.
+- **A download, not a file on the server.** With no save dialog, `artifacts.export` answers
+  `{ status: 'download', name, mime, data }` (base64, at most `ARTIFACT_EXPORT_LIMITS.downloadBytes`)
+  for PNG, full-page PNG and PDF; the browser saves it (`downloadExport`). Copy as image and Save files
+  to a folder stay desktop-only. The app page's marker says whether the server renders
+  (`data-export="1"`), and the More actions menu shows *Download PNG / full page PNG / PDF* only then.
+
+### Consequences
+- **Sandbox.** Chromium's own sandbox needs user namespaces, which Docker's default seccomp profile
+  refuses, so the image sets `OIDE_WEB_CHROMIUM_SANDBOX=off` (`--no-sandbox`). A design page that broke
+  out of Chromium's renderer would then run as the container's `node` user, the same user that anyone
+  past the proxy can already run commands as (see above); it still has no network beyond the hosts the
+  user allowed. Outside Docker the sandbox stays on. Run the container with a seccomp profile that
+  allows user namespaces and set it to `on` to keep it.
+- The image grows by Chromium and its fonts. Build with `INSTALL_CHROMIUM=false` to leave it out.
+- The same renderer could later give web mode grid thumbnails and `artifact_capture`; this amendment
+  does not turn them on.
