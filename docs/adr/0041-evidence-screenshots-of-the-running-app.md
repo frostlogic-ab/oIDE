@@ -133,3 +133,30 @@ in web mode).
   the images and fix what is wrong before it ends its turn.
 - Telemetry: `page_captured` gains `source` (`dev-server` or `artifact`); still never a path, page,
   URL or image.
+
+## Amendment (2026-12-08): Review compares the screenshots with the linked design
+
+When work came in for review, the person checked the evidence screenshots, then opened the card's
+design ([kanban-boards](../wiki/pages/kanban-boards.md#designs)) separately and compared from memory.
+
+- **Review renders the design, never the agent.** `review.designShot { agentId, artifactId, width, page? }`
+  renders a design at a screenshot's width as a PNG through `captureArtifactPage`: the same hidden,
+  hardened window and the `oide-artifact://` handler with the artifact's own CSP, so no new network
+  access and no project code. The URL is built in main (`designPageUrl`, shared with `artifact_capture`);
+  `page` is checked as an `.html` or `.svg` file of the design's current version.
+- **Only a design linked on the agent's card.** Main reads the cards the agent is linked to (the
+  board-follow index) and its Autopilot card, now; any other artifact id is refused (`forbidden`), as is a
+  linked design that was deleted or that the board's project may not see (another project, a repo
+  design of an untrusted project; the same rule as the builder's context, SEC-26). `review.designs` lists
+  the linked designs with that status for the screen.
+- **Cached** in memory per design version, width and page (24 images), so moving between screenshots
+  does not render again and a new design version does.
+- **The same width and page as the screenshot.** Each capture now keeps the CSS width it was rendered at
+  beside its PNG (`pageWidth`); Review renders the design at that width, not at the PNG's pixel width
+  (which a scaled display doubles and the size limit can shrink). Review renders the design page the
+  screenshot's caption names, else its entry, and the person can pick another page of the design.
+- **The builder is asked for comparable screenshots.** When the card links designs and `capture_page`
+  is offered, the oIDE contract asks the builder to capture the pages that implement them at the
+  design's widths and caption each with the design page it matches (`designCaptureContract`).
+- Telemetry: `review_design_compare_opened { mode }` (side by side or overlay); never the design, the
+  screenshot or the card.

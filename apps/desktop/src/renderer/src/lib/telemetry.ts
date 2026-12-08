@@ -504,3 +504,9 @@ export function connectTelemetry(
 
   return () => offs.forEach((off) => off());
 }
+
+/** Review › Compare with design opened, and each switch of its mode. Never the design, the screenshot or the card. */
+export function trackDesignCompareOpened(mode: 'side_by_side' | 'overlay'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'review_design_compare_opened', props: { mode } });
+}
