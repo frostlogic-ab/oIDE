@@ -15,6 +15,7 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
@@ -129,6 +130,15 @@ export function trackSketchDiscarded(surface: SketchSurface): void {
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/**
+ * The design Preview's Select tool (Design panel): the first selection and the first measure of each
+ * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
+ */
+export function trackDesignSelect(action: 'select' | 'measure' | 'copy_css' | 'copy_tailwind'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_select_used', props: { action } });
 }
 
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */
