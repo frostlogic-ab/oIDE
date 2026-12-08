@@ -163,10 +163,10 @@ export function VisualCompare({ artifactId, title, from, to, width }: VisualComp
         {pane('to', to)}
         {overlay && (
           <>
-            <span className="absolute z-[2] top-2 left-2 max-w-[45%] truncate rounded-md bg-chrome/90 border border-line-3 px-2 py-0.5 text-[11.5px] text-ink-2 pointer-events-none" title={from.label}>
+            <span className="absolute z-[2] bottom-2 left-2 max-w-[45%] truncate rounded-md bg-chrome/90 border border-line-3 px-2 py-0.5 text-[11.5px] text-ink-2 pointer-events-none" title={from.label}>
               {from.label}
             </span>
-            <span className="absolute z-[2] top-2 right-2 max-w-[45%] truncate rounded-md bg-chrome/90 border border-line-3 px-2 py-0.5 text-[11.5px] text-ink-2 pointer-events-none" title={to.label}>
+            <span className="absolute z-[2] bottom-2 right-2 max-w-[45%] truncate rounded-md bg-chrome/90 border border-line-3 px-2 py-0.5 text-[11.5px] text-ink-2 pointer-events-none" title={to.label}>
               {to.label}
             </span>
             <div

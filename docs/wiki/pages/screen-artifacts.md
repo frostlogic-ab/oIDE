@@ -867,7 +867,10 @@ reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, can
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
 `apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
 claude.ai link import, then back on create it makes a doc that is edited in Monaco and saved as v2; draw on a whiteboard in the
-packaged-CSP build and save v2 with bundled fonts and no CSP violations. E2E `apps/desktop/e2e/board-header.spec.ts`
+packaged-CSP build and save v2 with bundled fonts and no CSP violations; Compare › Visual on a React
+design with two versions renders both (`__oide/v/1/…`, `__oide/v/2/…`), scrolling one frame scrolls the
+other, Overlay's divider moves with ←, and Code shows the diff (screenshots `artifact-compare-visual-side.png`,
+`artifact-compare-visual-overlay.png`). E2E `apps/desktop/e2e/board-header.spec.ts`
 (1280×800, Agent panel open): a board's header is two rows, every row-1 control on the row's vertical
 centre (±2px), the strip right under it; Autopilot's line and an open card panel change neither row 1
 nor the header's height; `/` focuses Search cards; a doc's header has the same row height with Back and
