@@ -1,11 +1,11 @@
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -14,6 +14,7 @@ import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '.
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
+import { designRulesRef } from './design-rules.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
 import { MainFixService } from './main-fix.js';
@@ -37,7 +38,11 @@ import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
+import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capture.js';
+import { previewUrlOf } from './artifact-preview.js';
+import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
+import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
@@ -112,6 +117,8 @@ export interface Services {
   thumbnails: ArtifactThumbnails;
   /** Screenshots of the agent's dev server as evidence on its review (`capture_page`, ADR 0041); desktop only. */
   capture: PageCaptureService;
+  /** Review › Compare with design: a design linked on the agent's card, rendered at a screenshot's width (ADR 0041 amendment). */
+  designCompare: DesignCompareService;
   /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
   artifactNetwork: ArtifactNetwork;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
@@ -479,6 +486,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
+    // A card links a repo design only of a trusted project (SEC-26, kanban-boards.md › Designs).
+    trusted: (id) => store.projects.get(id)?.trusted === true,
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
@@ -487,7 +496,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval: () => late.retrieval,
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
-    onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
+    onBoardChange: (ops) => {
+      ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) });
+      for (const action of boardDesignLinkActions(ops)) ctx.telemetry?.service.track('board_design_linked', { action, by: 'agent' });
+    },
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
     // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
@@ -500,14 +512,45 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
   });
+  // A design's artifact agent captures pages of its own design (artifact_capture, ADR 0041 amendment
+  // 2026-12-08): the artifact is the one in the agent's spec, never one the agent names.
+  const ownDesignDeps: OwnDesignDeps = {
+    artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
+    isPlanner: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
+    meta: (id) => {
+      try {
+        return artifacts.metaOf(id);
+      } catch {
+        return undefined;
+      }
+    },
+    files: (id) => artifacts.files(id),
+    previewUrl: (meta) => previewUrlOf(meta),
+  };
   // Screenshots of the agent's running app (ADR 0041). No renderer in web mode: capture_page is not offered there.
   const capture = new PageCaptureService({
     appDataDir: ctx.userDataDir,
     ...(platform.capturePage ? { render: platform.capturePage } : {}),
+    ...(platform.captureArtifactPage ? { renderArtifact: platform.captureArtifactPage, artifactPage: (agentId: string, page?: string) => ownDesignPageUrl(ownDesignDeps, agentId, page) } : {}),
     // Pruning never drops a screenshot the agent's current review shows.
     keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
     // The outcome only: never the URL, the caption or the image.
-    track: (outcome) => void ctx.telemetry?.service.track('page_captured', { outcome }),
+    track: (outcome, source) => void ctx.telemetry?.service.track('page_captured', { outcome, source }),
+    log: ctx.log,
+  });
+  // Review › Compare with design (ADR 0041 amendment): only designs linked on the agent's own card(s),
+  // rendered like artifact_capture (same hidden window, the artifact's CSP).
+  const designCompare = new DesignCompareService({
+    cardsOf: (agentId) => {
+      const own = late.agents?.supervisor.spec(agentId)?.autopilot;
+      return [...(late.boardFollow?.cardsOf(agentId) ?? []), ...(own ? [{ boardId: own.boardId, cardId: own.cardId }] : [])];
+    },
+    readBoard: (boardId) => artifacts.readBoard(boardId).catch(() => undefined),
+    meta: ownDesignDeps.meta,
+    trusted: (id) => store.projects.get(id)?.trusted === true,
+    files: (id) => artifacts.files(id),
+    previewUrl: (meta) => previewUrlOf(meta),
+    ...(platform.captureArtifactPage ? { render: platform.captureArtifactPage } : {}),
     log: ctx.log,
   });
   const mcp = new OideMcpServer({
@@ -533,6 +576,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
             capture: (c, input, signal) => capture.capture(c.agentId, input, signal),
             checkEvidence: (c, evidence) => capture.checkEvidence(c.agentId, evidence),
             refused: () => capture.refused(),
+            ...(capture.artifactsAvailable
+              ? {
+                  ownsDesign: (c: { agentId: string }) => ownDesign(ownDesignDeps, c.agentId) !== undefined,
+                  captureArtifact: (c: { agentId: string }, input: { page?: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal) => capture.captureArtifact(c.agentId, input, signal),
+                  refusedArtifact: () => capture.refused('artifact'),
+                }
+              : {}),
           },
         }
       : {}),
@@ -583,7 +633,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
-  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -871,6 +921,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
+  // The builder's contract names the designs on its card (ADR 0041 amendment "Review compares with the design").
+  agents.linkedDesigns = (spec, agentId) => designCompare.forBuilder(agentId, spec);
   // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends
   // (its top-level result) or its process ends (Stop, Pause, a crash). Not on user text: the CLI writes
   // some itself mid-turn (auto-compaction, interrupts).
@@ -1284,6 +1336,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : provider === 'codex' ? await codex.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     // The builder's screenshots (ADR 0041), as images on the reviewer's first message.
     evidence: (builderId, evidence, limits) => capture.attachments(builderId, evidence, limits),
+    // The designs linked on the builder's card, rendered beside those screenshots (ADR 0034 amendment), as images after them.
+    designs: async (builderId, shots, limits) => {
+      const { linked, renders } = await designCompare.forReview(builderId, shots, limits);
+      return { linked, renders: renders.map((r, i) => ({ title: r.title, page: r.page, screenshots: r.screenshots, image: { kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: r.dataBase64, name: `design-${i + 1}.png` } })) };
+    },
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,
@@ -1762,6 +1819,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     budget,
     thumbnails,
     capture,
+    designCompare,
     artifactNetwork,
     humanPaths,
     cleanup: cleanupScheduler,
@@ -1845,7 +1903,7 @@ function nodeForLauncher(): string | undefined {
 
 // ---------------------------------------------------------------- artifact preview protocol
 
-export const ARTIFACT_SCHEME = 'oide-artifact';
+export { ARTIFACT_SCHEME } from './artifact-scheme.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -1899,6 +1957,15 @@ export function resolveArtifactUrl(artifacts: ArtifactStore, url: string): { fil
   } catch {
     return null;
   }
+  return fileInsideFolder(dir, rel);
+}
+
+/**
+ * A file at `rel` inside the folder `dir` (already a real path), or null: the checks of SEC-17 and
+ * SEC-32 that every preview request goes through. `noLinks` also refuses a path with a symbolic link
+ * (or junction) in any component, even one that stays inside (past versions, ADR 0048).
+ */
+export function fileInsideFolder(dir: string, rel: string, opts: { noLinks?: boolean } = {}): { file: string; mime: string } | null {
   // SEC-17: Windows and macOS file systems ignore case (and Windows trailing dots/spaces), so the
   // deny checks compare a normalised form, and run again on the real path below.
   const fold = (s: string) => s.toLowerCase().replace(/[. ]+$/, '');
@@ -1919,6 +1986,17 @@ export function resolveArtifactUrl(artifacts: ArtifactStore, url: string): { fil
   const candidate = resolve(dir, rel);
   const lexical = relative(dir, candidate);
   if (!lexical || lexical.startsWith('..') || isAbsolute(lexical)) return null;
+  if (opts.noLinks) {
+    let cur = dir;
+    for (const part of lexical.split(sep)) {
+      cur = join(cur, part);
+      try {
+        if (lstatSync(cur).isSymbolicLink()) return null;
+      } catch {
+        return null;
+      }
+    }
+  }
   let real: string;
   try {
     real = realpathSync.native(candidate);

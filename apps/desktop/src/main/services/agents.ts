@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
+import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -13,6 +13,7 @@ import { isLockedFileError, isRetryableDeleteError, lockedFolderMessage, type Cl
 import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
+import { runAgentSetup } from './agent-setup.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
@@ -132,6 +133,8 @@ export interface AgentsServiceOptions {
   codexDriver?: AgentDriver;
   /** `Services.picked`: paths picked in a native dialog or dropped this session (attachments may use only these). */
   picked?: Set<string>;
+  /** A design's rules for its artifact agent's contract (services/design-rules.ts). Unset: no rules line. */
+  designRules?: (artifactId: string) => Promise<DesignRulesRef | undefined>;
 }
 
 /**
@@ -202,6 +205,8 @@ export class AgentsService {
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** `capture_page` is offered (desktop, ADR 0041): set by core.ts. */
   capturePages: (() => boolean) | undefined;
+  /** Designs linked on the card an agent builds (ADR 0041 amendment): set by core.ts. */
+  linkedDesigns: ((spec: AgentSpec, agentId: string) => Promise<readonly string[]>) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
   releaseFolder: ((path: string) => Promise<void>) | undefined;
   /** Event appends: a full disk or a locked database queues events (bounded) and tells the user once. */
@@ -308,29 +313,17 @@ export class AgentsService {
         o.ctx.roots.add(wt.path, 'worktree');
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
       },
-      runSetup: async ({ path, spec, onStart, onOutput }) => {
-        const p = o.projects.get(spec.projectId);
-        // Workspace trust: an untrusted repo's .oide/setup never runs. Nor in the user's own checkout.
-        // Nor for a reviewer (ADR 0034): it only reads its throwaway copy of the builder's branch.
-        if (!p?.trusted || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder' || spec.reviewOf !== undefined || samePath(path, p.path)) return { ok: true };
-        const eff = await o.settings.forProject(p.path, { trusted: true });
-        if (!eff.setup) return { ok: true };
-        onStart?.();
-        let buf = '';
-        let tail = '';
-        const r = await o.worktrees.runSetup(path, eff.setup, {
-          timeoutMs: 30 * 60_000,
-          onOutput: (chunk) => {
-            tail = (tail + chunk).slice(-4000);
-            buf += chunk;
-            const lines = buf.split(/\r?\n/);
-            buf = lines.pop() ?? '';
-            for (const l of lines) if (l.trim()) onOutput?.(l);
+      // .oide/setup, else the lockfile install (agent-setup.ts); trusted projects and new worktrees only.
+      runSetup: ({ path, spec, onStart, onOutput }) =>
+        runAgentSetup(
+          {
+            project: (id) => o.projects.get(id),
+            effective: (projectPath) => o.settings.forProject(projectPath, { trusted: true }),
+            run: (dir, command, opts) => o.worktrees.runSetup(dir, command, opts),
+            log: o.ctx.log,
           },
-        });
-        if (buf.trim()) onOutput?.(buf);
-        return { ok: r.exitCode === 0, output: tail };
-      },
+          { path, spec, ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) },
+        ),
       remove: async ({ path, projectId }) => {
         if (isInside(this.artifactAgentsRoot, path) && !samePath(path, this.artifactAgentsRoot)) {
           await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -574,8 +567,10 @@ export class AgentsService {
       },
       startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       capturePages: () => this.capturePages?.() ?? false,
+      linkedDesigns: (spec, agentId) => this.linkedDesigns?.(spec, agentId) ?? [],
       // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
       gateChecks: async (spec, _agentId, cwd) => (this.checks ? this.checks.gateChecksFor({ projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
+      designRules: (artifactId) => o.designRules?.(artifactId),
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;
         if (!r) return undefined;
@@ -593,7 +588,7 @@ export class AgentsService {
         const entry = kind ? (typeof stored.entry === 'string' && isSafeArtifactPath(stored.entry) ? stored.entry : entryFileOf(kind)) : undefined;
         const path = entry ? resolve(r.dir, ...entry.split('/')) : undefined;
         if (path && typeof stored.fileCount === 'number' && stored.fileCount > 1) {
-          return { id, title: `${r.title} (${stored.fileCount} files; this is its entry file, the others are in the same folder)`, path };
+          return { id, title: `${r.title} (${stored.fileCount} files; this is its entry file, the others are in the same folder)`, path, ...(kind ? { kind } : {}) };
         }
         // A claude.ai import from an older oIDE that never got its content: don't hand the agent the
         // placeholder file as if it were the artifact.
@@ -607,7 +602,8 @@ export class AgentsService {
             /* unreadable: fall through with the path */
           }
         }
-        return { id, title: r.title, ...(path ? { path } : {}) };
+        // The kind picks the artifact agent's contract (a design's agent is asked to capture its pages: artifact_capture).
+        return { id, title: r.title, ...(path ? { path } : {}), ...(kind ? { kind } : {}) };
       },
     };
   }

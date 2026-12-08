@@ -49,6 +49,10 @@ let closedNext: CommandOutput<'artifacts.boardApply'>['closed'] | undefined;
 const stopCalls: unknown[] = [];
 /** rtifacts.planBoard calls (Plan with an agent…). */
 const planCalls: unknown[] = [];
+/** The artifacts main lists (`artifacts.list`): the designs a card may link (kanban-boards.md › Designs). */
+let artifactList: ArtifactMeta[];
+const designMeta = (id: string, title: string, extra: Partial<ArtifactMeta> = {}) =>
+  ArtifactMeta.parse({ id, slug: id, title, kind: 'design', projectId: 'oide', location: 'app-data', version: 2, entry: 'index.html', createdAt: now, updatedAt: now, ...extra });
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -86,6 +90,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return issueStatus;
   }
   if (command === 'usage.boardFlow') return boardFlow;
+  if (command === 'artifacts.list') return artifactList;
+  if (command === 'artifacts.thumbnail') return { type: 'image', url: `data:image/png;base64,${(input as { id: string }).id}`, version: 2 };
   if (command === 'checks.forProject') {
     if (!checksInfo) throw new Error(`[not_implemented] ${command}`);
     return checksInfo;
@@ -159,6 +165,7 @@ beforeEach(() => {
   closedNext = undefined;
   stopCalls.length = 0;
   planCalls.length = 0;
+  artifactList = [];
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -258,6 +265,56 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params).toMatchObject({ projectId: 'oide', card: { boardId: 'art-b', cardId: board.cards[0]!.id }, context: [{ kind: 'artifact', id: 'art-b', title: 'Product Backlog' }] });
     expect(params.goal).toMatch(/^# Fix login/);
     expect(params.goal).toContain('Users are logged out.');
+  });
+
+  it('Designs: links a design from the search, shows its thumbnail, opens it on click, and unlinks it (kanban-boards.md › Designs)', async () => {
+    artifactList = [
+      designMeta('d-login', 'Login screen'),
+      designMeta('d-flow', 'Signup flow', { kind: 'whiteboard', entry: 'scene.excalidraw' }),
+      designMeta('d-other', 'Other project screen', { projectId: 'elsewhere' }),
+      designMeta('doc-1', 'Login spec', { kind: 'doc', entry: 'index.md' }),
+    ];
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const designs = within(panel).getByRole('region', { name: 'Designs' });
+    fireEvent.focus(within(designs).getByRole('searchbox', { name: 'Link a design' }));
+    const options = await within(designs).findByRole('list', { name: 'Designs to link' });
+    // Only this project's designs and whiteboards: not another project's, not a doc.
+    await waitFor(() => expect(within(options).getAllByRole('button').map((b) => b.textContent)).toEqual(['Login screenDesign', 'Signup flowWhiteboard']));
+    fireEvent.change(within(designs).getByRole('searchbox', { name: 'Link a design' }), { target: { value: 'login' } });
+    fireEvent.click(within(options).getByRole('button', { name: /Login screen/ }));
+    const cardId = board.cards[0]!.id;
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'link_artifact', cardId, artifactId: 'd-login' }]));
+    // The thumbnail (artifacts.thumbnail) and the title as a link that opens the design.
+    const link = await within(designs).findByRole('link', { name: 'Login screen' });
+    await waitFor(() => expect(designs.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,d-login'));
+    // The board card shows the design icon with the count.
+    expect(within(column(/^Approved/)).getByText('1 linked design')).toBeTruthy();
+    fireEvent.click(link);
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'd-login', open: true } });
+    fireEvent.click(within(designs).getByRole('button', { name: 'Unlink Login screen' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'unlink_artifact', cardId, artifactId: 'd-login' }]));
+  });
+
+  it('Designs: a deleted design shows as "Design deleted"; Start an agent gives the agent each linked design as a context chip and a brief line', async () => {
+    artifactList = [designMeta('d-login', 'Login screen')];
+    const cardId = board.cards[0]!.id;
+    board = applyBoardOps(board, [{ op: 'update_card', cardId, designs: ['d-login', 'd-gone'] }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const designs = within(panel).getByRole('region', { name: 'Designs' });
+    expect(await within(designs).findByText('Design deleted')).toBeTruthy();
+    expect(within(designs).getByRole('link', { name: 'Login screen' })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Start an agent' }));
+    const params = useRouter.getState().route.params as { goal?: string; context?: unknown[] };
+    expect(params.context).toEqual([
+      { kind: 'artifact', id: 'art-b', title: 'Product Backlog' },
+      { kind: 'artifact', id: 'd-login', title: 'Login screen' },
+    ]);
+    expect(params.goal).toContain('This card links the design "Login screen" (artifact d-login): read it with artifacts_read and build to match it.');
+    expect(params.goal).not.toContain('d-gone');
   });
 
   it('a comment oIDE wrote when the card followed its agent is labelled oIDE, shown as plain text, and the user can delete it', async () => {
@@ -1153,6 +1210,25 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     expect(screen.getByTestId('readiness-panel')).toBeTruthy();
   });
 
+  it('checks accepted but no setup and no lockfile: the Checks station is missing and says why', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'a'.repeat(64), exists: true, errors: [], setup: { kind: 'none', reason: 'no-lockfile' } };
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('readiness-link'));
+    await screen.findByTestId('readiness-panel');
+    await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('missing'));
+    expect(station('checks').textContent).toContain('No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.');
+    expect(within(station('checks')).getByRole('button', { name: 'Open project checks…' })).toBeTruthy();
+
+    // With the lockfile install the station is ready, and the command reads in the code font.
+    checksInfo = { ...checksInfo, setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' } };
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
+    expect(station('checks').textContent).toContain('Worktrees install with pnpm install --frozen-lockfile (from pnpm-lock.yaml)');
+    expect(station('checks').querySelector('code')?.textContent).toBe('pnpm install --frozen-lockfile');
+  });
+
   it('actions open the right place: Settings on the block (Back reopens the board), or Columns and properties', async () => {
     useSettings.setState({ settings: Settings.parse(fxSettings) });
     useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
@@ -1328,6 +1404,7 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     const goal = within(dialog).getByLabelText('Goal') as HTMLTextAreaElement;
     expect(dialog.textContent).toContain('Paste a screenshot');
     expect(within(dialog).getByRole('button', { name: 'Add image' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(within(dialog).getByRole('button', { name: 'Add image' }));
     // Plain text: the paste is not taken over, so the text box inserts it.
     expect(fireEvent.paste(goal, { clipboardData: { files: [], types: ['text/plain'], getData: () => 'Fix this' } })).toBe(true);
     const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])], name, { type: 'image/png' });

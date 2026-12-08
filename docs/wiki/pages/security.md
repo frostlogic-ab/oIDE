@@ -72,6 +72,13 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
   the worktree; it goes with the agent. `submit_for_review` refuses evidence ids the agent did not
   capture; `review.evidence` serves only an id on that agent's own review. Nothing is uploaded; URLs,
   captions and images never reach telemetry or logs. Test: `test/security/capture-window.test.ts`.
+- **Design captures** (`artifact_capture`, ADR 0041 amendment 2026-12-08): a design's artifact agent
+  names only a page path (`isSafeArtifactPath` in the MCP server); main builds `oide-artifact://<own id>/<page>`
+  from the agent's spec, for an `.html`/`.svg` file of the current version only, so no agent captures another
+  artifact, a past version or `artifact.json`. `captureArtifactPage` uses the same hidden-window preferences on
+  the default session (the artifact's own `cspFor(id)` CSP, as in the preview: no new network), refuses any other
+  scheme, and blocks navigation, redirects, `window.open`, webviews and the system browser. `agents.capture`
+  serves a capture only from the named agent's own evidence folder (checked as PNG) for its transcript.
 
 ## Board sources (GitHub issues)
 
@@ -402,7 +409,7 @@ the user's plan without a click, so:
 - First open of a repo shows a native dialog in main ("Trust project" / "Not now", default Not now).
   "Not now" stores the project untrusted; `projects.trust` changes it later. The renderer never needs
   its own trust prompt. E2E tests answer it with `OIDE_E2E_TRUST`, honoured only by unpackaged builds.
-- Untrusted projects: `.oide/setup` never runs (checked in the WorktreeProvider's `runSetup`), allow
+- Untrusted projects: `.oide/setup` never runs, nor the lockfile install used without one (checked in the WorktreeProvider's `runSetup`), allow
   rules in `.oide/permissions.json` are dropped (ask/deny still apply), `.oide/config.json` cannot set
   the default mode, project MCP servers (`.mcp.json` custom servers) are skipped, `.oide/extensions.json`
   cannot enable extensions, no language server starts for the Files editor, project techniques start

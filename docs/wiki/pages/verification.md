@@ -564,7 +564,8 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 - Review ([screen-review](screen-review.md#request-a-review)): Request a review (disabled with the
   reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, findings by
   severity, "Reviewed by Antigravity" or why the same CLI reviewed, "3 of 4 criteria met" with each note,
-  summary), "Changed since this review".
+  summary), "Changed since this review", and under it the design check ("Design: does not match" with each
+  difference, [above](#the-design-check)).
 - Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer · Antigravity" (or "· Claude Code")
   badge naming the builder on the reviewer's tile; "Review: pass", "Review: fail · N findings" or "Review: fail · 1 of 4 criteria
   unmet" on the builder's tile.
@@ -575,6 +576,8 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 `review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
+`reviewer_design_verdict { result: matches | minor | mismatch | not_checked }` when the card links a design
+([the design check](#the-design-check)); never the design, a screenshot or a finding.
 
 ### Gaps
 
@@ -761,7 +764,8 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   them rewrites the lockfile. It runs exactly like a declared setup (30-minute timeout, waits for the CPU;
   when it fails every check is "unknown" with why `setup`) and counts as one; `main.log` notes at debug
   which lockfile chose it, never the output. `"installDependencies": false` in `.oide/config.json` turns
-  it off. With no setup at all (no `.oide/setup`, no lockfile, or the install off), only a recognisable
+  it off. A new agent worktree gets the same install when no `.oide/setup` is declared
+  ([agent-supervisor](agent-supervisor.md)), so both sides of the comparison start with dependencies. With no setup at all (no `.oide/setup`, no lockfile, or the install off), only a recognisable
   code failure (an assertion, a type error, lint errors) counts as main failing (otherwise why
   `no_setup`), so a project that installs nothing there never parks the branch's own failures.
 - **Per check, not per test.** The comparison is per declared check. When main fails one test of `Test` and
@@ -1198,6 +1202,64 @@ small displays (1024x768 on Windows), and `e2e/evidence.spec.ts` checks the 1280
   are left out, and the message says how many.
 - Main refuses an evidence id the agent did not capture. Images live in the agent's folder in app data
   and go with it. Security: [security](security.md#capture-window-screenshots-of-the-running-app).
+- **Against the design.** When the card the agent builds links designs
+  ([kanban-boards](kanban-boards.md#designs)), the contract adds a line (`designCaptureContract`,
+  `packages/agent-core/src/args.ts`): capture the pages that implement them at the widths the design is
+  laid out for (its desktop width, and 390 when it has a phone layout) and caption each screenshot with
+  the design page it matches. Main resolves the card's designs at every launch (`linkedDesigns`,
+  `DesignCompareService.forBuilder`). A person's Start an agent links the agent to its card only after
+  it starts, so until then the card its own goal names (`cardRefOfGoal`: the `board_read` line
+  `goalForCard` writes, on a board of its project) stands in; that only words the prompt, and Review goes
+  by the linked card alone. Review then shows each screenshot beside the design rendered at its
+  width ([screen-review](screen-review.md#compare-with-design)).
+- **The reviewer checks the built screens against the design** (ADR 0034, amendment of the same name). See
+  [below](#the-design-check).
+
+### The design check
+
+When the reviewed card links designs, the independent reviewer compares the builder's screenshots with them
+before a person looks, and the verdict carries a `design` section.
+
+- **What the reviewer is shown.** `ReviewerService.start` asks `designs(builderId, shots, limits)` (core.ts:
+  `DesignCompareService.forReview`, `services/design-compare.ts`) for the card's available designs (the same
+  rule as Compare with design: linked on the agent's card, a design the board's project may see). For each
+  design and each screenshot it renders the page the caption names (`pageFromCaption`, now in
+  `packages/protocol/src/evidence.ts`; else the entry) at that screenshot's CSS width, once per design, page and
+  width, in the hidden window `artifact_capture` uses. The renders follow the screenshots on the first message
+  as images (`design-1.png` …), within what the screenshots left of the attachment limits (10 images, 20 MB);
+  a render that fails is left out. The message lists them in a `<data label="Design renders">` block ("3.
+  Settings design, page pages/settings.html, beside screenshot 1"; the title is data), asks for layout,
+  hierarchy, colour and missing or added elements, and says to ignore placeholder content and data. The
+  rubric gains "Do the screenshots match the design?" and step 3 asks for `design`.
+- **The contract** (`reviewerContract`, `packages/agent-core/src/args.ts`; the Codex recorder's
+  `REVIEW_CONTRACT` mirrors it) has one line for it: compare, ignore placeholder content, answer `design` with
+  `result` and concrete `findings` ("The primary button is outlined in the design, filled in the build").
+- **The answer.** `submit_verdict` takes `design: { result: matches | minor | mismatch, findings: string[] }`
+  (at most 30, 2000 characters each: `REVIEW_LIMITS.designFindings`, `designFinding`). A review that attached
+  renders refuses a verdict without it, and a `mismatch` without findings, with the reason
+  (`designAnswerProblem`); the reviewer calls again. A design answer nobody asked for is ignored.
+- **The verdict.** `ReviewVerdict.design` (`ReviewDesignVerdict`): the reviewer's `result` and `findings` with
+  `designs` (renders shown); `not_checked` with `reason: no_evidence` when the builder handed over no
+  screenshots, or `not_rendered` when no design rendered. Not checked is never a failure. A card without a
+  design (and a resolution review) has no design section. `mismatch` counts as a failed criterion:
+  `normalizeVerdict` makes the verdict `fail`, and `submit_verdict` says "recorded as fail because it has a
+  design mismatch". `minor` keeps a pass.
+- **Sent back.** Send feedback and the gate's send-back (`sendReviewFeedback`) put the differences after the
+  unmet criteria, once: "The built screens do not match the design linked on the card (from the review;
+  ignore placeholder content and data):" then "- <finding>" (`UserMessage` review-feedback `design`,
+  `toStreamJson`). The verdict is then marked `designSent`; the transcript shows "Review feedback (1 design
+  difference, N comments)", and Send feedback is enabled by an unsent mismatch alone ("Send 2 design
+  differences to agent").
+- A fix submitted without new screenshots is reviewed again and its design is Not checked: no evidence, so
+  the gate can end Verified on it. The builder's contract asks for fresh screenshots of a changed screen.
+- Review shows the design verdict under the reviewer verdict ([screen-review](screen-review.md#design-check)).
+- Tests: `services/reviewer.test.ts` (images and question, required answer, mismatch fails, Not checked),
+  `services/design-compare.test.ts` (`forReview`), `test/integration/reviewer-design.test.ts` (fake-claude
+  `build-with-evidence` builder and `reviewer-design` reviewer through the real services: the render follows
+  the screenshot, a mismatch goes back to the builder in the gate, no evidence gives Not checked, a card
+  without a design adds no images).
+- Telemetry: `reviewer_design_verdict { result: matches | minor | mismatch | not_checked }`, once per verdict
+  with a design section ([telemetry](telemetry.md)).
 
 ### Telemetry
 
@@ -1208,8 +1270,9 @@ reviewer's earlier pass was kept; `base_failing`: a failed check failed on main 
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
 ([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
 rerun by their failing test files only. Never
-titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
+titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
+`review_design_compare_opened { mode }` when a person compares a screenshot with the linked design.
 
 ### Flow numbers
 

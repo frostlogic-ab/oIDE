@@ -12,6 +12,11 @@ import { matchesImageExt } from './image-files.js';
  * `<app-data>/agents/<id>/evidence/<evidence id>.png`, never in the worktree. The folder goes with the
  * agent (archive or remove: `OideMcpServer.unregisterAgent`). Nothing is uploaded; no URL, caption or
  * image reaches telemetry or logs.
+ *
+ * `artifact_capture` (amendment 2026-12-08) lands here too: a design's artifact agent captures a page of
+ * its own design. The agent names only a file path; main finds the artifact from the agent itself
+ * (`artifactPage`, artifact-capture.ts) and renders `oide-artifact://<own id>/<page>` (`renderArtifact`).
+ * It shares the per-turn count, the size checks and the evidence folder with `capture_page`.
  */
 
 export interface CaptureRequest {
@@ -32,15 +37,24 @@ export type CaptureOutcome =
 export type CapturePageFn = (req: CaptureRequest, signal?: AbortSignal) => Promise<CaptureOutcome>;
 
 export type CaptureTelemetryOutcome = 'ok' | 'refused' | 'timeout' | 'error';
+/** What was captured: a page of the agent's dev server (`capture_page`) or of its own design (`artifact_capture`). */
+export type CaptureSource = 'dev-server' | 'artifact';
 
 export interface PageCaptureOptions {
   /** `<app-data>`: evidence goes to `<app-data>/agents/<id>/evidence/`. */
   appDataDir: string;
   /** None in web mode and plain-Node runs: `capture_page` is not offered. */
   render?: CapturePageFn;
+  /** Renders an `oide-artifact://` page (desktop only); with `artifactPage`, `artifact_capture` is offered. */
+  renderArtifact?: CapturePageFn;
+  /**
+   * The `oide-artifact://` URL of a page of this agent's own design (the entry when `page` is left out).
+   * Throws with a reason the agent can act on (not a design's artifact agent, not a page of it).
+   */
+  artifactPage?: (agentId: string, page?: string) => Promise<string>;
   /** Evidence ids on the agent's current review: never pruned. */
   keep?: (agentId: string) => readonly string[];
-  track?: (outcome: CaptureTelemetryOutcome) => void;
+  track?: (outcome: CaptureTelemetryOutcome, source: CaptureSource) => void;
   log?: { warn(msg: string, err?: unknown): void };
   /** Tests: a fixed id source. */
   newId?: () => string;
@@ -65,6 +79,8 @@ interface StoredMeta {
   caption: string;
   width: number;
   height: number;
+  /** The CSS width the page was rendered at (the PNG's own width can differ: display scale, fit to the size limit). */
+  pageWidth?: number;
   createdAt: number;
 }
 
@@ -91,9 +107,14 @@ export class PageCaptureService {
     this.turnCount.delete(agentId);
   }
 
-  /** A capture the MCP server refused before it reached main (not a loopback URL). */
-  refused(): void {
-    this.track('refused');
+  /** True when this oIDE can capture pages of a design (the desktop app). */
+  get artifactsAvailable(): boolean {
+    return !!this.o.renderArtifact && !!this.o.artifactPage;
+  }
+
+  /** A capture the MCP server refused before it reached main (not a loopback URL, not a safe page path). */
+  refused(source: CaptureSource = 'dev-server'): void {
+    this.track('refused', source);
   }
 
   /**
@@ -101,22 +122,52 @@ export class PageCaptureService {
    * content. The id is new and random; the PNG is returned for the tool's image content.
    */
   async capture(agentId: string, input: { url: string; width?: number; height?: number; fullPage?: boolean; caption?: string }, signal?: AbortSignal): Promise<{ id: string; png: Buffer; width: number; height: number; caption: string }> {
-    const dir = this.dirOf(agentId);
     const render = this.o.render;
     if (!render) throw new Error('Capturing pages is not available here.');
     const url = loopbackPageUrl(input.url);
     if (!url.ok) {
-      this.track('refused');
+      this.track('refused', 'dev-server');
       throw new Error(url.reason);
     }
+    return this.run(agentId, url.url.href, input, render, 'dev-server', signal);
+  }
+
+  /**
+   * `artifact_capture`: render a page of the agent's own design. The URL comes from `artifactPage`,
+   * which finds the artifact from the agent id alone; the agent gives only a file path.
+   */
+  async captureArtifact(agentId: string, input: { page?: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal): Promise<{ id: string; png: Buffer; width: number; height: number; caption: string }> {
+    const render = this.o.renderArtifact;
+    const pageOf = this.o.artifactPage;
+    if (!render || !pageOf) throw new Error('Capturing designs is not available here.');
+    this.dirOf(agentId);
+    let url: string;
+    try {
+      url = await pageOf(agentId, input.page);
+    } catch (err) {
+      this.track('refused', 'artifact');
+      throw err;
+    }
+    return this.run(agentId, url, { ...input, caption: input.page ?? '' }, render, 'artifact', signal);
+  }
+
+  private async run(
+    agentId: string,
+    url: string,
+    input: { width?: number; height?: number; fullPage?: boolean; caption?: string },
+    render: CapturePageFn,
+    source: CaptureSource,
+    signal?: AbortSignal,
+  ): Promise<{ id: string; png: Buffer; width: number; height: number; caption: string }> {
+    const dir = this.dirOf(agentId);
     const used = this.turnCount.get(agentId) ?? 0;
     if (used >= EVIDENCE_LIMITS.perTurn) {
-      this.track('refused');
+      this.track('refused', source);
       throw new Error(`You already made ${EVIDENCE_LIMITS.perTurn} captures this turn, the most oIDE takes. Use the ones you have.`);
     }
     this.turnCount.set(agentId, used + 1);
     const req: CaptureRequest = {
-      url: url.url.href,
+      url,
       width: clamp(input.width ?? EVIDENCE_LIMITS.defaultWidth, EVIDENCE_LIMITS.minWidth, EVIDENCE_LIMITS.maxWidth),
       height: clamp(input.height ?? EVIDENCE_LIMITS.defaultHeight, EVIDENCE_LIMITS.minHeight, EVIDENCE_LIMITS.maxHeight),
       fullPage: input.fullPage === true,
@@ -129,12 +180,12 @@ export class PageCaptureService {
       out = { ok: false, reason: 'error', message: 'The page could not be captured.' };
     }
     if (!out.ok) {
-      this.track(out.reason);
+      this.track(out.reason, source);
       throw new Error(out.message);
     }
     const size = pngSize(out.png);
     if (!size || size.width > EVIDENCE_LIMITS.maxWidth || size.height > EVIDENCE_LIMITS.maxHeight) {
-      this.track('error');
+      this.track('error', source);
       throw new Error('The capture did not produce a valid image.');
     }
     const id = this.o.newId?.() ?? `ev-${randomBytes(12).toString('hex')}`;
@@ -143,15 +194,15 @@ export class PageCaptureService {
     try {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, `${id}.png`), out.png, { mode: 0o600 });
-      const meta: StoredMeta = { caption, width: size.width, height: size.height, createdAt: Date.now() };
+      const meta: StoredMeta = { caption, width: size.width, height: size.height, pageWidth: req.width, createdAt: Date.now() };
       await writeFile(join(dir, `${id}.json`), JSON.stringify(meta), { mode: 0o600 });
     } catch (err) {
       this.o.log?.warn('could not store a page capture', err);
-      this.track('error');
+      this.track('error', source);
       throw new Error('oIDE could not store the capture.', { cause: err });
     }
     await this.prune(dir, new Set([id, ...(this.o.keep?.(agentId) ?? [])]));
-    this.track('ok');
+    this.track('ok', source);
     return { id, png: out.png, width: size.width, height: size.height, caption };
   }
 
@@ -182,28 +233,32 @@ export class PageCaptureService {
   }
 
   /** One screenshot of the agent, checked as a PNG, or undefined when it is not (or no longer) there. */
-  async read(agentId: string, id: string): Promise<{ png: Buffer; width: number; height: number } | undefined> {
+  async read(agentId: string, id: string): Promise<{ png: Buffer; width: number; height: number; pageWidth?: number } | undefined> {
     if (!EvidenceId.safeParse(id).success) return undefined;
     const dir = this.dirOf(agentId);
     const png = await readFile(join(dir, `${id}.png`)).catch(() => undefined);
     if (!png) return undefined;
     const size = pngSize(png);
-    return size ? { png, ...size } : undefined;
+    if (!size) return undefined;
+    // The CSS width it was rendered at, when its metadata says so (a number within the capture limits).
+    const w = (await this.meta(dir, id))?.pageWidth;
+    const pageWidth = typeof w === 'number' && Number.isInteger(w) && w >= EVIDENCE_LIMITS.minWidth && w <= EVIDENCE_LIMITS.maxWidth ? w : undefined;
+    return { png, ...size, ...(pageWidth ? { pageWidth } : {}) };
   }
 
   /**
    * The screenshots of a review as image attachments for the reviewer's first message, in order,
    * within the attachment limits (per image and in total). Missing or oversized ones are left out.
    */
-  async attachments(agentId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }): Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment }>> {
-    const out: Array<{ evidence: ReviewEvidence; image: ImageAttachment }> = [];
+  async attachments(agentId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }): Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment; width: number }>> {
+    const out: Array<{ evidence: ReviewEvidence; image: ImageAttachment; width: number }> = [];
     let total = 0;
     for (const e of evidence) {
       if (out.length >= limits.count) break;
       const shot = await this.read(agentId, e.id);
       if (!shot || shot.png.length > limits.imageBytes || total + shot.png.length > limits.imagesTotalBytes) continue;
       total += shot.png.length;
-      out.push({ evidence: e, image: { kind: 'image', mediaType: 'image/png', dataBase64: shot.png.toString('base64'), name: `screenshot-${out.length + 1}.png` } });
+      out.push({ evidence: e, image: { kind: 'image', mediaType: 'image/png', dataBase64: shot.png.toString('base64'), name: `screenshot-${out.length + 1}.png` }, width: shot.pageWidth ?? shot.width });
     }
     return out;
   }
@@ -238,9 +293,9 @@ export class PageCaptureService {
     }
   }
 
-  private track(outcome: CaptureTelemetryOutcome): void {
+  private track(outcome: CaptureTelemetryOutcome, source: CaptureSource): void {
     try {
-      this.o.track?.(outcome);
+      this.o.track?.(outcome, source);
     } catch {
       // Telemetry never breaks a capture.
     }

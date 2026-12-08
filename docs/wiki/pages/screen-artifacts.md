@@ -110,8 +110,16 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   "More actions" menu (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
-  Home / End): docs and designs **Preview | Code | Compare**, whiteboards **Board | Compare**; and,
-  on Preview of a doc or design, the **Comment** toggle (point and comment, below). Code is the
+  Home / End): docs **Preview | Code | Compare**, designs **Preview | Canvas | Code | Compare** (Canvas, below), whiteboards **Board | Compare**; and,
+  on Preview of a doc or design, the **Comment** toggle (point and comment, below). On Preview of a
+  design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
+  **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
+  width the page is laid out at ("390 px"; at Fit the pane's width). A fixed size renders the
+  `DesignFrame` (`Preview.tsx`) at that CSS width and the pane's height, centred; when the pane is
+  narrower it is scaled down with a CSS transform (never wider than the pane, its CSS height grown
+  so it still fills the pane) and a "Scaled to 62%" note shows (`frameFit` in `model.ts`). The
+  choice is remembered per artifact while oIDE runs (`feedbackStore.ts` `size`, Fit at first), so
+  it survives Code and back; each change reports `artifact_preview_size`. Code is the
   Monaco editor as before (Save, Ctrl/Cmd+S, dirty tracking, conflict banners); Preview renders a
   doc's draft live and a design's saved version. A doc or design opens on the last choice of
   Preview or Code (in memory, `feedbackStore.ts`, Preview at first), on Code when unsaved edits come
@@ -150,6 +158,11 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   Ctrl/Cmd+S saves in every editor. Plain keys typed in an editor stay there (`keepKeysInEditor`):
   Monaco types through an EditContext element and Excalidraw through its canvas, which the keymap
   does not see as editable, so J / K / N / Esc would otherwise also run app shortcuts.
+  `SourceEditor` writes its `value` prop into the model only when the value came from elsewhere
+  (another version, Discard). A value it reported itself through `onChange` is an echo and stays out,
+  even when it is behind the model. The sync is a layout effect. EditContext `textupdate` events render at
+  React's default priority, so a key could land between a render and a passive effect. Writing that
+  render's stale value back then dropped keys mid-typing (the macOS E2E lost "with **jitter**.").
   With no files yet (version 0), and for a broken import, the retrieval block (or the fix panel)
   stands in for the Agent panel, the View switch, the editors and Save.
 - **Files panel** (`FilesPanel.tsx`, open view, when `fileCount > 1`): a 232px `nav` "Files" left of
@@ -178,13 +191,36 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   **Show the agent panel**, the agent's status dot and the number of unsent comments (the choice is
   kept in memory for every artifact). The artifact's agent is the newest live summary in the agents
   store whose `artifactId` is this artifact (`artifactAgentOf` in `model.ts`; archived ones never).
+  - <a id="design-rules"></a>*Design rules* (designs only, `DesignRules.tsx`): a row under the header in every
+    state of the panel (a group named "Design rules") with a chip: **Follows design-system.md** (the doc's
+    title for a doc) with a muted "· default" tag when it comes from Settings › Projects, "No design rules"
+    ("· default off" when None turned the project's default off), or amber "Can't read …" (the reason as its
+    tooltip) when the doc was deleted or the file moved. The file name, not the path, keeps it on one line at
+    the panel's 400px default. `?artifact=<id>&click=Change%20design%20rules` opens the picker in `dev:web`. **Change…** opens the picker
+    (a dialog: a filter, **Use the project default** when the project has one, **None**, then **Docs** (every
+    doc artifact, the project's first; for a repo design only the project's repo docs, with a note that
+    teammates get the choice through git) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
+    `.markdown`, tracked and untracked, from `artifacts.designRulesOptions`); the current choice is pressed).
+    Under None, **Write them from the project…** (with a line under it saying what it does) calls
+    `artifacts.writeDesignRules`: main creates a doc "Design rules" in the project's repo location, makes it the
+    project's default and starts its doc agent with a fixed goal (read the Tailwind config, CSS custom
+    properties, theme files and shared UI components; write colours with names and hex values, type, spacing,
+    radii, shadows and the main components, each with the file it came from, and nothing it did not find). The
+    design then follows the default, the picker closes, and a toast offers **Open** (the doc with its agent).
+    It is disabled with the reason as that line when the design has no project ("This design belongs to no
+    project…") or the project is not trusted (its default lives in `.oide/config.json`). Settings › Projects'
+    picker has the same action ([artifacts › Design rules](artifacts.md#write-them-from-the-project)).
+    **None** (shown while something applies) turns the rules off for this design, also the project's
+    default. A choice is saved at once (`artifacts.setDesignRules`) and reaches the agent from its next
+    launch: the contract has it read the rules first and follow them ([artifacts › Design rules](artifacts.md#design-rules)).
   - *No agent yet*: "Tell an agent what to change. It can edit, add and delete this artifact's
     files; each change is a new version you can compare or restore." and a hint to use Comment;
     **Permission mode**, **Model** and **Effort** selects (defaults as Spawn picks them: the
     project's Spawn default mode from `settings.forProject`, else Settings' default mode, else Auto;
     the lead of the project's or the default focus preset, family aliases resolved through Settings ›
     Models › Model versions; a custom-model preset falls back to Opus); a composer ("What should
-    change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file). Sending starts the
+    change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file / **Sketch**, see
+    [Sketch](#sketch) below). Sending starts the
     agent. `needs_project` shows "Run the agent under" (a project select) with Start and Cancel,
     inline; `busy` (the artifact has 3 live conversations, or is being retrieved) reloads the agents
     list and toasts main's reason with "Your message is still here." A started conversation is selected.
@@ -214,16 +250,30 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
     `/compact` asks first; Shift+Tab cycles the mode). The panel is a size container, so the
     permission prompt stacks its buttons as it does in a narrow Focus.
-- **Point and comment** (`Comments.tsx`, Preview of a doc or design): **Comment** (speech-bubble
+- **Design check** (`DesignCheck.tsx`, Preview of a design): **Check** (checklist icon and text) on
+  the pane's toolbar, before the Select | Comment tools, asks the frame to run the design checks at its current width
+  (`oide-check`; the rules: [artifacts.md](artifacts.md)), the width the Size switch lays the page
+  out at, so Mobile (390) finds mobile overflow. Disabled with the reason when main does not serve the preview, and "Checking…" while it
+  waits (5 s, then "The preview did not answer."). The **Design check** list sits over the preview's
+  top right: "N problems found at W px." (or "No problems found…"; "First 100" when capped), a count
+  per rule with its icon, then one row per finding: the rule's icon and the finding in words
+  ("Contrast 2.8:1, needs 4.5:1", "Tap target 16×16 px, needs 24×24 px"; never colour alone) and the
+  selector. Hovering, focusing or clicking a row outlines its element in the frame and scrolls to it
+  (`oide-highlight`). **Add to feedback** turns a row into a pin with the finding as its comment
+  (`findingPin`), so **Send N to agent** sends it like any comment; the row then says **Added**.
+  **Add all** adds the rest; the close button clears the outline.
+- **Point and comment** (`Comments.tsx`, Preview of a doc or design): **Comment** (C; speech-bubble
   icon and text, `aria-pressed`) on the pane's toolbar. While on, the preview has an accent border,
   a line says what to do, and Esc (or Esc inside the frame) turns it off instead of closing the
   Viewer. A pick opens a small form at that point ("What should change here?", where it points and
   the quoted text above it; **Add** or Ctrl/Cmd+Enter, **Cancel** or Esc). Added comments are
   numbered **pins**:
   - *Design*: the frame draws the numbered markers (the screen sends it the pins of the page it is
-    on). Disabled, with the reason as its description, when main does not serve the preview (the
-    `srcdoc` fallback runs no scripts: past versions, the dev mock without a URL) or for a React
-    notice: "Comments need the live preview, which the desktop app serves for the saved version."
+    on), so they follow the page at every Size. The form maps the pick's `rect` / `viewport` through
+    the frame's scale and centring offset, and a pin made at a fixed Size records its width: the
+    message says "(at 390px)" after where it points (nothing at Fit). Disabled, with the reason as its description, when main does not serve the preview (the
+    `srcdoc` fallback runs no scripts: the dev mock without a URL) or for a React
+    notice: "Comments and Select need the live preview, which the desktop app serves for the saved version."
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
@@ -234,9 +284,154 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     ticked ones with whatever is typed in the composer as one text message (`buildFeedbackMessage`);
     with no agent yet it starts one with that text. Sent pins are removed; unsent ones stay while
     oIDE runs (in memory, per artifact, `feedbackStore.ts`), also after closing the Viewer.
+- **Select and Design panel** (design Preview only): see [below](#select-and-design-panel); with
+  nothing selected the panel shows the design's [Styles](#styles-and-variables).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
   lines" count. Whiteboard JSON is pretty-printed first so the diff is per property.
+
+### Select and Design panel
+
+A Figma-style inspector for designs, and the first piece of direct editing (read-only for now).
+
+- **Tool switch** (`PreviewToolSwitch`, `Comments.tsx`): **Select (V) | Comment (C)** on the Preview
+  toolbar, a group of two `aria-pressed` toggles with their key (`aria-keyshortcuts`). Select is offered
+  for designs only (a doc has Comment alone). At most one tool is on: turning one on turns the other
+  off; a click on the tool that is on, Esc (in the screen or inside the frame), or leaving Preview
+  returns to the plain preview. V and C are keymap actions (`artifacts.selectTool`,
+  `artifacts.commentTool`, rebindable; not while typing); pressed inside the frame while a tool is on,
+  the picker posts `oide-tool`. Both need the live preview main serves (disabled with the reason
+  otherwise).
+- **In the frame** (the picker, [artifacts.md](artifacts.md)): hover outlines the element; a click
+  selects it (accent box, and a size label "320 × 48" under it; above it when there is no room).
+  Enter selects the first child, Shift+Enter the parent, Tab / Shift+Tab the next / previous sibling
+  (Tab is left to the browser when there is no sibling, so focus can still leave the frame). With a
+  selection, holding **Alt** over another element draws red distance lines with their px values
+  (gaps when the two are apart, insets when one holds the other) until Alt is released.
+- **Design panel** (`DesignPanel.tsx`, a `ResizableAside` right of the preview, panel id
+  `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do
+  and shows the design's **Styles** ([below](#styles-and-variables)).
+  With a selection: the ancestors as a breadcrumb (`nav` "Ancestors", each a button that selects that
+  ancestor, the selection last with `aria-current`), then the selection (its selector and text) as a
+  focusable group where Enter, Shift+Enter, Tab and Shift+Tab move the selection as in the frame.
+  Sections, read-only: **Layout** (W, H, display, position, flex direction / wrap, justify, align, gap,
+  grid columns / rows, and margin › border › padding › content as a box diagram, `role="img"` with the
+  numbers in its label), **Text** (when the element has text: font, size, weight, line height, letter
+  spacing, align, colour), **Fill** (background colour, gradient), **Stroke** (width, style, colour),
+  **Radius**, **Effects** (box shadow), **Opacity**; while Alt measures, **Distance** (the element measured to and the px up / right / down / left) comes first, under the selection.
+  Colours show a swatch and hex (`designInspect.ts` `cssHex`; the swatch is painted from the parsed hex
+  only, never from the frame's string, so a value can never load anything). **Copy CSS** (a comment
+  naming the selector, then the non-default declarations, colours in hex) and **Copy as Tailwind** (the
+  closest default-theme classes: spacing scale, `text-2xl`, `font-semibold`, `leading-8`, `rounded-xl`,
+  arbitrary values such as `w-[640px]` or `text-[#7AA2F7]` otherwise; best effort) write to the clipboard.
+- Coordinates: the frame draws every overlay itself in its own CSS pixels and W / H come from the
+  element's box, so they hold at every preview size (the sizes card maps the frame's coordinates through
+  its scale for anything the screen draws over it).
+- Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
+  [telemetry.md](telemetry.md)).
+
+### Styles and variables
+
+The design's colours and text styles in one place, as Figma's styles and variables: change one and
+it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selected).
+
+- **Read from the saved version**: its pages, stylesheets and components (`.jsx` / `.tsx`; plain
+  `.js` / `.ts` are not read, since a colour there may feed a canvas or a chart, where `var()` means
+  nothing) (`artifacts.files` / `artifacts.readFile`, text files only, at most 60 of 512 KB each; the
+  saved entry when main lists none), scanned by pure helpers in `model.ts` (`scanDesignStyles`):
+  custom properties declared on `:root` (in a stylesheet, a page's `<style>`, or a template string of
+  a React design) with every declaration (one inside `@media` / `@supports` is marked as an override;
+  one inside `@layer`, `@container` or a nesting wrapper is not; the value shown is the unconditional one) and the number of `var()` uses; colours written out as hex,
+  `rgb()` or `hsl()` in CSS declaration values only (stylesheets, `<style>`, `style=""`, a component's
+  style objects, values with commas kept whole, and template-string CSS), grouped by hex (`#fff` = `#FFFFFF` = `rgb(255 255 255)`),
+  not counting a variable's own value, `url(#fragment)`, ids, script code, comments or page text; text style combinations (font family / size / weight / line height
+  set together by a rule, a `style` attribute or a JSX style object, `font` shorthand included);
+  spacing (padding, margin, gap) and radii in use. All with counts.
+- **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
+  field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
+  property on the page's root; sent again on every page the frame loads, so it shows across a
+  multi-page design) and the bar on top says how many changed: **Save** writes every unconditional
+  declaration as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
+  "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
+  keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
+  that declaration written (the row says so too). If nothing can be written, the bar says so and the
+  edit stays: it is never dropped silently. **Discard** puts the saved values
+  back in the frame, and so does turning Select off (a toast says the edits were discarded). The
+  Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
+  while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
+  break the file it is written into (`validVariableValue`: no semicolon, braces, angle brackets,
+  backslash, backtick or comment; quotes and brackets closed).
+- **Colours** › **In use**: each colour, "N uses in M files" (the files on hover) and **Make variable**:
+  a name (`brand-blue` or `--brand-blue`; a taken name is refused), then what will change before
+  anything is written: "Replaces 4 uses of #7AA2F7 with var(--brand-blue) in index.html (2), … and
+  declares --brand-blue in styles.css". **Make variable** writes it as one version (`makeVariablePlan`):
+  every counted use replaced, the variable declared once in the main stylesheet (in an unconditional
+  `:root`, never only under `@media`; the one with a `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
+  uses that does not link it (a design without a stylesheet: each page that uses the colour). Another
+  stylesheet with uses gets its own declaration when some page loads it without the declaring sheet.
+  An `.svg` file with uses is its own document: it gets the declaration in a `<style>` inside its
+  `<svg>` element, so it stays well-formed XML. A React
+  design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
+  styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
+  request goes to the Feedback tray for its agent.
+- **Colours** › **From design rules** (a design with [Design rules](artifacts.md)): the colours the
+  rules name (`--accent: #7AA2F7` gives the name; otherwise the words before it on the line,
+  `rulesColours`) that the design does not use yet, each with **Add variable** (declared, nothing to
+  replace). A variable whose value differs from the colour the rules give its name is flagged
+  ("Design rules: #7AA2F8", **Use it** puts that value in the field).
+- **Text styles**, **Spacing**, **Radii**: the combinations and values in use, most used first.
+- With a selection, **Fill** and the **Text** colour name the variables holding that colour first
+  (`var(--accent)`, `variablesForColour`), and **Text** names the text style the element matches
+  (`textStyleFor`).
+- File text is only ever shown as text; swatches are painted from the parsed hex only.
+- Telemetry: `design_styles_action` (`action`: edit_var, make_var; [telemetry.md](telemetry.md)).
+
+### Canvas
+
+Figma's infinite canvas for a design: every page at each chosen size side by side as **frames**, zoomed
+out to see the whole and in to adjust a detail (`Canvas.tsx`, geometry and layout in `canvasModel.ts`).
+Designs only (not extension types), from the View switch: **Preview | Canvas | Code | Compare**.
+
+- **Frames**: a new canvas has a row per page (the entry first, then the design's other `.html` pages;
+  a React design has its one page) and a column per size, **Desktop 1440** and **Mobile 390**, each
+  labelled above it "index.html · Mobile" (a custom width reads "1024 px"). At most **12** frames (the
+  first pages first). Each frame is a live `DesignFrame` laid out at its CSS width and its device's
+  height (Desktop 900, Tablet 768 × 1024, Mobile 844; a custom width the nearest class's), on the page's
+  own URL: `artifacts.previewUrl` takes an optional `page` (main checks it is an `.html` / `.svg` file of
+  the current version, `designPageUrl`). The canvas is scaled by one CSS transform. A frame more than
+  400 px off screen is **paused**: its `DesignFrame` is unmounted ("Paused off screen") until it comes
+  back, so twelve frames never run twelve pages at once. Frames ask no "Allow this site?" (they show
+  what is allowed; Preview asks). Without the desktop app's preview URL (dev:web, `?artifact=<id>&view=canvas`)
+  each frame falls back to srcdoc, another page than the entry read with `artifacts.readFile`.
+- **Pan and zoom**: drag the empty canvas, **Space+drag** or **middle-drag** anywhere, or scroll
+  (Shift+scroll sideways) to pan; **Ctrl/Cmd+scroll** or a trackpad **pinch** zooms around the pointer
+  (2% to 400%); **Shift+1** zooms to fit (`zoomToFit`: every frame inside the viewport with 48 px around,
+  never above 100%), **Shift+0** is 100% (by key position, `KeyboardEvent.code`, not while typing or on a
+  control). The **zoom % menu** has Zoom in / out (steps 10, 25, 50, 75, 100, 150, 200, 400%), Zoom to
+  fit, 50%, 100% and 200%. With no tool on, frames take no pointer input, so the canvas pans and zooms
+  over them.
+- **Add frame** (a dialog): Page (the design's pages) and Size (Desktop 1440, Tablet 768, Mobile 390,
+  or Custom width, 240-2560 px); the frame goes right of the others, and the view zooms to fit when it
+  lands off screen. Disabled at 12, with the reason. Each label's eye button (shown on hover or focus, with the ×; or a **double-click** on
+  the label) opens that page at that size in **Preview** (a custom width opens at Fit; the toolbar then
+  shows the page and "Show index.html" to go back to the entry); its × removes the frame. **Drag a
+  label** to move its frame.
+- **Layout kept per artifact** in UI state, never in the design's files: the frames (page, width,
+  position) and the view (zoom, pan) in `localStorage` (`oide.design.canvas`, keyed by artifact id, the
+  100 designs changed last, each parsed field by field on read), so it survives closing the design and
+  restarting oIDE. Frames whose page is gone are dropped; a canvas whose pages all went starts over;
+  one the user emptied stays empty. The View switch remembers Canvas as the last view (designs only).
+- **Select, Design panel, Comment and measuring** work in whichever frame is clicked: the toolbar's
+  Select (V) | Comment (C) switch is on the Canvas too, every loaded frame's picker gets the tool, the
+  frame a pick or a selection came from is the active one (accent outline and label), the Design panel
+  shows its selection (Enter / Tab and the breadcrumb move it there), and a new selection in another
+  frame clears the old one's outline. Pointer input reaches the frame through the zoom (the browser maps
+  it through the transform); what the screen draws over a frame maps the picker's page coordinates back
+  (`frameRectToScreen`: `(frame.x + rect.x) × zoom + pan`), so a comment's form sits on the picked
+  element at any zoom. A pin made there records its page and the frame's width. Space+drag still pans
+  with a tool on. Check stays on Preview.
+- Telemetry: `design_canvas_opened` (`frames`, a count bucket; once each time the Canvas opens;
+  [telemetry.md](telemetry.md)).
 
 ### Header (`ArtifactHeader.tsx`)
 
@@ -259,6 +454,13 @@ open artifact's header, so this layout adds to the design rather than departing 
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
+
+- **Designs on cards** ([kanban-boards.md › Designs](kanban-boards.md#designs)): the card panel's
+  **Designs** row (`Board/CardDesigns.tsx`: thumbnail, title that opens the design, Unlink, "Design
+  deleted", **Link a design…**), an image icon with the count on board cards, and on a design or
+  whiteboard the **On cards** section in the detail pane and an "On cards:" strip under the open
+  view's header (`DesignCards.tsx`, `artifacts.designCards`). A link opens the board on that card
+  (`cardId` on the artifacts route, `BoardViewer`'s `initialCardId`).
 
 - **Grid and detail pane**: a **Boards** kind tab; the thumbnail and the 190px preview are
   `BoardMini` (each column's coloured label and count over its first cards; the preview is a
@@ -366,7 +568,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | --- | --- |
 | Grid | `artifacts.list({})`, then `artifacts.uses({ ids })` (one call for all use lines); both reload on `artifacts.changed` |
 | Detail | `artifacts.get({ id })` (meta, content, uses, versions), reloaded on `artifacts.changed` for that id |
-| Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. Without a URL (dev mock), and for past versions, **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows "Save to preview React changes. Use Compare to see older versions." (or, without a URL, "React designs preview in the desktop app.") |
+| Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. A past version shown from History loads `artifacts.previewUrl { id, version }`, its snapshot served read-only (`oide-artifact://<id>/__oide/v/<n>/…`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)), so multi-file and React versions render as they looked. Without a URL (dev mock, or main refuses the version), **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows a notice ("v1 of a React design can't be previewed here. Use Compare to see its code." for a past version, "React designs preview in the desktop app." without a URL). |
 | Doc preview | `marked` → DOMPurify (no `script`, `style`, `iframe`, `form`, `style=`); link clicks never navigate the window, https links go to `shell.openExternal` |
 | Whiteboard preview | Read-only SVG render of the Excalidraw JSON (`Whiteboard.tsx`: rectangle, ellipse, diamond, line, arrow, freedraw, text) so the detail pane never loads Excalidraw. Colours are stored as Excalidraw stores them (light theme) and drawn through Excalidraw's dark-theme filter (`invert(93%) hue-rotate(180deg)`), so it matches the editor |
 | Open | Editors per kind (above). Save → `artifacts.save({ id, content, note: 'Edited by you', baseVersion })`, a new numbered version; for an artifact of several files `artifacts.writeFiles({ id, files: [{ path: entry, encoding: 'utf8', data }], note, baseVersion })`, so the other files stay as they are. Whiteboards save `serializeAsJSON(elements, appState, files, 'local')`; selecting, zooming and panning are not edits (the first serialisation after loading is the baseline). Esc / Artifacts goes back, with a "Discard your changes?" confirm when dirty |
@@ -378,14 +580,15 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
 | Open in claude.ai / Open in Figma | `openLinkOf(importedFrom)`: an https link on claude.ai (`canOpenClaudeLink`) or a Figma frame link on `www.figma.com` (`canOpenFigmaLink`, ADR 0047); `shell.openExternal` (main allows `www.figma.com` exactly, not its subdomains). Hidden for claude.site imports: that host is not on the external-link allow-list, since anyone can publish there |
 | Agents using it | Uses grouped per agent: "writes" if it ever wrote or created, else "reads"; status dot and title from the agents store; click → Focus |
-| History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` → previewed with "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare and the preview still use the entry's text (`readVersion`) |
+| History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` (its entry's text, the fallback and what Restore hands back) and the frame loads `artifacts.previewUrl { id, version }` (that version's files served read-only, so its CSS, images and React render; no Comment or Select on it) → "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare still diffs the entry's text (`readVersion`) |
 | Fix a broken import | `FixImportPanel`: **Retrieve with an agent** → `artifacts.refresh` (as above). **Choose files…** → `dialog.pickArtifactFiles({ folder: false })`, then `artifacts.importFiles({ filePaths, url: importedFrom (only a link `classifyDesignLink` accepts), title, projectId, location })`, then `artifacts.get` and `artifacts.delete` of the empty import only if it is still the same broken version (an agent may have written it meanwhile); the new artifact is selected |
 | New artifact › Import from a claude.ai or Figma link | `artifacts.importLink({ url, title?, kind?, projectId, location })` (`kind: 'design'` for a Figma frame). Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
+| Design check | Screen → frame: `{ type: 'oide-check', id }` (a new id per click) and `{ type: 'oide-highlight', selector }` (`null` clears). Frame → screen: `oide-check-result` (`id`, page, at most 100 findings of rule, selector, tag, text and numbers, `truncated`, viewport). Counts only from the preview frame's own window, for the pending check's id, when it parses with `PreviewPickerMessage`; a late, foreign or malformed result is dropped |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
-| Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
+| Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'; a design pin made at a fixed Size adds its width after where it points: "1. index.html › \`main > h2\` (at 390px) ("Pricing…"): …"), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
 Wall, Files and Source control, and a scope chosen there filters this grid. Selection lives in the
@@ -421,15 +624,68 @@ is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot
 `cancelRetrieval`, `files`, `readFile`, `writeFiles`, `importFiles`, `dialog.pickArtifactFiles`,
 `retrieval` / `fileCount` on `ArtifactMeta` (version 0 allowed) and change `retrieval` on
 `artifacts.changed`; the screen uses all of them and needed no further contract change.
-`artifacts.import` and `dialog.pickFile` are no longer used by this screen. The artifact agent
+`artifacts.import` and `dialog.pickFile` are no longer used by this screen. Designs on cards added
+`artifacts.designCards` and `cardId` on the artifacts route. The Canvas added an optional `page` on
+`artifacts.previewUrl`. The artifact agent
 added `artifacts.startAgent`, `agents.setModel` (and the `model-changed` event), `artifactId` and
 `effort` on `AgentSummary`, `workIn: 'artifact-folder'` and `PreviewPickerMessage` (main side and
-the picker script: [artifacts.md](artifacts.md)); moving artifact agents off the Wall added the
+the picker script: [artifacts.md](artifacts.md)); the Select tool added `PreviewSelected`,
+`PreviewMeasure`, `PreviewSelectStyle`, `PreviewTool` and the `oide-measure-end` / `oide-tool` messages
+to it; moving artifact agents off the Wall added the
 `artifacts.openRequested` event (main → the window used last). Telemetry ([telemetry.md](telemetry.md)):
 retrieval and `artifact_agent_started` are observed in main; the renderer reports
 `artifact_agent_message` (`lib/telemetry.ts` `trackArtifactAgentMessage`) for each message to an
 artifact agent from this panel: `kind`, `feedback` (number of comments sent with it, 0 for a plain
-message) and `has_text` (whether the user typed text), never the text or the comments.
+message) and `has_text` (whether the user typed text), never the text or the comments. Preview › Check
+reports `artifact_design_check` (`trackDesignCheck`): a count bucket per rule and whether the 100 cap
+was hit, never selectors, text or the page.
+Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
+`designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
+is observed in main. Write them from the project… added `artifacts.writeDesignRules` and
+`DesignRulesOptions.projectTrusted`; it reports `artifact_design_rules_set` with source `generated`.
+
+## Sketch
+
+**Sketch** (pencil icon, `aria-label="Sketch"`, tooltip "Sketch: draw something and attach it as an image")
+sits next to Attach file in the Agent panel composer, and in every other prompt input with Attach: Focus's
+composer, the Wall question reply, Spawn's context row (dashed pill "Sketch") and Plan with an agent (pill
+next to "Add image"). It is `SketchButton` in `components/Attachments.tsx`, with the same `AttachmentsState`;
+it is off when Attach is, and at 10 attachments (the reason is its tooltip). The quickest way to say what a
+screen should look like: boxes, arrows, a few labels, sent as an image like a pasted screenshot.
+
+- **The canvas** (`components/SketchDialog.tsx`, a lazy chunk; Excalidraw itself stays in its own lazy chunk,
+  shared with the whiteboard editor): a modal about 90% of the window (at least 640 x 480) with the embedded
+  Excalidraw as in the whiteboard editor (dark theme on the oIDE tokens from `excalidraw-theme.css`, bundled
+  fonts through `excalidraw-env.ts`, `keepKeysInEditor` so app shortcuts do not fire; no AI, embeds, file
+  open/save, image export, and the library trigger hidden). Footer: **Attach sketch** (primary,
+  Ctrl/Cmd+Enter; off with "Draw something first." while the canvas is empty) and **Cancel**.
+- **Closing**: Esc (from the footer, or in the canvas when Excalidraw has nothing to cancel: no selection,
+  tool, menu or text being edited) and Cancel close at once when nothing is drawn; with a drawing they ask
+  "Discard this sketch?" (**Keep drawing** / **Discard**). Editing, "Discard these changes?" asks only when
+  the scene changed, and the attachment stays as it was. A press on the scrim never closes it.
+- **Export** (`lib/sketch.ts`): Excalidraw's `exportToBlob` (PNG through a canvas, no WebAssembly) of every
+  element, 24 px padding, on white whatever the canvas theme (dark lines on light read best for the model),
+  at twice the scene size for small drawings and at most 2000 px on the long side; an export over
+  `ATTACHMENT_LIMITS.imageBytes` is exported again smaller (`shrinkFactor`, a few tries, then an error in the
+  footer). It becomes an `ImageAttachment` named `sketch.png` (then `sketch-2.png`, …) added through
+  `AttachmentsState.putSketch`, so `withinLimits`, the tray and sending work as for any image.
+- **Edit again**: the state keeps each sketch's Excalidraw scene (`sketches`, by item key) in memory only. In
+  the tray a sketch's thumbnail and its **Edit sketch** button (pencil; Spawn's chip: the thumbnail) reopen the
+  dialog on that scene; Attach sketch replaces the image in place (same key and name, still one attachment).
+  Removing the attachment, or sending the message, forgets the scene. Nothing is written to disk or the store.
+- `SketchButton` hosts the dialog, portaled to `<body>` but still inside the prompt input in the React tree.
+  Its events end at `SKETCH_BOUNDARY` (clicks, presses, keys, focus, paste, drop, …): otherwise a click on
+  the dialog would reach the host (a Wall tile opens Focus on a click and the drawing is lost) and a paste
+  would attach to the message behind it. Only React's bubbling ends there (`isPropagationStopped`); the
+  native event still reaches window and document, where Excalidraw and its popovers listen.
+- Telemetry: `sketch_attached` (surface, element count bucket, `edited`) and `sketch_discarded` (surface);
+  never the image or the scene ([telemetry](telemetry.md)).
+- Tests: `components/SketchDialog.test.tsx` (Excalidraw stubbed), `lib/sketch.test.ts` (sizing helper), one
+  "Sketch next to Attach" assertion in each surface's test, and the e2e in `e2e/artifacts.spec.ts` (draw a
+  rectangle in a design's Agent panel; the tray's thumbnail is dark lines on white; no CSP violations or
+  failed font loads).
+- Bundle: the Artifacts chunk grows 0.4 kB; `SketchDialog` is 10.5 kB; the shared `Attachments` chunk
+  (16.8 kB) is now part of the first-load `index` chunk (+17 kB there, about the same in total).
 
 ## Excalidraw, CSP and bundle
 
@@ -484,8 +740,42 @@ message) and `has_text` (whether the user typed text), never the text or the com
 
 ## Tests
 
+Canvas: `canvasModel.test.ts` (a frame per page and size, a row per page; at most 12; zoom to fit puts
+every frame inside the viewport with the padding, never above 100%; only frames on screen or within the
+margin are mounted; a pick in a frame at 50% zoom lands on the clicked element, `screenToFrame` /
+`frameRectToScreen`; zoom around the pointer; stored layouts parsed field by field). `Canvas.test.tsx`
+(three pages show six frames, each on its page's URL; a frame far off screen is paused, not mounted;
+the layout survives unmount and a fresh store read from localStorage; double-click opens Preview on that
+page and width; a comment picked in a frame at 50% places its form on the element and pins the page and
+width). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
+
+Select and Design panel: `artifact-preview.test.ts` runs the picker in a jsdom page (select mode posts
+`oide-selected` with the box, box model and computed values of a styled element, and it parses; Enter /
+Shift+Enter / Tab / Shift+Tab and `oide-select-nav` step through the tree; Alt-hover posts the
+distances, Alt up ends them; Esc, V / C; nothing is posted while no tool is on, nor for a message from
+another window). `AgentPanel.test.tsx` › "Select and Design panel": a selection from another window or
+malformed is ignored, the panel shows W / H, font size and colour, measure distances, Shift+Enter and
+the breadcrumb send `oide-select-nav` to the frame, Copy CSS / Copy as Tailwind write the expected
+text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-tool` switch tools.
+`designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
+
+Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
+`:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,
+page text and variable values not counted), text style combinations, spacing and radii; edits written
+to every declaration; Make a variable replaces exactly the counted uses and declares it once (or per
+page without a stylesheet); the agent for Tailwind React designs; design rules colours, unused and
+differing; the variable and text style that match a selection. `artifact-preview.test.ts`:
+`oide-set-vars` sets and removes custom properties only. `AgentPanel.test.tsx` › "Styles": an edit
+goes live to the frame (again when another page loads), Save writes one version (`writeFiles` on the
+declaring file, `edit_var`) and the preview reloads with the new value; Discard; Make a variable's
+preview and write (`make_var`); design rules colours and the flag; Fill and Text show `var(--accent)`;
+a Tailwind React design asks the agent.
+
 `AgentPanel.test.tsx`: the View switch opens on Preview and moves to Code and back with the arrow
-keys and Home (and is remembered), hide / show the panel; starting the agent (intro, mode and model
+keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
+390px and reports `artifact_preview_size`, a narrow pane scales it and says so, the choice survives
+Code and back, the arrow keys move it, a pick in a scaled frame places the form on the element and
+the pin records 390; no Size for docs); starting the agent (intro, mode and model
 picked, `artifacts.startAgent` with text, mode and model, the panel switching to the agent,
 `artifact_agent_message` with `feedback: 0`), `needs_project` answered with "Run the agent under";
 with an agent: the transcript region and its `agents.events` page, Compact through the dialog,
@@ -503,10 +793,14 @@ with one unticked send a text with only the ticked one (exact text), the frame g
 and the markers and gets them again on `oide-picker-ready`, the unsent pin stays, comments start an
 agent when there is none (with the typed text), Esc in the frame turns Comment off, a doc block
 picked by click with its heading, marked and removed, Comment disabled with a reason on the
-`srcdoc` fallback. `model.test.ts` also covers `artifactAgentOf` (newest first, the selection kept while
+`srcdoc` fallback; design checks: results from another window, malformed ones and answers to
+another check id are ignored, the list words each finding, a row outlines its element, Add to
+feedback and Add all make pins whose sent text names the selector and the rule, a clean page says
+so (and `artifact-preview.test.ts` runs the picker in a jsdom page: each rule found once, a clean
+page none, the cap at 100). `model.test.ts` also covers `artifactAgentOf` (newest first, the selection kept while
 live, falling back to the newest; New conversation at the cap), `conversationTabs`, `adjacentConversation`,
 `conversationToEnd`, `isAgentWorking`, `pinWhere`,
-`buildFeedbackMessage` (order, ticked only, quotes, typed text, text-only) and `nextPinNumber`;
+`buildFeedbackMessage` (order, ticked only, quotes, typed text, text-only, "(at 390px)" for a pin made at Mobile and nothing at Fit), `frameFit` (centred, scaled down, never wider than the pane) and `nextPinNumber`;
 `lib/mock/library.test.ts` the mock artifact agent (writes a version, two more alongside, `busy` at
 the cap, a new one after archiving, `needs_project`). `Editors.test.tsx` runs with Code remembered and switches to Preview to
 check the live doc render. `Editors.test.tsx` "Unsaved edits survive leaving the screen": draft and badge back after a remount,
@@ -543,8 +837,8 @@ Retry and Delete (no-files copy), Update with "Retrieved 2h ago", `needs_project
 inline select, `busy`, the current version kept on show during an update, reload on change
 `retrieval`, the open view at version 0; **broken imports**: badge, Retrieve with an agent,
 Choose files… imports then deletes (and keeps it when it changed), an old chat link neither retrieved
-nor carried over, focus in the open view; React design: saved version by URL and a notice for a past
-version, never `srcdoc`), `Editors.test.tsx` (Monaco, Excalidraw and the diff editor stubbed: doc
+nor carried over, focus in the open view; React design: saved version by URL, a past version from History
+by its versioned URL and Back to latest, a notice when main serves no URL for it, never `srcdoc`), `Editors.test.tsx` (Monaco, Excalidraw and the diff editor stubbed: doc
 edit with live preview saved as v2 with `baseVersion`, agent write loaded with "Updated by",
 conflict banner with Compare / Keep mine / Use theirs, a `conflict` save error, whiteboard dirty
 tracking and reload, rename, delete with confirm, compare from History; **several files**: the tree
@@ -578,9 +872,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   has no `attachDropped`, so use Choose files there. A drop takes at most 50 files and no folders.
   Dropped images have no path, so they arrive as a second version ("Added the dropped images"), and
   images alone can't start an artifact by drop (Choose files… can).
-- React designs preview only as the saved current version; an older version or unsaved edit shows a
-  notice (use Compare).
-- Several files: Compare and History › view work on the entry file only (`readVersion`); Restore
+- React designs preview unsaved edits only after Save (a notice says so); past versions render from
+  History (ADR 0048), but only in the detail pane's small frame, not in the open view.
+- Several files: Compare works on the entry file only (`readVersion`); History › view shows every file of
+  the version (ADR 0048); Restore
   brings back every file (`artifacts.restore`). The Files
   panel edits one non-entry file at a time, has no rename, add or delete, and no Compare for
   non-entry files. The design preview beside a non-entry file shows the saved version, so a CSS
@@ -602,6 +897,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   removes blocks above a pin moves its marker. Design pins point at the saved version's elements
   by selector; after the agent changes the page a selector may match another element or none. Pins
   live in memory only (lost when oIDE quits). Whiteboards have no point and comment.
+- Design checks are heuristics from computed styles, not a full audit: contrast skips text over
+  images and gradients and ignores text shadows; accessible names follow a short version of the
+  accname rules; the 24×24 px rule does not measure spacing between targets; overflow looks only at
+  the right edge. They run on the saved version, on the page the frame shows, at its current width.
 
 ## One-time teaching tips
 

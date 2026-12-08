@@ -26,6 +26,13 @@ export interface ArtifactRef {
   kind?: string;
 }
 
+/**
+ * The design rules an artifact agent follows (artifacts.md › Design rules), as main resolved them: a doc
+ * artifact (read with artifacts_read), or a project file by absolute path (checked to sit inside the
+ * project) and its path relative to the project root.
+ */
+export type DesignRulesRef = { source: 'artifact'; artifactId: string; title?: string } | { source: 'project_file'; path: string; relPath: string };
+
 export type ArtifactResolver = (id: string) => ArtifactRef | undefined;
 
 export function textMessage(text: string, attachments?: readonly MessageAttachment[]): StreamJsonUserMessage {
@@ -111,7 +118,11 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver, tool:
       // Unmet acceptance criteria come first: they are how the work is judged.
       const unmet = (msg.criteria ?? []).map((c) => `- Criterion ${c.index}: ${c.text}${c.note ? `\n  Reviewer: ${c.note}` : ''}`);
       const parts = unmet.length ? [`Acceptance criteria not met (from the review):\n${unmet.join('\n')}`] : [];
-      parts.push(lines.length || msg.note ? 'Review feedback on your changes. Address each comment below.' : 'Meet each criterion above.');
+      // Then how the built screens differ from the design linked on the card.
+      const design = msg.design?.findings.length ? msg.design.findings.map((f) => `- ${f}`) : [];
+      if (design.length) parts.push(`The built screens do not match the design linked on the card (from the review; ignore placeholder content and data):\n${design.join('\n')}`);
+      const ask = unmet.length && design.length ? 'Meet each criterion and fix each design difference above.' : design.length ? 'Fix each design difference above.' : 'Meet each criterion above.';
+      parts.push(lines.length || msg.note ? 'Review feedback on your changes. Address each comment below.' : ask);
       if (lines.length) parts.push(lines.join('\n'));
       if (msg.note) parts.push(`Overall note: ${msg.note}`);
       parts.push(`When you are done, commit and call ${tool('submit_for_review')} again with an updated summary and checks.`);

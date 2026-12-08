@@ -10,6 +10,7 @@ import { confirmNative, dialogOrigin, safeDialogText } from '../security/confirm
 import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
+import { describeDesignRules, saveProjectDesignRules } from '../services/design-rules.js';
 
 const OK = { ok: true as const };
 
@@ -167,6 +168,19 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const bad = humanPaths.map(humanPathPatternProblem).find(Boolean);
     if (bad) throw new IpcError(bad, 'invalid_input');
     await svc.saveProjectConfig(p.path, { humanPaths: [...new Set(humanPaths)] });
+    return OK;
+  });
+  // The project's default design rules (artifacts.md › Design rules), in its main checkout's .oide/config.json.
+  router.register('settings.projectDesignRules', async ({ projectId }) => {
+    const p = project(projectId);
+    const rules = (await readOideFile(p.path, 'config')).value.designRules;
+    if (!rules) return { trusted: p.trusted };
+    const d = await describeDesignRules({ metaOf: (id) => s.artifacts.metaOf(id), project: (id) => s.projects.get(id) }, rules, p.path);
+    return { trusted: p.trusted, rules, label: d.label, ...(d.problem ? { problem: d.problem } : {}) };
+  });
+  // Writes the project's main checkout, so only for trusted projects (like its other settings files).
+  router.register('settings.saveProjectDesignRules', async ({ projectId, rules }) => {
+    await saveProjectDesignRules({ metaOf: (id) => s.artifacts.metaOf(id), saveConfig: (path, patch) => svc.saveProjectConfig(path, patch) }, project(projectId), rules);
     return OK;
   });
   router.register('settings.builtIns', () => ({ presets: structuredClone(BUILTIN_PRESETS), techniques: structuredClone(BUILTIN_TECHNIQUES) }));

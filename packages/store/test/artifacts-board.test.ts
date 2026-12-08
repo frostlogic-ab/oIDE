@@ -21,6 +21,7 @@ function setup(boardKeepVersions?: number) {
     now: () => (t += 1_000),
     onChange: (id, info) => events.push({ id, ...info }),
     ...(boardKeepVersions ? { boardKeepVersions } : {}),
+    trusted: (id) => s.projects.get(id)?.trusted === true,
   });
   return { s, repo, p, store, events };
 }
@@ -173,6 +174,106 @@ describe('ArtifactStore: kanban boards (ADR 0022)', () => {
     writeFileSync(file, serializeBoard(defaultBoard()));
     const meta = await store.importFile({ filePath: file });
     expect(meta).toMatchObject({ kind: 'board', entry: 'board.json' });
+  });
+});
+
+describe('ArtifactStore: designs linked to cards (kanban-boards.md › Designs)', () => {
+  const html = '<!doctype html><html><body><h1>Login</h1></body></html>';
+  async function boardWithCard(store: ArtifactStore, projectId?: string) {
+    const meta = await store.create({ title: 'Backlog', kind: 'board', ...(projectId ? { projectId } : {}) });
+    const cardId = (await store.updateBoard(meta.id, [{ op: 'add_card', title: 'Build login' }], { author: 'user' })).results[0]!.cardId!;
+    return { meta, cardId };
+  }
+
+  it('links and unlinks a design: a round-trip, one version each, noted', async () => {
+    const { store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    const sketch = await store.create({ title: 'Flow sketch', kind: 'whiteboard', projectId: p.id });
+    await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: design.id }], { author: 'user' });
+    // A whiteboard links too; linking the same design again changes nothing.
+    await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: sketch.id }, { op: 'link_artifact', cardId, artifactId: design.id }], { author: 'agent:a1' });
+    expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toEqual([design.id, sketch.id]);
+    expect((await store.versions(meta.id))[1]).toMatchObject({ note: 'Linked a design to "Build login"' });
+    await store.updateBoard(meta.id, [{ op: 'unlink_artifact', cardId, artifactId: design.id }], { author: 'user' });
+    expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toEqual([sketch.id]);
+    expect((await store.versions(meta.id))[0]).toMatchObject({ note: 'Unlinked a design from "Build login"' });
+    await store.updateBoard(meta.id, [{ op: 'unlink_artifact', cardId, artifactId: sketch.id }], { author: 'user' });
+    // No designs left: the field goes (the file stays as it was before any link).
+    expect('designs' in (await store.readBoard(meta.id)).board.cards[0]!).toBe(false);
+  });
+
+  it('a card links at most 10 designs', async () => {
+    const { store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    const ids: string[] = [];
+    for (let i = 0; i < 11; i++) ids.push((await store.create({ title: `Screen ${i}`, kind: 'design', projectId: p.id, content: html })).id);
+    await store.updateBoard(meta.id, [{ op: 'update_card', cardId, designs: ids.slice(0, 10) }], { author: 'user' });
+    const err = await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: ids[10]! }], { author: 'user' }).catch((e: unknown) => e);
+    expect((err as ArtifactError).code).toBe('invalid_input');
+    expect((err as Error).message).toMatch(/at most 10 designs/);
+    expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toHaveLength(10);
+  });
+
+  it("refuses a doc, an unknown id, another project's design and a repo design of an untrusted project, with a reason", async () => {
+    const { s, store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    /** The refusal, or undefined when the link was saved. */
+    const link = (artifactId: string): Promise<Error | undefined> =>
+      store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId }], { author: 'agent:a1' }).then(
+        () => undefined,
+        (e: unknown) => e as Error,
+      );
+    const doc = await store.create({ title: 'Spec', kind: 'doc', projectId: p.id });
+    expect((await link(doc.id))?.message).toMatch(/Spec is a doc: a card links only designs and whiteboards/);
+    expect((await link('no-such-design'))?.message).toMatch(/No design with id no-such-design/);
+    // Another project's repo design (trusted or not): never on this board.
+    const other = s.projects.open(tempDir('oide-other-'), { name: 'other', trusted: true });
+    const theirs = await store.create({ title: 'Their screen', kind: 'design', projectId: other.id, location: 'repo', content: html });
+    expect((await link(theirs.id))?.message).toMatch(/not available to this board/);
+    // This project's repo design while the project is untrusted (SEC-26), then once it is trusted.
+    const ours = await store.create({ title: 'Our screen', kind: 'design', projectId: p.id, location: 'repo', content: html });
+    expect((await link(ours.id))?.message).toMatch(/not available to this board/);
+    expect((await store.readBoard(meta.id)).meta.version).toBe(2);
+    s.projects.setTrusted(p.id, true);
+    expect(await link(ours.id)).toBeUndefined();
+    // A design of no project (personal) is visible to every board.
+    const personal = await store.create({ title: 'Personal', kind: 'design', content: html });
+    expect(await link(personal.id)).toBeUndefined();
+    expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toEqual([ours.id, personal.id]);
+  });
+
+  it('add_card and update_card set designs, checked the same way', async () => {
+    const { store, p } = setup();
+    const { meta } = await boardWithCard(store, p.id);
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    const doc = await store.create({ title: 'Spec', kind: 'doc', projectId: p.id });
+    const out = await store.updateBoard(meta.id, [{ op: 'add_card', title: 'Build signup', designs: [design.id, design.id] }], { author: 'agent:planner' });
+    expect(out.board.cards.at(-1)!.designs).toEqual([design.id]);
+    await expect(store.updateBoard(meta.id, [{ op: 'update_card', cardId: out.results[0]!.cardId!, designs: [design.id, doc.id] }], { author: 'user' })).rejects.toThrow(/Spec is a doc/);
+  });
+
+  it("cardsLinking finds the cards that link a design (the design's On cards)", async () => {
+    const { store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    expect(await store.cardsLinking(design.id)).toEqual([]);
+    await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: design.id }], { author: 'user' });
+    expect(await store.cardsLinking(design.id)).toEqual([{ boardId: meta.id, boardTitle: 'Backlog', cardId, cardTitle: 'Build login' }]);
+  });
+
+  it('a deleted design leaves a dangling link: the board still reads, other edits still save, and it can be unlinked', async () => {
+    const { store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: design.id }], { author: 'user' });
+    await store.delete(design.id);
+    expect(() => store.metaOf(design.id)).toThrow();
+    // The link stays (the card panel shows "Design deleted"); it is not checked again on later edits.
+    await store.updateBoard(meta.id, [{ op: 'update_card', cardId, title: 'Build the login' }], { author: 'user' });
+    expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toEqual([design.id]);
+    await store.updateBoard(meta.id, [{ op: 'unlink_artifact', cardId, artifactId: design.id }], { author: 'user' });
+    expect((await store.readBoard(meta.id)).board.cards[0]!.designs).toBeUndefined();
   });
 });
 

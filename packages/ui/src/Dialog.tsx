@@ -15,8 +15,8 @@ export interface DialogProps {
   children?: ReactNode;
   /** Footer actions (right-aligned). */
   footer?: ReactNode;
-  /** 440 (confirm), 560, 720 (Spawn). */
-  width?: number;
+  /** 440 (confirm), 560, 720 (Spawn), in px; or a CSS length (Sketch: "90vw"). */
+  width?: number | string;
   /**
    * `center` for confirms, `top` (64px from top) for large forms like Spawn. Both cap the height at the
    * window and scroll the body, so popovers inside must portal out (`Menu portal`) or they are clipped.

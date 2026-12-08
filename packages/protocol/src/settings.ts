@@ -3,7 +3,7 @@ import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionM
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
-import { ArtifactHost } from './artifacts.js';
+import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js';
 
 export const Technique = z.object({
   id: Id,
@@ -617,6 +617,11 @@ export const ProjectConfig = z.object({
     (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').slice(0, HUMAN_PATHS_LIMITS.patterns).map((x) => x.trim().slice(0, HUMAN_PATHS_LIMITS.patternLength)) : v),
     z.array(z.string()).optional(),
   ),
+  /**
+   * The project's default design rules (artifacts.md › Design rules): a doc artifact or a project file
+   * every design of the project follows unless it has its own choice. Trusted projects only.
+   */
+  designRules: lenientOptional(DesignRulesSource),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfig>;
 
@@ -693,6 +698,19 @@ export const ProjectCheck = z.object({
   rerunFiles: ProjectCheckRerunFiles.optional(),
 });
 export type ProjectCheck =z.infer<typeof ProjectCheck>;
+
+/**
+ * How a fresh worktree of a trusted project gets its dependencies (wiki git-worktrees.md › Setup), as
+ * `checks.forProject` reports it for the Autopilot readiness panel: the project's `.oide/setup`; else the
+ * install line for the lockfile in the main checkout (default-setup.ts); else nothing, because the project
+ * turned it off (`"installDependencies": false`) or has no lockfile oIDE knows.
+ */
+export const ProjectSetupInfo = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('declared'), command: z.string().max(4000) }),
+  z.object({ kind: z.literal('lockfile'), lockfile: z.string().max(100), command: z.string().max(300) }),
+  z.object({ kind: z.literal('none'), reason: z.enum(['opted-out', 'no-lockfile']) }),
+]);
+export type ProjectSetupInfo = z.infer<typeof ProjectSetupInfo>;
 
 /**
  * `<repo>/.oide/checks.json`. Its own file, not a field of `config.json`: an older build strips

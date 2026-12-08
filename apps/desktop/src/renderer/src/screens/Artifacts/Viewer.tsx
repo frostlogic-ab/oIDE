@@ -1,13 +1,18 @@
 /**
  * "Open": the artifact full size. Left, the Agent panel (AgentPanel.tsx): the artifact's own agent,
  * which edits its files on request. Right, one content pane with a Preview | Code | Compare switch
- * (whiteboards: Board | Compare); editors are lazy chunks:
+ * (designs: Preview | Canvas | Code | Compare, the Canvas in Canvas.tsx; whiteboards: Board | Compare);
+ * editors are lazy chunks:
  * - doc: Preview renders the draft live; Code is Monaco (Markdown).
  * - design: Preview is the sandboxed frame of the saved version (reloads when you save); Code is
  *   Monaco (HTML).
  * - whiteboard: the embedded Excalidraw editor.
  * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits.
- * Preview has Comment (Comments.tsx): point at the preview and pin a note for the agent.
+ * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
+ * preview and pins a note for the agent; Select inspects an element in the Design panel
+ * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
+ * design's Styles (DesignStyles.tsx), whose Save writes a version the editor takes as its own. Esc
+ * leaves either.
  *
  * Save writes a new numbered version (`artifacts.save` with `baseVersion`; `artifacts.writeFiles`
  * for an artifact of several files). When an agent saves while the artifact is open
@@ -20,10 +25,11 @@
  * the retrieval status stands in for the editors.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ArtifactFile, ArtifactMeta, CommandOutput } from '@oide/protocol';
+import type { ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
+import { trackArtifactPreviewSize } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
@@ -32,14 +38,19 @@ import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
-import { CommentToggle, DesignCommentPreview, DocCommentPreview } from './Comments';
+import { DesignCardsStrip } from './DesignCards';
+import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
+import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
-import { useArtifactFeedback } from './feedbackStore';
+import { useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
+import { DesignCanvas, canvasPages } from './Canvas';
+import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import {
   KIND_LABEL,
+  PREVIEW_SIZES,
   authorLabel,
   contentForDiff,
   imageDataUrl,
@@ -48,8 +59,11 @@ import {
   languageForPath,
   liveDecision,
   sourceLanguage,
+  previewSizeWidth,
   validateContent,
   versionLabel,
+  type FrameFit,
+  type PreviewSize,
 } from './model';
 
 const SourceEditor = lazy(() => import('./SourceEditor'));
@@ -57,8 +71,8 @@ const VersionDiff = lazy(() => import('./VersionDiff'));
 const WhiteboardEditor = lazy(() => import('./WhiteboardEditor'));
 
 type Detail = CommandOutput<'artifacts.get'>;
-/** The content pane: `edit` is Code (whiteboards: the Board), `preview` the preview, `compare` the diff. */
-export type ViewerMode = 'edit' | 'preview' | 'compare';
+/** The content pane: `edit` is Code (whiteboards: the Board), `preview` the preview, `canvas` a design's Canvas, `compare` the diff. */
+export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'compare';
 /** A side of the comparison: a version number or the unsaved draft. */
 export type CompareSide = number | 'draft';
 
@@ -114,16 +128,38 @@ export function Viewer({
   // Whiteboards open on the board; docs and designs on the last choice of Preview or Code, or on
   // Code when unsaved edits come back (extension types always start on their own viewer, Preview).
   const [mode, setModeState] = useState<ViewerMode>(
-    () => initialMode ?? (kind === 'whiteboard' ? 'edit' : meta.type ? 'preview' : resumed ? 'edit' : useArtifactFeedback.getState().view === 'code' ? 'edit' : 'preview'),
+    () => initialMode ?? (kind === 'whiteboard' ? 'edit' : meta.type ? 'preview' : resumed ? 'edit' : lastView(useArtifactFeedback.getState().view, kind)),
   );
-  const [commenting, setCommenting] = useState(false);
+  /** The Preview toolbar's tool: Select (designs) or Comment, at most one; null is the plain preview. */
+  const [tool, setTool] = useState<PreviewTool | null>(null);
   /** Whether the design frame is served by main with its picker (not srcdoc, not a React notice). */
   const [pickable, setPickable] = useState(false);
+  /** Preview › Check: bumped per click (the design frame runs its checks once per number). */
+  const [checkRequest, setCheckRequest] = useState(0);
+  const [checking, setChecking] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  /** The design Preview's Size (remembered per artifact while the app runs) and where the frame sits. */
+  const size = usePreviewSize(meta.id);
+  const sizeWidth = previewSizeWidth(size);
+  const [fit, setFit] = useState<FrameFit | null>(null);
+  /** Preview on another page than the entry (a Canvas frame opened in Preview); null is the entry. */
+  const [previewPage, setPreviewPage] = useState<string | null>(null);
   const setMode = (m: ViewerMode) => {
     setModeState(m);
-    if (m !== 'preview') setCommenting(false);
-    if (kind !== 'whiteboard' && m !== 'compare') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : 'preview');
+    setPreviewPage(null);
+    // Preview and Canvas each have their own frames: a tool does not carry from one to the other.
+    if (m !== mode) setTool(null);
+    if (kind !== 'whiteboard' && m !== 'compare') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
+  };
+  /** A Canvas frame's label, double-clicked: Preview on that page at that size. */
+  const openInPreview = (page: string, width: number) => {
+    setMode('preview');
+    setPreviewPage(page === meta.entry ? null : page);
+    const next = previewSizeOf(width);
+    if (next !== size) {
+      useArtifactFeedback.getState().setSize(meta.id, next);
+      trackArtifactPreviewSize(next);
+    }
   };
   const [base, setBase] = useState(resumed ? { version: resumed.baseVersion, content: resumed.baseContent } : { version: meta.version, content: detail.content });
   const [draft, setDraft] = useState(resumed ? resumed.draft : detail.content);
@@ -312,11 +348,20 @@ export function Viewer({
         ]
       : [
           { value: 'preview', label: 'Preview' },
+          ...(kind === 'design' && !extType ? [{ value: 'canvas' as const, label: 'Canvas' }] : []),
           { value: 'edit', label: 'Code' },
           { value: 'compare', label: 'Compare' },
         ];
-  const canComment = mode === 'preview' && kind !== 'whiteboard' && !extType;
-  const commentBlocked = kind === 'design' && !pickable ? 'Comments need the live preview, which the desktop app serves for the saved version.' : undefined;
+  const canComment = (mode === 'preview' || mode === 'canvas') && kind !== 'whiteboard' && !extType;
+  const canSize = mode === 'preview' && kind === 'design' && !extType;
+  const commentBlocked = kind === 'design' && !pickable ? 'Comments and Select need the live preview, which the desktop app serves for the saved version.' : undefined;
+  // V / C switch the tool (a second press turns it off); not while typing (the keymap leaves fields alone).
+  const toolKey = (t: PreviewTool) => {
+    if (t === 'select' && kind !== 'design') return;
+    setTool((cur) => (cur === t ? null : t));
+  };
+  const canCheck = canComment && mode === 'preview' && kind === 'design';
+  const checkBlocked = !pickable ? 'Checks need the live preview, which the desktop app serves for the saved version.' : undefined;
 
   const openCompare = (sides: { from: CompareSide; to: CompareSide }) => {
     setCompare(sides);
@@ -350,8 +395,15 @@ export function Viewer({
     }
   };
 
+  /** The Design panel's Styles tab wrote a version: ours (no "Updated by" notice); load it. */
+  const stylesSaved = (next: ArtifactMeta) => {
+    own.current.add(next.version);
+    onMeta(next);
+  };
+
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
+  useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
   const canSave = fileMode ? file.dirty && !file.saving : dirty && !saving;
   const metaLine = [
     extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
@@ -381,6 +433,7 @@ export function Viewer({
         onBack={requestClose}
         headingRef={headingRef}
         badge={anyDirty && <Badge tone="warn">Unsaved changes</Badge>}
+        strip={<DesignCardsStrip meta={meta} />}
         actions={
           <>
             {!meta.brokenImport && !noFiles && (
@@ -491,14 +544,34 @@ export function Viewer({
             busy={saving}
             entryDirty={dirty}
             onOpenOn={(p) => void openOn(p)}
-            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={false} onCommenting={setCommenting} onPickable={setPickable} /> : null}
+            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
           />
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl label="View" options={views} value={mode} onChange={setMode} />
+          {canSize && (
+            <PreviewSizeControl
+              value={size}
+              fit={fit}
+              onChange={(v) => {
+                if (v === size) return;
+                useArtifactFeedback.getState().setSize(meta.id, v);
+                trackArtifactPreviewSize(v);
+              }}
+            />
+          )}
+          {canSize && previewPage && (
+            <span className="flex items-center gap-1 text-[11.5px] text-ink-3">
+              <span className="font-mono text-ink-2">{previewPage}</span>
+              <Button size={28} variant="ghost" onClick={() => setPreviewPage(null)}>
+                Show {meta.entry}
+              </Button>
+            </span>
+          )}
           <span className="flex-1" />
-          {canComment && <CommentToggle on={commenting && !commentBlocked} onChange={setCommenting} disabledReason={commentBlocked} />}
+          {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
+          {canComment && <PreviewToolSwitch tool={commentBlocked ? null : tool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} />}
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
         <Suspense fallback={<Loading />}>
@@ -540,7 +613,21 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={commenting && !commentBlocked} onCommenting={setCommenting} onPickable={setPickable} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={commentBlocked ? null : tool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
+            ))}
+          {mode === 'canvas' &&
+            (multi && !files ? (
+              <Loading />
+            ) : (
+              <DesignCanvas
+                meta={meta}
+                saved={base}
+                pages={canvasPages(meta.entry, multi ? files : null, isPagePath)}
+                tool={commentBlocked ? null : tool}
+                onTool={setTool}
+                onPickable={setPickable}
+                onOpenInPreview={openInPreview}
+              />
             ))}
           {mode === 'compare' && (
             <Compare
@@ -753,6 +840,12 @@ function ImageFile({ id, path, version }: { id: string; path: string; version: n
   );
 }
 
+/** The view a doc or design opens on: the last one chosen (Canvas only for designs). */
+function lastView(view: ContentView, kind: ArtifactMeta['kind']): ViewerMode {
+  if (view === 'code') return 'edit';
+  return view === 'canvas' && kind === 'design' ? 'canvas' : 'preview';
+}
+
 function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -790,7 +883,7 @@ function Banner({
 
 /**
  * Doc: live render of the draft. Design: the saved version in the sandboxed frame (reloads on save).
- * Both take comments while `commenting` (Comments.tsx).
+ * Both take comments while the Comment tool is on; a design is inspected with Select (Comments.tsx).
  */
 function PreviewPane({
   kind,
@@ -798,21 +891,70 @@ function PreviewPane({
   draft,
   saved,
   dirty,
-  commenting,
-  onCommenting,
+  tool,
+  onTool,
   onPickable,
+  checkRequest,
+  onChecking,
+  width,
+  onFit,
+  onStylesSaved,
+  page,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
   draft: string;
   saved: { version: number; content: string };
   dirty: boolean;
-  commenting: boolean;
-  onCommenting: (on: boolean) => void;
+  tool: PreviewTool | null;
+  onTool: (tool: PreviewTool | null) => void;
   onPickable: (pickable: boolean) => void;
+  checkRequest?: number;
+  onChecking?: (running: boolean) => void;
+  /** Design: the Size's CSS width (undefined at Fit). */
+  width?: number;
+  onFit?: (fit: FrameFit) => void;
+  onStylesSaved?: (meta: ArtifactMeta) => void;
+  /** Design: another page than the entry. */
+  page?: string;
 }) {
-  if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={commenting} onCommenting={onCommenting} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} commenting={commenting} onCommenting={onCommenting} onPickable={onPickable} />;
+  if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
+}
+
+/**
+ * A design Preview's Size: Fit (the pane's width) or a fixed CSS width (Desktop 1440, Tablet 768,
+ * Mobile 390), a radio group like the View switch. Beside it, the width the page is laid out at and,
+ * when the pane is narrower than that, the scale it is drawn at.
+ */
+function PreviewSizeControl({ value, fit, onChange }: { value: PreviewSize; fit: FrameFit | null; onChange: (size: PreviewSize) => void }) {
+  const options = PREVIEW_SIZES.map((s) => ({
+    value: s.value,
+    label: s.width ? (
+      <>
+        {s.label} <span className="font-mono text-[11px] opacity-80">{s.width}</span>
+      </>
+    ) : (
+      s.label
+    ),
+  }));
+  const width = value === 'fit' ? fit?.w : previewSizeWidth(value);
+  const scaled = value !== 'fit' && fit && fit.scale < 1 ? Math.round(fit.scale * 100) : null;
+  return (
+    <>
+      <SegmentedControl label="Size" options={options} value={value} onChange={onChange} />
+      {!!width && (
+        <span className="font-mono text-[11.5px] text-ink-3" title="The width the page is laid out at">
+          {Math.round(width)} px
+        </span>
+      )}
+      {scaled !== null && (
+        <span role="note" className="text-[11.5px] text-ink-3">
+          Scaled to {scaled}%
+        </span>
+      )}
+    </>
+  );
 }
 
 interface CompareProps {

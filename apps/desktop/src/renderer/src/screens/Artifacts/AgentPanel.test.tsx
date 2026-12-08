@@ -53,6 +53,10 @@ let events: AgentEvent[];
 let archivedList: AgentSummary[];
 /** `artifacts.get`'s versions, newest first. */
 let versions: Array<{ version: number; ts: number; author: string }>;
+/** The open design's files (`artifacts.files` / `readFile` / `writeFiles`); unset: main lists none. */
+let designFiles: Record<string, string> | undefined;
+/** `artifacts.designRules` (unset: main has none to report). */
+let designRules: unknown;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -82,6 +86,21 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'artifacts.get': {
       const a = arts[i.id]!;
       return { meta: a.meta, content: a.content, uses: [], versions };
+    }
+    case 'artifacts.designRules':
+      if (!designRules) throw new Error('[not_implemented] artifacts.designRules');
+      return designRules;
+    case 'artifacts.files':
+      if (!designFiles) throw new Error('[not_implemented] artifacts.files');
+      return Object.entries(designFiles).map(([path, text]) => ({ path, size: text.length, text: true }));
+    case 'artifacts.readFile':
+      return { encoding: 'utf8', data: designFiles![i.path as string] };
+    case 'artifacts.writeFiles': {
+      const a = arts[i.id]!;
+      for (const f of i.files as Array<{ path: string; data: string }>) designFiles![f.path] = f.data;
+      a.meta = ArtifactMeta.parse({ ...a.meta, version: a.meta.version + 1 });
+      versions = [{ version: a.meta.version, ts: now, author: 'user' }, ...versions];
+      return a.meta;
     }
     case 'artifacts.readVersion':
       return { content: `content of v${String(i.version)}` };
@@ -128,6 +147,8 @@ beforeEach(() => {
   events = [];
   archivedList = [];
   versions = [{ version: 3, ts: now, author: 'user' }];
+  designFiles = undefined;
+  designRules = undefined;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -218,6 +239,8 @@ describe('Starting the artifact agent', () => {
     fireEvent.change(within(panel()).getByRole('combobox', { name: 'Permission mode' }), { target: { value: 'acceptEdits' } });
     fireEvent.change(within(panel()).getByRole('combobox', { name: 'Model' }), { target: { value: 'sonnet' } });
     const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    // Sketch sits next to Attach file (its wrapper carries the tooltip when it is disabled).
+    expect(within(panel()).getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(within(panel()).getByRole('button', { name: 'Attach file' }));
     fireEvent.change(box, { target: { value: 'Shorten the intro' } });
     startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
     fireEvent.keyDown(box, { key: 'Enter' });
@@ -761,6 +784,94 @@ describe('History (the artifact\'s conversations)', () => {
   });
 });
 
+describe('Preview size (designs)', () => {
+  /** Every element measures `w` x `h` (jsdom lays nothing out): the preview pane's size. */
+  const paneOf = (w: number, h: number) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(w);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(h);
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openDesign() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    return { viewer, frame };
+  }
+
+  it('renders the frame at 390px for Mobile, remembers it across Code and back, and reports the size', async () => {
+    paneOf(1000, 700);
+    const { viewer, frame } = await openDesign();
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(viewer).getByText('1000 px')).toBeTruthy();
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Mobile 390' }));
+    expect(frame.style.width).toBe('390px');
+    expect(frame.style.transform).toBe('');
+    // Centred in the 1000px pane.
+    expect(frame.style.left).toBe('305px');
+    expect(within(viewer).getByText('390 px')).toBeTruthy();
+    expect(within(viewer).queryByText(/Scaled to/)).toBeNull();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_preview_size', props: { size: 'mobile' } });
+
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    expect(await within(viewer).findByLabelText('Source of Pricing page')).toBeTruthy();
+    expect(within(viewer).queryByRole('radiogroup', { name: 'Size' })).toBeNull();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Preview' }));
+    const back = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    expect(within(back).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(viewer.querySelector('iframe')?.style.width).toBe('390px'));
+    expect(useArtifactFeedback.getState().size['a-site']).toBe('mobile');
+  });
+
+  it('moves with the arrow keys and Home like the View switch', async () => {
+    paneOf(1000, 700);
+    const { viewer } = await openDesign();
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    fireEvent.keyDown(within(sizes).getByRole('radio', { name: 'Fit' }), { key: 'ArrowRight' });
+    expect(within(sizes).getByRole('radio', { name: 'Desktop 1440' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(within(sizes).getByRole('radio', { name: 'Desktop 1440' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(within(sizes).getByRole('radio', { name: 'Mobile 390' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('scales a size wider than the pane down, says so, and places a pick and its pin on the clicked element', async () => {
+    paneOf(576, 600);
+    const { viewer, frame } = await openDesign();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Tablet 768' }));
+    expect(frame.style.width).toBe('768px');
+    expect(frame.style.transform).toBe('scale(0.75)');
+    // The scaled frame still fills the pane's height: 600 / 0.75.
+    expect(frame.style.height).toBe('800px');
+    expect(within(viewer).getByRole('note').textContent).toBe('Scaled to 75%');
+
+    const toggle = within(viewer).getByRole('button', { name: 'Comment' });
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    // The picker reports in the frame's own CSS pixels (a 768 x 800 viewport).
+    const picked = { type: 'oide-picked', selector: 'main > h2', tag: 'h2', text: 'Pricing that scales', page: 'index.html', rect: { x: 200, y: 100, w: 100, h: 40 }, viewport: { w: 768, h: 800 } };
+    act(() => void window.dispatchEvent(new MessageEvent('message', { data: picked, source: frame.contentWindow })));
+    const form = await within(viewer).findByRole('dialog', { name: 'Comment on the preview' });
+    // At 75%: the element is at (150, 75) and 30px high in the pane; the form goes just below it.
+    expect(form.style.left).toBe('150px');
+    expect(form.style.top).toBe('111px');
+    fireEvent.change(within(form).getByLabelText('What should change here?'), { target: { value: 'Stack the columns.' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    expect(useArtifactFeedback.getState().pins['a-site']?.[0]).toMatchObject({ n: 1, selector: 'main > h2', width: 768 });
+  });
+
+  it('is not offered for docs', async () => {
+    const viewer = await open(/Retry design/);
+    expect(within(viewer).getByRole('radiogroup', { name: 'View' })).toBeTruthy();
+    expect(within(viewer).queryByRole('radiogroup', { name: 'Size' })).toBeNull();
+  });
+});
+
 describe('Point and comment', () => {
   const picked = (extra: Record<string, unknown> = {}) => ({
     type: 'oide-picked',
@@ -880,5 +991,419 @@ describe('Point and comment', () => {
     expect(toggle.disabled).toBe(true);
     expect(toggle.getAttribute('aria-describedby')).toBeTruthy();
     invoke.mockImplementation(base);
+  });
+});
+
+describe('Select and Design panel', () => {
+  const selected = (extra: Record<string, unknown> = {}) => ({
+    type: 'oide-selected',
+    selector: 'main.hero > h2.title',
+    tag: 'h2',
+    text: 'Pricing that scales',
+    page: 'index.html',
+    rect: { x: 16, y: 8, w: 320, h: 48 },
+    viewport: { w: 1000, h: 700 },
+    box: { margin: { top: 4, right: 0, bottom: 6, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+    style: { display: 'block', fontFamily: 'Inter, sans-serif', fontSize: '24px', fontWeight: '600', lineHeight: '32px', letterSpacing: 'normal', textAlign: 'start', color: 'rgb(122, 162, 247)', backgroundColor: 'rgba(0, 0, 0, 0)', borderRadius: '10px', boxShadow: 'none', opacity: '1' },
+    path: [
+      { tag: 'body', label: '' },
+      { tag: 'main', label: '.hero' },
+    ],
+    nav: { parent: true, child: false, prev: false, next: true },
+    ...extra,
+  });
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const designPanel = () => screen.queryByRole('complementary', { name: 'Design' });
+
+  async function selectOnDesign() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    expect(select.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-mode', on: true }, '*'));
+    return { viewer, frame, toFrame };
+  }
+
+  it("shows the selection from the preview's own frame in the Design panel, and ignores other sources and bad messages", async () => {
+    const { frame } = await selectOnDesign();
+    expect(within(designPanel()!).getByText(/Click an element in the preview/)).toBeTruthy();
+    post(selected(), window);
+    post(selected(), null);
+    post({ ...selected(), rect: { x: 0, y: 0, w: -5, h: 1 } }, frame.contentWindow);
+    post({ ...selected(), style: { fontSize: 'x'.repeat(400) } }, frame.contentWindow);
+    post({ type: 'oide-selected', selector: 'h2' }, frame.contentWindow);
+    expect(within(designPanel()!).getByText(/Click an element in the preview/)).toBeTruthy();
+
+    post(selected(), frame.contentWindow);
+    const panelEl = designPanel()!;
+    const value = (label: string) => within(panelEl).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
+    expect(value('W')).toBe('320');
+    expect(value('H')).toBe('48');
+    expect(value('Size')).toBe('24px');
+    expect(value('Weight')).toBe('600');
+    expect(within(panelEl).getByText('#7AA2F7')).toBeTruthy();
+    expect(within(panelEl).getByRole('img', { name: 'Box model: margin 4 0 6 0, border 0 0 0 0, padding 0 0 0 0, content 320 × 48' })).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'select' } });
+
+    // Alt over another element: the distances, until Alt goes up.
+    post({ type: 'oide-measure', tag: 'p', distances: { bottom: 24 } }, frame.contentWindow);
+    const distance = within(panelEl).getByRole('region', { name: 'Distance' });
+    expect(within(distance).getByText('p')).toBeTruthy();
+    expect(within(distance).getByText('Down', { selector: 'dt' }).nextElementSibling?.textContent).toBe('24px');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'measure' } });
+    post({ type: 'oide-measure-end' }, frame.contentWindow);
+    expect(within(panelEl).queryByRole('region', { name: 'Distance' })).toBeNull();
+  });
+
+  it('moves the selection from the panel: Shift+Enter selects the parent, the breadcrumb an ancestor', async () => {
+    const { frame, toFrame } = await selectOnDesign();
+    post(selected(), frame.contentWindow);
+    const header = within(designPanel()!).getByRole('group', { name: 'Selected: h2, 320 × 48' });
+    fireEvent.keyDown(header, { key: 'Enter', shiftKey: true });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-nav', to: 'parent' }, '*');
+    // Tab goes to the next sibling; there is no child or previous one, so Enter and Shift+Tab are left alone.
+    expect(fireEvent.keyDown(header, { key: 'Tab' })).toBe(false);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-nav', to: 'next' }, '*');
+    toFrame.mockClear();
+    expect(fireEvent.keyDown(header, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(header, { key: 'Tab', shiftKey: true })).toBe(true);
+    expect(toFrame).not.toHaveBeenCalled();
+    const crumbs = within(designPanel()!).getByRole('navigation', { name: 'Ancestors' });
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'body' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-nav', to: 'up', levels: 2 }, '*');
+  });
+
+  it('Copy CSS and Copy as Tailwind put the selection on the clipboard', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { frame } = await selectOnDesign();
+    post(selected(), frame.contentWindow);
+    fireEvent.click(within(designPanel()!).getByRole('button', { name: 'Copy CSS' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText).toHaveBeenLastCalledWith(
+      ['/* main.hero > h2.title */', 'width: 320px;', 'height: 48px;', 'margin: 4px 0 6px;', 'font-family: Inter, sans-serif;', 'font-size: 24px;', 'font-weight: 600;', 'line-height: 32px;', 'color: #7AA2F7;', 'border-radius: 10px;'].join('\n'),
+    );
+    fireEvent.click(within(designPanel()!).getByRole('button', { name: 'Copy as Tailwind' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenLastCalledWith("w-80 h-12 mt-1 mb-1.5 font-['Inter'] text-2xl font-semibold leading-8 text-[#7AA2F7] rounded-[10px]");
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'copy_css' } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'copy_tailwind' } });
+  });
+
+  it('Comment and Select are one switch: at most one is on, and Esc leaves either', async () => {
+    const { viewer, frame, toFrame } = await selectOnDesign();
+    const detach = keymap.attach(window);
+    try {
+      const selectBtn = within(viewer).getByRole('button', { name: 'Select' });
+      const commentBtn = within(viewer).getByRole('button', { name: 'Comment' });
+      post(selected(), frame.contentWindow);
+      toFrame.mockClear();
+      fireEvent.click(commentBtn);
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(designPanel()).toBeNull();
+      expect(toFrame.mock.calls.map((c) => c[0])).toEqual([
+        { type: 'oide-select-mode', on: false },
+        { type: 'oide-pick-mode', on: true },
+      ]);
+      // A selection while commenting is ignored.
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(within(viewer).getByRole('heading', { name: 'Pricing page' })).toBeTruthy();
+
+      // V and C from the keyboard, and from inside the frame.
+      fireEvent.keyDown(document.body, { key: 'v' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      post({ type: 'oide-tool', tool: 'comment' }, frame.contentWindow);
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
+      fireEvent.keyDown(document.body, { key: 'v' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('false');
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+      // Esc pressed inside the frame leaves Select too.
+      fireEvent.keyDown(document.body, { key: 'v' });
+      post({ type: 'oide-pick-cancel' }, frame.contentWindow);
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(designPanel()).toBeNull();
+      // Off: a selection from the frame shows nothing.
+      post(selected(), frame.contentWindow);
+      expect(designPanel()).toBeNull();
+    } finally {
+      detach();
+    }
+  });
+
+  it('is offered for designs only', async () => {
+    const viewer = await open(/Retry design/);
+    expect(within(viewer).getByRole('button', { name: 'Comment' })).toBeTruthy();
+    expect(within(viewer).queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+});
+
+describe('Styles (Design panel with nothing selected)', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const CSS = ':root {\n  --accent: #7AA2F7;\n}\nh2 { color: var(--accent); }\n.btn { background: #0E1013; padding: 8px; }\n';
+
+  async function openStyles() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    const styles = await screen.findByRole('region', { name: 'Styles' });
+    await within(styles).findByRole('textbox', { name: 'Value of --accent' });
+    return { viewer, frame, toFrame, styles };
+  }
+
+  beforeEach(() => {
+    designFiles = {
+      'index.html': '<link rel="stylesheet" href="styles.css"><main><h2>Pricing that scales</h2></main>',
+      'about.html': '<link rel="stylesheet" href="styles.css"><main><h2>About</h2></main>',
+      'styles.css': CSS,
+    };
+    arts['a-site'] = { meta: meta('a-site', 'Pricing page', 'design', { fileCount: 3 }), content: designFiles['index.html']! };
+  });
+
+  it('editing a variable shows it live in the frame (again on each page it loads), and Save writes one version', async () => {
+    const { frame, toFrame, styles } = await openStyles();
+    expect(within(styles).getByText('#0E1013')).toBeTruthy();
+    expect(within(styles).getByText('1 use in 1 file')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }] }, '*');
+    // An invalid value is not sent, and Save waits for a valid one.
+    toFrame.mockClear();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: 'red; x' } });
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
+    expect((within(styles).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    // Another page loads in the frame: the edit is sent again.
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'about.html' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }] }, '*');
+
+    const urls = calls('artifacts.previewUrl').length;
+    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toEqual({ id: 'a-site', files: [{ path: 'styles.css', encoding: 'utf8', data: CSS.replace('#7AA2F7', '#FF0000') }], note: 'Changed --accent', baseVersion: 3 });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_styles_action', props: { action: 'edit_var' } });
+    // The preview reloads on the new version, which reads --accent: #FF0000 for every page.
+    await waitFor(() => expect(calls('artifacts.previewUrl').length).toBe(urls + 1));
+    const after = await screen.findByRole('region', { name: 'Styles' });
+    await waitFor(() => expect((within(after).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#FF0000'));
+    expect(within(after).queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText(/Updated by/)).toBeNull();
+  });
+
+  it('Discard sends the saved value back to the frame and writes nothing', async () => {
+    const { toFrame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByLabelText('Pick --accent'), { target: { value: '#00ff00' } });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#00FF00' }] }, '*');
+    fireEvent.click(within(styles).getByRole('button', { name: 'Discard' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('saves a variable declared in @layer, and leaves a dark-theme override alone (the row says so)', async () => {
+    const css = '@layer base { :root { --accent: #7AA2F7; } }\n@media (prefers-color-scheme: dark) { :root { --accent: #9DBBFA; } }\nh2 { color: var(--accent); }\n';
+    designFiles!['styles.css'] = css;
+    const { styles } = await openStyles();
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(within(styles).getByText('Also overridden inside @media or @supports; Save leaves that override as it is.')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: css.replace('#7AA2F7', '#FF0000') }] });
+  });
+
+  it('turning Select off drops the unsaved edits, in the frame too', async () => {
+    const { viewer, frame, toFrame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    toFrame.mockClear();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    expect(screen.queryByRole('region', { name: 'Styles' })).toBeNull();
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Discarded the unsaved variable changes.');
+    // Another page: nothing is sent again.
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'about.html' }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    const again = await screen.findByRole('region', { name: 'Styles' });
+    expect((await within(again).findByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('Make a variable previews the uses and files, then writes the declaration and the replacements as one version', async () => {
+    const { styles } = await openStyles();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Make a variable from #0E1013' }));
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'accent' } });
+    expect(within(styles).getByText('--accent already exists.')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'ground' } });
+    expect(within(styles).getByText('Replaces 1 use of #0E1013 with var(--ground) in styles.css (1), and declares --ground in styles.css.')).toBeTruthy();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Make variable' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toEqual({
+      id: 'a-site',
+      files: [{ path: 'styles.css', encoding: 'utf8', data: ':root {\n  --ground: #0E1013;\n  --accent: #7AA2F7;\n}\nh2 { color: var(--accent); }\n.btn { background: var(--ground); padding: 8px; }\n' }],
+      note: 'Made --ground from #0E1013',
+      baseVersion: 3,
+    });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_styles_action', props: { action: 'make_var' } });
+  });
+
+  it('lists the design rules colours it does not use, flags a value that differs, and Fill and Text name the variable first', async () => {
+    arts['a-rules'] = { meta: meta('a-rules', 'Style guide', 'doc'), content: '# Colours\n\n- `--accent: #7AA2F8` brand blue\n- Needs-you amber `#F2C078`\n- Ground `#0E1013`' };
+    designRules = { own: { source: 'artifact', artifactId: 'a-rules' }, effective: { rules: { source: 'artifact', artifactId: 'a-rules' }, projectDefault: false, label: 'Style guide' }, hasProject: true };
+    const { frame, styles } = await openStyles();
+    const fromRules = await within(styles).findByRole('group', { name: 'From design rules' });
+    expect(within(fromRules).getByText('#F2C078')).toBeTruthy();
+    expect(within(fromRules).getByText('#7AA2F8')).toBeTruthy();
+    // #0E1013 is in use already: not offered again.
+    expect(within(fromRules).queryByText('#0E1013')).toBeNull();
+    expect(within(styles).getByText(/Design rules: #7AA2F8/)).toBeTruthy();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Use it' }));
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F8');
+    fireEvent.click(within(styles).getByRole('button', { name: 'Discard' }));
+
+    // A selection whose colour is a variable's value: Fill and Text show var(--accent) before the hex.
+    post(
+      {
+        type: 'oide-selected',
+        selector: 'main > h2',
+        tag: 'h2',
+        text: 'Pricing that scales',
+        page: 'index.html',
+        rect: { x: 0, y: 0, w: 320, h: 48 },
+        viewport: { w: 1000, h: 700 },
+        box: { margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+        style: { fontSize: '24px', color: 'rgb(122, 162, 247)', backgroundColor: 'rgb(122, 162, 247)' },
+        path: [],
+        nav: { parent: true, child: false, prev: false, next: false },
+      },
+      frame.contentWindow,
+    );
+    const panelEl = screen.getByRole('complementary', { name: 'Design' });
+    expect(within(panelEl).getAllByText('var(--accent)')).toHaveLength(2);
+  });
+
+  it('a Tailwind React design asks its agent to make the variable', async () => {
+    designFiles = { 'App.jsx': 'export default () => <h2 className="text-[#7AA2F7]" style={{ color: "#7AA2F7" }}>Hi</h2>;' };
+    arts['a-site'] = { meta: meta('a-site', 'Pricing page', 'design', { entry: 'App.jsx' }), content: designFiles['App.jsx']! };
+    const viewer = await open(/Pricing page/);
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    const styles = await screen.findByRole('region', { name: 'Styles' });
+    fireEvent.click(await within(styles).findByRole('button', { name: 'Make a variable from #7AA2F7' }));
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'brand' } });
+    expect(within(styles).queryByRole('button', { name: 'Make variable' })).toBeNull();
+    fireEvent.click(within(styles).getByRole('button', { name: 'Ask the agent' }));
+    const pins = useArtifactFeedback.getState().pins['a-site']!;
+    expect(pins).toHaveLength(1);
+    expect(pins[0]!.comment).toMatch(/^Make a CSS variable --brand with the value #7AA2F7 and use it wherever that colour is used/);
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+});
+
+describe('Design checks', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const result = (extra: Record<string, unknown> = {}) => ({
+    type: 'oide-check-result',
+    id: 1,
+    page: 'index.html',
+    findings: [
+      { rule: 'contrast', selector: 'main > p.muted', tag: 'p', text: 'Fine print', ratio: 2.8, need: 4.5 },
+      { rule: 'name', selector: 'header > button', tag: 'button', text: '' },
+      { rule: 'overflow', selector: '#hero', tag: 'div', text: '', w: 2000, by: 976, viewport: 1024 },
+    ],
+    truncated: false,
+    viewport: { w: 1024, h: 700 },
+    ...extra,
+  });
+
+  async function startCheck() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const button = within(viewer).getByRole('button', { name: 'Check' }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-check', id: 1 }, '*'));
+    const list = within(viewer).getByRole('region', { name: 'Design check' });
+    expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+    return { viewer, frame, toFrame, list };
+  }
+
+  it("ignores results from other windows, malformed ones and answers to another check", async () => {
+    const { frame, list } = await startCheck();
+    post(result(), window);
+    post(result(), null);
+    post(result({ findings: [{ rule: 'contrast', selector: 'p' }] }), frame.contentWindow);
+    post(result({ findings: [{ rule: 'lasers', selector: 'p', tag: 'p' }] }), frame.contentWindow);
+    post(result({ findings: Array.from({ length: 101 }, () => ({ rule: 'alt', selector: 'img', tag: 'img' })) }), frame.contentWindow);
+    post(result({ id: 2 }), frame.contentWindow);
+    post({ type: 'oide-check-result' }, frame.contentWindow);
+    expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+    expect(within(list).queryByRole('list', { name: 'Findings' })).toBeNull();
+    expect(calls('telemetry.track').filter((t) => t.name === 'artifact_design_check')).toEqual([]);
+
+    post(result(), frame.contentWindow);
+    expect(within(list).getByText('3 problems found at 1024 px.')).toBeTruthy();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  it('lists the findings, outlines one in the frame, and sends added ones to the agent', async () => {
+    withAgent();
+    const { frame, toFrame, list } = await startCheck();
+    post(result(), frame.contentWindow);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_design_check', props: { contrast: '1', alt: '0', name: '1', tap_size: '0', overflow: '1', truncated: false } });
+    const rows = within(list).getAllByRole('listitem');
+    // Rule in words and an icon, never colour alone.
+    expect(within(rows[0]!).getByText('Contrast 2.8:1, needs 4.5:1')).toBeTruthy();
+    expect(within(rows[0]!).getByText('main > p.muted')).toBeTruthy();
+    fireEvent.click(within(rows[2]!).getByText('#hero'));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: '#hero' }, '*');
+
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Add to feedback: Contrast 2.8:1, needs 4.5:1' }));
+    expect(within(rows[0]!).getByRole('button', { name: 'Added: Contrast 2.8:1, needs 4.5:1' })).toHaveProperty('disabled', true);
+    expect(useArtifactFeedback.getState().pins['a-site']).toHaveLength(1);
+    fireEvent.click(within(list).getByRole('button', { name: 'Add all' }));
+    expect(useArtifactFeedback.getState().pins['a-site']?.map((p) => p.n)).toEqual([1, 2, 3]);
+    expect(within(list).queryByRole('button', { name: 'Add all' })).toBeNull();
+
+    const tray = within(panel()).getByRole('region', { name: 'Feedback' });
+    fireEvent.click(within(tray).getByRole('button', { name: 'Send 3 to agent' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    const text = (calls('agents.send')[0]!.message as { text: string }).text;
+    expect(text).toContain('1. index.html › `main > p.muted` ("Fine print"): Contrast 2.8:1, needs 4.5:1.');
+    expect(text).toContain('2. index.html › `header > button`: Accessible name missing: this button has no text, aria-label or title.');
+    expect(text).toContain('3. index.html › `#hero`: Overflow: 2000 px wide, 976 px past the 1024 px page.');
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Close design check' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: null }, '*');
+  });
+
+  it('says so when the page is clean', async () => {
+    const { frame, list } = await startCheck();
+    post(result({ findings: [] }), frame.contentWindow);
+    expect(within(list).getByText('No problems found at 1024 px.')).toBeTruthy();
   });
 });

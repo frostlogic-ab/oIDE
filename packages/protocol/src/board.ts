@@ -32,6 +32,8 @@ export const BOARD_LIMITS = {
   agents: 20,
   /** Cards one card waits for (`blockedBy`). */
   blockedBy: 20,
+  /** Designs (and whiteboards) one card links (`designs`). */
+  designs: 10,
   ops: 200,
 } as const;
 
@@ -50,6 +52,8 @@ const BoardId = z
   .regex(/^[A-Za-z0-9_-]{1,64}$/, 'Ids are 1 to 64 letters, digits, - or _')
   .refine((s) => !RESERVED_IDS.has(s), 'This id is reserved');
 const Name = z.string().trim().min(1).max(BOARD_LIMITS.name);
+/** An artifact id (a design or whiteboard a card links): the store makes UUIDs. */
+const ArtifactRef = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/, 'An artifact id is 1 to 128 letters, digits, ., - or _');
 /** A calendar date, `YYYY-MM-DD`. */
 const DateValue = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Dates are YYYY-MM-DD');
 
@@ -111,6 +115,13 @@ export const BoardCard = z.object({
    * that is deleted takes the link with it.
    */
   foundOn: BoardId.optional(),
+  /**
+   * Designs (or whiteboards) this card is built from: artifact ids (kanban-boards.md › Designs). Main
+   * checks each new link (a design or whiteboard the board's project may see); a design deleted later
+   * leaves its id here (the card shows "Design deleted"). Builders get each one as context. Missing
+   * means none.
+   */
+  designs: z.array(ArtifactRef).max(BOARD_LIMITS.designs).optional(),
 });
 export type BoardCard = z.infer<typeof BoardCard>;
 
@@ -213,6 +224,8 @@ export const BoardOp = z.discriminatedUnion('op', [
     body: z.string().max(BOARD_LIMITS.body).optional(),
     /** The card it was found on the way of (an id on this board): see `BoardCard.foundOn`. */
     foundOn: BoardId.optional(),
+    /** Designs the card links (artifact ids): see `BoardCard.designs`. */
+    designs: z.array(ArtifactRef).max(BOARD_LIMITS.designs).optional(),
   }),
   z.object({
     op: z.literal('update_card'),
@@ -223,6 +236,8 @@ export const BoardOp = z.discriminatedUnion('op', [
     props: PropsInput.optional(),
     /** The whole list of cards this one waits for (card ids; [] clears it). */
     blockedBy: z.array(BoardId).max(BOARD_LIMITS.blockedBy).optional(),
+    /** The whole list of designs the card links (artifact ids; [] clears it). */
+    designs: z.array(ArtifactRef).max(BOARD_LIMITS.designs).optional(),
   }),
   z.object({ op: z.literal('move_card'), cardId: BoardId, column: ColumnRef, index: Index.optional() }),
   z.object({ op: z.literal('delete_card'), cardId: BoardId }),
@@ -230,6 +245,9 @@ export const BoardOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('delete_comment'), cardId: BoardId, commentId: BoardId }),
   z.object({ op: z.literal('link_agent'), cardId: BoardId, agentId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/) }),
   z.object({ op: z.literal('unlink_agent'), cardId: BoardId, agentId: z.string().min(1).max(128) }),
+  /** Link a design (or whiteboard) artifact to the card (kanban-boards.md › Designs); main checks the id. */
+  z.object({ op: z.literal('link_artifact'), cardId: BoardId, artifactId: ArtifactRef }),
+  z.object({ op: z.literal('unlink_artifact'), cardId: BoardId, artifactId: z.string().min(1).max(128) }),
   z.object({ op: z.literal('add_column'), name: Name, color: BoardColor.optional(), index: Index.optional() }),
   z.object({ op: z.literal('update_column'), column: ColumnRef, name: Name.optional(), color: BoardColor.optional() }),
   z.object({ op: z.literal('move_column'), column: ColumnRef, index: Index }),
@@ -531,6 +549,7 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         if (op.foundOn !== undefined) findCard(b, op.foundOn);
         const card: BoardCard = { id: newId('c'), title: op.title, column: column.id, props: {}, body: op.body ?? '', comments: [], agents: [], createdAt: ts, updatedAt: ts, createdBy: ctx.author, ...(op.foundOn !== undefined ? { foundOn: op.foundOn } : {}) };
         if (op.props) setProps(b, card, op.props, newId);
+        if (op.designs !== undefined) setDesigns(card, op.designs);
         b.cards.push(card);
         place(b, card, op.index);
         moves.push({ cardId: card.id, from: null, to: column.id });
@@ -543,6 +562,7 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         if (op.body !== undefined) card.body = op.body;
         if (op.props) setProps(b, card, op.props, newId);
         if (op.blockedBy !== undefined) setBlockedBy(b, card, op.blockedBy);
+        if (op.designs !== undefined) setDesigns(card, op.designs);
         card.updatedAt = ts;
         results.push({ op: op.op, cardId: card.id });
         break;
@@ -604,6 +624,26 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
       case 'unlink_agent': {
         const card = findCard(b, op.cardId);
         card.agents = card.agents.filter((a) => a !== op.agentId);
+        results.push({ op: op.op, cardId: card.id });
+        break;
+      }
+      case 'link_artifact': {
+        const card = findCard(b, op.cardId);
+        const list = card.designs ?? [];
+        if (!list.includes(op.artifactId)) {
+          if (list.length >= BOARD_LIMITS.designs) throw new BoardOpError(`A card links at most ${BOARD_LIMITS.designs} designs: unlink one from "${card.title}" first.`);
+          card.designs = [...list, op.artifactId];
+          card.updatedAt = ts;
+        }
+        results.push({ op: op.op, cardId: card.id });
+        break;
+      }
+      case 'unlink_artifact': {
+        const card = findCard(b, op.cardId);
+        if (card.designs?.includes(op.artifactId)) {
+          setDesigns(card, card.designs.filter((x) => x !== op.artifactId));
+          card.updatedAt = ts;
+        }
         results.push({ op: op.op, cardId: card.id });
         break;
       }
@@ -785,6 +825,67 @@ function setBlockedBy(b: KanbanBoard, card: BoardCard, ids: readonly string[]): 
   else delete card.blockedBy;
 }
 
+/** Set a card's whole `designs` list (repeats dropped; which ids may be linked is main's check). */
+function setDesigns(card: BoardCard, ids: readonly string[]): void {
+  const list = [...new Set(ids)];
+  if (list.length > BOARD_LIMITS.designs) throw new BoardOpError(`A card links at most ${BOARD_LIMITS.designs} designs.`);
+  if (list.length) card.designs = list;
+  else delete card.designs;
+}
+
+/** The designs a card links (artifact ids, in link order). */
+export function cardDesigns(card: Pick<BoardCard, 'designs'>): string[] {
+  return card.designs ?? [];
+}
+
+/** What `buildableDesigns` needs to know of an artifact (an `ArtifactMeta`). */
+export interface LinkedDesignMeta {
+  id: string;
+  title: string;
+  kind: string;
+  projectId?: string | undefined;
+  location?: string | undefined;
+}
+
+/**
+ * The card's linked designs a builder gets (kanban-boards.md › Designs), with their titles: each one
+ * still there (`metaOf` undefined: deleted), still a design or whiteboard, of no project or the board's
+ * own, and not a repo design of an untrusted project (SEC-26; a board file pulled from git can name
+ * anything). Start an agent and Autopilot add each as a context chip and a line of the brief.
+ */
+export function buildableDesigns(
+  card: Pick<BoardCard, 'designs'>,
+  boardProjectId: string | undefined,
+  metaOf: (id: string) => LinkedDesignMeta | undefined,
+  trusted: (projectId: string) => boolean,
+): Array<{ id: string; title: string }> {
+  const out: Array<{ id: string; title: string }> = [];
+  for (const id of cardDesigns(card)) {
+    const m = metaOf(id);
+    if (!m || (m.kind !== 'design' && m.kind !== 'whiteboard')) continue;
+    if (m.projectId && m.projectId !== boardProjectId) continue;
+    if (m.location === 'repo' && m.projectId && !trusted(m.projectId)) continue;
+    out.push({ id: m.id, title: m.title });
+  }
+  return out;
+}
+
+/**
+ * The designs each card of `after` links that it did not link in `before` (card id → artifact ids):
+ * what main checks on every batch (a design or whiteboard the board's project may see). Links that
+ * were already there (one whose design was deleted since) are not checked again.
+ */
+export function newDesignLinks(before: KanbanBoard, after: KanbanBoard): Map<string, string[]> {
+  const had = new Map(before.cards.map((c) => [c.id, new Set(cardDesigns(c))] as const));
+  const out = new Map<string, string[]>();
+  for (const c of after.cards) {
+    const old = had.get(c.id);
+    const added = cardDesigns(c).filter((id) => !old?.has(id));
+    if (added.length) out.set(c.id, added);
+  }
+  return out;
+}
+
 /* ---------------------------------------------------------------- parse, check, serialise */
 
 /**
@@ -844,6 +945,7 @@ export function checkBoard(b: KanbanBoard): void {
       if (!cardIds.has(id)) throw new BoardOpError(`Card ${card.id} is blocked by an unknown card ${id}.`);
     }
     if (new Set(blockers).size !== blockers.length) throw new BoardOpError(`Card ${card.id} names the same blocker twice.`);
+    if (card.designs && new Set(card.designs).size !== card.designs.length) throw new BoardOpError(`Card ${card.id} links the same design twice.`);
     if (card.foundOn !== undefined && (card.foundOn === card.id || !cardIds.has(card.foundOn))) throw new BoardOpError(`Card ${card.id} was found on the way of an unknown card ${card.foundOn}.`);
     if (!columns.has(card.column)) throw new BoardOpError(`Card ${card.id} is in an unknown column ${card.column}.`);
     for (const m of card.comments) unique(m.id, 'comment');
@@ -955,12 +1057,15 @@ export function isBlocked(b: KanbanBoard, card: BoardCard): boolean {
  * hash of this beside the approval; when an agent or a pull changes any of it, the approval no longer
  * holds ("Changed since you approved it").
  */
-export function cardApprovalContent(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): string {
-  return JSON.stringify([card.title, card.body ?? '', [...(card.blockedBy ?? [])]]);
+export function cardApprovalContent(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy' | 'designs'>): string {
+  // The linked designs reach the agent as context, so they are part of what a person approves. Left
+  // out when there are none, so cards without designs (every card approved before) hash as they did.
+  const designs = card.designs?.length ? [[...card.designs]] : [];
+  return JSON.stringify([card.title, card.body ?? '', [...(card.blockedBy ?? [])], ...designs]);
 }
 
 /** sha256 (hex) of `cardApprovalContent`: what an approval stores, and what the screen sends as "seen". */
-export function cardContentHash(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): string {
+export function cardContentHash(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy' | 'designs'>): string {
   return sha256Hex(cardApprovalContent(card));
 }
 
@@ -999,6 +1104,13 @@ function repairBoard(b: KanbanBoard): void {
     if (b.roles.done) b.roles.done = b.roles.done.filter((id) => keep(id));
   }
   for (const src of b.sources ?? []) if (src.column !== undefined && !columns.has(src.column)) delete src.column;
+  // A design linked twice (a merge of two branches that each linked it): keep one.
+  for (const c of b.cards) {
+    if (!c.designs) continue;
+    const list = [...new Set(c.designs)];
+    if (list.length) c.designs = list;
+    else delete c.designs;
+  }
   const ids = new Set(b.cards.map((c) => c.id));
   // Repeated card ids are refused by checkBoard; mending blockers then would edit the wrong card.
   if (ids.size !== b.cards.length) return;
@@ -1105,6 +1217,8 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
       ...blockers(card),
       ...(blocks.length ? { blocks: blocks.map((c) => ({ id: c.id, title: c.title })) } : {}),
       ...foundOnView(b, card),
+      // Linked designs (kanban-boards.md › Designs): read each with artifacts_read.
+      ...(card.designs?.length ? { designs: card.designs } : {}),
       body: card.body,
       // Screenshots in the description (kanban-boards.md › Images): board_read sends them after this text.
       ...(images.length ? { images } : {}),
@@ -1137,6 +1251,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
         ...(c.body ? { bodyChars: c.body.length } : {}),
         ...(c.comments.length ? { comments: c.comments.length } : {}),
         ...(c.agents.length ? { agents: c.agents } : {}),
+        ...(c.designs?.length ? { designs: c.designs.length } : {}),
       })),
   };
 }
@@ -1155,11 +1270,12 @@ function commentAuthor(m: BoardComment): string {
 }
 
 /** What a batch of operations is about, for telemetry (`board_changed.area`): never names or text. */
-export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'columns' | 'properties' | 'agent_link' | 'roles' | 'blockers' | 'sources' | 'mixed' {
+export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'columns' | 'properties' | 'agent_link' | 'design_link' | 'roles' | 'blockers' | 'sources' | 'mixed' {
   const areaOf = (o: BoardOp) => {
     const op = o.op;
     if (op === 'add_comment' || op === 'delete_comment') return 'comments';
     if (op === 'link_agent' || op === 'unlink_agent') return 'agent_link';
+    if (op === 'link_artifact' || op === 'unlink_artifact') return 'design_link';
     if (op === 'set_roles') return 'roles';
     if (op === 'set_sources') return 'sources';
     // An edit that sets only the blockers (the Blocked by field, or a planning agent laying out a chain).
@@ -1170,6 +1286,19 @@ export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'c
   };
   const areas = new Set(ops.map(areaOf));
   return areas.size === 1 ? [...areas][0]! : 'mixed';
+}
+
+/**
+ * Whether a batch links or unlinks designs (telemetry `board_design_linked`): `link` when it links one
+ * (link_artifact, or add_card / update_card with designs), `unlink` for unlink_artifact. Never the ids.
+ */
+export function boardDesignLinkActions(ops: readonly BoardOp[]): Array<'link' | 'unlink'> {
+  const out = new Set<'link' | 'unlink'>();
+  for (const o of ops) {
+    if (o.op === 'link_artifact' || ((o.op === 'add_card' || o.op === 'update_card') && o.designs?.length)) out.add('link');
+    if (o.op === 'unlink_artifact') out.add('unlink');
+  }
+  return [...out];
 }
 
 /** One line for the version history: what a batch of operations did (at most 300 characters). */
@@ -1199,6 +1328,10 @@ export function describeBoardOps(before: KanbanBoard, after: KanbanBoard, ops: r
         return `Started an agent on ${title(op.cardId)}`;
       case 'unlink_agent':
         return `Unlinked an agent from ${title(op.cardId)}`;
+      case 'link_artifact':
+        return `Linked a design to ${title(op.cardId)}`;
+      case 'unlink_artifact':
+        return `Unlinked a design from ${title(op.cardId)}`;
       case 'add_column':
         return `Added column ${column(r?.columnId)}`;
       case 'update_column':
@@ -1318,6 +1451,23 @@ export const FOUND_ON_THE_WAY_LINE =
   "If you find a problem this card did not cause (a flaky test, a bug elsewhere, a slow suite), do not fix it in this branch: file it with oIDE's propose_card tool (title, why, evidence) and carry on. Fix it here only when this card cannot pass without it, and then propose the card as well.";
 
 /**
+ * The card a goal written by `goalForCard` names (its `board_read {"id","cardId"}` line), or undefined.
+ * Main uses it only to word an agent's prompt before the agent is linked to its card (the link is made
+ * a moment after a person starts it from the card); never to grant access to anything.
+ */
+export function cardRefOfGoal(goal: string): { boardId: string; cardId: string } | undefined {
+  const m = /Read the card in full with oIDE's board_read tool \{"id":"([A-Za-z0-9._-]{1,128})","cardId":"([A-Za-z0-9_-]{1,64})"\}/.exec(goal);
+  return m ? { boardId: m[1]!, cardId: m[2]! } : undefined;
+}
+
+/** The brief's line for one linked design (`goalForCard`). */
+export function designLine(d: { id: string; title: string }, approvedOnly = false): string {
+  const title = d.title.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const what = approvedOnly || !title ? `the design artifact ${d.id}` : `the design "${title}" (artifact ${d.id})`;
+  return `This card links ${what}: read it with artifacts_read and build to match it.`;
+}
+
+/**
  * Whether the board has column roles for agents' work (Board settings > Columns: In progress, In
  * review or Done). Then main moves a card after its agent and comments on it (kanban-boards.md › Cards
  * follow their agents), so `goalForCard` no longer asks the agent to.
@@ -1339,8 +1489,18 @@ export function boardHasWorkRoles(board: KanbanBoard): boolean {
  * the body). No property values, no comments, and the board and its columns by id, not by name: an
  * agent can change those without voiding the approval, and nothing it wrote may become part of a
  * goal that starts without a person.
+ *
+ * `designs`: the card's linked designs the caller could resolve (kanban-boards.md › Designs: a design
+ * or whiteboard the board's project may see, not deleted), with their titles. Each gets a line telling
+ * the agent to read it and build to match it; with `approvedOnly` the design is named by id only (its
+ * title is not part of what the person approved). The caller also adds each as a context chip.
  */
-export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }, opts: { approvedOnly?: boolean } = {}): string {
+export function goalForCard(
+  board: KanbanBoard,
+  card: BoardCard,
+  ids: { boardId: string; boardTitle: string },
+  opts: { approvedOnly?: boolean; designs?: ReadonlyArray<{ id: string; title: string }> } = {},
+): string {
   const approvedOnly = opts.approvedOnly === true;
   const images = cardImageRefs(card.body).length;
   const props = approvedOnly
@@ -1367,6 +1527,8 @@ export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId:
     `This task is a ticket on ${where}. Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
     // Screenshots pasted into the description (kanban-boards.md › Images) reach the agent only through board_read.
     ...(images ? [`The description shows ${images === 1 ? 'an image' : `${images} images`} (images/…): board_read returns ${images === 1 ? 'it' : 'them'} so you can look at ${images === 1 ? 'it' : 'them'}.`] : []),
+    // Linked designs (kanban-boards.md › Designs): the agent reads each one and builds to match it.
+    ...(opts.designs ?? []).map((d) => designLine(d, approvedOnly)),
     // With work roles, main moves the card and comments on it as the agent works (kanban-boards.md ›
     // Cards follow their agents): no board_update, and no permission prompt for it.
     ...(boardHasWorkRoles(board)

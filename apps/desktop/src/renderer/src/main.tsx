@@ -19,10 +19,13 @@ async function boot() {
   // Dev only: a plain browser (no preload) gets the in-memory mock bridge. Dead code in builds.
   if (import.meta.env.DEV && !window.oide) {
     const { createMockBridge } = await import('./lib/mock');
-    installFallbackBridge(createMockBridge());
-    console.info('[oide] running with the mock bridge (no Electron preload found)');
     // `?settings=<section>[&anchor=<block>&project=<id>]` opens Settings there (dev screenshots).
     const q = new URLSearchParams(location.search);
+    // `?review=<agentId>&compare=1`: that review gets screenshots and a linked design (Compare with design).
+    const compareAgent = q.get('compare') ? q.get('review') : null;
+    const mock = createMockBridge();
+    installFallbackBridge(compareAgent ? (await import('./lib/mock/compareDemo')).withCompareDemo(mock, compareAgent) : mock);
+    console.info('[oide] running with the mock bridge (no Electron preload found)');
     const section = q.get('settings');
     if (section) {
       const { useRouter } = await import('./stores/router');
@@ -44,12 +47,25 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
-    // `?artifact=<id>` opens that artifact (a board, say) in Artifacts; `&open=0` selects it in the grid
-    // with its detail pane instead (dev screenshots).
+    // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts; `&open=0`
+    // selects it in the grid with its detail pane instead (dev screenshots).
     const artifactId = q.get('artifact');
     if (artifactId) {
       const { useRouter } = await import('./stores/router');
-      useRouter.getState().replace('artifacts', { artifactId, open: q.get('open') !== '0' });
+      const cardId = q.get('card');
+      useRouter.getState().replace('artifacts', { artifactId, open: q.get('open') !== '0', ...(cardId ? { cardId } : {}) });
+      // `&previewSize=mobile` (fit, desktop, tablet, mobile) picks a design Preview's Size.
+      const size = q.get('previewSize');
+      if (size === 'fit' || size === 'desktop' || size === 'tablet' || size === 'mobile') {
+        const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
+        useArtifactFeedback.getState().setSize(artifactId, size);
+      }
+      // `&view=canvas` (preview, canvas, code) opens a design on that view.
+      const view = q.get('view');
+      if (view === 'preview' || view === 'canvas' || view === 'code') {
+        const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
+        useArtifactFeedback.getState().setView(view);
+      }
     }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
     const click = q.get('click');

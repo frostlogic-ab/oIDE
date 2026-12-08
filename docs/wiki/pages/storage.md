@@ -115,7 +115,9 @@ pretty, atomic, keeps an existing `$schema` key), `parseOideFile`. Project techn
 JSON Schemas for editors: `packages/protocol/schemas/oide-{config,permissions,techniques,extensions,checks}.schema.json`,
 generated with zod v4 `z.toJSONSchema` (input side) by `pnpm --filter @oide/store gen:schemas`. A
 test fails when they are stale. The script runs the TS sources with Node's type stripping and a
-small `.js`→`.ts` resolve hook (`scripts/register-ts.mjs`).
+small `.js`→`.ts` resolve hook (`scripts/register-ts.mjs`). Type stripping cannot run TypeScript-only
+runtime syntax (constructor parameter properties, `enum`, `namespace`), so `@oide/protocol`'s tsconfig
+sets `erasableSyntaxOnly` and `pnpm typecheck` rejects it there before it breaks the generator.
 
 ### `.oide/checks.json` and what is kept next to it
 

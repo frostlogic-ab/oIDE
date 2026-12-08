@@ -1,11 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { PreviewPickerMessage } from '@oide/protocol';
 import type { ArtifactMeta } from '@oide/protocol';
-import type { ArtifactStore } from '@oide/store';
+import { ArtifactStore, openStore } from '@oide/store';
 import { ARTIFACT_CSP } from './core.js';
-import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, withNetReporter, withPicker } from './artifact-preview.js';
+import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, versionPreviewUrlOf, withNetReporter, withPicker } from './artifact-preview.js';
 
 const root = mkdtempSync(join(tmpdir(), 'oide-preview-'));
 const reactDir = join(root, 'react');
@@ -122,6 +124,304 @@ describe('point-and-comment picker', () => {
   });
 });
 
+describe('design checks (oide-check)', () => {
+  type Finding = { rule: string; selector: string; tag: string; text: string; ratio?: number; need?: number; w?: number; h?: number };
+  type Result = { type: string; id: number; findings: Finding[]; truncated: boolean; viewport: { w: number } };
+
+  // The slice of a jsdom top page and its frame this test touches (see PageWindow below).
+  type Listener = (e: { data: unknown }) => void;
+  interface FrameWindow {
+    document: { body: { innerHTML: string } };
+    HTMLElement: { prototype: { getBoundingClientRect: (this: { style: { width: string; height: string } }) => unknown } };
+    MessageEvent: new (type: string, init: { data: unknown; source: unknown }) => unknown;
+    dispatchEvent: (e: unknown) => boolean;
+    eval: (src: string) => unknown;
+  }
+  interface TopWindow {
+    document: { querySelector: (s: string) => { contentWindow: FrameWindow } | null };
+    addEventListener: (type: string, fn: Listener) => void;
+    removeEventListener: (type: string, fn: Listener) => void;
+    close: () => void;
+  }
+  /**
+   * A test page: a frame whose parent is a top page, the picker evaluated in it, and a layout (jsdom
+   * has none) where an element's box is its inline width and height, else 200×30.
+   */
+  async function check(body: string): Promise<Result> {
+    const top = new JSDOM('<!doctype html><body><iframe></iframe></body>', { runScripts: 'outside-only' }).window as unknown as TopWindow;
+    const win = top.document.querySelector('iframe')!.contentWindow;
+    win.document.body.innerHTML = body;
+    win.HTMLElement.prototype.getBoundingClientRect = function () {
+      const px = (v: string, d: number) => (v.endsWith('px') ? parseFloat(v) : d);
+      const w = px(this.style.width, 200);
+      const h = px(this.style.height, 30);
+      return { x: 0, y: 0, left: 0, top: 0, width: w, height: h, right: w, bottom: h };
+    };
+    win.eval(PICKER_SOURCE);
+    const answer = new Promise<Result>((resolve) => {
+      const on: Listener = (e) => {
+        // (jsdom leaves `source` empty on postMessage; the frame is the only sender here.)
+        if ((e.data as { type?: string } | null)?.type !== 'oide-check-result') return;
+        top.removeEventListener('message', on);
+        resolve(e.data as Result);
+      };
+      top.addEventListener('message', on);
+    });
+    // Only messages from its parent count: one from elsewhere runs nothing.
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'oide-check', id: 99 }, source: win }));
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'oide-check', id: 7 }, source: top }));
+    const res = await answer;
+    top.close();
+    return res;
+  }
+
+  const CLEAN =
+    '<main style="background:#ffffff">' +
+    '<h1 style="color:#111111">Pricing</h1>' +
+    '<p style="color:#333333">Plans for every team. Read the <a href="#faq" style="color:#1a4fd6">FAQ</a> first.</p>' +
+    '<img src="a.png" alt="A chart"><img src="b.png" alt="">' +
+    '<button style="width:120px;height:40px;color:#ffffff;background:#1a4fd6">Buy</button>' +
+    '<button aria-label="Close" style="width:32px;height:32px"><svg aria-hidden="true"></svg></button>' +
+    '<label>Email <input type="email" style="width:200px;height:32px"></label>' +
+    '<div style="background-image:url(x.png)"><span style="color:#eeeeee">On a photo</span></div>' +
+    '</main>';
+
+  it('finds each kind of problem once, on its element', async () => {
+    const res = await check(
+      CLEAN +
+        '<p id="faint" style="color:#999999">Fine print</p>' +
+        '<img id="logo" src="logo.png">' +
+        '<button id="close" style="width:32px;height:32px"><svg></svg></button>' +
+        '<div><a id="tiny" href="#top" style="display:inline-block;width:16px;height:16px;color:#000000">Up</a></div>' +
+        '<div id="wide" style="width:2000px;height:10px"></div>',
+    );
+    expect(res).toMatchObject({ type: 'oide-check-result', id: 7, truncated: false, viewport: { w: 1024 } });
+    const by = (rule: string) => res.findings.filter((f) => f.rule === rule);
+    expect(by('contrast')).toEqual([expect.objectContaining({ selector: '#faint', tag: 'p', text: 'Fine print', ratio: 2.8, need: 4.5 })]);
+    expect(by('alt')).toEqual([expect.objectContaining({ selector: '#logo', tag: 'img' })]);
+    expect(by('name')).toEqual([expect.objectContaining({ selector: '#close', tag: 'button' })]);
+    expect(by('tap-size')).toEqual([expect.objectContaining({ selector: '#tiny', tag: 'a', w: 16, h: 16 })]);
+    expect(by('overflow')).toEqual([expect.objectContaining({ selector: '#wide', w: 2000, viewport: 1024, by: 976 })]);
+    expect(res.findings).toHaveLength(5);
+  });
+
+  it('finds nothing on a clean page', async () => {
+    expect((await check(CLEAN)).findings).toEqual([]);
+  });
+
+  it('caps the result at 100 findings', async () => {
+    const res = await check('<img src="x.png">'.repeat(150));
+    expect(res.findings).toHaveLength(100);
+    expect(res.truncated).toBe(true);
+  });
+});
+
+/**
+ * The picker running in a DOM page: the page's `window.parent` is a stand-in host that records what
+ * is posted to it; messages "from the host" are message events whose source is that stand-in. Boxes
+ * come from `data-rect` (jsdom lays nothing out).
+ */
+interface PageEvent {
+  defaultPrevented: boolean;
+}
+interface PageElement {
+  getAttribute(name: string): string | null;
+  dispatchEvent(e: PageEvent): boolean;
+  textContent: string | null;
+}
+/** The slice of a jsdom window these tests use (main's tsconfig has no DOM lib, and jsdom no types). */
+interface PageWindow {
+  eval(src: string): void;
+  dispatchEvent(e: PageEvent): boolean;
+  document: { querySelector(s: string): PageElement | null; querySelectorAll(s: string): ArrayLike<PageElement>; body: PageElement };
+  HTMLElement: { prototype: { getBoundingClientRect: (this: PageElement) => object } };
+  Event: new (type: string) => PageEvent;
+  MouseEvent: new (type: string, init: object) => PageEvent;
+  KeyboardEvent: new (type: string, init: object) => PageEvent;
+}
+const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, opts: object) => { window: PageWindow } };
+
+function pickerPage(body: string) {
+  const dom = new JSDOM(`<!doctype html><html><head><style>h2 { font-size: 24px; color: #7AA2F7; }</style></head><body>${body}</body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true });
+  const win = dom.window;
+  const posted: unknown[] = [];
+  const host = { postMessage: vi.fn((m: unknown) => void posted.push(m)) };
+  Object.defineProperty(win, 'parent', { value: host });
+  win.HTMLElement.prototype.getBoundingClientRect = function (this: PageElement) {
+    const [x, y, w, h] = (this.getAttribute('data-rect') ?? '0,0,0,0').split(',').map(Number) as [number, number, number, number];
+    return { x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, toJSON: () => ({}) };
+  };
+  win.eval(PICKER_SOURCE);
+  const doc = win.document;
+  const send = (data: unknown) => {
+    const ev = new win.Event('message');
+    Object.defineProperties(ev, { data: { value: data }, source: { value: host } });
+    win.dispatchEvent(ev);
+  };
+  const el = (sel: string) => doc.querySelector(sel)!;
+  const click = (sel: string) => el(sel).dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const move = (sel: string, altKey = false) => el(sel).dispatchEvent(new win.MouseEvent('mousemove', { bubbles: true, altKey }));
+  const key = (k: string, opts: { shiftKey?: boolean; altKey?: boolean } = {}, type: 'keydown' | 'keyup' = 'keydown') => {
+    const ev = new win.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...opts });
+    doc.body.dispatchEvent(ev);
+    return ev;
+  };
+  const of = (type: string) => posted.filter((m) => (m as { type: string }).type === type);
+  const last = (type: string) => of(type).at(-1) as Record<string, unknown> | undefined;
+  return { win, doc, posted, send, click, move, key, of, last };
+}
+
+const PAGE = `
+  <main class="hero wide" data-rect="0,0,800,400" style="display:flex;flex-direction:column;gap:12px;padding:8px 16px;background-image:linear-gradient(red, blue)">
+    <h2 class="title" data-rect="16,8,320,48" style="margin:4px 0 6px;border:2px solid rgb(1, 2, 3);border-radius:10px;font-weight:600;line-height:32px;letter-spacing:0.5px;text-align:center;opacity:0.9;box-shadow:0 1px 2px rgba(0, 0, 0, 0.2)">Pricing that scales</h2>
+    <p data-rect="16,80,320,20" style="background-image:url(https://evil.example/x.png)">Plans for every team</p>
+    <a href="#" data-rect="400,8,100,20">Buy</a>
+  </main>`;
+
+describe('picker: Select tool and measure', () => {
+  it('posts nothing for clicks, keys or Alt-hovers while no tool is on', () => {
+    const p = pickerPage(PAGE);
+    expect(p.of('oide-picker-ready')).toHaveLength(1);
+    p.click('h2');
+    p.move('p', true);
+    p.key('Enter', { shiftKey: true });
+    p.key('Escape');
+    p.key('v');
+    expect(p.posted.map((m) => (m as { type: string }).type)).toEqual(['oide-picker-ready']);
+  });
+
+  it('select mode posts oide-selected with the box, the box model and the computed values, and it parses', () => {
+    const p = pickerPage(PAGE);
+    p.send({ type: 'oide-select-mode', on: true });
+    p.click('h2');
+    const m = p.last('oide-selected')!;
+    expect(m).toMatchObject({
+      selector: 'body > main.hero.wide > h2.title',
+      tag: 'h2',
+      text: 'Pricing that scales',
+      rect: { x: 16, y: 8, w: 320, h: 48 },
+      box: { margin: { top: 4, right: 0, bottom: 6, left: 0 }, border: { top: 2, right: 2, bottom: 2, left: 2 }, padding: { top: 0, right: 0, bottom: 0, left: 0 } },
+      path: [{ tag: 'body', label: '' }, { tag: 'main', label: '.hero' }],
+      nav: { parent: true, child: false, prev: false, next: true },
+    });
+    expect(m.style).toMatchObject({
+      display: 'block',
+      fontSize: '24px',
+      fontWeight: '600',
+      lineHeight: '32px',
+      letterSpacing: '0.5px',
+      textAlign: 'center',
+      color: 'rgb(122, 162, 247)',
+      borderRadius: '10px',
+      borderStyle: 'solid',
+      borderColor: 'rgb(1, 2, 3)',
+      opacity: '0.9',
+      boxShadow: 'rgba(0, 0, 0, 0.2) 0px 1px 2px',
+    });
+    expect(PreviewPickerMessage.safeParse(m).success).toBe(true);
+    // The size label under the selection.
+    expect(Array.from(p.doc.querySelectorAll('[data-oide-picker]')).some((d) => d.textContent === '320 \u00d7 48')).toBe(true);
+
+    // The parent: flex props and gap; a gradient is reported, an image URL never is.
+    p.key('Enter', { shiftKey: true });
+    const parent = p.last('oide-selected')!;
+    expect(parent).toMatchObject({ tag: 'main', box: { padding: { top: 8, right: 16, bottom: 8, left: 16 } }, nav: { child: true } });
+    expect(parent.style).toMatchObject({ display: 'flex', flexDirection: 'column', rowGap: '12px', columnGap: '12px', backgroundImage: 'linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))' });
+    p.click('p');
+    expect((p.last('oide-selected')!.style as Record<string, unknown>).backgroundImage).toBeUndefined();
+  });
+
+  it('steps through the tree with Enter, Shift+Enter, Tab and Shift+Tab, in the frame and from the parent', () => {
+    const p = pickerPage(PAGE);
+    p.send({ type: 'oide-select-mode', on: true });
+    p.click('main');
+    const tag = () => p.last('oide-selected')!.tag;
+    p.key('Enter');
+    expect(tag()).toBe('h2');
+    p.key('Tab');
+    expect(tag()).toBe('p');
+    p.key('Tab', { shiftKey: true });
+    expect(tag()).toBe('h2');
+    p.send({ type: 'oide-select-nav', to: 'next' });
+    expect(tag()).toBe('p');
+    p.send({ type: 'oide-select-nav', to: 'parent' });
+    expect(tag()).toBe('main');
+    p.send({ type: 'oide-select-nav', to: 'child' });
+    p.send({ type: 'oide-select-nav', to: 'up', levels: 2 });
+    expect(tag()).toBe('body');
+    // Nowhere to go: Tab is left to the browser (focus leaves the frame).
+    p.click('a');
+    expect(p.key('Tab').defaultPrevented).toBe(false);
+    expect(p.key('Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+  });
+
+  it('with a selection, Alt-hover posts the distances (gaps apart, insets inside) and Alt up ends the measure', () => {
+    const p = pickerPage(PAGE);
+    p.send({ type: 'oide-select-mode', on: true });
+    p.click('h2');
+    p.move('a', true);
+    expect(p.last('oide-measure')).toEqual({ type: 'oide-measure', tag: 'a', distances: { right: 64 } });
+    p.move('p', true);
+    expect(p.last('oide-measure')).toEqual({ type: 'oide-measure', tag: 'p', distances: { bottom: 24 } });
+    // Red lines and their values are drawn in the page.
+    expect(Array.from(p.doc.querySelectorAll('[data-oide-picker]')).some((d) => d.textContent === '24')).toBe(true);
+    p.move('main', true);
+    expect(p.last('oide-measure')).toEqual({ type: 'oide-measure', tag: 'main', distances: { top: 8, right: 464, bottom: 344, left: 16 } });
+    p.key('Alt', {}, 'keyup');
+    expect(p.of('oide-measure-end')).toHaveLength(1);
+    // A plain hover does not measure.
+    const before = p.of('oide-measure').length;
+    p.move('a');
+    expect(p.of('oide-measure')).toHaveLength(before);
+    // Pressing Alt over the last hovered element measures to it.
+    p.key('Alt', { altKey: true });
+    expect(p.last('oide-measure')).toMatchObject({ tag: 'a' });
+  });
+
+  it('Esc cancels, V / C ask for a tool, and Comment and Select turn each other off', () => {
+    const p = pickerPage(PAGE);
+    p.send({ type: 'oide-select-mode', on: true });
+    p.key('c');
+    expect(p.last('oide-tool')).toEqual({ type: 'oide-tool', tool: 'comment' });
+    p.key('Escape');
+    expect(p.of('oide-pick-cancel')).toHaveLength(1);
+    p.send({ type: 'oide-pick-mode', on: true });
+    p.click('h2');
+    expect(p.of('oide-selected')).toHaveLength(0);
+    expect(p.last('oide-picked')).toMatchObject({ tag: 'h2' });
+    p.send({ type: 'oide-select-mode', on: true });
+    p.click('p');
+    expect(p.of('oide-picked')).toHaveLength(1);
+    expect(p.last('oide-selected')).toMatchObject({ tag: 'p' });
+    // Off: the selection goes and nothing is posted any more.
+    p.send({ type: 'oide-select-mode', on: false });
+    const n = p.posted.length;
+    p.click('h2');
+    p.move('a', true);
+    expect(p.posted).toHaveLength(n);
+    // Only the parent window is listened to.
+    const ev = new p.win.Event('message');
+    Object.defineProperties(ev, { data: { value: { type: 'oide-select-mode', on: true } }, source: { value: p.win } });
+    p.win.dispatchEvent(ev);
+    p.click('h2');
+    expect(p.posted).toHaveLength(n);
+  });
+
+  it('oide-set-vars sets and removes custom properties on the root only, and refuses anything else', () => {
+    const p = pickerPage(PAGE);
+    const root = (p.doc as unknown as { documentElement: { style: { getPropertyValue(name: string): string } } }).documentElement.style;
+    p.send({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }, { name: 'color', value: 'red' }, { name: '--x', value: 'red; background: url(x)' }, { name: '--y', value: 'x'.repeat(201) }, null] });
+    expect(root.getPropertyValue('--accent')).toBe('#FF0000');
+    expect(root.getPropertyValue('color')).toBe('');
+    expect(root.getPropertyValue('--x')).toBe('');
+    expect(root.getPropertyValue('--y')).toBe('');
+    p.send({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] });
+    expect(root.getPropertyValue('--accent')).toBe('');
+    // Nothing is posted back.
+    expect(p.posted.map((m) => (m as { type: string }).type)).toEqual(['oide-picker-ready']);
+  });
+});
+
 describe('resolveArtifactRequest', () => {
   it("answers a React design's index.html with the generated page", async () => {
     const hit = await resolveArtifactRequest(store, 'oide-artifact://r1/index.html', runtime);
@@ -200,6 +500,108 @@ describe('multi-file previews (ADR 0014)', () => {
   it('a .tsx entry gets the generated React page at index.html', async () => {
     const hit = await resolveArtifactRequest(multi, 'oide-artifact://t1/index.html', runtime);
     expect(hit && 'body' in hit && hit.body).toContain('id="oide-src"');
+  });
+});
+
+describe('past versions, read-only (ADR 0048)', () => {
+  const db = openStore(':memory:');
+  let t = 1_000;
+  const real = new ArtifactStore({ db: db.database, appDataDir: join(root, 'versions-data'), projectPath: (id) => db.projects.pathOf(id), now: () => (t += 1_000) });
+  const body = (hit: Awaited<ReturnType<typeof resolveArtifactRequest>>) => (hit && 'body' in hit ? hit.body : undefined);
+  const utf8 = (path: string, data: string) => ({ path, encoding: 'utf8' as const, data });
+  /** A multi-file design at v3 (v1: the page; v2: + its CSS and image, a red rule; v3: a blue rule) and a React one at v3. */
+  const setup = async () => {
+    const site = await real.create({ title: 'Site', kind: 'design', content: '<link rel="stylesheet" href="css/site.css"><img src="shots/a.png"><p>v1</p>' });
+    await real.writeFiles(site.id, { files: [utf8('css/site.css', 'p{color:red}'), { path: 'shots/a.png', encoding: 'base64', data: Buffer.from('png').toString('base64') }] });
+    await real.writeFiles(site.id, { files: [utf8('css/site.css', 'p{color:blue}')] });
+    const app = await real.create({ title: 'App', kind: 'design', content: 'export default () => <p>one</p>;\n' });
+    await real.save(app.id, 'export default () => <p>two</p>;\n');
+    await real.save(app.id, 'export default () => <p>three</p>;\n');
+    return { site: real.metaOf(site.id), app: real.metaOf(app.id) };
+  };
+  const ready = setup();
+  const url = (id: string, rest: string) => `oide-artifact://${id}/__oide/v/${rest}`;
+
+  it("builds the versioned URL of a version's entry; a React entry opens on the generated page", async () => {
+    const { site, app } = await ready;
+    expect(site.version).toBe(3);
+    expect(app.entry).toMatch(/\.jsx$/);
+    expect(versionPreviewUrlOf(site, 2, 'index.html')).toBe(`oide-artifact://${site.id}/__oide/v/2/index.html`);
+    expect(versionPreviewUrlOf(site, 2, 'project/Main page.html')).toBe(`oide-artifact://${site.id}/__oide/v/2/project/Main%20page.html`);
+    expect(versionPreviewUrlOf(app, 2, app.entry)).toBe(`oide-artifact://${app.id}/__oide/v/2/index.html`);
+    expect((await real.versionSnapshot(site.id, 1)).entry).toBe('index.html');
+  });
+
+  it('serves the files of v2 under the versioned URL, its HTML with the frame scripts', async () => {
+    const { site } = await ready;
+    const page = await resolveArtifactRequest(real, url(site.id, '2/index.html'), runtime);
+    expect(body(page)).toContain('<p>v1</p>');
+    expect(body(page)).toContain(`<script src="/${NET_PATH}"></script>`);
+    expect(body(page)).toContain(`<script src="/${PICKER_PATH}"></script>`);
+    const css = await resolveArtifactRequest(real, url(site.id, '2/css/site.css'), runtime);
+    expect(css).toMatchObject({ mime: expect.stringMatching(/text\/css/) });
+    expect(css && 'file' in css && css.file).toMatch(/[\\/]\.versions[\\/]2[\\/]css[\\/]site\.css$/);
+    expect(await resolveArtifactRequest(real, url(site.id, '2/shots/a.png'), runtime)).toMatchObject({ mime: 'image/png' });
+    // v1 had no CSS yet; v3's is another file.
+    expect(await resolveArtifactRequest(real, url(site.id, '1/css/site.css'), runtime)).toBeNull();
+    const v3 = await resolveArtifactRequest(real, url(site.id, '3/css/site.css'), runtime);
+    expect(v3 && 'file' in v3 && v3.file).toMatch(/[\\/]\.versions[\\/]3[\\/]/);
+  });
+
+  it("answers a React design's v2 index.html with the generated page of that version's source", async () => {
+    const { app } = await ready;
+    const page = body(await resolveArtifactRequest(real, url(app.id, '2/index.html'), runtime));
+    expect(page).toContain('id="oide-src"');
+    expect(page).toContain('two');
+    expect(page).not.toContain('three');
+    expect(page).toContain(`<script src="/${REACT_RUNTIME_PATH}"></script>`);
+  });
+
+  it('refuses .., backslash, NUL, artifact.json, .versions, 8.3 names, unknown versions and other spellings', async () => {
+    const { site } = await ready;
+    for (const p of [
+      '2/a%2F..%2F..%2F..%2Fartifact.json',
+      '2/..%2Findex.html',
+      '2/css%5Csite.css',
+      '%5C%5Chost%5Cshare%5Cx',
+      '2/index.html%00',
+      '2/artifact.json',
+      '2/ARTIFACT.JSON',
+      '2/.versions/1/index.html',
+      '2/css/.versions/x',
+      '2/.VERSIONS./1/index.html',
+      '2/VERSIO~1/1/index.html',
+      '2/css/SITE~1.CSS',
+      '2/.staging/x',
+      '2/__oide/picker.js',
+      '0/index.html',
+      '01/index.html',
+      '4/index.html',
+      '99/index.html',
+      '-1/index.html',
+      '2',
+      '2/',
+    ]) {
+      expect(await resolveArtifactRequest(real, url(site.id, p), runtime), p).toBeNull();
+    }
+    expect(await resolveArtifactRequest(real, `oide-artifact://${site.id}/__OIDE/v/2/index.html`, runtime)).toBeNull();
+    expect(await resolveArtifactRequest(real, `oide-artifact://${site.id}/__oide/V/2/index.html`, runtime)).toBeNull();
+    expect(await resolveArtifactRequest(real, url('nope', '2/index.html'), runtime)).toBeNull();
+    await expect(real.versionSnapshot(site.id, 0)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(real.versionSnapshot(site.id, 4)).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('refuses a link inside the snapshot, even one that stays inside it', async () => {
+    const { site } = await ready;
+    const snap = (await real.versionSnapshot(site.id, 2)).dir;
+    // A junction (Windows, no privilege needed) or a directory link elsewhere.
+    symlinkSync(join(snap, 'css'), join(snap, 'linked'), 'junction');
+    expect(await resolveArtifactRequest(real, url(site.id, '2/css/site.css'), runtime)).not.toBeNull();
+    expect(await resolveArtifactRequest(real, url(site.id, '2/linked/site.css'), runtime)).toBeNull();
+    // A link out of the artifact to another one's folder.
+    symlinkSync(real.dirOf((await ready).app.id), join(snap, 'out'), 'junction');
+    expect(await resolveArtifactRequest(real, url(site.id, `2/out/.versions/1/${(await ready).app.entry}`), runtime)).toBeNull();
+    expect(await resolveArtifactRequest(real, url(site.id, '2/out/artifact.json'), runtime)).toBeNull();
   });
 });
 

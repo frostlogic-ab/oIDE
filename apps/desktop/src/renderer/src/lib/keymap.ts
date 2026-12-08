@@ -56,6 +56,8 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'artifacts.agentHistory': "Artifacts: the Agent panel's conversation history",
   'artifacts.agentPrevConversation': 'Artifacts: previous conversation',
   'artifacts.agentNextConversation': 'Artifacts: next conversation',
+  'artifacts.selectTool': 'Artifacts: Select tool on the preview (inspect an element)',
+  'artifacts.commentTool': 'Artifacts: Comment tool on the preview',
   'review.nextFile': 'Review: next file',
   'review.prevFile': 'Review: previous file',
   'review.nextHunk': 'Review: next change',

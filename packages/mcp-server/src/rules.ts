@@ -10,6 +10,13 @@ function str(input: unknown, key: string): string | undefined {
   return undefined;
 }
 
+/** `artifact_capture`: "Capture the design", with its page and width when given. */
+function designCaptureSummary(input: unknown): string {
+  const page = str(input, 'page');
+  const width = input && typeof input === 'object' ? (input as Record<string, unknown>).width : undefined;
+  return oneLine(`Capture the design${page ? `: ${page}` : ''}${typeof width === 'number' ? ` at ${width}px` : ''}`);
+}
+
 function oneLine(s: string, n = 120): string {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
@@ -50,6 +57,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return 'List the agents it started';
     case 'mcp_oide_capture_page':
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
+    case 'mcp_oide_artifact_capture':
+      return designCaptureSummary(input);
     case 'Bash':
     case 'PowerShell':
       return oneLine(`Run ${str(input, 'command') ?? 'a command'}`);
@@ -79,6 +88,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return 'List the agents it started';
     case 'mcp__oide__capture_page':
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
+    case 'mcp__oide__artifact_capture':
+      return designCaptureSummary(input);
     case 'ExitPlanMode':
       return 'Approve its plan and start implementing';
     default: {

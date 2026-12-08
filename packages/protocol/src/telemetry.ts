@@ -37,6 +37,11 @@ export function countBucket(n: number): CountBucket {
   return '100+';
 }
 
+/** Where a Sketch was drawn: the prompt inputs that have Attach (components/SketchDialog.tsx). */
+export const SKETCH_SURFACES = ['agent_panel', 'focus', 'plan', 'spawn', 'wall', 'new_artifact'] as const;
+export const SketchSurface = z.enum(SKETCH_SURFACES);
+export type SketchSurface = z.infer<typeof SketchSurface>;
+
 export const DURATION_BUCKETS = ['<10s', '10s-1m', '1-5m', '5-15m', '15-60m', '1h+'] as const;
 export const DurationBucket = z.enum(DURATION_BUCKETS);
 export type DurationBucket = z.infer<typeof DurationBucket>;
@@ -793,6 +798,17 @@ export const TELEMETRY_EVENTS = {
       files: z.number().int().min(0).max(50),
     }),
   }),
+  sketch_attached: def({
+    from: 'renderer',
+    question:
+      'Do people draw what they mean (Sketch next to Attach) instead of describing it, where, how much do they draw, and do they go back to edit a sketch before sending?',
+    props: z.object({ surface: SketchSurface, elements: CountBucket, edited: z.boolean() }),
+  }),
+  sketch_discarded: def({
+    from: 'renderer',
+    question: 'How often is a started sketch thrown away (Discard after Esc or Cancel), and where?',
+    props: z.object({ surface: SketchSurface }),
+  }),
   file_search_used: def({
     from: 'main',
     question:
@@ -1050,11 +1066,27 @@ export const TELEMETRY_EVENTS = {
       scope: z.enum(['full', 'resolution']).optional(),
     }),
   }),
+  reviewer_design_verdict: def({
+    from: 'main',
+    question:
+      "When the reviewed work's card links a design, does the independent reviewer find the built screens match it (matches, minor differences, a mismatch that sends the work back), or could it not check them (no screenshots, or the design did not render)? Never the design, a screenshot or a finding.",
+    props: z.object({ result: z.enum(['matches', 'minor', 'mismatch', 'not_checked']) }),
+  }),
   page_captured: def({
     from: 'main',
     question:
-      'Do agents capture screenshots of the pages they build (capture_page, ADR 0041), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
-    props: z.object({ outcome: z.enum(['ok', 'refused', 'timeout', 'error']) }),
+      "Do agents capture screenshots of the pages they build (capture_page, ADR 0041) and do design agents look at their own designs (artifact_capture), and how often is a capture refused (not loopback, a redirect to another site, not a page of the agent's design, the per-turn limit), timed out or failed?",
+    props: z.object({
+      outcome: z.enum(['ok', 'refused', 'timeout', 'error']),
+      /** `dev-server`: capture_page; `artifact`: artifact_capture of the agent's own design. */
+      source: z.enum(['dev-server', 'artifact']),
+    }),
+  }),
+  review_design_compare_opened: def({
+    from: 'renderer',
+    question:
+      "When a builder's card links a design, do people compare its screenshots with the design in Review (Compare with design, ADR 0041 amendment), and do they look side by side or as an overlay? Never the design, the screenshot or the card.",
+    props: z.object({ mode: z.enum(['side_by_side', 'overlay']) }),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',
@@ -1067,13 +1099,48 @@ export const TELEMETRY_EVENTS = {
       'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
     props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
   }),
+  artifact_design_check: def({
+    from: 'renderer',
+    question:
+      'Do people run the design checks on a preview (Preview › Check), which problems do designs have (low contrast, missing alt text, unnamed controls, small tap targets, overflow) and how many, and does the cap of 100 findings get hit?',
+    props: z.object({
+      contrast: CountBucket,
+      alt: CountBucket,
+      name: CountBucket,
+      tap_size: CountBucket,
+      overflow: CountBucket,
+      truncated: z.boolean(),
+    }),
+  }),
+  artifact_preview_size: def({
+    from: 'renderer',
+    question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
+    props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
+  }),
+  design_canvas_opened: def({
+    from: 'renderer',
+    question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
+    props: z.object({ frames: CountBucket }),
+  }),
+  design_select_used: def({
+    from: 'renderer',
+    question:
+      "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
+    props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
+  }),
+  design_styles_action: def({
+    from: 'renderer',
+    question:
+      "Do people use a design's Styles tab (Design panel) to change a variable once for every page, or to turn a colour written out across the files into a variable?",
+    props: z.object({ action: z.enum(['edit_var', 'make_var']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:
       'Do people and agents work kanban boards together: who changes a board (the user or an agent), what they change (cards, comments, columns, properties, agents started from a card) and how many changes go at once?',
     props: z.object({
       by: z.enum(['user', 'agent']),
-      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'sources', 'mixed']),
+      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'design_link', 'roles', 'blockers', 'sources', 'mixed']),
       ops: CountBucket,
     }),
   }),
@@ -1093,6 +1160,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Do people paste screenshots into kanban card descriptions to show agents what they mean, and how many at once?',
     props: z.object({ images: CountBucket }),
+  }),
+  board_design_linked: def({
+    from: 'main',
+    question:
+      'Do people and agents link designs to kanban cards so the agent that builds a card gets the design as context (kanban-boards.md › Designs): who links or unlinks one (the user or an agent)? Never the card, the design or its title.',
+    props: z.object({ action: z.enum(['link', 'unlink']), by: z.enum(['user', 'agent']) }),
   }),
   board_card_followed: def({
     from: 'main',
@@ -1134,6 +1207,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Do people commit the work of an artifact agent on a repo artifact, and how many files go in one commit?',
     props: z.object({ kind: ArtifactKind, files: CountBucket, with_agent: z.boolean() }),
+  }),
+  artifact_design_rules_set: def({
+    from: 'main',
+    question:
+      'Do people give designs a style guide to follow (Design rules), from a doc artifact or a project file, per design or as the project default, how often do they have an agent write it from the code of the project (`generated`), and how often do they turn it off for one design (`none`)?',
+    props: z.object({ source: z.enum(['artifact', 'project_file', 'generated', 'none']), project_default: z.boolean() }),
   }),
   artifact_agent_message: def({
     from: 'renderer',

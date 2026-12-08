@@ -27,6 +27,7 @@ import { ArtifactThumbnail } from './Thumbnail';
 import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from './Retrieval';
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
+import { DesignCardsSection } from './DesignCards';
 import { OnceTip } from '../../components/OnceTip';
 import {
   KIND_LABEL,
@@ -167,13 +168,17 @@ export default function ArtifactsScreen() {
   // Open artifact (Wall tile, Focus suggestions, Review): open the Viewer, not only the card. The flag is
   // dropped from the route once used, so closing the Viewer stays on the grid.
   const openRequested = route.screen === 'artifacts' && route.params.open === true;
+  // A design's "On cards" link opens its board on that card (kanban-boards.md › Designs).
+  const cardRequested = route.screen === 'artifacts' ? route.params.cardId : undefined;
+  const [openOnCard, setOpenOnCard] = useState<{ boardId: string; cardId: string } | null>(null);
   useEffect(() => {
     if (!openRequested || !routeId || !list || !loaded) return;
     useRouter.getState().replace('artifacts', { artifactId: routeId });
     if (!list.some((a) => a.id === routeId)) return;
+    setOpenOnCard(cardRequested ? { boardId: routeId, cardId: cardRequested } : null);
     resume.current = routeId;
     setOpened({});
-  }, [openRequested, routeId, list, loaded]);
+  }, [openRequested, routeId, cardRequested, list, loaded]);
   useEffect(() => {
     // The resume above changes the selection once; that is not the user picking another artifact.
     if (resume.current) {
@@ -245,8 +250,9 @@ export default function ArtifactsScreen() {
     return (
       <>
         <BoardViewer
-          key={shown.meta.id}
+          key={`${shown.meta.id}:${openOnCard?.boardId === shown.meta.id ? openOnCard.cardId : ''}`}
           detail={shown}
+          initialCardId={openOnCard?.boardId === shown.meta.id ? openOnCard.cardId : undefined}
           projectName={shown.meta.projectId ? projectName(shown.meta.projectId) : ''}
           onClose={closeViewer}
           onSaved={(meta, content) => setDetail((d) => (d && d.meta.id === meta.id ? withSaved(d, meta, content) : d))}
@@ -566,7 +572,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
             title={viewing ? `${meta.title} v${viewing.version}` : meta.title}
             kind={meta.kind}
             content={viewing?.content ?? detail.content}
-            forceInline={Boolean(viewing)}
+            {...(viewing ? { pastVersion: viewing.version } : {})}
             compact
             version={meta.version}
           />
@@ -650,6 +656,8 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
           {retrieval.error}
         </span>
       )}
+
+      <DesignCardsSection meta={meta} />
 
       <section aria-labelledby="art-users" className="flex flex-col gap-2">
         <h3 id="art-users" className="m-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">

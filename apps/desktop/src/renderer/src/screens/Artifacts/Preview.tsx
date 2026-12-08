@@ -3,9 +3,11 @@
  * - design: sandboxed <iframe> on `artifacts.previewUrl` (oide-artifact:// served by main with a
  *   CSP that allows no network but the sites the user allowed, ADR 0032: the full-size frame asks
  *   "Allow this site?" when the page is blocked from one, see HostPrompt.tsx; HTML as is, React through main's generated page and the bundled offline
- *   runtime). `sandbox="allow-scripts"` without `allow-same-origin` keeps it an opaque origin. When
- *   main has no preview URL (dev:web mock, or a past version) HTML goes in via `srcdoc` with an
- *   empty sandbox (no scripts at all); React source never does, a short notice shows instead.
+ *   runtime). `sandbox="allow-scripts"` without `allow-same-origin` keeps it an opaque origin. A past
+ *   version (History) loads `artifacts.previewUrl { id, version }`, its snapshot served read-only by
+ *   main (ADR 0048), so React and multi-file versions render as they looked. When main has no preview
+ *   URL (dev:web mock, unsaved edits) HTML goes in via `srcdoc` with an empty sandbox (no scripts at
+ *   all); React source never does, a short notice shows instead.
  * - doc: Markdown rendered with `marked`, sanitised with DOMPurify.
  * - whiteboard: read-only SVG render of the Excalidraw JSON (v1; no embedded Excalidraw editor).
  */
@@ -17,6 +19,7 @@ import { renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
 import { HostPromptBar, useHostPrompts } from './HostPrompt';
+import { frameFit, type FrameFit } from './model';
 import { WhiteboardSvg } from './Whiteboard';
 
 export function MarkdownView({
@@ -55,29 +58,35 @@ export function MarkdownView({
   );
 }
 
-/** Width of an element, tracked with ResizeObserver. */
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+/** Width and height of an element, tracked with ResizeObserver. */
+function useBox<T extends HTMLElement>(): [React.RefObject<T | null>, { w: number; h: number }] {
   const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
+  const [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setW(el.clientWidth);
+    const read = () => setBox((b) => (b.w === el.clientWidth && b.h === el.clientHeight ? b : { w: el.clientWidth, h: el.clientHeight }));
+    read();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  return [ref, w];
+  return [ref, box];
 }
 
 interface DesignFrameProps {
   artifactId: string;
   title: string;
-  /** HTML used when there is no preview URL (and for past versions). */
+  /** HTML used when there is no preview URL (for a past version: its entry's text). */
   html: string;
-  /** Use `html` even when main serves a preview URL (viewing an older version, unsaved edits). */
+  /** Use `html` even when main serves a preview URL (unsaved edits). */
   forceInline?: boolean;
+  /**
+   * A past version (History): the frame loads that version's snapshot, served read-only by main
+   * (ADR 0048); `html` (its entry's text) is only the fallback when main serves no URL.
+   */
+  pastVersion?: number;
   /** Render a 1280px-wide page scaled down to the box (thumbnail-style preview). */
   scaled?: boolean;
   /** Bumped after a save so the iframe reloads. */
@@ -94,32 +103,53 @@ interface DesignFrameProps {
   fallback?: React.ReactNode;
   /** No scrollbar in the frame (thumbnails: the page is cut at the box, nothing to scroll to). */
   noScroll?: boolean;
+  /**
+   * Render the page at this CSS width (the Preview's Size: Desktop, Tablet, Mobile) and the box's
+   * height, centred, scaled down when the box is narrower. Undefined: fill the box (Fit).
+   */
+  width?: number;
+  /** Where the frame sits in the box (its CSS size, scale and offset), each time it changes. */
+  onFit?: (fit: FrameFit) => void;
+  /** Another page of the design than its entry (an .html file path; the Canvas shows every page). */
+  page?: string;
+  /** Ask "Allow this site?" when the page is blocked from one (default on; the Canvas's frames don't). */
+  hostPrompts?: boolean;
 }
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, className, frameRef, onSource, fallback, noScroll }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, pastVersion, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page, hostPrompts = true }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
-  const [ref, width] = useWidth<HTMLDivElement>();
+  const [ref, box] = useBox<HTMLDivElement>();
+  const width = box.w;
 
   useEffect(() => {
     if (forceInline) return;
     let live = true;
     setUrl(undefined);
-    invokeOr('artifacts.previewUrl', { id: artifactId }, null)
+    invokeOr('artifacts.previewUrl', pastVersion !== undefined ? { id: artifactId, version: pastVersion } : page ? { id: artifactId, page } : { id: artifactId }, null)
       .then((r) => live && setUrl(r?.url ?? null))
       .catch(() => live && setUrl(null));
     return () => {
       live = false;
     };
-  }, [artifactId, forceInline, version]);
+  }, [artifactId, forceInline, pastVersion, version, page]);
 
   const PAGE = 1280;
   const scale = scaled && width ? width / PAGE : 1;
-  const frameStyle = scaled && width ? { width: PAGE, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: '0 0' } : undefined;
+  // A fixed size (not thumbnails): that CSS width, centred, scaled down to the box when wider.
+  const sized = !scaled && !!fixed;
+  const fit = useMemo(() => frameFit(box, scaled ? undefined : fixed), [box, scaled, fixed]);
+  useEffect(() => onFit?.(fit), [fit, onFit]);
+  const frameStyle: React.CSSProperties | undefined =
+    scaled && width
+      ? { width: PAGE, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: '0 0' }
+      : sized
+        ? { position: 'absolute', top: 0, left: fit.left, width: fixed, height: box.h ? fit.h : '100%', ...(fit.scale < 1 ? { transform: `scale(${fit.scale})`, transformOrigin: '0 0' } : {}) }
+        : undefined;
   const common = {
     title: `Preview of ${title}`,
-    className: cn('border-0 bg-white block', !scaled && 'w-full h-full'),
+    className: cn('border-0 bg-white block', !scaled && !sized && 'w-full h-full'),
     style: frameStyle,
     referrerPolicy: 'no-referrer' as const,
     tabIndex: scaled ? -1 : 0,
@@ -142,20 +172,30 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
     },
     [frameRef],
   );
-  const hosts = useHostPrompts(artifactId, own, !scaled && source === 'url');
+  const asks = hostPrompts && !scaled && source === 'url';
+  const hosts = useHostPrompts(artifactId, own, asks);
 
   return (
     <div ref={ref} className={cn('relative overflow-hidden', className)}>
       {inline && fallback !== undefined ? (
         fallback
       ) : react ? (
-        <ReactNotice text={forceInline ? 'Only the saved version of a React design can be previewed. Save your changes, or use Compare to see older versions.' : 'React designs preview in the desktop app.'} scaled={scaled} />
+        <ReactNotice
+          text={
+            forceInline
+              ? 'Only the saved version of a React design can be previewed. Save your changes, or use Compare to see older versions.'
+              : pastVersion !== undefined
+                ? `v${pastVersion} of a React design can't be previewed here. Use Compare to see its code.`
+                : 'React designs preview in the desktop app.'
+          }
+          scaled={scaled}
+        />
       ) : inline ? (
         <iframe ref={setFrame} {...common} sandbox="" srcDoc={html} />
       ) : url ? (
         <iframe ref={setFrame} key={`${url}#${version ?? 0}#${hosts.reloads}`} {...common} sandbox="allow-scripts" src={url} />
       ) : null}
-      {!scaled && source === 'url' && <HostPromptBar prompts={hosts} />}
+      {asks && <HostPromptBar prompts={hosts} />}
     </div>
   );
 }
@@ -175,14 +215,17 @@ export interface ArtifactPreviewProps {
   kind: ArtifactKind;
   content: string;
   forceInline?: boolean;
+  /** A past version (History): a design loads its snapshot from main (`DesignFrame`). */
+  pastVersion?: number;
   /** Compact (detail pane) vs full (Open view). */
   compact?: boolean;
   version?: number;
   className?: string;
 }
 
-export function ArtifactPreview({ artifactId, title, kind, content, forceInline, compact, version, className }: ArtifactPreviewProps) {
-  if (kind === 'design') return <DesignFrame artifactId={artifactId} title={title} html={content} forceInline={forceInline} scaled={compact} version={version} className={cn('w-full h-full', className)} />;
+export function ArtifactPreview({ artifactId, title, kind, content, forceInline, pastVersion, compact, version, className }: ArtifactPreviewProps) {
+  if (kind === 'design')
+    return <DesignFrame artifactId={artifactId} title={title} html={content} forceInline={forceInline} {...(pastVersion !== undefined ? { pastVersion } : {})} scaled={compact} version={version} className={cn('w-full h-full', className)} />;
   if (kind === 'doc')
     return (
       <div className={cn('relative w-full h-full overflow-auto', compact && 'overflow-hidden', className)}>

@@ -21,11 +21,13 @@ export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
 
 /** A planning agent's batch that oIDE refuses; `reason` says which rule it broke. */
 export class BoardPlanError extends BoardOpError {
-  constructor(
-    message: string,
-    readonly reason: BoardPlanRefusal,
-  ) {
+  // A plain field, not a constructor parameter property: `gen:schemas` loads this file with Node's
+  // strip-only TypeScript, which cannot run parameter properties.
+  readonly reason: BoardPlanRefusal;
+
+  constructor(message: string, reason: BoardPlanRefusal) {
     super(message);
+    this.reason = reason;
     this.name = 'BoardPlanError';
   }
 }
@@ -47,8 +49,8 @@ const fold = (s: string) => s.trim().toLowerCase();
 /**
  * Check a planning agent's batch against the board as it is (under the board's lock) and return it
  * with every `add_card` pinned to the plan column. Allowed: `add_card` into the plan column (no column,
- * or that one), and `update_card` (title, body, properties, blockedBy) on a card this agent added that
- * is still in the plan column. Everything else is refused with a `BoardPlanError` the agent can act
+ * or that one), and `update_card` (title, body, properties, blockedBy, designs) or `link_artifact` /
+ * `unlink_artifact` on a card this agent added that is still in the plan column. Everything else is refused with a `BoardPlanError` the agent can act
  * on: moves (above all into the queue), deletes, comments, other people's cards, columns, properties
  * and new options. The batch is also applied to a copy and the result compared with the board, so a
  * future operation that changes more than it says is refused too.
@@ -72,7 +74,10 @@ export function checkPlanningOps(board: KanbanBoard, ops: readonly BoardOp[], ct
         }
         return { ...op, column: column.id };
       }
-      case 'update_card': {
+      // Linking a design to a card it added (kanban-boards.md › Designs): main checks the design itself.
+      case 'update_card':
+      case 'link_artifact':
+      case 'unlink_artifact': {
         if (!own.has(op.cardId)) {
           const card = board.cards.find((c) => c.id === op.cardId);
           throw new BoardPlanError(`You can change only the cards you added that are still in ${where}${card ? `; "${card.title}" is not one of them` : ''}. Other cards are the user's: leave them as they are.`, 'not_own');
@@ -81,7 +86,7 @@ export function checkPlanningOps(board: KanbanBoard, ops: readonly BoardOp[], ct
       }
       default: {
         const tail = op.op === 'move_card' ? ` Never move cards${queueName ? `, and never into "${queueName}"` : ''}: the user approves cards by moving them there.` : '';
-        throw new BoardPlanError(`As the planning agent you only add cards to ${where} (add_card) and change the cards you added there (update_card: title, body, props, blockedBy); ${op.op} is not allowed.${tail}`, 'op');
+        throw new BoardPlanError(`As the planning agent you only add cards to ${where} (add_card) and change the cards you added there (update_card: title, body, props, blockedBy, designs; link_artifact); ${op.op} is not allowed.${tail}`, 'op');
       }
     }
   });

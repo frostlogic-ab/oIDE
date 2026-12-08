@@ -14,12 +14,18 @@
 //   message, "[Sent by oIDE] Checks failed"; a check like `node -e "…existsSync('fixed.txt')…"` then passes)
 //   fix-review (writes review-fixed.txt, commits it, submits again; picked automatically for review feedback the
 //   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems"; it starts
-//   "Acceptance criteria not met" when the reviewer left a criterion unmet)
+//   "Acceptance criteria not met" when the reviewer left a criterion unmet, "The built screens do not match" for a
+//   design mismatch)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
 //   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
+//   reviewer-design (a reviewer: counts the images and design renders on its first message; with renders, a design
+//   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
+//   build-with-evidence (writes feature.txt, then as capture-evidence: captures each loopback URL and submits with them)
 //   review-workflow (as review, and also writes .github/workflows/ci.yml: a path that always needs a person)
 //   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
+//   capture-design (a design's artifact agent: says whether its contract asks for artifact_capture, makes `.hero` two
+//   columns with artifacts_write, then captures its design with mcp__oide__artifact_capture at 1280 and 390px; ADR 0041)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -567,6 +573,25 @@ const SCENARIOS = {
     await result(text);
   },
 
+  /**
+   * A reviewer of work whose card links a design (ADR 0034, amendment "The reviewer checks the built screens against
+   * the design"): counts the images on its first message and the design renders it lists. With renders, it passes
+   * the work with a design mismatch (stored as fail) until review-fixed.txt is in its worktree, then with a match;
+   * without, a plain pass (no design answer).
+   */
+  async 'reviewer-design'(userText) {
+    const images = turnImages.length;
+    await useTool('mcp__oide__review_diff', {});
+    const block = /<data label="Design renders">\n([\s\S]*?)\n<\/data>/.exec(String(userText ?? ''))?.[1] ?? '';
+    const renders = block.split('\n').filter((l) => /^\d+\. /.test(l)).length;
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const design = !renders ? undefined : fixed ? { result: 'matches', findings: [] } : { result: 'mismatch', findings: ['The primary button is outlined in the design, filled in the build.'] };
+    const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'It does what was asked.', findings: [], ...(design ? { design } : {}) });
+    const text = `images: ${images} | design renders: ${renders} | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
   /** A reviewer that never gives a verdict (it is nudged once, then the review ends without one). */
   async 'reviewer-silent'() {
     await useTool('mcp__oide__review_diff', {});
@@ -818,6 +843,11 @@ const SCENARIOS = {
   // message pick it; otherwise the first tool of the first stdio server in --mcp-config.
   // Evidence in the gate (ADR 0041): capture every loopback URL in the message with mcp__oide__capture_page,
   // then submit for review with the captures that worked as evidence (the caption is the URL's path).
+  async 'build-with-evidence'(userText) {
+    await useTool('Write', { file_path: cwdFile('feature.txt'), content: 'feature\n' });
+    await SCENARIOS['capture-evidence'](userText);
+  },
+
   async 'capture-evidence'(userText) {
     const urls = [...new Set(String(userText ?? '').match(/http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s)\]]*/g) ?? [])];
     const evidence = [];
@@ -831,6 +861,27 @@ const SCENARIOS = {
     }
     const r = await useTool('mcp__oide__submit_for_review', { summary: `Captured ${evidence.length} screen${evidence.length === 1 ? '' : 's'}.`, checks: [{ name: 'capture', status: evidence.length ? 'passed' : 'failed' }], evidence });
     const text = `${notes.join('\n')}\n${r.ok ? 'Submitted for review.' : `Could not submit: ${r.text}`}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  // A design's agent looks at what it made (ADR 0041, amendment 2026-12-08): it edits its own design (the
+  // `.hero` rule becomes two columns), then captures it at desktop and phone width with mcp__oide__artifact_capture.
+  async 'capture-design'() {
+    const prompt = typeof flags['--append-system-prompt'] === 'string' ? flags['--append-system-prompt'] : '';
+    const id = /Your artifact has the oIDE artifact id "([^"]+)"/.exec(prompt)?.[1];
+    const asked = /capture each changed page with mcp__oide__artifact_capture/.test(prompt);
+    const notes = [`The contract ${asked ? 'asks' : 'does not ask'} for artifact_capture.`];
+    if (id) {
+      const w = await useTool('mcp__oide__artifacts_write', { id, edits: [{ path: 'index.html', oldString: '.hero{display:block}', newString: '.hero{display:grid;grid-template-columns:1fr 1fr}' }], note: 'Hero in two columns' });
+      notes.push(w.ok ? 'Made the hero two columns.' : `Could not change the hero: ${w.text.replace(/\s+/g, ' ').slice(0, 160)}`);
+    }
+    for (const [name, width] of [['desktop', 1280], ['mobile', 390]]) {
+      const r = await useTool('mcp__oide__artifact_capture', { width });
+      const out = r.ok ? safeJson(r.text.split('\n')[0]) : undefined;
+      notes.push(`${name}: ${out?.id ? `captured ${out.width}x${out.height}` : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 160)})`}`);
+    }
+    const text = notes.join('\n');
     await assistant([{ type: 'text', text }]);
     await result(text);
   },
@@ -997,7 +1048,7 @@ async function runTurn(msg) {
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
-        ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
+        ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met') || text.startsWith('The built screens do not match')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
         scenarios[Math.min(turnNo - 1, scenarios.length - 1)] ??
         'basic';
       if (name.startsWith('replay:')) await replay(name.slice('replay:'.length), text);

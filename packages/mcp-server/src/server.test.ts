@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, type ArtifactKind, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
 import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest } from './types.js';
@@ -979,11 +979,24 @@ describe('reviewer tools (ADR 0034)', () => {
     expect(verdicts[0]!.input).toMatchObject({ verdict: 'fail', criteria: [{ index: 1, met: true }, { index: 2, met: true }, { index: 3, met: true }, { index: 4, met: false, note: 'No test for the refusal.' }] });
   });
 
-  it('submit_verdict lists criteria in its input schema', async () => {
+  it('submit_verdict lists criteria and design in its input schema', async () => {
     const { reviewer } = await withReviews();
     const tool = (await reviewer.listTools()).tools.find((t) => t.name === 'submit_verdict')!;
-    expect(Object.keys(tool.inputSchema.properties ?? {})).toContain('criteria');
-    expect(tool.description).toMatch(/unmet criterion, makes the verdict fail/);
+    expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(['criteria', 'design']));
+    expect(tool.description).toMatch(/any unmet criterion, or a design mismatch makes the verdict fail/);
+  });
+
+  it('submit_verdict with a design mismatch: recorded as fail, the reason named, long findings cut', async () => {
+    const { reviewer, verdicts } = await withReviews();
+    const bad = await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [], design: { result: 'different' } } });
+    expect(bad.isError).toBe(true);
+    const ok = JSON.parse(
+      textOf(await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [], design: { result: 'mismatch', findings: ['The primary button is outlined in the design, filled in the build.', 'y'.repeat(5000)] } } })),
+    );
+    expect(ok).toMatchObject({ ok: true, verdict: 'fail' });
+    expect(ok.next).toMatch(/recorded as fail because it has a design mismatch/);
+    expect(verdicts[0]!.input.design!.findings[0]).toBe('The primary button is outlined in the design, filled in the build.');
+    expect(verdicts[0]!.input.design!.findings[1]!.length).toBe(REVIEW_LIMITS.designFinding);
   });
 
   it('formatReviewDiff cuts long patches and long diffs and says so', () => {
@@ -1139,6 +1152,115 @@ describe('capture_page and evidence (ADR 0041)', () => {
   it('a capture asks in the modes that ask: the prompt reads "Capture <url>"', () => {
     expect(summarizeTool('mcp__oide__capture_page', { url: 'http://localhost:5173/settings' })).toBe('Capture http://localhost:5173/settings');
     expect(summarizeTool('mcp_oide_capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
+  });
+});
+
+describe('artifact_capture (ADR 0041, amendment 2026-12-08)', () => {
+  /** Main's answer per agent: the kind of the artifact it lives in (none for a worktree agent). */
+  const KIND: Record<string, ArtifactKind | undefined> = { 'agent-design': 'design', 'agent-doc': 'doc', 'agent-wb': 'whiteboard', 'agent-board': 'board', 'agent-w': undefined, 'agent-rev': 'design', 'agent-ret': 'design' };
+
+  async function setupDesign(opts: { capture?: boolean; artifactCapture?: boolean } = {}) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-acap-'));
+    const calls: Array<{ agentId: string; page?: string; width?: number; fullPage?: boolean }> = [];
+    let refused = 0;
+    const backend: CaptureBackend = {
+      capture: async () => {
+        throw new Error('not used');
+      },
+      checkEvidence: async () => [],
+      ...(opts.artifactCapture !== false
+        ? {
+            ownsDesign: (ctx) => KIND[ctx.agentId] === 'design',
+            captureArtifact: async (ctx, input) => {
+              calls.push({ agentId: ctx.agentId, ...input });
+              return { id: 'ev-000000000000000000000007', png: Buffer.from([0x89, 0x50, 0x4e, 0x47]), width: 390, height: 844, caption: input.page ?? '' };
+            },
+            refusedArtifact: () => void refused++,
+          }
+        : {}),
+    };
+    const server = new OideMcpServer({
+      appDataDir,
+      ...(opts.capture !== false ? { capture: backend } : {}),
+      artifacts: { ...memoryArtifacts(), isRetrievalAgent: (id) => id === 'agent-ret' },
+      reviews: { isReviewer: (id) => id === 'agent-rev', diff: async () => [], submitVerdict: async () => ({ result: 'pass', findings: 0, comments: 0, inSummary: 0 }) },
+    });
+    servers.push(server);
+    await server.start();
+    const clients: Record<string, Awaited<ReturnType<typeof connect>>> = {};
+    for (const id of Object.keys(KIND)) {
+      const reg = await server.registerAgent(id, recorder().handlers, {}, { projectId: 'p1' });
+      clients[id] = await connect(reg.url, reg.secret);
+    }
+    return { clients, calls, refusedCount: () => refused };
+  }
+  const names = async (c: Awaited<ReturnType<typeof connect>>) => (await c.listTools()).tools.map((t) => t.name);
+
+  it("is listed for a design's artifact agent only: not for doc, whiteboard or board agents, worktree agents, reviewers or retrieval agents", async () => {
+    const { clients } = await setupDesign();
+    expect(await names(clients['agent-design']!)).toContain('artifact_capture');
+    for (const id of ['agent-doc', 'agent-wb', 'agent-board', 'agent-w', 'agent-rev', 'agent-ret']) expect(await names(clients[id]!), id).not.toContain('artifact_capture');
+  });
+
+  it('is not listed in web mode (no capture backend) or where main cannot render designs, and a call is refused', async () => {
+    for (const opts of [{ capture: false }, { artifactCapture: false }]) {
+      const { clients, calls } = await setupDesign(opts);
+      expect(await names(clients['agent-design']!)).not.toContain('artifact_capture');
+      const res = await clients['agent-design']!.callTool({ name: 'artifact_capture', arguments: {} });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/only for the agent of a design/);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('refuses a call from an agent it is not listed for, before main renders anything', async () => {
+    const { clients, calls } = await setupDesign();
+    for (const id of ['agent-doc', 'agent-board', 'agent-w']) {
+      const res = await clients[id]!.callTool({ name: 'artifact_capture', arguments: {} });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/only for the agent of a design/);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('captures a page of its own design: main gets the agent and the page, never a URL or an artifact id', async () => {
+    const { clients, calls } = await setupDesign();
+    const res = (await clients['agent-design']!.callTool({ name: 'artifact_capture', arguments: { page: 'pricing.html', width: 390, fullPage: true, url: 'http://evil.test/', id: 'art-other' } })) as {
+      content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      isError?: boolean;
+    };
+    expect(res.isError).toBeFalsy();
+    expect(JSON.parse(res.content[0]!.text!)).toMatchObject({ ok: true, id: 'ev-000000000000000000000007', page: 'pricing.html', width: 390, height: 844 });
+    expect(res.content[1]).toMatchObject({ type: 'image', mimeType: 'image/png' });
+    expect(calls).toEqual([{ agentId: 'agent-design', page: 'pricing.html', width: 390, fullPage: true }]);
+    // No page: the entry.
+    await clients['agent-design']!.callTool({ name: 'artifact_capture', arguments: {} });
+    expect(calls[1]).toEqual({ agentId: 'agent-design' });
+  });
+
+  it.each(['../x', '../art-other/index.html', '.versions/1/index.html', 'artifact.json', '/etc/passwd', 'C:/x.html', 'a\\b.html', '__oide/x.html', 'ARTIFA~1.JSO', 'pages/./a.html'])('refuses the page %s with a reason, before main renders anything', async (page) => {
+    const { clients, calls, refusedCount } = await setupDesign();
+    const res = await clients['agent-design']!.callTool({ name: 'artifact_capture', arguments: { page } });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/is not a page of your design\. Give the path of one of its files/);
+    expect(calls).toEqual([]);
+    expect(refusedCount()).toBe(1);
+  });
+
+  it('enforces the size limits in the input', async () => {
+    const { clients, calls } = await setupDesign();
+    for (const args of [{ width: 2001 }, { height: 8001 }, { width: 100 }, { width: 12.5 }]) {
+      const res = await clients['agent-design']!.callTool({ name: 'artifact_capture', arguments: args });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/Invalid input/);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('reads "Capture the design" in a prompt and on the tile', () => {
+    expect(summarizeTool('mcp__oide__artifact_capture', {})).toBe('Capture the design');
+    expect(summarizeTool('mcp__oide__artifact_capture', { page: 'pricing.html', width: 390 })).toBe('Capture the design: pricing.html at 390px');
+    expect(summarizeTool('mcp_oide_artifact_capture', { page: 'index.html' })).toBe('Capture the design: index.html');
   });
 });
 

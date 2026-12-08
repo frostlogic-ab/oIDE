@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
+import { pageFromCaption, Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -175,6 +175,91 @@ describe('Review screen evidence (ADR 0041)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('img', { name: 'Retry settings <b>page</b>' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open screenshot: Screenshot 2' })).toBeTruthy();
+  });
+
+  describe('Compare with design (ADR 0041 amendment)', () => {
+    const DESIGN_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const evidence = [{ id: 'ev-000000000000000000000001', caption: 'Settings: matches pages/settings.html' }];
+
+    async function open(designs: unknown[]) {
+      const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+      const a = useAgents.getState().byId['a-webhook']!;
+      useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));
+      invoke.mockImplementation(async (command, input) => {
+        // A 2x display: the PNG is 780 pixels wide, the page was captured 390 CSS pixels wide.
+        if (command === 'review.evidence') return { mediaType: 'image/png', dataBase64: PNG, width: 780, height: 1688, pageWidth: 390 } as never;
+        if (command === 'review.designs') return designs as never;
+        if (command === 'review.designShot') return { mediaType: 'image/png', dataBase64: DESIGN_PNG, width: 390, height: 900, version: 7 } as never;
+        return real(command, input as never);
+      });
+      render(<ReviewScreen />);
+      const block = await screen.findByRole('region', { name: 'Evidence' });
+      await within(block).findByRole('button', { name: 'Open screenshot: Settings: matches pages/settings.html' });
+      return { invoke, block };
+    }
+
+    it('is offered only when the card links a design', async () => {
+      const { invoke, block } = await open([]);
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designs', { agentId: 'a-webhook' }));
+      expect(within(block).queryByRole('button', { name: /Compare with design/ })).toBeNull();
+    });
+
+    it("shows the screenshot and the design rendered at the screenshot's width, with its version, and switches to Overlay", async () => {
+      const { invoke, block } = await open([{ status: 'available', id: 'art-d1', title: 'Settings', version: 7, pages: ['index.html', 'pages/billing.html', 'pages/settings.html'] }]);
+      fireEvent.click(await within(block).findByRole('button', { name: 'Compare with design: Settings: matches pages/settings.html' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Compare with design' });
+      // The page the caption names, at the CSS width the screenshot was captured at (not the PNG's 780).
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390, page: 'pages/settings.html' }));
+      const pagePicker = within(dialog).getByRole('combobox', { name: 'Page' }) as HTMLSelectElement;
+      expect(pagePicker.value).toBe('pages/settings.html');
+      // Both images, side by side, and the design's version.
+      expect(within(dialog).getByRole('img', { name: 'Built: Settings: matches pages/settings.html' }).getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
+      expect((await within(dialog).findByRole('img', { name: 'Design v7' })).getAttribute('src')).toBe(`data:image/png;base64,${DESIGN_PNG}`);
+      expect(within(dialog).getAllByText('Design v7').length).toBeGreaterThan(0);
+      expect(within(dialog).getByTestId('compare-side-by-side')).toBeTruthy();
+      expect(within(dialog).getByRole('radio', { name: 'Side by side' }).getAttribute('aria-checked')).toBe('true');
+
+      // Overlay: a slider reveals the design over the screenshot; ← / → move it.
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Overlay' }));
+      expect(within(dialog).getByTestId('compare-overlay')).toBeTruthy();
+      expect(within(dialog).queryByTestId('compare-side-by-side')).toBeNull();
+      const slider = within(dialog).getByRole('slider', { name: 'Design shown' }) as HTMLInputElement;
+      expect(slider.value).toBe('50');
+      fireEvent.change(slider, { target: { value: '80' } });
+      expect(slider.value).toBe('80');
+      fireEvent.keyDown(within(dialog).getByTestId('compare-overlay'), { key: 'ArrowLeft' });
+      expect(slider.value).toBe('75');
+      expect(within(dialog).getByRole('img', { name: 'Built: Settings: matches pages/settings.html' })).toBeTruthy();
+      expect(within(dialog).getByRole('img', { name: 'Design v7' })).toBeTruthy();
+
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Side by side' }));
+      expect(within(dialog).getByTestId('compare-side-by-side')).toBeTruthy();
+
+      // Another page of the design; the entry renders as the preview opens it (no page).
+      fireEvent.change(pagePicker, { target: { value: 'pages/billing.html' } });
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390, page: 'pages/billing.html' }));
+      fireEvent.change(pagePicker, { target: { value: 'index.html' } });
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.designShot', { agentId: 'a-webhook', artifactId: 'art-d1', width: 390 }));
+    });
+
+    it('reads the design page out of the caption', () => {
+      const pages = ['index.html', 'pages/settings.html', 'settings.html', 'pages/billing.html'];
+      expect(pageFromCaption('Settings: matches pages/settings.html', pages)).toBe('pages/settings.html');
+      expect(pageFromCaption('Matches settings.html.', pages)).toBe('settings.html');
+      expect(pageFromCaption('Billing (billing.html)', pages)).toBe('pages/billing.html');
+      expect(pageFromCaption('The home page', pages)).toBeUndefined();
+      expect(pageFromCaption('mysettings.html', pages)).toBeUndefined();
+    });
+
+    it('says so when the linked design was deleted or is not visible, and never asks main to render it', async () => {
+      const { invoke, block } = await open([{ status: 'deleted', id: 'art-gone' }, { status: 'hidden', id: 'art-other' }]);
+      fireEvent.click(await within(block).findByRole('button', { name: /Compare with design/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Compare with design' });
+      expect(within(dialog).getByText('The linked design was deleted.')).toBeTruthy();
+      fireEvent.change(within(dialog).getByRole('combobox', { name: 'Design' }), { target: { value: 'art-other' } });
+      expect(within(dialog).getByText('The linked design is not visible to this project.')).toBeTruthy();
+      expect(invoke).not.toHaveBeenCalledWith('review.designShot', expect.anything());
+    });
   });
 
   it('shows no Evidence block for a review without screenshots', async () => {
@@ -552,6 +637,77 @@ describe('Review tips: checks, verdict and acceptance criteria', () => {
     const tip = await shows('From the card');
     expect(tip.textContent).toContain("Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.");
     expect(seen('review.criteria')).toBe(true);
+  });
+});
+
+describe('Review: the design verdict under the reviewer verdict (ADR 0034 amendment)', () => {
+  const verdict = (over: Record<string, unknown> = {}) => ({
+    result: 'fail' as const,
+    summary: 'Works, but not like the design.',
+    findings: 0,
+    severities: { blocker: 0, major: 0, minor: 0 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'gate' as const,
+    at: 1,
+    ...over,
+  });
+  async function panel(patch: Partial<AgentSummary>) {
+    const mock = await setupMockApp();
+    mock.invoke.mockImplementation(async (command, input) => (command === 'review.reviewerState' ? { canStart: true } : mock.real(command, input as never)));
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(settings), ui: { ...settings.ui, tipsSeen: [...TIP_IDS] } }) });
+    render(
+      <SummaryPanel
+        agent={{ ...useAgents.getState().byId['a-webhook']!, workIn: 'worktree-from-main', branch: 'billing-api/webhook-retry', worktreePath: '/Users/you/.oide/worktrees/billing-api/webhook-retry', ...patch }}
+        comments={[]}
+        onSendFeedback={async () => {}}
+        onJump={() => {}}
+      />,
+    );
+    return mock;
+  }
+  afterEach(() => useSettings.setState({ settings: null }));
+
+  it('a mismatch shows its findings, and Send feedback offers to send them back', async () => {
+    const findings = ['The primary button is outlined in the design, filled in the build.', 'The design has a sidebar; the build has none.'];
+    await panel({ reviewVerdict: verdict({ design: { result: 'mismatch', findings, designs: 2 } }) });
+    const block = screen.getByRole('group', { name: 'Design check' });
+    expect(within(block).getByText('Design: does not match')).toBeTruthy();
+    expect(within(block).getByText('Compared with 2 design renders')).toBeTruthy();
+    expect(within(block).getAllByRole('listitem').map((li) => li.textContent)).toEqual(findings);
+    // Under the reviewer verdict.
+    const verdictBox = screen.getByTestId('review-verdict');
+    expect(verdictBox.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const send = screen.getByRole('button', { name: 'Send 2 design differences to agent' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+  });
+
+  it('sent once: nothing more to send for it', async () => {
+    await panel({ reviewVerdict: verdict({ design: { result: 'mismatch', findings: ['x'] }, designSent: true }) });
+    expect(screen.getByText('Design: does not match')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Send feedback to agent' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('matches, minor differences, and Not checked: no evidence', async () => {
+    await panel({ reviewVerdict: verdict({ result: 'pass', design: { result: 'matches', findings: [], designs: 1 } }) });
+    expect(screen.getByText('Design: matches')).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Design check' })).queryAllByRole('listitem')).toHaveLength(0);
+    cleanup();
+    await panel({ reviewVerdict: verdict({ result: 'pass', design: { result: 'minor', findings: ['The title is a little larger.'], designs: 1 } }) });
+    expect(screen.getByText('Design: minor differences')).toBeTruthy();
+    expect(screen.getByText('The title is a little larger.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send feedback to agent' })).toBeTruthy();
+    cleanup();
+    await panel({ reviewVerdict: verdict({ result: 'pass', design: { result: 'not_checked', reason: 'no_evidence', findings: [] } }) });
+    expect(screen.getByText('Design: Not checked: no evidence')).toBeTruthy();
+    expect(screen.queryByText(/Compared with/)).toBeNull();
+  });
+
+  it('a verdict without a design section shows no design check', async () => {
+    await panel({ reviewVerdict: verdict() });
+    expect(screen.getByTestId('review-verdict')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Design check' })).toBeNull();
   });
 });
 

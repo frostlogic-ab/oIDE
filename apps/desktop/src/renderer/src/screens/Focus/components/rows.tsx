@@ -15,6 +15,7 @@ import { MessageAttachments } from '../../../components/Attachments';
 import { formatDuration, formatResetTime, formatTokens } from '../../../lib/format';
 import { modelEffort, routeLabel, subagentStatusText, tokenCount } from '../model/focus';
 import {
+  captureShotId,
   subagentFiles,
   subagentSteps,
   toolDiff,
@@ -26,6 +27,7 @@ import {
   type TranscriptRow,
 } from '../model/transcript';
 import { useExpanded } from '../model/ui';
+import { CaptureShot } from './CaptureShot';
 import { Markdown } from './Markdown';
 
 export interface RowContext {
@@ -195,6 +197,8 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const meta = toolMeta(line);
   const state = lineState(line, ctx);
   const diff = line.calls.length === 1 ? toolDiff(call.name, call.input) : null;
+  // capture_page / artifact_capture: the image the agent looked at (ADR 0041).
+  const shotId = line.calls.length === 1 ? captureShotId(call) : undefined;
   const output = line.calls
     .map((c) => (c.result ? (line.calls.length > 1 ? `${toolLineLabel({ key: c.id, calls: [c] })}\n${c.result.content}` : c.result.content) : ''))
     .filter(Boolean)
@@ -226,6 +230,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
           <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : 'text-ink-3'}`}>{meta.text}</span>
         ) : null}
       </button>
+      {shotId && <CaptureShot agentId={ctx.agentId} id={shotId} name={label} />}
       {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' || call.name === 'write_file' ? 6 : DIFF_PREVIEW} />}
       {open && canExpand && (
         <pre className="m-0 max-h-[240px] overflow-auto px-3 py-2 border-t border-line bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-3 whitespace-pre-wrap break-words">
