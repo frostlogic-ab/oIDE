@@ -42,6 +42,7 @@ import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capt
 import { PreviewDrafts, previewUrlOf } from './artifact-preview.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
+import { PeersService } from './peers.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -559,6 +560,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(platform.captureArtifactPage ? { render: platform.captureArtifactPage } : {}),
     log: ctx.log,
   });
+  // Agents see their peers (ADR 0049): the other live branch agents of the caller's project and the files
+  // they change. The card title is the Autopilot card's, else the first card the agent is linked to.
+  const peers = new PeersService({
+    agents: () => late.agents?.supervisor.list() ?? [],
+    projectPath: (id) => store.projects.get(id)?.path,
+    cardTitle: async (a) => {
+      if (a.autopilot?.cardTitle) return a.autopilot.cardTitle;
+      const ref = late.boardFollow?.cardsOf(a.id)[0];
+      if (!ref) return undefined;
+      const board = await artifacts.readBoard(ref.boardId).catch(() => undefined);
+      return board?.board.cards.find((c) => c.id === ref.cardId)?.title;
+    },
+    // Counts only: never a path, a note, a title or an id.
+    track: (props) => void ctx.telemetry?.service.track('peers_read', props),
+    log: (m, d) => ctx.log.debug('[peers]', m, d ?? ''),
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -575,6 +592,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       isReviewer: (agentId) => late.reviewer?.isReviewer(agentId) ?? false,
       diff: (c) => (late.reviewer ? late.reviewer.diff(c.agentId) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       submitVerdict: (c, input) => (late.reviewer ? late.reviewer.submitVerdict(c.agentId, input) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+    },
+    peers: {
+      available: (c) => peers.available(c.agentId),
+      list: (c, o) => peers.list(c.agentId, o),
     },
     ...(capture.available
       ? {
