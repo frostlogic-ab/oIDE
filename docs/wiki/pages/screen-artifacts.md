@@ -97,7 +97,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     for an import, until the user picks.
 - **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · vN" (plus
   "· 9 files" for several files, "no files yet" at version 0), Unsaved changes badge, Save, and a
-  "More actions" menu (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
+  "More actions" menu (Rename, Delete; a design first lists **Export**: Export PNG at the Preview's size,
+  Export full page PNG, Export PDF, Copy as image, Save files to a folder…, below). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
   Home / End): docs and designs **Preview | Code | Compare**, whiteboards **Board | Compare**; and,
@@ -446,6 +447,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Agent writes while open | `artifacts.changed` reloads `artifacts.get`. A newer version the viewer did not save itself: with no unsaved edits it is loaded (Excalidraw remounts with it) and a blue status bar says "Updated by <agent> agent · v5" with See changes (v4 → v5) and Dismiss; with unsaved edits the edits stay and an amber alert says "<Agent> saved v5 while you were editing" with Compare (theirs vs yours), **Keep mine** (saves yours as v6 on top, `baseVersion: 5`, note "Edited by you over v5"; v5 stays in History) and **Use theirs**. A save refused with `conflict` (the event not seen yet) opens the same banner. Decision logic: `liveDecision` in `model.ts`. A newer version that left the entry unchanged (an agent wrote another file) is taken quietly: no reload, no conflict. A version whose entry moved to another file reloads the editor from the new entry |
 | Files panel | `artifacts.files({ id })` on open and on each new version; `artifacts.readFile({ id, path })` for the selected file. A text file saves with `artifacts.writeFiles({ id, files: [{ path, encoding: 'utf8', data }], note: 'Edited <path>', baseVersion })`. Same live rules as the entry (`useArtifactFile`): someone else's version that changed this file is loaded when there are no edits ("Updated by <agent> agent · v5", Dismiss) and becomes an amber "<Agent> saved v5 with changes to site.css while you were editing it" banner with **Keep mine** (`baseVersion: 5`, note "Edited site.css over v5") and **Use theirs** when there are; a version that didn't change it is taken quietly; a `conflict` refusal reads the latest and opens the banner. **Open on this page** → `artifacts.writeFiles({ id, entry: path, note: 'Opens on <path>', baseVersion })` (no file changes) |
 | Retrieval | The card line and the retrieval block read `meta.retrieval` (`activeRetrieval`, `retrievalLine` in `model.ts`) and the agent from the agents store (`retrieval.agentId`). Update and Retry → `artifacts.refresh({ id })`; `needs_project` → the inline project select, then `artifacts.refresh({ id, projectId })`; `busy` → "An agent is already retrieving it." Cancel → `artifacts.cancelRetrieval({ id })`. Open agent → `navigate('focus', { agentId })`. Main's answer updates the pane at once; `artifacts.changed` (change `retrieval`, or `saved` when the files land) reloads the grid and the detail like any change. A finished first retrieval in the open view replaces the block with the editors |
+| Export (design) | The viewer's More menu (`exportDesign.ts`), desktop only (hidden in web mode, where the server has no window to render in), for a design with files that is not an extension type and not being retrieved. Items: **Export PNG** with the size as its hint (`previewExportSize`: the Size's width, or Fit's, by the frame's CSS height; 1280 × 800 before the frame has laid out), **Export full page PNG**, **Export PDF** (the whole page as one PDF page), **Copy as image** (PNG at the Preview's size), **Save files to a folder…**. Each → `artifacts.export({ id, format, width?, height?, fullPage? })`; main shows the native save or folder dialog itself (the renderer never gives a path) and renders the saved version's entry. One at a time (the items are disabled while one runs). Done: toast "Saved pricing.png", "Copied <title> as an image" or "Saved 3 files of <title> to pricing (2)"; a cancelled dialog says nothing; a failure toasts "Couldn't export <title>: <reason>". See [artifacts](artifacts.md#export) |
 | Rename | Detail pane or the viewer's More menu → dialog (title selected, 1 to 200 characters, `aria-invalid` on error) → `artifacts.rename`. Only the title changes |
 | Delete | Trash icon or More menu → "Delete <title>?" confirm (repo: "deletes its folder in .oide/artifacts/ and all N versions; copies you committed stay in git history"; personal: "can't be undone"; no files yet: "It has no files yet. This can't be undone.") → `artifacts.delete`, toast, next artifact selected. An `artifacts.changed` with `change: 'deleted'` for the open artifact closes it quietly |
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
@@ -512,6 +514,8 @@ was hit, never selectors, text or the page.
 Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
 `designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
 is observed in main.
+Export added `artifacts.export` (`ArtifactExportFormat`, `ARTIFACT_EXPORT_LIMITS`); `artifact_exported`
+(the format only) is observed in main.
 
 ## Sketch
 
@@ -607,6 +611,13 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
   pane's toolbar instead of tabs in the header.
 
 ## Tests
+
+Export: `Editors.test.tsx` › "a design exports from More actions" (the five items in order with the size
+hint, each sends `artifacts.export` with the Preview's size, `fullPage` for the PDF, the done and failure
+toasts) and "a doc offers no export". Main: `test/integration/artifact-export.test.ts`. In Electron:
+`e2e/artifact-export.spec.ts` exports a React design at Tablet size and checks the PNG is the Preview's
+size with its colours, the full-page PNG and the PDF hold the whole page, and Save files leaves an
+existing folder alone.
 
 Select and Design panel: `artifact-preview.test.ts` runs the picker in a jsdom page (select mode posts
 `oide-selected` with the box, box model and computed values of a styled element, and it parses; Enter /
