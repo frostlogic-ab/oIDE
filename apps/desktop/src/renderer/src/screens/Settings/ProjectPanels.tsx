@@ -1,7 +1,7 @@
 /**
  * Settings › Projects › Open projects: one bordered, collapsible panel per project, so it is clear where
  * each project's settings start and end. The header (name, path, summary chips, Trusted) always shows;
- * Checks, Landing and Branches and worktrees sit in the body, collapsed by default. See
+ * Checks, Landing, Designs and Branches and worktrees sit in the body, collapsed by default. See
  * docs/wiki/pages/screen-settings.md.
  */
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from 'react';
@@ -19,6 +19,7 @@ import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectKeepBoth } from './ProjectKeepBoth';
 import { ProjectLeftovers } from './ProjectLeftovers';
 import { ProjectLanding } from './ProjectLanding';
+import { ProjectDesignRules } from './ProjectDesignRules';
 import { GroupHeading, Rd, inp, outlineBtn } from './ui';
 
 /* ------------------------------------------------------------ expanded state */
@@ -231,6 +232,7 @@ function ProjectPanel({
   const bodyId = `${base}-body`;
   const landingId = `${base}-landing`;
   const branchesId = `${base}-branches`;
+  const designId = `${base}-design`;
   const errorsId = `settings-project-errors-${p.id}`;
   const checks = useProjectChecks(p.id, p.trusted);
   const [rulesUnreadable, setRulesUnreadable] = useState(false);
@@ -410,6 +412,10 @@ function ProjectPanel({
                 </div>
               </section>
             )}
+            <section aria-labelledby={designId}>
+              <GroupHeading id={designId}>Designs</GroupHeading>
+              <ProjectDesignRules project={p} />
+            </section>
           </>
         )}
         <section aria-labelledby={branchesId}>
