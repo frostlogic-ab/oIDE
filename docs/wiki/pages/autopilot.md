@@ -124,6 +124,20 @@ acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve
 count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
 check run use no plan; no agent turn starts on a rate-limited account.
 
+## Verified work never waits on conflicts with main
+
+In a project whose work lands on its own (How work lands is Merge into main, or Pull request with auto-merge on),
+an agent Autopilot started, or one a person started from a card on a board with Autopilot on, never waits on a
+person when main moves and its waiting branch now conflicts (`landsOnItsOwn`, [ADR 0038 amendment
+2026-12-09](../../adr/0038-landing-policy.md#amendment-2026-12-09-work-that-lands-on-its-own-never-waits-on-conflicts)).
+Every fetch round, and after each local merge, oIDE checks the branch with `git merge-tree` (Keep branches current
+may be off: a clean merge is then left to landing), and a conflict goes to the agent as a gated round, state
+`fixing` (`conflicts`), with no click. An open PR is sent as soon as `merge-tree` shows it, before GitHub says
+`conflicting`, and PR auto-fix never sends the same head again. A send that could not happen (a rate-limited account,
+the gate still working, a stale "Resolving merge conflicts" mark) is tried again on the next round, at most
+`maxRounds` times on one commit of main; over its budget it waits for the person. Review's "Conflicts with main" note
+and the tile's badge say why while it waits ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
+
 ## Fix main on its own
 
 [ADR 0039 amendment 2026-12-07](../../adr/0039-autopilot-dispatch.md), approval by setting: [ADR 0037 amendment](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md).
