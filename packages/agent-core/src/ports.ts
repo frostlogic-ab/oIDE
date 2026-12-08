@@ -32,8 +32,11 @@ export interface WorktreeResult {
 export interface WorktreeProvider {
   /** Create the agent's worktree (`git worktree add -b oide/<slug> <path> <base>`), or return the project folder. */
   create(input: { agentId: string; slug: string; spec: AgentSpec }): Promise<WorktreeResult>;
-  /** Run `.oide/setup` (only for trusted projects; the provider decides). Output lines go to the tile. */
-  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: () => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string }>;
+  /**
+   * Prepare a new worktree: `.oide/setup`, or the lockfile install when none is declared (only for trusted
+   * projects; the provider decides). `onStart(label)` names what runs; output lines go to the tile.
+   */
+  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string }>;
   /**
    * `git worktree remove` + branch delete, used by `remove(agentId, { deleteWorktree: true })` and
    * `archive`. Resolves `false` when it left the folder alone (the project folder itself).

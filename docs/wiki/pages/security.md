@@ -405,7 +405,7 @@ the user's plan without a click, so:
 - First open of a repo shows a native dialog in main ("Trust project" / "Not now", default Not now).
   "Not now" stores the project untrusted; `projects.trust` changes it later. The renderer never needs
   its own trust prompt. E2E tests answer it with `OIDE_E2E_TRUST`, honoured only by unpackaged builds.
-- Untrusted projects: `.oide/setup` never runs (checked in the WorktreeProvider's `runSetup`), allow
+- Untrusted projects: `.oide/setup` never runs, nor the lockfile install used without one (checked in the WorktreeProvider's `runSetup`), allow
   rules in `.oide/permissions.json` are dropped (ask/deny still apply), `.oide/config.json` cannot set
   the default mode, project MCP servers (`.mcp.json` custom servers) are skipped, `.oide/extensions.json`
   cannot enable extensions, no language server starts for the Files editor, project techniques start

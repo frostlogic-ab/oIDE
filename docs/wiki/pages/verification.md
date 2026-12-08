@@ -761,7 +761,8 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   them rewrites the lockfile. It runs exactly like a declared setup (30-minute timeout, waits for the CPU;
   when it fails every check is "unknown" with why `setup`) and counts as one; `main.log` notes at debug
   which lockfile chose it, never the output. `"installDependencies": false` in `.oide/config.json` turns
-  it off. With no setup at all (no `.oide/setup`, no lockfile, or the install off), only a recognisable
+  it off. A new agent worktree gets the same install when no `.oide/setup` is declared
+  ([agent-supervisor](agent-supervisor.md)), so both sides of the comparison start with dependencies. With no setup at all (no `.oide/setup`, no lockfile, or the install off), only a recognisable
   code failure (an assertion, a type error, lint errors) counts as main failing (otherwise why
   `no_setup`), so a project that installs nothing there never parks the branch's own failures.
 - **Per check, not per test.** The comparison is per declared check. When main fails one test of `Test` and

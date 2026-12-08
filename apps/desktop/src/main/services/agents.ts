@@ -13,6 +13,7 @@ import { isLockedFileError, isRetryableDeleteError, lockedFolderMessage, type Cl
 import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
+import { runAgentSetup } from './agent-setup.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
@@ -312,29 +313,17 @@ export class AgentsService {
         o.ctx.roots.add(wt.path, 'worktree');
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
       },
-      runSetup: async ({ path, spec, onStart, onOutput }) => {
-        const p = o.projects.get(spec.projectId);
-        // Workspace trust: an untrusted repo's .oide/setup never runs. Nor in the user's own checkout.
-        // Nor for a reviewer (ADR 0034): it only reads its throwaway copy of the builder's branch.
-        if (!p?.trusted || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder' || spec.reviewOf !== undefined || samePath(path, p.path)) return { ok: true };
-        const eff = await o.settings.forProject(p.path, { trusted: true });
-        if (!eff.setup) return { ok: true };
-        onStart?.();
-        let buf = '';
-        let tail = '';
-        const r = await o.worktrees.runSetup(path, eff.setup, {
-          timeoutMs: 30 * 60_000,
-          onOutput: (chunk) => {
-            tail = (tail + chunk).slice(-4000);
-            buf += chunk;
-            const lines = buf.split(/\r?\n/);
-            buf = lines.pop() ?? '';
-            for (const l of lines) if (l.trim()) onOutput?.(l);
+      // .oide/setup, else the lockfile install (agent-setup.ts); trusted projects and new worktrees only.
+      runSetup: ({ path, spec, onStart, onOutput }) =>
+        runAgentSetup(
+          {
+            project: (id) => o.projects.get(id),
+            effective: (projectPath) => o.settings.forProject(projectPath, { trusted: true }),
+            run: (dir, command, opts) => o.worktrees.runSetup(dir, command, opts),
+            log: o.ctx.log,
           },
-        });
-        if (buf.trim()) onOutput?.(buf);
-        return { ok: r.exitCode === 0, output: tail };
-      },
+          { path, spec, ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) },
+        ),
       remove: async ({ path, projectId }) => {
         if (isInside(this.artifactAgentsRoot, path) && !samePath(path, this.artifactAgentsRoot)) {
           await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

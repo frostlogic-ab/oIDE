@@ -510,14 +510,15 @@ export class Supervisor {
       }
       if (rec.setupPending) {
         if (this.deps.worktrees.runSetup) {
-          // The provider calls onStart only when there is a setup command to run (and the project is trusted).
+          // The provider calls onStart only when there is a setup command to run (and the project is trusted):
+          // `.oide/setup`, or the lockfile install when none is declared.
           const setup = await this.deps.worktrees.runSetup({
             agentId: rec.id,
             path: rec.worktree.path,
             spec: rec.spec,
             // A cancelled launch (Stop, then maybe Resume) no longer speaks for the agent's status.
-            onStart: () => {
-              if (rec.launchToken === token) this.emitDraft(rec, { type: 'status', status: 'starting', detail: 'Setup: running .oide/setup' });
+            onStart: (label) => {
+              if (rec.launchToken === token) this.emitDraft(rec, { type: 'status', status: 'starting', detail: `Setup: ${label ?? 'running .oide/setup'}` });
             },
             onOutput: (line) => this.emitDraft(rec, { type: 'stderr', text: `[setup] ${line}` }),
           });
