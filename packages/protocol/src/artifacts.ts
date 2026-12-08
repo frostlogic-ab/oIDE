@@ -743,6 +743,8 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-measure-end') }),
   /** V or C pressed inside the frame while a tool is on: switch to that tool. */
   z.object({ type: z.literal('oide-tool'), tool: PreviewTool }),
+  /** The page scrolled (at most every 150 ms): where a reload of the preview puts it back (`oide-scroll-to`). */
+  z.object({ type: z.literal('oide-scroll'), x: z.number().finite().min(0).max(10_000_000), y: z.number().finite().min(0).max(10_000_000) }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 

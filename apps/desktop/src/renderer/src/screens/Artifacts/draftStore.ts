@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
+import { oide } from '../../lib/bridge';
 
 /**
  * Unsaved edits to an artifact's entry (docs, designs, whiteboards), kept outside the Viewer so
@@ -62,3 +64,103 @@ export const useArtifactDrafts = create<DraftState>((set) => ({
 
 /** The ids that have a draft, sorted: a stable string to subscribe to (no re-render per keystroke). */
 export const draftIdsKey = (s: DraftState): string => Object.keys(s.drafts).sort().join(',');
+
+/* ------------------------------------------------------------ live preview of unsaved edits */
+
+/** How long typing pauses before the design preview shows the edit (each push reloads the frame). */
+export const PREVIEW_DRAFT_DEBOUNCE_MS = 400;
+
+interface PreviewDraftState {
+  /**
+   * Per artifact: the files main holds a preview draft of (`artifacts.previewDraft`), and a number
+   * bumped each time main took a new one, which the design frame reloads on. No entry: the preview
+   * shows the saved version.
+   */
+  live: Record<string, { rev: number; paths: string[] }>;
+  mark: (id: string, path: string, on: boolean) => void;
+  reset: () => void;
+}
+
+export const usePreviewDrafts = create<PreviewDraftState>((set) => ({
+  live: {},
+  mark: (id, path, on) =>
+    set((s) => {
+      const cur = s.live[id];
+      const paths = new Set(cur?.paths ?? []);
+      if (on) paths.add(path);
+      else paths.delete(path);
+      if (paths.size === 0) {
+        if (!cur) return s;
+        const { [id]: _gone, ...rest } = s.live;
+        return { live: rest };
+      }
+      return { live: { ...s.live, [id]: { rev: (cur?.rev ?? 0) + 1, paths: [...paths] } } };
+    }),
+  reset: () => {
+    for (const t of timers.values()) clearTimeout(t);
+    timers.clear();
+    sent.clear();
+    set({ live: {} });
+  },
+}));
+
+/** The live draft preview of an artifact (its reload number), or undefined while it shows the saved version. */
+export const usePreviewDraftRev = (id: string): number | undefined => usePreviewDrafts((s) => s.live[id]?.rev);
+
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+/** What main was last sent per file (version and text), so the same draft is not sent twice. */
+const sent = new Map<string, string>();
+
+/**
+ * Send one file's unsaved text to main for the design preview, after PREVIEW_DRAFT_DEBOUNCE_MS
+ * without another change; null drops it at once (saved, discarded, closed). `version` is the
+ * artifact's current version: main drops drafts on every new version, so a later one sends again.
+ */
+export function pushPreviewDraft(id: string, path: string, content: string | null, version: number): void {
+  const key = `${id}\0${path}`;
+  const pending = timers.get(key);
+  if (pending) {
+    clearTimeout(pending);
+    timers.delete(key);
+  }
+  if (content === null) {
+    if (!sent.has(key)) return;
+    sent.delete(key);
+    void oide
+      .invoke('artifacts.previewDraft', { id, path, content: null })
+      .catch(() => undefined)
+      .finally(() => usePreviewDrafts.getState().mark(id, path, false));
+    return;
+  }
+  const sig = `${version}\0${content}`;
+  if (sent.get(key) === sig) return;
+  timers.set(
+    key,
+    setTimeout(() => {
+      timers.delete(key);
+      sent.set(key, sig);
+      oide
+        .invoke('artifacts.previewDraft', { id, path, content })
+        // Only if this is still the newest draft of the file (not cleared or replaced meanwhile).
+        .then(() => sent.get(key) === sig && usePreviewDrafts.getState().mark(id, path, true))
+        // Refused (not a text file of this version, too large): the preview keeps the saved version.
+        .catch(() => sent.get(key) === sig && sent.delete(key));
+    }, PREVIEW_DRAFT_DEBOUNCE_MS),
+  );
+}
+
+/**
+ * Keep main's preview draft of `path` in step with the editor: `content` while it has unsaved
+ * edits, null when not; dropped when the file changes or the editor closes. A null path sends nothing.
+ */
+export function usePreviewDraftPush(id: string, path: string | null, content: string | null, version: number): void {
+  useEffect(() => {
+    if (path) pushPreviewDraft(id, path, content, version);
+  }, [id, path, content, version]);
+  useEffect(
+    () => () => {
+      if (path) pushPreviewDraft(id, path, null, 0);
+    },
+    [id, path],
+  );
+}

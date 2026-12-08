@@ -206,7 +206,8 @@ reads Claude Docs). It starts working without oIDE changes once the CLI gets suc
 
 `artifacts.list`, `get`, `create`, `save` (`baseVersion?`, `conflict`), `restore { id, version, baseVersion? }`
 (the whole snapshot as a new version), `rename`, `delete` (cancels a running
-retrieval first), `import` (pasted content or one picked file), `uses`, `readVersion`, `previewUrl`, and
+retrieval first), `import` (pasted content or one picked file), `uses`, `readVersion`, `previewUrl`
+(`draft?`), `previewDraft` (live preview of unsaved edits, see Preview below), and
 (ADR 0014):
 
 - `importLink { url, title?, kind?, projectId, location }`: `classifyClaudeLink` first (`invalid_input`,
@@ -275,6 +276,24 @@ component is refused, even one that stays inside). The `.versions` segment is ne
 request path. Same host, so the same `cspFor(id)`; HTML pages get the network reporter and picker, and
 a React version's `index.html` is the generated page of its own source. Relative links resolve inside
 the same snapshot; a root-absolute link (`/site.css`) reaches the current version, as on any page.
+
+**Live preview of unsaved edits** (`PreviewDrafts`, `services.previewDrafts`): while the user edits a
+design in Code or the Files panel, the renderer sends the text with `artifacts.previewDraft { id, path,
+content | null }` (Zod: `ArtifactPath`, content at most `ARTIFACT_LIMITS.fileBytes`; main checks the
+bytes again). Main takes it only for a **text file of the current version** (`files(id)`; `invalid_input`
+otherwise, `not_found` for an unknown artifact), keeps it in memory for that version (at most 8 files per
+artifact and 16 artifacts; never written to disk) and drops it on `null`, on every new version
+(`onChange` `saved` or `deleted`: the user's own save or anyone else's change), and at quit. A clear that
+lands while a set is still listing the files wins. The drafts are served only under
+`oide-artifact://<id>/__oide/draft/<path>` (`DRAFT_PREFIX`; `previewUrl { draft: true }` gives the
+entry's, and not with `page` or `version`): a path with a draft answers with the draft (an HTML page with the frame scripts; a React
+design's `index.html` is `reactPreviewPage` of the entry's draft), every other path is the saved file
+with the same checks, CSP and scripts as above. The path after the prefix must pass `isSafeArtifactPath`
+(no `..`, `artifact.json`, `.versions`, `__oide`, backslashes). The plain URL never sees a draft, so grid
+thumbnails, the comment pane, Review's design compare and capture always render the saved version. The
+picker's `page` leaves the prefix out, and it reports the page's scroll (`oide-scroll`, at most every
+150 ms) and scrolls back on `{ type: 'oide-scroll-to', x, y }`, so a reload on new edits keeps the
+place. The web server serves the same drafts at its frame URLs.
 
 **Point-and-comment picker** ([ADR 0017](../../adr/0017-artifact-agents.md)): every HTML page served
 (files with an HTML type, and the React page) gets `<script src="/__oide/picker.js"></script>` before its
