@@ -1,0 +1,632 @@
+/**
+ * The design Canvas (Artifacts › open view › View › Canvas; screen-artifacts.md › Canvas): every page of
+ * a design at each chosen size, side by side as frames on a pannable, zoomable surface, as a Figma user
+ * expects. Geometry and the per-artifact layout live in canvasModel.ts.
+ *
+ * - Pan: drag the empty canvas, Space+drag or middle-drag anywhere, or scroll (Shift+scroll sideways).
+ *   Zoom: Ctrl/Cmd+scroll or pinch (around the pointer), Shift+1 zoom to fit, Shift+0 100%, the zoom %
+ *   menu. Frames are live `DesignFrame`s laid out at their CSS width and scaled by the canvas's CSS
+ *   transform. A frame more than `MOUNT_MARGIN` px off screen is unloaded (paused) until it comes back.
+ * - Frames: "Add frame" (page and size, at most 12), drag a label to move a frame, double-click it (or
+ *   its Open in Preview button) to open that page and size in Preview, its × removes it.
+ * - With no tool on, frames take no pointer input (the canvas pans and zooms over them). With Select or
+ *   Comment on, each frame's picker works as in Preview: the frame clicked is the active one, the
+ *   Design panel shows its selection, and a comment's form sits on the picked element, its rect mapped
+ *   from the frame's page coordinates through the zoom (`frameRectToScreen`).
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
+import { Button, Dialog, Icon, Menu, Select, TextField, cn } from '@oide/ui';
+import { invokeOr } from '../../lib/bridge';
+import { trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry';
+import { useKeymapScope } from '../../lib/useKeymap';
+import { CommentForm } from './Comments';
+import { DesignPanel, type SelectNav } from './DesignPanel';
+import { useArtifactFeedback, usePins } from './feedbackStore';
+import { DesignFrame, type DesignSource } from './Preview';
+import { pinWhere, snippet, type FeedbackPin } from './model';
+import {
+  CANVAS_MAX_FRAMES,
+  CANVAS_SIZES,
+  CUSTOM_WIDTH,
+  addFrame,
+  frameHeight,
+  frameLabel,
+  frameOnScreen,
+  frameRectToScreen,
+  nextZoomStep,
+  reconcileFrames,
+  defaultLayout,
+  sizeLabel,
+  useCanvasLayouts,
+  visibleFrameIds,
+  zoomAround,
+  zoomToFit,
+  type CanvasFrame,
+  type CanvasView,
+} from './canvasModel';
+
+export interface DesignCanvasProps {
+  meta: ArtifactMeta;
+  /** The saved version shown in every frame. */
+  saved: { version: number; content: string };
+  /** The design's pages (the entry first); a React design has one, its entry. */
+  pages: readonly string[];
+  tool: PreviewTool | null;
+  onTool: (tool: PreviewTool | null) => void;
+  /** Whether frames can take Select and Comment (main serves them with the picker), for the toolbar. */
+  onPickable: (pickable: boolean) => void;
+  /** Double-click a frame's label: open that page at that width in Preview. */
+  onOpenInPreview: (page: string, width: number) => void;
+}
+
+const MAX_FRAME_PINS = 100;
+const FORM_W = 300;
+const FORM_H = 168;
+const LABEL_H = 22;
+
+/** Whether a key belongs to a field or a control (they keep Space, Shift+1 and Shift+0). */
+function typing(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el?.closest?.('input, textarea, select, button, a, [role="menuitem"], [role="menuitemradio"], [role="radio"], [role="tab"], [contenteditable=""], [contenteditable="true"], .monaco-editor, [role="dialog"]');
+}
+
+export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onOpenInPreview }: DesignCanvasProps) {
+  const stored = useCanvasLayouts((s) => s.byArtifact[meta.id]);
+  const setLayout = useCanvasLayouts((s) => s.setLayout);
+  const pageKey = pages.join('\n');
+  // The frames: the stored layout (its frames whose page still exists), else a row per page.
+  const frames = useMemo(() => (stored ? reconcileFrames(stored.frames, pages) : defaultLayout(pages)), [stored?.frames, pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [view, setView] = useState<CanvasView | null>(stored?.view ?? null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const framesRef = useRef(frames);
+  framesRef.current = frames;
+  const saveFrames = useCallback((next: CanvasFrame[]) => setLayout(meta.id, { frames: next, ...(viewRef.current ? { view: viewRef.current } : {}) }), [meta.id, setLayout]);
+  // A new canvas (or one whose pages changed) is written down, so reopening shows the same frames.
+  useEffect(() => {
+    if (!stored || stored.frames !== frames) saveFrames(frames);
+  }, [frames]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The viewport's size, and the first view: zoom to fit, unless the layout kept one.
+  const viewport = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const read = () => setBox((b) => (b.w === el.clientWidth && b.h === el.clientHeight ? b : { w: el.clientWidth, h: el.clientHeight }));
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!view && box.w > 0 && box.h > 0) setView(zoomToFit(frames, box));
+  }, [view, box, frames]);
+  const v = view ?? { zoom: 1, x: 0, y: 0 };
+  // The view is kept with the layout, a moment after it stops changing (not on every pointer move).
+  useEffect(() => {
+    if (!view) return;
+    const t = setTimeout(() => setLayout(meta.id, { frames: framesRef.current, view }), 300);
+    return () => clearTimeout(t);
+  }, [view, meta.id, setLayout]);
+
+  const tracked = useRef(false);
+  useEffect(() => {
+    if (tracked.current) return;
+    tracked.current = true;
+    trackDesignCanvasOpened(frames.length);
+  }, [frames.length]);
+
+  /* ---------------------------------------------------------------- zoom */
+  const fit = useCallback(() => setView(zoomToFit(framesRef.current, box)), [box]);
+  const zoomTo = useCallback((zoom: number) => setView((cur) => zoomAround(cur ?? { zoom: 1, x: 0, y: 0 }, zoom, { x: box.w / 2, y: box.h / 2 })), [box]);
+  const step = (dir: 1 | -1) => zoomTo(nextZoomStep(v.zoom, dir));
+
+  // Scroll pans, Ctrl/Cmd+scroll (and a trackpad pinch, which arrives as Ctrl+wheel) zooms around the
+  // pointer. A native listener: React's wheel listener is passive and could not stop the page zooming.
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const at = { x: e.clientX - r.left, y: e.clientY - r.top };
+      setView((cur) => {
+        const c = cur ?? { zoom: 1, x: 0, y: 0 };
+        if (e.ctrlKey || e.metaKey) {
+          const d = Math.max(-50, Math.min(50, e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY));
+          return zoomAround(c, c.zoom * Math.pow(2, -d / 100), at);
+        }
+        const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+        const dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
+        return { ...c, x: c.x - dx, y: c.y - dy };
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Space held: the next drag pans, over frames too. Shift+1 fits, Shift+0 is 100% (by key position,
+  // so a keyboard where Shift+1 types another character works the same).
+  const [space, setSpace] = useState(false);
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Space') {
+        if (!space) setSpace(true);
+        e.preventDefault();
+      } else if (e.shiftKey && e.code === 'Digit1') {
+        e.preventDefault();
+        fit();
+      } else if (e.shiftKey && e.code === 'Digit0') {
+        e.preventDefault();
+        zoomTo(1);
+      }
+    };
+    const up = (e: KeyboardEvent) => e.code === 'Space' && setSpace(false);
+    const blur = () => setSpace(false);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, [space, fit, zoomTo]);
+
+  /* ---------------------------------------------------------------- pan and drag */
+  const [panning, setPanning] = useState(false);
+  const drag = useRef<{ kind: 'pan'; x: number; y: number } | { kind: 'frame'; id: string; x: number; y: number; moved: boolean } | null>(null);
+  const [dragged, setDragged] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const startPan = (e: ReactPointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drag.current = { kind: 'pan', x: e.clientX, y: e.clientY };
+    setPanning(true);
+  };
+  const onViewportDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // The empty canvas (or the Space / pan overlay) pans with the left button; anything pans with the middle one.
+    const onEmpty = e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasPan !== undefined;
+    if (e.button === 1 || (e.button === 0 && (space || onEmpty))) {
+      startPan(e);
+      // Keys (Space, Shift+1, Shift+0) now belong to the canvas, not to the control focused before.
+      viewport.current?.focus({ preventScroll: true });
+    }
+  };
+  const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (d.kind === 'pan') {
+      drag.current = { ...d, x: e.clientX, y: e.clientY };
+      setView((cur) => {
+        const c = cur ?? { zoom: 1, x: 0, y: 0 };
+        return { ...c, x: c.x + dx, y: c.y + dy };
+      });
+    } else {
+      if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      d.moved = true;
+      setDragged({ id: d.id, dx: dx / v.zoom, dy: dy / v.zoom });
+    }
+  };
+  const onUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.kind === 'pan') setPanning(false);
+    if (d?.kind === 'frame' && dragged && d.moved) {
+      saveFrames(framesRef.current.map((f) => (f.id === dragged.id ? { ...f, x: Math.round(f.x + dragged.dx), y: Math.round(f.y + dragged.dy) } : f)));
+    }
+    setDragged(null);
+  };
+  // Pointer capture keeps the moves coming to the label; they bubble to the viewport's handlers.
+  const startFrameDrag = (e: ReactPointerEvent<HTMLElement>, id: string) => {
+    // The middle button and Space+drag pan instead (the viewport's handler, as the event bubbles).
+    if (e.button !== 0 || space) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drag.current = { kind: 'frame', id, x: e.clientX, y: e.clientY, moved: false };
+  };
+  const shown = (f: CanvasFrame): CanvasFrame => (dragged?.id === f.id ? { ...f, x: f.x + dragged.dx, y: f.y + dragged.dy } : f);
+
+  /* ---------------------------------------------------------------- frames on screen */
+  const mounted = useMemo(() => {
+    const ids = view ? visibleFrameIds(frames, view, box) : new Set<string>();
+    if (dragged) ids.add(dragged.id);
+    return ids;
+  }, [frames, view, box, dragged]);
+
+  /* ---------------------------------------------------------------- Select and Comment in frames */
+  const els = useRef(new Map<string, HTMLIFrameElement>());
+  const framePage = useRef(new Map<string, string>());
+  const pins = usePins(meta.id);
+  const [sources, setSources] = useState<Record<string, DesignSource>>({});
+  const pickable = Object.values(sources).includes('url');
+  useEffect(() => onPickable(pickable), [pickable, onPickable]);
+  const [active, setActive] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ frame: string; m: PreviewPicked } | null>(null);
+  const [selection, setSelection] = useState<PreviewSelected | null>(null);
+  const [measure, setMeasure] = useState<PreviewMeasure | null>(null);
+  const selecting = tool === 'select' && pickable;
+  const live = useRef({ tool, pins, active });
+  live.current = { tool, pins, active };
+  const telemetry = useRef({ select: false, measure: false });
+  useKeymapScope('artifact-commenting', { 'view.back': () => onTool(null) }, { enabled: tool !== null });
+
+  const post = useCallback((id: string, msg: unknown) => els.current.get(id)?.contentWindow?.postMessage(msg, '*'), []);
+  const pagePins = useCallback(
+    (list: readonly FeedbackPin[], page: string) => list.filter((x) => x.selector && (x.page ?? '') === page).slice(0, MAX_FRAME_PINS).map((x) => ({ n: x.n, selector: x.selector!.slice(0, 500) })),
+    [],
+  );
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      let id: string | undefined;
+      for (const [k, el] of els.current) if (el.contentWindow && el.contentWindow === e.source) id = k;
+      if (!id) return;
+      const parsed = PreviewPickerMessage.safeParse(e.data);
+      if (!parsed.success) return;
+      const m = parsed.data;
+      const now = live.current.tool;
+      if (m.type === 'oide-picker-ready') {
+        framePage.current.set(id, m.page);
+        if (live.current.active === id) {
+          setSelection(null);
+          setMeasure(null);
+        }
+        post(id, { type: 'oide-pick-mode', on: now === 'comment' });
+        post(id, { type: 'oide-select-mode', on: now === 'select' });
+        post(id, { type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+      } else if (m.type === 'oide-pick-cancel') {
+        setPicked(null);
+        onTool(null);
+      } else if (m.type === 'oide-tool') {
+        if (now) onTool(m.tool);
+      } else if (m.type === 'oide-selected') {
+        if (now !== 'select') return;
+        // Another frame's selection goes: turning its Select off and on clears the outline there.
+        const prev = live.current.active;
+        if (prev && prev !== id) {
+          post(prev, { type: 'oide-select-mode', on: false });
+          post(prev, { type: 'oide-select-mode', on: true });
+        }
+        setActive(id);
+        setSelection(m);
+        setMeasure(null);
+        if (!telemetry.current.select) {
+          telemetry.current.select = true;
+          trackDesignSelect('select');
+        }
+      } else if (m.type === 'oide-measure') {
+        if (now !== 'select' || live.current.active !== id) return;
+        setMeasure(m);
+        if (!telemetry.current.measure) {
+          telemetry.current.measure = true;
+          trackDesignSelect('measure');
+        }
+      } else if (m.type === 'oide-measure-end') {
+        setMeasure(null);
+      } else if (m.type === 'oide-picked' && now === 'comment') {
+        setActive(id);
+        setPicked({ frame: id, m });
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [post, pagePins, onTool]);
+
+  useEffect(() => {
+    for (const id of els.current.keys()) {
+      if (tool !== 'comment') post(id, { type: 'oide-pick-mode', on: false });
+      if (tool !== 'select') post(id, { type: 'oide-select-mode', on: false });
+      if (tool === 'comment') post(id, { type: 'oide-pick-mode', on: true });
+      if (tool === 'select') post(id, { type: 'oide-select-mode', on: true });
+    }
+    if (tool !== 'comment') setPicked(null);
+    if (tool !== 'select') {
+      setSelection(null);
+      setMeasure(null);
+      telemetry.current = { select: false, measure: false };
+    }
+  }, [tool, post]);
+  useEffect(() => {
+    for (const id of els.current.keys()) post(id, { type: 'oide-pins', pins: pagePins(pins, framePage.current.get(id) ?? '') });
+  }, [pins, post, pagePins]);
+  const nav = useCallback((to: SelectNav, levels?: number) => active && post(active, { type: 'oide-select-nav', to, ...(levels !== undefined ? { levels } : {}) }), [active, post]);
+
+  const frameRef = useCallback(
+    (id: string) => (el: HTMLIFrameElement | null) => {
+      if (el) els.current.set(id, el);
+      else els.current.delete(id);
+    },
+    [],
+  );
+  const refs = useRef(new Map<string, (el: HTMLIFrameElement | null) => void>());
+  const refOf = (id: string) => {
+    let r = refs.current.get(id);
+    if (!r) refs.current.set(id, (r = frameRef(id)));
+    return r;
+  };
+  const sourceSetters = useRef(new Map<string, (s: DesignSource) => void>());
+  const sourceOf = (id: string) => {
+    let r = sourceSetters.current.get(id);
+    if (!r) sourceSetters.current.set(id, (r = (s: DesignSource) => setSources((cur) => (cur[id] === s ? cur : { ...cur, [id]: s }))));
+    return r;
+  };
+  // A frame that is paused or removed no longer counts towards "pickable".
+  useEffect(() => {
+    setSources((cur) => {
+      const keep = Object.fromEntries(Object.entries(cur).filter(([id]) => mounted.has(id)));
+      return Object.keys(keep).length === Object.keys(cur).length ? cur : keep;
+    });
+  }, [mounted]);
+
+  /* ---------------------------------------------------------------- add and remove */
+  const [adding, setAdding] = useState(false);
+  const remove = (id: string) => {
+    saveFrames(frames.filter((f) => f.id !== id));
+    if (active === id) {
+      setActive(null);
+      setSelection(null);
+      setPicked(null);
+    }
+  };
+  const full = frames.length >= CANVAS_MAX_FRAMES;
+
+  const pickedFrame = picked ? frames.find((f) => f.id === picked.frame) : undefined;
+  const formStyle = () => {
+    if (!picked || !pickedFrame) return { left: 8, top: 8 };
+    const r = frameRectToScreen(picked.m.rect, shown(pickedFrame), v);
+    const left = Math.max(8, Math.min(r.x, box.w - FORM_W - 8));
+    const below = r.y + r.h + 6;
+    const top = below + FORM_H <= box.h || r.y - FORM_H - 6 < 0 ? Math.min(below, Math.max(8, box.h - FORM_H - 8)) : r.y - FORM_H - 6;
+    return { left, top: Math.max(8, top) };
+  };
+
+  const framesLive = tool !== null && !space && !panning && !dragged;
+  return (
+    <div className="flex-1 min-w-0 min-h-0 flex">
+      <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button size={28} onClick={() => setAdding(true)} disabled={full} title={full ? `A canvas holds at most ${CANVAS_MAX_FRAMES} frames. Remove one first.` : 'Add a page at a size'}>
+            <Icon name="plus" size={14} /> Add frame
+          </Button>
+          <Menu
+            label={`Zoom, ${Math.round(v.zoom * 100)}%`}
+            triggerClassName="h-7 px-2.5 rounded-md border border-line-3 text-[12px] text-ink-2 font-mono hover:bg-raised"
+            trigger={<>{Math.round(v.zoom * 100)}%</>}
+            items={[
+              { id: 'in', label: 'Zoom in', icon: 'zoom-in', onSelect: () => step(1) },
+              { id: 'out', label: 'Zoom out', icon: 'zoom-out', onSelect: () => step(-1) },
+              { id: 'fit', label: 'Zoom to fit', hint: 'Shift+1', onSelect: fit },
+              { id: '50', label: 'Zoom to 50%', onSelect: () => zoomTo(0.5) },
+              { id: '100', label: 'Zoom to 100%', hint: 'Shift+0', onSelect: () => zoomTo(1) },
+              { id: '200', label: 'Zoom to 200%', onSelect: () => zoomTo(2) },
+            ]}
+          />
+          <span className="text-[11.5px] text-ink-3">
+            {frames.length} of {CANVAS_MAX_FRAMES} frames
+          </span>
+        </div>
+        <div
+          ref={viewport}
+          role="region"
+          aria-label={`Canvas of ${meta.title}`}
+          aria-roledescription="canvas"
+          data-testid="design-canvas"
+          tabIndex={0}
+          className={cn(
+            'oide-canvas relative flex-1 min-h-0 rounded-xl border overflow-hidden select-none touch-none',
+            tool && pickable ? 'border-accent' : 'border-line-2',
+            panning ? 'cursor-grabbing' : space ? 'cursor-grab' : undefined,
+          )}
+          onPointerDown={onViewportDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          onAuxClick={(e) => e.button === 1 && e.preventDefault()}
+        >
+          <div className="absolute left-0 top-0 origin-top-left will-change-transform" style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})` }} data-canvas-pan="">
+            {frames.map((f0) => {
+              const f = shown(f0);
+              const on = mounted.has(f.id);
+              return (
+                <div
+                  key={f.id}
+                  data-frame-id={f.id}
+                  className={cn('absolute bg-raised outline', active === f.id && tool ? 'outline-accent' : 'outline-line-3')}
+                  style={{ left: f.x, top: f.y, width: f.width, height: frameHeight(f.width), outlineWidth: Math.max(1, 1 / v.zoom), pointerEvents: framesLive ? 'auto' : 'none' }}
+                >
+                  {on ? (
+                    <PageFrame meta={meta} saved={saved} frame={f} frameRef={refOf(f.id)} onSource={sourceOf(f.id)} inline={sources[f.id] === 'inline'} />
+                  ) : (
+                    <PausedFrame text="Paused off screen" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {/* Labels in screen space, so they stay readable at any zoom. */}
+          {frames.map((f0) => {
+            const f = shown(f0);
+            const r = frameOnScreen(f, v);
+            if (r.x + r.w < -200 || r.x > box.w + 200 || r.y < -LABEL_H - 200 || r.y > box.h + 200) return null;
+            const label = frameLabel(f);
+            return (
+              <div key={f.id} role="group" aria-label={label} className="group absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 120), height: LABEL_H }}>
+                <span
+                  className={cn('min-w-0 truncate cursor-move px-0.5', active === f.id && tool ? 'text-accent' : 'text-ink-2')}
+                  title={`${label}. Drag to move; double-click to open in Preview.`}
+                  onPointerDown={(e) => startFrameDrag(e, f.id)}
+                  onDoubleClick={() => onOpenInPreview(f.page, f.width)}
+                >
+                  {label}
+                </span>
+                <span className="absolute right-0 top-0 h-full flex items-center gap-0.5 pl-1 bg-ground opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                  <button type="button" aria-label={`Open ${label} in Preview`} title="Open in Preview" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => onOpenInPreview(f.page, f.width)}>
+                    <Icon name="eye" size={12} />
+                  </button>
+                  <button type="button" aria-label={`Remove ${label}`} title="Remove frame" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => remove(f.id)}>
+                    <Icon name="close" size={12} />
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+          {!frames.length && (
+            <p className="absolute inset-0 m-0 flex items-center justify-center text-[12.5px] text-ink-3 pointer-events-none">No frames. Add frame puts a page of the design here at a size.</p>
+          )}
+          {(space || panning || !!dragged) && <div aria-hidden="true" data-canvas-pan="" className="absolute inset-0 z-20" />}
+          {picked && pickedFrame && (
+            <CommentForm
+              key={`${picked.frame}#${picked.m.selector}#${picked.m.rect.x},${picked.m.rect.y}`}
+              where={pinWhere({ page: picked.m.page || pickedFrame.page, selector: picked.m.selector, tag: picked.m.tag })}
+              quote={snippet(picked.m.text, 80)}
+              style={formStyle()}
+              onCancel={() => setPicked(null)}
+              onAdd={(comment) => {
+                const m = picked.m;
+                useArtifactFeedback.getState().add(meta.id, { page: m.page || pickedFrame.page, selector: m.selector, tag: m.tag, width: pickedFrame.width, text: snippet(m.text, 300), comment });
+                setPicked(null);
+              }}
+            />
+          )}
+        </div>
+        <span className="text-[11.5px] text-ink-3" aria-live="polite">
+          {tool === 'comment' && pickable
+            ? 'Click a part of any frame to comment on it. Space+drag pans. Esc stops.'
+            : selecting
+              ? 'Click an element in any frame to inspect it; hold Alt over another to measure. Space+drag pans. Esc stops.'
+              : `v${saved.version}. Drag or scroll to pan, Ctrl+scroll or pinch to zoom, Shift+1 fits, Shift+0 is 100%.`}
+        </span>
+      </div>
+      {selecting && <DesignPanel selection={selection} measure={measure} onNav={nav} />}
+      <AddFrameDialog
+        open={adding}
+        pages={pages}
+        onClose={() => setAdding(false)}
+        onAdd={(page, width) => {
+          const next = addFrame(frames, page, width);
+          setAdding(false);
+          if (!next) return;
+          saveFrames(next);
+          // Bring the new frame into view.
+          const f = next[next.length - 1]!;
+          const r = frameOnScreen(f, v);
+          if (r.x + r.w > box.w || r.y + r.h > box.h || r.x < 0 || r.y < 0) setView(zoomToFit(next, box));
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * A frame's page. The entry is the saved version's content; another page, when main serves no preview
+ * URL (srcdoc, no scripts), is read with `artifacts.readFile` once the frame says it is inline.
+ */
+function PageFrame({ meta, saved, frame, frameRef, onSource, inline }: { meta: ArtifactMeta; saved: { version: number; content: string }; frame: CanvasFrame; frameRef: (el: HTMLIFrameElement | null) => void; onSource: (s: DesignSource) => void; inline: boolean }) {
+  const entry = frame.page === meta.entry;
+  const [html, setHtml] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (entry || !inline) return;
+    let on = true;
+    invokeOr('artifacts.readFile', { id: meta.id, path: frame.page }, null)
+      .then((c) => {
+        if (!on) return;
+        setHtml(c?.encoding === 'utf8' ? c.data : null);
+        setFailed(c?.encoding !== 'utf8');
+      })
+      .catch(() => on && setFailed(true));
+    return () => {
+      on = false;
+    };
+  }, [entry, inline, meta.id, frame.page, saved.version]);
+  return (
+    <DesignFrame
+      artifactId={meta.id}
+      title={frameLabel(frame)}
+      html={entry ? saved.content : (html ?? '')}
+      fallback={entry || html !== null ? undefined : <PausedFrame text={failed ? `Couldn't read ${frame.page}.` : 'Loading the page'} />}
+      version={saved.version}
+      page={entry ? undefined : frame.page}
+      hostPrompts={false}
+      className="w-full h-full"
+      frameRef={frameRef}
+      onSource={onSource}
+    />
+  );
+}
+
+function PausedFrame({ text }: { text: string }) {
+  return <div className="absolute inset-0 flex items-center justify-center text-ink-3 text-[13px]">{text}</div>;
+}
+
+/** Add frame: a page of the design at a size (Desktop, Tablet, Mobile or a custom width). */
+function AddFrameDialog({ open, pages, onClose, onAdd }: { open: boolean; pages: readonly string[]; onClose: () => void; onAdd: (page: string, width: number) => void }) {
+  const [page, setPage] = useState(pages[0] ?? '');
+  const [size, setSize] = useState<string>('mobile');
+  const [custom, setCustom] = useState('1024');
+  useEffect(() => {
+    if (open) setPage((p) => (pages.includes(p) ? p : (pages[0] ?? '')));
+  }, [open, pages]);
+  const customWidth = Number(custom);
+  const customError =
+    size === 'custom' && (!Number.isInteger(customWidth) || customWidth < CUSTOM_WIDTH.min || customWidth > CUSTOM_WIDTH.max) ? `A whole number of px from ${CUSTOM_WIDTH.min} to ${CUSTOM_WIDTH.max}.` : undefined;
+  const width = size === 'custom' ? customWidth : (CANVAS_SIZES.find((s) => s.value === size)?.width ?? 390);
+  const add = () => {
+    if (!page || customError) return;
+    onAdd(page, width);
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Add frame"
+      description="A page of the design at a width, next to the others."
+      footer={
+        <>
+          <Button size={32} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size={32} variant="primary" onClick={add} disabled={!page || !!customError}>
+            Add frame
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <Select label="Page" options={pages.map((p) => ({ value: p, label: p }))} value={page} onChange={(e) => setPage(e.target.value)} />
+        <Select
+          label="Size"
+          options={[...CANVAS_SIZES.map((s) => ({ value: s.value, label: `${s.label} ${s.width}` })), { value: 'custom', label: 'Custom width' }]}
+          value={size}
+          onChange={(e) => setSize(e.target.value)}
+        />
+        {size === 'custom' && (
+          <TextField label="Width (px)" type="number" inputMode="numeric" min={CUSTOM_WIDTH.min} max={CUSTOM_WIDTH.max} mono value={custom} onChange={(e) => setCustom(e.target.value)} error={customError} />
+        )}
+        <span className="text-[12px] text-ink-3">
+          Adds “{page} · {size === 'custom' ? (customError ? '…' : sizeLabel(customWidth)) : sizeLabel(width)}”.
+        </span>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The design's pages for the Canvas: its HTML pages with the entry first; a React design has its entry only. */
+export function canvasPages(entry: string, files: ReadonlyArray<{ path: string }> | null, isPage: (path: string) => boolean): string[] {
+  if (/\.(?:jsx|tsx)$/i.test(entry) || !files) return [entry];
+  const others = files.map((f) => f.path).filter((p) => p !== entry && isPage(p));
+  return [entry, ...others.sort((a, b) => a.localeCompare(b))];
+}

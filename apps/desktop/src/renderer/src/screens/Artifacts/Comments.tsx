@@ -199,13 +199,15 @@ export interface DesignCommentPreviewProps {
   onFit?: (fit: FrameFit) => void;
   /** The Design panel's Styles tab wrote a new version (the Viewer counts it as its own). */
   onStylesSaved?: (meta: ArtifactMeta) => void;
+  /** Another page than the entry (a Canvas frame opened in Preview). */
+  page?: string;
 }
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
@@ -397,7 +399,7 @@ export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPicka
     <div className="flex-1 min-w-0 min-h-0 flex">
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
-        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} />
+        <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} page={openPage} />
         {check && (
           <CheckFindings
             state={check}
