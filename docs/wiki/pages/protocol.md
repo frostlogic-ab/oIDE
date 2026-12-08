@@ -29,6 +29,9 @@ stay optional (for example `AgentSpecInput`).
 `packages/protocol/schemas/oide-{config,permissions,techniques,extensions}.schema.json` describe the
 `.oide/*.json` files for editors. Generated from the Zod schemas (input side) by
 `pnpm --filter @oide/store gen:schemas`; a store test fails when they are stale.
+`packages/protocol` is typechecked with `erasableSyntaxOnly` (no constructor parameter properties,
+`enum` or `namespace`) because that script loads it with Node's strip-only TypeScript; see
+[storage](storage.md).
 
 ## Additions log
 
