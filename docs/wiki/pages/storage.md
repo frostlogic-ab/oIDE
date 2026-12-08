@@ -93,14 +93,16 @@ one by one: an unreadable row is skipped (`skipped`) and a stale summary repaire
   `resolveModel(alias, versions)` gives what goes to `--model` (`KNOWN_MODEL_VERSIONS` is the
   shipped fallback table).
 - `forProject(projectPath, { trusted })` → `EffectiveProjectSettings { settings, config,
-  permissions, techniques, extensions, setup?, trusted, errors }`. Workspace trust: untrusted
-  projects get no `setup`, no `allow` rules (ask/deny still apply), no default-mode override, and
+  permissions, techniques, extensions, setup?, installDependencies, trusted, errors }`. Workspace trust: untrusted
+  projects get no `setup` (and `installDependencies: false`), no `allow` rules (ask/deny still apply), no default-mode override, and
   their techniques start off. A project can never select Bypass unless Settings > Allow Bypass is on (on by default for Claude Code, ADR 0031).
   `saveProjectPermissions`, `saveProjectConfig`.
 
 ## `.oide/` files (`oide-files.ts`)
 
-`config.json` holds `defaultMode`, `presetId`, `setup` and `humanPaths` (patterns that always need a
+`config.json` holds `defaultMode`, `presetId`, `setup`, `installDependencies` (`false` turns off the
+lockfile install a base-check worktree gets without a `setup`, [verification › Base comparison](verification.md#not-caused-by-this-branch-the-base-comparison))
+and `humanPaths` (patterns that always need a
 person, add-only, read leniently: entries that are not strings are dropped, not the whole file;
 [human-paths](human-paths.md)). Settings holds the global list in `permissions.humanPaths`.
 

@@ -603,6 +603,12 @@ export const ProjectConfig = z.object({
   presetId: Id.optional(),
   setup: z.string().optional(),
   /**
+   * Without a `setup`, oIDE installs a base-check worktree's dependencies from its lockfile
+   * (`pnpm install --frozen-lockfile`, `npm ci`, ...; wiki verification.md › Base comparison). `false` turns
+   * that off. Trusted projects only.
+   */
+  installDependencies: z.boolean().optional(),
+  /**
    * Paths that always need a person in this project (gitignore-style, ADR 0035). Read from the main
    * checkout only; it can only add to the built-ins and the global list. Lenient: entries that are not
    * strings are dropped rather than failing the whole file (that would drop the other entries too).

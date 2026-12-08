@@ -31,6 +31,9 @@
     "setup": {
       "type": "string"
     },
+    "installDependencies": {
+      "type": "boolean"
+    },
     "humanPaths": {
       "type": "array",
       "items": {
