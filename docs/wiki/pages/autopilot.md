@@ -97,6 +97,15 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
 sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
 
+**Several boards** share the slots, the pace and Max running, and take turns (round robin): of the
+boards with a card that may start, the one start of an evaluation goes to a fixer of a failing main
+first, then to the board with the fewest live Autopilot agents (one with nothing running before one
+that holds slots), then to the board served longest ago (`lastServed`, its last Autopilot start,
+fixers too; a board never served goes before all of them); ties keep the switch order. A board that
+holds (nothing eligible, main fails, the daily cap, untrusted) is skipped and keeps its place, so once
+it can start again it goes before the boards served after it. `lastServed` is kept with the rest of
+the local state and dropped when a board is deleted.
+
 **Evaluation** is serial and event-driven: an agent's status or gate state change, an agent archived
 or removed, `artifacts.changed` for a board with Autopilot on (and the list), a plan-usage or
 rate-limit change (`AccountsService` `onChange`, not token counts), a settings change, a trust change,
@@ -524,7 +533,8 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 ## Tests
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
-accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
+accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
+boards taking turns),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
 workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
 leaving the run window, a run that failed only on jobs no runner took, fetch off, stale memory,
