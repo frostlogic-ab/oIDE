@@ -602,6 +602,18 @@ export function toggleClass(text: string, cls: string, on: boolean): string {
   return kept.length === t.classes.length ? text : join(kept, lead, tail);
 }
 
+/**
+ * The classes a new one takes the place of: those of its utility group with the same variants
+ * (adding `rounded-full` replaces `rounded-lg`, `md:text-xl` replaces `md:text-lg`; `pt-8` keeps `p-4`).
+ * Two classes of a group both kept would leave the winner to Tailwind's CSS order, not the user.
+ */
+export function classesReplacedBy(classes: readonly string[], cls: string): string[] {
+  const group = tailwindGroupOf(cls);
+  if (!group) return [];
+  const variants = splitTailwindClass(cls).variants;
+  return classes.filter((c) => c !== cls && splitTailwindClass(c).variants === variants && tailwindGroupOf(c) === group);
+}
+
 /** The classes of a class list, in order. */
 export function classesOf(text: string): string[] {
   return tokens(text).classes.map((c) => c.cls);

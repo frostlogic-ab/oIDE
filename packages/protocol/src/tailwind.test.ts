@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classesOf, colourHex, editClassList, isTailwindClassToken, tailwindColourHex, tailwindCompletions, tailwindFor, tailwindGroupOf, toggleClass } from './tailwind.js';
+import { classesOf, classesReplacedBy, colourHex, editClassList, isTailwindClassToken, tailwindColourHex, tailwindCompletions, tailwindFor, tailwindGroupOf, toggleClass } from './tailwind.js';
 
 const edit = (text: string, prop: string, value: string) => {
   const change = tailwindFor(prop, value);
@@ -119,6 +119,15 @@ describe('toggleClass and completion', () => {
     expect(toggleClass('a b', 'b', true)).toBe('a b');
     expect(toggleClass('a b a', 'a', false)).toBe('b');
     expect(classesOf('  a  b ')).toEqual(['a', 'b']);
+  });
+
+  it('a new class replaces the class of its group with the same variants', () => {
+    const list = ['p-4', 'rounded-lg', 'md:text-lg', 'text-sm', 'bg-slate-800', 'hover:bg-slate-700'];
+    expect(classesReplacedBy(list, 'rounded-full')).toEqual(['rounded-lg']);
+    expect(classesReplacedBy(list, 'md:text-xl')).toEqual(['md:text-lg']);
+    expect(classesReplacedBy(list, 'bg-indigo-600')).toEqual(['bg-slate-800']);
+    expect(classesReplacedBy(list, 'pt-8')).toEqual([]);
+    expect(classesReplacedBy(list, 'transition')).toEqual([]);
   });
 
   it('completes known utilities, keeping the variants typed', () => {

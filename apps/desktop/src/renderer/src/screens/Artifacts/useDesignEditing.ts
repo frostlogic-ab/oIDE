@@ -13,7 +13,7 @@
  * (`instances`) says "Edits all N" before anything changes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { ArtifactMeta, DesignSourceInfo, PreviewSelected, PreviewSourceMap } from '@oide/protocol';
+import { classesOf, classesReplacedBy, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignSourceInfo, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
 import { oide, ipcErrorMessage } from '../../lib/bridge';
 import { trackDesignEdit } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
@@ -135,14 +135,21 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [meta.id, post, record],
   );
 
-  /** Classes chips: add or remove one class of the selection's className. */
+  /** The classes the chips show now (set below), for an added class to replace its group's. */
+  const shownClasses = useRef<readonly string[] | null>(null);
+  /**
+   * Classes chips: add or remove one class of the selection's className. An added class takes the
+   * place of its utility group's (same variants): both kept, Tailwind's CSS order would pick.
+   */
   const onClass = useCallback(
     (cls: string, on: boolean) => {
       const sel = live.current.selection;
       if (!sel?.src || live.current.blocked) return;
-      const edit: PendingEdit = { src: sel.src, writable: writable(sel.src), selector: sel.selector, page: sel.page, kind: 'class', prop: cls, value: on ? 'add' : 'remove', section: 'classes' };
-      for (const m of frameMessages([{ edit, value: edit.value }])) post(m);
-      record([edit]);
+      const base = { src: sel.src, writable: writable(sel.src), selector: sel.selector, page: sel.page, kind: 'class' as const, section: 'classes' as const };
+      const replaced = on ? classesReplacedBy(shownClasses.current ?? [], cls) : [];
+      const edits: PendingEdit[] = [...replaced.map((c) => ({ ...base, prop: c, value: 'remove' })), { ...base, prop: cls, value: on ? 'add' : 'remove' }];
+      for (const m of frameMessages(edits.map((edit) => ({ edit, value: edit.value })))) post(m);
+      record(edits);
     },
     [post, record],
   );
@@ -228,16 +235,23 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
           ? "This element is not written in the page's HTML (a script makes it), so changes here go to the agent as a request."
           : undefined;
 
-  // The Classes chips: the source's classes with the pending class edits of this element applied.
+  // The Classes chips: the source's classes as Save will leave them: the pending class edits of this
+  // element applied, and its field edits written as main writes them (tailwind.ts).
   const classes = useMemo(() => {
     if (!reactSrc || !info || (info.classes === null && !info.classCode)) return undefined;
-    let list = info.classes ? [...info.classes] : null;
-    if (list) {
-      for (const e of effectiveEdits(steps ?? []))
-        if (e.kind === 'class' && e.src === reactSrc) list = e.value === 'add' ? (list.includes(e.prop) ? list : [...list, e.prop]) : list.filter((c) => c !== e.prop);
+    if (!info.classes) return { classes: null, code: info.classCode };
+    let text = info.classes.join(' ');
+    for (const e of effectiveEdits(steps ?? [])) {
+      if (e.src !== reactSrc) continue;
+      if (e.kind === 'class') text = toggleClass(text, e.prop, e.value === 'add');
+      else if (e.kind === 'style') {
+        const change = tailwindFor(e.prop, e.value);
+        if (change) text = editClassList(text, change);
+      }
     }
-    return { classes: list, code: info.classCode };
+    return { classes: classesOf(text), code: info.classCode };
   }, [reactSrc, info, steps]);
+  shownClasses.current = classes?.classes ?? null;
 
   const edit: DesignPanelEdit = {
     ...(blocked ? { blocked } : {}),

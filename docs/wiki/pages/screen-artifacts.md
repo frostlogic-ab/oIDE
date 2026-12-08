@@ -449,10 +449,13 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   default palette by name, off-scale values as arbitrary ones (`text-[33px]`, `bg-[#123456]`). Anything
   else (`className={cx(…)}`, a font family) goes into the `style={{ … }}` object
   ([artifacts.md](artifacts.md#direct-edits)). Selecting a React element reads its source
-  (`artifacts.designSource`): a **Classes** section shows its `className` classes as chips (× removes
-  one; the field adds one with completion of the default theme's utilities; each is a pending edit,
-  shown live since the preview's Tailwind build styles new classes at once), or says its `className`
-  is code. An element made several times from one JSX (a `.map`, `instances: N`) says **Edits all N**
+  (`artifacts.designSource`): a **Classes** section shows its `className` classes as chips, as Save
+  will leave them (pending field edits included: pick indigo-600 as the fill and the chip reads
+  `bg-indigo-600`). × removes one; the field adds one with completion of the default theme's
+  utilities, taking the place of its utility group's class with the same variants (`rounded-full`
+  replaces `rounded-lg`, `pt-8` keeps `p-4`: both kept, Tailwind's CSS order would pick). Each is a
+  pending edit, shown live since the preview's Tailwind build styles new classes at once. A
+  `className` written as code shows no chips and says so. An element made several times from one JSX (a `.map`, `instances: N`) says **Edits all N**
   before anything changes. Text written as plain JSX text is replaced; text written as code (`{title}`)
   says so, and its edit is a request for the agent, as is any edit main refuses as code (`expression`:
   kept after Save, with a toast, for Ask the agent).
