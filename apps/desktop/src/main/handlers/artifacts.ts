@@ -9,6 +9,7 @@ import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
 import { closedCards } from '../services/board-follow.js';
 import { liveOnCard } from '../services/card-changes.js';
+import { runDesignEdits } from '../services/design-edits.js';
 import { designRulesInfo, isMarkdownPath, writeDesignRules } from '../services/design-rules.js';
 import { listCheckoutFiles } from '../services/file-search.js';
 
@@ -307,6 +308,11 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.writeFiles', ({ id, files, deletes, entry, note, baseVersion }) =>
     wrap(a.writeFiles(id, { files, deletes, author: 'user', ...(entry ? { entry } : {}), ...(note ? { note } : {}), ...(baseVersion !== undefined ? { baseVersion } : {}) })),
   );
+  // Design panel direct edits (services/design-edits.ts): located by the source map, one version.
+  router.register('artifacts.applyDesignEdits', ({ id, baseVersion, edits, over }) => {
+    metaOf(id);
+    return wrap(runDesignEdits({ metaOf: (x) => a.metaOf(x), readFile: (x, p, v) => a.readFile(x, p, v), writeFiles: (x, c) => a.writeFiles(x, c) }, { id, baseVersion, edits, ...(over !== undefined ? { over } : {}) }));
+  });
   // Only paths picked (dialog.pickArtifactFiles, dialog.pickFile) or dropped in this session.
   router.register('artifacts.importFiles', async ({ filePaths, folderPath, entry, url, title, kind, projectId, location }) => {
     if (projectId) s.projects.require(projectId);

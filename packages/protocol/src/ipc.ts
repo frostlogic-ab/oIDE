@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignEdit, DesignEditsResult, DESIGN_EDIT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -1161,6 +1161,24 @@ export const Commands = {
       baseVersion: z.number().int().nonnegative().optional(),
     }),
     ArtifactMeta,
+  ),
+  /**
+   * Design panel direct edits (screen-artifacts.md › Design panel): merge each `style` edit into its
+   * element's `style` attribute, replace a `text` edit's element text, set an `attr` edit's attribute,
+   * locating every element by its source reference (ADR 0046, `locateSource`) in the files of
+   * `baseVersion`; then write the changed files as one version noted "Edited in the Design panel: N
+   * changes". `conflict` when the artifact is no longer at `baseVersion`, unless `over` names the
+   * version it is at now (the conflict banner's Keep mine: the edited files of `baseVersion` win).
+   * Edits whose element moved are refused, by index; nothing is written when all are.
+   */
+  'artifacts.applyDesignEdits': cmd(
+    z.object({
+      id: Id,
+      baseVersion: z.number().int().positive(),
+      edits: z.array(DesignEdit).min(1).max(DESIGN_EDIT_LIMITS.edits),
+      over: z.number().int().positive().optional(),
+    }),
+    DesignEditsResult,
   ),
   /**
    * New artifact from files the user picked (`dialog.pickArtifactFiles`), dropped, or a folder picked
