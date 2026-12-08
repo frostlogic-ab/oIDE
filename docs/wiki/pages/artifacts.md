@@ -524,8 +524,12 @@ linearly. The convention is only files; nothing new is stored.
   (`src`, `href`, `poster`, `action`, CSS `url()` and `@import`) are rewritten to point at the same files from
   the new place (`rebaseRefs`); the variant's files are deleted. A variation of the other kind (HTML for a React
   design or the reverse) becomes the entry under the kind's usual name (`index.html` or `App.jsx`) beside it.
-  **Discard** deletes a variant's files (`Discarded variant <name>`); every write is a version, so History
-  restores it.
+  Nothing of the design's but the entry is overwritten: a moved file whose path the design already uses (its
+  shared `style.css`, a `pages/about.html`; compared without case, like the store) is written beside it under
+  a free name, `<variant>-<name>` (then `<variant>-<stem>-2<ext>`…), and the links follow it; the toast names
+  the renamed files (`PromotePlan.renamed`). Comments pinned on the variant's page move to the entry.
+  **Discard** deletes a variant's files (`Discarded variant <name>`) and the comments pinned on its page; every
+  write is a version, so History restores the files.
 - **UI**: the Agent panel's **Explore variations…** and the Viewer's **Variations** view
   ([screen-artifacts](screen-artifacts.md#variations)).
 - **Telemetry**: `artifact_variants` (`action` requested / used / discarded, `count` bucket), never names,
@@ -534,7 +538,13 @@ linearly. The convention is only files; nothing new is stored.
 Tests: `apps/desktop/src/renderer/src/screens/Artifacts/model.test.ts` (`variantsOf`, `promotePlan`,
 `rebaseRefs`, `variationsPrompt`), `Editors.test.tsx` and `AgentPanel.test.tsx` (the view and the quick action),
 `packages/agent-core/src/args.test.ts` (the contract line, designs only),
-`apps/desktop/src/main/services/artifact-preview.test.ts` (the React variation page).
+`apps/desktop/src/main/services/artifact-preview.test.ts` and `artifact-capture.test.ts` (the React variation
+page), `apps/desktop/e2e/artifacts.spec.ts` › Variations (the built app: Explore variations… fills the composer,
+three live frames served by main, a React one among them, Use this one, then Preview opens on the chosen page;
+a variant's own `site.css` does not replace the shared one). With the user's real CLI (opt-in, it uses the plan):
+`test/conformance/real-variations.test.ts` sends the Explore variations… message to a landing page's agent and
+checks three variants with READMEs beside the untouched entry, each served by main, then Use this one; it keeps
+the agent's files, which `OIDE_E2E_VARIATIONS_FROM` makes the e2e show.
 
 Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/artifacts-editing.test.ts`,
 `packages/store/test/secrets-artifacts.test.ts`, `packages/protocol/src/artifacts.test.ts`,

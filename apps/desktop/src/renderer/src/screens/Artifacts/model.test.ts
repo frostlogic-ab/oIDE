@@ -538,6 +538,37 @@ describe('variations (artifacts.md › Variations)', () => {
     });
   });
 
+  it("promotePlan: a variant's file never overwrites one of the design's; it gets a free name and the links follow", () => {
+    const existing = ['index.html', 'style.css', 'about.html', 'pages/about.html', 'bold-style.css', 'variants/bold/index.html', 'variants/bold/style.css', 'variants/bold/pages/about.html', 'variants/calm/index.html'];
+    const [bold] = variantsOf(paths(...existing));
+    const plan = promotePlan({
+      entry: 'index.html',
+      variant: bold!,
+      existing,
+      contents: {
+        'variants/bold/index.html': { encoding: 'utf8', data: '<link href="../../style.css"><link href="style.css"><a href="pages/about.html">a</a>' },
+        'variants/bold/style.css': { encoding: 'utf8', data: 'h1{color:red}' },
+        'variants/bold/pages/about.html': { encoding: 'utf8', data: '<link href="../style.css"><link href="../../../style.css">' },
+      },
+    });
+    expect(plan.files).toEqual([
+      // The shared style.css stays; bold's own goes beside it (bold-style.css is taken too).
+      { path: 'index.html', encoding: 'utf8', data: '<link href="style.css"><link href="bold-style-2.css"><a href="pages/bold-about.html">a</a>' },
+      { path: 'pages/bold-about.html', encoding: 'utf8', data: '<link href="../bold-style-2.css"><link href="../style.css">' },
+      { path: 'bold-style-2.css', encoding: 'utf8', data: 'h1{color:red}' },
+    ]);
+    expect(plan.renamed).toEqual(['pages/bold-about.html', 'bold-style-2.css']);
+    // Nothing of the design's but the entry is written; the other variant is untouched.
+    expect(plan.files.map((f) => f.path).filter((p) => p !== 'index.html' && existing.includes(p))).toEqual([]);
+    expect(plan.deletes).toEqual(['variants/bold/index.html', 'variants/bold/pages/about.html', 'variants/bold/style.css']);
+    // Case-insensitive like the store; a React design's old entry is not overwritten by an HTML variant either.
+    const [h] = variantsOf(paths('App.jsx', 'Index.HTML', 'variants/h/index.html'));
+    expect(promotePlan({ entry: 'App.jsx', variant: h!, existing: ['App.jsx', 'Index.HTML', 'variants/h/index.html'], contents: { 'variants/h/index.html': { encoding: 'utf8', data: '<p/>' } } })).toMatchObject({
+      files: [{ path: 'h-index.html' }],
+      entry: 'h-index.html',
+    });
+  });
+
   it('promotePlan: an entry in a folder, a React variant over a React entry, and a variant of the other kind becomes the entry', () => {
     const [calm] = variantsOf(paths('web/home.html', 'variants/calm/index.html'));
     expect(promotePlan({ entry: 'web/home.html', variant: calm!, contents: { 'variants/calm/index.html': { encoding: 'utf8', data: '<link href="../../web/site.css">' } } })).toEqual({

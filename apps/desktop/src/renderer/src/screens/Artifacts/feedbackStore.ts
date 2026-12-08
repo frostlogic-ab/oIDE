@@ -28,6 +28,8 @@ interface FeedbackState {
   add: (artifactId: string, pin: Omit<FeedbackPin, 'id' | 'n' | 'checked'>) => FeedbackPin;
   update: (artifactId: string, id: string, patch: Partial<Pick<FeedbackPin, 'comment' | 'checked'>>) => void;
   remove: (artifactId: string, ids: readonly string[]) => void;
+  /** These pins now point at `page` (Variations › Use this one: a variant's page became the entry). */
+  movePins: (artifactId: string, ids: readonly string[], page: string) => void;
   reset: () => void;
 }
 
@@ -69,6 +71,12 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => ({
       if (rest.length) return { pins: { ...s.pins, [artifactId]: rest } };
       const { [artifactId]: _gone, ...others } = s.pins;
       return { pins: others };
+    }),
+  movePins: (artifactId, ids, page) =>
+    set((s) => {
+      const list = s.pins[artifactId];
+      if (!list || !ids.length) return s;
+      return { pins: { ...s.pins, [artifactId]: list.map((p) => (ids.includes(p.id) ? { ...p, page } : p)) } };
     }),
   reset: () => set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {} }),
 }));

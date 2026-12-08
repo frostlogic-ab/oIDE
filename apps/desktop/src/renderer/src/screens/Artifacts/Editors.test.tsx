@@ -897,7 +897,7 @@ describe('Variations (artifacts.md › Variations)', () => {
     expect(within(grid).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['Variant bold', 'Variant calm', 'Variant split']);
     // A live, scaled preview per variant (no preview URL here: its page's HTML goes in through srcdoc).
     await waitFor(() => expect(within(grid).getByTitle('Preview of Landing page, variant bold').getAttribute('srcdoc')).toContain('<h1>Bold</h1>'));
-    expect(within(grid).getByTitle('Preview of Landing page, variant split').getAttribute('srcdoc')).toBe('<h1>Split</h1>');
+    await waitFor(() => expect(within(grid).getByTitle('Preview of Landing page, variant split').getAttribute('srcdoc')).toBe('<h1>Split</h1>'));
     await waitFor(() => expect(within(grid).getByText('Big type and a loud hero.')).toBeTruthy());
     expect(within(grid).getByText('Soft colours, lots of air.')).toBeTruthy();
   });
@@ -953,6 +953,24 @@ describe('Variations (artifacts.md › Variations)', () => {
     expect(await within(viewer).findByText('variants/split/index.html')).toBeTruthy();
     fireEvent.click(within(chip).getByRole('button', { name: 'Show index.html' }));
     expect(within(viewer).queryByText('variants/split/index.html')).toBeNull();
+  });
+
+  it("comments pinned on a variant's page move to the entry when it is used, and go when it is discarded", async () => {
+    const fb = useArtifactFeedback.getState();
+    const onSplit = fb.add('a-land', { page: 'variants/split/index.html', selector: 'h1', tag: 'h1', text: 'Split', comment: 'Bigger' });
+    const onCalm = fb.add('a-land', { page: 'variants/calm/index.html', selector: 'h1', tag: 'h1', text: 'Calm', comment: 'Warmer' });
+    const onEntry = fb.add('a-land', { page: 'index.html', selector: 'h1', tag: 'h1', text: 'Land', comment: 'Keep' });
+    const viewer = await openArtifact(/Landing page/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Use variant split' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    await waitFor(() => expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onSplit.id)!.page).toBe('index.html'));
+    expect(useArtifactFeedback.getState().pins['a-land']!.find((p) => p.id === onCalm.id)!.page).toBe('variants/calm/index.html');
+
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Discard the others' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(2));
+    await waitFor(() => expect(useArtifactFeedback.getState().pins['a-land']!.map((p) => p.id)).toEqual([onSplit.id, onEntry.id]));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Discarded 2 variations and the comment on them'));
   });
 
   it('Use this one waits while the entry has unsaved edits', async () => {

@@ -25,7 +25,7 @@
  * the retrieval status stands in for the editors.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
+import { HTML_DESIGN_ENTRY, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -63,6 +63,7 @@ import {
   previewSizeWidth,
   promotePlan,
   promoteReads,
+  variantPins,
   validateContent,
   variantsOf,
   versionLabel,
@@ -421,8 +422,11 @@ export function Viewer({
     setSaving(true);
     setError(null);
     try {
-      const reads = await Promise.all(promoteReads(v).map(async (path) => [path, await oide.invoke('artifacts.readFile', { id: meta.id, path, version: meta.version })] as const));
-      const plan = promotePlan({ entry: meta.entry, variant: v, contents: Object.fromEntries(reads) });
+      const [existing, reads] = await Promise.all([
+        oide.invoke('artifacts.files', { id: meta.id, version: meta.version }),
+        Promise.all(promoteReads(v).map(async (path) => [path, await oide.invoke('artifacts.readFile', { id: meta.id, path, version: meta.version })] as const)),
+      ]);
+      const plan = promotePlan({ entry: meta.entry, variant: v, contents: Object.fromEntries(reads), existing: existing.map((f) => f.path) });
       const next = await oide.invoke('artifacts.writeFiles', { id: meta.id, files: plan.files, deletes: plan.deletes, ...(plan.entry ? { entry: plan.entry } : {}), note: plan.note, baseVersion: meta.version });
       own.current.add(next.version);
       const text = plan.files.find((f) => f.path === next.entry)?.data ?? '';
@@ -431,8 +435,16 @@ export function Viewer({
       onSaved(next, text);
       setPreviewPage(null);
       setUsedVariant(v.name);
+      // Comments on the variant's page are on the entry now (same page, same elements).
+      const fb = useArtifactFeedback.getState();
+      fb.movePins(meta.id, variantPins(fb.pins[meta.id] ?? [], v).map((p) => p.id), v.react ? HTML_DESIGN_ENTRY : next.entry);
       trackArtifactVariants('used', variants.length);
-      toast(`${meta.title} now opens on variant ${v.name}`, 'success');
+      toast(
+        plan.renamed
+          ? `${meta.title} now opens on variant ${v.name}. The design already had files of the same name, so the variant's are ${plan.renamed.join(', ')}.`
+          : `${meta.title} now opens on variant ${v.name}`,
+        'success',
+      );
     } catch (err) {
       setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't use variant ${v.name}: ${ipcErrorMessage(err)}`);
     } finally {
@@ -453,8 +465,13 @@ export function Viewer({
       onMeta(next);
       if (list.length === variants.length) setUsedVariant(null);
       if (previewVariant && list.includes(previewVariant)) setPreviewPage(null);
+      // Their pages are gone, and the comments pinned on them with them.
+      const fb = useArtifactFeedback.getState();
+      const gone = list.flatMap((v) => variantPins(fb.pins[meta.id] ?? [], v)).map((p) => p.id);
+      if (gone.length) fb.remove(meta.id, gone);
       trackArtifactVariants('discarded', list.length);
-      toast(list.length === 1 ? `Discarded variant ${names}` : `Discarded ${list.length} variations`, 'success');
+      const comments = gone.length ? ` and ${gone.length === 1 ? 'the comment' : `the ${gone.length} comments`} on ${list.length === 1 ? 'it' : 'them'}` : '';
+      toast(list.length === 1 ? `Discarded variant ${names}${comments}` : `Discarded ${list.length} variations${comments}`, 'success');
     } catch (err) {
       setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't discard: ${ipcErrorMessage(err)}`);
     } finally {

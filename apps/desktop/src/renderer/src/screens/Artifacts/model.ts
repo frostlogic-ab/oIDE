@@ -475,10 +475,17 @@ export interface PromotePlan {
   deletes: string[];
   /** A new entry, when the variant is not the entry's kind of page (an HTML variant of a React design). */
   entry?: string;
+  /** Files of the variant written under another name because the design already has one there (its shared style.css, say). */
+  renamed?: string[];
   note: string;
 }
 
 const REBASED = /\.(html?|css|svg)$/i;
+
+/** Comments pinned on a variant's page (its file, or a React variant's generated preview page). */
+export function variantPins<P extends Pick<FeedbackPin, 'page'>>(pins: readonly P[], variant: DesignVariant): P[] {
+  return pins.filter((p) => p.page === variant.page || p.page === variant.previewPath);
+}
 
 /** The files of a variant Use this one moves (its page and its folder's files but the README): read these for `promotePlan`. */
 export function promoteReads(variant: DesignVariant): string[] {
@@ -491,16 +498,37 @@ export function promoteReads(variant: DesignVariant): string[] {
  * other files of its folder (not its README) move beside the entry, relative links in the moved pages
  * and stylesheets are rewritten for their new place, and the variant's files are deleted. The entry
  * stays where it is; a variant of the other kind (HTML for a React design or the reverse) becomes the
- * entry under the kind's usual name. `contents` holds every file of the variant to move.
+ * entry under the kind's usual name. A moved file never overwrites one of the design's (`existing`: its
+ * current files): a shared style.css stays, the variant's becomes bold-style.css and its links follow.
+ * `contents` holds every file of the variant to move.
  */
-export function promotePlan(input: { entry: string; variant: DesignVariant; contents: Readonly<Record<string, ArtifactFileContent>> }): PromotePlan {
+export function promotePlan(input: { entry: string; variant: DesignVariant; contents: Readonly<Record<string, ArtifactFileContent>>; existing?: readonly string[] }): PromotePlan {
   const { entry, variant } = input;
   const entryDir = dirOf(entry);
   const sameKind = variant.react === REACT_FILE.test(entry);
-  const pageTarget = sameKind ? entry : joinPath(entryDir, variant.react ? REACT_DESIGN_ENTRY : HTML_DESIGN_ENTRY);
   const folder = `${VARIANT_PREFIX}${variant.name}/`;
+  // Paths the new version already holds (the store folds case): the design's files but the variant's,
+  // which go. Only the entry is replaced on purpose (by a page of its kind); any other clash gets a free name.
+  const own = new Set(variant.files);
+  const taken = new Set((input.existing ?? []).filter((p) => !own.has(p) && !(sameKind && p === entry)).map(foldCase));
+  const place = (want: string): string => {
+    const free = freePath(want, variant.name, taken);
+    taken.add(foldCase(free));
+    return free;
+  };
+  const pageTarget = sameKind ? entry : place(joinPath(entryDir, variant.react ? REACT_DESIGN_ENTRY : HTML_DESIGN_ENTRY));
   const moved = new Map<string, string>();
-  for (const p of promoteReads(variant)) moved.set(p, p === variant.page ? pageTarget : joinPath(entryDir, p.slice(folder.length)));
+  const renamed: string[] = [];
+  for (const p of promoteReads(variant)) {
+    if (p === variant.page) {
+      moved.set(p, pageTarget);
+      continue;
+    }
+    const want = joinPath(entryDir, p.slice(folder.length));
+    const to = place(want);
+    if (to !== want) renamed.push(to);
+    moved.set(p, to);
+  }
   const files: PromotePlan['files'] = [];
   for (const [from, to] of moved) {
     const c = input.contents[from];
@@ -513,8 +541,28 @@ export function promotePlan(input: { entry: string; variant: DesignVariant; cont
     files,
     deletes: variant.files.filter((p) => !written.has(p)),
     ...(pageTarget !== entry ? { entry: pageTarget } : {}),
+    ...(renamed.length ? { renamed } : {}),
     note: `Used variant ${variant.name}`,
   };
+}
+
+function foldCase(path: string): string {
+  return path.toLowerCase();
+}
+
+/** `want`, or beside it `<variant>-<name>` (then `<variant>-<stem>-2<ext>`, …) when that path is taken. */
+function freePath(want: string, variant: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(foldCase(want))) return want;
+  const dir = dirOf(want);
+  const base = want.slice(dir ? dir.length + 1 : 0);
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : '';
+  for (let n = 1; ; n++) {
+    const name = `${variant}-${stem}${n > 1 ? `-${n}` : ''}${ext}`;
+    const path = joinPath(dir, name);
+    if (!taken.has(foldCase(path))) return path;
+  }
 }
 
 const REF_ATTR = /(\b(?:src|href|poster|action)\s*=\s*)(["'])([^"']*)\2/gi;
