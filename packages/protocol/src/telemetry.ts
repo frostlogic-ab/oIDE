@@ -1082,6 +1082,11 @@ export const TELEMETRY_EVENTS = {
       "When a builder's card links a design, do people compare its screenshots with the design in Review (Compare with design, ADR 0041 amendment), and do they look side by side or as an overlay? Never the design, the screenshot or the card.",
     props: z.object({ mode: z.enum(['side_by_side', 'overlay']) }),
   }),
+  artifact_exported: def({
+    from: 'main',
+    question: 'Do designs leave oIDE, and how: a PNG (the preview size or the full page), a PDF, a copy on the clipboard, or their files saved to a folder?',
+    props: z.object({ format: z.enum(['png', 'png_full_page', 'pdf', 'clipboard', 'files']) }),
+  }),
   artifact_thumbnail_rendered: def({
     from: 'main',
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',

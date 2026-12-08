@@ -1,8 +1,9 @@
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
-import { ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
+import { ARTIFACT_EXPORT_LIMITS, ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
 import { allowCaptureOrigin, blockExternalOpen } from '../security/hardening.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { NO_NETWORK_PROXY } from '../security/proxy.js';
+import type { ExportRenderOutcome, ExportRenderRequest } from './artifact-export.js';
 import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
 
 /**
@@ -174,23 +175,76 @@ function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: Abor
  * the calling agent's own artifact (page-capture.ts); anything that is not an oide-artifact:// URL is refused.
  */
 export function captureArtifactPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
-  let url: URL;
-  try {
-    url = new URL(req.url);
-  } catch {
-    return Promise.resolve({ ok: false, reason: 'refused', message: 'Not a page of an artifact.' });
-  }
-  if (url.protocol !== `${ARTIFACT_SCHEME}:`) return Promise.resolve({ ok: false, reason: 'refused', message: 'Not a page of an artifact.' });
+  const url = artifactPageUrl(req.url);
+  if (!url) return Promise.resolve({ ok: false, reason: 'refused', message: 'Not a page of an artifact.' });
   const run = () =>
     renderHidden({ ...req, url: url.href }, signal, {
-      guard: (wc) => {
-        blockExternalOpen(wc);
-        wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-        wc.on('will-navigate', (e) => e.preventDefault());
-        wc.on('will-redirect', (e) => e.preventDefault());
-        wc.on('will-attach-webview', (e) => e.preventDefault());
-      },
+      guard: guardArtifactContents,
       loadFailed: (code) => (code === -6 ? 'This page is not a file of the design (its current version).' : `The page did not load (error ${code}).`),
+    });
+  const next = captureChain.then(run, run);
+  captureChain = next.catch(() => undefined);
+  return next;
+}
+
+/** The URL when it is an `oide-artifact://` page, else undefined (nothing else is ever rendered for an artifact). */
+function artifactPageUrl(raw: string): URL | undefined {
+  try {
+    const url = new URL(raw);
+    return url.protocol === `${ARTIFACT_SCHEME}:` ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An artifact page is the window's top document: it may not navigate, open windows, attach webviews or reach the system browser. */
+function guardArtifactContents(wc: WebContents): void {
+  blockExternalOpen(wc);
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('will-redirect', (e) => e.preventDefault());
+  wc.on('will-attach-webview', (e) => e.preventDefault());
+}
+
+/** A render that failed (or was cut off): why, in a sentence for the agent or the person. */
+export type HiddenFailure = { ok: false; reason: 'refused' | 'timeout' | 'error'; message: string };
+
+/** Longest an export may take to load, settle and render (a big page, a PDF). */
+const EXPORT_TIMEOUT_MS = 30_000;
+/** CSS pixels per inch: the PDF page is the rendered page's size. */
+const CSS_PX_PER_INCH = 96;
+
+/**
+ * A design's More actions › Export (artifacts.export): render a page of the design, `oide-artifact://<id>/<page>`,
+ * in the same hidden window as `captureArtifactPage` (default session, so the artifact's own CSP; the
+ * same hardened preferences; no navigation, windows or system browser), then return a PNG of it at its
+ * CSS size (`capturePage`), or a one-page PDF of the same size (`printToPDF`, backgrounds printed, no
+ * margins). Anything that is not an oide-artifact:// URL is refused. One render at a time, with captures.
+ */
+export function exportArtifactPage(req: ExportRenderRequest, signal?: AbortSignal): Promise<ExportRenderOutcome> {
+  const url = artifactPageUrl(req.url);
+  if (!url) return Promise.resolve({ ok: false, reason: 'refused', message: 'Not a page of an artifact.' });
+  const run = () =>
+    openHiddenPage<{ ok: true; data: Buffer }>({ url: url.href, width: req.width, height: req.height }, signal, {
+      guard: guardArtifactContents,
+      loadFailed: (code) => (code === -6 ? 'This page is not a file of the design (its current version).' : `The page did not load (error ${code}).`),
+      timeoutMs: EXPORT_TIMEOUT_MS,
+      settled: async (win, wc, alive) => {
+        const height = req.fullPage ? await growToPage(win, wc, req.width, req.height, ARTIFACT_EXPORT_LIMITS.fullPageHeight, alive) : req.height;
+        if (!alive()) return undefined;
+        if (req.as === 'pdf') {
+          const data = await wc.printToPDF({
+            printBackground: true,
+            preferCSSPageSize: false,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            pageSize: { width: req.width / CSS_PX_PER_INCH, height: height / CSS_PX_PER_INCH },
+          });
+          return data.length ? { ok: true, data } : { ok: false, reason: 'error', message: 'The page printed nothing.' };
+        }
+        const img = await wc.capturePage();
+        if (img.isEmpty()) return { ok: false, reason: 'error', message: 'The page rendered nothing.' };
+        return { ok: true, data: img.toPNG() };
+      },
     });
   const next = captureChain.then(run, run);
   captureChain = next.catch(() => undefined);
@@ -201,14 +255,45 @@ interface HiddenRender {
   /** None: the default session (artifact pages, served by its oide-artifact:// handler). */
   session?: Session;
   /** Navigation and window rules of the page, set before it loads; `finish` ends the capture. */
-  guard(wc: WebContents, finish: (r: CaptureOutcome) => void): void;
+  guard(wc: WebContents, finish: (r: HiddenFailure) => void): void;
   /** The agent's sentence for a main-frame load error (a Chromium net error code). */
   loadFailed(code: number): string;
 }
 
 /** Render `req.url` in a hidden, offscreen window and return a PNG of it within the evidence limits. */
 function renderHidden(req: CaptureRequest, signal: AbortSignal | undefined, how: HiddenRender): Promise<CaptureOutcome> {
-  return new Promise<CaptureOutcome>((resolve) => {
+  return openHiddenPage<{ ok: true; png: Buffer; width: number; height: number }>(req, signal, {
+    ...how,
+    timeoutMs: EVIDENCE_LIMITS.timeoutMs,
+    settled: async (win, wc, alive) => {
+      if (req.fullPage) await growToPage(win, wc, req.width, req.height, EVIDENCE_LIMITS.maxHeight, alive);
+      if (!alive()) return undefined;
+      const img = await wc.capturePage();
+      if (!alive()) return undefined;
+      if (img.isEmpty()) return { ok: false, reason: 'error', message: 'The page rendered nothing.' };
+      const png = fitPng(img);
+      return png ? { ok: true, ...png } : { ok: false, reason: 'error', message: 'The screenshot is too large to keep.' };
+    },
+  });
+}
+
+interface HiddenPage<S> extends HiddenRender {
+  /** Longest the page may take to load, settle and be rendered. */
+  timeoutMs: number;
+  /**
+   * After load and SETTLE_MS: the result (undefined when the render already ended; check `alive()` after
+   * every await). An error thrown here ends the render with a generic message.
+   */
+  settled(win: BrowserWindow, wc: WebContents, alive: () => boolean): Promise<S | HiddenFailure | undefined>;
+}
+
+/**
+ * The life of one hidden, offscreen page window (captures and exports): created with the hardened
+ * preferences at `width` x `height` CSS pixels, guarded before it loads, destroyed when the result is
+ * in, on a load failure, a crash, a hang, an abort or after `timeoutMs`.
+ */
+function openHiddenPage<S extends { ok: true }>(req: { url: string; width: number; height: number }, signal: AbortSignal | undefined, how: HiddenPage<S>): Promise<S | HiddenFailure> {
+  return new Promise<S | HiddenFailure>((resolve) => {
     const win = new BrowserWindow({
       width: req.width,
       height: req.height,
@@ -227,7 +312,7 @@ function renderHidden(req: CaptureRequest, signal: AbortSignal | undefined, how:
     captureWindows.add(win);
     const wc = win.webContents;
     let done = false;
-    const finish = (r: CaptureOutcome) => {
+    const finish = (r: S | HiddenFailure) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -237,7 +322,7 @@ function renderHidden(req: CaptureRequest, signal: AbortSignal | undefined, how:
       resolve(r);
     };
     const onAbort = () => finish({ ok: false, reason: 'error', message: 'The capture was cancelled.' });
-    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `The page did not load and settle within ${EVIDENCE_LIMITS.timeoutMs / 1000} seconds.` }), EVIDENCE_LIMITS.timeoutMs);
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `The page did not load and settle within ${how.timeoutMs / 1000} seconds.` }), how.timeoutMs);
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -252,31 +337,32 @@ function renderHidden(req: CaptureRequest, signal: AbortSignal | undefined, how:
     wc.once('did-finish-load', () => {
       setTimeout(() => void shoot(), SETTLE_MS);
     });
+    const alive = () => !done && !win.isDestroyed();
     const shoot = async () => {
       try {
-        if (done || win.isDestroyed()) return;
-        if (req.fullPage) {
-          // The page's own answer: a number, clamped (a hostile page could say anything).
-          const raw: unknown = await wc.executeJavaScript('Math.max(document.documentElement ? document.documentElement.scrollHeight : 0, document.body ? document.body.scrollHeight : 0)', false);
-          const h = Math.min(EVIDENCE_LIMITS.maxHeight, Math.max(req.height, Math.round(typeof raw === 'number' && Number.isFinite(raw) ? raw : req.height)));
-          if (done || win.isDestroyed()) return;
-          if (h > req.height) {
-            win.setContentSize(req.width, h);
-            await new Promise((r) => setTimeout(r, RESIZE_SETTLE_MS));
-          }
-        }
-        if (done || win.isDestroyed()) return;
-        const img = await wc.capturePage();
-        if (done) return;
-        if (img.isEmpty()) return finish({ ok: false, reason: 'error', message: 'The page rendered nothing.' });
-        const png = fitPng(img);
-        finish(png ? { ok: true, ...png } : { ok: false, reason: 'error', message: 'The screenshot is too large to keep.' });
+        if (!alive()) return;
+        const r = await how.settled(win, wc, alive);
+        if (r) finish(r);
       } catch {
         finish({ ok: false, reason: 'error', message: 'The page could not be captured.' });
       }
     };
     win.loadURL(req.url).catch(() => undefined); // failures arrive as did-fail-load (or the timeout)
   });
+}
+
+/**
+ * A full-page render: the page's own height (a number, clamped: a hostile page could say anything),
+ * at least `height` and at most `max`; the window grows to it and the page gets time to lay out.
+ * Returns the height the window has now.
+ */
+async function growToPage(win: BrowserWindow, wc: WebContents, width: number, height: number, max: number, alive: () => boolean): Promise<number> {
+  const raw: unknown = await wc.executeJavaScript('Math.max(document.documentElement ? document.documentElement.scrollHeight : 0, document.body ? document.body.scrollHeight : 0)', false);
+  const h = Math.min(max, Math.max(height, Math.round(typeof raw === 'number' && Number.isFinite(raw) ? raw : height)));
+  if (!alive() || h <= height) return height;
+  win.setContentSize(width, h);
+  await new Promise((r) => setTimeout(r, RESIZE_SETTLE_MS));
+  return h;
 }
 
 /**

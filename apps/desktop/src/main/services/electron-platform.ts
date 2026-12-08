@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, net, Notification, powerMonitor, protocol, safeStorage, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, net, Notification, powerMonitor, protocol, safeStorage, shell, utilityProcess } from 'electron';
 import { utilityProcessFork } from '@oide/extension-host';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -11,7 +11,7 @@ import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
 import { artifactIdOfUrl, resolveArtifactRequest } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
-import { captureArtifactPage, captureLoopbackPage, closeCaptureWindows, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
+import { captureArtifactPage, captureLoopbackPage, closeCaptureWindows, exportArtifactPage, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from './extension-ui.js';
 import type { Platform } from './platform.js';
@@ -235,6 +235,13 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
       const r = w ? await dialog.showOpenDialog(w, options) : await dialog.showOpenDialog(options);
       return r.canceled ? [] : r.filePaths;
     },
+    pickSavePath: async ({ title, defaultName, filters }) => {
+      const w = win();
+      const options: Electron.SaveDialogOptions = { title, defaultPath: join(app.getPath('downloads'), defaultName), filters, properties: ['createDirectory', 'showOverwriteConfirmation'] };
+      const r = w ? await dialog.showSaveDialog(w, options) : await dialog.showSaveDialog(options);
+      return r.canceled || !r.filePath ? null : r.filePath;
+    },
+    copyImage: (png) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]),
     confirmTrust: async ({ name, path }) => {
       if (autoTrust) return autoTrust === 'trust';
       const options: Electron.MessageBoxOptions = {
@@ -289,6 +296,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     capturePage: captureLoopbackPage,
     // A design's agent sees its own design (artifact_capture): same hardened window, the artifact's CSP.
     captureArtifactPage,
+    // A design's More actions › Export (PNG, PDF, Copy as image): same hardened window, the artifact's CSP.
+    exportArtifactPage,
     background: true,
   };
 }
