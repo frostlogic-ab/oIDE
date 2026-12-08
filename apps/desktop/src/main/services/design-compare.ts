@@ -48,6 +48,8 @@ export interface DesignCompareDeps {
   previewUrl(meta: ArtifactMeta): string;
   /** Renders an `oide-artifact://` page (desktop only, `captureArtifactPage`). None: no compare. */
   render?: CapturePageFn;
+  /** Whether any board card links this design (`ArtifactStore.cardsLinking`): see `forBuilder`. */
+  linkedOnSomeCard?(id: string): Promise<boolean>;
   log?: { warn(msg: string, err?: unknown): void };
 }
 
@@ -82,6 +84,24 @@ export class DesignCompareService {
         else if (!this.visible(meta, projectId)) out.push({ status: 'hidden', id });
         else out.push({ status: 'available', id, title: meta.title.slice(0, 500), version: meta.version });
       }
+    }
+    return out;
+  }
+
+  /**
+   * The designs a builder's contract names (args.ts `designCaptureContract`): the available designs on
+   * its card. An agent a person just started from a card is linked to it a moment after it starts, so
+   * until the board-follow index has that link, a design context chip of its project that a card links
+   * stands in (Start an agent adds the card's designs as chips).
+   */
+  async forBuilder(agentId: string, projectId: string, contextIds: readonly string[]): Promise<string[]> {
+    const fromCard = (await this.designs(agentId)).flatMap((d) => (d.status === 'available' ? [d.id] : []));
+    if (fromCard.length || !this.d.linkedOnSomeCard) return fromCard;
+    const out: string[] = [];
+    for (const id of new Set(contextIds)) {
+      const meta = this.d.meta(id);
+      if (!meta || !this.visible(meta, projectId)) continue;
+      if (await this.d.linkedOnSomeCard(id).catch(() => false)) out.push(id);
     }
     return out;
   }

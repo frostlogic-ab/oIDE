@@ -129,6 +129,23 @@ describe('DesignCompareService (Review › Compare with design)', () => {
     expect(renders).toHaveLength(3);
   });
 
+  it("names the card's available designs for the builder's contract; before the card link is indexed, a linked design chip stands in", async () => {
+    const { svc } = world();
+    expect(await svc.forBuilder('ag1', 'p1', [])).toEqual(['art-a', 'art-free', 'art-repo']);
+    // ag3 is on no card yet: only a design chip of its project that some card links counts.
+    const linked = new DesignCompareService({
+      cardsOf: () => [],
+      readBoard: async () => undefined,
+      meta: (id) => ({ 'art-a': meta('art-a', 'design', { projectId: 'p1' }), 'art-x': meta('art-x', 'design', { projectId: 'p1' }), 'art-other': meta('art-other', 'design', { projectId: 'p2' }), 'art-doc': meta('art-doc', 'doc') })[id],
+      trusted: () => true,
+      files: async () => [],
+      previewUrl: (m) => `oide-artifact://${m.id}/${m.entry}`,
+      linkedOnSomeCard: async (id) => id !== 'art-x',
+    });
+    expect(await linked.forBuilder('ag3', 'p1', ['art-a', 'art-x', 'art-other', 'art-doc', 'art-gone'])).toEqual(['art-a']);
+    expect(await linked.forBuilder('ag3', 'p1', [])).toEqual([]);
+  });
+
   it('is unavailable without a renderer (web mode)', async () => {
     const svc = new DesignCompareService({
       cardsOf: () => [{ boardId: 'b', cardId: 'c' }],

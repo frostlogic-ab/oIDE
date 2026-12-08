@@ -583,6 +583,9 @@ export class Supervisor {
       }
       const launchedMode = rec.spec.mode;
       // A design's rules (artifacts.md › Design rules), asked at every launch so a change applies on the next one.
+      // Designs linked on the card this agent builds (ADR 0041 amendment): asked at every launch, a failure says nothing.
+      const capturePages = !reviewer && !planner && this.deps.settings.capturePages?.() === true;
+      const linkedDesigns = capturePages && !rec.spec.artifactId ? await Promise.resolve(this.deps.settings.linkedDesigns?.(rec.spec, rec.id)).catch(() => undefined) : undefined;
       const designRules = !reviewer && !planner && rec.spec.artifactId ? await Promise.resolve(this.deps.settings.designRules?.(rec.spec.artifactId)).catch(() => undefined) : undefined;
       const provider = providerOf(rec.spec);
       // Antigravity and Codex agents (`rpc`): their CLI names the session, and oIDE applies the permission rules.
@@ -612,7 +615,8 @@ export class Supervisor {
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
         ...(reviewer || planner ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
-        ...(!reviewer && !planner && this.deps.settings.capturePages?.() ? { capturePages: true } : {}),
+        ...(capturePages ? { capturePages: true } : {}),
+        ...(linkedDesigns?.length ? { linkedDesigns: linkedDesigns.slice(0, 10) } : {}),
         // A planning agent and an artifact agent read the project folder (artifacts.md › Artifact agents).
         ...((planner || rec.spec.artifactId) && project?.path ? { projectPath: project.path, ...(project.name ? { projectName: project.name } : {}) } : {}),
         ...(gateChecks.length ? { gateChecks } : {}),

@@ -106,6 +106,12 @@ export interface SettingsProvider {
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
   capturePages?(): boolean;
   /**
+   * Designs linked on the board card this agent builds (artifact ids, still there and visible to its
+   * project), asked at every launch: with capture_page offered, the contract asks for screenshots at the
+   * design's widths, captioned with the design page each matches (ADR 0041 amendment).
+   */
+  linkedDesigns?(spec: AgentSpec, agentId: string): readonly string[] | Promise<readonly string[]>;
+  /**
    * The checks oIDE's verification gate will run on this agent's work after it submits (main's
    * ChecksService.gateChecksFor), read at every launch. Empty when the gate will not run checks for it:
    * the prompt then says nothing about them. `cwd`: the agent's folder (its worktree, or the project).
