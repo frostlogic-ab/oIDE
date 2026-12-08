@@ -1850,7 +1850,7 @@ describe('VerificationService: conflicts with main as a gated round (keep branch
     expect(await harness({ agent: { status: 'rate-limited' } }).svc.conflictRoundWhy('a1', send)).toBe('rate_limit');
     expect(await harness({ agent: { status: 'running' } }).svc.conflictRoundWhy('a1', send)).toBe('status');
     expect(await harness({ agent: { mergeConflict: mark } }).svc.conflictRoundWhy('a1', send)).toBe('conflict_mark');
-    expect(await harness({ agent: { budget: { over: 'tokens' } } as Partial<AgentSummary> }).svc.conflictRoundWhy('a1', send)).toBe('budget');
+    expect(await harness({ agent: { budget: { tokens: 10, workingMs: 0, maxTokens: 5, maxMs: 1000, budgets: 1, over: { kind: 'tokens', at: 1 } } } as Partial<AgentSummary> }).svc.conflictRoundWhy('a1', send)).toBe('budget');
     expect(await harness({ agent: { resumeBlocked: 'Its session is gone.' } }).svc.conflictRoundWhy('a1', send)).toBe('resume_blocked');
     const busy = harness({ checks: FAILED });
     await busy.submit();
