@@ -301,8 +301,9 @@ only from the preview frame's own window.
 It also carries **Compare › Visual's synced scroll** ([screen-artifacts](screen-artifacts.md)):
 `{ type: 'oide-scroll-sync', on }` makes each scroll of the document post `oide-scroll` { x, y } (the
 scroll offset in CSS pixels, clamped to 0..10,000,000, at most once per animation frame);
-`{ type: 'oide-scroll-to', x, y }` (only while sync is on) scrolls there without posting that scroll back,
-so the two frames never chase each other. `PreviewScroll` parses it; the screen uses it only to scroll the
+`{ type: 'oide-scroll-to', x, y }` (only while sync is on) scrolls there at once (`behavior: 'instant'`, so a
+page with `scroll-behavior: smooth` does not animate and post its in-between offsets; `scrollTo(x, y)` where
+the options form throws) without posting that scroll back, so the two frames never chase each other. `PreviewScroll` parses it; the screen uses it only to scroll the
 other version's frame.
 
 **Design checks** (the same script; Preview › Check in [screen-artifacts](screen-artifacts.md)):

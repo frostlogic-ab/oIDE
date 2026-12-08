@@ -627,9 +627,19 @@ describe('ARTIFACT_CSP (ADR 0015)', () => {
 });
 
 describe('picker: synced scroll (Compare › Visual)', () => {
-  /** jsdom does not scroll: scrollTo and a user scroll set scrollX / scrollY on the window. */
-  function scrollable(p: ReturnType<typeof pickerPage>) {
-    const w = p.win as unknown as { scrollX: number; scrollY: number; scrollTo: (x: number, y: number) => void };
+  type ScrollToArgs = [ScrollToOptions] | [number, number];
+  interface ScrollToOptions {
+    left?: number;
+    top?: number;
+    behavior?: string;
+  }
+  /**
+   * jsdom does not scroll: scrollTo and a user scroll set scrollX / scrollY on the window. With
+   * `smooth` (the page's `scroll-behavior: smooth`), scrollTo without `behavior: 'instant'` animates
+   * as a browser does: it returns at once and the offset moves in steps on later frames.
+   */
+  function scrollable(p: ReturnType<typeof pickerPage>, smooth = false) {
+    const w = p.win as unknown as { scrollX: number; scrollY: number; scrollTo: (...a: ScrollToArgs) => void };
     let at = { x: 0, y: 0 };
     Object.defineProperty(w, 'scrollX', { get: () => at.x });
     Object.defineProperty(w, 'scrollY', { get: () => at.y });
@@ -637,9 +647,16 @@ describe('picker: synced scroll (Compare › Visual)', () => {
       at = { x, y };
       p.win.dispatchEvent(new p.win.Event('scroll'));
     };
-    w.scrollTo = vi.fn((x: number, y: number) => scroll(x, y));
-    return { scroll, scrollTo: w.scrollTo };
+    const scrollTo = vi.fn((...a: ScrollToArgs) => {
+      const [x, y, behavior] = typeof a[0] === 'object' ? [a[0].left ?? at.x, a[0].top ?? at.y, a[0].behavior] : [a[0], a[1] as number, undefined];
+      if (!smooth || behavior === 'instant') return scroll(x, y);
+      const from = at.y;
+      [1, 2, 3, 4].forEach((step) => setTimeout(() => scroll(x, from + ((y - from) * step) / 4), step * 50));
+    });
+    w.scrollTo = scrollTo;
+    return { scroll, scrollTo };
   }
+  const to = (x: number, y: number) => ({ left: x, top: y, behavior: 'instant' });
   const frame = () => new Promise((r) => setTimeout(r, 40));
 
   it('posts nothing on scroll until the parent turns sync on, then the offset, and it parses', async () => {
@@ -667,14 +684,36 @@ describe('picker: synced scroll (Compare › Visual)', () => {
     p.send({ type: 'oide-scroll-sync', on: true });
     p.send({ type: 'oide-scroll-to', x: 0, y: 500 });
     await frame();
-    expect(s.scrollTo).toHaveBeenLastCalledWith(0, 500);
+    expect(s.scrollTo).toHaveBeenLastCalledWith(to(0, 500));
     expect(p.of('oide-scroll')).toEqual([]);
     p.send({ type: 'oide-scroll-to', x: 'a', y: -20 });
-    expect(s.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    expect(s.scrollTo).toHaveBeenLastCalledWith(to(0, 0));
     // The person scrolls on from there: that is posted.
     await frame();
     s.scroll(0, 640);
     await frame();
     expect(p.last('oide-scroll')).toEqual({ type: 'oide-scroll', x: 0, y: 640 });
+  });
+
+  it('scrolls instantly on a page with scroll-behavior: smooth, so no in-between offset is posted back', async () => {
+    const p = pickerPage(PAGE);
+    scrollable(p, true);
+    p.send({ type: 'oide-scroll-sync', on: true });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 600 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect((p.win as unknown as { scrollY: number }).scrollY).toBe(600);
+    expect(p.of('oide-scroll')).toEqual([]);
+  });
+
+  it('falls back to scrollTo(x, y) where the options form throws (old engines)', () => {
+    const p = pickerPage(PAGE);
+    const s = scrollable(p);
+    s.scrollTo.mockImplementationOnce(() => {
+      throw new TypeError('no options');
+    });
+    p.send({ type: 'oide-scroll-sync', on: true });
+    p.send({ type: 'oide-scroll-to', x: 0, y: 220 });
+    expect(s.scrollTo).toHaveBeenLastCalledWith(0, 220);
+    expect((p.win as unknown as { scrollY: number }).scrollY).toBe(220);
   });
 });

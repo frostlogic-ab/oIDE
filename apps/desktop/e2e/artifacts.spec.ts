@@ -314,12 +314,19 @@ test("Compare › Visual renders two versions of a React design side by side and
   await expect(viewer.frameLocator('iframe[title$=", v2"]').getByRole('heading', { name: 'Pricing, roomy' })).toBeVisible({ timeout: 20_000 });
   await expect(viewer.getByText("can't be previewed here")).toHaveCount(0);
 
-  // Synced scroll: scrolling v1 scrolls v2 to the same offset.
+  // Synced scroll: scrolling v1 scrolls v2 to the same offset, also on pages with smooth scrolling
+  // (the follower jumps; it does not animate and pull the page the person scrolls back).
+  const frameOf = (path: string) => page.frames().find((f) => f.url().includes(path))!;
+  const scrollOf = (path: string) => frameOf(path).evaluate(() => window.scrollY);
+  for (const path of ['/__oide/v/1/', '/__oide/v/2/']) await frameOf(path).evaluate(() => void (document.documentElement.style.scrollBehavior = 'smooth'));
   await from.hover();
   await page.mouse.wheel(0, 600);
-  const scrollOf = (title: string) => page.frames().find((f) => f.url().includes(title))!.evaluate(() => window.scrollY);
   await expect.poll(() => scrollOf('/__oide/v/1/')).toBeGreaterThan(100);
   await expect.poll(async () => Math.abs((await scrollOf('/__oide/v/2/')) - (await scrollOf('/__oide/v/1/')))).toBeLessThan(2);
+  const scrolled = await scrollOf('/__oide/v/1/');
+  await page.waitForTimeout(1000);
+  expect(await scrollOf('/__oide/v/1/')).toBe(scrolled);
+  expect(await scrollOf('/__oide/v/2/')).toBe(scrolled);
   await page.mouse.wheel(0, -600);
   await expect.poll(() => scrollOf('/__oide/v/2/')).toBe(0);
   await page.screenshot({ path: join(shots, 'artifact-compare-visual-side.png') });

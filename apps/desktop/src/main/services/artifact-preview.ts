@@ -80,7 +80,8 @@ export const NET_SOURCE = String.raw`(function () {
  *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
  * - `{ type: 'oide-scroll-sync', on: true }` (Compare › Visual): each scroll of the page posts
  *   `oide-scroll` (the document's scroll offset in CSS pixels); `{ type: 'oide-scroll-to', x, y }`
- *   scrolls it there without posting that scroll back.
+ *   scrolls it there at once (`behavior: 'instant'`, whatever the page's `scroll-behavior`) without posting
+ *   that scroll back.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -118,8 +119,14 @@ export const PICKER_SOURCE = String.raw`(function () {
   var scrollQueued = false;
   var applied = null;
   function scrollPx(v) { return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(10000000, v)) : 0; }
+  // Always instant: a page with scroll-behavior: smooth would animate, post its in-between offsets
+  // back and pull the frame the person is scrolling with them.
   function scrollToPx(x, y) {
-    try { window.scrollTo(scrollPx(x), scrollPx(y)); } catch (e) { /* old engine */ }
+    var left = scrollPx(x);
+    var top = scrollPx(y);
+    try { window.scrollTo({ left: left, top: top, behavior: 'instant' }); } catch (e) {
+      try { window.scrollTo(left, top); } catch (e2) { /* old engine */ }
+    }
     applied = { x: window.scrollX || 0, y: window.scrollY || 0 };
   }
   function onScroll() {
