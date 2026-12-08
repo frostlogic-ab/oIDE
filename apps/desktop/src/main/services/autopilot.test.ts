@@ -1250,3 +1250,212 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(fixCards(h.board)).toHaveLength(1);
   });
 });
+
+// ── Several boards take turns (round robin) ─────────────────────────────────────────────────────────
+
+describe('Autopilot on several boards: they take turns', () => {
+  /**
+   * The harness with several boards switched on, each in its own trusted project with `cards` approved
+   * cards (`A1`, `A2`, ...), and room for one start per evaluation (the pace, not the slots, limits).
+   */
+  function fleet(ids: string[], cards = 6) {
+    const h = harness({ maxRunning: 50 });
+    const boards = new Map(
+      ids.map((id) => [
+        id,
+        {
+          meta: { id, title: `Board ${id}`, kind: 'board', projectId: `p-${id}`, location: 'app-data', version: 1 } as ArtifactMeta,
+          board: makeBoard(Array.from({ length: cards }, (_, i) => `${id}${i + 1}`)),
+        },
+      ]),
+    );
+    /** `boardId/cardId` → approved content hash. */
+    const approvals = new Map<string, string>();
+    const projects = new Map(ids.map((id) => [`p-${id}`, { trusted: true }]));
+    /** Projects whose main fails a check. */
+    const failing = new Set<string>();
+    const get = (id: string) => boards.get(id)!;
+    const approveAll = (id: string) => {
+      const { board } = get(id);
+      for (const c of board.cards.filter((x) => x.column === board.roles?.queue)) approvals.set(`${id}/${c.id}`, cardContentHash(c));
+    };
+    const d = h.deps;
+    d.boards = async () => [...boards.values()].map((b) => b.meta);
+    d.metaOf = (id) => boards.get(id)?.meta;
+    d.readBoard = async (id) => ({ meta: get(id).meta, board: structuredClone(get(id).board) });
+    d.approvals = async (id) => {
+      const { board } = get(id);
+      const out: Record<string, { at: number; state: 'approved' | 'changed' }> = {};
+      for (const c of board.cards) {
+        const hash = approvals.get(`${id}/${c.id}`);
+        if (hash && c.column === board.roles?.queue) out[c.id] = { at: 1, state: hash === cardContentHash(c) ? 'approved' : 'changed' };
+      }
+      return out;
+    };
+    d.consumeApproval = async (id, cardId, seen) => {
+      const c = get(id).board.cards.find((x) => x.id === cardId);
+      if (!c || approvals.get(`${id}/${cardId}`) !== seen || seen !== cardContentHash(c)) return false;
+      approvals.delete(`${id}/${cardId}`);
+      return true;
+    };
+    d.applyBoard = async (id, ops) => {
+      get(id).board = applyBoardOps(get(id).board, ops, { author: 'oide', newId }).board;
+    };
+    d.project = (id) => projects.get(id);
+    d.mainFailing = (p) => (failing.has(p) ? { check: 'Build' } : undefined);
+    for (const id of ids) approveAll(id);
+    const f = {
+      h,
+      svc: h.svc,
+      boards,
+      approvals,
+      projects,
+      failing,
+      approveAll,
+      /** The boards Autopilot started agents for, in order. */
+      order: () => h.spawned.map((s) => s.autopilot!.boardId),
+      /** Switch the boards on, in this order (the first one starts at once; the pace holds the rest). */
+      async enable(...on: string[]) {
+        for (const id of on) await f.svc.setEnabled(id, true);
+      },
+      /** The pace is over: evaluate again. */
+      async next() {
+        h.clock.now += 61_000;
+        await f.svc.evaluate();
+      },
+      /** Every agent so far stopped working (so no board holds a slot). */
+      finish() {
+        for (const a of h.live) a.status = 'done';
+      },
+      async statusOf(id: string) {
+        return (await f.svc.status(undefined, false)).boards.find((b) => b.boardId === id)!;
+      },
+      state: () => h.kvStore.get(AUTOPILOT_KV_KEY) as { lastServed?: Record<string, number>; starts: Record<string, number[]> },
+    };
+    return f;
+  }
+
+  it('three boards with approved cards and room for one start per evaluation: A, B, C, A, B, C', async () => {
+    for (const finishing of [false, true]) {
+      const f = fleet(['A', 'B', 'C']);
+      await f.enable('A', 'B', 'C');
+      expect(f.order()).toEqual(['A']);
+      for (let i = 0; i < 5; i++) {
+        // With the agents still running and with them done: the turn order is the same.
+        if (finishing) f.finish();
+        await f.next();
+      }
+      expect(f.order()).toEqual(['A', 'B', 'C', 'A', 'B', 'C']);
+      expect(Object.keys(f.state().lastServed ?? {}).sort()).toEqual(['A', 'B', 'C']);
+    }
+  });
+
+  it('a board switched on at noon alternates with one that had 3 starts this morning (it does not take every start until it has 3)', async () => {
+    const f = fleet(['A', 'B'], 8);
+    f.h.clock.now = new Date(2026, 11, 1, 8, 0, 0).getTime();
+    await f.enable('A');
+    await f.next();
+    await f.next();
+    expect(f.order()).toEqual(['A', 'A', 'A']);
+    f.finish();
+    f.h.clock.now = new Date(2026, 11, 1, 12, 0, 0).getTime();
+    await f.enable('B');
+    for (let i = 0; i < 4; i++) {
+      f.finish();
+      await f.next();
+    }
+    expect(f.order()).toEqual(['A', 'A', 'A', 'B', 'A', 'B', 'A', 'B']);
+  });
+
+  it('the board with no running Autopilot agent starts before one that has some, whatever their last start', async () => {
+    const f = fleet(['A', 'B']);
+    await f.enable('A', 'B');
+    await f.next();
+    expect(f.order()).toEqual(['A', 'B']);
+    // A was served longest ago, but its agent still works; B's is done.
+    f.h.live.find((a) => f.h.specs[a.id]?.autopilot?.boardId === 'B')!.status = 'done';
+    await f.next();
+    expect(f.order()).toEqual(['A', 'B', 'B']);
+    expect((await f.statusOf('A')).running).toBe(1);
+  });
+
+  it.each(['nothing_eligible', 'main_failing', 'untrusted', 'daily_cap'] as const)(
+    'a board that holds (%s) is skipped, keeps its place, and goes before the boards served after it once it can start again',
+    async (reason) => {
+      const f = fleet(['A', 'B', 'C']);
+      await f.enable('A', 'B', 'C');
+      await f.next();
+      await f.next();
+      expect(f.order()).toEqual(['A', 'B', 'C']);
+      if (reason === 'nothing_eligible') for (const k of [...f.approvals.keys()]) if (k.startsWith('B/')) f.approvals.delete(k);
+      if (reason === 'main_failing') f.failing.add('p-B');
+      if (reason === 'untrusted') f.projects.get('p-B')!.trusted = false;
+      if (reason === 'daily_cap') {
+        // B started 3 times today (and the cap is 3): after a restart, from the saved state.
+        f.h.settings.agents.autopilot.startsPerDay = 3;
+        const saved = f.state();
+        saved.starts.B = [...saved.starts.B!, f.h.clock.now - 2, f.h.clock.now - 1];
+        f.svc = new AutopilotService(f.h.deps);
+      }
+      f.finish();
+      await f.next();
+      f.finish();
+      await f.next();
+      expect(f.order()).toEqual(['A', 'B', 'C', 'A', 'C']);
+      expect((await f.statusOf('B')).holding).toBe(reason);
+      if (reason === 'nothing_eligible') f.approveAll('B');
+      if (reason === 'main_failing') f.failing.delete('p-B');
+      if (reason === 'untrusted') f.projects.get('p-B')!.trusted = true;
+      if (reason === 'daily_cap') f.h.clock.now = new Date(2026, 11, 2, 9, 0, 0).getTime();
+      f.finish();
+      await f.next();
+      f.finish();
+      await f.next();
+      expect(f.order()).toEqual(['A', 'B', 'C', 'A', 'C', 'B', 'A']);
+    },
+  );
+
+  it('a fixer of a failing main starts first, and its start counts as its board being served', async () => {
+    const f = fleet(['A', 'B']);
+    await f.enable('B', 'A');
+    await f.next();
+    expect(f.order()).toEqual(['B', 'A']);
+    // Main fails on B's project: oIDE's fixer card waits at the top of B's queue, approved by the setting.
+    const b = f.boards.get('B')!;
+    b.board = applyBoardOps(b.board, [{ op: 'add_card', title: 'Fix main: Build fails', column: 'Approved' }], { author: 'oide', newId }).board;
+    const fixCard = b.board.cards.find((c) => c.title === 'Fix main: Build fails')!;
+    let spent = false;
+    f.h.deps.mainFix = {
+      fixerFor: (p, id) => (p === 'p-B' && id === 'B' && !spent ? { cardId: fixCard.id, hash: cardContentHash(fixCard), at: T0 } : undefined),
+      spend: () => (spent = true),
+      started: () => undefined,
+      startFailed: () => undefined,
+      status: () => undefined,
+    };
+    f.failing.add('p-B');
+    // B was served before A, and both hold one slot; still the fixer goes first.
+    await f.next();
+    expect(f.order()).toEqual(['B', 'A', 'B']);
+    expect(f.h.spawned[2]!.autopilot).toMatchObject({ boardId: 'B', cardId: fixCard.id, mainFix: true });
+    expect(f.state().lastServed!.B).toBe(f.h.clock.now);
+    // Main passes again and nothing runs: A (served before the fixer) has its turn, not B.
+    f.failing.delete('p-B');
+    f.finish();
+    await f.next();
+    expect(f.order()).toEqual(['B', 'A', 'B', 'A']);
+  });
+
+  it('an Autopilot state saved without lastServed loads as before; a deleted board loses its place', async () => {
+    const f = fleet(['A', 'B']);
+    f.h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['A', 'B'], confirmed: ['A', 'B'], paused: false, starts: { A: [T0 - 120_000] }, lastStart: {} });
+    f.svc = new AutopilotService(f.h.deps);
+    expect(f.svc.watches('A') && f.svc.watches('B')).toBe(true);
+    await f.svc.evaluate();
+    await f.next();
+    expect(f.order()).toEqual(['A', 'B']);
+    expect(Object.keys(f.state().lastServed!).sort()).toEqual(['A', 'B']);
+    f.boards.delete('B');
+    await f.next();
+    expect(f.state().lastServed).toEqual({ A: f.h.clock.now });
+  });
+});

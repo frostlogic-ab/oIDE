@@ -71,6 +71,9 @@ test('edit a doc artifact in Monaco and save it as version 2', async () => {
   await editor.click();
   await page.keyboard.press(DOC_END);
   await page.keyboard.type('# Retry policy\n\nBack off with **jitter**.\n');
+  // Every key is in the editor before the view switches (SourceEditor once wrote a render's stale
+  // value back over keys typed meanwhile, which lost the end of this line on the macOS runner).
+  await expect(editor).toContainText('jitter');
   await expect(viewer.getByText('Unsaved changes')).toBeVisible();
   // The preview shows the unsaved draft.
   await viewer.getByRole('radio', { name: 'Preview' }).click();
