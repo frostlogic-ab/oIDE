@@ -687,6 +687,25 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/ACME|Secret|claude|Main/);
   });
 
+  it('artifact_exported: the format only, once something left oIDE (never the design, page or path)', () => {
+    const { o, events } = make();
+    o.command('artifacts.export', { id: 'SecretId', format: 'png', width: 768, height: 900 }, { status: 'saved', name: 'Secret.png' });
+    o.command('artifacts.export', { id: 'SecretId', format: 'png', fullPage: true, page: 'pages/Secret.html' }, { status: 'saved', name: 'Secret.png' });
+    o.command('artifacts.export', { id: 'SecretId', format: 'pdf', fullPage: true }, { status: 'saved', name: 'Secret.pdf' });
+    o.command('artifacts.export', { id: 'SecretId', format: 'clipboard' }, { status: 'copied' });
+    o.command('artifacts.export', { id: 'SecretId', format: 'files' }, { status: 'saved', name: 'Secret (2)', files: 3 });
+    o.command('artifacts.export', { id: 'SecretId', format: 'png' }, { status: 'cancelled' });
+    o.command('artifacts.export', { id: 'SecretId', format: 'bogus' }, { status: 'saved', name: 'x' });
+    expect(events).toEqual([
+      { name: 'artifact_exported', props: { format: 'png' } },
+      { name: 'artifact_exported', props: { format: 'png_full_page' } },
+      { name: 'artifact_exported', props: { format: 'pdf' } },
+      { name: 'artifact_exported', props: { format: 'clipboard' } },
+      { name: 'artifact_exported', props: { format: 'files' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret/);
+  });
+
   it('artifact_import_refused covers file and link imports (bad paths, bad links)', () => {
     const { o, events } = make();
     o.commandFailed('artifacts.importFiles', { code: 'invalid_input', reason: 'bad_path' });

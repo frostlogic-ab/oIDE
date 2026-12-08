@@ -52,6 +52,23 @@ export function isSafeArtifactPath(p: string): boolean {
 export const ArtifactPath = z.string().refine(isSafeArtifactPath, 'Not a valid file path inside an artifact');
 export type ArtifactPath = z.infer<typeof ArtifactPath>;
 
+/* ------------------------------------------------------------------ export (a design's More actions) */
+
+/** `png` and `pdf`: a file the user names in the save dialog; `clipboard`: a PNG on the clipboard; `files`: every file into a folder. */
+export const ArtifactExportFormat = z.enum(['png', 'pdf', 'clipboard', 'files']);
+export type ArtifactExportFormat = z.infer<typeof ArtifactExportFormat>;
+
+/** The page size an export renders at, in CSS pixels; a full-page render grows to the page's height, at most `fullPageHeight`. */
+export const ARTIFACT_EXPORT_LIMITS = {
+  minWidth: 240,
+  maxWidth: 3840,
+  minHeight: 200,
+  maxHeight: 4000,
+  fullPageHeight: 16_000,
+  defaultWidth: 1280,
+  defaultHeight: 800,
+} as const;
+
 /* ------------------------------------------------------------------ design rules */
 
 /**
