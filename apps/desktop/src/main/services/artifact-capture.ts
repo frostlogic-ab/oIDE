@@ -1,12 +1,13 @@
 import { HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactFile, type ArtifactMeta } from '@oide/protocol';
-import { ARTIFACT_SCHEME } from './artifact-scheme.js';
+import { ARTIFACT_SCHEME, withoutSourceMap } from './artifact-scheme.js';
 
 /**
  * `artifact_capture` (ADR 0041, amendment 2026-12-08): which page of which design an artifact agent may
  * capture. The artifact is never taken from the agent: it is the one the agent was started for (its
  * spec's `artifactId`, set by main), and only a design. The agent names at most a file path of the
  * design's current version; the URL is built here as `oide-artifact://<own id>/<page>`, so a capture
- * can never show another artifact, a past version or oIDE's own files.
+ * can never show another artifact, a past version or oIDE's own files. A capture is a picture: the
+ * page is served without the source map (`?oide-map=off`, ADR 0046).
  */
 
 export interface OwnDesignDeps {
@@ -42,13 +43,16 @@ export const DESIGN_PAGE = /\.(?:html?|svg)$/i;
 export async function ownDesignPageUrl(deps: OwnDesignDeps, agentId: string, page?: string): Promise<string> {
   const meta = ownDesign(deps, agentId);
   if (!meta) throw new Error('artifact_capture is only for the agent of a design: you are not one.');
-  return designPageUrl(deps, meta, page);
+  // A capture is a picture: served without the source map (ADR 0046).
+  return withoutSourceMap(await designPageUrl(deps, meta, page));
 }
 
 /**
  * The `oide-artifact://` URL of a page of a design main already chose (`artifact_capture`'s own
- * design, or Review's design linked on the agent's card): the entry when `page` is left out (or names
- * the entry), else an HTML or SVG file of its current version. Throws with a reason.
+ * design, Review's design linked on the agent's card, a page of the design canvas): the entry when
+ * `page` is left out (or names the entry), else an HTML or SVG file of its current version. Throws with
+ * a reason. The page carries the source map (ADR 0046); callers that only take a picture add
+ * `withoutSourceMap`.
  */
 export async function designPageUrl(deps: Pick<OwnDesignDeps, 'files' | 'previewUrl'>, meta: ArtifactMeta, page?: string): Promise<string> {
   if (page === undefined || page === meta.entry || (page === HTML_DESIGN_ENTRY && isEntryPage(deps, meta))) return deps.previewUrl(meta);

@@ -603,6 +603,9 @@ export function titleFromContent(kind: ArtifactKind, content: string): string | 
  * only messages from that frame's window that parse here, and uses them only to fill a feedback note
  * the user writes and chooses to send.
  */
+/** Whether a preview page carries the source map (ADR 0046), as its picker reports it. */
+export const PreviewSourceMap = z.enum(['on', 'off', 'too-large']);
+export type PreviewSourceMap = z.infer<typeof PreviewSourceMap>;
 const PickRect = z.object({ x: z.number().finite(), y: z.number().finite(), w: z.number().finite().nonnegative(), h: z.number().finite().nonnegative() });
 export const PreviewPicked = z.object({
   type: z.literal('oide-picked'),
@@ -616,6 +619,14 @@ export const PreviewPicked = z.object({
   /** The element's box in the frame's viewport, and the viewport's size, in CSS pixels. */
   rect: PickRect,
   viewport: z.object({ w: z.number().finite().positive(), h: z.number().finite().positive() }),
+  /**
+   * Where the element comes from (ADR 0046): `<path>:<offset>` in an HTML page, `<file>:<line>:<column>`
+   * in a React design. Absent when the page carries no source map. Untrusted: main checks it against
+   * the file (`locateSource`) before any edit.
+   */
+  src: z.string().max(600).optional(),
+  /** How many elements in the page share `src` (a React element made in a loop: editing it edits all). */
+  instances: z.number().int().positive().max(1_000_000).optional(),
 });
 export type PreviewPicked = z.infer<typeof PreviewPicked>;
 
@@ -714,6 +725,10 @@ export const PreviewSelected = z.object({
   path: z.array(PreviewSelectCrumb).max(12).default([]),
   /** Where Shift+Enter, Enter, Shift+Tab and Tab can go from here. */
   nav: z.object({ parent: z.boolean(), child: z.boolean(), prev: z.boolean(), next: z.boolean() }),
+  /** Where the element comes from (ADR 0046), as on `oide-picked`; absent when the page carries no source map. */
+  src: z.string().max(600).optional(),
+  /** How many elements in the page share `src` (a React element made in a loop: editing it edits all). */
+  instances: z.number().int().positive().max(1_000_000).optional(),
 });
 export type PreviewSelected = z.infer<typeof PreviewSelected>;
 /**
@@ -736,7 +751,12 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   /** Esc pressed inside the frame while picking or selecting. */
   z.object({ type: z.literal('oide-pick-cancel') }),
   /** The picker loaded (sent on each page load, so the screen re-sends the pick mode and the pins). */
-  z.object({ type: z.literal('oide-picker-ready'), page: z.string().max(500).default('') }),
+  z.object({
+    type: z.literal('oide-picker-ready'),
+    page: z.string().max(500).default(''),
+    /** Whether the page carries the source map (ADR 0046); `too-large` pages are served without it, so direct editing is off. */
+    map: PreviewSourceMap.optional(),
+  }),
   PreviewSelected,
   PreviewMeasure,
   /** Alt released, or the pointer left the element measured to. */
