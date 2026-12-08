@@ -175,6 +175,20 @@ export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
   send({ type: 'event', name: 'design_styles_action', props: { action } });
 }
 
+/** The Design panel's sections (direct edits). */
+export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity';
+
+/**
+ * Design panel direct edits leaving the pending list: saved, discarded, or sent to the agent as a
+ * request; one event per section with how many edits (bucketed). Never the values, elements or design.
+ */
+export function trackDesignEdit(outcome: 'saved' | 'discarded' | 'via_agent', sections: Partial<Record<DesignEditSection, number>>): void {
+  if (!usageOn()) return;
+  for (const [section, n] of Object.entries(sections) as Array<[DesignEditSection, number]>) {
+    if (n > 0) send({ type: 'event', name: 'design_edit', props: { section, outcome, count: countBucket(n) } });
+  }
+}
+
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */
 export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_review' | 'done' | 'none', cards: number): void {
   if (!usageOn()) return;

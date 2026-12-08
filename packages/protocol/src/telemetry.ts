@@ -1142,6 +1142,16 @@ export const TELEMETRY_EVENTS = {
       "Do people use a design's Styles tab (Design panel) to change a variable once for every page, or to turn a colour written out across the files into a variable?",
     props: z.object({ action: z.enum(['edit_var', 'make_var']) }),
   }),
+  design_edit: def({
+    from: 'renderer',
+    question:
+      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout), which sections do they use, and do the edits get saved, discarded or sent to the agent as a request (an element the source map can't edit)? Never the values, the elements or the design.",
+    props: z.object({
+      section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity']),
+      outcome: z.enum(['saved', 'discarded', 'via_agent']),
+      count: CountBucket,
+    }),
+  }),
   board_changed: def({
     from: 'main',
     question:
