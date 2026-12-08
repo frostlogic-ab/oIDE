@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -23,6 +24,10 @@ import { cleanup, makeRepo, tempDir, waitFor } from '../integration/harness.js';
  * A repo design follows oIDE's own docs/wiki/pages/design-system.md; its artifact agent is asked for a
  * settings page. The transcript must show the file read before the first write, and the page must use the
  * listed colours. Writes the transcript and the page to $OIDE_REAL_CLI_OUT (default: a temp dir).
+ *
+ * Write them from the project… runs on a local clone of oIDE itself (this checkout's HEAD): the doc its agent
+ * writes must list the accent #7AA2F7 and the ground #0E1013, each with a source file that holds it.
+ * Only that case: add `-t "Write them from the project"`.
  */
 
 const enabled = Boolean(process.env.OIDE_REAL_CLI);
@@ -112,6 +117,55 @@ describe.skipIf(!enabled)('Design rules with the real claude CLI (opt-in)', () =
     console.log(`[oide] transcript: ${join(outDir, 'real-design-rules-log.txt')}`);
     cleanup(...dirs);
   });
+
+  it('Write them from the project… on oIDE itself: the doc lists the accent and the ground with their source files', async () => {
+    const repo = tempDir('oide-real-self-');
+    execFileSync('git', ['clone', '--quiet', '--no-hardlinks', join(here, '..', '..'), repo]);
+    openable.push(repo);
+    const userData = tempDir('oide-real-data-');
+    dirs.push(repo, userData);
+
+    const h = await start(userData);
+    expect((await h.call('cli.detect', undefined)).found).toBe(true);
+    const project = (await h.call('projects.open', { path: repo }))!;
+    const { doc, agent } = await h.call('artifacts.writeDesignRules', { projectId: project.id });
+    note('write design rules', { doc: doc.id, agent: agent.id });
+    expect((await h.call('settings.projectDesignRules', { projectId: project.id })).rules).toEqual({ source: 'artifact', artifactId: doc.id });
+
+    const answered = new Set<string>();
+    const end = await waitFor(
+      async () => {
+        const a = (await h.call('agents.list', undefined)).find((x) => x.id === agent.id) as AgentSummary | undefined;
+        if (!a) return undefined;
+        const req = a.pendingPermission;
+        if (a.status === 'needs-permission' && req && !answered.has(req.requestId)) {
+          answered.add(req.requestId);
+          note('permission', { tool: req.toolName, input: JSON.stringify(req.input).slice(0, 300) });
+          await h.call('agents.answerPermission', { agentId: agent.id, answer: { requestId: req.requestId, behavior: 'allow' } });
+          return undefined;
+        }
+        return !WORKING.has(a.status) && a.status !== 'needs-permission' ? a : undefined;
+      },
+      'the turn to end',
+      1_500_000,
+    );
+    note('turn end', { status: end.status, error: end.error });
+    note('events', (await h.call('agents.events', { agentId: agent.id, limit: 5000 })).map(brief));
+
+    const text = (await h.call('artifacts.get', { id: doc.id })).content;
+    writeFileSync(join(outDir, 'design-rules.md'), text);
+    // Each colour sits on a line that names a project file (in backticks) which really holds it.
+    for (const hex of ['#7AA2F7', '#0E1013']) {
+      const lines = text.split('\n').filter((l) => l.toUpperCase().includes(hex));
+      const sources = lines.flatMap((l) => [...l.matchAll(/`([\w@./-]+\.[a-z]+)(?::\d+)?`/gi)].map((m) => m[1]!));
+      const real = sources.filter((f) => existsSync(join(repo, f)) && readFileSync(join(repo, f), 'utf8').toUpperCase().includes(hex));
+      note('colour', { hex, lines: lines.length, sources, real });
+      expect(real.length, `${hex} with a source file that holds it`).toBeGreaterThan(0);
+    }
+
+    await h.call('agents.stop', { agentId: agent.id }).catch(() => undefined);
+    await h.close();
+  }, 1_600_000);
 
   it('a design that follows design-system.md: the agent reads it first, and the settings page uses its colours', async () => {
     const repo = makeRepo();
