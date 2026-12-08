@@ -8,7 +8,7 @@ import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
 import { closedCards } from '../services/board-follow.js';
 import { liveOnCard } from '../services/card-changes.js';
-import { designRulesInfo, isMarkdownPath } from '../services/design-rules.js';
+import { designRulesInfo, isMarkdownPath, writeDesignRules } from '../services/design-rules.js';
 import { listCheckoutFiles } from '../services/file-search.js';
 
 const OK = { ok: true as const };
@@ -67,8 +67,27 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     const project = projectId ? s.projects.require(projectId) : undefined;
     const max = 500;
     const files = project ? (await listCheckoutFiles(project.path).catch(() => ({ paths: [] as string[] }))).paths.filter(isMarkdownPath).sort() : [];
-    return { docs: docs.map((d) => ({ id: d.id, title: d.title })), files: files.slice(0, max), truncated: files.length > max };
+    return { docs: docs.map((d) => ({ id: d.id, title: d.title })), files: files.slice(0, max), truncated: files.length > max, ...(project ? { projectTrusted: project.trusted } : {}) };
   });
+  // Write them from the project…: a repo doc set as the project's default, written by its agent from the project's code.
+  router.register('artifacts.writeDesignRules', ({ projectId, designId }) =>
+    writeDesignRules(
+      {
+        project: (id) => s.projects.get(id),
+        metaOf: (id) => a.metaOf(id),
+        saveConfig: (path, patch) => s.store.settings.saveProjectConfig(path, patch),
+        createDoc: async ({ title, projectId: pid, content }) => {
+          const meta = await wrap(a.create({ title, kind: 'doc', location: 'repo', projectId: pid, content }));
+          registerRoot(meta);
+          return meta;
+        },
+        deleteDoc: (id) => a.delete(id),
+        startAgent: (input) => s.artifactAgents.start(input),
+        setDesignRules: (id, rules) => wrap(a.setDesignRules(id, rules)),
+      },
+      { projectId, ...(designId ? { designId } : {}) },
+    ),
+  );
   router.register('artifacts.delete', async ({ id }) => {
     // A running retrieval stops first, so its agent does not hand files to an artifact that is gone.
     if (metaOf(id).retrieval?.status === 'retrieving') await s.retrieval.cancel(id).catch(() => undefined);

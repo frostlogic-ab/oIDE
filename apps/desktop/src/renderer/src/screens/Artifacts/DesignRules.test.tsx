@@ -37,6 +37,37 @@ describe('Agent panel › Design rules', () => {
     expect(within(bar).queryByText(/default/)).toBeNull();
   });
 
+  it('Write them from the project…: creates the doc, starts its agent and makes it the default this design follows', async () => {
+    const { invoke } = await setupMockApp();
+    render(<DesignRulesBar meta={await metaOf('art-main-v2')} />);
+    const bar = await screen.findByRole('group', { name: 'Design rules' });
+    await within(bar).findByText('Follows design-system.md');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Change design rules' }));
+    const dialog = await screen.findByRole('dialog');
+    const write = await within(dialog).findByRole('button', { name: /Write them from the project/ });
+    await waitFor(() => expect((write as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(write);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.writeDesignRules', { projectId: 'oide', designId: 'art-main-v2' }));
+    // The design now follows the new doc as the project default (main's tests cover the agent and its goal).
+    await within(bar).findByText('Follows Design rules');
+    expect(within(bar).getByText('· default')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('Write them from the project… is disabled with the reason when the design has no project', async () => {
+    await setupMockApp();
+    const { projectId: _p, ...meta } = await metaOf('art-main-v2');
+    void _p;
+    render(<DesignRulesBar meta={meta} />);
+    const bar = await screen.findByRole('group', { name: 'Design rules' });
+    fireEvent.click(await within(bar).findByRole('button', { name: 'Change design rules' }));
+    const dialog = await screen.findByRole('dialog');
+    const write = await within(dialog).findByRole('button', { name: /Write them from the project/ });
+    expect((write as HTMLButtonElement).disabled).toBe(true);
+    expect(write.getAttribute('aria-describedby')).toBeTruthy();
+    expect(document.getElementById(write.getAttribute('aria-describedby')!)?.textContent).toMatch(/belongs to no project/);
+  });
+
   it('is not shown for other kinds', async () => {
     await setupMockApp();
     const { container } = render(<DesignRulesBar meta={await metaOf('art-manifest-rfc')} />);

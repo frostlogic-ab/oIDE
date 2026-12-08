@@ -301,6 +301,9 @@ numbers only (`ratio`/`need`, `w`/`h`, `viewport`/`by`): the renderer words it (
 the page cannot put prose of its own into a comment. `{ type: 'oide-highlight', selector }` outlines one
 element and scrolls it into view (`null` clears it). The result is accepted only from the frame's own
 window, for the `id` of the check that is pending, when it parses with `PreviewCheckResult`.
+`{ type: 'oide-set-vars', vars: [{ name, value }] }` (the Design panel's Styles, [screen-artifacts.md](screen-artifacts.md#styles-and-variables))
+sets custom properties on the page's root as a live preview of an edit (`--name` only, at most 200, values
+up to 200 characters without `; { } < >`; `null` removes one); it posts nothing back.
 
 **Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
 `services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit
@@ -486,15 +489,30 @@ once, per design or per project, never repeated in every message.
   Antigravity and Codex artifact agents, which get no such rule, the line gives the file's absolute path,
   says it is outside the agent's working folder and that the read may ask the user, and asks it not to
   change the file. Every artifact agent gets the line. A change applies from the agent's next launch.
+- <a id="write-them-from-the-project"></a>**Write them from the project…** (the picker,
+  `artifacts.writeDesignRules { projectId, designId? }`, `writeDesignRules` in `services/design-rules.ts`):
+  most projects keep their real rules in code, so an agent writes them down. For a trusted project (else
+  `forbidden`; a design of another project is `invalid_input`; both before anything is created) main creates a
+  doc "Design rules" in the project's repo location (a placeholder first version), sets it as the project's
+  default (`saveProjectDesignRules`, shared with `settings.saveProjectDesignRules`), and starts its doc agent
+  (`ArtifactAgentService.start`) with `WRITE_DESIGN_RULES_GOAL` as its first message: read the Tailwind config,
+  CSS custom properties, theme and token files and the shared UI components (read only, through the artifact
+  agent's project-folder rules); write Colours (name and hex value), Type, Spacing, Radii, Shadows and
+  Components (how to use each), each value with the file it came from as a project-relative path, and nothing
+  it did not find. With `designId` that design's own choice is cleared, so it follows the new default. If the
+  agent cannot start, the doc is deleted and the previous default put back. Designs follow the doc as the
+  agent fills it in (each new launch reads its latest version).
 - **UI**: the Agent panel's Design rules row ([screen-artifacts](screen-artifacts.md#design-rules)) and
   Settings › Projects › Designs ([screen-settings](screen-settings.md)).
-- **Telemetry**: `artifact_design_rules_set` (`source`, `project_default`), never the path or the doc.
+- **Telemetry**: `artifact_design_rules_set` (`source` artifact, project_file, generated or none,
+  `project_default`), never the path or the doc.
 
 Tests: `packages/store/test/artifacts-editing.test.ts` (round trip through `artifact.json` and rescan, paths
 outside the project refused), `packages/agent-core/src/args.test.ts` (the contract line),
 `apps/desktop/src/main/services/design-rules.test.ts` (the project default, None, a deleted doc, an untrusted
-project), `test/integration/design-rules.test.ts` (the default through IPC: files inside the project, repo docs
-only), `apps/desktop/src/renderer/src/screens/Artifacts/DesignRules.test.tsx`. With the user's real CLI (opt-in,
+project; Write them from the project…: the doc, the agent's goal, the default, the rollback),
+`test/integration/design-rules.test.ts` (the default through IPC: files inside the project, repo docs
+only; Write them from the project… with fake-claude), `apps/desktop/src/renderer/src/screens/Artifacts/DesignRules.test.tsx`. With the user's real CLI (opt-in,
 it uses the plan): `test/conformance/real-design-rules.test.ts` starts an artifact agent on a design that follows
 `docs/wiki/pages/design-system.md`, asks for a settings page, and checks the transcript reads the file before
 the first write and the page uses its colours.

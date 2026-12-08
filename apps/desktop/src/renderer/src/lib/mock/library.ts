@@ -906,7 +906,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     }, 1500);
   };
 
-  return {
+  const handlers: ParsedHandlers = {
     'artifacts.planBoard': ({ id, projectId, goal, attachments, mode, model }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a kanban board.`);
@@ -1064,6 +1064,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       docs: [...artifacts.values()].filter((x) => x.meta.kind === 'doc' && (!repoOnly || (x.meta.location === 'repo' && x.meta.projectId === projectId))).map((x) => ({ id: x.meta.id, title: x.meta.title })),
       files: projectId ? [...MOCK_MARKDOWN] : [],
       truncated: false,
+      ...(projectId ? { projectTrusted: projects.find((x) => x.id === projectId)?.trusted ?? false } : {}),
     }),
     'artifacts.boardApply': ({ id, ops, seen, images }) => {
       const a = getArt(id);
@@ -1525,4 +1526,14 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       return { ...p, trusted };
     },
   };
+  // As main (services/design-rules.ts › writeDesignRules): a repo doc set as the default, its agent started with the goal.
+  handlers['artifacts.writeDesignRules'] = async ({ projectId, designId }) => {
+    if (!projects.find((x) => x.id === projectId)?.trusted) fail('forbidden', 'Trust this project first: its default design rules are saved in its .oide/config.json.');
+    const doc = handlers['artifacts.create']!({ title: 'Design rules', kind: 'doc', projectId, location: 'repo', content: "# Design rules\n\nBeing written from the project's code by this doc's agent.\n" }) as ArtifactMeta;
+    projectDesignRules.set(projectId, { source: 'artifact', artifactId: doc.id });
+    const agent = await handlers['artifacts.startAgent']!({ id: doc.id, projectId, text: "Write this doc as the project's design rules, taken from the project's own code." });
+    if (designId) await handlers['artifacts.setDesignRules']!({ id: designId, rules: null });
+    return { doc, agent };
+  };
+  return handlers;
 }

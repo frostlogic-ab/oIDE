@@ -72,6 +72,9 @@ export const NET_SOURCE = String.raw`(function () {
  *   from the parent: `{ type: 'oide-select-nav', to }`). With a selection, holding Alt over another
  *   element draws red distance lines and posts `oide-measure` (the distances); `oide-measure-end` when
  *   Alt is released. Esc posts `oide-pick-cancel`; V / C post `oide-tool` to switch tools.
+ * - `{ type: 'oide-set-vars', vars: [{ name, value }] }` (Design panel › Styles): sets custom properties
+ *   (`--name` only, at most 200, values up to 200 characters without `; { } < >`) on the page's root
+ *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
  * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
  *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
@@ -571,6 +574,15 @@ export const PICKER_SOURCE = String.raw`(function () {
     place(flash, flashEl, 3);
   }
 
+  function setVars(list) {
+    var root = document.documentElement;
+    list.slice(0, 200).forEach(function (v) {
+      if (!v || typeof v.name !== 'string' || !/^--[A-Za-z0-9_-]{1,100}$/.test(v.name)) return;
+      if (v.value === null) root.style.removeProperty(v.name);
+      else if (typeof v.value === 'string' && v.value.length <= 200 && !/[;{}<>]/.test(v.value)) root.style.setProperty(v.name, v.value);
+    });
+  }
+
   window.addEventListener('message', function (e) {
     if (e.source !== host) return;
     var d = e.data;
@@ -586,6 +598,7 @@ export const PICKER_SOURCE = String.raw`(function () {
       var res = runCheck();
       post({ type: 'oide-check-result', id: id, page: page(), findings: res.findings, truncated: res.truncated, viewport: { w: res.vw, h: window.innerHeight || 1 } });
     } else if (d.type === 'oide-highlight') highlight(d.selector);
+    else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
   });
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('pointerdown', swallow, true);
