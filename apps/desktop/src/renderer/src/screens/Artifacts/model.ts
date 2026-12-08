@@ -673,3 +673,596 @@ export function findingCounts(findings: readonly DesignCheckFinding[]): Record<D
   for (const f of findings) out[f.rule]++;
   return out;
 }
+
+/* ------------------------------------------------------------------ styles and variables */
+
+/** A text file of a design, as the Styles tab reads it (`artifacts.readFile`, UTF-8). */
+export interface StyleFile {
+  path: string;
+  text: string;
+}
+
+/** Where a value sits in a file: `[start, end)` offsets into its text. */
+export interface StyleRange {
+  path: string;
+  start: number;
+  end: number;
+}
+
+/** A custom property declared on `:root`, every place it is declared, and how often `var()` uses it. */
+export interface CssVariable {
+  /** `--accent`. */
+  name: string;
+  /** The first declaration's value. */
+  value: string;
+  decls: Array<StyleRange & { value: string }>;
+  uses: number;
+}
+
+/** A colour written out (hex, rgb(), hsl()) in the design's HTML, CSS or JSX, grouped by its hex. */
+export interface RawColour {
+  /** `#7AA2F7` (`#RRGGBBAA` when not opaque): the group, and the value a new variable gets. */
+  key: string;
+  count: number;
+  /** Per file, most uses first. */
+  files: Array<{ path: string; count: number }>;
+  occurrences: Array<StyleRange & { literal: string }>;
+}
+
+/** A distinct font family / size / weight / line-height combination and how many rules set it. */
+export interface TextStyle {
+  key: string;
+  family?: string;
+  size?: string;
+  weight?: string;
+  lineHeight?: string;
+  count: number;
+}
+
+export interface ValueCount {
+  value: string;
+  count: number;
+}
+
+/** Everything the Styles tab shows: the `:root` variables, raw colours, text styles, spacing and radii. */
+export interface DesignStyles {
+  vars: CssVariable[];
+  colours: RawColour[];
+  textStyles: TextStyle[];
+  spacing: ValueCount[];
+  radii: ValueCount[];
+}
+
+const SHEET_FILE = /\.(css|scss|less)$/i;
+const MARKUP_FILE = /\.(html?|svg)$/i;
+const SCRIPT_FILE = /\.(jsx|tsx|js|mjs|ts)$/i;
+/** The files the Styles tab reads: pages, stylesheets and components. */
+export function isStyleSourcePath(path: string): boolean {
+  return SHEET_FILE.test(path) || MARKUP_FILE.test(path) || SCRIPT_FILE.test(path);
+}
+
+const hex2 = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0').toUpperCase();
+
+/**
+ * A colour literal as its group key: `#fff`, `#FFFFFF`, `rgb(255 255 255)` and `hsl(0 0% 100%)` are all
+ * `#FFFFFF`; an alpha below 1 adds a byte. Null for what is not a colour this reads (named colours,
+ * `rgb(var(--x))`, templates).
+ */
+export function colourKey(literal: string): string | null {
+  const v = literal.trim();
+  const h = /^#([0-9a-f]{3,8})$/i.exec(v)?.[1];
+  if (h) {
+    if (![3, 4, 6, 8].includes(h.length)) return null;
+    const full = (h.length <= 4 ? [...h].map((c) => c + c).join('') : h).toUpperCase();
+    return `#${full.length === 8 && full.endsWith('FF') ? full.slice(0, 6) : full}`;
+  }
+  const alpha = (a: string | undefined, pct: string | undefined) => {
+    if (a === undefined) return '';
+    const n = Math.max(0, Math.min(1, Number(a) / (pct ? 100 : 1)));
+    return Number.isFinite(n) && n < 1 ? hex2(n * 255) : '';
+  };
+  const rgb = /^rgba?\(\s*([\d.]+)(?:\s*,\s*|\s+)([\d.]+)(?:\s*,\s*|\s+)([\d.]+)\s*(?:[,/]\s*([\d.]+)(%?)\s*)?\)$/i.exec(v);
+  if (rgb) return `#${hex2(Number(rgb[1]))}${hex2(Number(rgb[2]))}${hex2(Number(rgb[3]))}${alpha(rgb[4], rgb[5])}`;
+  const hsl = /^hsla?\(\s*(-?[\d.]+)(?:deg)?(?:\s*,\s*|\s+)([\d.]+)%(?:\s*,\s*|\s+)([\d.]+)%\s*(?:[,/]\s*([\d.]+)(%?)\s*)?\)$/i.exec(v);
+  if (hsl) {
+    const hue = (((Number(hsl[1]) % 360) + 360) % 360) / 360;
+    const s = Math.min(1, Number(hsl[2]) / 100);
+    const l = Math.min(1, Number(hsl[3]) / 100);
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const ch = (t: number) => {
+      const x = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
+      const c = x < 1 / 6 ? p + (q - p) * 6 * x : x < 1 / 2 ? q : x < 2 / 3 ? p + (q - p) * (2 / 3 - x) * 6 : p;
+      return c * 255;
+    };
+    return `#${hex2(ch(hue + 1 / 3))}${hex2(ch(hue))}${hex2(ch(hue - 1 / 3))}${alpha(hsl[4], hsl[5])}`;
+  }
+  return null;
+}
+
+/** A colour literal inside a CSS value or a script: hex (not an id, an entity or part of a word), rgb(), hsl(). */
+const COLOUR_RE = /(?<![\w&#-])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])|\b(?:rgba?|hsla?)\([^()]*\)/gi;
+
+interface Decl {
+  prop: string;
+  value: string;
+  /** Absolute offsets of the trimmed value. */
+  start: number;
+  end: number;
+}
+
+interface Block {
+  selector: string;
+  decls: Decl[];
+  /** Absolute offset just after the block's `{`. */
+  open: number;
+}
+
+/** Comments blanked to spaces (offsets stay the same). */
+const blankComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length));
+
+/** `prop: value; …` with absolute offsets (from `base`). */
+function parseDecls(body: string, base: number, sep = ';', lower = true): Decl[] {
+  const out: Decl[] = [];
+  let at = 0;
+  for (const part of body.split(sep)) {
+    const colon = part.indexOf(':');
+    if (colon > 0) {
+      const prop = part.slice(0, colon).trim();
+      const raw = part.slice(colon + 1);
+      const lead = raw.length - raw.trimStart().length;
+      const value = raw.trim();
+      if (prop && value && /^[-\w]+$/.test(prop)) {
+        const start = base + at + colon + 1 + lead;
+        out.push({ prop: lower ? prop.toLowerCase() : prop, value, start, end: start + value.length });
+      }
+    }
+    at += part.length + sep.length;
+  }
+  return out;
+}
+
+/** The innermost `selector { declarations }` blocks of a stylesheet (nested @media blocks included). */
+function parseBlocks(css: string, base: number): Block[] {
+  const clean = blankComments(css);
+  const out: Block[] = [];
+  const re = /([^{}]*)\{([^{}]*)\}/g;
+  for (let m = re.exec(clean); m; m = re.exec(clean)) {
+    const open = m.index + m[1]!.length + 1;
+    const selector = m[1]!.split(';').pop()!.trim();
+    out.push({ selector, decls: parseDecls(m[2]!, base + open), open: base + open });
+  }
+  return out;
+}
+
+type Region = { kind: 'sheet'; text: string; base: number } | { kind: 'inline'; text: string; base: number };
+
+/** The CSS inside a page: its `<style>` blocks and `style="…"` attributes. */
+function markupRegions(html: string): Region[] {
+  const out: Region[] = [];
+  const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+  for (let m = styleRe.exec(html); m; m = styleRe.exec(html)) out.push({ kind: 'sheet', text: m[1]!, base: m.index + m[0].indexOf('>') + 1 });
+  const attrRe = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+  for (let m = attrRe.exec(html); m; m = attrRe.exec(html)) {
+    const text = m[1] ?? m[2] ?? '';
+    out.push({ kind: 'inline', text, base: m.index + m[0].length - 1 - text.length });
+  }
+  return out;
+}
+
+const camelToKebab = (s: string) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+/** JSX `style={{ fontSize: 14, color: '#fff' }}` as declarations (numbers in px where CSS wants a length). */
+function jsxStyleDecls(text: string): Decl[][] {
+  const out: Decl[][] = [];
+  const re = /style=\{\{([^{}]*)\}\}/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    out.push(
+      parseDecls(m[1]!, m.index + m[0].indexOf('{{') + 2, ',', false).map((d) => {
+        const prop = camelToKebab(d.prop.replace(/^['"]|['"]$/g, ''));
+        let value = d.value.replace(/^['"`]|['"`]$/g, '');
+        if (/^-?[\d.]+$/.test(value) && !/^(font-weight|line-height|opacity|z-index|flex)/.test(prop)) value = value === '0' ? '0' : `${value}px`;
+        return { ...d, prop, value };
+      }),
+    );
+  }
+  return out;
+}
+
+/** `:root`, also in a list (`:root, .light`) or at the start of a template string (a React design's `<style>`). */
+const isRootSelector = (selector: string) => selector.split(',').some((s) => /(?:^|[\s`'">]):root$/.test(s.trim()));
+
+interface FileParse {
+  path: string;
+  text: string;
+  /** Declarations with the selector of their block (inline and JSX style: none) and their rule or attribute. */
+  decls: Array<Decl & { selector?: string; group: number }>;
+  /** `:root` blocks (the offset just after `{`). */
+  roots: number[];
+  script: boolean;
+}
+
+function parseFile(f: StyleFile): FileParse {
+  const decls: FileParse['decls'] = [];
+  const roots: number[] = [];
+  let group = 0;
+  const addBlocks = (blocks: Block[]) => {
+    for (const b of blocks) {
+      if (isRootSelector(b.selector)) roots.push(b.open);
+      group++;
+      for (const d of b.decls) decls.push({ ...d, selector: b.selector, group });
+    }
+  };
+  const addGroup = (ds: Decl[]) => {
+    group++;
+    for (const d of ds) decls.push({ ...d, group });
+  };
+  const script = SCRIPT_FILE.test(f.path);
+  if (SHEET_FILE.test(f.path)) addBlocks(parseBlocks(f.text, 0));
+  else if (MARKUP_FILE.test(f.path)) {
+    for (const r of markupRegions(f.text)) {
+      if (r.kind === 'sheet') addBlocks(parseBlocks(r.text, r.base));
+      else addGroup(parseDecls(blankComments(r.text), r.base));
+    }
+  } else if (script) {
+    // `:root { … }` in a template string (a React design's <style>), and inline style objects.
+    addBlocks(parseBlocks(f.text, 0).filter((b) => isRootSelector(b.selector)));
+    for (const ds of jsxStyleDecls(f.text)) addGroup(ds);
+  }
+  return { path: f.path, text: f.text, decls, roots, script };
+}
+
+/** Every colour literal the scan counts in one file: in CSS values (custom property values excluded), or anywhere in a script. */
+function colourOccurrences(p: FileParse): Array<StyleRange & { literal: string; key: string }> {
+  const out: Array<StyleRange & { literal: string; key: string }> = [];
+  const add = (literal: string, start: number) => {
+    if (/[${}]/.test(literal)) return;
+    const key = colourKey(literal);
+    if (key) out.push({ path: p.path, start, end: start + literal.length, literal, key });
+  };
+  if (p.script) {
+    const skip = p.decls.filter((d) => d.prop.startsWith('--'));
+    for (const m of p.text.matchAll(COLOUR_RE)) {
+      const at = m.index;
+      if (skip.some((d) => at >= d.start && at < d.end)) continue;
+      // `href="#add"`, `id="#bad"`: an anchor, not a colour.
+      if (/(?:href|to|id)\s*=\s*\{?\s*["'`]$/i.test(p.text.slice(Math.max(0, at - 12), at))) continue;
+      add(m[0], at);
+    }
+  } else {
+    for (const d of p.decls) {
+      if (d.prop.startsWith('--')) continue;
+      for (const m of p.text.slice(d.start, d.end).matchAll(COLOUR_RE)) add(m[0], d.start + m.index);
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+const WEIGHTS: Record<string, string> = { normal: '400', bold: '700' };
+const firstFamily = (v: string) => v.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
+const LENGTH = /^-?(?:\d+\.?\d*|\.\d+)(?:px|rem|em)$/;
+const RADIUS = /^(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%)$/;
+
+/** The `font` shorthand's parts: `600 14px/20px Inter, sans-serif`. */
+function fontShorthand(v: string): Partial<Record<'family' | 'size' | 'weight' | 'lineHeight', string>> {
+  const m = /^(?:(?:italic|oblique|normal|small-caps)\s+)*(?:(\d{3}|bold|normal)\s+)?([\d.]+(?:px|rem|em|pt|%))(?:\s*\/\s*([\d.]+(?:px|rem|em|%)?|normal))?\s+(.+)$/i.exec(v.trim());
+  if (!m) return {};
+  return { ...(m[1] ? { weight: WEIGHTS[m[1].toLowerCase()] ?? m[1] } : {}), size: m[2]!, ...(m[3] ? { lineHeight: m[3] } : {}), family: firstFamily(m[4]!) };
+}
+
+const countUp = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
+const sortedCounts = (map: Map<string, number>): ValueCount[] =>
+  [...map].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || parseFloat(a.value) - parseFloat(b.value) || a.value.localeCompare(b.value));
+
+/**
+ * Scan a design's text files for its styles (Design panel › Styles): the custom properties declared
+ * on `:root` (every declaration, and the `var()` uses), the colours written out in CSS values and
+ * scripts with how often each is used and where, the text style combinations rules set, and the
+ * spacing and radius values in use. Pure; files that are not pages, stylesheets or scripts are skipped.
+ */
+export function scanDesignStyles(files: readonly StyleFile[]): DesignStyles {
+  const parsed = files.filter((f) => isStyleSourcePath(f.path)).map(parseFile);
+  const vars = new Map<string, CssVariable>();
+  const colours = new Map<string, RawColour>();
+  const text = new Map<string, TextStyle>();
+  const spacing = new Map<string, number>();
+  const radii = new Map<string, number>();
+  for (const p of parsed) {
+    for (const d of p.decls) {
+      if (d.prop.startsWith('--') && d.selector !== undefined && isRootSelector(d.selector)) {
+        const v = vars.get(d.prop) ?? { name: d.prop, value: d.value, decls: [], uses: 0 };
+        v.decls.push({ path: p.path, start: d.start, end: d.end, value: d.value });
+        vars.set(d.prop, v);
+      }
+    }
+    for (const o of colourOccurrences(p)) {
+      const c = colours.get(o.key) ?? { key: o.key, count: 0, files: [], occurrences: [] };
+      c.count++;
+      c.occurrences.push({ path: o.path, start: o.start, end: o.end, literal: o.literal });
+      const f = c.files.find((x) => x.path === o.path);
+      if (f) f.count++;
+      else c.files.push({ path: o.path, count: 1 });
+      colours.set(o.key, c);
+    }
+    // Text styles: per rule (or style attribute), the font properties it sets together.
+    const groups = new Map<number, Decl[]>();
+    for (const d of p.decls) {
+      if (/^(font|font-family|font-size|font-weight|line-height)$/.test(d.prop)) groups.set(d.group, [...(groups.get(d.group) ?? []), d]);
+      if (/^(padding|margin|gap|row-gap|column-gap)(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/.test(d.prop))
+        for (const t of d.value.split(/\s+/)) if (LENGTH.test(t) && parseFloat(t) !== 0) countUp(spacing, t);
+      if (/^border(-(top|bottom)-(left|right))?-radius$/.test(d.prop))
+        for (const t of d.value.split(/[\s/]+/)) if (RADIUS.test(t) && parseFloat(t) !== 0) countUp(radii, t);
+    }
+    for (const ds of groups.values()) {
+      const s: Partial<Record<'family' | 'size' | 'weight' | 'lineHeight', string>> = {};
+      for (const d of ds) {
+        if (d.prop === 'font') Object.assign(s, fontShorthand(d.value));
+        else if (d.prop === 'font-family') s.family = firstFamily(d.value);
+        else if (d.prop === 'font-size') s.size = d.value;
+        else if (d.prop === 'font-weight') s.weight = WEIGHTS[d.value.toLowerCase()] ?? d.value;
+        else if (d.prop === 'line-height') s.lineHeight = d.value;
+      }
+      if (!s.size && !s.family) continue;
+      const key = [s.family ?? '', s.size ?? '', s.weight ?? '', s.lineHeight ?? ''].join('|');
+      const t = text.get(key) ?? { key, ...s, count: 0 };
+      t.count++;
+      text.set(key, t);
+    }
+  }
+  for (const p of parsed) for (const m of p.text.matchAll(/var\(\s*(--[\w-]+)/g)) {
+    const v = vars.get(m[1]!);
+    if (v) v.uses++;
+  }
+  return {
+    vars: [...vars.values()],
+    colours: [...colours.values()].map((c) => ({ ...c, files: c.files.sort((a, b) => b.count - a.count || a.path.localeCompare(b.path)) })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)),
+    textStyles: [...text.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)),
+    spacing: sortedCounts(spacing),
+    radii: sortedCounts(radii),
+  };
+}
+
+/** "Inter · 24px/32px · 600": a text style as the Styles tab lists it. */
+export function textStyleLabel(t: Pick<TextStyle, 'family' | 'size' | 'weight' | 'lineHeight'>): string {
+  return [t.family, t.size ? (t.lineHeight ? `${t.size}/${t.lineHeight}` : t.size) : t.lineHeight ? `line ${t.lineHeight}` : undefined, t.weight].filter(Boolean).join(' · ');
+}
+
+/** A variable value the Styles tab accepts: one CSS value, nothing that ends the declaration or the rule. */
+export function validVariableValue(value: string): string | null {
+  const v = value.trim();
+  if (!v) return 'Give it a value.';
+  if (v.length > 200) return 'Use at most 200 characters.';
+  if (/[;{}<>]/.test(v)) return 'One CSS value, without ; { } < or >.';
+  return null;
+}
+
+/**
+ * Edited variable values written into every `:root` declaration of each, as the changed files only
+ * (one `artifacts.writeFiles`, one version). Names that are not declared are ignored.
+ */
+export function applyVariableEdits(files: readonly StyleFile[], edits: Readonly<Record<string, string>>): StyleFile[] {
+  const { vars } = scanDesignStyles(files);
+  const byPath = new Map<string, Array<{ start: number; end: number; value: string }>>();
+  for (const v of vars) {
+    const next = edits[v.name];
+    if (next === undefined) continue;
+    for (const d of v.decls) if (d.value !== next.trim()) byPath.set(d.path, [...(byPath.get(d.path) ?? []), { start: d.start, end: d.end, value: next.trim() }]);
+  }
+  return files.flatMap((f) => {
+    const reps = byPath.get(f.path);
+    return reps ? [{ path: f.path, text: spliceAll(f.text, reps) }] : [];
+  });
+}
+
+/** Replace ranges (non-overlapping) from the end, so earlier offsets stay right. */
+function spliceAll(text: string, reps: ReadonlyArray<{ start: number; end: number; value: string }>): string {
+  let out = text;
+  for (const r of [...reps].sort((a, b) => b.start - a.start)) out = out.slice(0, r.start) + r.value + out.slice(r.end);
+  return out;
+}
+
+/** `--brand-blue` from what the user typed (`brand-blue`, `--brand-blue`), or an error. */
+export function variableName(raw: string, taken: readonly string[] = []): { name: string } | { error: string } {
+  const n = raw.trim().replace(/^--/, '');
+  if (!n) return { error: 'Give it a name.' };
+  if (!/^[a-zA-Z_][\w-]{0,62}$/.test(n)) return { error: 'Letters, digits, - and _ only, starting with a letter.' };
+  const name = `--${n}`;
+  if (taken.includes(name)) return { error: `${name} already exists.` };
+  return { name };
+}
+
+/**
+ * How Make a variable works for a design: `direct` (oIDE declares it and replaces the uses) or
+ * `agent` (a React design styled with Tailwind classes has no stylesheet to declare it in: ask the agent).
+ */
+export function makeVariableMode(files: readonly StyleFile[], entry: string): 'direct' | 'agent' {
+  if (!SCRIPT_FILE.test(entry)) return 'direct';
+  return files.some((f) => SCRIPT_FILE.test(f.path) && parseFile(f).roots.length) ? 'direct' : 'agent';
+}
+
+/** A path relative to a page (`./css/site.css`, `../site.css`) as an artifact path. */
+function resolveFrom(page: string, href: string): string {
+  const clean = href.split(/[?#]/)[0]!;
+  const parts = clean.startsWith('/') ? [] : page.split('/').slice(0, -1);
+  for (const seg of clean.replace(/^\/+/, '').split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg && seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+/** The stylesheets a page links (`<link rel="stylesheet" href>` and `@import`). */
+function linkedSheets(page: StyleFile): string[] {
+  const out: string[] = [];
+  for (const m of page.text.matchAll(/<link\b[^>]*\bhref\s*=\s*["']?([^"'\s>]+)/gi)) if (/\.css(\?|#|$)/i.test(m[1]!)) out.push(resolveFrom(page.path, m[1]!));
+  for (const m of page.text.matchAll(/@import\s+(?:url\()?\s*["']?([^"')\s;]+)/gi)) out.push(resolveFrom(page.path, m[1]!));
+  return out;
+}
+
+/** Add `--name: value;` to a file's first `:root` block, else a new one (a stylesheet's top, a page's `<style>`). */
+function declareIn(f: StyleFile, name: string, value: string): string {
+  const p = parseFile(f);
+  const decl = `${name}: ${value};`;
+  if (p.roots.length) {
+    const at = p.roots[0]!;
+    const indent = /\n([ \t]+)\S/.exec(f.text.slice(at, at + 200))?.[1] ?? '  ';
+    return `${f.text.slice(0, at)}\n${indent}${decl}${f.text.slice(at)}`;
+  }
+  if (SHEET_FILE.test(f.path)) return `:root {\n  ${decl}\n}\n\n${f.text}`;
+  const style = /<style\b[^>]*>/i.exec(f.text);
+  if (style) {
+    const at = style.index + style[0].length;
+    return `${f.text.slice(0, at)}\n:root { ${decl} }\n${f.text.slice(at)}`;
+  }
+  const head = f.text.toLowerCase().indexOf('</head>');
+  if (head >= 0) return `${f.text.slice(0, head)}<style>:root { ${decl} }</style>\n${f.text.slice(head)}`;
+  return `<style>:root { ${decl} }</style>\n${f.text}`;
+}
+
+export interface MakeVariablePlan {
+  /** The changed files, as they will be written. */
+  files: StyleFile[];
+  /** Uses replaced with `var(--name)`, in all, and per file. */
+  replaced: number;
+  perFile: Array<{ path: string; count: number }>;
+  /** Where `--name: value` is declared. */
+  declaredIn: string[];
+}
+
+/**
+ * Make a variable: declare `name: key` on `:root` and replace every counted use of the colour `key`
+ * with `var(name)`. Declared once in the design's main stylesheet (the one with a `:root` already, else
+ * the one the entry links, else the first); a page with uses that does not link it, and a design with
+ * no stylesheet, gets it in its own `<style>`. With no uses (a colour from the design rules) it is only
+ * declared.
+ */
+export function makeVariablePlan(files: readonly StyleFile[], entry: string, key: string, name: string): MakeVariablePlan {
+  const { colours } = scanDesignStyles(files);
+  const colour = colours.find((c) => c.key === key);
+  const occ = colour?.occurrences ?? [];
+  const texts = new Map(files.map((f) => [f.path, f.text]));
+  const byPath = new Map<string, Array<{ start: number; end: number; value: string }>>();
+  for (const o of occ) byPath.set(o.path, [...(byPath.get(o.path) ?? []), { start: o.start, end: o.end, value: `var(${name})` }]);
+  for (const [path, reps] of byPath) texts.set(path, spliceAll(texts.get(path)!, reps));
+
+  const sheets = files.filter((f) => SHEET_FILE.test(f.path));
+  const entryFile = files.find((f) => f.path === entry);
+  const entryLinks = entryFile && MARKUP_FILE.test(entry) ? linkedSheets(entryFile) : [];
+  const sheet =
+    sheets.find((f) => parseFile(f).roots.length) ??
+    sheets.find((f) => entryLinks.includes(f.path)) ??
+    sheets.find((f) => byPath.has(f.path)) ??
+    sheets[0];
+  const declaredIn: string[] = [];
+  const declare = (path: string) => {
+    if (declaredIn.includes(path)) return;
+    texts.set(path, declareIn({ path, text: texts.get(path)! }, name, key));
+    declaredIn.push(path);
+  };
+  if (sheet) {
+    declare(sheet.path);
+    for (const path of byPath.keys()) {
+      const f = files.find((x) => x.path === path)!;
+      if (MARKUP_FILE.test(path) && !linkedSheets(f).includes(sheet.path)) declare(path);
+    }
+  } else {
+    const rooted = files.find((f) => !SHEET_FILE.test(f.path) && parseFile(f).roots.length);
+    const pages = [...byPath.keys()].filter((p) => MARKUP_FILE.test(p) || SCRIPT_FILE.test(p));
+    if (!pages.length) declare(rooted?.path ?? entry);
+    for (const path of pages) {
+      const isPage = MARKUP_FILE.test(path);
+      // A script with uses but no `:root`: the variable goes where the design already declares them.
+      declare(isPage || parseFile({ path, text: texts.get(path)! }).roots.length ? path : (rooted?.path ?? entry));
+    }
+  }
+  const changed = new Set([...byPath.keys(), ...declaredIn]);
+  return {
+    files: files.filter((f) => changed.has(f.path)).map((f) => ({ path: f.path, text: texts.get(f.path)! })),
+    replaced: occ.length,
+    perFile: colour?.files ?? [],
+    declaredIn,
+  };
+}
+
+/** A colour named in the design rules: its hex, its custom property name when the rules give one, and a label. */
+export interface RulesColour {
+  key: string;
+  name?: string;
+  label: string;
+}
+
+/**
+ * The colours a style guide names (Design rules): `--accent: #7AA2F7` gives the name `--accent`; any
+ * other colour is labelled with the words before it on its line ("Accent", "running green").
+ */
+export function rulesColours(text: string): RulesColour[] {
+  const out: RulesColour[] = [];
+  const seen = new Set<string>();
+  for (const line of text.split('\n')) {
+    let prevEnd = 0;
+    const named = new Map<number, string>();
+    for (const m of line.matchAll(/(--[\w-]+)\s*:\s*/g)) named.set(m.index + m[0].length, m[1]!);
+    for (const m of line.matchAll(COLOUR_RE)) {
+      const from = prevEnd;
+      prevEnd = m.index + m[0].length;
+      const key = colourKey(m[0]);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const name = named.get(m.index);
+      const before = line
+        .slice(from, m.index)
+        .replace(/[`*_>#|[\]()-]+/g, ' ')
+        .replace(/[\s:,;.]+$/, '')
+        .split(/[,;:.]/)
+        .pop()!
+        .trim()
+        .split(/\s+/)
+        .slice(-3)
+        .join(' ');
+      out.push({ key, ...(name ? { name } : {}), label: name ?? (before || key) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The design against its rules: the rules' colours it does not use (neither a variable's value nor a
+ * written-out colour), and its variables whose value differs from the colour the rules give that name.
+ */
+export function compareWithRules(styles: DesignStyles, rules: readonly RulesColour[]): { unused: RulesColour[]; differs: Record<string, string> } {
+  const used = new Set<string>(styles.colours.map((c) => c.key));
+  for (const v of styles.vars) {
+    const k = colourKey(v.value);
+    if (k) used.add(k);
+  }
+  const differs: Record<string, string> = {};
+  for (const r of rules) {
+    if (!r.name) continue;
+    const v = styles.vars.find((x) => x.name === r.name);
+    const k = v && colourKey(v.value);
+    if (k && k !== r.key) differs[r.name] = r.key;
+  }
+  return { unused: rules.filter((r) => !used.has(r.key)), differs };
+}
+
+/** The variables whose value is this colour (the Design panel's Fill and Text offer them first). */
+export function variablesForColour(styles: DesignStyles | null, colour: string | undefined): string[] {
+  const k = colour ? colourKey(colour) : null;
+  if (!styles || !k) return [];
+  return styles.vars.filter((v) => colourKey(v.value) === k).map((v) => v.name);
+}
+
+/** The text style a selection's computed font matches (family, px size, weight and line height where the style sets them). */
+export function textStyleFor(styles: DesignStyles | null, s: { fontFamily?: string; fontSize?: string; fontWeight?: string; lineHeight?: string }): TextStyle | undefined {
+  if (!styles || !s.fontSize) return undefined;
+  const px = parseFloat(s.fontSize);
+  const family = s.fontFamily ? firstFamily(s.fontFamily).toLowerCase() : '';
+  const weight = WEIGHTS[s.fontWeight ?? ''] ?? s.fontWeight;
+  const lhPx = (v: string) => (/^[\d.]+$/.test(v) ? parseFloat(v) * px : /px$/.test(v) ? parseFloat(v) : /rem$/.test(v) ? parseFloat(v) * 16 : NaN);
+  return styles.textStyles.find((t) => {
+    if (!t.size || !/px$/.test(t.size) || parseFloat(t.size) !== px) return false;
+    if (t.family && t.family.toLowerCase() !== family) return false;
+    if (t.weight && t.weight !== weight) return false;
+    if (t.lineHeight && s.lineHeight && Math.abs(lhPx(t.lineHeight) - parseFloat(s.lineHeight)) > 0.5) return false;
+    return true;
+  });
+}
