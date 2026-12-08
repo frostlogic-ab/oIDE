@@ -695,8 +695,8 @@ export interface CssVariable {
   name: string;
   /** The first top-level declaration's value (the first override's when there is none). */
   value: string;
-  /** `nested`: inside `@media` / `@supports`, an override the Styles tab shows but never rewrites. */
-  decls: Array<StyleRange & { value: string; nested: boolean }>;
+  /** `conditional`: inside `@media` / `@supports`, an override Save leaves alone while an unconditional declaration exists. */
+  decls: Array<StyleRange & { value: string; conditional: boolean }>;
   uses: number;
 }
 
@@ -801,18 +801,47 @@ interface Block {
   decls: Decl[];
   /** Absolute offset just after the block's `{`. */
   open: number;
-  /** Inside another block (`@media`, `@supports`): a conditional override. */
-  nested: boolean;
+  /**
+   * Inside `@media` or `@supports` (at any depth): a conditional override such as a dark theme. A
+   * block inside `@layer`, `@container` or a nesting wrapper is not: it applies as written.
+   */
+  conditional: boolean;
 }
 
 /** Comments blanked to spaces (offsets stay the same). */
 const blankComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length));
 
+/**
+ * `text` cut at each `sep` that is not inside quotes or brackets (`rgb(1, 2, 3)`, `'0 0 1px #fff, …'`,
+ * `url("data:…;base64,…")` stay whole). Joining the parts with `sep` gives `text` back.
+ */
+function splitTop(text: string, sep: string): string[] {
+  const out: string[] = [];
+  let quote: string | null = null;
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote) {
+      if (c === '\\') i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '(' || c === '[') depth++;
+    else if ((c === ')' || c === ']') && depth > 0) depth--;
+    else if (c === sep && depth === 0) {
+      out.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
 /** `prop: value; …` with absolute offsets (from `base`). */
 function parseDecls(body: string, base: number, sep = ';', lower = true): Decl[] {
   const out: Decl[] = [];
   let at = 0;
-  for (const part of body.split(sep)) {
+  for (const part of splitTop(body, sep)) {
     const colon = part.indexOf(':');
     if (colon > 0) {
       const prop = part.slice(0, colon).trim();
@@ -829,19 +858,31 @@ function parseDecls(body: string, base: number, sep = ';', lower = true): Decl[]
   return out;
 }
 
-/** The innermost `selector { declarations }` blocks of a stylesheet (nested @media blocks included). */
+/** The innermost `selector { declarations }` blocks of a stylesheet (conditional @media blocks included). */
 function parseBlocks(css: string, base: number): Block[] {
   const clean = blankComments(css);
   const out: Block[] = [];
   const re = /([^{}]*)\{([^{}]*)\}/g;
-  // The brace depth before each block's `{`, counted once from the start (a block found adds +1 -1).
+  // The enclosing blocks' preludes (`@media (…)`, `@layer base`) before each block's `{`, walked once
+  // from the start (a block found opens and closes before the next one).
+  const stack: string[] = [];
   let pos = 0;
-  let depth = 0;
+  let prelude = 0;
   for (let m = re.exec(clean); m; m = re.exec(clean)) {
     const open = m.index + m[1]!.length + 1;
-    for (; pos < open - 1; pos++) depth += clean[pos] === '{' ? 1 : clean[pos] === '}' ? -1 : 0;
+    for (; pos < open - 1; pos++) {
+      const c = clean[pos];
+      if (c === '{') {
+        stack.push(clean.slice(prelude, pos).trim());
+        prelude = pos + 1;
+      } else if (c === '}') {
+        stack.pop();
+        prelude = pos + 1;
+      } else if (c === ';') prelude = pos + 1;
+    }
     const selector = m[1]!.split(';').pop()!.trim();
-    out.push({ selector, decls: parseDecls(m[2]!, base + open), open: base + open, nested: depth > 0 });
+    const conditional = stack.some((p) => /^@(media|supports)\b/i.test(p));
+    out.push({ selector, decls: parseDecls(m[2]!, base + open), open: base + open, conditional });
   }
   return out;
 }
@@ -885,8 +926,8 @@ const isRootSelector = (selector: string) => selector.split(',').some((s) => /(?
 interface FileParse {
   path: string;
   text: string;
-  /** Declarations with the selector of their block (inline and JSX style: none), their rule or attribute, and whether that rule is nested. */
-  decls: Array<Decl & { selector?: string; group: number; nested?: boolean }>;
+  /** Declarations with the selector of their block (inline and JSX style: none), their rule or attribute, and whether that rule is conditional. */
+  decls: Array<Decl & { selector?: string; group: number; conditional?: boolean }>;
   /** Top-level `:root` blocks (the offset just after `{`); one inside `@media` is an override, not a home for new variables. */
   roots: number[];
   script: boolean;
@@ -898,9 +939,9 @@ function parseFile(f: StyleFile): FileParse {
   let group = 0;
   const addBlocks = (blocks: Block[]) => {
     for (const b of blocks) {
-      if (isRootSelector(b.selector) && !b.nested) roots.push(b.open);
+      if (isRootSelector(b.selector) && !b.conditional) roots.push(b.open);
       group++;
-      for (const d of b.decls) decls.push({ ...d, selector: b.selector, group, nested: b.nested });
+      for (const d of b.decls) decls.push({ ...d, selector: b.selector, group, conditional: b.conditional });
     }
   };
   const addGroup = (ds: Decl[]) => {
@@ -977,8 +1018,8 @@ export function scanDesignStyles(files: readonly StyleFile[]): DesignStyles {
       if (d.prop.startsWith('--') && d.selector !== undefined && isRootSelector(d.selector)) {
         const v = vars.get(d.prop) ?? { name: d.prop, value: d.value, decls: [], uses: 0 };
         // The value shown is the base one: a top-level declaration wins over an earlier override.
-        if (!d.nested && v.decls.every((x) => x.nested)) v.value = d.value;
-        v.decls.push({ path: p.path, start: d.start, end: d.end, value: d.value, nested: !!d.nested });
+        if (!d.conditional && v.decls.every((x) => x.conditional)) v.value = d.value;
+        v.decls.push({ path: p.path, start: d.start, end: d.end, value: d.value, conditional: !!d.conditional });
         vars.set(d.prop, v);
       }
     }
@@ -1058,10 +1099,11 @@ export function validVariableValue(value: string): string | null {
 }
 
 /**
- * Edited variable values written into every top-level `:root` declaration of each (the same `:root`
- * repeated in each page's `<style>`), as the changed files only (one `artifacts.writeFiles`, one
- * version). An override inside `@media` or `@supports` (a dark theme) keeps its own value. Names that
- * are not declared are ignored.
+ * Edited variable values written into every unconditional `:root` declaration of each (the same
+ * `:root` repeated in each page's `<style>`, one inside `@layer` included), as the changed files only
+ * (one `artifacts.writeFiles`, one version). An override inside `@media` or `@supports` (a dark theme)
+ * keeps its own value, unless the variable is declared nowhere else: then the declarations holding the
+ * value shown are the ones written. Names that are not declared are ignored.
  */
 export function applyVariableEdits(files: readonly StyleFile[], edits: Readonly<Record<string, string>>): StyleFile[] {
   const { vars } = scanDesignStyles(files);
@@ -1069,7 +1111,9 @@ export function applyVariableEdits(files: readonly StyleFile[], edits: Readonly<
   for (const v of vars) {
     const next = edits[v.name];
     if (next === undefined) continue;
-    for (const d of v.decls) if (!d.nested && d.value !== next.trim()) byPath.set(d.path, [...(byPath.get(d.path) ?? []), { start: d.start, end: d.end, value: next.trim() }]);
+    const base = v.decls.some((d) => !d.conditional);
+    for (const d of v.decls)
+      if ((base ? !d.conditional : d.value === v.value) && d.value !== next.trim()) byPath.set(d.path, [...(byPath.get(d.path) ?? []), { start: d.start, end: d.end, value: next.trim() }]);
   }
   return files.flatMap((f) => {
     const reps = byPath.get(f.path);
@@ -1168,7 +1212,8 @@ export function makeVariablePlan(files: readonly StyleFile[], entry: string, key
   for (const o of occ) byPath.set(o.path, [...(byPath.get(o.path) ?? []), { start: o.start, end: o.end, value: `var(${name})` }]);
   for (const [path, reps] of byPath) texts.set(path, spliceAll(texts.get(path)!, reps));
 
-  const sheets = files.filter((f) => SHEET_FILE.test(f.path));
+  // A React design's runtime loads no stylesheet: its variables live in the component's template-string `:root`.
+  const sheets = SCRIPT_FILE.test(entry) ? [] : files.filter((f) => SHEET_FILE.test(f.path));
   const entryFile = files.find((f) => f.path === entry);
   const entryLinks = entryFile && MARKUP_FILE.test(entry) ? linkedSheets(entryFile) : [];
   const sheet =
@@ -1189,7 +1234,9 @@ export function makeVariablePlan(files: readonly StyleFile[], entry: string, key
       if (MARKUP_FILE.test(path) && !linkedSheets(f).includes(sheet.path)) declare(path);
     }
   } else {
-    const rooted = files.find((f) => !SHEET_FILE.test(f.path) && parseFile(f).roots.length);
+    const rootedFiles = files.filter((f) => !SHEET_FILE.test(f.path) && parseFile(f).roots.length);
+    const rooted = rootedFiles.find((f) => f.path === entry) ?? rootedFiles[0];
+    // Uses in a stylesheet a React design never loads still change, but declaring there would do nothing.
     const pages = [...byPath.keys()].filter((p) => MARKUP_FILE.test(p) || SCRIPT_FILE.test(p));
     if (!pages.length) declare(rooted?.path ?? entry);
     for (const path of pages) {

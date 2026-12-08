@@ -317,19 +317,21 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   saved entry when main lists none), scanned by pure helpers in `model.ts` (`scanDesignStyles`):
   custom properties declared on `:root` (in a stylesheet, a page's `<style>`, or a template string of
   a React design) with every declaration (one inside `@media` / `@supports` is marked as an override;
-  the value shown is the top-level one) and the number of `var()` uses; colours written out as hex,
+  one inside `@layer`, `@container` or a nesting wrapper is not; the value shown is the unconditional one) and the number of `var()` uses; colours written out as hex,
   `rgb()` or `hsl()` in CSS declaration values only (stylesheets, `<style>`, `style=""`, a component's
-  style objects and template-string CSS), grouped by hex (`#fff` = `#FFFFFF` = `rgb(255 255 255)`),
+  style objects, values with commas kept whole, and template-string CSS), grouped by hex (`#fff` = `#FFFFFF` = `rgb(255 255 255)`),
   not counting a variable's own value, `url(#fragment)`, ids, script code, comments or page text; text style combinations (font family / size / weight / line height
   set together by a rule, a `style` attribute or a JSX style object, `font` shorthand included);
   spacing (padding, margin, gap) and radii in use. All with counts.
 - **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
   field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
   property on the page's root; sent again on every page the frame loads, so it shows across a
-  multi-page design) and the bar on top says how many changed: **Save** writes every file that
-  declares them at the top level as one version (`artifacts.writeFiles` with the version read as
-  `baseVersion`, note "Changed --accent"; `applyVariableEdits`); an override inside `@media` or
-  `@supports` (a dark theme) keeps its value, and the row says so. **Discard** puts the saved values
+  multi-page design) and the bar on top says how many changed: **Save** writes every unconditional
+  declaration as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
+  "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
+  keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
+  that declaration written (the row says so too). If nothing can be written, the bar says so and the
+  edit stays: it is never dropped silently. **Discard** puts the saved values
   back in the frame, and so does turning Select off (a toast says the edits were discarded). The
   Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
   while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
@@ -339,10 +341,11 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   a name (`brand-blue` or `--brand-blue`; a taken name is refused), then what will change before
   anything is written: "Replaces 4 uses of #7AA2F7 with var(--brand-blue) in index.html (2), … and
   declares --brand-blue in styles.css". **Make variable** writes it as one version (`makeVariablePlan`):
-  every counted use replaced, the variable declared once in the main stylesheet (in a top-level
+  every counted use replaced, the variable declared once in the main stylesheet (in an unconditional
   `:root`, never only under `@media`; the one with a `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
   uses that does not link it (a design without a stylesheet: each page that uses the colour). A React
-  design styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
+  design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
+  styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
   request goes to the Feedback tray for its agent.
 - **Colours** › **From design rules** (a design with [Design rules](artifacts.md)): the colours the
   rules name (`--accent: #7AA2F7` gives the name; otherwise the words before it on the line,

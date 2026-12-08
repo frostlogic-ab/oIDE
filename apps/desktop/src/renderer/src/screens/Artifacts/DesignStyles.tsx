@@ -226,7 +226,13 @@ export function StylesTab({ meta, files, version, styles, rules, edits, onEdits,
   const save = async () => {
     if (!pending || invalid.length || busy || blocked) return;
     const changed = applyVariableEdits(files, edits);
-    if (!changed.length) return discard();
+    if (!changed.length) {
+      // Every value typed is the saved one: nothing to write, nothing lost.
+      if (editNames.every((n) => styles.vars.find((v) => v.name === n)?.value === edits[n]!.trim())) return discard();
+      // Never drop an edit silently: it stays in the field and the preview.
+      setError(`Couldn't find where to write ${editNames.join(', ')} in the files, so nothing was saved. Your edit stays in the preview; ask the agent to make the change.`);
+      return;
+    }
     const note = editNames.length === 1 ? `Changed ${editNames[0]}` : `Changed ${editNames.length} variables`;
     const next = await write(changed, note);
     if (!next) return;
@@ -303,7 +309,11 @@ export function StylesTab({ meta, files, version, styles, rules, edits, onEdits,
                       </span>
                     </div>
                     {problem && <span className="pl-6 text-[11px] text-bad">{problem}</span>}
-                    {v.decls.some((d) => d.nested) && <span className="pl-6 text-[11px] text-ink-3">Also set inside @media or @supports; Save leaves that value as it is.</span>}
+                    {v.decls.some((d) => d.conditional) && (
+                      <span className="pl-6 text-[11px] text-ink-3">
+                        {v.decls.some((d) => !d.conditional) ? 'Also overridden inside @media or @supports; Save leaves that override as it is.' : 'Declared only inside @media or @supports; Save changes that declaration.'}
+                      </span>
+                    )}
                     {rule && (
                       <span className="pl-6 flex items-center gap-1 text-[11px] text-warn" title={`The design rules give ${v.name} as ${rule}`}>
                         <Swatch value={rule} /> Design rules: {rule}

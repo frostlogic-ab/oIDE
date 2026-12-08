@@ -1217,6 +1217,18 @@ describe('Styles (Design panel with nothing selected)', () => {
     expect(calls('artifacts.writeFiles')).toEqual([]);
   });
 
+  it('saves a variable declared in @layer, and leaves a dark-theme override alone (the row says so)', async () => {
+    const css = '@layer base { :root { --accent: #7AA2F7; } }\n@media (prefers-color-scheme: dark) { :root { --accent: #9DBBFA; } }\nh2 { color: var(--accent); }\n';
+    designFiles!['styles.css'] = css;
+    const { styles } = await openStyles();
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(within(styles).getByText('Also overridden inside @media or @supports; Save leaves that override as it is.')).toBeTruthy();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: css.replace('#7AA2F7', '#FF0000') }] });
+  });
+
   it('turning Select off drops the unsaved edits, in the frame too', async () => {
     const { viewer, frame, toFrame, styles } = await openStyles();
     fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
