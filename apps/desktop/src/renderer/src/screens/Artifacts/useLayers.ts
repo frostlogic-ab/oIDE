@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LayersAction, PreviewSelected, PreviewSourceMap, PreviewTool, PreviewTree } from '@oide/protocol';
 import { trackDesignLayersAction, type DesignLayersAction } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
-import { isWritableSrc, type StructureOp } from './designEdits';
+import { isReactSrc, type StructureOp } from './designEdits';
 import { opRefs, planAction, planDrop, rowLabel, type DropZone, type LayersPlan } from './layersModel';
 import type { LayersPanelProps } from './LayersPanel';
 import type { StructureTarget, useDesignEditing } from './useDesignEditing';
@@ -149,7 +149,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, onDeselect,
     [post],
   );
 
-  const react = !!tree?.nodes.some((n) => n.src && !isWritableSrc(n.src));
+  const react = !!tree?.nodes.some((n) => isReactSrc(n.src));
   const note =
     map === 'too-large'
       ? 'This page is too large for direct edits (over 2 MB), so changes here go to the agent as a request.'

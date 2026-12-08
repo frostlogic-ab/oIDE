@@ -39,7 +39,9 @@ describe('designInspect', () => {
     expect(cssHex('rgba(0, 0, 0, 0.2)')).toBe('#00000033');
     expect(cssHex('rgb(0 0 0 / 50%)')).toBe('#00000080');
     expect(cssHex('#abc')).toBe('#AABBCC');
-    expect(cssHex('oklch(0.7 0.1 250)')).toBeNull();
+    // Tailwind v4's palette is OKLCH: read as sRGB hex (clipped to the gamut).
+    expect(cssHex('oklch(0.7 0.1 250)')).toBe('#6DA3DA');
+    expect(cssHex('oklch(51.1% 0.262 276.966)')).toMatch(/^#[0-9A-F]{6}$/);
     expect(cssHex('url(https://x.example/a.png)')).toBeNull();
     expect(isTransparent('rgba(0, 0, 0, 0)')).toBe(true);
     expect(isTransparent('transparent')).toBe(true);

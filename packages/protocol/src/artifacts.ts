@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id } from './agent.js';
+import { isTailwindClassToken, TAILWIND_CLASS_MAX } from './tailwind.js';
 
 export const ArtifactKind = z.enum(['design', 'doc', 'whiteboard', 'board']);
 export type ArtifactKind = z.infer<typeof ArtifactKind>;
@@ -1073,9 +1074,13 @@ export function isSafeCssEditValue(v: string): boolean {
 export const DesignEditCssValue = z.string().max(DESIGN_EDIT_LIMITS.value).refine(isSafeCssEditValue, 'Not an allowed CSS value');
 /** `<path>:<offset>` (an HTML page) or `<file>:<line>:<column>` (React), as the frame's `data-oide-src` gives it. */
 const DesignEditSrc = z.string().min(3).max(600);
+/** A utility class a `class` edit adds or removes (tailwind.ts `isTailwindClassToken`). */
+export const DesignEditClass = z.string().max(TAILWIND_CLASS_MAX).refine(isTailwindClassToken, 'Not an allowed class');
 /**
  * One direct edit of a design (Design panel), anchored by the element's source reference (ADR 0046):
- * merge a declaration into its `style` attribute, replace its text, or set one of a few attributes.
+ * merge a declaration into its `style` attribute (in a React design, its Tailwind class when the
+ * `className` is a string: tailwind.ts), replace its text, set one of a few attributes, or add or
+ * remove one class of a React element's `className` string (the class chips).
  */
 /**
  * A new element's id in a draft of edits (`n1`, `n2`, …): a wrapper's reference is `<path>:<id>`, and a
@@ -1087,8 +1092,10 @@ export const DesignEditNewId = z.string().regex(/^n\d{1,6}$/);
 export const DesignEditName = z.string().max(100).refine((v) => !/[\r\n<>]/.test(v), 'One line, no < or >');
 /**
  * One direct edit of a design (Design panel, Layers panel), anchored by the element's source reference
- * (ADR 0046): merge a declaration into its `style` attribute, replace its text, or set one of a few
- * attributes; or change the structure: duplicate it (the copy goes right after it), delete it, move
+ * (ADR 0046): merge a declaration into its `style` attribute (in a React design, its Tailwind class
+ * when the `className` is a string: tailwind.ts), replace its text, set one of a few attributes, or
+ * add or remove one class of a React element's `className` string (the class chips); or change the
+ * structure (HTML pages): duplicate it (the copy goes right after it), delete it, move
  * it before another element or to the end of one (`move`), wrap sibling elements in a flex-column
  * `div` (`wrap`, Group), take an element's children out of it (`unwrap`, Ungroup), or set its
  * `data-name` (`rename`).
@@ -1097,6 +1104,7 @@ export const DesignEdit = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('style'), src: DesignEditSrc, prop: DesignEditCssProp, value: DesignEditCssValue }),
   z.object({ kind: z.literal('text'), src: DesignEditSrc, prop: z.literal('text'), value: z.string().max(DESIGN_EDIT_LIMITS.text) }),
   z.object({ kind: z.literal('attr'), src: DesignEditSrc, prop: DesignEditAttr, value: z.string().max(DESIGN_EDIT_LIMITS.value) }),
+  z.object({ kind: z.literal('class'), src: DesignEditSrc, prop: z.enum(['add', 'remove']), value: DesignEditClass }),
   z.object({ kind: z.literal('duplicate'), src: DesignEditSrc, newId: DesignEditNewId }),
   z.object({ kind: z.literal('delete'), src: DesignEditSrc }),
   z
@@ -1108,11 +1116,13 @@ export const DesignEdit = z.discriminatedUnion('kind', [
 ]);
 export type DesignEdit = z.infer<typeof DesignEdit>;
 /**
- * Why main left an edit out: the file changed there (or a new element it names was not made), React
- * (its own card) or a change the file cannot take (the page's `html`, `head` or `body`, an element
- * without an end tag, a move into itself), text of an element with children, no such file.
+ * Why main left an edit out: the file changed there (or a new element it names was not made), not
+ * editable here (a change the file cannot take: the page's `html`, `head` or `body`, an element
+ * without an end tag, a move into itself; a structural edit of a React element), text of an element
+ * with children, no such file, or code: a React element whose text (or `className`, for a class edit)
+ * is a JavaScript expression (`{title}`, `className={cx(…)}`), which only the agent can change (Ask the agent).
  */
-export const DesignEditRefusal = z.enum(['moved', 'unsupported', 'has_children', 'missing']);
+export const DesignEditRefusal = z.enum(['moved', 'unsupported', 'has_children', 'missing', 'expression']);
 export type DesignEditRefusal = z.infer<typeof DesignEditRefusal>;
 export const DesignEditsResult = z.object({
   /** The new version, or null when every edit was refused (nothing written). */
@@ -1122,6 +1132,22 @@ export const DesignEditsResult = z.object({
   refused: z.array(z.object({ index: z.number().int().nonnegative(), reason: DesignEditRefusal })),
 });
 export type DesignEditsResult = z.infer<typeof DesignEditsResult>;
+
+/**
+ * What the Design panel can edit of a React element in its own source (`artifacts.designSource`):
+ * its `className` classes when that is a string (the class chips; `classes: []` with no `className`
+ * in a design that writes Tailwind classes), else `classes: null` with `classCode: true` when the
+ * `className` is an expression; and whether its text is a plain JSX text (`literal`), an expression
+ * (`{title}`), mixed with elements (`children`) or absent.
+ */
+export const DesignSourceInfo = z.object({
+  /** The element was found at the reference in the version's file. */
+  found: z.boolean(),
+  classes: z.array(z.string().max(500)).max(500).nullable(),
+  classCode: z.boolean(),
+  text: z.enum(['literal', 'expression', 'children', 'none']),
+});
+export type DesignSourceInfo = z.infer<typeof DesignSourceInfo>;
 
 /**
  * A web host an artifact preview may load assets from (ADR 0032): a lowercase DNS name (punycode for

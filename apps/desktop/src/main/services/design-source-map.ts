@@ -103,7 +103,7 @@ export function parseSourceRef(src: string): SourceRef | undefined {
 export type SourceLocation = { file: string; start: number; end: number; tag: string };
 
 /** The UTF-16 offset of a 1-based line and column, or -1. Lines end at `\n` (a `\r` before it is part of the line). */
-function offsetOf(text: string, line: number, column: number): number {
+export function offsetOf(text: string, line: number, column: number): number {
   let at = 0;
   for (let l = 1; l < line; l++) {
     const nl = text.indexOf('\n', at);

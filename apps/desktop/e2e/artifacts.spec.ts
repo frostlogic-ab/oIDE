@@ -601,6 +601,82 @@ test('Layers: dragging a section above another and pressing Ctrl+S reorders it i
   expect(text).toBe(html.replace(hero + pricingBlock, pricingBlock + hero));
 });
 
+test("Design panel on a Tailwind React design: a button's fill becomes its bg-* class in App.jsx, and a class chip adds one", async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const jsx = [
+    'export default function Hero() {',
+    '  const plans = ["Starter", "Pro"];',
+    '  return (',
+    '    <main className="min-h-screen bg-slate-950 p-8">',
+    '      <h1 className="text-xl font-bold text-white">Pricing</h1>',
+    '      <button className="mt-4 px-4 py-2 rounded-lg bg-slate-800 text-white">Get started</button>',
+    '      {plans.map((p) => (',
+    '        <p key={p} className="text-slate-400">{p}</p>',
+    '      ))}',
+    '    </main>',
+    '  );',
+    '}',
+    '',
+  ].join('\n');
+  const made = await page.evaluate(async (content) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const meta = (await oide.invoke('artifacts.import', { url: 'https://claude.ai/artifact/3cMbHkQyT2vSWjXo7pLuRn', content })) as { id: string; entry: string };
+    await oide.invoke('artifacts.rename', { id: meta.id, title: 'E2E React direct edits' });
+    return meta;
+  }, jsx);
+  expect(made.entry).toBe('App.jsx');
+  await page.getByRole('button', { name: /E2E React direct edits/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E React direct edits (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const button = frame.getByRole('button', { name: 'Get started' });
+  await expect(button).toBeVisible({ timeout: 20_000 });
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  const panel = page.getByRole('complementary', { name: 'Design' });
+
+  // An element made in a loop says so before anything changes.
+  await frame.getByText('Starter').click();
+  await expect(panel.getByText('Edits all 2')).toBeVisible();
+
+  await button.click();
+  const chips = panel.getByRole('list', { name: 'Classes' });
+  await expect(chips.getByText('bg-slate-800', { exact: true })).toBeVisible();
+  // indigo-600 of Tailwind v4's palette, as sRGB hex.
+  const hex = panel.getByLabel('Fill: hex', { exact: true });
+  await hex.fill('4F39F6');
+  await hex.press('Enter');
+  await expect.poll(() => button.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('');
+  // The chips show the class Save will write.
+  await expect(chips.getByText('bg-indigo-600', { exact: true })).toBeVisible();
+  await expect(chips.getByText('bg-slate-800', { exact: true })).toBeHidden();
+  const add = panel.getByLabel('Add a class', { exact: true });
+  await add.fill('rounded-full');
+  await add.press('Enter');
+  await expect(chips.getByText('rounded-full', { exact: true })).toBeVisible();
+  await expect(chips.getByText('rounded-lg', { exact: true })).toBeHidden();
+  // Live: the preview's Tailwind build styles the new class at once.
+  await expect.poll(() => button.evaluate((el) => el.classList.contains('rounded-full'))).toBe(true);
+  await expect.poll(() => button.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(8);
+  await chips.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(shots, 'artifact-react-direct-edits.png') });
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E React direct edits as v2/)).toBeVisible();
+  const saved = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      return ((await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string }).data;
+    },
+    { id: made.id, entry: made.entry },
+  );
+  // rounded-full took the place of rounded-lg (one class per utility group).
+  expect(saved).toContain('<button className="mt-4 px-4 py-2 bg-indigo-600 text-white rounded-full">Get started</button>');
+  expect(saved).not.toContain('style=');
+  // The preview reloads on v2 with the class from the file.
+  await expect.poll(() => button.evaluate((el) => el.className), { timeout: 20_000 }).toContain('bg-indigo-600');
+});
+
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
   const { page } = ctx;
   await openArtifacts(page);

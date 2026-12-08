@@ -198,7 +198,7 @@ export function trackDesignStyles(action: 'edit_var' | 'make_var'): void {
 }
 
 /** The Design panel's sections (direct edits). */
-export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'layers';
+export type DesignEditSection = 'text' | 'fill' | 'stroke' | 'radius' | 'size' | 'spacing' | 'layout' | 'effects' | 'opacity' | 'classes' | 'layers';
 
 /** A Layers panel action (`design_layers_action`). */
 export type DesignLayersAction = 'duplicate' | 'delete' | 'group' | 'ungroup' | 'move_up' | 'move_down' | 'drag' | 'rename' | 'hide';

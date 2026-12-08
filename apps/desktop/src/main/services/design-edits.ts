@@ -1,6 +1,7 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { isSafeArtifactPath, type ArtifactFileContent, type ArtifactMeta, type DesignEdit, type DesignEditRefusal, type DesignEditsResult } from '@oide/protocol';
-import { SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
+import { isSafeArtifactPath, type ArtifactFileContent, type ArtifactMeta, type DesignEdit, type DesignEditRefusal, type DesignEditsResult, type DesignSourceInfo } from '@oide/protocol';
+import { applyJsxEdits, jsxSourceInfo, type JsxEdit } from './design-edits-jsx.js';
+import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
 
 /**
  * Direct edits from the Design panel and the Layers panel (`artifacts.applyDesignEdits`,
@@ -22,10 +23,12 @@ import { SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
  * this call: a `wrap`'s `div` is `<path>:<newId>`, and a `duplicate`'s copies are the copied
  * elements' references with `+<newId>` (`index.html:120+n3`), as the frame names them. Only the
  * text an edit changes is touched, and indentation is kept where the elements sit on their own lines.
- * A reference that no longer lands on a start tag (the file changed) is refused (`moved`), as is a
- * React reference (`App.jsx:12:5`: its own card), text for an element with children, and a
- * structural change the file cannot take (the page's `html`, `head` or `body`, an element without
- * its end tag, a move into itself). Values were checked by the IPC schema.
+ * A reference that no longer lands on a start tag (the file changed) is refused (`moved`), as is
+ * text for an element with children, a `class` edit (React only), and a structural change the file
+ * cannot take (the page's `html`, `head` or `body`, an element without its end tag, a move into
+ * itself). A React design's reference (`App.jsx:12:5`) goes to design-edits-jsx.ts, which writes
+ * Tailwind classes or the `style={{ … }}` object; structural edits of JSX are refused (`unsupported`).
+ * Values were checked by the IPC schema (allow-listed property, bounded value).
  */
 
 type Node = DefaultTreeAdapterMap['node'];
@@ -289,7 +292,7 @@ function lineStarts(text: string, from: number, to: number): number[] {
 type Refusal = DesignEditRefusal;
 
 /** One structural edit on the file; a refusal reason, or null when it went in. */
-function structural(doc: FileDoc, edit: Exclude<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }>): Refusal | null {
+function structural(doc: FileDoc, edit: Exclude<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' | 'class' }>): Refusal | null {
   const text = doc.text;
   const nl = doc.nl;
   if (edit.kind === 'wrap') {
@@ -469,7 +472,18 @@ export interface DesignEditsApplied {
 export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (path: string) => string | undefined): DesignEditsApplied {
   const refused: DesignEditsApplied['refused'] = [];
   const byFile = new Map<string, Array<{ index: number; edit: DesignEdit }>>();
+  const jsxByFile = new Map<string, Array<{ index: number; line: number; column: number; edit: JsxEdit['edit'] }>>();
   edits.forEach((edit, index) => {
+    const ref = edit.kind === 'wrap' ? undefined : parseSourceRef(edit.src);
+    // A React reference (`App.jsx:12:5`): property edits only, in design-edits-jsx.ts.
+    if (ref && 'line' in ref) {
+      if (!isSafeArtifactPath(ref.file)) return refused.push({ index, reason: 'missing' });
+      if (edit.kind !== 'style' && edit.kind !== 'text' && edit.kind !== 'attr' && edit.kind !== 'class') return refused.push({ index, reason: 'unsupported' });
+      const list = jsxByFile.get(ref.file) ?? [];
+      list.push({ index, line: ref.line, column: ref.column, edit });
+      return jsxByFile.set(ref.file, list);
+    }
+    if (edit.kind === 'class') return refused.push({ index, reason: 'unsupported' });
     const files = refsOf(edit).map(fileOfRef);
     const file = files[0];
     if (!file || files.some((f) => f !== file)) return refused.push({ index, reason: 'unsupported' });
@@ -481,16 +495,30 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
 
   const files = new Map<string, string>();
   const applied: number[] = [];
-  for (const [file, list] of byFile) {
+  /** The file's text, or undefined with its edits refused (no such file, or too large). */
+  const textOf = (file: string, list: ReadonlyArray<{ index: number }>) => {
     const text = read(file);
-    if (text === undefined) {
-      for (const e of list) refused.push({ index: e.index, reason: 'missing' });
-      continue;
+    const reason = text === undefined ? 'missing' : Buffer.byteLength(text, 'utf8') > SOURCE_MAP_MAX_BYTES ? 'unsupported' : null;
+    if (reason) for (const e of list) refused.push({ index: e.index, reason });
+    return reason ? undefined : text;
+  };
+  for (const [file, list] of jsxByFile) {
+    const text = textOf(file, list);
+    if (text === undefined) continue;
+    const located: JsxEdit[] = [];
+    for (const e of list) {
+      const offset = offsetOf(text, e.line, e.column);
+      if (offset === -1 || text[offset] !== '<') refused.push({ index: e.index, reason: 'moved' });
+      else located.push({ index: e.index, offset, edit: e.edit });
     }
-    if (Buffer.byteLength(text, 'utf8') > SOURCE_MAP_MAX_BYTES) {
-      for (const e of list) refused.push({ index: e.index, reason: 'unsupported' });
-      continue;
-    }
+    const r = applyJsxEdits(text, located);
+    applied.push(...r.applied);
+    refused.push(...r.refused);
+    if (r.applied.length) files.set(file, r.text);
+  }
+  for (const [file, list] of byFile) {
+    const text = textOf(file, list);
+    if (text === undefined) continue;
     const doc = new FileDoc(file, text);
     const before = applied.length;
     let run: Array<{ index: number; edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'rename' }> }> = [];
@@ -499,6 +527,7 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
       run = [];
     };
     for (const { index, edit } of list) {
+      if (edit.kind === 'class') continue; // refused above: React only
       if (edit.kind === 'style' || edit.kind === 'text' || edit.kind === 'attr' || edit.kind === 'rename') {
         run.push({ index, edit });
         continue;
@@ -548,7 +577,8 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
   const wanted = new Set<string>();
   for (const e of input.edits) {
     for (const src of refsOf(e)) {
-      const file = fileOfRef(src);
+      const ref = parseSourceRef(src);
+      const file = ref && 'line' in ref ? ref.file : fileOfRef(src);
       if (file && isSafeArtifactPath(file)) wanted.add(file);
     }
   }
@@ -571,4 +601,24 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
     baseVersion: writeOn,
   });
   return { meta: next, applied: result.applied.length, refused: result.refused };
+}
+
+/**
+ * `artifacts.designSource`: what the Design panel can edit of a React element (its `className`
+ * classes, whether its text is plain), read from the file of `version` (the current one when absent).
+ */
+export async function designSourceInfo(store: Pick<DesignEditStore, 'readFile'>, input: { id: string; version?: number; src: string }): Promise<DesignSourceInfo> {
+  const none: DesignSourceInfo = { found: false, classes: null, classCode: false, text: 'none' };
+  const ref = parseSourceRef(input.src);
+  if (!ref || !('line' in ref) || !isSafeArtifactPath(ref.file)) return none;
+  let text: string;
+  try {
+    const c = await store.readFile(input.id, ref.file, input.version);
+    if (c.encoding !== 'utf8' || Buffer.byteLength(c.data, 'utf8') > SOURCE_MAP_MAX_BYTES) return none;
+    text = c.data;
+  } catch {
+    return none;
+  }
+  const offset = offsetOf(text, ref.line, ref.column);
+  return offset === -1 || text[offset] !== '<' ? none : jsxSourceInfo(text, offset);
 }

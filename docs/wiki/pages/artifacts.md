@@ -413,20 +413,48 @@ Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key { action }`; Alt+1 pos
 
 ### Direct edits
 
-`artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr', prop, value }], over? }`
+`artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr' | 'class', prop, value }], over? }`
 (`services/design-edits.ts`): the Design panel's Save. Zod-validated: at most 200 edits; `style` props
 only from `DESIGN_EDIT_CSS_PROPS` (type, colour, fill, stroke, radius, size, flex and auto layout,
 padding, margin, shadow, opacity), values at most 300 characters with no `; { } < > \`, `url(`,
 `expression(`, `@import` or `!important` (`''` removes the declaration); `text` up to 5,000 characters;
-`attr` only `alt`, `title`, `aria-label`, `placeholder`. Main reads the files of `baseVersion`, finds
+`attr` only `alt`, `title`, `aria-label`, `placeholder`; `class` (`prop` `add` / `remove`) one class
+token without quotes, braces, `&`, `<`, `>`, `$`, `\` or whitespace (`isTailwindClassToken`). Main reads the files of `baseVersion`, finds
 each element by its start-tag offset (parse5, as `locateSource`), and merges `style` declarations into
 the element's `style` attribute (an existing one keeps its place, a new one goes last, CSS strings in
 single quotes), replaces the content of a text-only element (escaped), or sets the attribute; every cut
 is made on the text as read and applied from the end. It writes the changed files through `writeFiles`
 as **one version** noted "Edited in the Design panel: N changes" (author: user). An edit whose offset no
-longer lands on a start tag is refused `moved`; a React reference `unsupported` (its own card); text of
-an element with children `has_children`; a file that is not there `missing`; the result lists them by
-index, and nothing is written when all are. `conflict` when the artifact is not at `baseVersion`,
+longer lands on a start tag is refused `moved`; a `class` edit of an HTML page `unsupported`; text of
+an element with children `has_children`; a file that is not there `missing`; code `expression` (below);
+the result lists them by index, and nothing is written when all are.
+
+**React designs** (`services/design-edits-jsx.ts`): a `<file>.jsx|tsx:<line>:<column>` reference is
+the offset of the element's `<`; `readJsx` (artifact-runtime/jsx-source.ts, Sucrase's tokenizer with
+TypeScript on, as the runtime compiles) reads the element's attributes, its `style={{ … }}` object
+entries and its children. A `style` edit becomes a Tailwind class (`@oide/protocol` `tailwind.ts`,
+Tailwind v4's default theme as the preview's `@tailwindcss/browser` has it: palette in OKLCH matched as
+sRGB hex, spacing step 0.25rem, type, weight, leading, tracking, radius and shadow scales) when the
+`className` is a string (`"…"`, `{"…"}`, a template without `${}`), or absent in a file whose
+`className` strings hold Tailwind utilities, and the property has a utility (type, colours, opacity,
+shadow, radius, border width / style, display, flex direction / wrap / align / justify, gap, width /
+height and min / max, padding, margin). `editClassList` replaces the first **unprefixed** class of the
+groups the property sets (the `padding` shorthand replaces every `p*` class, `padding-top` only
+`pt-*`, so `p-4` becomes `p-4 pt-8`; `size-*` splits for one axis; `!` stays), drops the others, or
+adds one; classes with variants are never touched; whitespace and the other classes stay as written;
+an inline declaration of the same property in the style object is removed so the class shows.
+Otherwise the declaration goes into the `style` object: an entry keeps its key and gets the new value
+(`''` removes it), a new one goes last (the object keeps its single- or multi-line layout), `style={expr}`
+becomes `style={{ ...expr, … }}`, and an element without one gets `style={{ … }}` after its tag name.
+A `class` edit adds or removes one class of a `className` string. A `text` edit replaces plain JSX
+text (keeping the whitespace around it; text JSX would misread is written `{"…"}`; a lone `{"…"}` stays
+a string); an expression child is refused `expression`, child elements `has_children`. A `class` edit
+on a `className` that is code, and an `attr` written as an expression, are refused `expression` too.
+`artifacts.designSource { id, version?, src }` answers what the panel can edit of a React element:
+`{ found, classes (the className string's classes; [] with none in a Tailwind design; null), classCode,
+text: literal | expression | children | none }` (the Classes chips). Tests replay typical claude.ai
+designs (`design-edits-jsx.fixtures.ts`) and compile each result with the preview runtime's
+`compileDesign`. `conflict` when the artifact is not at `baseVersion`,
 unless `over` names the version it is at now (the conflict banner's Keep mine). Agents read the new
 version with `artifacts_read` like any other.
 

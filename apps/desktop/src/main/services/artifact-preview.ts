@@ -91,7 +91,8 @@ export const NET_SOURCE = String.raw`(function () {
  * - `{ type: 'oide-apply-style', src?, selector?, styles: [{ prop, value }], text? }` (Design panel
  *   direct edits): sets inline styles on the elements with that `data-oide-src` (else the one the
  *   selector finds) as a live preview; `value: null` puts back what the page had, as does `text: null`
- *   for the text (only of an element without child elements). Property names are lowercase CSS
+ *   for the text (only of an element without child elements); `classes: [{ name, on }]` adds
+ *   (`true`) or removes (`false`) a class, or puts back the page's own (`null`). Property names are lowercase CSS
  *   names, values at most 300 characters without `; { } < >`. The selection is reported again.
  *   With Select on, a double-click on a text-only element edits its text in place (Enter or a
  *   click away posts `oide-text-edited`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
@@ -671,7 +672,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   function remember(el) {
     if (!originals) return null;
     var o = originals.get(el);
-    if (!o) { o = { styles: {}, text: undefined }; originals.set(el, o); }
+    if (!o) { o = { styles: {}, text: undefined, classes: {} }; originals.set(el, o); }
     return o;
   }
   function targets(d) {
@@ -696,6 +697,13 @@ export const PICKER_SOURCE = String.raw`(function () {
           var was = o && o.styles[st.prop];
           if (was && was[0]) el.style.setProperty(st.prop, was[0], was[1]); else el.style.removeProperty(st.prop);
         } else if (typeof st.value === 'string' && st.value.length <= 300 && !/[;{}<>]/.test(st.value)) el.style.setProperty(st.prop, st.value);
+      });
+      // Classes (a React element's class chips): on adds, off removes, null puts back what the page had.
+      (Array.isArray(d.classes) ? d.classes.slice(0, 100) : []).forEach(function (c) {
+        if (!c || typeof c.name !== 'string' || !/^[A-Za-z0-9_\-:/.%#[\]()!,@*+=~]{1,100}$/.test(c.name)) return;
+        if (o && !(c.name in o.classes)) o.classes[c.name] = el.classList.contains(c.name);
+        var want = c.on === null ? !!(o && o.classes[c.name]) : c.on === true;
+        el.classList.toggle(c.name, want);
       });
       if (d.text !== undefined && textOnly(el) && el !== editing) {
         if (o && o.text === undefined) o.text = el.textContent;
