@@ -120,7 +120,7 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
   );
 }
 
-/** A block's page showing only that block, scaled to a 64×40 tile (decorative). */
+/** A block's page showing only that block, laid out 320 px wide and scaled to a 64×40 tile (decorative). */
 function BlockThumb({ artifactId, block, saved }: { artifactId: string; block: DesignBlock; saved: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -140,7 +140,7 @@ function BlockThumb({ artifactId, block, saved }: { artifactId: string; block: D
   return (
     <span aria-hidden className={cn('relative w-16 h-10 shrink-0 rounded-[4px] border border-line-3 overflow-hidden bg-white flex items-center justify-center')}>
       {url ? (
-        <iframe title="" src={url} sandbox="allow-scripts" tabIndex={-1} loading="lazy" referrerPolicy="no-referrer" className="absolute left-0 top-0 border-0 pointer-events-none origin-top-left" style={{ width: 640, height: 400, transform: 'scale(0.1)' }} />
+        <iframe title="" src={url} sandbox="allow-scripts" tabIndex={-1} loading="lazy" referrerPolicy="no-referrer" className="absolute left-0 top-0 border-0 pointer-events-none origin-top-left" style={{ width: 320, height: 200, transform: 'scale(0.2)' }} />
       ) : (
         <Icon name="frame" size={14} className="text-ink-4" />
       )}

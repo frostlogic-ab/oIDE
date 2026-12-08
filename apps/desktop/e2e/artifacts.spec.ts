@@ -601,6 +601,82 @@ test('Layers: dragging a section above another and pressing Ctrl+S reorders it i
   expect(text).toBe(html.replace(hero + pricingBlock, pricingBlock + hero));
 });
 
+test('Insert: a block from another page and a new text, inserted from Assets and the toolbar, saved, show in the preview', async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const home = `<!doctype html>
+<html>
+<body>
+  <main>
+    <h1>Home</h1>
+  </main>
+</body>
+</html>
+`;
+  const about = `<!doctype html>
+<html>
+<body>
+  <article data-oide-block="Card" style="padding: 8px">
+    <h3>Card title</h3>
+  </article>
+</body>
+</html>
+`;
+  const made = await page.evaluate(
+    async ({ home, about }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      const meta = (await oide.invoke('artifacts.create', { title: 'E2E insert', kind: 'design', location: 'app-data', content: home })) as { id: string; entry: string; version: number };
+      await oide.invoke('artifacts.writeFiles', { id: meta.id, baseVersion: meta.version, files: [{ path: 'about.html', encoding: 'utf8', data: about }] });
+      return meta;
+    },
+    { home, about },
+  );
+  await page.getByRole('button', { name: /E2E insert/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E insert (open)' });
+  const frame = viewer.frameLocator('iframe[title="Preview of E2E insert"]');
+  await expect(frame.getByRole('heading', { name: 'Home' })).toBeVisible({ timeout: 20_000 });
+
+  // Assets › Blocks lists the block of about.html; Enter on it inserts a copy at the end of this page, live.
+  await viewer.getByRole('button', { name: 'Layers', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Layers' }).getByRole('tab', { name: 'Assets' }).click();
+  const assets = page.getByRole('complementary', { name: 'Assets' });
+  const block = assets.getByRole('button', { name: 'Card, block from about.html' });
+  await expect(block).toBeVisible({ timeout: 20_000 });
+  await block.focus();
+  await page.keyboard.press('Enter');
+  await expect(frame.getByRole('heading', { name: 'Card title' })).toBeVisible({ timeout: 20_000 });
+  await expect(viewer.getByText('Unsaved changes')).toBeVisible();
+  await page.screenshot({ path: join(shots, 'artifact-design-insert-block.png') });
+
+  // Insert › Text with the copy selected (it holds elements): a paragraph inside it, last, edited in place.
+  await viewer.getByRole('group', { name: 'Insert' }).getByRole('button', { name: 'Insert Text' }).click();
+  await expect(frame.locator('p[contenteditable]')).toBeFocused();
+  await page.keyboard.type('Welcome');
+  await page.keyboard.press('Enter');
+  await expect(frame.getByText('Welcome', { exact: true })).toBeVisible();
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E insert as v3/)).toBeVisible({ timeout: 20_000 });
+  const text = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      return ((await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string }).data;
+    },
+    { id: made.id, entry: made.entry },
+  );
+  expect(text).toContain(`  <article data-name="Card" style="padding: 8px">
+    <h3>Card title</h3>
+    <p>Welcome</p>
+  </article>
+</body>`);
+  expect(text).not.toContain('data-oide');
+  // The preview reloads on v3 from the saved file and shows both.
+  await expect(frame.getByRole('heading', { name: 'Card title' })).toBeVisible({ timeout: 20_000 });
+  await expect(frame.getByText('Welcome', { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(shots, 'artifact-design-insert-saved.png') });
+});
+
 test("Design panel on a Tailwind React design: a button's fill becomes its bg-* class in App.jsx, and a class chip adds one", async () => {
   test.setTimeout(120_000);
   const { page } = ctx;
