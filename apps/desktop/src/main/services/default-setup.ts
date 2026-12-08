@@ -1,0 +1,44 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/**
+ * The install line for a worktree without a `.oide/setup` (wiki verification.md › Base comparison): read
+ * from the lockfile at the worktree's root, so a JavaScript project's checks find their `node_modules`.
+ * Every line installs exactly what the lockfile says and never rewrites it. The first lockfile in this
+ * order wins.
+ */
+export interface DefaultInstall {
+  /** The lockfile it was chosen by (logged; never the output). */
+  lockfile: string;
+  command: string;
+}
+
+const LOCKFILES: Array<{ lockfile: string; command: (dir: string) => Promise<string> }> = [
+  { lockfile: 'pnpm-lock.yaml', command: async () => 'pnpm install --frozen-lockfile --prefer-offline' },
+  { lockfile: 'package-lock.json', command: async () => 'npm ci' },
+  // Yarn 2+ (berry) has a `.yarnrc.yml` and no `--frozen-lockfile`; Yarn 1 (classic) has no `--immutable`.
+  { lockfile: 'yarn.lock', command: async (dir) => ((await isFile(join(dir, '.yarnrc.yml'))) ? 'yarn install --immutable' : 'yarn install --frozen-lockfile') },
+  { lockfile: 'bun.lock', command: async () => 'bun install --frozen-lockfile' },
+  { lockfile: 'bun.lockb', command: async () => 'bun install --frozen-lockfile' },
+];
+
+async function isFile(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The lockfile at `dir`'s root and its install line, or undefined when there is none. */
+export async function defaultInstall(dir: string): Promise<DefaultInstall | undefined> {
+  for (const l of LOCKFILES) {
+    if (await isFile(join(dir, l.lockfile))) return { lockfile: l.lockfile, command: await l.command(dir) };
+  }
+  return undefined;
+}
+
+/** The install line for `dir`, or undefined when it has no lockfile. */
+export async function defaultSetup(dir: string): Promise<string | undefined> {
+  return (await defaultInstall(dir))?.command;
+}
