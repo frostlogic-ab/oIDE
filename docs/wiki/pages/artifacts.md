@@ -300,6 +300,9 @@ numbers only (`ratio`/`need`, `w`/`h`, `viewport`/`by`): the renderer words it (
 the page cannot put prose of its own into a comment. `{ type: 'oide-highlight', selector }` outlines one
 element and scrolls it into view (`null` clears it). The result is accepted only from the frame's own
 window, for the `id` of the check that is pending, when it parses with `PreviewCheckResult`.
+`{ type: 'oide-set-vars', vars: [{ name, value }] }` (the Design panel's Styles, [screen-artifacts.md](screen-artifacts.md#styles-and-variables))
+sets custom properties on the page's root as a live preview of an edit (`--name` only, at most 200, values
+up to 200 characters without `; { } < >`; `null` removes one); it posts nothing back.
 
 **Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
 `services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`

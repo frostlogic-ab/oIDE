@@ -17,6 +17,8 @@
  *   The srcdoc fallback (past versions, the dev mock without a URL) runs no scripts: no picker.
  *   The same frame runs the design checks (Preview › Check, DesignCheck.tsx): `oide-check` with an
  *   id, answered by `oide-check-result` for that id; `oide-highlight` outlines a finding's element.
+ *   The Design panel's Styles (DesignStyles.tsx) sends `oide-set-vars` to show variable edits live,
+ *   again after every `oide-picker-ready` (another page) until they are saved or discarded.
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
