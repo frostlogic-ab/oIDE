@@ -12,6 +12,7 @@ import {
   AgentEvent,
   AgentSummary,
   ArtifactMeta,
+  type ArtifactPin,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   Project,
   defaultBoard,
@@ -53,6 +54,8 @@ let events: AgentEvent[];
 let archivedList: AgentSummary[];
 /** `artifacts.get`'s versions, newest first. */
 let versions: Array<{ version: number; ts: number; author: string }>;
+/** Comment pins main keeps per artifact (`ui_state` `artifact-pins:<id>`). */
+let storedPins: Record<string, ArtifactPin[]>;
 /** The open design's files (`artifacts.files` / `readFile` / `writeFiles`); unset: main lists none. */
 let designFiles: Record<string, string> | undefined;
 /** `artifacts.designRules` (unset: main has none to report). */
@@ -87,6 +90,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       const a = arts[i.id]!;
       return { meta: a.meta, content: a.content, uses: [], versions };
     }
+    case 'artifacts.pins':
+      return { pins: storedPins[i.id] ?? [] };
+    case 'artifacts.setPins':
+      storedPins[i.id] = i.pins as ArtifactPin[];
+      return { ok: true };
     case 'artifacts.designRules':
       if (!designRules) throw new Error('[not_implemented] artifacts.designRules');
       return designRules;
@@ -147,6 +155,7 @@ beforeEach(() => {
   events = [];
   archivedList = [];
   versions = [{ version: 3, ts: now, author: 'user' }];
+  storedPins = {};
   designFiles = undefined;
   designRules = undefined;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
@@ -266,6 +275,41 @@ describe('Starting the artifact agent', () => {
     await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(2));
     expect(calls('artifacts.startAgent')[1]).toMatchObject({ id: 'a-loose', text: 'Add a summary', projectId: 'docs' });
     await waitFor(() => expect(within(panel()).queryByRole('combobox', { name: 'Run the agent under' })).toBeNull());
+  });
+});
+
+describe('Explore variations… (designs, artifacts.md › Variations)', () => {
+  const TEMPLATE = 'Make 3 distinct variations of index.html exploring <what to explore>. Keep index.html as it is.';
+
+  it('fills the new agent message with the template, the part to replace selected, and sends nothing by itself', async () => {
+    await open(/Pricing page/);
+    const box = within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement;
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Explore variations…' }));
+    expect(box.value).toBe(TEMPLATE);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('<what to explore>');
+    expect(calls('artifacts.startAgent')).toEqual([]);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_variants', props: { action: 'requested', count: '2-5' } });
+    // The person edits it and sends it like any message.
+    fireEvent.change(box, { target: { value: TEMPLATE.replace('<what to explore>', 'the hero') } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-site', text: 'Make 3 distinct variations of index.html exploring the hero. Keep index.html as it is.' }));
+  });
+
+  it("goes after what is typed in a running agent's composer", async () => {
+    withAgent({ status: 'done' });
+    await open(/Pricing page/);
+    const box = within(panel()).getByLabelText('Message this agent') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Darker, please.' } });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Explore variations…' }));
+    await waitFor(() => expect(box.value).toBe(`Darker, please.\n\n${TEMPLATE}`));
+    await waitFor(() => expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe('<what to explore>'));
+    expect(calls('agents.send')).toEqual([]);
+  });
+
+  it('is offered for designs only', async () => {
+    await open(/Retry design/);
+    expect(within(panel()).queryByRole('button', { name: 'Explore variations…' })).toBeNull();
   });
 });
 
@@ -872,6 +916,78 @@ describe('Preview size (designs)', () => {
   });
 });
 
+describe('Comment pins kept across restarts', () => {
+  const pin = (extra: Partial<ArtifactPin> = {}): ArtifactPin => ({ id: 'p1', n: 1, page: 'index.html', selector: 'main > h2', tag: 'h2', text: 'Pricing that scales', comment: 'Tighter spacing.', checked: true, ...extra });
+  /** Quit and start oIDE again: the in-memory pins are gone, main's database is not. */
+  const restart = () => {
+    cleanup();
+    useArtifactFeedback.getState().reset();
+  };
+
+  it('reads the stored pins when the artifact opens, keeps new ones, and still has them after a restart', async () => {
+    storedPins['a-site'] = [pin()];
+    await open(/Pricing page/);
+    const tray = await within(panel()).findByRole('region', { name: 'Feedback' });
+    expect(within(tray).getByText('Tighter spacing.')).toBeTruthy();
+    expect(within(tray).getByRole('button', { name: 'Send 1 to agent' })).toBeTruthy();
+    act(() => void useArtifactFeedback.getState().add('a-site', { page: 'index.html', selector: 'main > p', tag: 'p', text: 'Some words', comment: 'Drop this.' }));
+    // The new pin numbers on after the stored one and is written with it.
+    await waitFor(() => expect(storedPins['a-site']?.map((p) => [p.n, p.comment])).toEqual([[1, 'Tighter spacing.'], [2, 'Drop this.']]));
+
+    restart();
+    await open(/Pricing page/);
+    const again = await within(panel()).findByRole('region', { name: 'Feedback' });
+    expect(within(again).getByText('Tighter spacing.')).toBeTruthy();
+    expect(within(again).getByText('Drop this.')).toBeTruthy();
+    expect(within(again).getByRole('button', { name: 'Send 2 to agent' })).toBeTruthy();
+  });
+
+  it("offers Resolve and Reopen once the agent's next version lands; Reopen makes it sendable again", async () => {
+    withAgent();
+    arts['a-site']!.meta = meta('a-site', 'Pricing page', 'design', { version: 4 });
+    versions = [
+      { version: 4, ts: now, author: 'agent:ag-art' },
+      { version: 3, ts: now - 60_000, author: 'user' },
+    ];
+    storedPins['a-site'] = [
+      pin({ checked: false, sent: { version: 3, agentId: 'ag-art', at: now - 30_000 } }),
+      pin({ id: 'p2', n: 2, comment: 'Darker footer.', checked: false, sent: { version: 3, agentId: 'ag-art', at: now - 30_000 } }),
+    ];
+    await open(/Pricing page/);
+    const tray = await within(panel()).findByRole('region', { name: 'Feedback' });
+    expect(within(tray).getAllByText('Addressed in v4?')).toHaveLength(2);
+    expect(within(tray).queryByRole('button', { name: /Send \d+ to agent/ })).toBeNull();
+
+    fireEvent.click(within(tray).getByRole('button', { name: 'Resolve comment 1' }));
+    expect(within(tray).queryByText('Tighter spacing.')).toBeNull();
+    const show = within(tray).getByRole('button', { name: 'Show 1 resolved' });
+    await waitFor(() => expect(storedPins['a-site']?.[0]?.resolved).toBe(true));
+
+    // Reopen: back to not sent, ticked, and sent with the next Send.
+    fireEvent.click(within(tray).getByRole('button', { name: 'Reopen comment 2' }));
+    fireEvent.click(show);
+    expect(within(tray).getByText('Tighter spacing.')).toBeTruthy();
+    fireEvent.click(within(tray).getByRole('button', { name: 'Send 1 to agent' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect((calls('agents.send')[0]!.message as { text: string }).text).toContain('Darker footer.');
+    await waitFor(() => expect(storedPins['a-site']?.find((p) => p.id === 'p2')?.sent).toMatchObject({ version: 4, agentId: 'ag-art' }));
+  });
+
+  it('keeps a sent pin as Sent while only someone else has saved since', async () => {
+    withAgent();
+    arts['a-site']!.meta = meta('a-site', 'Pricing page', 'design', { version: 4 });
+    versions = [
+      { version: 4, ts: now, author: 'user' },
+      { version: 3, ts: now - 60_000, author: 'user' },
+    ];
+    storedPins['a-site'] = [pin({ checked: false, sent: { version: 3, agentId: 'ag-art', at: now - 30_000 } })];
+    await open(/Pricing page/);
+    const tray = await within(panel()).findByRole('region', { name: 'Feedback' });
+    expect(within(tray).getByRole('button', { name: /Sent · v3/ })).toBeTruthy();
+    expect(within(tray).queryByText(/Addressed in/)).toBeNull();
+  });
+});
+
 describe('Point and comment', () => {
   const picked = (extra: Record<string, unknown> = {}) => ({
     type: 'oide-picked',
@@ -942,8 +1058,19 @@ describe('Point and comment', () => {
     const text = (calls('agents.send')[0]!.message as { text: string }).text;
     expect(text).toBe('Feedback on the preview of Pricing page (v3):\n\n1. index.html › `main > h2` ("Pricing that scales"): Make this heading smaller and left-aligned.\n\nChange the artifact to address this point.');
     expect(text).not.toContain('Drop this paragraph');
-    // The sent one is gone; the unticked one stays for later.
-    await waitFor(() => expect(useArtifactFeedback.getState().pins['a-site']?.map((p) => p.comment)).toEqual(['Drop this paragraph.']));
+    // The sent one stays, marked sent on the version shown (Sent · v3, collapsed); the unticked one stays to send later.
+    await waitFor(() => expect(useArtifactFeedback.getState().pins['a-site']?.map((p) => [p.comment, p.sent?.version, p.sent?.agentId])).toEqual([
+      ['Make this heading smaller and left-aligned.', 3, 'ag-art'],
+      ['Drop this paragraph.', undefined, undefined],
+    ]));
+    const sentGroup = within(tray).getByRole('button', { name: /Sent · v3/ });
+    expect(sentGroup.getAttribute('aria-expanded')).toBe('false');
+    expect(within(tray).queryByText('Make this heading smaller and left-aligned.')).toBeNull();
+    fireEvent.click(sentGroup);
+    expect(within(tray).getByText('Make this heading smaller and left-aligned.')).toBeTruthy();
+    expect(within(tray).getByRole('button', { name: 'Send 0 to agent' })).toBeTruthy();
+    // Kept in main's database for the next start.
+    await waitFor(() => expect(storedPins['a-site']?.[0]?.sent).toMatchObject({ version: 3, agentId: 'ag-art' }));
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_agent_message', props: { kind: 'design', feedback: 1, has_text: false } });
   });
 

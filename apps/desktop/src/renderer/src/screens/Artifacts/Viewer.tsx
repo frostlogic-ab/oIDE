@@ -29,11 +29,11 @@
  * from (startDesign.ts); the screen then opens the design on its Agent panel.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AgentSummary, ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
+import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
-import { trackArtifactPreviewSize } from '../../lib/telemetry';
+import { trackArtifactPreviewSize, trackArtifactVariants } from '../../lib/telemetry';
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
@@ -49,13 +49,14 @@ import { designExportItems, downloadExport, exportDoneMessage, previewExportSize
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
-import { useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
+import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import { startDesign } from './startDesign';
+import { Variations } from './Variations';
 import {
   KIND_LABEL,
   PREVIEW_SIZES,
@@ -69,9 +70,14 @@ import {
   liveDecision,
   sourceLanguage,
   previewSizeWidth,
+  promotePlan,
+  promoteReads,
+  variantPins,
   validateContent,
+  variantsOf,
   versionLabel,
   whiteboardBrief,
+  type DesignVariant,
   type FrameFit,
   type PreviewSize,
 } from './model';
@@ -81,8 +87,11 @@ const VersionDiff = lazy(() => import('./VersionDiff'));
 const WhiteboardEditor = lazy(() => import('./WhiteboardEditor'));
 
 type Detail = CommandOutput<'artifacts.get'>;
-/** The content pane: `edit` is Code (whiteboards: the Board), `preview` the preview, `canvas` a design's Canvas, `compare` the diff. */
-export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'compare';
+/**
+ * The content pane: `edit` is Code (whiteboards: the Board), `preview` the preview, `canvas` a design's Canvas,
+ * `compare` the diff, `variants` a design's Variations (only while it has some).
+ */
+export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'compare' | 'variants';
 /** A side of the comparison: a version number or the unsaved draft. */
 export type CompareSide = number | 'draft';
 
@@ -151,6 +160,10 @@ export function Viewer({
   const [checkRequest, setCheckRequest] = useState(0);
   const [checking, setChecking] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  // Its comment pins, kept in oIDE's database (read once per session; whiteboards have none).
+  useEffect(() => {
+    if (kind !== 'whiteboard') void loadPins(meta.id);
+  }, [kind, meta.id]);
   /** The design Preview's Size (remembered per artifact while the app runs) and where the frame sits. */
   const size = usePreviewSize(meta.id);
   const sizeWidth = previewSizeWidth(size);
@@ -162,7 +175,7 @@ export function Viewer({
     setPreviewPage(null);
     // Preview and Canvas each have their own frames: a tool does not carry from one to the other.
     if (m !== mode) setTool(null);
-    if (kind !== 'whiteboard' && m !== 'compare') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
+    if (kind !== 'whiteboard' && m !== 'compare' && m !== 'variants') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
   };
   /** A Canvas frame's label, double-clicked: Preview on that page at that size. */
   const openInPreview = (page: string, width: number) => {
@@ -224,6 +237,17 @@ export function Viewer({
   const [switchTo, setSwitchTo] = useState<string | null>(null);
   const otherPath = multi && selected && selected !== meta.entry ? selected : null;
   const otherInfo = otherPath ? files?.find((f) => f.path === otherPath) : undefined;
+  // A design's variations (pages under variants/): the Variations view, only while there are some.
+  const variants = useMemo(() => (kind === 'design' && !meta.type && files ? variantsOf(files) : []), [kind, meta.type, files]);
+  /** The variant whose page Preview shows (Variations › Comment), if `previewPage` is one. */
+  const previewVariant = previewPage ? variants.find((v) => v.previewPath === previewPage) : undefined;
+  /** The variant last used (Use this one), for Discard the others. */
+  const [usedVariant, setUsedVariant] = useState<string | null>(null);
+  // The last variation used or discarded (or a version without them): back to the Preview, at once.
+  const view: ViewerMode = mode === 'variants' && !variants.length ? 'preview' : mode;
+  useEffect(() => {
+    if (mode === 'variants' && !variants.length) setModeState('preview');
+  }, [mode, variants.length]);
   useEffect(() => {
     if (!multi) return setFiles(null);
     let on = true;
@@ -374,9 +398,10 @@ export function Viewer({
           ...(kind === 'design' && !extType ? [{ value: 'canvas' as const, label: 'Canvas' }] : []),
           { value: 'edit', label: 'Code' },
           { value: 'compare', label: 'Compare' },
+          ...(variants.length ? [{ value: 'variants' as const, label: 'Variations' }] : []),
         ];
-  const canComment = (mode === 'preview' || mode === 'canvas') && kind !== 'whiteboard' && !extType;
-  const canSize = mode === 'preview' && kind === 'design' && !extType;
+  const canComment = (view === 'preview' || view === 'canvas') && kind !== 'whiteboard' && !extType;
+  const canSize = view === 'preview' && kind === 'design' && !extType;
   const commentBlocked = kind === 'design' && !pickable ? 'Comments and Select need the live preview, which the desktop app serves for the saved version.' : undefined;
   // Comments point at elements of the saved version: off while the preview shows unsaved edits.
   // (Only the entry's Preview shows them: Canvas frames and another page opened in Preview are saved.)
@@ -388,7 +413,7 @@ export function Viewer({
     if (t === 'comment' && commentOnDraft) return;
     setTool((cur) => (cur === t ? null : t));
   };
-  const canCheck = canComment && mode === 'preview' && kind === 'design';
+  const canCheck = canComment && view === 'preview' && kind === 'design';
   const checkBlocked = !pickable ? 'Checks need the live preview, which the desktop app serves for the saved version.' : undefined;
 
   const openCompare = (sides: { from: CompareSide; to: CompareSide }) => {
@@ -421,6 +446,76 @@ export function Viewer({
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Variations › Use this one: the variant's page replaces the entry, as one new version (`promotePlan`). */
+  const applyVariant = async (v: DesignVariant) => {
+    if (saving || dirty) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const [existing, reads] = await Promise.all([
+        oide.invoke('artifacts.files', { id: meta.id, version: meta.version }),
+        Promise.all(promoteReads(v).map(async (path) => [path, await oide.invoke('artifacts.readFile', { id: meta.id, path, version: meta.version })] as const)),
+      ]);
+      const plan = promotePlan({ entry: meta.entry, variant: v, contents: Object.fromEntries(reads), existing: existing.map((f) => f.path) });
+      const next = await oide.invoke('artifacts.writeFiles', { id: meta.id, files: plan.files, deletes: plan.deletes, ...(plan.entry ? { entry: plan.entry } : {}), note: plan.note, baseVersion: meta.version });
+      own.current.add(next.version);
+      const text = plan.files.find((f) => f.path === next.entry)?.data ?? '';
+      // The entry's text is the variant's now: the editors start from it, with nothing to announce.
+      loadOther({ version: next.version, content: text, author: 'user' }, false);
+      onSaved(next, text);
+      setPreviewPage(null);
+      setUsedVariant(v.name);
+      // Comments on the variant's page are on the entry now (same page, same elements).
+      const fb = useArtifactFeedback.getState();
+      fb.movePins(meta.id, variantPins(fb.pins[meta.id] ?? [], v).map((p) => p.id), v.react ? HTML_DESIGN_ENTRY : next.entry);
+      trackArtifactVariants('used', variants.length);
+      toast(
+        plan.renamed
+          ? `${meta.title} now opens on variant ${v.name}. The design already had files of the same name, so the variant's are ${plan.renamed.join(', ')}.`
+          : `${meta.title} now opens on variant ${v.name}`,
+        'success',
+      );
+    } catch (err) {
+      setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't use variant ${v.name}: ${ipcErrorMessage(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Variations › Discard (one) and Discard the others (every one left): their files go, as one new version. */
+  const discardVariants = async (list: readonly DesignVariant[]) => {
+    if (saving || !list.length) return;
+    setSaving(true);
+    setError(null);
+    const names = list.map((v) => v.name).join(', ');
+    try {
+      const note = `Discarded ${list.length === 1 ? 'variant' : 'variants'} ${names}`.slice(0, 500);
+      const next = await oide.invoke('artifacts.writeFiles', { id: meta.id, deletes: list.flatMap((v) => v.files), note, baseVersion: meta.version });
+      own.current.add(next.version);
+      onMeta(next);
+      if (list.length === variants.length) setUsedVariant(null);
+      if (previewVariant && list.includes(previewVariant)) setPreviewPage(null);
+      // Their pages are gone, and the comments pinned on them with them.
+      const fb = useArtifactFeedback.getState();
+      const gone = list.flatMap((v) => variantPins(fb.pins[meta.id] ?? [], v)).map((p) => p.id);
+      if (gone.length) fb.remove(meta.id, gone);
+      trackArtifactVariants('discarded', list.length);
+      const comments = gone.length ? ` and ${gone.length === 1 ? 'the comment' : `the ${gone.length} comments`} on ${list.length === 1 ? 'it' : 'them'}` : '';
+      toast(list.length === 1 ? `Discarded variant ${names}${comments}` : `Discarded ${list.length} variations${comments}`, 'success');
+    } catch (err) {
+      setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't discard: ${ipcErrorMessage(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Variations › Comment: Preview on the variant's page with the Comment tool on. */
+  const commentOnVariant = (v: DesignVariant) => {
+    setMode('preview');
+    setPreviewPage(v.previewPath);
+    setTool('comment');
   };
 
   /** The Design panel's Styles tab wrote a version: ours (no "Updated by" notice); load it. */
@@ -652,7 +747,7 @@ export function Viewer({
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <SegmentedControl label="View" options={views} value={mode} onChange={setMode} />
+          <SegmentedControl label="View" options={views} value={view} onChange={setMode} />
           {canSize && (
             <PreviewSizeControl
               value={size}
@@ -666,7 +761,13 @@ export function Viewer({
           )}
           {canSize && previewPage && (
             <span className="flex items-center gap-1 text-[11.5px] text-ink-3">
-              <span className="font-mono text-ink-2">{previewPage}</span>
+              {previewVariant ? (
+                <span className="text-ink-2">
+                  Variant <strong className="font-semibold text-ink">{previewVariant.name}</strong>
+                </span>
+              ) : (
+                <span className="font-mono text-ink-2">{previewPage}</span>
+              )}
               <Button size={28} variant="ghost" onClick={() => setPreviewPage(null)}>
                 Show {meta.entry}
               </Button>
@@ -678,7 +779,7 @@ export function Viewer({
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
         <Suspense fallback={<Loading />}>
-          {mode === 'edit' && kind === 'whiteboard' && (
+          {view === 'edit' && kind === 'whiteboard' && (
             <div className="flex-1 min-w-0 min-h-0 rounded-xl border border-line-2 overflow-hidden">
               <WhiteboardEditor
                 key={sceneKey}
@@ -695,7 +796,7 @@ export function Viewer({
               />
             </div>
           )}
-          {mode === 'edit' && kind !== 'whiteboard' && (
+          {view === 'edit' && kind !== 'whiteboard' && (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
               <SourceEditor
                 value={draft}
@@ -709,7 +810,7 @@ export function Viewer({
               />
             </div>
           )}
-          {mode === 'preview' &&
+          {view === 'preview' &&
             (extType ? (
               // An extension artifact type: its own viewer and editor (sandboxed iframe).
               <div className="flex-1 min-w-0 min-h-0 rounded-xl border border-line-2 bg-raised overflow-hidden flex flex-col">
@@ -718,7 +819,7 @@ export function Viewer({
             ) : (
               <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
             ))}
-          {mode === 'canvas' &&
+          {view === 'canvas' &&
             (multi && !files ? (
               <Loading />
             ) : (
@@ -732,7 +833,20 @@ export function Viewer({
                 onOpenInPreview={openInPreview}
               />
             ))}
-          {mode === 'compare' && (
+          {view === 'variants' && (
+            <Variations
+              meta={meta}
+              variants={variants}
+              used={usedVariant}
+              busy={saving}
+              useBlocked={dirty ? 'Save or discard your changes to the entry first.' : undefined}
+              onUse={(v) => void applyVariant(v)}
+              onComment={commentOnVariant}
+              onDiscard={(v) => void discardVariants([v])}
+              onDiscardOthers={() => void discardVariants(variants)}
+            />
+          )}
+          {view === 'compare' && (
             <Compare
               detail={detail}
               draft={dirty ? draft : null}
@@ -1022,7 +1136,7 @@ function PreviewPane({
   width?: number;
   onFit?: (fit: FrameFit) => void;
   onStylesSaved?: (meta: ArtifactMeta) => void;
-  /** Design: another page than the entry. */
+  /** Design: another page than the entry (a Canvas frame's, or a variation's). */
   page?: string;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;

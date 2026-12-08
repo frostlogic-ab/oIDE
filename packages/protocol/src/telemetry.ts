@@ -1125,6 +1125,12 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  artifact_variants: def({
+    from: 'renderer',
+    question:
+      'Do people explore design variations (Agent panel › Explore variations…), and do they pick one (Use this one) or throw them away (Discard)? How many variations are there to choose from?',
+    props: z.object({ action: z.enum(['requested', 'used', 'discarded']), count: CountBucket }),
+  }),
   design_canvas_opened: def({
     from: 'renderer',
     question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
@@ -1226,6 +1232,11 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question: 'Do people point at the preview to give an artifact agent feedback, and how many comments do they send at once?',
     props: z.object({ kind: ArtifactKind, feedback: SmallCount, has_text: z.boolean() }),
+  }),
+  artifact_pin_review: def({
+    from: 'renderer',
+    question: "Once an artifact agent saves its next version, do people check the comments they sent against it (Resolve) or send them again (Reopen)?",
+    props: z.object({ kind: ArtifactKind, action: z.enum(['resolve', 'reopen']) }),
   }),
   agent_model_changed: def({
     from: 'main',

@@ -1,4 +1,4 @@
-import { ARTIFACT_LIMITS, HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
+import { ARTIFACT_LIMITS, HTML_DESIGN_ENTRY, isSafeArtifactPath, REACT_VARIANT_PAGE, type ArtifactMeta } from '@oide/protocol';
 import { isReactEntry, safeEntry, type ArtifactStore } from '@oide/store';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -816,7 +816,8 @@ const HTML_MIME = 'text/html; charset=utf-8';
 
 /**
  * What `oide-artifact://<id>/<path>` answers: the runtime (only `__oide/react-runtime.js`, only for
- * an artifact that exists), the generated page for a React design's `index.html`, or a file inside
+ * an artifact that exists), the generated page for a React design's `index.html` or a React
+ * variation's `variants/<name>.jsx.html`, or a file inside
  * the artifact's folder (resolveArtifactUrl and its checks). Under `__oide/v/<n>/` the same for a past
  * version (ADR 0048). Under `__oide/draft/` the current version, except that a file with a draft in
  * `drafts` is answered with the draft (a React design's page is built from its entry's draft).
@@ -887,6 +888,16 @@ async function savedResponse(artifacts: ArtifactStore, meta: ArtifactMeta, url: 
     try {
       const { content } = await artifacts.read(id);
       return { body: reactPreviewPage(content, { file: safeEntry(meta), sourceMap }), mime: HTML_MIME };
+    } catch {
+      return null;
+    }
+  }
+  // A React variation (artifacts.md › Variations): `variants/<name>.jsx` previews through a generated
+  // page at `variants/<name>.jsx.html`, read through the store (its path checks), like the entry's.
+  if (meta.kind === 'design' && REACT_VARIANT_PAGE.test(rel)) {
+    try {
+      const src = await artifacts.readFile(id, rel.slice(0, -'.html'.length));
+      return src.encoding === 'utf8' ? { body: reactPreviewPage(src.data), mime: HTML_MIME } : null;
     } catch {
       return null;
     }

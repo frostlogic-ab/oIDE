@@ -22,7 +22,7 @@ import { trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry'
 import { useKeymapScope } from '../../lib/useKeymap';
 import { CommentForm } from './Comments';
 import { DesignPanel, type SelectNav } from './DesignPanel';
-import { useArtifactFeedback, usePins } from './feedbackStore';
+import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { DesignFrame, type DesignSource } from './Preview';
 import { pinWhere, snippet, type FeedbackPin } from './model';
 import {
@@ -243,7 +243,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   /* ---------------------------------------------------------------- Select and Comment in frames */
   const els = useRef(new Map<string, HTMLIFrameElement>());
   const framePage = useRef(new Map<string, string>());
-  const pins = usePins(meta.id);
+  const pins = useMarkerPins(meta.id);
   const [sources, setSources] = useState<Record<string, DesignSource>>({});
   const pickable = Object.values(sources).includes('url');
   useEffect(() => onPickable(pickable), [pickable, onPickable]);

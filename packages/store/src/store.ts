@@ -1,3 +1,4 @@
+import { ArtifactPinsRepo } from './artifact-pins.js';
 import { BoardApprovals } from './board-approvals.js';
 import { openDatabase, type Database, type OpenDatabaseOptions } from './db.js';
 import { AgentsRepo, SubagentsRepo } from './repos/agents.js';
@@ -22,6 +23,8 @@ export interface Store {
   ui: UiStateRepo;
   /** A person's approvals of kanban cards (ADR 0037), in `ui_state`, never in board.json. */
   boardApprovals: BoardApprovals;
+  /** Each artifact's comment pins (Point and comment), in `ui_state`. */
+  artifactPins: ArtifactPinsRepo;
   extensions: ExtensionsRepo;
   customServers: CustomServersRepo;
   /** Saved Spawns with a time rule (ADR 0039, Schedules): local to this machine. */
@@ -43,6 +46,7 @@ export function createStore(database: Database): Store {
     flow: new FlowRepo(database),
     ui,
     boardApprovals: new BoardApprovals(ui.kv),
+    artifactPins: new ArtifactPinsRepo(ui.kv),
     extensions: new ExtensionsRepo(database),
     customServers: new CustomServersRepo(database),
     schedules: new SchedulesRepo(database),

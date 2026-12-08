@@ -315,12 +315,28 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
     (`data-oide-pin`, drawn by CSS).
-  - **Feedback** tray (Agent panel, above the composer, only when there are pins): "N comments",
-    then each pin: a checkbox (ticked by default, "Send comment N"), its number, where, the quoted
-    text, the comment, **Edit** (inline, Save / Cancel) and **Remove**. **Send N to agent** sends the
-    ticked ones with whatever is typed in the composer as one text message (`buildFeedbackMessage`);
-    with no agent yet it starts one with that text. Sent pins are removed; unsent ones stay while
-    oIDE runs (in memory, per artifact, `feedbackStore.ts`), also after closing the Viewer.
+  - **Feedback** tray (Agent panel, above the composer, only when there are pins): "N comments"
+    (resolved ones not counted), then each pin not sent yet: a checkbox (ticked by default, "Send
+    comment N"), its number, where, the quoted text, the comment, **Edit** (inline, Save / Cancel)
+    and **Remove**. **Send N to agent** (shown while some pin is not sent) sends the ticked ones with
+    whatever is typed in the composer as one text message (`buildFeedbackMessage`); with no agent yet
+    it starts one with that text.
+  - Sent pins stay, marked with the version the view showed and the agent they went to
+    (`sent: { version, agentId, at }`), in a collapsed group per version: **Sent · v5 (2)**
+    (`aria-expanded`; open, each row has Remove). Their markers stay on the preview. Once that agent
+    saves a newer version (a version authored `agent:<id>`, newer and later than the send;
+    `pinState` in `model.ts`), the pin leaves the group and asks **Addressed in v6?** with
+    **Resolve** and **Reopen**. Resolve hides it behind **Show N resolved** (its marker goes too);
+    Reopen (also on a resolved one) puts it back as not sent and ticked, to send again. Someone
+    else's version (the user's, another agent's) leaves it as Sent.
+  - Pins are kept (`feedbackStore.ts`): in memory per artifact while oIDE runs, and in oIDE's own
+    database (`ui_state` key `artifact-pins:<id>`, never the artifact folder) through
+    `artifacts.setPins` after every change, read with `artifacts.pins` when the artifact opens
+    (`loadPins`, once per session; a write waits for that read so it never overwrites pins not read
+    yet). At most 100 pins per artifact (`ARTIFACT_PIN_LIMITS`, main refuses more): a new pin past
+    that drops the oldest resolved ones, and with none resolved it is refused with a toast. Text
+    limits as the form's: comment 2000 characters, quoted text 300, selector 1000. Deleting the
+    artifact deletes its pins (`ArtifactStore.delete`).
 - **Select and Design panel** (design Preview only): see [below](#select-and-design-panel); with
   nothing selected the panel shows the design's [Styles](#styles-and-variables).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
@@ -469,6 +485,36 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   with a tool on. Check stays on Preview.
 - Telemetry: `design_canvas_opened` (`frames`, a count bucket; once each time the Canvas opens;
   [telemetry.md](telemetry.md)).
+
+### Variations
+
+Comparing a few directions of a design side by side ([artifacts.md](artifacts.md#variations): the
+`variants/` convention, the contract and how a pick is written).
+
+- **Explore variations…** (Agent panel, designs only, a ghost button above the composer, with or without a
+  conversation): fills the composer with "Make 3 distinct variations of <entry> exploring <what to explore>.
+  Keep <entry> as it is." (`variationsPrompt`; after what is typed there already), focuses it and selects
+  `<what to explore>` so typing replaces it. Nothing is sent until the person sends it.
+- **Variations** (the View switch's last choice, Preview | Canvas | Code | Compare | Variations, shown only while the
+  design's current version has variations, `variantsOf` over the Files list): a grid of cards
+  (`Variations.tsx`, `ul` "Variations", auto-fill at 280px), each a scaled live preview (`DesignFrame` with
+  `scaled`, `noScroll` and `page`: the variant's page through `artifacts.previewUrl { page }`; where main serves no
+  preview, the page's own HTML in srcdoc), the variant's name, the agent's one-liner from its `README.md` (`variantBlurb`), and:
+  - **Use this one** (primary): one new version noted "Used variant <name>" (`promotePlan`); the entry
+    editors load the new text, nothing is announced as someone else's. Disabled while the entry has unsaved
+    edits ("Save or discard your changes to the entry first."). Then a status line says "<title> now opens on
+    variant <name>. N other variations are left." with **Discard the others** (danger). When a file of the
+    variant had the name of one of the design's (its own `style.css`), the toast says which files it kept under
+    a new name ("…so the variant's are bold-style.css"); the design's own file is untouched. Pins on the
+    variant's page move to the entry.
+  - **Comment**: Preview on the variant's page with the Comment tool on; the toolbar then says "Variant <name>"
+    with **Show <entry>** (the Canvas's page chip). Pins record the variant's page.
+  - **Discard** (ghost): deletes its files as a new version ("Discarded variant <name>"; History restores it),
+    and the comments pinned on its page ("…and the comment on it").
+  When none are left, the view goes back to Preview and the switch drops Variations.
+- Conflicts (someone saved meanwhile) show the Viewer's error line ("Someone saved a newer version meanwhile.
+  Try again."); nothing is written.
+- Telemetry: `artifact_variants` ([telemetry.md](telemetry.md)).
 
 ### Header (`ArtifactHeader.tsx`)
 
@@ -701,6 +747,9 @@ artifact agent from this panel: `kind`, `feedback` (number of comments sent with
 message) and `has_text` (whether the user typed text), never the text or the comments. Preview › Check
 reports `artifact_design_check` (`trackDesignCheck`): a count bucket per rule and whether the 100 cap
 was hit, never selectors, text or the page.
+Kept comment pins added `artifacts.pins`, `artifacts.setPins` and `ArtifactPin` / `ArtifactPins` /
+`ARTIFACT_PIN_LIMITS` (`@oide/protocol`), stored by `ArtifactPinsRepo` (`@oide/store`); the Feedback
+tray reports `artifact_pin_review` (`trackArtifactPinReview`: `kind` and `action` resolve or reopen, never the comment).
 Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
 `designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
 is observed in main. Write them from the project… added `artifacts.writeDesignRules` and
@@ -842,6 +891,15 @@ declaring file, `edit_var`) and the preview reloads with the new value; Discard;
 preview and write (`make_var`); design rules colours and the flag; Fill and Text show `var(--accent)`;
 a Tailwind React design asks the agent.
 
+Variations: `Editors.test.tsx` › "Variations" (the view only for a design with `variants/` files, a card per
+variant with its README's one-liner; Use this one sends `artifacts.writeFiles` with the variant's page over
+`index.html` (links rebased), its files deleted, the note and `baseVersion`, then Discard the others deletes
+the rest and the view returns to Preview with the variant's text in Code; Discard one; Comment opens Preview on
+the variant's page, the toolbar saying Variant <name> with Show index.html; pins on a used variant's page move to the entry and Discard the others removes theirs; Use waits on unsaved edits). `e2e/artifacts.spec.ts` › Variations runs it in the built app (three frames served by main, Use this one, Preview on the chosen page). `AgentPanel.test.tsx` › "Explore
+variations…" (fills the first-message composer with the template, `<what to explore>` selected, reports
+`artifact_variants` requested, sends only when the person does; after the text typed in a running agent's
+composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `rebaseRefs`, `variationsPrompt`.
+
 `AgentPanel.test.tsx`: the View switch opens on Preview and moves to Code and back with the arrow
 keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
 390px and reports `artifact_preview_size`, a narrow pane scales it and says so, the choice survives
@@ -861,7 +919,13 @@ live ones on top (opening one selects its tab), Continue alongside (nothing ends
 and comment: a pick from the frame's own
 window opens the form while picks from another source or malformed messages are ignored, two pins
 with one unticked send a text with only the ticked one (exact text), the frame gets the pick mode
-and the markers and gets them again on `oide-picker-ready`, the unsent pin stays, comments start an
+and the markers and gets them again on `oide-picker-ready`, the sent pin stays as Sent · v3 (collapsed,
+stored with its version and agent) and the unsent one stays; kept pins: stored pins show when the
+artifact opens and still show after a restart (store reset, new mount), a later version by the agent the
+pins went to offers Addressed in v4? with Resolve (Show 1 resolved) and Reopen (sent again with the next
+Send), another author's version leaves them Sent (`artifact-pins.test.ts` in `@oide/store`: limits,
+unparseable rows ignored, deleting the artifact deletes its key; e2e `artifact-pins.spec.ts`: a pin made in the
+built app is in the tray again after quitting and starting on the same profile); comments start an
 agent when there is none (with the typed text), Esc in the frame turns Comment off, a doc block
 picked by click with its heading, marked and removed, Comment disabled with a reason on the
 `srcdoc` fallback; design checks: results from another window, malformed ones and answers to
@@ -991,7 +1055,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   the composer is the alternative). Doc markers follow the block's index, so an edit that adds or
   removes blocks above a pin moves its marker. Design pins point at the saved version's elements
   by selector; after the agent changes the page a selector may match another element or none. Pins
-  live in memory only (lost when oIDE quits). Whiteboards have no point and comment.
+  are kept on this machine only (oIDE's database, not the artifact folder), so a teammate's copy of a
+  repo artifact has none. Resolve is the user's call: oIDE does not check that the agent's version
+  addressed the point, it only offers Resolve once that agent has saved a newer one. Whiteboards
+  have no point and comment.
 - Design checks are heuristics from computed styles, not a full audit: contrast skips text over
   images and gradients and ignores text shadows; accessible names follow a short version of the
   accname rules; the 24×24 px rule does not measure spacing between targets; overflow looks only at

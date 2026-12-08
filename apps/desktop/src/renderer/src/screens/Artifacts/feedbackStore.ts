@@ -1,10 +1,16 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
+import { ARTIFACT_PIN_LIMITS } from '@oide/protocol';
+import { isNotImplemented, oide } from '../../lib/bridge';
+import { toast } from '../../stores/ui';
 import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
 
 /**
- * The open view's working state that outlives one Viewer (in memory only, like draftStore.ts):
- * - `pins`: preview comments not sent yet, per artifact id (point and comment). Leaving the screen
- *   or closing the Viewer keeps them; sending removes the sent ones.
+ * The open view's working state that outlives one Viewer (draftStore.ts keeps drafts the same way):
+ * - `pins`: preview comments per artifact id (point and comment). Kept in oIDE's database too
+ *   (`artifacts.setPins`, `ui_state` key `artifact-pins:<id>`) and read when the artifact opens
+ *   (`loadPins`), so they outlive a restart. Sending marks them sent (with the version and the agent);
+ *   the user resolves them once the agent's next version lands, or reopens them to send again.
  * - `panelOpen`: whether the Agent panel is shown or collapsed to its strip (all artifacts).
  * - `view`: Preview, Canvas (designs) or Code, the content pane's last choice for docs and designs.
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
@@ -12,6 +18,9 @@ import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
  * - `size`: per artifact id, the design Preview's Size (Fit, Desktop, Tablet, Mobile); Fit at first.
  */
 export type ContentView = 'preview' | 'canvas' | 'code';
+
+/** A new pin's fields (the store numbers it and ticks it). */
+export type NewPin = Omit<FeedbackPin, 'id' | 'n' | 'checked' | 'sent' | 'resolved'>;
 
 interface FeedbackState {
   pins: Record<string, FeedbackPin[]>;
@@ -24,54 +33,181 @@ interface FeedbackState {
   selectConversation: (artifactId: string, agentId: string) => void;
   setPanelOpen: (open: boolean) => void;
   setView: (view: ContentView) => void;
-  /** Adds a pin with the next marker number; returns it. */
-  add: (artifactId: string, pin: Omit<FeedbackPin, 'id' | 'n' | 'checked'>) => FeedbackPin;
+  /**
+   * Adds a pin with the next marker number; returns it. At the limit (100 per artifact) the oldest
+   * resolved pins make room; with none resolved nothing is added (a toast says why) and it returns undefined.
+   */
+  add: (artifactId: string, pin: NewPin) => FeedbackPin | undefined;
   update: (artifactId: string, id: string, patch: Partial<Pick<FeedbackPin, 'comment' | 'checked'>>) => void;
   remove: (artifactId: string, ids: readonly string[]) => void;
+  /** Sending: the pins stay, marked sent to `agentId` on `version` (Sent · v5). */
+  markSent: (artifactId: string, ids: readonly string[], sent: { version: number; agentId: string }) => void;
+  /** Resolve: the agent's next version addressed them (hidden behind Show N resolved). */
+  resolve: (artifactId: string, ids: readonly string[]) => void;
+  /** Reopen: back to not sent (ticked), to send again. */
+  reopen: (artifactId: string, ids: readonly string[]) => void;
+  /** These pins now point at `page` (Variations › Use this one: a variant's page became the entry). */
+  movePins: (artifactId: string, ids: readonly string[], page: string) => void;
   reset: () => void;
 }
 
 const NONE: FeedbackPin[] = [];
 let seq = 0;
 
-export const useArtifactFeedback = create<FeedbackState>((set, get) => ({
-  pins: {},
-  panelOpen: true,
-  view: 'preview',
-  conversation: {},
-  size: {},
-  setSize: (artifactId, size) => set((s) => (s.size[artifactId] === size ? s : { size: { ...s.size, [artifactId]: size } })),
-  selectConversation: (artifactId, agentId) =>
-    set((s) =>
-      s.conversation[artifactId] === agentId
-        ? s
-        : { conversation: { ...s.conversation, [artifactId]: agentId } },
-    ),
-  setPanelOpen: (panelOpen) => set({ panelOpen }),
-  setView: (view) => set({ view }),
-  add: (artifactId, pin) => {
-    const list = get().pins[artifactId] ?? NONE;
-    const next: FeedbackPin = { ...pin, id: `pin-${++seq}`, n: nextPinNumber(list), checked: true };
-    set((s) => ({ pins: { ...s.pins, [artifactId]: [...list, next] } }));
-    return next;
-  },
-  update: (artifactId, id, patch) =>
+/** A pin id unique across restarts (stored pins keep theirs). */
+const newPinId = () => `pin-${Date.now().toString(36)}-${(++seq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+const cut = (s: string | undefined, max: number) => (s === undefined ? undefined : s.slice(0, max));
+
+/** A pin's fields cut to what main keeps (`ArtifactPin`'s limits), so a save is never refused. */
+function clampPin(pin: NewPin): NewPin {
+  const L = ARTIFACT_PIN_LIMITS;
+  const out: NewPin = { ...pin, text: pin.text.slice(0, L.text), comment: pin.comment.slice(0, L.comment) };
+  const fields: Array<[keyof NewPin & ('page' | 'selector' | 'tag' | 'heading' | 'block'), number]> = [
+    ['page', L.page],
+    ['selector', L.selector],
+    ['tag', 64],
+    ['heading', L.short],
+    ['block', 64],
+  ];
+  for (const [k, max] of fields) if (out[k] !== undefined) out[k] = cut(out[k], max);
+  return out;
+}
+
+/* ------------------------------------------------------------------ persistence */
+
+/** Per artifact: the stored pins being read (writes wait for it, so they never overwrite unread pins). */
+const reading = new Map<string, Promise<void>>();
+/** Per artifact: the last write, so writes land in order. */
+const writing = new Map<string, Promise<void>>();
+
+/**
+ * Write an artifact's pins as they are when the write runs: after its stored pins were read (read now
+ * if they were not, so they are never overwritten unread) and after any earlier write.
+ */
+function persist(artifactId: string): void {
+  const before = Promise.all([loadPins(artifactId), writing.get(artifactId)]);
+  const next = before
+    .then(() => oide.invoke('artifacts.setPins', { id: artifactId, pins: useArtifactFeedback.getState().pins[artifactId] ?? [] }))
+    .then(
+      () => undefined,
+      (err: unknown) => {
+        if (!isNotImplemented(err)) console.warn('[oide] could not keep the comment pins', err);
+      },
+    );
+  writing.set(artifactId, next);
+}
+
+/**
+ * Read an artifact's stored pins (once per session; the Viewer calls it when the artifact opens). Pins
+ * added before they arrive are kept after the stored ones, renumbered past them when a number is taken.
+ */
+export function loadPins(artifactId: string): Promise<void> {
+  const known = reading.get(artifactId);
+  if (known) return known;
+  const p = oide
+    .invoke('artifacts.pins', { id: artifactId })
+    .then(
+      ({ pins: stored }) => {
+        if (!stored.length) return;
+        const early = useArtifactFeedback.getState().pins[artifactId] ?? NONE;
+        const ids = new Set(stored.map((x) => x.id));
+        let merged: FeedbackPin[] = [...stored];
+        for (const pin of early) {
+          if (ids.has(pin.id)) continue;
+          const taken = merged.some((x) => x.n === pin.n);
+          merged.push(taken ? { ...pin, n: nextPinNumber(merged) } : pin);
+        }
+        merged = merged.slice(-ARTIFACT_PIN_LIMITS.pins);
+        useArtifactFeedback.setState((s) => ({ pins: { ...s.pins, [artifactId]: merged } }));
+        if (early.length) persist(artifactId);
+      },
+      () => undefined,
+    );
+  reading.set(artifactId, p);
+  return p;
+}
+
+export const useArtifactFeedback = create<FeedbackState>((set, get) => {
+  /** Change an artifact's pins and keep them. */
+  const change = (artifactId: string, fn: (list: FeedbackPin[]) => FeedbackPin[]) => {
+    const list = get().pins[artifactId];
+    if (!list) return;
+    const next = fn(list);
+    if (next === list) return;
     set((s) => {
-      const list = s.pins[artifactId];
-      if (!list) return s;
-      return { pins: { ...s.pins, [artifactId]: list.map((p) => (p.id === id ? { ...p, ...patch } : p)) } };
-    }),
-  remove: (artifactId, ids) =>
-    set((s) => {
-      const list = s.pins[artifactId];
-      if (!list) return s;
-      const rest = list.filter((p) => !ids.includes(p.id));
-      if (rest.length) return { pins: { ...s.pins, [artifactId]: rest } };
+      if (next.length) return { pins: { ...s.pins, [artifactId]: next } };
       const { [artifactId]: _gone, ...others } = s.pins;
       return { pins: others };
-    }),
-  reset: () => set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {} }),
-}));
+    });
+    persist(artifactId);
+  };
+  const patchIds = (ids: readonly string[], patch: (p: FeedbackPin) => FeedbackPin) => (list: FeedbackPin[]) =>
+    list.some((p) => ids.includes(p.id)) ? list.map((p) => (ids.includes(p.id) ? patch(p) : p)) : list;
+  return {
+    pins: {},
+    panelOpen: true,
+    view: 'preview',
+    conversation: {},
+    size: {},
+    setSize: (artifactId, size) => set((s) => (s.size[artifactId] === size ? s : { size: { ...s.size, [artifactId]: size } })),
+    selectConversation: (artifactId, agentId) =>
+      set((s) =>
+        s.conversation[artifactId] === agentId
+          ? s
+          : { conversation: { ...s.conversation, [artifactId]: agentId } },
+      ),
+    setPanelOpen: (panelOpen) => set({ panelOpen }),
+    setView: (view) => set({ view }),
+    add: (artifactId, pin) => {
+      let list = get().pins[artifactId] ?? NONE;
+      if (list.length >= ARTIFACT_PIN_LIMITS.pins) {
+        // Make room: the oldest resolved pins go first.
+        const resolved = list.filter((p) => p.resolved);
+        const drop = new Set(resolved.slice(0, list.length - ARTIFACT_PIN_LIMITS.pins + 1).map((p) => p.id));
+        if (list.length - drop.size >= ARTIFACT_PIN_LIMITS.pins) {
+          toast(`An artifact keeps at most ${ARTIFACT_PIN_LIMITS.pins} comments. Remove or resolve some first.`, 'info');
+          return undefined;
+        }
+        list = list.filter((p) => !drop.has(p.id));
+      }
+      const next: FeedbackPin = { ...clampPin(pin), id: newPinId(), n: nextPinNumber(list), checked: true };
+      set((s) => ({ pins: { ...s.pins, [artifactId]: [...list, next] } }));
+      persist(artifactId);
+      return next;
+    },
+    update: (artifactId, id, patch) =>
+      change(
+        artifactId,
+        patchIds([id], (p) => ({ ...p, ...patch, ...(patch.comment !== undefined ? { comment: patch.comment.slice(0, ARTIFACT_PIN_LIMITS.comment) } : {}) })),
+      ),
+    remove: (artifactId, ids) => change(artifactId, (list) => (list.some((p) => ids.includes(p.id)) ? list.filter((p) => !ids.includes(p.id)) : list)),
+    markSent: (artifactId, ids, sent) =>
+      change(
+        artifactId,
+        patchIds(ids, (p) => {
+          const { resolved: _r, ...rest } = p;
+          return { ...rest, checked: false, sent: { version: sent.version, agentId: sent.agentId, at: Date.now() } };
+        }),
+      ),
+    resolve: (artifactId, ids) => change(artifactId, patchIds(ids, (p) => ({ ...p, resolved: true }))),
+    reopen: (artifactId, ids) =>
+      change(
+        artifactId,
+        patchIds(ids, (p) => {
+          const { sent: _s, resolved: _r, ...rest } = p;
+          return { ...rest, checked: true };
+        }),
+      ),
+    movePins: (artifactId, ids, page) =>
+      change(artifactId, (list) => (ids.length && list.some((p) => ids.includes(p.id)) ? list.map((p) => (ids.includes(p.id) ? { ...p, page: page.slice(0, ARTIFACT_PIN_LIMITS.page) } : p)) : list)),
+    reset: () => {
+      reading.clear();
+      writing.clear();
+      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {} });
+    },
+  };
+});
 
 /** An artifact's design Preview size (Fit until chosen). */
 export function usePreviewSize(artifactId: string): PreviewSize {
@@ -81,4 +217,10 @@ export function usePreviewSize(artifactId: string): PreviewSize {
 /** An artifact's pins (a stable empty list when there are none). */
 export function usePins(artifactId: string): FeedbackPin[] {
   return useArtifactFeedback((s) => s.pins[artifactId] ?? NONE);
+}
+
+/** An artifact's pins that still show a marker on the preview: not sent yet or sent (resolved ones do not). */
+export function useMarkerPins(artifactId: string): FeedbackPin[] {
+  const pins = usePins(artifactId);
+  return useMemo(() => (pins.some((p) => p.resolved) ? pins.filter((p) => !p.resolved) : pins), [pins]);
 }

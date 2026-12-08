@@ -20,7 +20,8 @@
  * - History (AgentHistory.tsx, every view): the artifact's conversations, live ones first. A live one
  *   selects its tab; an ended one opens read-only with Continue this conversation (it comes back as a tab).
  * - Feedback: the preview comments (point and comment), sent to the selected conversation with
- *   "Send N to agent".
+ *   "Send N to agent". Sent ones stay (Sent · v5) until that agent's next version asks Addressed in v6?
+ *   (Resolve, or Reopen to send again); resolved ones hide behind Show N resolved.
  */
 import {
   createContext,
@@ -39,11 +40,13 @@ import {
   AGY_DEFAULT_MODEL as AGY_DEFAULT,
   artifactConversationCapMessage,
   boardPlanColumn,
+  ARTIFACT_PIN_LIMITS,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   CODEX_DEFAULT_MODEL,
   type AgentProvider,
   type AgentSummary,
   type ArtifactMeta,
+  type ArtifactKind,
   type ArtifactVersion,
   type KanbanBoard,
   type ModelSlot,
@@ -75,7 +78,7 @@ import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { plural } from '../../lib/format';
 import { PANELS } from '../../lib/panels';
-import { trackArtifactAgentMessage } from '../../lib/telemetry';
+import { trackArtifactAgentMessage, trackArtifactPinReview, trackArtifactVariants } from '../../lib/telemetry';
 import { useKeymapScope, useShortcutLabel } from '../../lib/useKeymap';
 import { artifactAgentWaits, useAgents } from '../../stores/agents';
 import { continueConversation, endArtifactConversation, useArchive } from '../../stores/archive';
@@ -92,7 +95,7 @@ import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
 import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
-import { clearDraft, getDraft } from '../Focus/composerDrafts';
+import { clearDraft, getDraft, setDraft } from '../Focus/composerDrafts';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
@@ -109,8 +112,12 @@ import {
   conversationToEnd,
   isAgentWorking,
   NEW_CONVERSATION,
+  pinState,
   pinWhere,
   relativeTime,
+  unsentPins,
+  VARIATIONS_ASKED,
+  variationsPrompt,
   type ArtifactAgents,
   type FeedbackPin,
 } from './model';
@@ -180,110 +187,256 @@ function ModePicker({ mode, modes, onChange, disabled }: { mode: PermissionMode;
 
 /* ------------------------------------------------------------------ feedback tray */
 
-export function FeedbackTray({ artifactId, pins, onSend, sending, disabledReason }: { artifactId: string; pins: readonly FeedbackPin[]; onSend: () => void; sending: boolean; disabledReason?: string }) {
+/** A pin's marker, where it points, the quoted text and the comment (every row of the tray). */
+function PinSummary({ pin, muted, children }: { pin: FeedbackPin; muted?: boolean; children?: ReactNode }) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'mt-px w-[18px] h-[18px] shrink-0 rounded-full text-[10.5px] font-semibold flex items-center justify-center',
+          muted ? 'bg-raised text-ink-3 border border-line-3' : 'bg-accent text-on-accent',
+        )}
+      >
+        {pin.n}
+      </span>
+      <div className="flex-1 min-w-0 flex flex-col gap-0.5 text-[12px]">
+        <span className="font-mono text-[11px] text-ink-3 truncate" title={pinWhere(pin)}>
+          <span className="sr-only">Comment {pin.n} on </span>
+          {pinWhere(pin)}
+        </span>
+        {pin.text && (
+          <span className="text-ink-3 truncate" title={pin.text}>
+            &ldquo;{pin.text}&rdquo;
+          </span>
+        )}
+        {children ?? <span className={cn('whitespace-pre-wrap break-words', muted ? 'text-ink-2' : 'text-ink')}>{pin.comment}</span>}
+      </div>
+    </>
+  );
+}
+
+const TRAY_LINK = 'h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[11.5px] hover:bg-raised';
+const TRAY_GROUP = 'flex items-center gap-1.5 w-full px-3 py-1.5 border-0 border-b border-line-2 bg-transparent text-left text-[11.5px] text-ink-3 hover:bg-raised';
+
+/**
+ * The Feedback tray (Point and comment). Pins not sent yet, ticked to go with Send N to agent; sent
+ * ones stay, collapsed per version (Sent · v5); once the agent they went to saves a newer version they
+ * ask Addressed in v6? with Resolve and Reopen (back to not sent); resolved ones hide behind Show N resolved.
+ */
+export function FeedbackTray({
+  artifactId,
+  kind,
+  pins,
+  versions = NO_VERSIONS,
+  onSend,
+  sending,
+  disabledReason,
+}: {
+  artifactId: string;
+  kind: ArtifactKind;
+  pins: readonly FeedbackPin[];
+  /** The artifact's versions: a newer one by the agent the pins went to offers Resolve. */
+  versions?: readonly ArtifactVersion[];
+  onSend: () => void;
+  sending: boolean;
+  disabledReason?: string;
+}) {
   const titleId = useId();
   const reasonId = useId();
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [openSent, setOpenSent] = useState<ReadonlySet<number>>(() => new Set());
+  const [showResolved, setShowResolved] = useState(false);
   const store = useArtifactFeedback.getState;
   if (!pins.length) return null;
-  const count = pins.filter((p) => p.checked && p.comment.trim()).length;
+  const unsent: FeedbackPin[] = [];
+  const addressed: Array<{ pin: FeedbackPin; version: number }> = [];
+  const sentBy = new Map<number, FeedbackPin[]>();
+  const resolved: FeedbackPin[] = [];
+  for (const p of pins) {
+    const st = pinState(p, versions);
+    if (st.kind === 'open') unsent.push(p);
+    else if (st.kind === 'addressed') addressed.push({ pin: p, version: st.version });
+    else if (st.kind === 'sent') sentBy.set(st.version, [...(sentBy.get(st.version) ?? []), p]);
+    else resolved.push(p);
+  }
+  const sentGroups = [...sentBy].sort((a, b) => b[0] - a[0]);
+  const count = unsent.filter((p) => p.checked && p.comment.trim()).length;
   const blocked = disabledReason ?? (count === 0 ? 'Tick at least one comment to send.' : undefined);
+  const active = pins.length - resolved.length;
+  const remove = (p: FeedbackPin) => <IconButton icon="close" size={28} iconSize={13} aria-label={`Remove comment ${p.n}`} onClick={() => store().remove(artifactId, [p.id])} />;
+  const reopen = (p: FeedbackPin) => (
+    <button type="button" aria-label={`Reopen comment ${p.n}`} title="Back to not sent, to send it again" onClick={() => {
+        store().reopen(artifactId, [p.id]);
+        trackArtifactPinReview(kind, 'reopen');
+      }} className={TRAY_LINK}>
+      Reopen
+    </button>
+  );
   return (
     <section aria-labelledby={titleId} className="flex flex-col rounded-lg border border-line-2 bg-card min-h-0">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-line-2">
         <h4 id={titleId} className="m-0 text-[12.5px] font-semibold text-ink">
           Feedback
         </h4>
-        <span className="text-[11.5px] text-ink-3">
-          {pins.length} {pins.length === 1 ? 'comment' : 'comments'}
-        </span>
+        <span className="text-[11.5px] text-ink-3">{active ? plural(active, 'comment') : `${resolved.length} resolved`}</span>
         <span className="flex-1" />
-        <Button size={28} variant="primary" onClick={onSend} disabled={!!blocked || sending} aria-describedby={blocked ? reasonId : undefined} title={blocked}>
-          {sending ? 'Sending…' : `Send ${count} to agent`}
-        </Button>
-        {blocked && (
-          <span id={reasonId} className="sr-only">
-            {blocked}
-          </span>
+        {unsent.length > 0 && (
+          <>
+            <Button size={28} variant="primary" onClick={onSend} disabled={!!blocked || sending} aria-describedby={blocked ? reasonId : undefined} title={blocked}>
+              {sending ? 'Sending…' : `Send ${count} to agent`}
+            </Button>
+            {blocked && (
+              <span id={reasonId} className="sr-only">
+                {blocked}
+              </span>
+            )}
+          </>
         )}
       </div>
-      <ul className="m-0 p-0 list-none max-h-[220px] overflow-auto">
-        {pins.map((p) => (
-          <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2 last:border-b-0">
-            <Checkbox checked={p.checked} onChange={(v) => store().update(artifactId, p.id, { checked: v })} label={<span className="sr-only">Send comment {p.n}</span>} className="mt-0.5" />
-            <span aria-hidden="true" className="mt-px w-[18px] h-[18px] shrink-0 rounded-full bg-accent text-on-accent text-[10.5px] font-semibold flex items-center justify-center">
-              {p.n}
-            </span>
-            <div className="flex-1 min-w-0 flex flex-col gap-0.5 text-[12px]">
-              <span className="font-mono text-[11px] text-ink-3 truncate" title={pinWhere(p)}>
-                <span className="sr-only">Comment {p.n} on </span>
-                {pinWhere(p)}
-              </span>
-              {p.text && (
-                <span className="text-ink-3 truncate" title={p.text}>
-                  &ldquo;{p.text}&rdquo;
-                </span>
-              )}
-              {editing?.id === p.id ? (
-                <div className="flex flex-col gap-1.5 mt-1">
-                  <label className="sr-only" htmlFor={`${titleId}-${p.id}`}>
-                    Edit comment {p.n}
-                  </label>
-                  <textarea
-                    id={`${titleId}-${p.id}`}
-                    rows={2}
-                    maxLength={2000}
-                    autoFocus
-                    value={editing.text}
-                    onChange={(e) => setEditing({ id: p.id, text: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (isImeComposing(e)) return;
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setEditing(null);
-                      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                        // Ctrl/Cmd+Enter saves, as it adds a new comment.
-                        e.preventDefault();
-                        if (!editing.text.trim()) return;
-                        store().update(artifactId, p.id, { comment: editing.text.trim() });
-                        setEditing(null);
-                      }
-                    }}
-                    className="resize-none rounded-md border border-line-3 bg-chrome text-ink text-[12px] px-2 py-1 outline-none focus:border-accent"
-                  />
-                  <div className="flex gap-1.5">
-                    <Button
-                      size={28}
-                      variant="primary"
-                      disabled={!editing.text.trim()}
-                      onClick={() => {
-                        store().update(artifactId, p.id, { comment: editing.text.trim() });
-                        setEditing(null);
-                      }}
-                    >
-                      Save
-                    </Button>
-                    <Button size={28} variant="ghost" onClick={() => setEditing(null)}>
-                      Cancel
-                    </Button>
+      <div className="max-h-[260px] overflow-auto">
+        {unsent.length > 0 && (
+          <ul aria-label="Not sent" className="m-0 p-0 list-none">
+            {unsent.map((p) => (
+              <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
+                <Checkbox checked={p.checked} onChange={(v) => store().update(artifactId, p.id, { checked: v })} label={<span className="sr-only">Send comment {p.n}</span>} className="mt-0.5" />
+                <PinSummary pin={p}>
+                  {editing?.id === p.id ? (
+                    <div className="flex flex-col gap-1.5 mt-1">
+                      <label className="sr-only" htmlFor={`${titleId}-${p.id}`}>
+                        Edit comment {p.n}
+                      </label>
+                      <textarea
+                        id={`${titleId}-${p.id}`}
+                        rows={2}
+                        maxLength={ARTIFACT_PIN_LIMITS.comment}
+                        autoFocus
+                        value={editing.text}
+                        onChange={(e) => setEditing({ id: p.id, text: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (isImeComposing(e)) return;
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditing(null);
+                          } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                            // Ctrl/Cmd+Enter saves, as it adds a new comment.
+                            e.preventDefault();
+                            if (!editing.text.trim()) return;
+                            store().update(artifactId, p.id, { comment: editing.text.trim() });
+                            setEditing(null);
+                          }
+                        }}
+                        className="resize-none rounded-md border border-line-3 bg-chrome text-ink text-[12px] px-2 py-1 outline-none focus:border-accent"
+                      />
+                      <div className="flex gap-1.5">
+                        <Button
+                          size={28}
+                          variant="primary"
+                          disabled={!editing.text.trim()}
+                          onClick={() => {
+                            store().update(artifactId, p.id, { comment: editing.text.trim() });
+                            setEditing(null);
+                          }}
+                        >
+                          Save
+                        </Button>
+                        <Button size={28} variant="ghost" onClick={() => setEditing(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : undefined}
+                </PinSummary>
+                {editing?.id !== p.id && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button type="button" aria-label={`Edit comment ${p.n}`} onClick={() => setEditing({ id: p.id, text: p.comment })} className={TRAY_LINK}>
+                      Edit
+                    </button>
+                    {remove(p)}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {addressed.length > 0 && (
+          <ul aria-label="Sent, a newer version landed" className="m-0 p-0 list-none">
+            {addressed.map(({ pin: p, version: v }) => (
+              <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
+                <PinSummary pin={p} muted />
+                <div className="flex flex-col items-end gap-0.5 shrink-0">
+                  <span className="text-[11px] text-review whitespace-nowrap">Addressed in v{v}?</span>
+                  <div className="flex items-center gap-0.5">
+                    <button type="button" aria-label={`Resolve comment ${p.n}`} title={`v${v} addressed it`} onClick={() => {
+                        store().resolve(artifactId, [p.id]);
+                        trackArtifactPinReview(kind, 'resolve');
+                      }} className={TRAY_LINK}>
+                      Resolve
+                    </button>
+                    {reopen(p)}
                   </div>
                 </div>
-              ) : (
-                <span className="text-ink whitespace-pre-wrap break-words">{p.comment}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sentGroups.map(([v, list]) => {
+          const expanded = openSent.has(v);
+          return (
+            <div key={v}>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setOpenSent((prev) => {
+                  const next = new Set(prev);
+                  if (expanded) next.delete(v);
+                  else next.add(v);
+                  return next;
+                })}
+                className={TRAY_GROUP}
+              >
+                <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
+                <span>
+                  Sent · v{v}
+                </span>
+                <span>({list.length})</span>
+              </button>
+              {expanded && (
+                <ul aria-label={`Sent on v${v}`} className="m-0 p-0 list-none">
+                  {list.map((p) => (
+                    <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
+                      <PinSummary pin={p} muted />
+                      <div className="flex items-center gap-0.5 shrink-0">{remove(p)}</div>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
-            {editing?.id !== p.id && (
-              <div className="flex items-center gap-0.5 shrink-0">
-                <button type="button" aria-label={`Edit comment ${p.n}`} onClick={() => setEditing({ id: p.id, text: p.comment })} className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[11.5px] hover:bg-raised">
-                  Edit
-                </button>
-                <IconButton icon="close" size={28} iconSize={13} aria-label={`Remove comment ${p.n}`} onClick={() => store().remove(artifactId, [p.id])} />
-              </div>
+          );
+        })}
+        {resolved.length > 0 && (
+          <div>
+            <button type="button" aria-expanded={showResolved} onClick={() => setShowResolved((x) => !x)} className={TRAY_GROUP}>
+              <Icon name={showResolved ? 'chevron-down' : 'chevron-right'} size={12} />
+              <span>{showResolved ? `Hide ${resolved.length} resolved` : `Show ${resolved.length} resolved`}</span>
+            </button>
+            {showResolved && (
+              <ul aria-label="Resolved" className="m-0 p-0 list-none">
+                {resolved.map((p) => (
+                  <li key={p.id} className="flex items-start gap-2 px-3 py-2 border-b border-line-2">
+                    <PinSummary pin={p} muted />
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {reopen(p)}
+                      {remove(p)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
-          </li>
-        ))}
-      </ul>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -399,6 +552,7 @@ export function AgentPanel({
           agent={agent}
           meta={meta}
           version={version}
+          versions={versions}
           onCollapse={onCollapse}
           history={history}
           switcher={switcher}
@@ -407,6 +561,7 @@ export function AgentPanel({
         <StartAgent
           meta={meta}
           version={version}
+          versions={versions}
           onCollapse={onCollapse}
           history={history}
           switcher={switcher}
@@ -610,7 +765,7 @@ export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpa
   const { live, selected } = useArtifactAgent(meta.id);
   // One that waits for you shows first: the strip is all there is of the panel.
   const agent = live.find(artifactAgentWaits) ?? selected;
-  const pins = usePins(meta.id);
+  const pins = unsentPins(usePins(meta.id));
   return (
     <div className="w-10 shrink-0 flex flex-col items-center gap-2 py-2 bg-panel border-r border-line">
       <IconButton icon="chevron-right" aria-label="Show the agent panel" title="Show the agent panel" onClick={onExpand} />
@@ -695,7 +850,7 @@ function useConversationRows(agent: AgentSummary) {
 function useFeedbackSend(meta: ArtifactMeta, version: number) {
   const pins = usePins(meta.id);
   const message = (text: string) => {
-    const checked = pins.filter((p) => p.checked && p.comment.trim());
+    const checked = unsentPins(pins).filter((p) => p.checked && p.comment.trim());
     return { checked, text: buildFeedbackMessage({ title: meta.title, version, pins: checked, text }) };
   };
   return { pins, message };
@@ -705,6 +860,7 @@ function AgentSession({
   agent,
   meta,
   version,
+  versions,
   onCollapse,
   history,
   switcher,
@@ -712,6 +868,7 @@ function AgentSession({
   agent: AgentSummary;
   meta: ArtifactMeta;
   version: number;
+  versions: readonly ArtifactVersion[];
   onCollapse: () => void;
   history: HistoryControl;
   switcher: ReactNode;
@@ -752,7 +909,7 @@ function AgentSession({
     setSending(true);
     try {
       await oide.invoke('agents.send', { agentId: agent.id, message: { kind: 'text', text } });
-      useArtifactFeedback.getState().remove(meta.id, checked.map((p) => p.id));
+      useArtifactFeedback.getState().markSent(meta.id, checked.map((p) => p.id), { version, agentId: agent.id });
       if (typed) clearDraft(agent.id, true);
       trackArtifactAgentMessage(meta.kind, checked.length, typed !== '');
     } catch (err) {
@@ -760,6 +917,13 @@ function AgentSession({
     } finally {
       setSending(false);
     }
+  };
+  const composerBox = useRef<HTMLDivElement>(null);
+  const exploreVariations = () => {
+    const { text, select } = variationsPrompt(meta.entry, getDraft(agent.id));
+    setDraft(agent.id, text, true);
+    selectInComposer(composerBox.current?.querySelector('textarea'), select);
+    trackArtifactVariants('requested', VARIATIONS_ASKED);
   };
   const onSent = (m: UserMessage) => trackArtifactAgentMessage(meta.kind, 0, m.kind === 'text' || m.kind === 'command' || (m.kind === 'artifact' && !!m.note));
 
@@ -809,7 +973,9 @@ function AgentSession({
       />
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         {pending && <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />}
-        <FeedbackTray artifactId={meta.id} pins={pins} onSend={() => void sendFeedback()} sending={sending} />
+        <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} />
+        {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
+        <div ref={composerBox} className="contents">
         <Composer
           compact
           agentId={agent.id}
@@ -820,6 +986,7 @@ function AgentSession({
           onCycleMode={() => setMode(nextMode(agent.mode, modeOpts))}
           onSent={onSent}
         />
+        </div>
       </div>
       <CompactDialog
         open={compactOpen}
@@ -947,6 +1114,7 @@ function BoardIntro({ meta, board, onPlan }: { meta: ArtifactMeta; board: Kanban
 function StartAgent({
   meta,
   version,
+  versions,
   onCollapse,
   plan,
   history,
@@ -955,6 +1123,7 @@ function StartAgent({
 }: {
   meta: ArtifactMeta;
   version: number;
+  versions: readonly ArtifactVersion[];
   onCollapse: () => void;
   history: HistoryControl;
   plan?: { onPlan: () => void; board: KanbanBoard | null };
@@ -1039,7 +1208,7 @@ function StartAgent({
       // Show it at once (selected); the agents.summary event brings the same summary.
       useAgents.getState().applySummary(summary);
       onStarted(summary);
-      if (pinIds.length) useArtifactFeedback.getState().remove(meta.id, pinIds);
+      if (pinIds.length) useArtifactFeedback.getState().markSent(meta.id, pinIds, { version, agentId: summary.id });
       if (hasText) setText('');
       if (attachments.attachments) atts.clear();
       setAskProject(null);
@@ -1066,6 +1235,12 @@ function StartAgent({
     void start(body, checked.map((p) => p.id), typed !== '');
   };
   const canSend = busy === null && !atts.busy && (text.trim() !== '' || atts.items.length > 0);
+  const exploreVariations = () => {
+    const { text: next, select } = variationsPrompt(meta.entry, text);
+    setText(next);
+    selectInComposer(ref.current, select);
+    trackArtifactVariants('requested', VARIATIONS_ASKED);
+  };
 
   return (
     <>
@@ -1149,7 +1324,8 @@ function StartAgent({
             <span className="basis-full text-[12px] text-ink-3 leading-[1.45]">This artifact has no project. The agent uses the settings of the project you pick; it still works only on this artifact.</span>
           </form>
         )}
-        <FeedbackTray artifactId={meta.id} pins={pins} onSend={sendFeedback} sending={busy === 'feedback'} />
+        <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={sendFeedback} sending={busy === 'feedback'} />
+        {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} disabled={busy !== null} />}
         <div className="relative" {...atts.dropProps}>
           <div className={cn('flex flex-col gap-2 py-2 pr-2 pl-3 border bg-card rounded-xl', atts.dragging ? 'border-accent' : 'border-line-3')}>
             <AttachmentTray state={atts} className="pr-1.5" />
@@ -1192,4 +1368,28 @@ function StartAgent({
       </div>
     </>
   );
+}
+
+/**
+ * Explore variations… (designs, above the composer): fills the composer with a request for a few
+ * distinct variations of the page (`variationsPrompt`) that the person edits before sending. The
+ * contract tells the agent how to write them (variants/); the Viewer's Variations view shows them.
+ */
+function ExploreVariationsButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return (
+    <div className="flex">
+      <Button size={28} variant="ghost" onClick={onClick} disabled={disabled} title="Ask for a few distinct directions of this page, to compare side by side">
+        Explore variations…
+      </Button>
+    </div>
+  );
+}
+
+/** Focus a composer's textarea and select the template's placeholder, once the new text is rendered. */
+function selectInComposer(el: HTMLTextAreaElement | null | undefined, [start, end]: [number, number]): void {
+  setTimeout(() => {
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(start, end);
+  }, 0);
 }
