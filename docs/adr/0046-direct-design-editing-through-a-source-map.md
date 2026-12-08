@@ -73,3 +73,16 @@ attributes, and writes one version. It takes the version check this ADR asked fo
 artifact moved on, unless the user chose Keep mine in the conflict banner (`over`: the edited files of
 their version are written on top). Only HTML pages are written; a React reference is refused, and the
 panel turns those changes into a request for the agent until React designs get their own card.
+
+## Amendment 2026-12-08: React designs, in their own language
+
+React references are written too (`services/design-edits-jsx.ts`): main finds the JSX element at the
+reference's line and column with Sucrase's tokenizer (the same one the runtime compiles with) and edits
+it as its author would. A declaration becomes the Tailwind utility of its group when the element's
+`className` is a string (the unprefixed class is replaced; `md:`, `hover:` and other variants are never
+touched; off-scale values become arbitrary ones), because inline styles would fight the classes and
+leave code nobody writes by hand; otherwise it goes into the `style={{ … }}` object. Text written as
+code (`{title}`) and a `className` written as code are never rewritten: main refuses them as
+`expression` and the panel keeps them as a request for the agent. Tailwind's scales are v4's default
+theme, which the preview's `@tailwindcss/browser` uses; a design with its own theme gets the default
+names or arbitrary values.
