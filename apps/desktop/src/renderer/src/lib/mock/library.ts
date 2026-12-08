@@ -44,6 +44,7 @@ import {
   titleFromContent,
   type ArtifactFileContent,
   type ArtifactKind,
+  type ArtifactPin,
   type ArtifactRepoState,
   type ArtifactRetrieval,
   type Commands,
@@ -666,6 +667,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const changedExt = () => ctx.emit('extensions.changed', installed);
   /** Card approvals by board id (main keeps them in its database, ADR 0037). */
   const boardApprovals = new Map<string, Record<string, { columnId: string; content: string; at: number }>>();
+  /** Comment pins by artifact id (main keeps them in its database's `ui_state`). */
+  const artifactPins = new Map<string, ArtifactPin[]>();
   const getArt = (id: string) => artifacts.get(id) ?? fail('not_found', `No artifact ${id}`);
 
   /** A new version holding `set` (every file), with `entry` as its entry. */
@@ -1100,6 +1103,16 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'saved', version: next, author: 'user' });
       return { meta: a.meta, board: out!.board, results: out!.results, ...(approved.length ? { approved } : {}) };
     },
+    'artifacts.pins': ({ id }) => {
+      getArt(id);
+      return { pins: artifactPins.get(id) ?? [] };
+    },
+    'artifacts.setPins': ({ id, pins }) => {
+      getArt(id);
+      if (pins.length) artifactPins.set(id, pins);
+      else artifactPins.delete(id);
+      return { ok: true as const };
+    },
     'artifacts.boardApprovals': ({ id }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', 'Only kanban boards have card approvals.');
@@ -1171,6 +1184,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     },
     'artifacts.delete': ({ id }) => {
       artifacts.delete(id);
+      artifactPins.delete(id);
       uses = uses.filter((u) => u.artifactId !== id);
       ctx.emit('artifacts.changed', { id, change: 'deleted' });
       return { ok: true as const };

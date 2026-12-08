@@ -50,6 +50,7 @@ import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, renameReplacing, type Row } from './util.js';
 import { DesignRulesPathError, resolveProjectFile } from './design-rules.js';
 import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState } from './board-approvals.js';
+import { artifactPinsKey } from './artifact-pins.js';
 
 /**
  * Local artifacts (ADR 0004, ADR 0014). Each artifact is a folder of files:
@@ -1256,6 +1257,8 @@ export class ArtifactStore {
       this.d.db.prepare('DELETE FROM artifacts WHERE id = ?').run(id);
       this.d.db.prepare('DELETE FROM artifact_uses WHERE artifact_id = ?').run(id);
       this.approvals?.forget(id);
+      // Its comment pins (Point and comment) go with it.
+      this.d.db.prepare('DELETE FROM ui_state WHERE key = ?').run(artifactPinsKey(id));
       this.onChange?.(id, { change: 'deleted' });
       return true;
     });

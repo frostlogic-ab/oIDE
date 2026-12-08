@@ -254,12 +254,28 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
     (`data-oide-pin`, drawn by CSS).
-  - **Feedback** tray (Agent panel, above the composer, only when there are pins): "N comments",
-    then each pin: a checkbox (ticked by default, "Send comment N"), its number, where, the quoted
-    text, the comment, **Edit** (inline, Save / Cancel) and **Remove**. **Send N to agent** sends the
-    ticked ones with whatever is typed in the composer as one text message (`buildFeedbackMessage`);
-    with no agent yet it starts one with that text. Sent pins are removed; unsent ones stay while
-    oIDE runs (in memory, per artifact, `feedbackStore.ts`), also after closing the Viewer.
+  - **Feedback** tray (Agent panel, above the composer, only when there are pins): "N comments"
+    (resolved ones not counted), then each pin not sent yet: a checkbox (ticked by default, "Send
+    comment N"), its number, where, the quoted text, the comment, **Edit** (inline, Save / Cancel)
+    and **Remove**. **Send N to agent** (shown while some pin is not sent) sends the ticked ones with
+    whatever is typed in the composer as one text message (`buildFeedbackMessage`); with no agent yet
+    it starts one with that text.
+  - Sent pins stay, marked with the version the view showed and the agent they went to
+    (`sent: { version, agentId, at }`), in a collapsed group per version: **Sent · v5 (2)**
+    (`aria-expanded`; open, each row has Remove). Their markers stay on the preview. Once that agent
+    saves a newer version (a version authored `agent:<id>`, newer and later than the send;
+    `pinState` in `model.ts`), the pin leaves the group and asks **Addressed in v6?** with
+    **Resolve** and **Reopen**. Resolve hides it behind **Show N resolved** (its marker goes too);
+    Reopen (also on a resolved one) puts it back as not sent and ticked, to send again. Someone
+    else's version (the user's, another agent's) leaves it as Sent.
+  - Pins are kept (`feedbackStore.ts`): in memory per artifact while oIDE runs, and in oIDE's own
+    database (`ui_state` key `artifact-pins:<id>`, never the artifact folder) through
+    `artifacts.setPins` after every change, read with `artifacts.pins` when the artifact opens
+    (`loadPins`, once per session; a write waits for that read so it never overwrites pins not read
+    yet). At most 100 pins per artifact (`ARTIFACT_PIN_LIMITS`, main refuses more): a new pin past
+    that drops the oldest resolved ones, and with none resolved it is refused with a toast. Text
+    limits as the form's: comment 2000 characters, quoted text 300, selector 1000. Deleting the
+    artifact deletes its pins (`ArtifactStore.delete`).
 - **Select and Design panel** (design Preview only): see [below](#select-and-design-panel).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
@@ -509,6 +525,9 @@ artifact agent from this panel: `kind`, `feedback` (number of comments sent with
 message) and `has_text` (whether the user typed text), never the text or the comments. Preview › Check
 reports `artifact_design_check` (`trackDesignCheck`): a count bucket per rule and whether the 100 cap
 was hit, never selectors, text or the page.
+Kept comment pins added `artifacts.pins`, `artifacts.setPins` and `ArtifactPin` / `ArtifactPins` /
+`ARTIFACT_PIN_LIMITS` (`@oide/protocol`), stored by `ArtifactPinsRepo` (`@oide/store`); the Feedback
+tray reports `artifact_pin_review` (`trackArtifactPinReview`: `kind` and `action` resolve or reopen, never the comment).
 Design rules added `artifacts.designRules`, `artifacts.setDesignRules`, `artifacts.designRulesOptions`,
 `designRules` on `ArtifactMeta` and change `settings` on `artifacts.changed`; `artifact_design_rules_set`
 is observed in main.
@@ -637,7 +656,12 @@ live ones on top (opening one selects its tab), Continue alongside (nothing ends
 and comment: a pick from the frame's own
 window opens the form while picks from another source or malformed messages are ignored, two pins
 with one unticked send a text with only the ticked one (exact text), the frame gets the pick mode
-and the markers and gets them again on `oide-picker-ready`, the unsent pin stays, comments start an
+and the markers and gets them again on `oide-picker-ready`, the sent pin stays as Sent · v3 (collapsed,
+stored with its version and agent) and the unsent one stays; kept pins: stored pins show when the
+artifact opens and still show after a restart (store reset, new mount), a later version by the agent the
+pins went to offers Addressed in v4? with Resolve (Show 1 resolved) and Reopen (sent again with the next
+Send), another author's version leaves them Sent (`artifact-pins.test.ts` in `@oide/store`: limits,
+unparseable rows ignored, deleting the artifact deletes its key); comments start an
 agent when there is none (with the typed text), Esc in the frame turns Comment off, a doc block
 picked by click with its heading, marked and removed, Comment disabled with a reason on the
 `srcdoc` fallback; design checks: results from another window, malformed ones and answers to
@@ -739,7 +763,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   the composer is the alternative). Doc markers follow the block's index, so an edit that adds or
   removes blocks above a pin moves its marker. Design pins point at the saved version's elements
   by selector; after the agent changes the page a selector may match another element or none. Pins
-  live in memory only (lost when oIDE quits). Whiteboards have no point and comment.
+  are kept on this machine only (oIDE's database, not the artifact folder), so a teammate's copy of a
+  repo artifact has none. Resolve is the user's call: oIDE does not check that the agent's version
+  addressed the point, it only offers Resolve once that agent has saved a newer one. Whiteboards
+  have no point and comment.
 - Design checks are heuristics from computed styles, not a full audit: contrast skips text over
   images and gradients and ignores text shadows; accessible names follow a short version of the
   accname rules; the 24×24 px rule does not measure spacing between targets; overflow looks only at

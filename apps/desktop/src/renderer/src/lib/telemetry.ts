@@ -117,6 +117,12 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
   send({ type: 'event', name: 'artifact_agent_message', props: { kind, feedback: Math.max(0, Math.min(10_000, Math.round(feedback))), has_text: hasText } });
 }
 
+/** Feedback tray: a sent comment resolved or reopened once the agent's next version landed. Never the comment. */
+export function trackArtifactPinReview(kind: ArtifactKind, action: 'resolve' | 'reopen'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_pin_review', props: { kind, action } });
+}
+
 /** Attach sketch: where, how many elements (bucketed) and whether an attached sketch was edited again. Never the image or the scene. */
 export function trackSketchAttached(surface: SketchSurface, elements: number, edited: boolean): void {
   if (!usageOn()) return;

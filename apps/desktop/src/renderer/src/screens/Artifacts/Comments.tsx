@@ -26,7 +26,7 @@ import { Button, cn } from '@oide/ui';
 import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { DesignPanel, type SelectNav } from './DesignPanel';
-import { useArtifactFeedback, usePins } from './feedbackStore';
+import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { findingCounts, findingPin, pinWhere, snippet, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
@@ -202,7 +202,7 @@ const CHECK_TIMEOUT_MS = 5000;
 export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const pins = usePins(meta.id);
+  const pins = useMarkerPins(meta.id);
   const [page, setPage] = useState('');
   const [picked, setPicked] = useState<PreviewPicked | null>(null);
   const [selection, setSelection] = useState<PreviewSelected | null>(null);
@@ -449,7 +449,7 @@ export interface DocCommentPreviewProps {
 export function DocCommentPreview({ meta, source, commenting, onCommenting }: DocCommentPreviewProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
-  const pins = usePins(meta.id);
+  const pins = useMarkerPins(meta.id);
   const [pick, setPick] = useState<DocPick | null>(null);
   useStopOnEscape(commenting, () => onCommenting(false));
   useEffect(() => {

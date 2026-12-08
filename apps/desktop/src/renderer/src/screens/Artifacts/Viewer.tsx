@@ -40,7 +40,7 @@ import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Co
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
-import { useArtifactFeedback, usePreviewSize } from './feedbackStore';
+import { loadPins, useArtifactFeedback, usePreviewSize } from './feedbackStore';
 import { FixImportPanel } from './FixImportPanel';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import {
@@ -133,6 +133,10 @@ export function Viewer({
   const [checkRequest, setCheckRequest] = useState(0);
   const [checking, setChecking] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  // Its comment pins, kept in oIDE's database (read once per session; whiteboards have none).
+  useEffect(() => {
+    if (kind !== 'whiteboard') void loadPins(meta.id);
+  }, [kind, meta.id]);
   /** The design Preview's Size (remembered per artifact while the app runs) and where the frame sits. */
   const size = usePreviewSize(meta.id);
   const sizeWidth = previewSizeWidth(size);

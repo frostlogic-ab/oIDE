@@ -228,6 +228,51 @@ export const ArtifactVersion = z.object({
 });
 export type ArtifactVersion = z.infer<typeof ArtifactVersion>;
 
+/** Point and comment (screen-artifacts.md): how many pins one artifact keeps, and each field's length. */
+export const ARTIFACT_PIN_LIMITS = {
+  pins: 100,
+  comment: 2000,
+  text: 300,
+  selector: 1000,
+  page: ARTIFACT_LIMITS.pathLength,
+  short: 120,
+} as const;
+
+/**
+ * One comment the user pinned on an artifact's preview (Point and comment). Kept in oIDE's database
+ * (`ui_state` key `artifact-pins:<artifact id>`), never in the artifact folder. `sent`: when it went to
+ * an artifact agent and on which version; `resolved`: the user checked the agent's next version.
+ */
+export const ArtifactPin = z.object({
+  id: z.string().min(1).max(64),
+  /** The marker's number in the preview (stable while the pin lives). */
+  n: z.number().int().positive().max(100_000),
+  /** Design: the page inside the artifact (`index.html`). */
+  page: z.string().max(ARTIFACT_PIN_LIMITS.page).optional(),
+  /** Design: the element's CSS selector (from the frame's picker; untrusted text). */
+  selector: z.string().max(ARTIFACT_PIN_LIMITS.selector).optional(),
+  /** Design: the element's tag name. */
+  tag: z.string().max(64).optional(),
+  /** Doc: the nearest heading above the block (or the block itself, when it is a heading). */
+  heading: z.string().max(ARTIFACT_PIN_LIMITS.short).optional(),
+  /** Doc: the block's kind ("paragraph", "list item", "heading"…) and its index among the blocks. */
+  block: z.string().max(64).optional(),
+  blockIndex: z.number().int().nonnegative().max(1_000_000).optional(),
+  /** Design: the preview's CSS width when the pin was made at a fixed size (Desktop, Tablet, Mobile); absent at Fit. */
+  width: z.number().int().positive().max(100_000).optional(),
+  /** The start of the element's text, whitespace collapsed. */
+  text: z.string().max(ARTIFACT_PIN_LIMITS.text),
+  comment: z.string().max(ARTIFACT_PIN_LIMITS.comment),
+  /** Sent with the next "Send N to agent" (pins not sent yet). */
+  checked: z.boolean(),
+  /** Sent to `agentId` while the view showed `version`. Reopen clears it. */
+  sent: z.object({ version: z.number().int().nonnegative(), agentId: Id, at: z.number() }).optional(),
+  /** The user marked it addressed (Resolve). */
+  resolved: z.boolean().optional(),
+});
+export type ArtifactPin = z.infer<typeof ArtifactPin>;
+export const ArtifactPins = z.array(ArtifactPin).max(ARTIFACT_PIN_LIMITS.pins);
+
 export const ArtifactUse = z.object({
   artifactId: Id,
   agentId: Id,
