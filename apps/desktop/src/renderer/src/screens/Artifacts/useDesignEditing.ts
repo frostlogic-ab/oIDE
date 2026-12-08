@@ -100,6 +100,14 @@ export interface StructureTarget {
   page: string;
 }
 
+/** One structural change of a batch (`onStructures`): its element, the op for a new-element id, the references it needs. */
+export interface StructureChange {
+  target: StructureTarget;
+  make: (newId: string) => StructureOp;
+  refs: ReadonlyArray<string | undefined>;
+  detail?: string;
+}
+
 const EMPTY: PendingEdit[] = [];
 
 /** Drop the edits the agent was sent (or that were saved) from every step, keeping the rest. */
@@ -224,32 +232,47 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
    * and every element it names have an HTML source); else a request for the agent. Returns the edit,
    * or null when nothing can be edited now.
    */
-  const onStructure = useCallback(
-    (target: StructureTarget, make: (newId: string) => StructureOp, refs: ReadonlyArray<string | undefined>, detail?: string): PendingEdit | null => {
+  /**
+   * Several structural changes as one step (a Layers key on a multiple selection: Del, Ctrl+D), each
+   * with its own new-element id. Returns the edits, or null when nothing can be edited now.
+   */
+  const onStructures = useCallback(
+    (list: ReadonlyArray<StructureChange>): PendingEdit[] | null => {
       if (live.current.blocked) {
         toast(live.current.blocked, 'info');
         return null;
       }
-      const structure = make(newId());
-      const edit: PendingEdit = {
-        ...(target.src ? { src: target.src } : {}),
-        // Main restructures HTML pages only: a React element's structural edits are requests.
-        writable: live.current.map === 'on' && refs.every((r) => isHtmlSrc(r)),
-        selector: target.selector,
-        page: target.page,
-        kind: 'structure',
-        prop: structure.op,
-        value: '',
-        section: 'layers',
-        structure,
-        ...(detail ? { detail } : {}),
-      };
-      const m = edit.writable ? structureMessage(edit) : null;
-      if (m) post(m);
-      record([edit]);
-      return edit;
+      if (!list.length) return null;
+      const first = Number(newId().slice(1)) || 1;
+      const edits = list.map(({ target, make, refs, detail }, i): PendingEdit => {
+        const structure = make(`n${first + i}`);
+        return {
+          ...(target.src ? { src: target.src } : {}),
+          // Main restructures HTML pages only: a React element's structural edits are requests.
+          writable: live.current.map === 'on' && refs.every((r) => isHtmlSrc(r)),
+          selector: target.selector,
+          page: target.page,
+          kind: 'structure',
+          prop: structure.op,
+          value: '',
+          section: 'layers',
+          structure,
+          ...(detail ? { detail } : {}),
+        };
+      });
+      for (const edit of edits) {
+        const m = edit.writable ? structureMessage(edit) : null;
+        if (m) post(m);
+      }
+      record(edits);
+      return edits;
     },
     [newId, post, record],
+  );
+  const onStructure = useCallback(
+    (target: StructureTarget, make: (newId: string) => StructureOp, refs: ReadonlyArray<string | undefined>, detail?: string): PendingEdit | null =>
+      onStructures([{ target, make, refs, ...(detail ? { detail } : {}) }])?.[0] ?? null,
+    [onStructures],
   );
 
   /**
@@ -527,7 +550,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onSave: () => onSave?.(),
     onAsk: () => void ask(),
   };
-  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onTargets, onInsert, onReplaceImage, onMakeBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onStructures, onTargets, onInsert, onReplaceImage, onMakeBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
 }
 
 /** The file an insert goes into (its page, or its anchor's file). */

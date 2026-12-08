@@ -3,12 +3,16 @@
  * of the preview and writes what should change there. Each comment becomes a numbered pin
  * (feedbackStore.ts) that the Agent panel's Feedback tray sends to the artifact agent. Select (designs
  * only): click an element to inspect it in the Design panel (DesignPanel.tsx). The two tools are one
- * switch, Select (V) | Comment (C): at most one is on, and Esc leaves either.
+ * switch, Select (V) | Comment (C): at most one is on. Esc leaves either, except that with a
+ * selection the first Esc clears it (Select stays on, the Design panel shows Styles) and the next
+ * one leaves Select; a click on the empty page clears it too.
  *
  * - Design: the preview is the user's or an agent's page in a sandboxed, opaque-origin frame. Every
  *   HTML page main serves loads a picker script. The screen tells the frame the pick mode and the
  *   pins of its page (`oide-pick-mode`, `oide-pins`); the frame answers with `oide-picked` (selector,
- *   tag, text, page, rect), `oide-pick-cancel` (Esc) and `oide-picker-ready` (each load, so mode and
+ *   tag, text, page, rect), `oide-pick-cancel` (Esc with nothing selected), `oide-deselected` (Esc
+ *   with a selection, a click on the empty page, or the screen's `oide-select-clear`) and
+ *   `oide-picker-ready` (each load, so mode and
  *   pins are sent again). Select sends `oide-select-mode` and `oide-select-nav` (breadcrumb, keys); the
  *   frame answers with `oide-selected`, `oide-measure` / `oide-measure-end` (Alt) and `oide-tool` (V, C
  *   pressed in the frame). A message counts only when it comes from that frame's window and parses
@@ -297,7 +301,13 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const commenting = tool === 'comment';
   const selecting = tool === 'select' && pickable;
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
-  useStopOnEscape(tool !== null, () => onTool(null));
+  // Esc outside the frame: with a selection, it clears it (Select stays on); else the tool goes off.
+  const hasSelection = useRef(false);
+  hasSelection.current = selecting && !!selection;
+  useStopOnEscape(tool !== null, () => {
+    if (hasSelection.current) clearSelection();
+    else onTool(null);
+  });
 
   // Styles (the Design panel with nothing selected): the saved files, scanned; variable edits kept
   // while the preview is open, and shown live in the frame (sent again on each page it loads).
@@ -371,7 +381,16 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const canvasRef = useRef(canvas);
   canvasRef.current = canvas;
   // Layers panel: the page's tree, selected and restructured with the Select tool and the direct edits.
-  const deselect = useCallback(() => setSelection(null), []);
+  const deselect = useCallback(() => {
+    setSelection(null);
+    setMeasure(null);
+    canvasRef.current.reset();
+  }, []);
+  /** Clear the selection (one element or several) and keep Select on: Esc outside the frame. */
+  const clearSelection = useCallback(() => {
+    post({ type: 'oide-select-clear' });
+    deselect();
+  }, [post, deselect]);
   const layers = useLayers({ open: layersOpen && pickable, onOpen: onLayersOpen, pickable, post, selection, multi: canvas.multi, onDeselect: deselect, page, map: sourceMap, design, tool, onTool });
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -453,6 +472,11 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
+      } else if (m.type === 'oide-deselected') {
+        // Esc with a selection, or a click on the empty page: nothing selected, Select stays on.
+        setSelection(null);
+        setMeasure(null);
+        canvasRef.current.reset();
       } else if (m.type === 'oide-tool') {
         if (now) onTool(m.tool);
       } else if (m.type === 'oide-selected') {

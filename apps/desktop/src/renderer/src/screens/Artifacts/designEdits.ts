@@ -407,7 +407,7 @@ function structureWords(e: PendingEdit): string {
     case 'move':
       return `move it ${e.detail ?? (s.beforeSrc !== undefined ? 'before another element' : 'into another element')}`;
     case 'wrap':
-      return 'group it in a frame (a div with display: flex; flex-direction: column)';
+      return `group it${s.srcs.length > 1 && e.detail ? ` ${e.detail}` : ''} in a frame (a div with display: flex; flex-direction: column)`;
     case 'unwrap':
       return 'ungroup it (keep its children where it is, without it)';
     case 'rename':
