@@ -2,7 +2,9 @@
 
 The library of local designs, docs and whiteboards that you and your agents read and write. An
 artifact is a folder of files (one entry file opens first); a claude.ai link becomes an artifact
-through an agent that retrieves its files ([ADR 0014](../../adr/0014-multi-file-artifacts-retrieved-by-agents.md)).
+through an agent that retrieves its files ([ADR 0014](../../adr/0014-multi-file-artifacts-retrieved-by-agents.md)),
+and a Figma frame link through an agent that reads the frame with the user's Figma connector
+([ADR 0047](../../adr/0047-figma-links-retrieved-by-agents.md)).
 Design: [../raw/design/Artifacts.dc.html](../raw/design/Artifacts.dc.html). Store and on-disk
 layout: [artifacts.md](artifacts.md). Frame, router and stores: [desktop-shell.md](desktop-shell.md).
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
@@ -40,17 +42,20 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   Double-click opens it. Dropping files on the grid opens New artifact on the Files import with
   them chosen.
 - **Detail pane** (320–380px, `panel`): 190px live preview, title with Rename and Delete (trash
-  icon) beside it, "Kind · project · origin" (origin "from claude.ai" for a claude.ai link), Open,
-  Give to an agent, **Plan the build…** (designs only, see [Plan the build](#plan-the-build)), **Update** (refresh icon, accessible name "Update from claude.ai"; only for a
-  claude.ai link with files and no retrieval running or failed), Open in claude.ai, a line
+  icon) beside it, "Kind · project · origin" (origin "from claude.ai" or "from Figma" for a link), Open,
+  Give to an agent, **Plan the build…** (designs only, see [Plan the build](#plan-the-build)), **Update** (refresh icon, accessible name "Update from claude.ai" or "Update from
+  Figma"; only for a claude.ai or Figma link with files and no retrieval running or failed), **Open in
+  claude.ai** or **Open in Figma** (`openLinkOf`), a line
   "Retrieved 2h ago. Not synced: Update gets the latest version.", the retrieval block when one is
   running or failed, AGENTS USING IT, HISTORY (with "Compare versions"; "No versions yet." at
   version 0). With no files yet (version 0) the retrieval block takes the preview's place; for a
   broken import the **fix panel** does (`FixImportPanel.tsx`, below).
 - **Retrieval block** (`Retrieval.tsx`, detail pane and open view):
-  - *Retrieving*: pulsing green dot, "Retrieving from claude.ai", one line ("An agent is opening
-    the link with your Claude Code CLI and copying its files here. The artifact fills in when it is
-    done." or, on an update, "You're seeing v3 until it's done."), the agent's live status from the
+  - *Retrieving*: pulsing green dot, "Retrieving from claude.ai" (or "Retrieving from Figma"), one
+    line ("An agent is opening the link with your Claude Code CLI and copying its files here." or, for
+    Figma, "An agent is reading the frame with the Figma connector of your Claude Code CLI and writing
+    it as a design here.", then "The artifact fills in when it is done." or, on an update, "You're
+    seeing v3 until it's done."), the agent's live status from the
     agents store in a `role="status"` box (status dot, agent title, status label, last activity line
     in mono; "Waiting for a free slot (Settings › Agents › Max running)." when queued; "It needs you:
     open the agent to answer." on a permission prompt or question), **Open agent** (Focus) and
@@ -62,10 +67,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     project), "Run the agent in" (a project select) with Update / Retry and Cancel, inline.
 - **New artifact dialog** (`Dialogs.tsx`, 560px). Artifacts are mostly made in oIDE, so it always
   opens on **creating** one (below); importing is the secondary path. Under the form, past a
-  divider, "Already have one? Import it from" with two quiet ghost buttons, **A claude.ai link**
-  and **Files**. They open the import, with the description "Bring in a design, doc or whiteboard
-  you already have, from claude.ai or from files.", an **Import from** radio group (the shared
-  `SegmentedControl`: roving tabindex, arrow keys, Home / End): **A claude.ai link** | **Files**,
+  divider, "Already have one? Import it from" with two quiet ghost buttons, **A claude.ai or Figma
+  link** and **Files**. They open the import, with the description "Bring in a design, doc or
+  whiteboard you already have, from claude.ai, Figma or files.", an **Import from** radio group (the
+  shared `SegmentedControl`: roving tabindex, arrow keys, Home / End): **A claude.ai or Figma link** | **Files**,
   and **Create a new one instead** (chevron) in the same place to go back. Moving between creating
   and importing puts focus on the first field of the other form. A drop on the dialog (or the grid)
   opens the Files import. Each use starts on creating, with Project and "Where it lives" reset from
@@ -98,18 +103,23 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     design's agent runs in one." If the agent cannot start, the design is still made and opened, and a
     toast says why. Without Start from, Create works as before (no agent). Switching Kind away keeps
     what is in Start from (hidden) and does not send it.
-  - *Import from a claude.ai link*: "Link" (mono) checked live with `classifyClaudeLink` (reason inline, `role="alert"`,
-    `aria-invalid`; a half-typed link waits for blur), hint "An agent opens the link with your
+  - *Import from a claude.ai or Figma link*: "Link" (mono, placeholder "https://claude.ai/… or
+    https://www.figma.com/design/…") checked live with `classifyDesignLink` (reason inline, `role="alert"`,
+    `aria-invalid`; a half-typed link waits for blur; a Figma file without a frame says "Copy a link
+    to a frame: right-click it › Copy link."), hint "An agent opens the link with your
     Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in
-    when it's done.", Title (optional, "Uses the artifact's own title"), Kind (Detect, Design, Doc,
-    Whiteboard). Project is required (no "No project"; hint "The agent runs in this project.").
-    **Retrieve**. Reasons: "Paste a claude.ai link first.", "Fix the link first.", "Choose the
+    when it's done." (for a Figma frame: "An agent reads the frame with the Figma connector of your
+    Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can
+    follow it on the Wall."), Title (optional, "Uses the artifact's own title" / "Uses the frame's
+    name"), Kind (Detect, Design, Doc, Whiteboard; a Figma frame is always Design, the select is
+    disabled and `kind: 'design'` is sent). Project is required (no "No project"; hint "The agent runs in this project.").
+    **Retrieve**. Reasons: "Paste a claude.ai or Figma link first.", "Fix the link first.", "Choose the
     project the agent runs in.", "Add a project first: the agent runs in one."
   - *Import from files*: a dashed zone with **Choose files…**, **Choose a folder…** and "or drop
     files here" (the whole dialog takes a drop, and a drop elsewhere switches to Files); the chosen
     files listed by name (mono, 132px scroll, a Remove button each, count in a live region); refused
     drops as alert lines; **Opens on** (a select) when a design has several pages; Title (optional),
-    Kind ("Detect (Design)" from the names, `kindFromFiles`), **Came from** (optional claude.ai link,
+    Kind ("Detect (Design)" from the names, `kindFromFiles`), **Came from** (optional claude.ai or Figma link,
     checked like the link field). **Import**. Reasons: "Choose or drop files first.", "Fix the link
     it came from, or clear it.", and for dropped images alone "Add a page or another file too, or use
     Choose files… for images: a drop doesn't give oIDE an image's file path."
@@ -627,11 +637,11 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Rename | Detail pane or the viewer's More menu → dialog (title selected, 1 to 200 characters, `aria-invalid` on error) → `artifacts.rename`. Only the title changes |
 | Delete | Trash icon or More menu → "Delete <title>?" confirm (repo: "deletes its folder in .oide/artifacts/ and all N versions; copies you committed stay in git history"; personal: "can't be undone"; no files yet: "It has no files yet. This can't be undone.") → `artifacts.delete`, toast, next artifact selected. An `artifacts.changed` with `change: 'deleted'` for the open artifact closes it quietly |
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
-| Open in claude.ai | Only when `importedFrom` is an https link on claude.ai (`canOpenClaudeLink`); `shell.openExternal`. Hidden for claude.site imports: that host is not on the external-link allow-list, since anyone can publish there |
+| Open in claude.ai / Open in Figma | `openLinkOf(importedFrom)`: an https link on claude.ai (`canOpenClaudeLink`) or a Figma frame link on `www.figma.com` (`canOpenFigmaLink`, ADR 0047); `shell.openExternal` (main allows `www.figma.com` exactly, not its subdomains). Hidden for claude.site imports: that host is not on the external-link allow-list, since anyone can publish there |
 | Agents using it | Uses grouped per agent: "writes" if it ever wrote or created, else "reads"; status dot and title from the agents store; click → Focus |
 | History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` (its entry's text, the fallback and what Restore hands back) and the frame loads `artifacts.previewUrl { id, version }` (that version's files served read-only, so its CSS, images and React render; no Comment or Select on it) → "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare still diffs the entry's text (`readVersion`) |
-| Fix a broken import | `FixImportPanel`: **Retrieve with an agent** → `artifacts.refresh` (as above). **Choose files…** → `dialog.pickArtifactFiles({ folder: false })`, then `artifacts.importFiles({ filePaths, url: importedFrom (only a link `classifyClaudeLink` accepts), title, projectId, location })`, then `artifacts.get` and `artifacts.delete` of the empty import only if it is still the same broken version (an agent may have written it meanwhile); the new artifact is selected |
-| New artifact › Import from a claude.ai link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
+| Fix a broken import | `FixImportPanel`: **Retrieve with an agent** → `artifacts.refresh` (as above). **Choose files…** → `dialog.pickArtifactFiles({ folder: false })`, then `artifacts.importFiles({ filePaths, url: importedFrom (only a link `classifyDesignLink` accepts), title, projectId, location })`, then `artifacts.get` and `artifacts.delete` of the empty import only if it is still the same broken version (an agent may have written it meanwhile); the new artifact is selected |
+| New artifact › Import from a claude.ai or Figma link | `artifacts.importLink({ url, title?, kind?, projectId, location })` (`kind: 'design'` for a Figma frame). Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
 | New artifact › Create with Start from | `artifacts.create({ title, kind: 'design', projectId, location, from: 'reference' \| 'sketch' })`, then `artifacts.startAgent({ id, projectId, text: referenceBrief(…), attachments? })` (`startDesign.ts`); the list reloads and `openArtifactAgent(id, agentId)` opens it on the Agent panel |
@@ -781,7 +791,8 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 - The meta line says "from claude.ai" and "Retrieved 2h ago. Not synced: Update gets the latest
   version." instead of "synced from claude.ai": nothing syncs on its own.
 - Open in claude.ai and Update are hidden for artifacts that did not come from claude.ai (and for
-  claude.site links, which are not on the external-link allow-list).
+  claude.site links, which are not on the external-link allow-list). A design imported from a Figma
+  frame (ADR 0047, not in the design) shows Open in Figma and Update instead.
 - Grid thumbnails show the real content, not the stylised blocks drawn on the canvas (those are the
   placeholder until it loads, and for artifacts with nothing to show).
 - The 190px doc preview fades its last line out (`.oide-md-fade`) instead of slicing it.
@@ -884,14 +895,15 @@ from with "No project" asks for one; an agent that cannot start still gives the 
 attach while a drop with an HTML file opens the Files import. `Artifacts.test.tsx`
 "Whiteboard › Turn into a design…": a design in the same project and location, its agent started with the
 PNG and the whiteboard id in the text, opened with the Agent panel; off while the whiteboard has unsaved edits.
-`model.test.ts` (filters, use lines, reads/writes grouping, version labels, claude.ai host check and
-`importLinkError`, `kindFromFiles`, `entryCandidates`, `baseName`, `activeRetrieval` /
+`model.test.ts` (filters, use lines, reads/writes grouping, version labels, claude.ai host check,
+`openLinkOf` / `canOpenFigmaLink` and `importLinkError` with Figma links, `kindFromFiles`, `entryCandidates`, `baseName`, `activeRetrieval` /
 `retrievalLine` / `canUpdateFromLink`, Monaco language per entry and per file, `fileTree`, image data
 URLs and pages, front matter, whiteboard validation, `liveDecision`, author labels, diff text, rename
 titles), `Artifacts.test.tsx` (kind / scope / search filtering, one creation button, Give to an agent
 route with the context chip, Plan the build… opening the board's Plan dialog with the design chip, the
 goal and a board select of the design's project only, then the board with the planner; disabled with the
-reason when the project has no board, New board creating one and opening the dialog; not on docs, Open in claude.ai only for claude.ai imports, DOMPurify strips scripts;
+reason when the project has no board, New board creating one and opening the dialog; not on docs, Open in claude.ai only for claude.ai imports, Open in Figma and Update from
+Figma for a Figma import, DOMPurify strips scripts;
 **New artifact**: opens on create with Title focused, import behind the secondary buttons, the
 "Import from" radio group with arrow keys, and back to create with focus following; A link: live check with the chat-link
 reason and `aria-invalid`, each disabled reason as `aria-describedby`, no paste box or steps,
@@ -964,7 +976,9 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   (a CSS edit shows as you type) along with the entry's.
 - With today's CLI most claude.ai `/artifact/` links fail retrieval with a reason (no CLI tool reads
   them yet); the failed block says why and offers Retry, Open agent and Delete. Claude Docs and
-  claude.ai/design links work when the CLI has those connectors.
+  claude.ai/design links work when the CLI has those connectors. A Figma frame works only when the
+  user connected Figma in Claude Code; otherwise the agent's reason ("Connect the Figma connector in
+  Claude Code, then Retry.") shows with Retry.
 - A replacement made from a broken import's files gets a new id, so agents that knew the old id
   must be pointed at the new one.
 - Agent panel: not offered at version 0 or on a broken import (the retrieval block and the fix

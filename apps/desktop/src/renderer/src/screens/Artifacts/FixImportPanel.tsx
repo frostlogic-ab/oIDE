@@ -8,7 +8,7 @@
  *   link), and the empty import is deleted once that worked.
  */
 import { useId, useState } from 'react';
-import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
+import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
 import { Badge, Button } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
@@ -31,7 +31,7 @@ export function FixImportPanel({ meta, actions, onReplaced, onDelete, autoFocus 
   const titleId = useId();
   // Older versions accepted any claude.ai link (a chat or share page); those can't be retrieved and
   // are not carried over to a replacement.
-  const link = meta.importedFrom && classifyClaudeLink(meta.importedFrom).ok ? meta.importedFrom : undefined;
+  const link = meta.importedFrom && classifyDesignLink(meta.importedFrom).ok ? meta.importedFrom : undefined;
 
   if (activeRetrieval(meta) === 'retrieving') return <RetrievalStatus meta={meta} actions={actions} onDelete={onDelete} />;
   const failed = activeRetrieval(meta) === 'failed';
