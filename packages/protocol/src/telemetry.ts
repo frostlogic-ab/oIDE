@@ -1233,6 +1233,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people point at the preview to give an artifact agent feedback, and how many comments do they send at once?',
     props: z.object({ kind: ArtifactKind, feedback: SmallCount, has_text: z.boolean() }),
   }),
+  artifact_pin_review: def({
+    from: 'renderer',
+    question: "Once an artifact agent saves its next version, do people check the comments they sent against it (Resolve) or send them again (Reopen)?",
+    props: z.object({ kind: ArtifactKind, action: z.enum(['resolve', 'reopen']) }),
+  }),
   agent_model_changed: def({
     from: 'main',
     question: 'Do people switch the model or effort of a running agent, and to what?',
