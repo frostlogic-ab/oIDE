@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ARTIFACT_EXPORT_LIMITS } from '../../packages/protocol/src/index.js';
 import type { ExportRenderRequest } from '../../apps/desktop/src/main/services/artifact-export.js';
 import type { Platform } from '../../apps/desktop/src/main/services/platform.js';
 import { cleanup, startHarness, tempDir, type Harness } from './harness.js';
@@ -129,6 +130,20 @@ describe('artifacts.export', () => {
     const art = await design(h);
     expect(await h.fails('artifacts.export', { id: art.id, format: 'png' })).toBe('unavailable');
     expect(await h.fails('artifacts.export', { id: art.id, format: 'clipboard' })).toBe('unavailable');
+  });
+
+  it('web mode with a renderer: PNG and PDF come back as downloads, nothing is written on the server', async () => {
+    const render = vi.fn(async (req: ExportRenderRequest) => ({ ok: true as const, data: req.as === 'pdf' ? PDF : PNG }));
+    const h = await harness({ exportArtifactPage: render });
+    const art = await design(h);
+    expect(await h.call('artifacts.export', { id: art.id, format: 'png', width: 640, height: 480 })).toEqual({ status: 'download', name: `${art.slug}.png`, mime: 'image/png', data: PNG.toString('base64') });
+    expect(render).toHaveBeenLastCalledWith({ url: `oide-artifact://${art.id}/index.html`, width: 640, height: 480, fullPage: false, as: 'png' });
+    expect(await h.call('artifacts.export', { id: art.id, format: 'pdf', fullPage: true })).toEqual({ status: 'download', name: `${art.slug}.pdf`, mime: 'application/pdf', data: PDF.toString('base64') });
+    // No clipboard on a server.
+    expect(await h.fails('artifacts.export', { id: art.id, format: 'clipboard' })).toBe('unavailable');
+    // A render too large to hand to the browser is refused, not truncated.
+    render.mockResolvedValueOnce({ ok: true as const, data: Buffer.alloc(ARTIFACT_EXPORT_LIMITS.downloadBytes + 1) });
+    expect(await h.fails('artifacts.export', { id: art.id, format: 'png', fullPage: true })).toBe('export_failed');
   });
 
   it('Save files writes every file of the current version into a new folder and never overwrites', async () => {

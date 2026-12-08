@@ -478,16 +478,30 @@ height?, fullPage?, page? }` (`handlers/artifacts.ts` → `services/artifact-exp
   non-recursive `mkdir`, so an existing folder is never written into), relative paths kept so links between
   files still work, each file created with `wx` (never over an existing file). The answer names the folder
   and the number of files.
-- Answers `{ status: 'saved', name, files? }` (a base name only), `{ status: 'copied' }` or `{ status:
-  'cancelled' }`.
-- **Web mode**: the server has no window to render in and no native dialogs on the user's machine, so the
-  platform has no `exportArtifactPage`, `pickSavePath` or `copyImage`: image exports answer `unavailable`
-  and the renderer hides the Export items.
+- Answers `{ status: 'saved', name, files? }` (a base name only), `{ status: 'copied' }`, `{ status:
+  'cancelled' }`, or in web mode `{ status: 'download', name, mime, data }`.
+- **Web mode** ([web-mode › Design export](web-mode.md#design-export), ADR 0025 amendment 2026-12-08): no
+  native dialogs or clipboard on the user's machine, so the platform has no `pickSavePath` or `copyImage`.
+  When the server has a headless Chromium (`OIDE_WEB_CHROMIUM`, or a usual install path),
+  `exportArtifactPage` is `createDesignRenderer` (`server/design-render.ts`): a fresh Chromium per export,
+  driven over `--remote-debugging-pipe` (`server/chromium.ts`), the page on `https://design.oide.invalid/<page>`
+  with every request to it answered in-process by `resolveArtifactRequest` and the artifact's CSP, every
+  other request failed except subresources of the artifact's allowed hosts (`routeRequest`), and every
+  connection, loopback included, sent to a dead proxy except those hosts. Same size, settle time,
+  full-page growth, PDF page size and 30 s timeout as the desktop. With no save dialog, `png` and `pdf`
+  answer `download`: the bytes as base64 (at most `ARTIFACT_EXPORT_LIMITS.downloadBytes`, 48 MB, else
+  `export_failed`), which the renderer saves through a Blob URL (`downloadExport`); nothing is written on
+  the server. `clipboard` answers `unavailable`. The app page's `oide-web` marker carries `data-export="1"`
+  when the server renders (`webDesignExport()`); the More actions menu then shows **Download PNG**,
+  **Download full page PNG** and **Download PDF**. Without Chromium, everything but `files` answers
+  `unavailable` and the Export items stay hidden.
 
 Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files), observed in main for
-an export that saved or copied something; never the design, page, name, path or image. Tests:
-`test/integration/artifact-export.test.ts` (handlers) and `e2e/artifact-export.spec.ts` (a React design in
-Electron).
+an export that saved, copied or handed over a download; never the design, page, name, path or image.
+Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads), `e2e/artifact-export.spec.ts`
+(a React design in Electron), `server/design-render.test.ts` (request routing, Chromium flags and, when a
+Chromium is installed, real PNG, full-page and PDF renders that reach nothing on loopback) and
+`screens/Artifacts/exportDesign.test.ts` (the web menu and the download).
 
 ## MCP tools and agents
 

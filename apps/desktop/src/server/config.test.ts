@@ -56,6 +56,16 @@ describe('readWebConfig', () => {
     expect(c.languageServerDirs).toEqual([join(dir, 'ls1'), join(dir, 'ls2')]);
   });
 
+  it('reads the export renderer: OIDE_WEB_CHROMIUM (a path that exists, or off) and OIDE_WEB_CHROMIUM_SANDBOX', () => {
+    const chrome = join(dir, 'chrome');
+    writeFileSync(chrome, '');
+    expect(read({ OIDE_WEB_CHROMIUM: chrome }).chromiumPath).toBe(chrome);
+    expect(read({ OIDE_WEB_CHROMIUM: 'off' }).chromiumPath).toBeUndefined();
+    expect(() => read({ OIDE_WEB_CHROMIUM: join(dir, 'missing') })).toThrow(/OIDE_WEB_CHROMIUM/);
+    expect(read({ OIDE_WEB_CHROMIUM: 'off' }).chromiumNoSandbox).toBe(false);
+    expect(read({ OIDE_WEB_CHROMIUM: 'off', OIDE_WEB_CHROMIUM_SANDBOX: 'off' }).chromiumNoSandbox).toBe(true);
+  });
+
   it('listens on all interfaces without a Host allow-list when OIDE_WEB_HOST is 0.0.0.0', () => {
     const c = read({ OIDE_WEB_HOST: '0.0.0.0' });
     expect(c.host).toBe('0.0.0.0');

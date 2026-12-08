@@ -332,6 +332,11 @@ describe('pure exports', () => {
     expect(escaped).toContain('data-platform="x&#34;y"');
   });
 
+  it('webIndexHtml says when the server renders design exports', () => {
+    expect(webIndexHtml(INDEX, 'tok', 'linux', { designExport: true })).toContain('<meta name="oide-web" content="tok" data-platform="linux" data-export="1" />');
+    expect(webIndexHtml(INDEX, 'tok', 'linux', { designExport: false })).not.toContain('data-export');
+  });
+
   it('webIndexHtml prepends the marker when there is no <head>', () => {
     const html = webIndexHtml('<body>x</body>', 'tok', 'linux');
     expect(html.startsWith('<meta name="oide-web" content="tok"')).toBe(true);
