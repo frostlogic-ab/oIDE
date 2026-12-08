@@ -22,7 +22,6 @@ import {
   findingDetail,
   findingPin,
   frameFit,
-  designPageUrl,
   promotePlan,
   rebaseRefs,
   variantBlurb,
@@ -488,11 +487,6 @@ describe('variations (artifacts.md › Variations)', () => {
     expect(variantBlurb('- A list item\n')).toBe('A list item');
     expect(variantBlurb('   \n')).toBe('');
     expect(variantBlurb('x'.repeat(300)).length).toBeLessThanOrEqual(200);
-  });
-
-  it('designPageUrl: another page beside the entry, each segment encoded', () => {
-    expect(designPageUrl('oide-artifact://a1/index.html', 'variants/bold/index.html')).toBe('oide-artifact://a1/variants/bold/index.html');
-    expect(designPageUrl('oide-artifact://a%20b/project/Main%20page.html', 'variants/my page/index.html')).toBe('oide-artifact://a%20b/variants/my%20page/index.html');
   });
 
   it('rebaseRefs: relative links keep pointing at the same files from the new place', () => {

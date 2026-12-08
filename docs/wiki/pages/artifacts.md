@@ -244,7 +244,8 @@ roots are registered with `ctx.roots` like the other handlers.
 
 `artifacts.previewUrl` is `previewUrlOf(meta)` (meta from the index; no file is read): `oide-artifact://<id>/<entry>` with each path segment
 encoded, so relative links in the page (`site.css`, `shots/home.png`, other pages) resolve against its
-folder. A React design (any `.jsx` / `.tsx` entry, `isReactDesign`) opens on `index.html`, where
+folder. With `page` (the design Canvas, [screen-artifacts](screen-artifacts.md#canvas)) it is that page instead, through
+`designPageUrl`: an `.html` / `.svg` file of the current version, else `invalid_input`. A React design (any `.jsx` / `.tsx` entry, `isReactDesign`) opens on `index.html`, where
 `resolveArtifactRequest` answers with the generated page (ADR 0013): the entry's source as JSON in
 `<script type="application/json" id="oide-src">` (`<`, U+2028, U+2029 escaped) and
 `<script src="/__oide/react-runtime.js">`, the only `__oide/` path served. The runtime
@@ -484,7 +485,8 @@ linearly. The convention is only files; nothing new is stored.
   `artifacts_write` call, and do not move one over the entry unless asked.
 - **Preview.** An HTML variation is served like any page of the design. A React variation previews through a
   page main generates at `variants/<name>.jsx.html` (`REACT_VARIANT_PAGE`, `resolveArtifactRequest`), read
-  through the store like the entry's generated `index.html`.
+  through the store like the entry's generated `index.html`; `artifacts.previewUrl { page }` (`designPageUrl`) accepts
+  that path while `variants/<name>.jsx` is a file of the current version, and so does `artifact_capture`.
 - **Use this one** (renderer `promotePlan`, one `artifacts.writeFiles` with `baseVersion`, noted
   `Used variant <name>`): the variant's page replaces the entry (same path, so Preview opens on it); the other
   files of its folder, but its README, move beside the entry; relative links in moved pages and stylesheets

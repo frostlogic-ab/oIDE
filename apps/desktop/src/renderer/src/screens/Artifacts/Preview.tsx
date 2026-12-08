@@ -17,7 +17,7 @@ import { renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
 import { HostPromptBar, useHostPrompts } from './HostPrompt';
-import { designPageUrl, frameFit, type FrameFit } from './model';
+import { frameFit, type FrameFit } from './model';
 import { WhiteboardSvg } from './Whiteboard';
 
 export function MarkdownView({
@@ -103,16 +103,15 @@ interface DesignFrameProps {
   width?: number;
   /** Where the frame sits in the box (its CSS size, scale and offset), each time it changes. */
   onFit?: (fit: FrameFit) => void;
-  /**
-   * Another page of the design than its entry (a variation's, artifacts.md › Variations): served beside
-   * the entry. With no preview URL (the web mock) the fallback stands in.
-   */
+  /** Another page of the design than its entry (an .html file path; the Canvas shows every page, Variations each variant's). */
   page?: string;
+  /** Ask "Allow this site?" when the page is blocked from one (default on; the Canvas's frames don't). */
+  hostPrompts?: boolean;
 }
 
 export type DesignSource = 'url' | 'inline' | 'react' | 'loading';
 
-export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page }: DesignFrameProps) {
+export function DesignFrame({ artifactId, title, html, forceInline, scaled, version, className, frameRef, onSource, fallback, noScroll, width: fixed, onFit, page, hostPrompts = true }: DesignFrameProps) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   const [ref, box] = useBox<HTMLDivElement>();
   const width = box.w;
@@ -121,8 +120,8 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
     if (forceInline) return;
     let live = true;
     setUrl(undefined);
-    invokeOr('artifacts.previewUrl', { id: artifactId }, null)
-      .then((r) => live && setUrl(r?.url ? (page ? designPageUrl(r.url, page) : r.url) : null))
+    invokeOr('artifacts.previewUrl', page ? { id: artifactId, page } : { id: artifactId }, null)
+      .then((r) => live && setUrl(r?.url ?? null))
       .catch(() => live && setUrl(null));
     return () => {
       live = false;
@@ -166,7 +165,8 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
     },
     [frameRef],
   );
-  const hosts = useHostPrompts(artifactId, own, !scaled && source === 'url');
+  const asks = hostPrompts && !scaled && source === 'url';
+  const hosts = useHostPrompts(artifactId, own, asks);
 
   return (
     <div ref={ref} className={cn('relative overflow-hidden', className)}>
@@ -179,7 +179,7 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
       ) : url ? (
         <iframe ref={setFrame} key={`${url}#${version ?? 0}#${hosts.reloads}`} {...common} sandbox="allow-scripts" src={url} />
       ) : null}
-      {!scaled && source === 'url' && <HostPromptBar prompts={hosts} />}
+      {asks && <HostPromptBar prompts={hosts} />}
     </div>
   );
 }

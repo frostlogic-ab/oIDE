@@ -47,7 +47,7 @@ function world() {
   };
   const files: Record<string, string[]> = {
     'art-a': ['index.html', 'pricing.html', 'pages/about.html', 'logo.svg', 'site.css'],
-    'art-b': ['App.jsx', 'Hero.jsx'],
+    'art-b': ['App.jsx', 'Hero.jsx', 'variants/dark.jsx'],
     'art-doc': ['doc.md'],
     'art-board': ['board.json'],
     'art-ret': [],
@@ -90,6 +90,9 @@ describe('artifact_capture: whose design main renders (ADR 0041, amendment 2026-
     expect(await ownDesignPageUrl(deps, 'agt-b')).toBe('oide-artifact://art-b/index.html');
     expect(await ownDesignPageUrl(deps, 'agt-b', 'App.jsx')).toBe('oide-artifact://art-b/index.html');
     expect(await ownDesignPageUrl(deps, 'agt-b', 'index.html')).toBe('oide-artifact://art-b/index.html');
+    // A React variation (artifacts.md › Variations): its generated page, when its .jsx is a file.
+    expect(await ownDesignPageUrl(deps, 'agt-b', 'variants/dark.jsx.html')).toBe('oide-artifact://art-b/variants/dark.jsx.html');
+    await expect(ownDesignPageUrl(deps, 'agt-b', 'variants/gone.jsx.html')).rejects.toThrow(/not a file of the design's current version/);
   });
 
   it('refuses a page that is not one of its design, with a reason', async () => {

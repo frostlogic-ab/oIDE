@@ -470,12 +470,6 @@ export function variantBlurb(readme: string): string {
   return snippet(text.replace(/^#{1,6}\s+/, '').replace(/^[-*>]\s+/, '').replace(/\*\*|__|`/g, ''), 200);
 }
 
-/** The `oide-artifact://` URL of another page of the design, from its entry's preview URL. */
-export function designPageUrl(entryUrl: string, page: string): string {
-  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i.exec(entryUrl)?.[0] ?? entryUrl.replace(/[^/]*$/, '');
-  return origin + page.split('/').map(encodeURIComponent).join('/');
-}
-
 export interface PromotePlan {
   files: Array<{ path: string } & ArtifactFileContent>;
   deletes: string[];

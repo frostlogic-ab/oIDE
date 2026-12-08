@@ -100,7 +100,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   "More actions" menu (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
-  Home / End): docs and designs **Preview | Code | Compare**, whiteboards **Board | Compare**; and,
+  Home / End): docs **Preview | Code | Compare**, designs **Preview | Canvas | Code | Compare** (Canvas, below), whiteboards **Board | Compare**; and,
   on Preview of a doc or design, the **Comment** toggle (point and comment, below). On Preview of a
   design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
   **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
@@ -148,6 +148,11 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   Ctrl/Cmd+S saves in every editor. Plain keys typed in an editor stay there (`keepKeysInEditor`):
   Monaco types through an EditContext element and Excalidraw through its canvas, which the keymap
   does not see as editable, so J / K / N / Esc would otherwise also run app shortcuts.
+  `SourceEditor` writes its `value` prop into the model only when the value came from elsewhere
+  (another version, Discard). A value it reported itself through `onChange` is an echo and stays out,
+  even when it is behind the model. The sync is a layout effect. EditContext `textupdate` events render at
+  React's default priority, so a key could land between a render and a passive effect. Writing that
+  render's stale value back then dropped keys mid-typing (the macOS E2E lost "with **jitter**.").
   With no files yet (version 0), and for a broken import, the retrieval block (or the fix panel)
   stands in for the Agent panel, the View switch, the editors and Save.
 - **Files panel** (`FilesPanel.tsx`, open view, when `fileCount > 1`): a 232px `nav` "Files" left of
@@ -304,6 +309,53 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
 - Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
   [telemetry.md](telemetry.md)).
 
+### Canvas
+
+Figma's infinite canvas for a design: every page at each chosen size side by side as **frames**, zoomed
+out to see the whole and in to adjust a detail (`Canvas.tsx`, geometry and layout in `canvasModel.ts`).
+Designs only (not extension types), from the View switch: **Preview | Canvas | Code | Compare**.
+
+- **Frames**: a new canvas has a row per page (the entry first, then the design's other `.html` pages;
+  a React design has its one page) and a column per size, **Desktop 1440** and **Mobile 390**, each
+  labelled above it "index.html · Mobile" (a custom width reads "1024 px"). At most **12** frames (the
+  first pages first). Each frame is a live `DesignFrame` laid out at its CSS width and its device's
+  height (Desktop 900, Tablet 768 × 1024, Mobile 844; a custom width the nearest class's), on the page's
+  own URL: `artifacts.previewUrl` takes an optional `page` (main checks it is an `.html` / `.svg` file of
+  the current version, `designPageUrl`). The canvas is scaled by one CSS transform. A frame more than
+  400 px off screen is **paused**: its `DesignFrame` is unmounted ("Paused off screen") until it comes
+  back, so twelve frames never run twelve pages at once. Frames ask no "Allow this site?" (they show
+  what is allowed; Preview asks). Without the desktop app's preview URL (dev:web, `?artifact=<id>&view=canvas`)
+  each frame falls back to srcdoc, another page than the entry read with `artifacts.readFile`.
+- **Pan and zoom**: drag the empty canvas, **Space+drag** or **middle-drag** anywhere, or scroll
+  (Shift+scroll sideways) to pan; **Ctrl/Cmd+scroll** or a trackpad **pinch** zooms around the pointer
+  (2% to 400%); **Shift+1** zooms to fit (`zoomToFit`: every frame inside the viewport with 48 px around,
+  never above 100%), **Shift+0** is 100% (by key position, `KeyboardEvent.code`, not while typing or on a
+  control). The **zoom % menu** has Zoom in / out (steps 10, 25, 50, 75, 100, 150, 200, 400%), Zoom to
+  fit, 50%, 100% and 200%. With no tool on, frames take no pointer input, so the canvas pans and zooms
+  over them.
+- **Add frame** (a dialog): Page (the design's pages) and Size (Desktop 1440, Tablet 768, Mobile 390,
+  or Custom width, 240-2560 px); the frame goes right of the others, and the view zooms to fit when it
+  lands off screen. Disabled at 12, with the reason. Each label's eye button (shown on hover or focus, with the ×; or a **double-click** on
+  the label) opens that page at that size in **Preview** (a custom width opens at Fit; the toolbar then
+  shows the page and "Show index.html" to go back to the entry); its × removes the frame. **Drag a
+  label** to move its frame.
+- **Layout kept per artifact** in UI state, never in the design's files: the frames (page, width,
+  position) and the view (zoom, pan) in `localStorage` (`oide.design.canvas`, keyed by artifact id, the
+  100 designs changed last, each parsed field by field on read), so it survives closing the design and
+  restarting oIDE. Frames whose page is gone are dropped; a canvas whose pages all went starts over;
+  one the user emptied stays empty. The View switch remembers Canvas as the last view (designs only).
+- **Select, Design panel, Comment and measuring** work in whichever frame is clicked: the toolbar's
+  Select (V) | Comment (C) switch is on the Canvas too, every loaded frame's picker gets the tool, the
+  frame a pick or a selection came from is the active one (accent outline and label), the Design panel
+  shows its selection (Enter / Tab and the breadcrumb move it there), and a new selection in another
+  frame clears the old one's outline. Pointer input reaches the frame through the zoom (the browser maps
+  it through the transform); what the screen draws over a frame maps the picker's page coordinates back
+  (`frameRectToScreen`: `(frame.x + rect.x) × zoom + pan`), so a comment's form sits on the picked
+  element at any zoom. A pin made there records its page and the frame's width. Space+drag still pans
+  with a tool on. Check stays on Preview.
+- Telemetry: `design_canvas_opened` (`frames`, a count bucket; once each time the Canvas opens;
+  [telemetry.md](telemetry.md)).
+
 ### Variations
 
 Comparing a few directions of a design side by side ([artifacts.md](artifacts.md#variations): the
@@ -313,17 +365,17 @@ Comparing a few directions of a design side by side ([artifacts.md](artifacts.md
   conversation): fills the composer with "Make 3 distinct variations of <entry> exploring <what to explore>.
   Keep <entry> as it is." (`variationsPrompt`; after what is typed there already), focuses it and selects
   `<what to explore>` so typing replaces it. Nothing is sent until the person sends it.
-- **Variations** (the View switch's fourth choice, Preview | Code | Compare | Variations, shown only while the
+- **Variations** (the View switch's last choice, Preview | Canvas | Code | Compare | Variations, shown only while the
   design's current version has variations, `variantsOf` over the Files list): a grid of cards
   (`Variations.tsx`, `ul` "Variations", auto-fill at 280px), each a scaled live preview (`DesignFrame` with
-  `scaled`, `noScroll` and `page`: the variant's page beside the entry; the page's path where main serves no
-  preview), the variant's name, the agent's one-liner from its `README.md` (`variantBlurb`), and:
+  `scaled`, `noScroll` and `page`: the variant's page through `artifacts.previewUrl { page }`; where main serves no
+  preview, the page's own HTML in srcdoc), the variant's name, the agent's one-liner from its `README.md` (`variantBlurb`), and:
   - **Use this one** (primary): one new version noted "Used variant <name>" (`promotePlan`); the entry
     editors load the new text, nothing is announced as someone else's. Disabled while the entry has unsaved
     edits ("Save or discard your changes to the entry first."). Then a status line says "<title> now opens on
     variant <name>. N other variations are left." with **Discard the others** (danger).
-  - **Comment**: Preview on the variant's page with the Comment tool on; a chip "Variant <name>" with
-    **Back to <entry>** sits on the toolbar while it shows. Pins record the variant's page.
+  - **Comment**: Preview on the variant's page with the Comment tool on; the toolbar then says "Variant <name>"
+    with **Show <entry>** (the Canvas's page chip). Pins record the variant's page.
   - **Discard** (ghost): deletes its files as a new version ("Discarded variant <name>"; History restores it).
   When none are left, the view goes back to Preview and the switch drops Variations.
 - Conflicts (someone saved meanwhile) show the Viewer's error line ("Someone saved a newer version meanwhile.
@@ -522,7 +574,8 @@ is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot
 `retrieval` / `fileCount` on `ArtifactMeta` (version 0 allowed) and change `retrieval` on
 `artifacts.changed`; the screen uses all of them and needed no further contract change.
 `artifacts.import` and `dialog.pickFile` are no longer used by this screen. Designs on cards added
-`artifacts.designCards` and `cardId` on the artifacts route. The artifact agent
+`artifacts.designCards` and `cardId` on the artifacts route. The Canvas added an optional `page` on
+`artifacts.previewUrl`. The artifact agent
 added `artifacts.startAgent`, `agents.setModel` (and the `model-changed` event), `artifactId` and
 `effort` on `AgentSummary`, `workIn: 'artifact-folder'` and `PreviewPickerMessage` (main side and
 the picker script: [artifacts.md](artifacts.md)); the Select tool added `PreviewSelected`,
@@ -634,6 +687,15 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 
 ## Tests
 
+Canvas: `canvasModel.test.ts` (a frame per page and size, a row per page; at most 12; zoom to fit puts
+every frame inside the viewport with the padding, never above 100%; only frames on screen or within the
+margin are mounted; a pick in a frame at 50% zoom lands on the clicked element, `screenToFrame` /
+`frameRectToScreen`; zoom around the pointer; stored layouts parsed field by field). `Canvas.test.tsx`
+(three pages show six frames, each on its page's URL; a frame far off screen is paused, not mounted;
+the layout survives unmount and a fresh store read from localStorage; double-click opens Preview on that
+page and width; a comment picked in a frame at 50% places its form on the element and pins the page and
+width). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
+
 Select and Design panel: `artifact-preview.test.ts` runs the picker in a jsdom page (select mode posts
 `oide-selected` with the box, box model and computed values of a styled element, and it parses; Enter /
 Shift+Enter / Tab / Shift+Tab and `oide-select-nav` step through the tree; Alt-hover posts the
@@ -648,7 +710,7 @@ Variations: `Editors.test.tsx` › "Variations" (the view only for a design with
 variant with its README's one-liner; Use this one sends `artifacts.writeFiles` with the variant's page over
 `index.html` (links rebased), its files deleted, the note and `baseVersion`, then Discard the others deletes
 the rest and the view returns to Preview with the variant's text in Code; Discard one; Comment opens Preview on
-the variant's page with Back to the entry; Use waits on unsaved edits). `AgentPanel.test.tsx` › "Explore
+the variant's page, the toolbar saying Variant <name> with Show index.html; Use waits on unsaved edits). `AgentPanel.test.tsx` › "Explore
 variations…" (fills the first-message composer with the template, `<what to explore>` selected, reports
 `artifact_variants` requested, sends only when the person does; after the text typed in a running agent's
 composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `rebaseRefs`, `variationsPrompt`.

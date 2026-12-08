@@ -45,7 +45,8 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * The governor (hard rule 6), every line required: a free slot on the account and nobody queued on
  * it; not rate-limited (plus a two minute margin after the reset); the tightest plan window under the
  * usage ceiling; at most one start per account per minute and `startsPerDay` per board per local day;
- * fewer than `reviewWip` Autopilot agents waiting for the person; not paused.
+ * fewer than `reviewWip` Autopilot agents waiting for the person; not paused. Several boards take turns:
+ * fewest live Autopilot agents first, then the board served longest ago (`lastServed`).
  *
  * Evaluation is event-driven (agent status changes, board changes, plan usage, settings) with a
  * 60 second safety net, never a tight loop. A start spends the card's approval first (under the
@@ -69,6 +70,8 @@ const Persisted = z.object({
   starts: z.record(z.string(), z.array(z.number()).max(500)).default({}),
   /** Last start per account, for the pace. */
   lastStart: z.record(z.string(), z.number()).default({}),
+  /** Last Autopilot start per board (fixers too, never pruned), for taking turns between boards. */
+  lastServed: z.record(z.string(), z.number()).default({}),
 });
 type Persisted = z.infer<typeof Persisted>;
 
@@ -403,6 +406,7 @@ export class AutopilotService {
     this.state.boards = this.state.boards.filter((b) => b !== boardId);
     this.state.confirmed = this.state.confirmed.filter((b) => b !== boardId);
     delete this.state.starts[boardId];
+    delete this.state.lastServed[boardId];
     this.save();
     this.poke();
   }
@@ -576,6 +580,7 @@ export class AutopilotService {
     const gone = this.state.boards.filter((id) => !metas.has(id));
     if (gone.length) {
       this.state.boards = this.state.boards.filter((id) => metas.has(id));
+      for (const id of gone) delete this.state.lastServed[id];
       this.save();
     }
     const evals: BoardEval[] = [];
@@ -602,9 +607,14 @@ export class AutopilotService {
         if (account.usage !== undefined) ev.status.usage = account.usage;
       }
     }
-    // One start per evaluation: the board with the fewest starts today goes first (then the switch order).
-    // A fixer of a failing main goes first, whatever board it is on.
-    const ready = evals.filter((ev) => !ev.status.holding && ev.eligible.length).sort((a, b) => Number(fixerFirst(b)) - Number(fixerFirst(a)) || a.status.startsToday - b.status.startsToday);
+    // One start per evaluation, and the boards take turns (round robin): a fixer of a failing main goes
+    // first, whatever board it is on; then the board with the fewest live Autopilot agents (one with
+    // nothing running before one that holds slots); then the board served longest ago (never served
+    // first). Ties keep the switch order (the sort is stable). A board that holds keeps its place.
+    const served = (ev: BoardEval) => this.state.lastServed[ev.meta.id] ?? -Infinity;
+    const ready = evals
+      .filter((ev) => !ev.status.holding && ev.eligible.length)
+      .sort((a, b) => Number(fixerFirst(b)) - Number(fixerFirst(a)) || a.status.running - b.status.running || served(a) - served(b));
     let started = false;
     const pick = dispatch ? ready[0] : undefined;
     if (pick) {
@@ -680,6 +690,8 @@ export class AutopilotService {
     const now = this.now;
     // Counted before the spawn, so a failing start still keeps the pace (no tight retry).
     this.state.lastStart[plan.account] = now;
+    // Its turn is taken (fixers too): the next start goes to a board served longer ago.
+    this.state.lastServed[meta.id] = now;
     // The fixer is not counted in the board's starts of the day (the daily cap does not apply to it).
     if (!isFix) {
       const from = dayStart(now) - 24 * 60 * 60 * 1000;

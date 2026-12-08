@@ -1117,6 +1117,11 @@ export const TELEMETRY_EVENTS = {
       'Do people explore design variations (Agent panel › Explore variations…), and do they pick one (Use this one) or throw them away (Discard)? How many variations are there to choose from?',
     props: z.object({ action: z.enum(['requested', 'used', 'discarded']), count: CountBucket }),
   }),
+  design_canvas_opened: def({
+    from: 'renderer',
+    question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
+    props: z.object({ frames: CountBucket }),
+  }),
   design_select_used: def({
     from: 'renderer',
     question:

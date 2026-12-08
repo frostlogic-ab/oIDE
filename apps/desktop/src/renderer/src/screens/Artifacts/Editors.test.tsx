@@ -948,10 +948,10 @@ describe('Variations (artifacts.md › Variations)', () => {
 
     fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Comment on variant split' }));
     expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
-    const chip = within(viewer).getAllByRole('status').find((s) => /^Variant split/.test(s.textContent ?? ''))!;
-    expect(chip).toBeTruthy();
+    const chip = within(viewer).getByRole('button', { name: 'Show index.html' }).parentElement!;
+    expect(chip.textContent).toMatch(/^Variant split/);
     expect(await within(viewer).findByText('variants/split/index.html')).toBeTruthy();
-    fireEvent.click(within(chip).getByRole('button', { name: 'Back to index.html' }));
+    fireEvent.click(within(chip).getByRole('button', { name: 'Show index.html' }));
     expect(within(viewer).queryByText('variants/split/index.html')).toBeNull();
   });
 
