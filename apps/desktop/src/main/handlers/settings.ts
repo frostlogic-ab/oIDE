@@ -190,13 +190,15 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
       });
     }
     if (rules?.source === 'artifact') {
-      let kind: string | undefined;
+      let doc: { kind: string; location: string; projectId?: string } | undefined;
       try {
-        kind = s.artifacts.metaOf(rules.artifactId).kind;
+        doc = s.artifacts.metaOf(rules.artifactId);
       } catch {
-        kind = undefined;
+        doc = undefined;
       }
-      if (kind !== 'doc') throw new IpcError('Design rules come from a doc or a project file.', 'invalid_input');
+      if (doc?.kind !== 'doc') throw new IpcError('Design rules come from a doc or a project file.', 'invalid_input');
+      // .oide/config.json is shared through git: a doc only on this computer would be missing for teammates.
+      if (doc.location !== 'repo' || doc.projectId !== p.id) throw new IpcError("The project's default can be only a doc in this project's repository: teammates would not have this one.", 'invalid_input');
     }
     await svc.saveProjectConfig(p.path, { designRules: rules ?? undefined });
     return OK;

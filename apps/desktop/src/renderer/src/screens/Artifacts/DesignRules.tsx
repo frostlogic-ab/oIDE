@@ -93,6 +93,7 @@ export function DesignRulesBar({ meta }: { meta: ArtifactMeta }) {
         title="Design rules for this design"
         description="The agent reads them before its first change and follows them in every change. A request against them is flagged."
         {...(meta.projectId ? { projectId: meta.projectId } : {})}
+        repoDocsOnly={meta.location === 'repo'}
         current={info.own && info.own.source !== 'none' ? info.own : undefined}
         {...(info.projectDefault ? { projectDefault: { rules: info.projectDefault, chosen: !info.own } } : {})}
         noneChosen={info.own?.source === 'none' || (!info.own && !info.projectDefault)}
@@ -120,6 +121,11 @@ export interface DesignRulesPickerProps {
   description: string;
   /** The project whose Markdown files are offered (none: docs only). */
   projectId?: string;
+  /**
+   * Only the project's repo docs (a repo design, the project default): the choice is shared through git, and
+   * a doc only on this computer would be missing for teammates.
+   */
+  repoDocsOnly?: boolean;
   /** The chosen source, marked in the list. */
   current: DesignRulesSource | undefined;
   /** A design's picker: "Use the project default" first (`chosen` when the design follows it). */
@@ -132,7 +138,7 @@ export interface DesignRulesPickerProps {
 }
 
 /** A filterable list of sources: the project default (designs), None, the doc artifacts and the project's Markdown files. */
-export function DesignRulesPicker({ open, onClose, title, description, projectId, current, projectDefault, noneChosen, noneLabel, onPick, onNone }: DesignRulesPickerProps) {
+export function DesignRulesPicker({ open, onClose, title, description, projectId, repoDocsOnly, current, projectDefault, noneChosen, noneLabel, onPick, onNone }: DesignRulesPickerProps) {
   const [options, setOptions] = useState<DesignRulesOptions | null>(null);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -147,14 +153,14 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
     setError(null);
     setOptions(null);
     let live = true;
-    oide.invoke('artifacts.designRulesOptions', projectId ? { projectId } : {}).then(
+    oide.invoke('artifacts.designRulesOptions', { ...(projectId ? { projectId } : {}), ...(repoDocsOnly ? { repoOnly: true } : {}) }).then(
       (o) => live && setOptions(o),
       (err: unknown) => live && setError(ipcErrorMessage(err)),
     );
     return () => {
       live = false;
     };
-  }, [open, projectId]);
+  }, [open, projectId, repoDocsOnly]);
 
   const q = filter.trim().toLowerCase();
   const docs = useMemo(() => (options?.docs ?? []).filter((d) => !q || d.title.toLowerCase().includes(q)), [options, q]);
@@ -232,8 +238,9 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
               {docs.map((d) => row(`doc:${d.id}`, d.title, sameRules(current, { source: 'artifact', artifactId: d.id }), () => void run(() => onPick({ source: 'artifact', artifactId: d.id })), { icon: 'artifacts' }))}
             </ul>
           ) : (
-            <p className="m-0 text-[12px] text-ink-3">{q ? 'No doc matches.' : 'No docs yet.'}</p>
+            <p className="m-0 text-[12px] text-ink-3">{q ? 'No doc matches.' : repoDocsOnly ? "No docs in this project's repository yet." : 'No docs yet.'}</p>
           )}
+          {repoDocsOnly && <p className="m-0 mt-1 text-[11.5px] text-ink-3">Only docs saved in the project's repository: teammates get the choice through git.</p>}
         </section>
         {projectId && (
           <section aria-labelledby={filesId}>

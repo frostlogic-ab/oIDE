@@ -984,8 +984,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'settings', version: a.meta.version });
       return a.meta;
     },
-    'artifacts.designRulesOptions': ({ projectId }) => ({
-      docs: [...artifacts.values()].filter((x) => x.meta.kind === 'doc').map((x) => ({ id: x.meta.id, title: x.meta.title })),
+    'artifacts.designRulesOptions': ({ projectId, repoOnly }) => ({
+      docs: [...artifacts.values()].filter((x) => x.meta.kind === 'doc' && (!repoOnly || (x.meta.location === 'repo' && x.meta.projectId === projectId))).map((x) => ({ id: x.meta.id, title: x.meta.title })),
       files: projectId ? [...MOCK_MARKDOWN] : [],
       truncated: false,
     }),

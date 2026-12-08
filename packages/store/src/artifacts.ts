@@ -1204,9 +1204,13 @@ export class ArtifactStore {
     if (cur0.kind !== 'design') throw new ArtifactError('Only designs have design rules.', 'invalid_input', 'wrong_kind');
     if (next?.source === 'artifact') {
       if (next.artifactId === id) throw new ArtifactError('A design cannot follow itself.', 'invalid_input');
-      const r = this.d.db.prepare('SELECT kind FROM artifacts WHERE id = ?').get(next.artifactId) as Row | undefined;
+      const r = this.d.db.prepare('SELECT kind, location, project_id FROM artifacts WHERE id = ?').get(next.artifactId) as Row | undefined;
       if (!r) throw new ArtifactError('That doc no longer exists.', 'invalid_input');
       if (String(r.kind) !== 'doc') throw new ArtifactError('Design rules come from a doc or a project file.', 'invalid_input', 'wrong_kind');
+      // A repo design's artifact.json is shared through git: a doc only on this computer would be missing for teammates.
+      if (cur0.location === 'repo' && (String(r.location) !== 'repo' || r.project_id !== cur0.projectId)) {
+        throw new ArtifactError("A design in the repository can follow only a doc in the same repository: teammates would not have this one. Move the doc into the project, or pick a project file.", 'invalid_input');
+      }
     }
     if (next?.source === 'project_file') {
       const projectPath = cur0.projectId ? this.projectPath(cur0.projectId) : undefined;

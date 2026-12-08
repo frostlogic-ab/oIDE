@@ -63,6 +63,7 @@ export function ProjectDesignRules({ project }: { project: Project }) {
             title={`Design rules for ${project.name}`}
             description="Every design of this project follows them unless it picks its own."
             projectId={project.id}
+            repoDocsOnly
             current={rules}
             noneChosen={!rules}
             noneLabel="No default"

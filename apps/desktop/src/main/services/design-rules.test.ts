@@ -63,7 +63,7 @@ describe('design rules: a design follows its own choice, else the project defaul
 
   it('a doc artifact is named by its title; a deleted doc gives no rules and says why', async () => {
     const { store, p, deps } = setup();
-    const doc = await store.create({ title: 'Style guide', kind: 'doc' });
+    const doc = await store.create({ title: 'Style guide', kind: 'doc', projectId: p.id, location: 'repo' });
     const design = await store.create({ title: 'Home', kind: 'design', projectId: p.id, location: 'repo' });
     await store.setDesignRules(design.id, { source: 'artifact', artifactId: doc.id });
     expect(await designRulesRef(deps, design.id)).toEqual({ source: 'artifact', artifactId: doc.id, title: 'Style guide' });

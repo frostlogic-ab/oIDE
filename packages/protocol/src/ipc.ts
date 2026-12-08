@@ -772,8 +772,11 @@ export const Commands = {
    * path that is not an existing file inside the project), `none`, or `null` to follow the project's default.
    */
   'artifacts.setDesignRules': cmd(z.object({ id: Id, rules: DesignRules.nullable() }), ArtifactMeta),
-  /** The Design rules picker: doc artifacts (all, the project's first) and the project's Markdown files. */
-  'artifacts.designRulesOptions': cmd(z.object({ projectId: Id.optional() }), DesignRulesOptions),
+  /**
+   * The Design rules picker: doc artifacts (all, the project's first; with `repoOnly` only the project's repo
+   * docs, for a repo design or the project default, which teammates get through git) and the project's Markdown files.
+   */
+  'artifacts.designRulesOptions': cmd(z.object({ projectId: Id.optional(), repoOnly: z.boolean().optional() }), DesignRulesOptions),
   /**
    * Import from claude.ai. `url` + `content` stores the content the user copied on claude.ai (main
    * cannot fetch it: no public content API, and oIDE never uses the claude.ai sign-in); `filePath`

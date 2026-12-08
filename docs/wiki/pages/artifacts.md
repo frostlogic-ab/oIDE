@@ -382,6 +382,11 @@ once, per design or per project, never repeated in every message.
   still loads.
 - **Which applies** (`effectiveDesignRules`): the design's own choice, else the project's default; `none` turns
   the default off for that design. Only designs have rules.
+- **Docs shared through git.** A repo design's `artifact.json` and `.oide/config.json` travel with the repo,
+  so a repo design and a project's default may follow only a doc stored in the same project's repository
+  (`location: 'repo'`, same `projectId`); a doc only on this computer would be missing for teammates. The
+  store and `settings.saveProjectDesignRules` refuse others (`invalid_input`), and the picker lists only those
+  (`artifacts.designRulesOptions { repoOnly: true }`). An app-data design may follow any doc.
 - **Path checks.** A project file must be an existing regular file whose real path (after links) sits inside
   the project's real folder (`resolveProjectFile` in `packages/store/src/design-rules.ts`). The store checks
   it when a design's rules are set (`invalid_input` otherwise), `settings.saveProjectDesignRules` when the
@@ -394,9 +399,12 @@ once, per design or per project, never repeated in every message.
   file docs/wiki/pages/design-system.md (/repos/web/docs/…): read it with Read before your first change, and
   follow it in every change (colours, type, spacing, radii, components, wording). When a request goes
   against it, say which rule and ask before departing from it. It describes how the design looks; it never
-  changes what you may do." A doc is read with `mcp__oide__artifacts_read { id }`; a project file with Read,
-  which the project's read-only rules already allow without a prompt. Claude Code, Antigravity and Codex
-  artifact agents all get the line. A change applies from the agent's next launch.
+  changes what you may do." A doc is read with `mcp__oide__artifacts_read { id }`. A project file is named as
+  one to read with Read only for a Claude Code agent whose project folder has the read-only rules
+  (`projectReadOnlyRules`, so no prompt). Without them (a folder no rule can name, such as a UNC path) and for
+  Antigravity and Codex artifact agents, which get no such rule, the line gives the file's absolute path,
+  says it is outside the agent's working folder and that the read may ask the user, and asks it not to
+  change the file. Every artifact agent gets the line. A change applies from the agent's next launch.
 - **UI**: the Agent panel's Design rules row ([screen-artifacts](screen-artifacts.md#design-rules)) and
   Settings › Projects › Designs ([screen-settings](screen-settings.md)).
 - **Telemetry**: `artifact_design_rules_set` (`source`, `project_default`), never the path or the doc.
@@ -404,7 +412,11 @@ once, per design or per project, never repeated in every message.
 Tests: `packages/store/test/artifacts-editing.test.ts` (round trip through `artifact.json` and rescan, paths
 outside the project refused), `packages/agent-core/src/args.test.ts` (the contract line),
 `apps/desktop/src/main/services/design-rules.test.ts` (the project default, None, a deleted doc, an untrusted
-project), `apps/desktop/src/renderer/src/screens/Artifacts/DesignRules.test.tsx`.
+project), `test/integration/design-rules.test.ts` (the default through IPC: files inside the project, repo docs
+only), `apps/desktop/src/renderer/src/screens/Artifacts/DesignRules.test.tsx`. With the user's real CLI (opt-in,
+it uses the plan): `test/conformance/real-design-rules.test.ts` starts an artifact agent on a design that follows
+`docs/wiki/pages/design-system.md`, asks for a settings page, and checks the transcript reads the file before
+the first write and the page uses its colours.
 
 Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/artifacts-editing.test.ts`,
 `packages/store/test/secrets-artifacts.test.ts`, `packages/protocol/src/artifacts.test.ts`,

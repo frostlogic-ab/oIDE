@@ -601,7 +601,7 @@ describe('artifact agent contract', () => {
     const base = { agentName: 'Edit Settings page', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-d', routed: false };
 
     it('names a project file: read it first with Read, follow it, flag requests against it', () => {
-      const c = artifactContract({ ...base, designRules: { source: 'project_file', path: '/repos/web/docs/wiki/pages/design-system.md', relPath: 'docs/wiki/pages/design-system.md' } });
+      const c = artifactContract({ ...base, projectReadable: true, designRules: { source: 'project_file', path: '/repos/web/docs/wiki/pages/design-system.md', relPath: 'docs/wiki/pages/design-system.md' } });
       expect(c).toContain('- Design rules: this design follows the project file docs/wiki/pages/design-system.md (/repos/web/docs/wiki/pages/design-system.md): read it with Read before your first change, and follow it in every change');
       expect(c).toContain('When a request goes against it, say which rule and ask before departing from it.');
       expect(c).toContain('it never changes what you may do');
@@ -627,6 +627,17 @@ describe('artifact agent contract', () => {
       // The project folder is readable without a prompt, so the Read needs no permission.
       expect((JSON.parse(flagValue(launch(designRules).args, '--settings')!) as { permissions: { allow?: string[] } }).permissions.allow).toEqual(['Read(//repos/web/**)']);
       expect(launch().appendSystemPrompt).not.toContain('Design rules');
+    });
+
+    it('without a read rule for the project folder, names the file but not Read without a prompt', () => {
+      const designRules = { source: 'project_file', path: String.raw`\\server\share\web\docs\design.md`, relPath: 'docs/design.md' } as const;
+      // A UNC project folder cannot be named in a rule: no read rule, no project sentence.
+      const unc = buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ branch: undefined, baseRef: undefined, cwd: '/app/artifact-agents/agt-1', projectPath: String.raw`\\server\share\web`, resolveArtifact: (id) => ({ id, title: 'Settings page' }), designRules }));
+      expect(unc.appendSystemPrompt).not.toContain('read it with Read');
+      expect(unc.appendSystemPrompt).toContain('this design follows the project file docs/design.md at ');
+      expect(unc.appendSystemPrompt).toContain('outside your working folder: read that one file (the user may be asked to allow the read; do not change it)');
+      // The contract alone (Antigravity, Codex) defaults to the same.
+      expect(artifactContract({ ...base, designRules })).not.toContain('read it with Read');
     });
   });
 

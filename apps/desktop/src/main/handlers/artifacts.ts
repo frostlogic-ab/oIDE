@@ -58,8 +58,9 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     return info;
   });
   router.register('artifacts.setDesignRules', ({ id, rules }) => wrap(a.setDesignRules(id, rules ?? undefined)));
-  router.register('artifacts.designRulesOptions', async ({ projectId }) => {
-    const docs = (await a.list({ kind: 'doc' })).filter((d) => d.version > 0);
+  router.register('artifacts.designRulesOptions', async ({ projectId, repoOnly }) => {
+    // `repoOnly`: a repo design or the project default, shared through git, may follow only the project's repo docs.
+    const docs = (await a.list({ kind: 'doc' })).filter((d) => d.version > 0 && (!repoOnly || (d.location === 'repo' && d.projectId === projectId)));
     // The project's own docs first, then the others (app-data docs and other projects').
     docs.sort((x, y) => Number(y.projectId === projectId) - Number(x.projectId === projectId));
     const project = projectId ? s.projects.require(projectId) : undefined;

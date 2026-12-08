@@ -175,7 +175,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     tooltip) when the doc was deleted or the file moved. The file name, not the path, keeps it on one line at
     the panel's 400px default. `?artifact=<id>&click=Change%20design%20rules` opens the picker in `dev:web`. **Change…** opens the picker
     (a dialog: a filter, **Use the project default** when the project has one, **None**, then **Docs** (every
-    doc artifact, the project's first) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
+    doc artifact, the project's first; for a repo design only the project's repo docs, with a note that
+    teammates get the choice through git) and **Project files** (the project's Markdown files, `.md` / `.mdx` /
     `.markdown`, tracked and untracked, from `artifacts.designRulesOptions`); the current choice is pressed).
     **None** (shown while something applies) turns the rules off for this design, also the project's
     default. A choice is saved at once (`artifacts.setDesignRules`) and reaches the agent from its next
