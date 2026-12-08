@@ -24,11 +24,13 @@ export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
 
 /** A planning agent's batch that oIDE refuses; `reason` says which rule it broke. */
 export class BoardPlanError extends BoardOpError {
-  constructor(
-    message: string,
-    readonly reason: BoardPlanRefusal,
-  ) {
+  // A plain field, not a constructor parameter property: `gen:schemas` loads this file with Node's
+  // strip-only TypeScript, which cannot run parameter properties.
+  readonly reason: BoardPlanRefusal;
+
+  constructor(message: string, reason: BoardPlanRefusal) {
     super(message);
+    this.reason = reason;
     this.name = 'BoardPlanError';
   }
 }

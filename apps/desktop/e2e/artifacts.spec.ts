@@ -232,6 +232,56 @@ test('a pasted claude.ai React design renders offline in the preview frame', asy
   expect(violations).toEqual([]);
 });
 
+test('History shows a past version as it looked: a multi-file version with its CSS and image, a React version rendered (ADR 0048)', async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  // A 1x1 PNG, so the image really decodes in the frame.
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await page.evaluate(async (png) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const site = (await oide.invoke('artifacts.create', {
+      title: 'E2E history site',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><head><link rel="stylesheet" href="css/site.css"></head><body><h1>Old look</h1><img alt="Shot" src="shots/a.png" width="40" height="40"></body></html>',
+    })) as { id: string };
+    // v2: the CSS (red) and the image; v3: the CSS turns blue and the heading changes.
+    await oide.invoke('artifacts.writeFiles', { id: site.id, files: [{ path: 'css/site.css', encoding: 'utf8', data: 'h1{color:rgb(200, 0, 0)}' }, { path: 'shots/a.png', encoding: 'base64', data: png }] });
+    await oide.invoke('artifacts.writeFiles', {
+      id: site.id,
+      files: [
+        { path: 'css/site.css', encoding: 'utf8', data: 'h1{color:rgb(0, 0, 200)}' },
+        { path: 'index.html', encoding: 'utf8', data: '<!doctype html><html><head><link rel="stylesheet" href="css/site.css"></head><body><h1>New look</h1></body></html>' },
+      ],
+    });
+    const jsx = (text: string) => `export default function App() {\n  return <h1>${text}</h1>;\n}\n`;
+    const app = (await oide.invoke('artifacts.create', { title: 'E2E history react', kind: 'design', location: 'app-data', content: jsx('React one') })) as { id: string; entry: string };
+    if (!/\.jsx$/.test(app.entry)) throw new Error(`expected a React entry, got ${app.entry}`);
+    await oide.invoke('artifacts.save', { id: app.id, content: jsx('React two') });
+  }, png);
+
+  const pane = page.getByRole('complementary', { name: 'Artifact details' });
+  await page.getByRole('button', { name: /E2E history site/ }).first().click();
+  await expect(pane.frameLocator('iframe').getByRole('heading', { name: 'New look' })).toBeVisible({ timeout: 20_000 });
+  await pane.getByRole('button', { name: /^v2 ·/ }).click();
+  await expect(pane.getByRole('status')).toContainText('Viewing v2 (current is v3)');
+  await expect(pane.locator('iframe')).toHaveAttribute('src', /__oide\/v\/2\/index\.html$/);
+  const old = pane.frameLocator('iframe');
+  await expect(old.getByRole('heading', { name: 'Old look' })).toHaveCSS('color', 'rgb(200, 0, 0)', { timeout: 20_000 });
+  await expect.poll(() => old.getByRole('img', { name: 'Shot' }).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1);
+  await page.screenshot({ path: join(shots, 'artifact-history-multi-file.png') });
+  await pane.getByRole('button', { name: 'Back to latest' }).click();
+  await expect(pane.frameLocator('iframe').getByRole('heading', { name: 'New look' })).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole('button', { name: /E2E history react/ }).first().click();
+  await expect(pane.frameLocator('iframe').getByRole('heading', { name: 'React two' })).toBeVisible({ timeout: 20_000 });
+  await pane.getByRole('button', { name: /^v1 ·/ }).click();
+  await expect(pane.locator('iframe')).toHaveAttribute('src', /__oide\/v\/1\/index\.html$/);
+  await expect(pane.frameLocator('iframe').getByRole('heading', { name: 'React one' })).toBeVisible({ timeout: 20_000 });
+  await expect(pane.getByText("can't be previewed here")).toHaveCount(0);
+  await page.screenshot({ path: join(shots, 'artifact-history-react.png') });
+});
+
 test('point and comment: pick an element in the design preview and queue the comment for the agent', async () => {
   const { page } = ctx;
   await openArtifacts(page);
@@ -327,6 +377,54 @@ test('Sketch from the Agent panel of a design: draw a rectangle and attach it as
   // Leave the panel empty for the tests after this one.
   await tray.getByRole('button', { name: 'Remove sketch.png' }).click();
   await expect(tray).toHaveCount(0);
+});
+
+test('Styles: changing --accent recolours every page of a multi-page design after Save', async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const meta = (await oide.invoke('artifacts.create', {
+      title: 'E2E styled site',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1>Home page</h1><a href="about.html">About</a></body></html>',
+    })) as { id: string; version: number };
+    await oide.invoke('artifacts.writeFiles', {
+      id: meta.id,
+      baseVersion: meta.version,
+      files: [
+        { path: 'styles.css', encoding: 'utf8', data: ':root {\n  --accent: #7AA2F7;\n}\nh1 { color: var(--accent); }\n' },
+        { path: 'about.html', encoding: 'utf8', data: '<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><h1>About page</h1></body></html>' },
+      ],
+    });
+  });
+  await page.getByRole('button', { name: /E2E styled site/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E styled site (open)' });
+  const frame = viewer.frameLocator('iframe');
+  const colour = (name: string) => frame.getByRole('heading', { name }).evaluate((el) => getComputedStyle(el).color);
+  await expect(frame.getByRole('heading', { name: 'Home page' })).toBeVisible({ timeout: 20_000 });
+  expect(await colour('Home page')).toBe('rgb(122, 162, 247)');
+
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  const styles = page.getByRole('region', { name: 'Styles' });
+  const field = styles.getByRole('textbox', { name: 'Value of --accent' });
+  await expect(field).toHaveValue('#7AA2F7', { timeout: 20_000 });
+  await field.fill('#F2C078');
+  // Live in the frame before anything is saved.
+  await expect.poll(() => colour('Home page')).toBe('rgb(242, 192, 120)');
+  await page.screenshot({ path: join(shots, 'artifact-styles-edit.png') });
+  await styles.getByRole('button', { name: 'Save' }).click();
+  await expect(styles.getByRole('button', { name: 'Save' })).toBeHidden();
+  await expect(page.getByText(/Saved E2E styled site as v3/)).toBeVisible();
+
+  // After Save the frame reloads from the saved files: both pages read the new value.
+  await viewer.getByRole('button', { name: 'Select' }).click();
+  await expect(viewer.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => colour('Home page'), { timeout: 20_000 }).toBe('rgb(242, 192, 120)');
+  await frame.getByRole('link', { name: 'About' }).click();
+  await expect(frame.getByRole('heading', { name: 'About page' })).toBeVisible({ timeout: 20_000 });
+  expect(await colour('About page')).toBe('rgb(242, 192, 120)');
 });
 
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {

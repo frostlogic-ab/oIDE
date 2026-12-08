@@ -10,7 +10,9 @@
  * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits.
  * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
  * preview and pins a note for the agent; Select inspects an element in the Design panel
- * (DesignPanel.tsx) and measures between two with Alt. Esc leaves either.
+ * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
+ * design's Styles (DesignStyles.tsx), whose Save writes a version the editor takes as its own. Esc
+ * leaves either.
  *
  * Save writes a new numbered version (`artifacts.save` with `baseVersion`; `artifacts.writeFiles`
  * for an artifact of several files). When an agent saves while the artifact is open
@@ -396,6 +398,12 @@ export function Viewer({
     }
   };
 
+  /** The Design panel's Styles tab wrote a version: ours (no "Updated by" notice); load it. */
+  const stylesSaved = (next: ArtifactMeta) => {
+    own.current.add(next.version);
+    onMeta(next);
+  };
+
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
   useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
@@ -617,7 +625,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={commentBlocked ? null : tool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} page={previewPage ?? undefined} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={commentBlocked ? null : tool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} />
             ))}
           {mode === 'canvas' &&
             (multi && !files ? (
@@ -903,6 +911,7 @@ function PreviewPane({
   onChecking,
   width,
   onFit,
+  onStylesSaved,
   page,
 }: {
   kind: ArtifactMeta['kind'];
@@ -918,11 +927,12 @@ function PreviewPane({
   /** Design: the Size's CSS width (undefined at Fit). */
   width?: number;
   onFit?: (fit: FrameFit) => void;
+  onStylesSaved?: (meta: ArtifactMeta) => void;
   /** Design: another page than the entry. */
   page?: string;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} page={page} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} />;
 }
 
 /**

@@ -573,7 +573,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
             title={viewing ? `${meta.title} v${viewing.version}` : meta.title}
             kind={meta.kind}
             content={viewing?.content ?? detail.content}
-            forceInline={Boolean(viewing)}
+            {...(viewing ? { pastVersion: viewing.version } : {})}
             compact
             version={meta.version}
           />

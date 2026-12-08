@@ -1066,6 +1066,12 @@ export const TELEMETRY_EVENTS = {
       scope: z.enum(['full', 'resolution']).optional(),
     }),
   }),
+  reviewer_design_verdict: def({
+    from: 'main',
+    question:
+      "When the reviewed work's card links a design, does the independent reviewer find the built screens match it (matches, minor differences, a mismatch that sends the work back), or could it not check them (no screenshots, or the design did not render)? Never the design, a screenshot or a finding.",
+    props: z.object({ result: z.enum(['matches', 'minor', 'mismatch', 'not_checked']) }),
+  }),
   page_captured: def({
     from: 'main',
     question:
@@ -1121,6 +1127,12 @@ export const TELEMETRY_EVENTS = {
     question:
       "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
     props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
+  }),
+  design_styles_action: def({
+    from: 'renderer',
+    question:
+      "Do people use a design's Styles tab (Design panel) to change a variable once for every page, or to turn a colour written out across the files into a variable?",
+    props: z.object({ action: z.enum(['edit_var', 'make_var']) }),
   }),
   board_changed: def({
     from: 'main',
@@ -1199,8 +1211,8 @@ export const TELEMETRY_EVENTS = {
   artifact_design_rules_set: def({
     from: 'main',
     question:
-      'Do people give designs a style guide to follow (Design rules), from a doc artifact or a project file, per design or as the project default, and how often do they turn it off for one design (`none`)?',
-    props: z.object({ source: z.enum(['artifact', 'project_file', 'none']), project_default: z.boolean() }),
+      'Do people give designs a style guide to follow (Design rules), from a doc artifact or a project file, per design or as the project default, how often do they have an agent write it from the code of the project (`generated`), and how often do they turn it off for one design (`none`)?',
+    props: z.object({ source: z.enum(['artifact', 'project_file', 'generated', 'none']), project_default: z.boolean() }),
   }),
   artifact_agent_message: def({
     from: 'renderer',

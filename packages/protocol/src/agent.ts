@@ -468,6 +468,9 @@ export const REVIEW_LIMITS = {
   summary: 8000,
   /** A reviewer's note on one acceptance criterion. */
   criterionNote: 2000,
+  /** Differences between the built screens and the linked design (`design.findings`), and the characters of one. */
+  designFindings: 30,
+  designFinding: 2000,
   /** `review_diff`: characters of one file's patch, and of the whole answer. */
   diffFile: 40_000,
   diffTotal: 200_000,
@@ -480,6 +483,37 @@ export const ReviewedCriterion = z.object({
   note: z.string().max(2000).optional(),
 });
 export type ReviewedCriterion = z.infer<typeof ReviewedCriterion>;
+
+/**
+ * How the built screens compare with the design linked on the card (ADR 0034, amendment "The reviewer checks
+ * the built screens against the design"): `matches`, `minor` (small differences, not blocking) or `mismatch`
+ * (the build does not follow the design: counts as an unmet criterion and fails the verdict).
+ */
+export const ReviewDesignResult = z.enum(['matches', 'minor', 'mismatch']);
+export type ReviewDesignResult = z.infer<typeof ReviewDesignResult>;
+
+/**
+ * The design section of a verdict. `not_checked` when the card links a design but the reviewer had nothing
+ * to compare: the builder handed over no screenshots (`no_evidence`), or no design rendered (`not_rendered`).
+ * Neither is a failure.
+ */
+export const ReviewDesignVerdict = z.object({
+  result: z.enum(['matches', 'minor', 'mismatch', 'not_checked']),
+  reason: z.enum(['no_evidence', 'not_rendered']).optional(),
+  /** The differences the reviewer listed, each one concrete ("The primary button is outlined in the design, filled in the build"). */
+  findings: z.array(z.string().min(1).max(REVIEW_LIMITS.designFinding)).max(REVIEW_LIMITS.designFindings).default([]),
+  /** Design renders the reviewer was shown. */
+  designs: z.number().int().nonnegative().max(50).optional(),
+});
+export type ReviewDesignVerdict = z.infer<typeof ReviewDesignVerdict>;
+
+/** "Design: matches", "Design: Not checked: no evidence" (Review, under the reviewer verdict). */
+export function designVerdictLine(d: Pick<ReviewDesignVerdict, 'result' | 'reason'>): string {
+  if (d.result === 'matches') return 'Design: matches';
+  if (d.result === 'minor') return 'Design: minor differences';
+  if (d.result === 'mismatch') return 'Design: does not match';
+  return d.reason === 'not_rendered' ? 'Design: Not checked: the design could not be rendered' : 'Design: Not checked: no evidence';
+}
 
 /**
  * The verdict of an independent reviewer agent on a builder's work (ADR 0034). Recorded by main;
@@ -523,6 +557,10 @@ export const ReviewVerdict = z.object({
    * the conflicted files, and the commit the feature itself was reviewed at.
    */
   resolution: z.object({ files: z.array(z.string().min(1).max(4096)).max(500), featureReviewedAt: z.string().min(1).max(200) }).optional(),
+  /** The built screens against the design linked on the card; absent when the card links none (or a resolution review). */
+  design: ReviewDesignVerdict.optional(),
+  /** A design mismatch went to the builder with Send feedback (it goes once). */
+  designSent: z.boolean().optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
 
@@ -600,12 +638,43 @@ export const ReviewVerdictInput = z.object({
   findings: z.array(ReviewFindingInput).max(REVIEW_LIMITS.findings, `At most ${REVIEW_LIMITS.findings} findings`).default([]),
   /** One answer per acceptance criterion of the review (required by main when it has criteria). */
   criteria: z.array(ReviewCriterionAnswer).max(ACCEPTANCE_CRITERIA_LIMITS.items).optional(),
+  /** How the screenshots compare with the design renders (required by main when the first message attached both). */
+  design: z
+    .object({
+      result: ReviewDesignResult,
+      /** Longer findings are cut to REVIEW_LIMITS.designFinding. */
+      findings: z
+        .array(z.string().trim().min(1).max(100_000).transform((t) => (t.length > REVIEW_LIMITS.designFinding ? `${t.slice(0, REVIEW_LIMITS.designFinding - 1)}…` : t)))
+        .max(REVIEW_LIMITS.designFindings, `At most ${REVIEW_LIMITS.designFindings} design findings`)
+        .default([]),
+    })
+    .optional(),
 });
 export type ReviewVerdictInput = z.infer<typeof ReviewVerdictInput>;
 
-/** The verdict main records: any blocker or major finding, or any unmet criterion, makes it `fail`, whatever the reviewer said. */
-export function normalizeVerdict(input: Pick<ReviewVerdictInput, 'verdict' | 'findings'> & { criteria?: ReadonlyArray<{ met: boolean }> | undefined }): 'pass' | 'fail' {
-  return input.verdict === 'fail' || input.findings.some((f) => f.severity === 'blocker' || f.severity === 'major') || (input.criteria ?? []).some((c) => !c.met) ? 'fail' : 'pass';
+/**
+ * The verdict main records: any blocker or major finding, any unmet criterion, or a design `mismatch` makes it
+ * `fail`, whatever the reviewer said.
+ */
+export function normalizeVerdict(input: Pick<ReviewVerdictInput, 'verdict' | 'findings'> & { criteria?: ReadonlyArray<{ met: boolean }> | undefined; design?: { result: string } | undefined }): 'pass' | 'fail' {
+  return input.verdict === 'fail' || input.findings.some((f) => f.severity === 'blocker' || f.severity === 'major') || (input.criteria ?? []).some((c) => !c.met) || input.design?.result === 'mismatch' ? 'fail' : 'pass';
+}
+
+/**
+ * Why a reviewer's design answer is refused, or undefined: a review that attached design renders needs one
+ * (`asked`), and a `mismatch` lists what differs. The reason names what to do.
+ */
+export function designAnswerProblem(asked: boolean, design: ReviewVerdictInput['design']): string | undefined {
+  if (!asked) return undefined;
+  const how = 'Answer design: { result (matches, minor or mismatch), findings (each difference, in a sentence) }, then call submit_verdict again.';
+  if (!design) return `Your verdict is not recorded: your first message attached renders of the design linked on the card, and design is not answered. ${how}`;
+  if (design.result === 'mismatch' && !design.findings.length) return `Your verdict is not recorded: a design mismatch lists each difference in design.findings. ${how}`;
+  return undefined;
+}
+
+/** The design differences of a verdict that does not match its design, else none. */
+export function designMismatch(verdict: Pick<ReviewVerdict, 'design'> | undefined): string[] {
+  return verdict?.design?.result === 'mismatch' ? verdict.design.findings : [];
 }
 
 /**
@@ -1514,6 +1583,8 @@ export const UserMessage = z.discriminatedUnion('kind', [
     note: z.string().optional(),
     /** Acceptance criteria the reviewer found unmet, with its note: the first lines of the feedback. */
     criteria: z.array(z.object({ index: z.number().int().positive(), text: z.string(), note: z.string().optional() })).max(30).optional(),
+    /** The reviewer found the built screens do not match the linked design: each difference it listed. */
+    design: z.object({ findings: z.array(z.string().max(REVIEW_LIMITS.designFinding)).max(REVIEW_LIMITS.designFindings) }).optional(),
   }),
   z.object({ kind: z.literal('artifact'), artifactId: Id, note: z.string().optional(), attachments: MessageAttachments.optional() }),
   PlanFeedbackMessage,
