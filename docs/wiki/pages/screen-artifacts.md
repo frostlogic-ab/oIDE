@@ -43,7 +43,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   them chosen.
 - **Detail pane** (320–380px, `panel`): 190px live preview, title with Rename and Delete (trash
   icon) beside it, "Kind · project · origin" (origin "from claude.ai" or "from Figma" for a link), Open,
-  Give to an agent, **Update** (refresh icon, accessible name "Update from claude.ai" or "Update from
+  Give to an agent, **Plan the build…** (designs only, see [Plan the build](#plan-the-build)), **Update** (refresh icon, accessible name "Update from claude.ai" or "Update from
   Figma"; only for a claude.ai or Figma link with files and no retrieval running or failed), **Open in
   claude.ai** or **Open in Figma** (`openLinkOf`), a line
   "Retrieved 2h ago. Not synced: Update gets the latest version.", the retrieval block when one is
@@ -77,11 +77,32 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   the scope. The primary button stays disabled until the choice can go, with the reason beside it
   as its `aria-describedby`; focus starts on Title; Esc, × and Cancel close. A press on the scrim
   closes it only while the form is untouched (no link, title or kind typed or chosen, no files
-  picked or dropped, Project and "Where it lives" still the defaults; moving to an import alone
+  picked or dropped, nothing described or attached in Start from, Project and "Where it lives" still the defaults; moving to an import alone
   doesn't count) and never while a create is in flight, so a stray click does not throw away what
   was entered.
   - *Create* (the default): Title (required), Kind (Design / Doc / Whiteboard / Board).
     **Create**. Reason "Give it a title first."
+  - *Start from* (Kind Design only; a fieldset "Start from (optional)" under Kind): **Describe it**
+    (textarea, 3 rows, at most 10,000 characters, hint "Paste or drop a screenshot, add an image or
+    sketch the layout. With any of these, Create starts the design's agent with them."), the
+    attachment tray, and two dashed pills, **Add image** (the native picker) and **Sketch** (the shared
+    `SketchButton`, telemetry surface `new_artifact`). Start from takes images only
+    (`useAttachments({ imagesOnly: true })`): another file, picked or pasted, is refused with "<name> is
+    not an image: only screenshots, mock-ups and sketches can be attached here." While Design is chosen, a
+    paste of images anywhere in the dialog attaches here, and so does a drop of images only (the overlay
+    says "Drop images to start the design from them, other files to import them"); a drop with any other
+    file opens the Files import as before. The limits are `ATTACHMENT_LIMITS` (as every prompt input).
+    While an image is still being read, Create is off with "Attaching…", so it is never left out. With a description or an attachment, **Create** makes the design (`artifacts.create` with
+    `from: 'reference'`, or `'sketch'` when a sketch is attached) and starts its agent
+    (`artifacts.startAgent` with the brief and the attachments, `startDesign.ts`); the dialog closes
+    and the design opens on its Agent panel with that conversation selected (`openArtifactAgent`,
+    after the list reloads). The brief (`referenceBrief` in `model.ts`) puts the description first,
+    then what the images are: a sketch is a wireframe whose layout to follow (not its hand-drawn look),
+    another image a reference to follow in a design of its own (no logos or brand assets). The agent
+    runs in a project, so with Start from filled and "No project" the reason is "Choose a project: the
+    design's agent runs in one." If the agent cannot start, the design is still made and opened, and a
+    toast says why. Without Start from, Create works as before (no agent). Switching Kind away keeps
+    what is in Start from (hidden) and does not send it.
   - *Import from a claude.ai or Figma link*: "Link" (mono, placeholder "https://claude.ai/… or
     https://www.figma.com/design/…") checked live with `classifyDesignLink` (reason inline, `role="alert"`,
     `aria-invalid`; a half-typed link waits for blur; a Figma file without a frame says "Copy a link
@@ -107,7 +128,17 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     for an import, until the user picks.
 - **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · vN" (plus
   "· 9 files" for several files, "no files yet" at version 0), Unsaved changes badge, Save, and a
-  "More actions" menu (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
+  "More actions" menu (Rename, Delete; for a whiteboard, **Turn into a design…** first).
+- **Turn into a design…** (whiteboards, More actions): a new design in the whiteboard's project and
+  location, titled "<whiteboard> design" (`artifacts.create` with `from: 'whiteboard'`), its agent
+  started with the saved whiteboard rendered as a PNG (`whiteboardPng.ts`, a lazy chunk: Excalidraw
+  `exportToBlob` on the whiteboard's own background, light theme, fitted to the attachment limits as
+  Sketch exports) and a brief (`whiteboardBrief`) that names the whiteboard's id, asks the agent to
+  read it with `artifacts_read` for its exact text, and to treat it as a wireframe. The design then
+  opens on its Agent panel. Off, with the reason as its tooltip, while the whiteboard has unsaved
+  edits ("Save the whiteboard first: the design's agent reads the saved version."), when it has no
+  project (the agent runs in one) or no saved version; an empty whiteboard says "The whiteboard is
+  empty: draw the layout first." in a toast. Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
   Home / End): docs **Preview | Code | Compare**, designs **Preview | Canvas | Code | Compare** (Canvas, below), whiteboards **Board | Compare**; and,
@@ -121,7 +152,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   choice is remembered per artifact while oIDE runs (`feedbackStore.ts` `size`, Fit at first), so
   it survives Code and back; each change reports `artifact_preview_size`. Code is the
   Monaco editor as before (Save, Ctrl/Cmd+S, dirty tracking, conflict banners); Preview renders a
-  doc's draft live and a design's saved version. A doc or design opens on the last choice of
+  doc's draft live, and a design's unsaved edits live too (below: a moment after typing stops, no Save). A doc or design opens on the last choice of
   Preview or Code (in memory, `feedbackStore.ts`, Preview at first), on Code when unsaved edits come
   back, and on Preview for an extension artifact type (its own viewer). Unsaved entry edits are kept in `draftStore.ts` (a module-level zustand store keyed by
   artifact id: base version and content, baseline, the entry file, draft; in memory only), so leaving
@@ -150,7 +181,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   | Kind | Code | Preview |
   | --- | --- | --- |
   | Doc | Monaco (Markdown, word wrap) | Rendered Markdown of the draft, live as you type |
-  | Design | Monaco (HTML, or JavaScript when `meta.entry` is `App.jsx`; the entry's language otherwise) | Sandboxed preview of the **saved** version, which reloads on save ("Showing v3. Save to refresh the preview.") |
+  | Design | Monaco (HTML, or JavaScript when `meta.entry` is `App.jsx`; the entry's language otherwise) | Sandboxed preview of the **unsaved edits**, live: about 400 ms after typing stops the frame reloads on them, where it was scrolled to ("Previewing your unsaved changes."); the saved version when there are none. Comment is off on a draft preview (pins point at saved elements); Select and Check work |
   | Whiteboard | (Board) Embedded Excalidraw (`WhiteboardEditor.tsx`), dark theme on the oIDE tokens | (the board is the view) |
 
   Monaco reuses the Files screen setup (`screens/Files/monaco/setup.ts`: local package, `oide-dark`
@@ -274,6 +305,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     message says "(at 390px)" after where it points (nothing at Fit). Disabled, with the reason as its description, when main does not serve the preview (the
     `srcdoc` fallback runs no scripts: the dev mock without a URL) or for a React
     notice: "Comments and Select need the live preview, which the desktop app serves for the saved version."
+    Comment alone is also off while the preview shows unsaved edits ("The preview shows your unsaved
+    changes. Save them to comment on the page."; C does nothing), and no pins are drawn on that page:
+    pins point at the saved version's elements.
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
@@ -451,6 +485,27 @@ the field (`/` opens and focuses it too; it closes again when empty and it loses
 artifact's canvas ([Artifacts.dc.html](../raw/design/Artifacts.dc.html)) draws only the library, not an
 open artifact's header, so this layout adds to the design rather than departing from it.
 
+### Plan the build
+
+A design hands itself to the factory in one step (`PlanBuild.tsx`, `usePlanBuild`): **Plan the build…**
+(agents icon) in the open view's header before Save, in its **More actions** menu, and in the details pane
+under Open / Give to an agent. Designs only, with files and not a broken import. It opens the board's
+[Plan with an agent](kanban-boards.md#plan-with-an-agent) dialog on a board of the design's project
+(`artifacts.list { projectId, kind: 'board' }`, the most recently changed first; a **Board** select when
+there are several, else "Board: <title>"), with the design as an Artifact context chip and the goal
+"Build the design <title> in this project: split it into cards a builder can finish, each linking the
+design." (both editable). The planner's brief then asks it to set `designs` on every card that builds
+part of the design, so the cards it adds show it in their **Designs** row and the design's **On cards**
+lists them. On success the board opens (`navigate('artifacts', { artifactId, open: true })`) with its
+Agent panel on the planning agent, and a toast says the cards link the design.
+
+Disabled, with the reason as its `title` (and, in the details pane, as a line under it), when the design
+has no project ("This design belongs to no project, so there is no code to build it in.") or the project
+has no board ("<project> has no kanban board to plan on. Create one with New board."). Then **New board**
+(details pane, and More actions) creates a board titled "Backlog" in the project's repo
+(`artifacts.create { kind: 'board', location: 'repo' }`, the default columns) and opens the dialog on it.
+Telemetry: `board_plan_started` with `source: 'design'`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
@@ -569,6 +624,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Grid | `artifacts.list({})`, then `artifacts.uses({ ids })` (one call for all use lines); both reload on `artifacts.changed` |
 | Detail | `artifacts.get({ id })` (meta, content, uses, versions), reloaded on `artifacts.changed` for that id |
 | Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. A past version shown from History loads `artifacts.previewUrl { id, version }`, its snapshot served read-only (`oide-artifact://<id>/__oide/v/<n>/…`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)), so multi-file and React versions render as they looked. Without a URL (dev mock, or main refuses the version), **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows a notice ("v1 of a React design can't be previewed here. Use Compare to see its code." for a past version, "React designs preview in the desktop app." without a URL). |
+| Design draft preview | Code and the Files panel's editor: `draftStore.ts` `usePreviewDraftPush` sends each design file's unsaved text with `artifacts.previewDraft { id, path, content }` about 400 ms after typing stops (`PREVIEW_DRAFT_DEBOUNCE_MS`; the same text for the same version is not sent twice), and `content: null` at once on Save, Discard, Use theirs, switching files and closing the view. After main takes a draft, `usePreviewDrafts` bumps the artifact's number; the Viewer's `DesignCommentPreview` passes it to `DesignFrame` as `draft`, which loads `artifacts.previewUrl { draft: true }` (`oide-artifact://<id>/__oide/draft/<entry>`; only the entry's Preview: Canvas frames, another page opened in Preview and past versions stay saved) and reloads on each number. The picker posts `oide-scroll` { x, y } as the page scrolls; when the reloaded page's picker is ready the frame posts `{ type: 'oide-scroll-to', x, y }` back (`useKeptScroll`). Main drops drafts on every new version, so while edits stay unsaved the renderer sends them again for the new version |
 | Doc preview | `marked` → DOMPurify (no `script`, `style`, `iframe`, `form`, `style=`); link clicks never navigate the window, https links go to `shell.openExternal` |
 | Whiteboard preview | Read-only SVG render of the Excalidraw JSON (`Whiteboard.tsx`: rectangle, ellipse, diamond, line, arrow, freedraw, text) so the detail pane never loads Excalidraw. Colours are stored as Excalidraw stores them (light theme) and drawn through Excalidraw's dark-theme filter (`invert(93%) hue-rotate(180deg)`), so it matches the editor |
 | Open | Editors per kind (above). Save → `artifacts.save({ id, content, note: 'Edited by you', baseVersion })`, a new numbered version; for an artifact of several files `artifacts.writeFiles({ id, files: [{ path: entry, encoding: 'utf8', data }], note, baseVersion })`, so the other files stay as they are. Whiteboards save `serializeAsJSON(elements, appState, files, 'local')`; selecting, zooming and panning are not edits (the first serialisation after loading is the baseline). Esc / Artifacts goes back, with a "Discard your changes?" confirm when dirty |
@@ -585,6 +641,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | New artifact › Import from a claude.ai or Figma link | `artifacts.importLink({ url, title?, kind?, projectId, location })` (`kind: 'design'` for a Figma frame). Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
+| New artifact › Create with Start from | `artifacts.create({ title, kind: 'design', projectId, location, from: 'reference' \| 'sketch' })`, then `artifacts.startAgent({ id, projectId, text: referenceBrief(…), attachments? })` (`startDesign.ts`); the list reloads and `openArtifactAgent(id, agentId)` opens it on the Agent panel |
+| Whiteboard › Turn into a design… | `whiteboardPng(saved JSON)`, then `artifacts.create({ title: '<whiteboard> design', kind: 'design', projectId, location, from: 'whiteboard' })` and `artifacts.startAgent({ id, projectId, text: whiteboardBrief(…), attachments: [png] })`; opened the same way |
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
 | Design check | Screen → frame: `{ type: 'oide-check', id }` (a new id per click) and `{ type: 'oide-highlight', selector }` (`null` clears). Frame → screen: `oide-check-result` (`id`, page, at most 100 findings of rule, selector, tag, text and numbers, `truncated`, viewport). Counts only from the preview frame's own window, for the pending check's id, when it parses with `PreviewPickerMessage`; a late, foreign or malformed result is dropped |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
@@ -815,13 +873,24 @@ idle or archived agent, or a worktree agent) and `artifacts.openRequested` openi
 panel showing. `components/frame/Rail.test.tsx`: the rail's needs-you count and its click;
 `CommandBar.test.tsx`: an artifact agent found by title opens its artifact; `stores/ui.test.tsx`: Open on
 its toasts and `promptOnScreen` for it; main `agents-notify.test.ts`: the notification click route. `Dialogs.test.tsx`: New artifact closes on a scrim press only while untouched (a typed title, a changed
-project, a typed link or a dropped file keep it open; Esc, × and Cancel still close).
+project, a typed link or a dropped file keep it open, and so do an image or a sketch attached in Start
+from; Esc, × and Cancel still close). Its "Start from" cases: Start from (Describe it, Add image, Sketch)
+shows only for Design; Create with an added image, or with a sketch drawn in the dialog (Excalidraw
+stubbed), calls `artifacts.create` (`from: 'reference'` / `'sketch'`) then `artifacts.startAgent` with the
+attachment and the brief, and hands the agent to the screen; Create without them starts no agent; Start
+from with "No project" asks for one; an agent that cannot start still gives the design; Create waits
+("Attaching…") for an image still being read; a picked file that is not an image is refused; dropped images
+attach while a drop with an HTML file opens the Files import. `Artifacts.test.tsx`
+"Whiteboard › Turn into a design…": a design in the same project and location, its agent started with the
+PNG and the whiteboard id in the text, opened with the Agent panel; off while the whiteboard has unsaved edits.
 `model.test.ts` (filters, use lines, reads/writes grouping, version labels, claude.ai host check,
 `openLinkOf` / `canOpenFigmaLink` and `importLinkError` with Figma links, `kindFromFiles`, `entryCandidates`, `baseName`, `activeRetrieval` /
 `retrievalLine` / `canUpdateFromLink`, Monaco language per entry and per file, `fileTree`, image data
 URLs and pages, front matter, whiteboard validation, `liveDecision`, author labels, diff text, rename
 titles), `Artifacts.test.tsx` (kind / scope / search filtering, one creation button, Give to an agent
-route with the context chip, Open in claude.ai only for claude.ai imports, Open in Figma and Update from
+route with the context chip, Plan the build… opening the board's Plan dialog with the design chip, the
+goal and a board select of the design's project only, then the board with the planner; disabled with the
+reason when the project has no board, New board creating one and opening the dialog; not on docs, Open in claude.ai only for claude.ai imports, Open in Figma and Update from
 Figma for a Figma import, DOMPurify strips scripts;
 **New artifact**: opens on create with Title focused, import behind the secondary buttons, the
 "Import from" radio group with arrow keys, and back to create with focus following; A link: live check with the chat-link
@@ -845,7 +914,13 @@ tracking and reload, rename, delete with confirm, compare from History; **severa
 with "Opens on", another file saved with `writeFiles` and `baseVersion`, the discard confirm, entry
 saves through `writeFiles`, another file's agent write taken quietly vs a conflict with Keep mine,
 reload and Use theirs, an image as a data URL, Open on this page; a first retrieval landing while
-open), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
+open; **live preview of unsaved design edits**: typing in Code sends `artifacts.previewDraft` once
+after the debounce and nothing for an edit undone before it, Preview loads the draft URL with "Previewing
+your unsaved changes." and Comment off (Select on), Save and Discard send the clear, the Files panel
+editor's file previews beside it and is dropped when its edits are discarded), `Preview.test.tsx` (`DesignFrame` on a draft: the draft URL asked for once, a reload per
+new draft that posts `oide-scroll-to` with the last `oide-scroll` once the new page's picker is ready,
+nothing for a page opened by a link, a page at the top or another window's messages, back to the saved
+URL when the draft is gone), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
 reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, cancel, files read and
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
 `apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
@@ -872,14 +947,21 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   has no `attachDropped`, so use Choose files there. A drop takes at most 50 files and no folders.
   Dropped images have no path, so they arrive as a second version ("Added the dropped images"), and
   images alone can't start an artifact by drop (Choose files… can).
-- React designs preview unsaved edits only after Save (a notice says so); past versions render from
+- React designs preview the current version and its unsaved edits; past versions render from
   History (ADR 0048), but only in the detail pane's small frame, not in the open view.
+- The live preview of unsaved edits reloads the whole page on each pause in typing: state inside the
+  page (a React component's state, an open menu, a page reached by a link, variables set live in the
+  Styles tab) starts over, and only the page's own scroll comes back (not a scrolling box inside it).
+  It covers files that exist in the current version (not a new file), and only the entry's Preview and
+  the preview beside a file in the Files panel: Canvas frames, another page opened from the Canvas, the
+  grid card, the comment pane and review captures show the saved version. Several Viewers of one
+  artifact (two windows) share main's one draft per file.
 - Several files: Compare works on the entry file only (`readVersion`); History › view shows every file of
   the version (ADR 0048); Restore
   brings back every file (`artifacts.restore`). The Files
   panel edits one non-entry file at a time, has no rename, add or delete, and no Compare for
-  non-entry files. The design preview beside a non-entry file shows the saved version, so a CSS
-  edit shows after Save.
+  non-entry files. The design preview beside a non-entry file shows that file's unsaved edits live
+  (a CSS edit shows as you type) along with the entry's.
 - With today's CLI most claude.ai `/artifact/` links fail retrieval with a reason (no CLI tool reads
   them yet); the failed block says why and offers Retry, Open agent and Delete. Claude Docs and
   claude.ai/design links work when the CLI has those connectors. A Figma frame works only when the
@@ -900,7 +982,8 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
 - Design checks are heuristics from computed styles, not a full audit: contrast skips text over
   images and gradients and ignores text shadows; accessible names follow a short version of the
   accname rules; the 24×24 px rule does not measure spacing between targets; overflow looks only at
-  the right edge. They run on the saved version, on the page the frame shows, at its current width.
+  the right edge. They run on the page the frame shows (the unsaved edits when it shows them), at its
+  current width.
 
 ## One-time teaching tips
 

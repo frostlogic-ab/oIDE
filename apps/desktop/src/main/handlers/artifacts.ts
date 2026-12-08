@@ -2,7 +2,7 @@ import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { designPageUrl } from '../services/artifact-capture.js';
-import { previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
+import { PreviewDraftError, previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
@@ -183,8 +183,13 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
   // Another page (the design canvas): checked to be an .html or .svg file of the current version.
   // With `version`: that past version's entry, served read-only from its snapshot (ADR 0048).
-  router.register('artifacts.previewUrl', async ({ id, page, version }) => {
+  // With `draft`: the open view's live preview of unsaved edits (the entry, under `__oide/draft/`).
+  router.register('artifacts.previewUrl', async ({ id, page, version, draft }) => {
     const meta = metaOf(id);
+    if (draft === true) {
+      if (page !== undefined || version !== undefined) throw new IpcError('A draft preview is of the current entry: give no page or version.', 'invalid_input');
+      return { url: previewUrlOf(meta, { draft: true }) };
+    }
     if (version !== undefined) {
       if (page !== undefined) throw new IpcError('Give page or version, not both.', 'invalid_input');
       let entry: string;
@@ -201,6 +206,16 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     } catch (err) {
       throw new IpcError((err as Error).message, 'invalid_input');
     }
+  });
+  // Live preview of unsaved edits: in memory only, served under the draft URL (artifact-preview.ts).
+  router.register('artifacts.previewDraft', async ({ id, path, content }) => {
+    try {
+      await s.previewDrafts.set(a, id, path, content);
+    } catch (err) {
+      if (err instanceof PreviewDraftError) throw new IpcError(err.message, err.code);
+      throw err;
+    }
+    return OK;
   });
   // ADR 0032: the user answered a preview's "Allow this site?" bar. The renderer reloads the frame,
   // which main then serves with the host in its CSP (and, on desktop, past the no-network proxy).

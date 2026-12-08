@@ -136,12 +136,12 @@ export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'):
 }
 
 /** Preview › Check ran: a count bucket per rule and whether the 100-finding cap was hit. Never selectors, text or the page. */
-export function trackDesignCheck(counts: Record<DesignCheckRule, number>, truncated: boolean): void {
+export function trackDesignCheck(counts: Record<DesignCheckRule, number>, truncated: boolean, draft = false): void {
   if (!usageOn()) return;
   send({
     type: 'event',
     name: 'artifact_design_check',
-    props: { contrast: countBucket(counts.contrast), alt: countBucket(counts.alt), name: countBucket(counts.name), tap_size: countBucket(counts['tap-size']), overflow: countBucket(counts.overflow), truncated },
+    props: { contrast: countBucket(counts.contrast), alt: countBucket(counts.alt), name: countBucket(counts.name), tap_size: countBucket(counts['tap-size']), overflow: countBucket(counts.overflow), truncated, draft },
   });
 }
 

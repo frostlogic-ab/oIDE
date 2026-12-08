@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, ArtifactMeta, ArtifactUse, Project, type OideBridge } from '@oide/protocol';
+import { AgentSummary, ArtifactMeta, ArtifactUse, Project, defaultBoard, serializeBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -12,6 +12,22 @@ import { draftIdsKey, useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import ArtifactsScreen from './index';
 import { connectArtifactOpenRequests } from './openArtifactAgent';
+
+// Whiteboards: the Excalidraw editor and its PNG export are stubs (Excalidraw does not run in jsdom).
+vi.mock('./WhiteboardEditor', () => ({
+  default: (p: { content: string; onChange: (json: string, initial: boolean) => void }) => (
+    <div data-testid="whiteboard">
+      <button type="button" onClick={() => p.onChange(p.content, true)}>
+        stub: loaded
+      </button>
+      <button type="button" onClick={() => p.onChange('{"elements":[{"id":"new"}]}', false)}>
+        stub: draw
+      </button>
+    </div>
+  ),
+}));
+const whiteboardPng = vi.hoisted(() => vi.fn(async (_json: string) => ({ kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: 'iVBORw0KGgo=', name: 'whiteboard.png' })));
+vi.mock('./whiteboardPng', () => ({ whiteboardPng }));
 
 const now = Date.now();
 const meta = (id: string, title: string, kind: ArtifactMeta['kind'], projectId: string | undefined, extra: Partial<ArtifactMeta> = {}) =>
@@ -31,10 +47,20 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return { 'a-design': [ArtifactUse.parse({ artifactId: 'a-design', agentId: 'ag1', op: 'read', ts: now }), ArtifactUse.parse({ artifactId: 'a-design', agentId: 'ag2', op: 'read', ts: now })] };
     case 'artifacts.get': {
       const m = list.find((a) => a.id === (input as { id: string }).id)!;
-      return { meta: m, content: m.kind === 'doc' ? '# Retry\n\n<script>alert(1)</script>Backoff' : m.kind === 'whiteboard' ? '{"elements":[]}' : '<p>hi</p>', uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
+      const content = m.kind === 'doc' ? '# Retry\n\n<script>alert(1)</script>Backoff' : m.kind === 'whiteboard' ? '{"elements":[]}' : m.kind === 'board' ? serializeBoard(defaultBoard()) : '<p>hi</p>';
+      return { meta: m, content, uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
     }
     case 'scope.set':
       return (input as { scope: string }).scope;
+    case 'artifacts.create': {
+      // New board (Plan the build…): the board is in the library from then on.
+      const i = input as { title: string; kind: ArtifactMeta['kind']; projectId?: string };
+      const m = meta('b-created', i.title, i.kind, i.projectId, { entry: 'board.json' });
+      list.push(m);
+      return m;
+    }
+    case 'artifacts.planBoard':
+      return agent('planner', 'running', { title: 'Plan: Build the design', artifactId: (input as { id: string }).id, boardPlan: true, workIn: 'artifact-folder' });
     case 'shell.openExternal':
       return { ok: true };
     default:
@@ -173,6 +199,80 @@ describe('Artifacts screen', () => {
     expect(screen.getByRole('button', { name: 'Update from Figma' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open in Figma' }));
     expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=12-345' });
+  });
+});
+
+describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
+  const boards = [
+    meta('b-old', 'Old backlog', 'board', 'oide', { updatedAt: now - 60_000, entry: 'board.json' }),
+    meta('b-new', 'Sprint board', 'board', 'oide', { entry: 'board.json' }),
+    // Another project's board is never offered.
+    meta('b-other', 'Billing backlog', 'board', 'billing-api', { entry: 'board.json' }),
+  ];
+  const goal = 'Build the design Main window v2 in this project: split it into cards a builder can finish, each linking the design.';
+  afterEach(() => {
+    list.splice(3);
+  });
+
+  it("opens the board's Plan with an agent dialog with the design chip and the goal, then the board with the planner", async () => {
+    list.push(...boards);
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const plan = await screen.findByRole('button', { name: 'Plan the build…' });
+    await waitFor(() => expect((plan as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(plan);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(goal);
+    expect(within(dialog).getByRole('group', { name: 'Context for the agent' }).textContent).toContain('Main window v2');
+    expect(within(dialog).getByRole('button', { name: 'Remove Main window v2' })).toBeTruthy();
+    // Several boards of the design's project: a select, the most recently changed first; not another project's.
+    const select = within(dialog).getByLabelText('Board') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Sprint board', 'Old backlog']);
+    fireEvent.change(select, { target: { value: 'b-old' } });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.get', { id: 'b-old' }));
+    // The goal stays editable.
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: `${goal} Start with the header.` } });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
+        id: 'b-old',
+        goal: `${goal} Start with the header.`,
+        context: [{ kind: 'artifact', id: 'a-design', title: 'Main window v2' }],
+        source: 'design',
+      }),
+    );
+    // The board opens with its Agent panel on the planning agent.
+    await waitFor(() => expect(useArtifactFeedback.getState().conversation['b-old']).toBe('planner'));
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    expect(useAgents.getState().byId.planner).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull();
+  });
+
+  it('is disabled with the reason when the project has no board, and New board creates one and opens the dialog on it', async () => {
+    list.push(boards[2]!);
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    expect(await screen.findByText('oide has no kanban board to plan on. Create one with New board.')).toBeTruthy();
+    const plan = screen.getByRole('button', { name: 'Plan the build…' }) as HTMLButtonElement;
+    expect(plan.disabled).toBe(true);
+    expect(plan.title).toBe('oide has no kanban board to plan on. Create one with New board.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New board' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.create', { title: 'Backlog', kind: 'board', projectId: 'oide', location: 'repo' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(goal);
+    // One board: named, no select.
+    expect(within(dialog).queryByLabelText('Board')).toBeNull();
+    expect(within(dialog).getByText('Backlog')).toBeTruthy();
+  });
+
+  it('is not offered on docs or whiteboards', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Webhook retry design', level: 2 });
+    expect(screen.queryByRole('button', { name: 'Plan the build…' })).toBeNull();
   });
 });
 
@@ -821,5 +921,67 @@ describe('draft store subscription', () => {
     expect(renders).toBe(afterFirst);
     act(() => useArtifactDrafts.getState().set('a-board', d));
     expect(renders).toBe(afterFirst + 1);
+  });
+});
+
+describe('Whiteboard › Turn into a design…', () => {
+  const base = invoke.getMockImplementation()!;
+  afterEach(() => invoke.mockImplementation(base));
+  const made = meta('a-made', 'Session lifecycle design', 'design', 'oide', { entry: 'index.html' });
+  const started = agent('ag-made', 'running', { title: 'Make Session lifecycle design', artifactId: 'a-made', workIn: 'artifact-folder' });
+
+  function answer() {
+    let created = false;
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      if (command === 'artifacts.create') {
+        created = true;
+        return made;
+      }
+      if (command === 'artifacts.startAgent') return started;
+      if (command === 'artifacts.list') return created ? [...list, made] : list;
+      if (command === 'artifacts.get' && (input as { id: string }).id === 'a-made') return { meta: made, content: '<p>…</p>', uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
+      return base(command, input);
+    });
+  }
+  const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input as Record<string, unknown>);
+  async function openBoard() {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-board', open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const view = await screen.findByRole('region', { name: /Session lifecycle \(open\)/ });
+    fireEvent.click(await within(view).findByRole('button', { name: 'stub: loaded' }));
+    return view;
+  }
+  const item = (view: HTMLElement) => {
+    fireEvent.click(within(view).getByRole('button', { name: 'More actions for Session lifecycle' }));
+    return screen.getByRole('menuitem', { name: /Turn into a design/ });
+  };
+
+  it('creates a design in the same project and location and starts its agent with the whiteboard as an image and its id', async () => {
+    answer();
+    const view = await openBoard();
+    fireEvent.click(item(view));
+
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(whiteboardPng).toHaveBeenCalledWith('{"elements":[]}');
+    expect(calls('artifacts.create')).toEqual([{ title: 'Session lifecycle design', kind: 'design', projectId: 'oide', location: 'repo', from: 'whiteboard' }]);
+    const start = calls('artifacts.startAgent')[0]!;
+    expect(start).toMatchObject({ id: 'a-made', projectId: 'oide', attachments: [{ kind: 'image', mediaType: 'image/png', name: 'whiteboard.png' }] });
+    expect(start.text).toContain('a-board');
+    expect(start.text).toMatch(/wireframe/);
+
+    // The new design opens on its Agent panel, with that conversation.
+    expect(await screen.findByRole('region', { name: /Session lifecycle design \(open\)/ })).toBeTruthy();
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+  });
+
+  it('waits for unsaved whiteboard edits to be saved: the agent reads the saved version', async () => {
+    answer();
+    const view = await openBoard();
+    fireEvent.click(within(view).getByRole('button', { name: 'stub: draw' }));
+    const turn = item(view);
+    expect(turn.getAttribute('aria-disabled') === 'true' || (turn as HTMLButtonElement).disabled).toBe(true);
+    expect(turn.getAttribute('title')).toMatch(/Save the whiteboard first/);
+    fireEvent.click(turn);
+    expect(calls('artifacts.create')).toEqual([]);
   });
 });

@@ -1,9 +1,53 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ArtifactMeta, Project, type OideBridge } from '@oide/protocol';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AgentSummary, ArtifactMeta, Project, type MessageAttachment, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+
+// Sketch (Start from): Excalidraw replaced with a stub whose "Draw a rectangle" adds an element (as in
+// components/SketchDialog.test.tsx).
+vi.mock('./excalidraw-env', () => ({}));
+vi.mock('@excalidraw/excalidraw/index.css', () => ({}));
+vi.mock('@excalidraw/excalidraw', async () => {
+  const React = await import('react');
+  interface El {
+    id: string;
+    type: string;
+    version: number;
+    isDeleted: boolean;
+  }
+  const appState = { selectedElementIds: {}, activeTool: { type: 'selection' } };
+  function Excalidraw(p: { initialData: { elements?: El[] }; onChange: (els: El[], a: unknown, f: unknown) => void; excalidrawAPI: (api: unknown) => void }) {
+    const ref = React.useRef<El[]>(p.initialData.elements ?? []);
+    React.useEffect(() => {
+      p.excalidrawAPI({ getSceneElements: () => ref.current, getFiles: () => ({}), getAppState: () => appState });
+      p.onChange(ref.current, appState, {});
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const draw = () => {
+      ref.current = [...ref.current, { id: `el-${ref.current.length + 1}`, type: 'rectangle', version: 1, isDeleted: false }];
+      p.onChange(ref.current, appState, {});
+    };
+    return (
+      <div className="excalidraw" tabIndex={0}>
+        <button type="button" onClick={draw}>
+          Draw a rectangle
+        </button>
+      </div>
+    );
+  }
+  return {
+    Excalidraw,
+    MainMenu: Object.assign(() => null, { DefaultItems: { ClearCanvas: () => null, Help: () => null } }),
+    exportToBlob: async ({ getDimensions }: { getDimensions: (w: number, h: number) => unknown }) => {
+      getDimensions(400, 300);
+      return new Blob(['png'], { type: 'image/png' });
+    },
+    hashElementsVersion: (els: El[]) => els.map((e) => `${e.id}:${e.version}`).join('|'),
+    restoreElements: (els: El[]) => els,
+  };
+});
 
 const now = Date.now();
 const projects = ['oide', 'billing-api'].map((id) => Project.parse({ id, name: id, path: `/code/${id}`, trusted: true, createdAt: now }));
@@ -166,5 +210,225 @@ describe('RenameDialog', () => {
     await act(async () => pending.reject(new Error('[failed] Name is taken')));
     expect(await screen.findByText('Name is taken')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Rename' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+const screenshot: MessageAttachment = { kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgo=', name: 'competitor.png' };
+const design = ArtifactMeta.parse({ id: 'art-new', slug: 'pricing', title: 'Pricing', kind: 'design', projectId: 'oide', location: 'repo', version: 1, entry: 'index.html', createdAt: now, updatedAt: now });
+const agent = AgentSummary.parse({
+  id: 'ag-design',
+  projectId: 'oide',
+  title: 'Make Pricing',
+  status: 'running',
+  mode: 'auto',
+  model: 'opus',
+  workIn: 'artifact-folder',
+  artifactId: 'art-new',
+  contextUsed: 0,
+  contextWindow: 200_000,
+  createdAt: now,
+  updatedAt: now,
+});
+
+/** New artifact with `artifacts.create`, `artifacts.startAgent` and the Add image picker answered. */
+function setupCreate() {
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'artifacts.create') return design;
+    if (command === 'artifacts.startAgent') return agent;
+    if (command === 'dialog.pickFiles') return { attachments: [screenshot], rejected: [] };
+    throw new Error(`[not_implemented] ${command}`);
+  });
+  const onClose = vi.fn();
+  const onCreated = vi.fn();
+  render(<NewArtifactDialog open onClose={onClose} projects={projects} defaultProjectId="oide" onCreated={onCreated} />);
+  return { onClose, onCreated };
+}
+
+const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input as Record<string, unknown>);
+const chooseKind = (label: string) => fireEvent.click(screen.getByRole('radio', { name: label }));
+const typeTitle = (title: string) => fireEvent.change(screen.getByRole('textbox', { name: /Title/ }), { target: { value: title } });
+
+async function drawSketch() {
+  fireEvent.click(screen.getByRole('button', { name: 'Sketch' }));
+  const canvas = await screen.findByRole('dialog', { name: 'Sketch' });
+  fireEvent.click(within(canvas).getByRole('button', { name: 'Draw a rectangle' }));
+  fireEvent.click(within(canvas).getByRole('button', { name: /Attach sketch/ }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sketch' })).toBeNull());
+  await screen.findByRole('button', { name: 'Remove sketch.png' });
+}
+
+describe('NewArtifactDialog › Start from (designs)', () => {
+  it('shows Start from (Describe it, Add image and Sketch) only when the kind is Design', () => {
+    setupCreate();
+    const startFrom = () => screen.queryByRole('group', { name: /Start from/ });
+    expect(startFrom()).toBeNull();
+    chooseKind('Design');
+    const group = startFrom()!;
+    expect(group).toBeTruthy();
+    expect(within(group).getByRole('textbox', { name: 'Describe it' })).toBeTruthy();
+    expect(within(group).getByRole('button', { name: 'Add image' })).toBeTruthy();
+    expect(within(group).getByRole('button', { name: 'Sketch' })).toBeTruthy();
+    for (const other of ['Whiteboard', 'Board', 'Doc']) {
+      chooseKind(other);
+      expect(startFrom()).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Sketch' })).toBeNull();
+    }
+  });
+
+  it('creates the design, then starts its agent with an added image and the description', async () => {
+    const { onCreated } = setupCreate();
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe it' }), { target: { value: 'Three plans side by side' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    await screen.findByRole('button', { name: 'Remove competitor.png' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(invoke.mock.calls.map(([c]) => c).filter((c) => c.startsWith('artifacts.'))).toEqual(['artifacts.create', 'artifacts.startAgent']);
+    expect(calls('artifacts.create')[0]).toEqual({ title: 'Pricing', kind: 'design', projectId: 'oide', location: 'repo', from: 'reference' });
+    const start = calls('artifacts.startAgent')[0]!;
+    expect(start).toMatchObject({ id: 'art-new', projectId: 'oide', attachments: [screenshot] });
+    expect(start.text).toMatch(/^Make this design: Three plans side by side/);
+    expect(start.text).toMatch(/attached image is a reference/);
+    // The screen opens it on the Agent panel with this conversation.
+    expect(onCreated).toHaveBeenCalledWith(design, agent);
+  });
+
+  it('creates the design and starts its agent with a sketch drawn in the dialog', async () => {
+    const { onCreated } = setupCreate();
+    typeTitle('Pricing');
+    chooseKind('Design');
+    await drawSketch();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(design, agent));
+    expect(calls('artifacts.create')[0]).toMatchObject({ kind: 'design', from: 'sketch' });
+    const start = calls('artifacts.startAgent')[0]!;
+    expect(start.attachments).toEqual([expect.objectContaining({ kind: 'image', mediaType: 'image/png', name: 'sketch.png' })]);
+    expect(start.text).toMatch(/^Make this design from the attached reference/);
+    expect(start.text).toMatch(/sketch is a wireframe/);
+  });
+
+  it('creates a plain design without starting an agent when Start from is empty', async () => {
+    const { onCreated } = setupCreate();
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(onCreated.mock.calls[0]).toEqual([design]);
+    expect(calls('artifacts.create')[0]).toEqual({ title: 'Pricing', kind: 'design', projectId: 'oide', location: 'repo' });
+    expect(calls('artifacts.startAgent')).toEqual([]);
+  });
+
+  it('asks for a project when Start from has something in it, since the agent runs in one', () => {
+    setupCreate();
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: '' } });
+    expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe it' }), { target: { value: 'A pricing page' } });
+    expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Choose a project: the design's agent runs in one.")).toBeTruthy();
+  });
+
+  it('still makes the design when its agent cannot start, and says why', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'artifacts.create') return design;
+      if (command === 'artifacts.startAgent') throw new Error('[failed] The CLI is not signed in');
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    const onCreated = vi.fn();
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={onCreated} />);
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe it' }), { target: { value: 'A pricing page' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(design, null));
+  });
+});
+
+describe('NewArtifactDialog › Start from takes images only', () => {
+  afterEach(() => {
+    delete (window as { oide?: unknown }).oide;
+  });
+
+  it('keeps Create off while an image is still being read, so it is never dropped from the design', async () => {
+    let answer!: (v: unknown) => void;
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'dialog.pickFiles') return new Promise((res) => (answer = res));
+      if (command === 'artifacts.create') return design;
+      if (command === 'artifacts.startAgent') return agent;
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    const onCreated = vi.fn();
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={onCreated} />);
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByText('Attaching…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(calls('artifacts.create')).toEqual([]);
+
+    await act(async () => answer({ attachments: [screenshot], rejected: [] }));
+    await screen.findByRole('button', { name: 'Remove competitor.png' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(design, agent));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ attachments: [screenshot] });
+  });
+
+  it('refuses a picked file that is not an image, and attaches nothing', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'dialog.pickFiles') return { attachments: [{ kind: 'file', path: '/home/me/Downloads/index.html', name: 'index.html', size: 120 }], rejected: [] };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={() => {}} />);
+    typeTitle('Pricing');
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/index\.html is not an image/);
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull();
+  });
+
+  it('attaches dropped images to Start from, and opens the Files import for a drop with other files', async () => {
+    const attachDropped = vi.fn(async () => ({ attachments: [{ kind: 'file' as const, path: '/home/me/Downloads/index.html', name: 'index.html', size: 120 }], rejected: [] }));
+    (window as { oide?: unknown }).oide = { invoke, on: () => () => {}, platform: 'win32', attachDropped };
+    setupCreate();
+    chooseKind('Design');
+    const form = () => screen.getByRole('dialog', { name: 'New artifact' }).querySelector('form')!;
+    const drop = (files: File[]) => fireEvent.drop(form(), { dataTransfer: { types: ['Files'], files } });
+
+    drop([new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' })]);
+    await screen.findByRole('button', { name: 'Remove shot.png' });
+    expect(attachDropped).not.toHaveBeenCalled();
+
+    drop([new File(['<h1>Hi</h1>'], 'index.html', { type: 'text/html' })]);
+    expect(await screen.findByText('1 file')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: /Start from/ })).toBeNull();
+  });
+});
+
+describe('NewArtifactDialog scrim dismissal › Start from', () => {
+  it('keeps the dialog open on a scrim click once an image is added', async () => {
+    const { onClose } = setupCreate();
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    await screen.findByRole('button', { name: 'Remove competitor.png' });
+    // Even back on Doc (the image is kept, hidden, for Design): pressing the scrim would throw it away.
+    chooseKind('Doc');
+    fireEvent.mouseDown(scrim());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open on a scrim click once a sketch is attached', async () => {
+    const { onClose } = setupCreate();
+    chooseKind('Design');
+    await drawSketch();
+    chooseKind('Doc');
+    fireEvent.mouseDown(scrim());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'New artifact' })).toBeTruthy();
   });
 });

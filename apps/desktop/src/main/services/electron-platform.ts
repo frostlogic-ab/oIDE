@@ -9,7 +9,7 @@ import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
-import { artifactIdOfUrl, resolveArtifactRequest } from './artifact-preview.js';
+import { artifactIdOfUrl, resolveArtifactRequest, type PreviewDrafts } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
 import { captureArtifactPage, captureLoopbackPage, closeCaptureWindows, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
@@ -69,7 +69,7 @@ export function artifactRuntimeFile(): string {
 /** A preview file that took longer than this to read is logged (debug): a stalled disk queue in main shows up here. */
 const SLOW_PREVIEW_READ_MS = 100;
 
-export function handleArtifactScheme(artifacts: ArtifactStore, cspFor: (id: string) => string, opts: { runtimeFile?: string; log?: { debug(...a: unknown[]): void } } = {}): void {
+export function handleArtifactScheme(artifacts: ArtifactStore, cspFor: (id: string) => string, opts: { runtimeFile?: string; log?: { debug(...a: unknown[]): void }; drafts?: PreviewDrafts } = {}): void {
   const runtimeFile = opts.runtimeFile ?? artifactRuntimeFile();
   const cspOf = (url: string) => {
     const id = artifactIdOfUrl(url);
@@ -78,7 +78,7 @@ export function handleArtifactScheme(artifacts: ArtifactStore, cspFor: (id: stri
   protocol.handle(ARTIFACT_SCHEME, async (req) => {
     if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 });
     const started = performance.now();
-    const hit = await resolveArtifactRequest(artifacts, req.url, existsSync(runtimeFile) ? runtimeFile : undefined);
+    const hit = await resolveArtifactRequest(artifacts, req.url, existsSync(runtimeFile) ? runtimeFile : undefined, opts.drafts);
     if (!hit) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
     const body = 'body' in hit ? hit.body : await readFile(hit.file);
     const ms = Math.round(performance.now() - started);

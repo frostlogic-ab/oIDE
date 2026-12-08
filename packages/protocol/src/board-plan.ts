@@ -15,8 +15,11 @@ export const BOARD_PLAN_REFUSALS = ['op', 'column', 'not_own', 'board'] as const
 export const BoardPlanRefusal = z.enum(BOARD_PLAN_REFUSALS);
 export type BoardPlanRefusal = z.infer<typeof BoardPlanRefusal>;
 
-/** Where Plan with an agent… was opened: the board header, or the Agent panel's empty state (telemetry `board_plan_started`). */
-export const BoardPlanSource = z.enum(['header', 'agent_panel']);
+/**
+ * Where Plan with an agent… was opened: the board header, the Agent panel's empty state, or a design's
+ * Plan the build… (screen-artifacts.md › Plan the build) (telemetry `board_plan_started`).
+ */
+export const BoardPlanSource = z.enum(['header', 'agent_panel', 'design']);
 export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
 
 /** A planning agent's batch that oIDE refuses; `reason` says which rule it broke. */
@@ -122,11 +125,30 @@ function imagesLine(n: number): string {
 }
 
 /**
+ * The brief's line when the goal's context has designs (kanban-boards.md › Designs): every card that
+ * builds part of one links it, so the builder gets the design as context and Review compares with it.
+ */
+function designsLine(designs: readonly { id: string; title: string }[]): string {
+  const list = designs.map((d) => `"${d.title}" (artifact id ${d.id})`).join(', ');
+  const one = designs.length === 1;
+  return `The goal's context has ${one ? 'a design' : 'designs'}: ${list}. Set designs on every card that builds part of ${one ? 'it' : 'one'} (add_card with designs: [the artifact id], or update_card), so the agent that builds the card gets the design as context.`;
+}
+
+/**
  * The first message of a planning agent, built by main from the person's goal and the board as it is.
  * `projectPath`: the folder it reads (read-only). `images`: how many images the person attached to the
- * goal (they travel with this message). Its context chips (files, docs) follow it, as for any agent.
+ * goal (they travel with this message). `designs`: the designs in the goal's context, which the cards
+ * that build them link. Its context chips (files, docs) follow it, as for any agent.
  */
-export function boardPlanBrief(input: { board: KanbanBoard; boardId: string; boardTitle: string; goal: string; projectPath: string; images?: number }): string {
+export function boardPlanBrief(input: {
+  board: KanbanBoard;
+  boardId: string;
+  boardTitle: string;
+  goal: string;
+  projectPath: string;
+  images?: number;
+  designs?: readonly { id: string; title: string }[];
+}): string {
   const { board, boardId } = input;
   const column = boardPlanColumn(board);
   const columnName = column ? `"${column.name}"` : 'the first column';
@@ -145,6 +167,7 @@ export function boardPlanBrief(input: { board: KanbanBoard; boardId: string; boa
     input.goal.trim(),
     '',
     ...(input.images ? [imagesLine(input.images), ''] : []),
+    ...(input.designs?.length ? [designsLine(input.designs), ''] : []),
     '## How to plan',
     '',
     `1. Read the board with oIDE's board_read tool ${read}: its columns, properties and the cards already on it. Do not plan work that is already a card; a new card may wait for one that is there.`,
