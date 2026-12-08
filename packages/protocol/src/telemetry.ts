@@ -1083,6 +1083,19 @@ export const TELEMETRY_EVENTS = {
       source: z.enum(['dev-server', 'artifact']),
     }),
   }),
+  peers_read: def({
+    from: 'main',
+    question:
+      'Do agents look at what the other agents of their project are changing (mcp__oide__peers, ADR on agents seeing their peers), how many peers do they see, and how often does one of them change the same files? Never a path, a note, a title or an id.',
+    props: z.object({
+      /** Other live branch agents of the same project listed. */
+      peers: CountBucket,
+      /** Of those, the ones that change at least one file the caller changes too. */
+      overlapping: CountBucket,
+      /** The caller gave a note this call. */
+      note: z.boolean(),
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
