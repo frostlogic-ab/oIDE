@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
+import { askMessage, editGroups, editWords, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, withoutEdit, type EditStep, type PendingEdit } from './designEdits';
+import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
@@ -89,5 +90,50 @@ describe('design edits: structure (Layers panel)', () => {
     expect(structureMessage(struct({ op: 'wrap', srcs: ['pages/a.html:12'], newId: 'n4' }, { src: 'pages/a.html:12' }))).toEqual({ type: 'oide-structure', op: 'wrap', srcs: ['pages/a.html:12'], ref: 'pages/a.html:n4' });
     const ask = [struct({ op: 'move', beforeSrc: '' }, { writable: false, src: undefined, detail: 'before the section "hero"' }), struct({ op: 'delete' }, { writable: false, src: undefined })];
     expect(askMessage(ask, 'index.html')).toBe('On index.html › `main > h2`: move it before the section "hero", delete it');
+  });
+});
+
+describe('design edits: the pending list', () => {
+  it('groups the edits by element, in the words of the agent request, with the source to select it by', () => {
+    const edits = [edit('font-size', '32px'), edit('text', 'Hi', { kind: 'text', src: undefined, writable: false, selector: 'main > p' }), edit('color', '#000')];
+    const groups = editGroups(edits, 'index.html');
+    expect(groups.map((g) => [g.page, g.selector, g.src, g.edits.map(editWords)])).toEqual([
+      ['index.html', 'main > h2', 'index.html:6', ['font-size 32px', 'color #000']],
+      ['index.html', 'main > p', undefined, ['set the text to "Hi"']],
+    ]);
+    // A page the frame reported none for is the entry.
+    expect(editGroups([edit('color', '#000', { page: '' })], 'about.html')[0]!.page).toBe('about.html');
+  });
+
+  it('× takes a property back with its earlier values, and an element made with the edits of it', () => {
+    const first = edit('font-size', '20px');
+    const steps: EditStep[] = [{ edits: [first] }, { edits: [edit('font-size', '32px'), edit('color', '#000')] }];
+    const { steps: left, removed } = withoutEdit(steps, effectiveEdits(steps)[0]!);
+    expect(removed.map((e) => e.value)).toEqual(['20px', '32px']);
+    expect(effectiveEdits(left).map((e) => `${e.prop} ${e.value}`)).toEqual(['color #000']);
+
+    const insert: PendingEdit = edit('insert', '', { kind: 'structure', section: 'insert', structure: { op: 'insert', newId: 'n1', what: 'text', html: '<p>Text</p>', intoSrc: 'index.html:6' } });
+    const onNew = edit('color', 'red', { src: 'index.html:n1' });
+    const onOther = edit('color', 'blue', { src: 'index.html:n10' });
+    const out = withoutEdit([{ edits: [insert] }, { edits: [onNew, onOther] }], insert);
+    expect(out.removed).toEqual([insert, onNew]);
+    expect(out.steps).toEqual([{ edits: [onOther] }]);
+  });
+});
+
+describe('draft store: variable edits', () => {
+  it('count as unsaved Design panel edits (the close check, Keep as draft, the grid badge)', () => {
+    const store = useArtifactDrafts.getState();
+    store.reset();
+    expect(hasDesignEdits(useArtifactDrafts.getState(), 'a')).toBe(false);
+    store.setDesignVars('a', { baseVersion: 3, edits: { '--accent': '#FF0000' } });
+    expect(hasDesignEdits(useArtifactDrafts.getState(), 'a')).toBe(true);
+    expect(draftIdsKey(useArtifactDrafts.getState())).toBe('a');
+    // No edits left: gone.
+    store.setDesignVars('a', { baseVersion: 3, edits: {} });
+    expect(useArtifactDrafts.getState().designVars).toEqual({});
+    store.setDesignVars('b', { baseVersion: 1, edits: { '--x': '1px' } });
+    store.prune(new Set(['a']));
+    expect(useArtifactDrafts.getState().designVars).toEqual({});
   });
 });
