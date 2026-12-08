@@ -90,7 +90,7 @@ vi.mock('electron', () => {
 });
 
 const { hardenApp } = await import('../../apps/desktop/src/main/security/hardening.js');
-const { CAPTURE_SANDBOX_CSP, captureLoopbackPage, captureRequestAllowed } = await import('../../apps/desktop/src/main/services/page-capture-window.js');
+const { CAPTURE_SANDBOX_CSP, captureArtifactPage, captureLoopbackPage, captureRequestAllowed } = await import('../../apps/desktop/src/main/services/page-capture-window.js');
 const { NO_NETWORK_PROXY } = await import('../../apps/desktop/src/main/security/proxy.js');
 await hardenApp({ isAppUrl: (u) => u.startsWith('http://localhost:5173/'), dev: true });
 
@@ -246,5 +246,47 @@ describe('capture window hardening (ADR 0041)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('design capture window (artifact_capture, ADR 0041 amendment 2026-12-08)', () => {
+  async function startArtifact(url = 'oide-artifact://art-1/pricing.html') {
+    const before = state.windows.length;
+    const p = captureArtifactPage({ url, width: 390, height: 844, fullPage: false });
+    await vi.waitFor(() => expect(state.windows.length).toBe(before + 1));
+    return { p, w: state.windows.at(-1)! };
+  }
+
+  it("renders only oide-artifact:// pages, in the same hardened hidden window, on the default session (the artifact's own CSP)", async () => {
+    const before = state.windows.length;
+    for (const url of ['http://localhost:3000/', 'file:///etc/passwd', 'https://example.com/', 'not a url']) {
+      await expect(captureArtifactPage({ url, width: 1280, height: 800, fullPage: false })).resolves.toMatchObject({ ok: false, reason: 'refused' });
+    }
+    expect(state.windows.length).toBe(before);
+    const { w, p } = await startArtifact();
+    expect(w.opts.show).toBe(false);
+    expect(w.opts.webPreferences).toMatchObject({ offscreen: true, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: false, disableDialogs: true });
+    // The default session serves oide-artifact:// with cspFor(id): no capture partition, no new network.
+    expect(w.opts.webPreferences.session).toBeUndefined();
+    expect(w.url).toBe('oide-artifact://art-1/pricing.html');
+    expect(w.contentSize).toEqual([390, 844]);
+    fire(w, 'did-fail-load', {}, -6, 'not found', w.url, true);
+    await expect(p).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/not a file of the design/) });
+    expect(w.destroyed).toBe(true);
+  });
+
+  it('may not navigate, redirect, open windows or attach a webview', async () => {
+    const { w, p } = await startArtifact();
+    expect((w.wc.openHandler as Handler)({ url: 'https://example.com/' })).toEqual({ action: 'deny' });
+    for (const ev of ['will-navigate', 'will-redirect']) {
+      const e = evt();
+      fire(w, ev, e, 'oide-artifact://art-2/index.html');
+      expect(e.defaultPrevented, ev).toBe(true);
+    }
+    const e = evt();
+    fire(w, 'will-attach-webview', e);
+    expect(e.defaultPrevented).toBe(true);
+    fire(w, 'did-fail-load', {}, -2, 'x', '', true);
+    await p;
   });
 });

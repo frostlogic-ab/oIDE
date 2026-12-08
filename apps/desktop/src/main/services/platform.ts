@@ -76,6 +76,11 @@ export interface Platform {
    * session, for `capture_page` (ADR 0041). None in web mode and plain Node: the tool is not offered.
    */
   capturePage?: CapturePageFn;
+  /**
+   * Renders a page of a design artifact (`oide-artifact://`) in a hidden window with the artifact's own
+   * CSP, for `artifact_capture` (ADR 0041, amendment 2026-12-08). None in web mode and plain Node.
+   */
+  captureArtifactPage?: CapturePageFn;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */
   background?: boolean;
   /** Fetch for third-party calls (custom model test, marketplace). Default global fetch. */

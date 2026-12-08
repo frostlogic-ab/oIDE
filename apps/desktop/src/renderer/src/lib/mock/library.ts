@@ -765,6 +765,38 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     if (!committedVersion.has(meta.id)) committedVersion.set(meta.id, meta.version);
     return { committable: true, changes: Math.max(0, meta.version - committedVersion.get(meta.id)!), folder: `.oide/artifacts/${meta.slug}`, branch: 'main' };
   };
+  /** Screenshots the mock's design agents "captured" (agents.capture), by agent and evidence id. */
+  const captures = new Map<string, string>();
+  /**
+   * A placeholder for a capture, drawn on a canvas and labelled as one: the browser mock cannot render a
+   * design, so it never pretends to (a real capture is covered by e2e/artifact-capture.spec.ts). Undefined
+   * where there is no canvas (jsdom).
+   */
+  const mockCapture = (agentId: string): string | undefined => {
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+    const g = canvas?.getContext('2d');
+    if (!canvas || !g) return undefined;
+    canvas.width = 390;
+    canvas.height = 844;
+    g.fillStyle = '#15181D';
+    g.fillRect(0, 0, 390, 844);
+    g.strokeStyle = '#F2C078';
+    g.setLineDash([10, 8]);
+    g.lineWidth = 4;
+    g.strokeRect(12, 12, 366, 820);
+    g.fillStyle = '#F2C078';
+    g.font = '700 28px Inter, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('MOCK CAPTURE', 195, 380);
+    g.fillStyle = '#C9CED6';
+    g.font = '16px Inter, sans-serif';
+    g.fillText('Browser mock: not a render', 195, 420);
+    g.fillText('of the design. The desktop app', 195, 446);
+    g.fillText('shows the real page here.', 195, 472);
+    const id = `ev-${Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
+    captures.set(`${agentId}/${id}`, canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''));
+    return id;
+  };
   const runArtifactAgent = (a: MockArtifact, agentId: string, text: string) => {
     const said = text.replace(/\s+/g, ' ').trim().slice(0, 80);
     /** The version the agent read (artifacts_read) as it started: like main, a whole write only goes on from it. */
@@ -801,6 +833,33 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'ready-for-review', lastMessage: report, updatedAt: Date.now() });
     }, 3200);
   };
+
+  /**
+   * `?conversations=design` (dev screenshots of the transcript row only): a scripted conversation on the oIDE site whose
+   * artifact_capture result is a labelled placeholder (mockCapture), never a render of the design. Off in normal mock runs.
+   */
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('conversations') === 'design' && artifacts.has('art-site')) {
+    const agentId = 'conv-design';
+    const now = Date.now();
+    const ask = 'Make the hero two columns and check it on mobile';
+    addConversation('art-site', agentId);
+    const report = 'Scripted mock conversation: the image above is a placeholder, not a capture of the design.';
+    ctx.putAgent?.(
+      AgentSummary.parse({ id: agentId, projectId: 'docs-site', title: ask, status: 'ready-for-review', mode: 'acceptEdits', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-site', lastMessage: report, contextUsed: 32_000, createdAt: now - 60_000, updatedAt: now }),
+    );
+    const shot = mockCapture(agentId);
+    ctx.addEvents?.(agentId, [
+      { type: 'user-text', text: ask },
+      { type: 'assistant-text', text: "I'll put the hero copy and the screenshot side by side, then check it at phone width." },
+      { type: 'tool-use', toolUseId: 'tu-d1', name: 'mcp__oide__artifacts_write', input: { id: 'art-site', edits: [{ path: 'site.css', oldString: '.hero {', newString: '.hero { display: grid; grid-template-columns: 1fr 1fr;' }] } },
+      { type: 'tool-result', toolUseId: 'tu-d1', isError: false, content: '{"ok":true,"version":3}' },
+      { type: 'tool-use', toolUseId: 'tu-d2', name: 'mcp__oide__artifact_capture', input: { width: 390, fullPage: true } },
+      shot
+        ? { type: 'tool-result', toolUseId: 'tu-d2', isError: false, content: `${JSON.stringify({ ok: true, id: shot, width: 390, height: 844 })}\n[image]` }
+        : { type: 'tool-result', toolUseId: 'tu-d2', isError: true, content: 'Capturing designs is not available here.' },
+      { type: 'assistant-text', text: report },
+    ]);
+  }
 
   /**
    * Plan with an agent, simulated: a planning agent (`boardPlan`) that, a moment later, adds two cards with
@@ -873,6 +932,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
       runPlanningAgent(a, agentId, goal);
       return summary;
+    },
+    'agents.capture': ({ agentId, id }) => {
+      const data = captures.get(`${agentId}/${id}`) ?? fail('not_found', 'This screenshot is no longer available.');
+      return { mediaType: 'image/png' as const, dataBase64: data, width: 390, height: 844 };
     },
     'artifacts.startAgent': ({ id, projectId, text, mode, model }) => {
       const a = getArt(id);

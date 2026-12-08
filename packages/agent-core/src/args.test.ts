@@ -597,6 +597,28 @@ describe('artifact agent contract', () => {
     expect(allowed).not.toContain('mcp__oide__board_update');
   });
 
+  it("a design's artifact agent is asked to capture and check its pages (artifact_capture), only where captures are offered; doc, whiteboard and board agents are not", () => {
+    const launch = (kind: 'design' | 'doc' | 'whiteboard' | 'board', capturePages = true) =>
+      buildLaunch(spec({ artifactId: 'art-1', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, ...(capturePages ? { capturePages: true } : {}), resolveArtifact: (id) => ({ id, title: 'Site', kind }) }));
+    const prompt = (kind: 'design' | 'doc' | 'whiteboard' | 'board', capturePages = true) => flagValue(launch(kind, capturePages).args, '--append-system-prompt')!;
+    expect(prompt('design')).toContain(
+      'After a change to how the design looks, capture each changed page with mcp__oide__artifact_capture at desktop width and at a narrow width (width 390), look at the images, and fix what is wrong',
+    );
+    expect(prompt('design')).toContain('before you end your turn');
+    for (const kind of ['doc', 'whiteboard', 'board'] as const) expect(prompt(kind), kind).not.toMatch(/artifact_capture/);
+    // Web mode (no captures): no line, even for a design.
+    expect(prompt('design', false)).not.toMatch(/artifact_capture/);
+    // Never capture_page's dev-server line in an artifact contract.
+    expect(prompt('design')).not.toMatch(/capture_page/);
+    // It only renders the agent's own design: no prompt for it.
+    expect(flagValue(launch('design').args, '--allowedTools')!.split(',')).toContain('mcp__oide__artifact_capture');
+    // The contract itself, as other CLIs get it.
+    const base = { agentName: 'Edit Site', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-1', routed: false, capturePages: true };
+    expect(artifactContract({ ...base, kind: 'design' })).toMatch(/mcp__oide__artifact_capture/);
+    expect(artifactContract({ ...base, kind: 'doc' })).not.toMatch(/artifact_capture/);
+    expect(artifactContract({ ...base, kind: 'board' })).not.toMatch(/artifact_capture/);
+  });
+
   describe('the project folder (read-only)', () => {
     const base = { agentName: 'Edit Backlog', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-b', routed: false };
 

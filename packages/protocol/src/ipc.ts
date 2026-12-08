@@ -252,6 +252,11 @@ export const Commands = {
   ),
   'agents.stopSubagent': cmd(z.object({ agentId: Id, subagentId: Id }), Ok),
   /**
+   * One screenshot an agent made with capture_page or artifact_capture (ADR 0041), shown under the tool
+   * call in its transcript: only from that agent's own evidence folder, checked as PNG.
+   */
+  'agents.capture': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
+  /**
    * Rename an agent (Focus header, command bar). Works for agents on the Wall and archived ones. The
    * title replaces the stand-in Spawn made, so a later `set_title` from the agent is refused.
    */

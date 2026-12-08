@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
@@ -196,6 +196,32 @@ describe('artifact agent (main services, fake-claude)', () => {
     const mine = await h.call('artifacts.create', { title: 'Mine', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Mine' });
     expect(await h.call('artifacts.repoState', { id: mine.id })).toMatchObject({ committable: false, changes: 0 });
     expect(await h.fails('artifacts.commit', { id: mine.id })).toBe('conflict');
+  }, 60_000);
+
+  it("a design's agent is asked to check its pages with artifact_capture where captures are offered; a doc's agent is not (ADR 0041, amendment 2026-12-08)", async () => {
+    const h = await harness();
+    const p = await project(h);
+    // Plain Node has no renderer: say captures are offered, as the desktop app does.
+    h.services.agents.capturePages = () => true;
+    const record = join(h.userData, 'fake-claude-record.jsonl');
+    await h.call('settings.update', { patch: { claude: { extraFlags: `--fake-scenario basic --fake-record ${JSON.stringify(record)}` } } });
+    const promptOf = (agentId: string) =>
+      waitFor(() => {
+        if (!existsSync(record)) return undefined;
+        for (const line of readFileSync(record, 'utf8').split(/\r?\n/).filter(Boolean)) {
+          const r = JSON.parse(line) as { argv?: string[] };
+          const i = r.argv?.indexOf('--append-system-prompt') ?? -1;
+          const prompt = i >= 0 ? r.argv![i + 1] : undefined;
+          if (prompt?.includes(`oIDE agent id ${agentId}`)) return prompt;
+        }
+        return undefined;
+      }, `the launch of ${agentId}`);
+    const design = await h.call('artifacts.create', { title: 'Landing', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Hi</h1>' });
+    const doc = await h.call('artifacts.create', { title: 'Notes', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Notes' });
+    const d = await h.call('artifacts.startAgent', { id: design.id, text: 'Make the hero two columns and check it on mobile.' });
+    const n = await h.call('artifacts.startAgent', { id: doc.id, text: 'Tidy it up.' });
+    expect(await promptOf(d.id)).toContain('capture each changed page with mcp__oide__artifact_capture at desktop width and at a narrow width (width 390)');
+    expect(await promptOf(n.id)).not.toMatch(/artifact_capture/);
   }, 60_000);
 
   it('a personal artifact needs a project to run under', async () => {
