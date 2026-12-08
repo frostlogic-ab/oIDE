@@ -3,7 +3,9 @@
  * in a design's preview, read-only, as a Figma user expects them. Sections Layout (W, H, display,
  * direction, gap, the box model as a diagram), Text, Fill, Stroke, Radius, Effects and Opacity; above
  * them the ancestors (click to select one) and, while Alt measures, the distances. Copy CSS
- * and Copy as Tailwind put the selection's styles on the clipboard (designInspect.ts).
+ * and Copy as Tailwind put the selection's styles on the clipboard (designInspect.ts). With nothing
+ * selected it shows the design's Styles (DesignStyles.tsx); with a selection, Fill and Text name the
+ * variables and the text style that match first.
  *
  * Everything shown comes from the sandboxed frame (`oide-selected`, parsed with PreviewPickerMessage),
  * so it is only ever text: a swatch is painted only from a parsed hex colour, never from the frame's
@@ -17,6 +19,7 @@ import { PANELS } from '../../lib/panels';
 import { trackDesignSelect } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { borderOf, colourLabel, cssHex, gapOf, isTransparent, selectionCss, selectionTailwind, sizeLabel } from './designInspect';
+import { textStyleFor, textStyleLabel, variablesForColour, type DesignStyles } from './model';
 
 /** Where the Select tool can step from the selection (`up` takes `levels`, for the breadcrumb). */
 export type SelectNav = 'parent' | 'child' | 'next' | 'prev' | 'up';
@@ -25,6 +28,10 @@ export interface DesignPanelProps {
   selection: PreviewSelected | null;
   measure: PreviewMeasure | null;
   onNav: (to: SelectNav, levels?: number) => void;
+  /** The design's scanned styles: Fill and Text offer the matching variables and text style first. */
+  styles?: DesignStyles | null;
+  /** The Styles tab, shown while nothing is selected. */
+  stylesTab?: ReactNode;
 }
 
 const round = (n: number) => String(Math.round(n * 100) / 100);
@@ -69,11 +76,16 @@ function Wide({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** A colour: swatch (from the parsed hex only) and its hex, or the computed string. */
-function Colour({ value }: { value: string | undefined }) {
+/** A colour: the variables holding it first, then a swatch (from the parsed hex only) and its hex, or the computed string. */
+function Colour({ value, vars = [] }: { value: string | undefined; vars?: readonly string[] }) {
   const hex = cssHex(value);
   return (
-    <span className="inline-flex items-center gap-1.5 min-w-0">
+    <span className="inline-flex items-center gap-1.5 min-w-0 flex-wrap">
+      {vars.slice(0, 3).map((v) => (
+        <span key={v} className="h-[18px] px-1 rounded-[4px] border border-line-3 bg-card font-mono text-[11px] text-link" title={`The variable ${v} holds this colour`}>
+          var({v})
+        </span>
+      ))}
       <span aria-hidden className={cn('w-3.5 h-3.5 shrink-0 rounded-[3px] border border-line-3', !hex && 'bg-[repeating-linear-gradient(45deg,#343A44_0_2px,transparent_2px_4px)]')} style={hex ? { background: hex } : undefined} />
       <span className="font-mono text-[11.5px] text-ink truncate">{colourLabel(value)}</span>
     </span>
@@ -113,7 +125,7 @@ const MEASURE_SIDES = [
   ['left', 'Left'],
 ] as const;
 
-export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps) {
+export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab }: DesignPanelProps) {
   const headingId = useId();
   const hintId = useId();
 
@@ -144,6 +156,7 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
   const grid = !!s?.display && /grid/.test(s.display);
   const gap = sel ? gapOf(sel) : null;
   const border = sel ? borderOf(sel) : null;
+  const textStyle = sel?.text && s ? textStyleFor(styles, s) : undefined;
 
   return (
     <ResizableAside panel={PANELS.artifactsDesign} aria-labelledby={headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden">
@@ -153,9 +166,16 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
         </h2>
       </div>
       {!sel ? (
-        <p className="m-0 p-3 text-[12.5px] text-ink-3 leading-[1.5]">
-          Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them.
-        </p>
+        <div className="flex-1 min-h-0 overflow-auto">
+          <p className="m-0 px-3 pt-3 pb-2 text-[12.5px] text-ink-3 leading-[1.5] border-b border-line">
+            Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them.
+          </p>
+          {stylesTab && (
+            <div role="region" aria-label="Styles">
+              {stylesTab}
+            </div>
+          )}
+        </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-auto">
           {sel.path.length > 0 && (
@@ -223,6 +243,7 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
 
           {sel.text && (
             <Section title="Text">
+              {textStyle && <Wide label="Style">{textStyleLabel(textStyle)}</Wide>}
               {s?.fontFamily && <Wide label="Font">{s.fontFamily}</Wide>}
               <Props
                 single
@@ -236,14 +257,14 @@ export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps
               />
               {s?.color && (
                 <Wide label="Colour">
-                  <Colour value={s.color} />
+                  <Colour value={s.color} vars={variablesForColour(styles, s.color)} />
                 </Wide>
               )}
             </Section>
           )}
 
           <Section title="Fill">
-            {!isTransparent(s?.backgroundColor) && <Colour value={s?.backgroundColor} />}
+            {!isTransparent(s?.backgroundColor) && <Colour value={s?.backgroundColor} vars={variablesForColour(styles, s?.backgroundColor)} />}
             {s?.backgroundImage && <Wide label="Gradient">{s.backgroundImage}</Wide>}
             {isTransparent(s?.backgroundColor) && !s?.backgroundImage && <span className="text-[12px] text-ink-3">None</span>}
           </Section>

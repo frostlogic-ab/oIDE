@@ -274,7 +274,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     ticked ones with whatever is typed in the composer as one text message (`buildFeedbackMessage`);
     with no agent yet it starts one with that text. Sent pins are removed; unsent ones stay while
     oIDE runs (in memory, per artifact, `feedbackStore.ts`), also after closing the Viewer.
-- **Select and Design panel** (design Preview only): see [below](#select-and-design-panel).
+- **Select and Design panel** (design Preview only): see [below](#select-and-design-panel); with
+  nothing selected the panel shows the design's [Styles](#styles-and-variables).
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
   lines" count. Whiteboard JSON is pretty-printed first so the diff is per property.
@@ -298,7 +299,8 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   selection, holding **Alt** over another element draws red distance lines with their px values
   (gaps when the two are apart, insets when one holds the other) until Alt is released.
 - **Design panel** (`DesignPanel.tsx`, a `ResizableAside` right of the preview, panel id
-  `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do.
+  `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do
+  and shows the design's **Styles** ([below](#styles-and-variables)).
   With a selection: the ancestors as a breadcrumb (`nav` "Ancestors", each a button that selects that
   ancestor, the selection last with `aria-current`), then the selection (its selector and text) as a
   focusable group where Enter, Shift+Enter, Tab and Shift+Tab move the selection as in the frame.
@@ -317,6 +319,62 @@ A Figma-style inspector for designs, and the first piece of direct editing (read
   its scale for anything the screen draws over it).
 - Telemetry: `design_select_used` (`action`: select, measure, copy_css, copy_tailwind;
   [telemetry.md](telemetry.md)).
+
+### Styles and variables
+
+The design's colours and text styles in one place, as Figma's styles and variables: change one and
+it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selected).
+
+- **Read from the saved version**: its pages, stylesheets and components (`.jsx` / `.tsx`; plain
+  `.js` / `.ts` are not read, since a colour there may feed a canvas or a chart, where `var()` means
+  nothing) (`artifacts.files` / `artifacts.readFile`, text files only, at most 60 of 512 KB each; the
+  saved entry when main lists none), scanned by pure helpers in `model.ts` (`scanDesignStyles`):
+  custom properties declared on `:root` (in a stylesheet, a page's `<style>`, or a template string of
+  a React design) with every declaration (one inside `@media` / `@supports` is marked as an override;
+  one inside `@layer`, `@container` or a nesting wrapper is not; the value shown is the unconditional one) and the number of `var()` uses; colours written out as hex,
+  `rgb()` or `hsl()` in CSS declaration values only (stylesheets, `<style>`, `style=""`, a component's
+  style objects, values with commas kept whole, and template-string CSS), grouped by hex (`#fff` = `#FFFFFF` = `rgb(255 255 255)`),
+  not counting a variable's own value, `url(#fragment)`, ids, script code, comments or page text; text style combinations (font family / size / weight / line height
+  set together by a rule, a `style` attribute or a JSX style object, `font` shorthand included);
+  spacing (padding, margin, gap) and radii in use. All with counts.
+- **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
+  field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
+  property on the page's root; sent again on every page the frame loads, so it shows across a
+  multi-page design) and the bar on top says how many changed: **Save** writes every unconditional
+  declaration as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
+  "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
+  keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
+  that declaration written (the row says so too). If nothing can be written, the bar says so and the
+  edit stays: it is never dropped silently. **Discard** puts the saved values
+  back in the frame, and so does turning Select off (a toast says the edits were discarded). The
+  Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
+  while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
+  break the file it is written into (`validVariableValue`: no semicolon, braces, angle brackets,
+  backslash, backtick or comment; quotes and brackets closed).
+- **Colours** › **In use**: each colour, "N uses in M files" (the files on hover) and **Make variable**:
+  a name (`brand-blue` or `--brand-blue`; a taken name is refused), then what will change before
+  anything is written: "Replaces 4 uses of #7AA2F7 with var(--brand-blue) in index.html (2), … and
+  declares --brand-blue in styles.css". **Make variable** writes it as one version (`makeVariablePlan`):
+  every counted use replaced, the variable declared once in the main stylesheet (in an unconditional
+  `:root`, never only under `@media`; the one with a `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
+  uses that does not link it (a design without a stylesheet: each page that uses the colour). Another
+  stylesheet with uses gets its own declaration when some page loads it without the declaring sheet.
+  An `.svg` file with uses is its own document: it gets the declaration in a `<style>` inside its
+  `<svg>` element, so it stays well-formed XML. A React
+  design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
+  styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
+  request goes to the Feedback tray for its agent.
+- **Colours** › **From design rules** (a design with [Design rules](artifacts.md)): the colours the
+  rules name (`--accent: #7AA2F7` gives the name; otherwise the words before it on the line,
+  `rulesColours`) that the design does not use yet, each with **Add variable** (declared, nothing to
+  replace). A variable whose value differs from the colour the rules give its name is flagged
+  ("Design rules: #7AA2F8", **Use it** puts that value in the field).
+- **Text styles**, **Spacing**, **Radii**: the combinations and values in use, most used first.
+- With a selection, **Fill** and the **Text** colour name the variables holding that colour first
+  (`var(--accent)`, `variablesForColour`), and **Text** names the text style the element matches
+  (`textStyleFor`).
+- File text is only ever shown as text; swatches are painted from the parsed hex only.
+- Telemetry: `design_styles_action` (`action`: edit_var, make_var; [telemetry.md](telemetry.md)).
 
 ### Canvas
 
@@ -689,6 +747,18 @@ malformed is ignored, the panel shows W / H, font size and colour, measure dista
 the breadcrumb send `oide-select-nav` to the frame, Copy CSS / Copy as Tailwind write the expected
 text, Comment and Select are exclusive and Esc leaves either, V / C and `oide-tool` switch tools.
 `designInspect.test.ts`: hex colours, side shorthands, CSS and Tailwind of a flex container.
+
+Styles and variables: `model.test.ts` › "styles and variables": colour keys (hex, rgb, hsl, alpha), the
+`:root` variables and their uses, colours with counts across HTML / CSS / JSX (ids, anchors, comments,
+page text and variable values not counted), text style combinations, spacing and radii; edits written
+to every declaration; Make a variable replaces exactly the counted uses and declares it once (or per
+page without a stylesheet); the agent for Tailwind React designs; design rules colours, unused and
+differing; the variable and text style that match a selection. `artifact-preview.test.ts`:
+`oide-set-vars` sets and removes custom properties only. `AgentPanel.test.tsx` › "Styles": an edit
+goes live to the frame (again when another page loads), Save writes one version (`writeFiles` on the
+declaring file, `edit_var`) and the preview reloads with the new value; Discard; Make a variable's
+preview and write (`make_var`); design rules colours and the flag; Fill and Text show `var(--accent)`;
+a Tailwind React design asks the agent.
 
 `AgentPanel.test.tsx`: the View switch opens on Preview and moves to Code and back with the arrow
 keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to

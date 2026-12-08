@@ -1122,6 +1122,12 @@ export const TELEMETRY_EVENTS = {
       "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
     props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
   }),
+  design_styles_action: def({
+    from: 'renderer',
+    question:
+      "Do people use a design's Styles tab (Design panel) to change a variable once for every page, or to turn a colour written out across the files into a variable?",
+    props: z.object({ action: z.enum(['edit_var', 'make_var']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:
