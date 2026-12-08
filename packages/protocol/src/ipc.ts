@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignEdit, DesignEditsResult, DESIGN_EDIT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+// Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
+import { ArtifactPins } from './artifacts.js';
+// Design panel direct edits (artifacts.applyDesignEdits): its own line too.
+import { DesignEdit, DesignEditsResult, DESIGN_EDIT_LIMITS } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -834,6 +838,13 @@ export const Commands = {
       .refine((i) => !!i.filePath || !!i.content?.trim(), { message: IMPORT_NEEDS_CONTENT }),
     ArtifactMeta,
   ),
+  /**
+   * Point and comment: an artifact's comment pins, kept in oIDE's database (`ui_state` key
+   * `artifact-pins:<id>`) so they outlive a restart; read when the artifact opens.
+   */
+  'artifacts.pins': cmd(z.object({ id: Id }), z.object({ pins: ArtifactPins })),
+  /** Replace an artifact's pins (at most 100, text limits as `ArtifactPin`). No pins: the key is removed. */
+  'artifacts.setPins': cmd(z.object({ id: Id, pins: ArtifactPins }), Ok),
   /** Uses log for several artifacts at once (the grid's "Read by 2 agents" lines), keyed by artifact id. */
   'artifacts.uses': cmd(z.object({ ids: z.array(Id).max(500) }), z.record(z.string(), z.array(ArtifactUse))),
   /** Content of one numbered snapshot (History › view version). */

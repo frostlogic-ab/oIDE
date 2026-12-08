@@ -21,6 +21,7 @@ import {
   type ArtifactKind,
   type ArtifactMeta,
   type ArtifactUse,
+  type ArtifactPin,
   type ArtifactVersion,
   type DesignCheckFinding,
   type DesignCheckRule,
@@ -773,29 +774,36 @@ export function conversationCompare(v: ConversationRow['versions']): { from: num
 
 /* ------------------------------------------------------------------ point and comment */
 
-/** One comment the user pinned on the preview, waiting to be sent to the artifact agent. */
-export interface FeedbackPin {
-  id: string;
-  /** The marker's number in the preview (stable while the pin lives). */
-  n: number;
-  /** Design: the page inside the artifact (`index.html`). */
-  page?: string;
-  /** Design: the element's CSS selector (from the frame's picker; untrusted text). */
-  selector?: string;
-  /** Design: the element's tag name. */
-  tag?: string;
-  /** Doc: the nearest heading above the block (or the block itself, when it is a heading). */
-  heading?: string;
-  /** Doc: the block's kind ("paragraph", "list item", "heading"…) and its index among the blocks. */
-  block?: string;
-  blockIndex?: number;
-  /** Design: the preview's CSS width when the pin was made at a fixed size (Desktop, Tablet, Mobile); absent at Fit. */
-  width?: number;
-  /** The start of the element's text, whitespace collapsed. */
-  text: string;
-  comment: string;
-  /** Sent with the next "Send N to agent". */
-  checked: boolean;
+/**
+ * One comment the user pinned on the preview (`@oide/protocol`'s ArtifactPin): waiting to be sent to the
+ * artifact agent, sent (`sent`), or checked against the agent's next version (`resolved`).
+ */
+export type FeedbackPin = ArtifactPin;
+
+/**
+ * Where a pin stands in the Feedback tray:
+ * - `open`: not sent yet (Send N to agent);
+ * - `sent`: sent while the view showed `version` (Sent · v5), no newer version by that agent yet;
+ * - `addressed`: the agent it went to has saved `version` since (Addressed in v6?: Resolve or Reopen);
+ * - `resolved`: the user resolved it (behind Show N resolved).
+ */
+export type PinState = { kind: 'open' } | { kind: 'sent'; version: number } | { kind: 'addressed'; sent: number; version: number } | { kind: 'resolved' };
+
+/** A pin's state against the artifact's versions (newest first; any order works). */
+export function pinState(pin: FeedbackPin, versions: readonly ArtifactVersion[]): PinState {
+  if (pin.resolved) return { kind: 'resolved' };
+  const sent = pin.sent;
+  if (!sent) return { kind: 'open' };
+  const by = `agent:${sent.agentId}`;
+  // A newer version written by the agent the pin went to, after it was sent: the newest one is offered.
+  let newest = 0;
+  for (const v of versions) if (v.author === by && v.version > sent.version && v.ts >= sent.at && v.version > newest) newest = v.version;
+  return newest ? { kind: 'addressed', sent: sent.version, version: newest } : { kind: 'sent', version: sent.version };
+}
+
+/** Pins that are not sent yet (the ones Send N to agent sends). */
+export function unsentPins(pins: readonly FeedbackPin[]): FeedbackPin[] {
+  return pins.filter((p) => !p.sent && !p.resolved);
 }
 
 /** Collapse whitespace and cut to `max` characters (with an ellipsis). Text only, never HTML. */
@@ -832,7 +840,7 @@ export function pinWhere(pin: Pick<FeedbackPin, 'page' | 'selector' | 'tag' | 'h
  * sent as they are (no HTML, no markup beyond the selector's code span).
  */
 export function buildFeedbackMessage(input: { title: string; version: number; pins: readonly FeedbackPin[]; text?: string }): string {
-  const pins = input.pins.filter((p) => p.checked && p.comment.trim()).sort((a, b) => a.n - b.n);
+  const pins = unsentPins(input.pins).filter((p) => p.checked && p.comment.trim()).sort((a, b) => a.n - b.n);
   const extra = input.text?.trim() ?? '';
   if (!pins.length) return extra;
   const lines = pins.map((p, i) => {

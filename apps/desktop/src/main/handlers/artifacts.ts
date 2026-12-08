@@ -176,6 +176,16 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     registerRoot(meta);
     return meta;
   });
+  // Point and comment: the person's own pins, in oIDE's database (never the artifact folder).
+  router.register('artifacts.pins', ({ id }) => {
+    metaOf(id);
+    return { pins: s.store.artifactPins.get(id) };
+  });
+  router.register('artifacts.setPins', ({ id, pins }) => {
+    metaOf(id);
+    s.store.artifactPins.set(id, pins);
+    return OK;
+  });
   router.register('artifacts.uses', ({ ids }) => {
     const out: Record<string, ReturnType<typeof a.uses>> = {};
     for (const id of ids) out[id] = a.uses(id);

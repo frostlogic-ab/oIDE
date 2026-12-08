@@ -1001,9 +1001,9 @@ describe('Variations (artifacts.md › Variations)', () => {
 
   it("comments pinned on a variant's page move to the entry when it is used, and go when it is discarded", async () => {
     const fb = useArtifactFeedback.getState();
-    const onSplit = fb.add('a-land', { page: 'variants/split/index.html', selector: 'h1', tag: 'h1', text: 'Split', comment: 'Bigger' });
-    const onCalm = fb.add('a-land', { page: 'variants/calm/index.html', selector: 'h1', tag: 'h1', text: 'Calm', comment: 'Warmer' });
-    const onEntry = fb.add('a-land', { page: 'index.html', selector: 'h1', tag: 'h1', text: 'Land', comment: 'Keep' });
+    const onSplit = fb.add('a-land', { page: 'variants/split/index.html', selector: 'h1', tag: 'h1', text: 'Split', comment: 'Bigger' })!; // under the 100-pin limit: always added
+    const onCalm = fb.add('a-land', { page: 'variants/calm/index.html', selector: 'h1', tag: 'h1', text: 'Calm', comment: 'Warmer' })!; // under the 100-pin limit: always added
+    const onEntry = fb.add('a-land', { page: 'index.html', selector: 'h1', tag: 'h1', text: 'Land', comment: 'Keep' })!; // under the 100-pin limit: always added
     const viewer = await openArtifact(/Relay landing/);
     fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
     fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Use variant split' }));
