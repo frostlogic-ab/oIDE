@@ -28,6 +28,7 @@ import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from 
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
 import { DesignCardsSection } from './DesignCards';
+import { PlanBuildSection, usePlanBuild } from './PlanBuild';
 import { OnceTip } from '../../components/OnceTip';
 import {
   KIND_LABEL,
@@ -518,6 +519,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
   const historyRef = useRef<HTMLUListElement>(null);
   const { meta, versions } = detail;
   const retrieval = useRetrieval(meta, onMeta);
+  const planBuild = usePlanBuild(meta);
 
   const users = agentsUsing(detail.uses);
   const claude = canOpenClaudeLink(meta.importedFrom) ? meta.importedFrom : undefined;
@@ -642,6 +644,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
           </Button>
         )}
       </div>
+      {!noFiles && !meta.brokenImport && <PlanBuildSection plan={planBuild} />}
       {meta.importedFrom && !noFiles && !meta.brokenImport && (
         <span className="text-[11.5px] text-ink-3 -mt-1.5">
           {retrievedAt ? `Retrieved ${relativeTime(retrievedAt)}. ` : ''}
