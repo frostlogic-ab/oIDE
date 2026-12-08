@@ -12,6 +12,7 @@ type Dom = {
     CSS: unknown;
     MouseEvent: new (type: string, init: object) => unknown;
     addEventListener(type: string, fn: unknown, capture?: boolean): void;
+    getComputedStyle(el: unknown): unknown;
   };
 };
 
@@ -30,6 +31,7 @@ function startPicker(body: string, map: string) {
     innerWidth: 1280,
     innerHeight: 800,
     CSS: window.CSS,
+    getComputedStyle: (el: unknown) => window.getComputedStyle(el),
     addEventListener: (type: string, fn: (e: never) => void, capture?: boolean) => {
       if (type === 'message') onMessage = fn as typeof onMessage;
       else window.addEventListener(type, fn, capture);
@@ -43,6 +45,7 @@ function startPicker(body: string, map: string) {
   return {
     document,
     posted,
+    send: (data: unknown) => onMessage!({ source: host, data }),
     pick(el: El) {
       el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
       return PreviewPickerMessage.parse(posted.at(-1));
@@ -64,6 +67,9 @@ describe('picker: the picked element’s source (ADR 0046)', () => {
     // The selector used for comment pins (and CSS) never names the source attribute.
     expect(li.type === 'oide-picked' && li.selector).toBe('body > main.page > ul > li:nth-of-type(2)');
     expect(p.pick(document.querySelector('ul')!)).toMatchObject({ src: 'App.jsx:4:7', instances: 1 });
+    // The Select tool's oide-selected carries them too (the Design panel edits from it).
+    p.send({ type: 'oide-select-mode', on: true });
+    expect(p.pick(document.querySelectorAll('li')[2]!)).toMatchObject({ type: 'oide-selected', tag: 'li', src: 'App.jsx:5:25', instances: 3 });
   });
 
   it('reports no src on a page served without the map, and says why', () => {

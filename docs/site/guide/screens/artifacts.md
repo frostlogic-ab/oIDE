@@ -156,6 +156,21 @@ card shows the answers next to the agent, and **Send feedback** gives the unmet 
 agent first. If you change the card's criteria after the agent started, Review says so: the reviewer
 judged the criteria the agent was given.
 
+## Sketch what should change
+
+The quickest way to say what a screen should look like is to draw it. Next to **Attach file** in the
+Agent panel there is **Sketch** (the pencil): it opens a large canvas where you draw boxes, arrows and a
+few labels. **Attach sketch** (Ctrl/Cmd+Enter) adds the drawing to your message as an image,
+`sketch.png`, dark lines on white, the same as a pasted screenshot.
+
+- Click the sketch in the attachments (or its pencil, **Edit sketch**) to change it before you send;
+  attaching again replaces the image.
+- Esc or **Cancel** with something drawn asks before it throws the drawing away. Clicking outside the
+  canvas never closes it.
+- The drawing is not saved anywhere: it lives only as long as the message you have not sent yet. To keep
+  a drawing, make a whiteboard artifact instead.
+- Sketch is also next to Attach in Focus, the Wall's reply box, Spawn and Plan with an agent.
+
 ## How agents use them
 
 Every agent gets oIDE's own MCP server, with the tools `artifacts_list`, `artifacts_read`,

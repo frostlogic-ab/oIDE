@@ -17,6 +17,8 @@ import {
   type ArtifactMeta,
   type ArtifactUse,
   type ArtifactVersion,
+  type DesignCheckFinding,
+  type DesignCheckRule,
 } from '@oide/protocol';
 
 export type KindTab = 'all' | ArtifactKind;
@@ -520,6 +522,8 @@ export interface FeedbackPin {
   /** Doc: the block's kind ("paragraph", "list item", "heading"…) and its index among the blocks. */
   block?: string;
   blockIndex?: number;
+  /** Design: the preview's CSS width when the pin was made at a fixed size (Desktop, Tablet, Mobile); absent at Fit. */
+  width?: number;
   /** The start of the element's text, whitespace collapsed. */
   text: string;
   comment: string;
@@ -566,8 +570,9 @@ export function buildFeedbackMessage(input: { title: string; version: number; pi
   if (!pins.length) return extra;
   const lines = pins.map((p, i) => {
     const said = p.comment.trim().replace(/\s*\n\s*/g, ' ');
+    const at = p.width ? ` (at ${p.width}px)` : '';
     const text = p.text.trim() ? ` (${quoted(p.text)})` : '';
-    return `${i + 1}. ${pinWhere(p)}${text}: ${said}`;
+    return `${i + 1}. ${pinWhere(p)}${at}${text}: ${said}`;
   });
   return [
     `Feedback on the preview of ${input.title} (v${input.version}):`,
@@ -579,7 +584,92 @@ export function buildFeedbackMessage(input: { title: string; version: number; pi
   ].join('\n');
 }
 
+/* ------------------------------------------------------------------ preview sizes */
+
+/** The design Preview's Size switch: Fit fills the pane; the others render the page at a fixed CSS width. */
+export type PreviewSize = 'fit' | 'desktop' | 'tablet' | 'mobile';
+
+export const PREVIEW_SIZES: ReadonlyArray<{ value: PreviewSize; label: string; width?: number }> = [
+  { value: 'fit', label: 'Fit' },
+  { value: 'desktop', label: 'Desktop', width: 1440 },
+  { value: 'tablet', label: 'Tablet', width: 768 },
+  { value: 'mobile', label: 'Mobile', width: 390 },
+];
+
+/** A size's CSS width in px (undefined at Fit). */
+export function previewSizeWidth(size: PreviewSize): number | undefined {
+  return PREVIEW_SIZES.find((s) => s.value === size)?.width;
+}
+
+/** Where the design frame sits in its pane: its CSS size, the scale it is drawn at and its left offset (centred). */
+export interface FrameFit {
+  /** CSS width and height of the page inside the frame. */
+  w: number;
+  h: number;
+  /** 1, or less when the pane is narrower than the fixed width (never more: a frame is never wider than the pane). */
+  scale: number;
+  /** Left offset in the pane, in pane pixels. */
+  left: number;
+}
+
+/**
+ * The frame for a pane of `box` px at a fixed CSS `width` (undefined: Fit, the pane's own size). A
+ * fixed width narrower than the pane is centred; a wider one is scaled down to the pane's width and
+ * its CSS height grown so the scaled frame still fills the pane's height.
+ */
+export function frameFit(box: { w: number; h: number }, width?: number): FrameFit {
+  if (!width || box.w <= 0) return { w: box.w, h: box.h, scale: 1, left: 0 };
+  const scale = Math.min(1, box.w / width);
+  return { w: width, h: box.h / scale, scale, left: Math.max(0, (box.w - width * scale) / 2) };
+}
+
 /** The next marker number for an artifact's pins. */
 export function nextPinNumber(pins: readonly FeedbackPin[]): number {
   return pins.reduce((m, p) => Math.max(m, p.n), 0) + 1;
+}
+
+/* ------------------------------------------------------------------ design checks */
+
+/** What each design check is called in the findings list and in the comment it pins. */
+export const CHECK_RULE_LABEL: Record<DesignCheckRule, string> = {
+  contrast: 'Contrast',
+  alt: 'Alt text',
+  name: 'Accessible name',
+  'tap-size': 'Tap target',
+  overflow: 'Overflow',
+};
+
+const NAMELESS: Record<string, string> = { button: 'Button', a: 'Link', input: 'Field', select: 'Field', textarea: 'Field' };
+
+/**
+ * A finding in words, built here from its rule and numbers (the frame sends no prose of its own):
+ * "Contrast 2.8:1, needs 4.5:1", "Tap target 16×16 px, needs 24×24 px".
+ */
+export function findingDetail(f: DesignCheckFinding): string {
+  switch (f.rule) {
+    case 'contrast':
+      return `Contrast ${f.ratio ?? '?'}:1, needs ${f.need ?? 4.5}:1${f.need === 3 ? ' (large text)' : ''}`;
+    case 'alt':
+      return 'Alt text missing on this image';
+    case 'name': {
+      const what = NAMELESS[f.tag] ?? 'Control';
+      return what === 'Field' ? 'Accessible name missing: this field has no label' : `Accessible name missing: this ${what.toLowerCase()} has no text, aria-label or title`;
+    }
+    case 'tap-size':
+      return `Tap target ${f.w ?? '?'}×${f.h ?? '?'} px, needs 24×24 px`;
+    case 'overflow':
+      return `Overflow: ${f.w ?? '?'} px wide, ${f.by ?? '?'} px past the ${f.viewport ?? '?'} px page`;
+  }
+}
+
+/** The Feedback tray pin for a finding ("Add to feedback"): where it points and the finding as its comment. */
+export function findingPin(f: DesignCheckFinding, page: string): Omit<FeedbackPin, 'id' | 'n' | 'checked'> {
+  return { page, selector: f.selector, tag: f.tag, text: snippet(f.text, 300), comment: `${findingDetail(f)}.` };
+}
+
+/** Findings per rule, for the list's header and telemetry. */
+export function findingCounts(findings: readonly DesignCheckFinding[]): Record<DesignCheckRule, number> {
+  const out: Record<DesignCheckRule, number> = { contrast: 0, alt: 0, name: 0, 'tap-size': 0, overflow: 0 };
+  for (const f of findings) out[f.rule]++;
+  return out;
 }

@@ -24,7 +24,7 @@ import {
   type KanbanBoard,
 } from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
-import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
+import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { useArtifactAgent } from '../AgentPanel';
 import { conversationTabs, conversationToEnd } from '../model';
@@ -139,7 +139,12 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
             projectId={meta.projectId}
             kinds={PLAN_KINDS}
             tip={false}
-            trailing={<AttachFileButton state={atts} variant="pill" label="Add image" disabled={busy} />}
+            trailing={
+              <>
+                <AttachFileButton state={atts} variant="pill" label="Add image" disabled={busy} />
+                <SketchButton state={atts} surface="plan" variant="pill" disabled={busy} />
+              </>
+            }
           />
         )}
         {!meta.projectId && (

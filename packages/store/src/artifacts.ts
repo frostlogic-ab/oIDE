@@ -15,6 +15,8 @@ import {
   parseBoard,
   serializeBoard,
   cardContentHash,
+  BoardOpError,
+  newDesignLinks,
   type BoardCardMove,
   type BoardOp,
   type BoardOpContext,
@@ -40,11 +42,13 @@ import {
   type ArtifactKind,
   type ArtifactRetrieval,
   type ArtifactsBackend,
+  DesignRules,
 } from '@oide/protocol';
 import { z } from 'zod';
 import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pickEntry, resolveInside, walkFolder, type WalkedFile } from './artifact-files.js';
 import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, renameReplacing, type Row } from './util.js';
+import { DesignRulesPathError, resolveProjectFile } from './design-rules.js';
 import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState } from './board-approvals.js';
 
 /**
@@ -104,11 +108,17 @@ export interface ArtifactStoreOptions {
    * approvals that no longer hold; only `updateBoard` with `approveEntered` (the user's own batch) adds any.
    */
   approvals?: BoardApprovals;
+  /**
+   * Whether a project is trusted (SEC-26). A card may link a repo design of a project only when it is:
+   * an untrusted repo's artifacts are a prompt-injection channel, and linked designs reach builders.
+   * Missing: no project is trusted.
+   */
+  trusted?: (projectId: string) => boolean;
 }
 
 /** What changed, passed to `onChange` (the `artifacts.changed` event payload minus the id). */
 export interface ArtifactChange {
-  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval' | 'approval';
+  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval' | 'approval' | 'settings';
   version?: number;
   author?: string;
 }
@@ -452,6 +462,7 @@ export class ArtifactStore {
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly boardKeep: number;
   private readonly approvals: BoardApprovals | undefined;
+  private readonly trusted: (projectId: string) => boolean;
 
   constructor(opts: ArtifactStoreOptions) {
     this.d = opts.db;
@@ -461,6 +472,7 @@ export class ArtifactStore {
     this.onChange = opts.onChange;
     this.boardKeep = Math.max(1, opts.boardKeepVersions ?? BOARD_KEEP_VERSIONS);
     this.approvals = opts.approvals;
+    this.trusted = opts.trusted ?? (() => false);
   }
 
   /* ---------------------------------------------------------- locations */
@@ -1189,6 +1201,49 @@ export class ArtifactStore {
     });
   }
 
+  /**
+   * A design's rules (artifacts.md › Design rules): a doc artifact, a file of the design's project
+   * (relative to its root, an existing file that really sits inside it), `none` (not even the project's
+   * default), or `undefined` to follow the project's default again. Only designs have rules. No version.
+   */
+  async setDesignRules(id: string, rules: DesignRules | undefined): Promise<ArtifactMeta> {
+    const parsed = rules === undefined ? undefined : DesignRules.safeParse(rules);
+    if (parsed && !parsed.success) throw new ArtifactError('Those design rules are not valid.', 'invalid_input', 'bad_path');
+    const next = parsed?.data;
+    const cur0 = this.metaFromIndex(id);
+    if (cur0.kind !== 'design') throw new ArtifactError('Only designs have design rules.', 'invalid_input', 'wrong_kind');
+    if (next?.source === 'artifact') {
+      if (next.artifactId === id) throw new ArtifactError('A design cannot follow itself.', 'invalid_input');
+      const r = this.d.db.prepare('SELECT kind, location, project_id FROM artifacts WHERE id = ?').get(next.artifactId) as Row | undefined;
+      if (!r) throw new ArtifactError('That doc no longer exists.', 'invalid_input');
+      if (String(r.kind) !== 'doc') throw new ArtifactError('Design rules come from a doc or a project file.', 'invalid_input', 'wrong_kind');
+      // A repo design's artifact.json is shared through git: a doc only on this computer would be missing for teammates.
+      if (cur0.location === 'repo' && (String(r.location) !== 'repo' || r.project_id !== cur0.projectId)) {
+        throw new ArtifactError("A design in the repository can follow only a doc in the same repository: teammates would not have this one. Move the doc into the project, or pick a project file.", 'invalid_input');
+      }
+    }
+    if (next?.source === 'project_file') {
+      const projectPath = cur0.projectId ? this.projectPath(cur0.projectId) : undefined;
+      if (!projectPath) throw new ArtifactError('This design belongs to no project, so it cannot follow a project file. Pick a doc instead.', 'invalid_input');
+      try {
+        await resolveProjectFile(projectPath, next.path);
+      } catch (e) {
+        if (e instanceof DesignRulesPathError) throw new ArtifactError(e.message, 'invalid_input', 'bad_path');
+        throw e;
+      }
+    }
+    return this.withLock(id, async () => {
+      const { designRules: _old, ...rest } = this.metaFromIndex(id);
+      void _old;
+      const meta = ArtifactMeta.parse({ ...rest, ...(next ? { designRules: next } : {}), updatedAt: this.now() });
+      const dir = this.dirOf(id);
+      await this.writeMeta(dir, meta);
+      this.index(meta, dir);
+      this.onChange?.(id, { change: 'settings', version: meta.version });
+      return this.flagBroken(meta);
+    });
+  }
+
   async delete(id: string): Promise<boolean> {
     return this.withLock(id, async () => {
       let dir: string;
@@ -1384,6 +1439,7 @@ export class ArtifactStore {
       ops = make(before);
       if (!ops.length && opts.skipEmpty) return null;
       after = applyBoardOps(before, ops, { ...ctx, now: ctx.now ?? this.now });
+      this.checkDesignLinks(cur, before, after.board);
     } catch (e) {
       if (e instanceof ArtifactError || (e as NodeJS.ErrnoException).code) throw e;
       throw new ArtifactError((e as Error).message, 'invalid_input', 'wrong_kind');
@@ -1403,6 +1459,56 @@ export class ArtifactStore {
       else this.approvals.prune(id, after.board, after.moves);
     }
     return { meta, board: after.board, results: after.results, approved, before, moves: after.moves };
+  }
+
+  /**
+   * The cards that link a design (kanban-boards.md › Designs: the design's "On cards"), newest board
+   * first: the boards of the design's project (any board for a design of no project, the only boards
+   * that could link it). A board that does not read is skipped. At most `limit` cards.
+   */
+  async cardsLinking(id: string, limit = 50): Promise<Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }>> {
+    const design = this.metaFromIndex(id);
+    const boards = (await this.list({ kind: 'board', ...(design.projectId ? { projectId: design.projectId } : {}) })).slice(0, 200);
+    const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+    for (const b of boards) {
+      if (b.version === 0) continue;
+      let board: KanbanBoard;
+      try {
+        board = (await this.readBoard(b.id)).board;
+      } catch {
+        continue;
+      }
+      for (const c of board.cards) {
+        if (!c.designs?.includes(id)) continue;
+        out.push({ boardId: b.id, boardTitle: b.title, cardId: c.id, cardTitle: c.title });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Every design a batch newly links to a card (kanban-boards.md › Designs) must be a design or
+   * whiteboard the board's project may see (SEC-26): no project, or the board's own project, and never
+   * a repo artifact of an untrusted project. Refused with a reason (`BoardOpError`) otherwise. Links
+   * already on the board are not checked again (a design deleted since stays a dangling link).
+   */
+  private checkDesignLinks(board: ArtifactMeta, before: KanbanBoard, after: KanbanBoard): void {
+    for (const [cardId, ids] of newDesignLinks(before, after)) {
+      const title = after.cards.find((c) => c.id === cardId)?.title ?? cardId;
+      for (const id of ids) {
+        let m: ArtifactMeta;
+        try {
+          m = this.metaFromIndex(id);
+        } catch {
+          throw new BoardOpError(`No design with id ${id} to link to "${title}". List the project's designs with artifacts_list (kind design).`);
+        }
+        if (m.kind !== 'design' && m.kind !== 'whiteboard') throw new BoardOpError(`${m.title} is a ${m.kind}: a card links only designs and whiteboards.`);
+        const otherProject = !!m.projectId && m.projectId !== board.projectId;
+        const untrustedRepo = m.location === 'repo' && !!m.projectId && !this.trusted(m.projectId);
+        if (otherProject || untrustedRepo) throw new BoardOpError(`Design ${id} is not available to this board (another project, or a repo design of an untrusted project).`);
+      }
+    }
   }
 
   /**

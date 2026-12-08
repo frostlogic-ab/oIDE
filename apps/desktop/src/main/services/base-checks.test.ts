@@ -21,7 +21,10 @@ afterEach(() => {
 /** What a command does on a commit: exit 1 with this output, or pass. */
 type Outcome = { exit: number; output?: string };
 
-function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; setupExits?: number[]; on?: Record<string, Record<string, Outcome>>; defaultBranch?: string; cpu?: Array<number | undefined>; holdLookMs?: number } = {}) {
+/** The install line oIDE runs for a base commit with a `pnpm-lock.yaml` and no `.oide/setup`. */
+const PNPM_INSTALL = 'pnpm install --frozen-lockfile --prefer-offline';
+
+function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; setupExits?: number[]; files?: Record<string, string[]>; installDependencies?: boolean; on?: Record<string, Record<string, Outcome>>; defaultBranch?: string; cpu?: Array<number | undefined>; holdLookMs?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-base-'));
   dirs.push(dir);
   // Which commit each agent's worktree starts from, and each ref's tip.
@@ -42,6 +45,12 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     add: vi.fn(async (_p: string, path: string, sha: string) => {
       added.push(sha);
       shaOf.set(path, sha);
+      // The files the commit has (a lockfile), checked out into the base worktree.
+      const files = opts.files?.[sha];
+      if (files) {
+        mkdirSync(path, { recursive: true });
+        for (const f of files) writeFileSync(join(path, f), '');
+      }
     }),
     remove: vi.fn(async () => undefined),
   };
@@ -56,7 +65,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     commands.push(command);
     await new Promise((r) => setTimeout(r, 5));
     running--;
-    if (command === opts.setup) return { exitCode: setupExits.shift() ?? 0, signal: null };
+    if (command === opts.setup || command === PNPM_INSTALL) return { exitCode: setupExits.shift() ?? 0, signal: null };
     const id = CHECKS.find((c) => c.command === command)?.id ?? '';
     const o = on.get(shaOf.get(cwd) ?? '')?.[id];
     return { exitCode: o?.exit ?? 0, signal: null };
@@ -87,6 +96,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     project: (id) => (id === 'p1' ? { path: '/repo', trusted: opts.trusted ?? true } : undefined),
     checks: async () => ({ checks: CHECKS, accepted: list.accepted, hash: 'h1' }),
     setup: async () => opts.setup,
+    ...(opts.installDependencies === undefined ? {} : { installDependencies: async () => opts.installDependencies ?? true }),
     git,
     run: runWithOutput,
     onMainChanged,
@@ -140,6 +150,41 @@ describe('baseResult: what a base command says about main', () => {
     expect(baseResult({ exitCode: 1, timedOut: false, output: 'AssertionError: expected 1 to be 2' }, { setup: false })).toBe('failing');
     expect(baseResult({ exitCode: 2, timedOut: false, output: "src/a.ts(3,1): error TS2304: Cannot find name 'x'." }, { setup: false })).toBe('failing');
     expect(baseResult({ exitCode: 1, timedOut: false, output: 'something broke' }, { setup: true })).toBe('failing');
+  });
+});
+
+describe('baseAnswer: a type error that only says a dependency is not installed', () => {
+  // The real output of `pnpm build` in a base worktree without node_modules (card c_qp8gh9bnud).
+  const NO_NODE_MODULES =
+    "apps/functions build$ tsc --noEmit\napps/functions build: error TS2688: Cannot find type definition file for 'deno'.\napps/functions build:   The file is in the program because:\napps/functions build:     Entry point of type library 'deno' specified in compilerOptions\n WARN  Local package.json exists, but node_modules missing, did you mean to install?\n";
+
+  it('pnpm’s node_modules-missing warning with a TS2688 error is unknown, with and without a setup', () => {
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: NO_NODE_MODULES }, { setup: true })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: NO_NODE_MODULES }, { setup: false })).toEqual({ r: 'unknown', why: 'missing_tool' });
+  });
+
+  it('the node_modules-missing warning is decisive, whatever else the output says', () => {
+    const out = `${NO_NODE_MODULES}src/a.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.`;
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out })).toEqual({ r: 'unknown', why: 'missing_tool' });
+  });
+
+  it('a TS2307 on a package alone, without the warning, is unknown', () => {
+    const out = "src/a.ts(1,20): error TS2307: Cannot find module 'x' or its corresponding type declarations.";
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out }, { setup: false })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: "error TS2688: Cannot find type definition file for 'node'." })).toEqual({ r: 'unknown', why: 'missing_tool' });
+  });
+
+  it('a real code failure next to a TS2307 still fails', () => {
+    const missing = "src/a.ts(1,20): error TS2307: Cannot find module 'x' or its corresponding type declarations.";
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: `${missing}\nsrc/b.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.` })).toEqual({ r: 'failing' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: `${missing}\nAssertionError: expected 1 to be 2` })).toEqual({ r: 'failing' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: `${missing}\n✖ 3 problems (3 errors, 0 warnings)` })).toEqual({ r: 'failing' });
+  });
+
+  it('a missing relative module is the code’s own error', () => {
+    const out = "src/a.ts(1,20): error TS2307: Cannot find module './gone' or its corresponding type declarations.";
+    expect(baseAnswer({ exitCode: 2, timedOut: false, output: out })).toEqual({ r: 'failing' });
   });
 });
 
@@ -226,6 +271,52 @@ describe('BaseChecksService: a project without .oide/setup', () => {
   });
 });
 
+describe('BaseChecksService: no .oide/setup, a lockfile in the base commit', () => {
+  /** A failure with no sign of the code: `no_setup` without dependencies, main failing with them. */
+  const plainFailure = { [SHA_A]: { test: { exit: 1, output: 'exit status 1' } } };
+  const lockfile = { [SHA_A]: ['package.json', 'pnpm-lock.yaml'] };
+
+  it('installs from the lockfile in the base worktree first, then runs the checks, judged as with a setup', async () => {
+    const h = harness({ files: lockfile, on: plainFailure });
+    expect((await h.compareAs('/wt/a1'))?.results).toEqual({ lint: 'passing', test: 'failing' });
+    expect(h.commands).toEqual([PNPM_INSTALL, 'pnpm lint', 'pnpm test']);
+    const wt = (h.git.add as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as string;
+    expect(h.run.mock.calls[0]).toEqual([wt, PNPM_INSTALL]);
+    expect(h.logs).toContainEqual({ level: 'debug', msg: 'base checks: installing dependencies from the lockfile', data: { project: 'p1', lockfile: 'pnpm-lock.yaml' } });
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toMatchObject({ sha: SHA_A, checks: [{ id: 'test' }] });
+  });
+
+  it('an install that fails tells nothing: every check unknown with why setup, and no main record', async () => {
+    const h = harness({ files: lockfile, on: plainFailure, setupExits: [1] });
+    expect((await h.compareAs('/wt/a1'))?.results).toEqual({ lint: 'unknown', test: 'unknown' });
+    expect(h.commands).toEqual([PNPM_INSTALL]);
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+  });
+
+  it('a declared .oide/setup runs instead of the lockfile install', async () => {
+    const h = harness({ files: lockfile, on: plainFailure, setup: 'make deps' });
+    expect((await h.compareAs('/wt/a1'))?.results).toEqual({ lint: 'passing', test: 'failing' });
+    expect(h.commands).toEqual(['make deps', 'pnpm lint', 'pnpm test']);
+  });
+
+  it('installDependencies: false runs no install: as before, no_setup', async () => {
+    const h = harness({ files: lockfile, on: plainFailure, installDependencies: false });
+    expect((await h.compareAs('/wt/a1'))?.results).toEqual({ lint: 'passing', test: 'unknown' });
+    expect(h.commands).toEqual(['pnpm lint', 'pnpm test']);
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+  });
+
+  it('an untrusted project runs nothing, no install either', async () => {
+    const h = harness({ files: lockfile, on: plainFailure, trusted: false });
+    expect(await h.compareAs('/wt/a1')).toBeUndefined();
+    expect(h.run).not.toHaveBeenCalled();
+    expect(h.added).toEqual([]);
+  });
+});
+
 describe('BaseChecksService: leftovers and an older base', () => {
   it('sweep removes base worktrees a quit or a crash left behind, and prunes the project', async () => {
     const h = harness();
@@ -259,6 +350,17 @@ describe('BaseChecksService: what main fails (Autopilot holds on it)', () => {
     await h.svc.settled();
     expect(h.svc.mainFailing('p1')).toMatchObject({ ref: 'main', sha: SHA_A, checks: [{ id: 'test', name: 'Test' }] });
     expect(h.onMainChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('a type error from dependencies that are not installed records no main failure', async () => {
+    const output =
+      "apps/functions build: error TS2688: Cannot find type definition file for 'deno'.\n WARN  Local package.json exists, but node_modules missing, did you mean to install?";
+    const h = harness({ on: { [SHA_A]: { test: { exit: 2, output } } } });
+    const r = await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(r?.results.test).toBe('unknown');
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    expect(h.onMainChanged).not.toHaveBeenCalled();
   });
 
   it('a failure on an old base whose check passes on main’s tip records nothing', async () => {

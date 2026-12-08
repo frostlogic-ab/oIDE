@@ -26,6 +26,13 @@ export interface ArtifactRef {
   kind?: string;
 }
 
+/**
+ * The design rules an artifact agent follows (artifacts.md › Design rules), as main resolved them: a doc
+ * artifact (read with artifacts_read), or a project file by absolute path (checked to sit inside the
+ * project) and its path relative to the project root.
+ */
+export type DesignRulesRef = { source: 'artifact'; artifactId: string; title?: string } | { source: 'project_file'; path: string; relPath: string };
+
 export type ArtifactResolver = (id: string) => ArtifactRef | undefined;
 
 export function textMessage(text: string, attachments?: readonly MessageAttachment[]): StreamJsonUserMessage {

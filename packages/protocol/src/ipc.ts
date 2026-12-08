@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -251,6 +251,11 @@ export const Commands = {
     z.array(AgentEvent),
   ),
   'agents.stopSubagent': cmd(z.object({ agentId: Id, subagentId: Id }), Ok),
+  /**
+   * One screenshot an agent made with capture_page or artifact_capture (ADR 0041), shown under the tool
+   * call in its transcript: only from that agent's own evidence folder, checked as PNG.
+   */
+  'agents.capture': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
   /**
    * Rename an agent (Focus header, command bar). Works for agents on the Wall and archived ones. The
    * title replaces the stand-in Spawn made, so a later `set_title` from the agent is refused.
@@ -691,6 +696,10 @@ export const Commands = {
   ),
   /** Save fields of `<project>/.oide/config.json` (trusted projects only). Only `humanPaths` for now. */
   'settings.saveProjectConfig': cmd(z.object({ projectId: Id, humanPaths: z.array(HumanPathPattern).max(HUMAN_PATHS_LIMITS.patterns) }), Ok),
+  /** Settings › Projects › Design rules: the project's default for its designs (`.oide/config.json` › `designRules`). */
+  'settings.projectDesignRules': cmd(z.object({ projectId: Id }), z.object({ rules: DesignRulesSource.optional(), label: z.string().optional(), problem: z.string().optional(), trusted: z.boolean() })),
+  /** Save (or with `null` clear) the project's default design rules. Trusted projects only; a project file must sit inside it. */
+  'settings.saveProjectDesignRules': cmd(z.object({ projectId: Id, rules: DesignRulesSource.nullable() }), Ok),
   /** Shipped focus presets and techniques, for "edited" markers and "Reset to default" (Settings › Models, Techniques). */
   'settings.builtIns': cmd(Void, z.object({ presets: z.array(FocusPreset), techniques: z.array(Technique) })),
   /** Problems found while loading settings and `.oide/*.json` (bad JSON, schema errors); shown at the top of Settings. */
@@ -761,6 +770,18 @@ export const Commands = {
   'artifacts.delete': cmd(z.object({ id: Id }), Ok),
   /** New title (the folder slug stays, so links and git history keep working). */
   'artifacts.rename': cmd(z.object({ id: Id, title: z.string().trim().min(1).max(200) }), ArtifactMeta),
+  /** A design's rules (artifacts.md › Design rules): its own choice, the project's default and what the agent follows. */
+  'artifacts.designRules': cmd(z.object({ id: Id }), DesignRulesInfo),
+  /**
+   * Set a design's rules: a doc artifact, a project file (relative to the project root; main refuses a
+   * path that is not an existing file inside the project), `none`, or `null` to follow the project's default.
+   */
+  'artifacts.setDesignRules': cmd(z.object({ id: Id, rules: DesignRules.nullable() }), ArtifactMeta),
+  /**
+   * The Design rules picker: doc artifacts (all, the project's first; with `repoOnly` only the project's repo
+   * docs, for a repo design or the project default, which teammates get through git) and the project's Markdown files.
+   */
+  'artifacts.designRulesOptions': cmd(z.object({ projectId: Id.optional(), repoOnly: z.boolean().optional() }), DesignRulesOptions),
   /**
    * Import from claude.ai. `url` + `content` stores the content the user copied on claude.ai (main
    * cannot fetch it: no public content API, and oIDE never uses the claude.ai sign-in); `filePath`
@@ -941,6 +962,14 @@ export const Commands = {
    * unless it is very big. `none` (nothing yet, too big, the snapshot failed): the card keeps its
    * stylised placeholder.
    */
+  /**
+   * The cards that link a design or whiteboard (kanban-boards.md › Designs): the design's "On cards"
+   * back-links in its details and open view. At most 50.
+   */
+  'artifacts.designCards': cmd(
+    z.object({ id: Id }),
+    z.array(z.object({ boardId: Id, boardTitle: z.string(), cardId: z.string().max(64), cardTitle: z.string() })).max(50),
+  ),
   'artifacts.thumbnail': cmd(
     z.object({ id: Id }),
     z.discriminatedUnion('type', [
@@ -1170,7 +1199,7 @@ export const Events = {
    * An artifact (or the list) changed. `change` says what happened; for `saved`, `version` and
    * `author` (`user` or `agent:<id>`) let an open editor say "updated by <agent>" without a refetch.
    */
-  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'deleted', 'used', 'retrieval', 'approval']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
+  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'deleted', 'used', 'retrieval', 'approval', 'settings']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
   'notify': z.object({
     level: z.enum(['info', 'warning', 'error']),
     message: z.string(),

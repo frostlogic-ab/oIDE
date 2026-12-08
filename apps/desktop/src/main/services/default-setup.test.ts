@@ -1,0 +1,56 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { defaultInstall, defaultSetup } from './default-setup.js';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function worktree(files: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oide-default-setup-'));
+  dirs.push(dir);
+  for (const f of files) writeFileSync(join(dir, f), `${f}\n`);
+  return dir;
+}
+
+describe('defaultSetup: the install line from the lockfile', () => {
+  it.each([
+    ['pnpm-lock.yaml', 'pnpm install --frozen-lockfile --prefer-offline'],
+    ['package-lock.json', 'npm ci'],
+    ['yarn.lock', 'yarn install --frozen-lockfile'],
+    ['bun.lock', 'bun install --frozen-lockfile'],
+    ['bun.lockb', 'bun install --frozen-lockfile'],
+  ])('%s → %s', async (lockfile, command) => {
+    expect(await defaultSetup(worktree([lockfile]))).toBe(command);
+    expect(await defaultInstall(worktree([lockfile]))).toEqual({ lockfile, command });
+  });
+
+  it('yarn berry (a .yarnrc.yml) installs with --immutable, yarn classic with --frozen-lockfile', async () => {
+    expect(await defaultSetup(worktree(['yarn.lock', '.yarnrc.yml']))).toBe('yarn install --immutable');
+    expect(await defaultSetup(worktree(['yarn.lock']))).toBe('yarn install --frozen-lockfile');
+  });
+
+  it('several lockfiles: pnpm, then npm, then yarn, then bun', async () => {
+    expect(await defaultSetup(worktree(['bun.lockb', 'yarn.lock', 'package-lock.json', 'pnpm-lock.yaml']))).toBe('pnpm install --frozen-lockfile --prefer-offline');
+    expect(await defaultSetup(worktree(['bun.lock', 'yarn.lock', 'package-lock.json']))).toBe('npm ci');
+    expect(await defaultSetup(worktree(['bun.lock', 'yarn.lock', '.yarnrc.yml']))).toBe('yarn install --immutable');
+    expect(await defaultInstall(worktree(['bun.lockb', 'bun.lock']))).toEqual({ lockfile: 'bun.lock', command: 'bun install --frozen-lockfile' });
+  });
+
+  it('no lockfile, or a folder by that name, or no folder at all → undefined', async () => {
+    expect(await defaultSetup(worktree(['package.json']))).toBeUndefined();
+    const dir = worktree([]);
+    mkdirSync(join(dir, 'pnpm-lock.yaml'));
+    expect(await defaultSetup(dir)).toBeUndefined();
+    expect(await defaultSetup(join(dir, 'missing'))).toBeUndefined();
+  });
+
+  it('never touches the lockfile', async () => {
+    const dir = worktree(['pnpm-lock.yaml']);
+    await defaultSetup(dir);
+    expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).toBe('pnpm-lock.yaml\n');
+  });
+});

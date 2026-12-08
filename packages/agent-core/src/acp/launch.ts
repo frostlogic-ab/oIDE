@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, cliCommand, gateAwareTechniques, LaunchError, oideContract, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { agyAskRuleCovers, agyIgnoredRules } from './rules.js';
@@ -131,7 +131,7 @@ export const AGY_REVIEWER_ALLOW = [agyMcpToolName('oide', 'review_diff'), agyMcp
 export const AGY_REVIEWER_DENY = ['write_file', 'edit_file', 'run_command'] as const;
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
-const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card'].map((t) => agyMcpToolName('oide', t));
+const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture'].map((t) => agyMcpToolName('oide', t));
 
 /**
  * The oIDE contract for an Antigravity agent: the Claude Code contract with agy's tool names
@@ -203,7 +203,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   const contract = reviewer
     ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, cli: 'antigravity' })
     : spec.artifactId
-    ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
+    ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId) })
     : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}) });
   const systemPromptAppend = [agyContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
 

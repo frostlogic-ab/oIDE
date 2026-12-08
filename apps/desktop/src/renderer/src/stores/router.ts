@@ -18,8 +18,11 @@ export interface ScreenParams {
   /** `path`: a changed file to open on (Focus > Inspector rows); falls back to the first file if it is not in the diff. */
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };
-  /** `open`: open the artifact's Viewer at once (Open artifact), not only select its card. Consumed on arrival. */
-  artifacts: { artifactId?: string; open?: boolean };
+  /**
+   * `open`: open the artifact's Viewer at once (Open artifact), not only select its card. Consumed on arrival.
+   * `cardId`: with `open`, the board opens on that card (a design's "On cards" link).
+   */
+  artifacts: { artifactId?: string; open?: boolean; cardId?: string };
   marketplace: { extension?: string };
   /**
    * `anchor`: a block of the section to scroll to and focus (`settingsAnchorId`), with `projectId` for a

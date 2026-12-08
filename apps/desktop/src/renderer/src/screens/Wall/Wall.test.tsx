@@ -19,6 +19,19 @@ import { useGit } from '../SourceControl/gitStore';
 import { trackWallSearch } from '../../lib/telemetry';
 
 vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn() }));
+// The Sketch canvas (a lazy chunk with Excalidraw) as a light stand-in: plain text, a canvas and Cancel.
+vi.mock('../../components/SketchDialog', () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div role="dialog" aria-label="Sketch">
+      <h2>Sketch</h2>
+      <p>Draw something first.</p>
+      <canvas data-testid="sketch-canvas" />
+      <button type="button" onClick={onClose}>
+        Cancel
+      </button>
+    </div>
+  ),
+}));
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume') return { ok: true };
@@ -95,6 +108,7 @@ describe('Wall tiles', () => {
     expect(within(tile('a-bridge')).getByText('npm install node-pty')).toBeTruthy();
     expect(within(tile('a-bridge')).getByRole('button', { name: 'Always in oide' })).toBeTruthy();
     expect(within(tile('a-invoice')).getByLabelText(/Reply to Fix the flaky invoice test/)).toBeTruthy();
+    expect(within(tile('a-invoice')).getByRole('button', { name: 'Sketch' }).parentElement!.previousElementSibling).toBe(within(tile('a-invoice')).getByRole('button', { name: 'Attach file' }));
     expect(within(tile('a-webhook')).getByRole('link', { name: 'Review diff' })).toBeTruthy();
     // Subagent chips summary, from the canvas
     expect(within(tile('a-shell')).getByRole('group', { name: 'Subagents: 2 of 3 running' })).toBeTruthy();
@@ -315,6 +329,28 @@ describe('permission answers', () => {
     invoke.mockClear();
     await act(async () => press('d'));
     expect(invoke).toHaveBeenCalledWith('agents.answerPermission', { agentId: 'a-bridge', answer: { requestId: 'perm-1', behavior: 'deny', message: 'Denied by user' } });
+  });
+
+  it('a press inside the Sketch dialog opened from a tile never opens Focus (the dialog sits inside the tile in the React tree)', async () => {
+    render(<WallScreen />);
+    fireEvent.click(within(tile('a-invoice')).getByRole('button', { name: 'Sketch' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sketch' });
+    fireEvent.click(within(dialog).getByRole('heading', { name: 'Sketch' }));
+    fireEvent.click(within(dialog).getByText('Draw something first.'));
+    fireEvent.click(dialog);
+    // A stroke on the canvas: pointer and mouse down and up, then a click on a target that is not a control.
+    const canvas = within(dialog).getByTestId('sketch-canvas');
+    fireEvent.pointerDown(canvas);
+    fireEvent.mouseDown(canvas);
+    fireEvent.pointerUp(canvas);
+    fireEvent.mouseUp(canvas);
+    fireEvent.click(canvas);
+    fireEvent.keyDown(dialog, { key: 'Enter' });
+    expect(useRouter.getState().route.screen).toBe('wall');
+    expect(screen.getByRole('dialog', { name: 'Sketch' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Sketch' })).toBeNull();
+    expect(useRouter.getState().route.screen).toBe('wall');
   });
 
   it('sends the inline reply', async () => {

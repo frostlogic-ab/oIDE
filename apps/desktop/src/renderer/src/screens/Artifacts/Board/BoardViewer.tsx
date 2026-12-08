@@ -42,9 +42,11 @@ export interface BoardViewerProps {
   onSaved: (meta: ArtifactMeta, content: string) => void;
   onRename: () => void;
   onDelete: () => void;
+  /** Open this card at once (a design's "On cards" link, kanban-boards.md › Designs). */
+  initialCardId?: string | undefined;
 }
 
-export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, onDelete }: BoardViewerProps) {
+export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, onDelete, initialCardId }: BoardViewerProps) {
   const { meta } = detail;
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
@@ -73,7 +75,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   latest.current = board;
 
   const [query, setQuery] = useState('');
-  const [openCard, setOpenCard] = useState<string | null>(null);
+  const [openCard, setOpenCard] = useState<string | null>(initialCardId ?? null);
   /** The open card has text typed and not saved (description or comment). */
   const cardDirty = useRef(false);
   const setCardDirty = useCallback((d: boolean) => {

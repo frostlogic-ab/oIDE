@@ -5,7 +5,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAn
 import { Git, WorktreeManager, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -14,6 +14,7 @@ import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '.
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
+import { designRulesRef } from './design-rules.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
 import { MainFixService } from './main-fix.js';
@@ -37,6 +38,9 @@ import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
+import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capture.js';
+import { previewUrlOf } from './artifact-preview.js';
+import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -479,6 +483,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
+    // A card links a repo design only of a trusted project (SEC-26, kanban-boards.md › Designs).
+    trusted: (id) => store.projects.get(id)?.trusted === true,
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
@@ -487,7 +493,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval: () => late.retrieval,
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
-    onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
+    onBoardChange: (ops) => {
+      ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) });
+      for (const action of boardDesignLinkActions(ops)) ctx.telemetry?.service.track('board_design_linked', { action, by: 'agent' });
+    },
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
     // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
@@ -500,14 +509,30 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
   });
+  // A design's artifact agent captures pages of its own design (artifact_capture, ADR 0041 amendment
+  // 2026-12-08): the artifact is the one in the agent's spec, never one the agent names.
+  const ownDesignDeps: OwnDesignDeps = {
+    artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
+    isPlanner: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
+    meta: (id) => {
+      try {
+        return artifacts.metaOf(id);
+      } catch {
+        return undefined;
+      }
+    },
+    files: (id) => artifacts.files(id),
+    previewUrl: (meta) => previewUrlOf(meta),
+  };
   // Screenshots of the agent's running app (ADR 0041). No renderer in web mode: capture_page is not offered there.
   const capture = new PageCaptureService({
     appDataDir: ctx.userDataDir,
     ...(platform.capturePage ? { render: platform.capturePage } : {}),
+    ...(platform.captureArtifactPage ? { renderArtifact: platform.captureArtifactPage, artifactPage: (agentId: string, page?: string) => ownDesignPageUrl(ownDesignDeps, agentId, page) } : {}),
     // Pruning never drops a screenshot the agent's current review shows.
     keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
     // The outcome only: never the URL, the caption or the image.
-    track: (outcome) => void ctx.telemetry?.service.track('page_captured', { outcome }),
+    track: (outcome, source) => void ctx.telemetry?.service.track('page_captured', { outcome, source }),
     log: ctx.log,
   });
   const mcp = new OideMcpServer({
@@ -533,6 +558,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
             capture: (c, input, signal) => capture.capture(c.agentId, input, signal),
             checkEvidence: (c, evidence) => capture.checkEvidence(c.agentId, evidence),
             refused: () => capture.refused(),
+            ...(capture.artifactsAvailable
+              ? {
+                  ownsDesign: (c: { agentId: string }) => ownDesign(ownDesignDeps, c.agentId) !== undefined,
+                  captureArtifact: (c: { agentId: string }, input: { page?: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal) => capture.captureArtifact(c.agentId, input, signal),
+                  refusedArtifact: () => capture.refused('artifact'),
+                }
+              : {}),
           },
         }
       : {}),
@@ -583,7 +615,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
-  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -674,6 +706,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     project: (id) => projects.get(id),
     checks: (projectId) => checks.forProject(projectId),
     setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    // No `.oide/setup`: the base worktree's lockfile install runs instead, unless the project turned it off.
+    installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies,
     // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
     machine: { cpuLoad },
     // A hold that starts or ends: Autopilot evaluates at once (the next approved card starts, no restart), and
@@ -1843,7 +1877,7 @@ function nodeForLauncher(): string | undefined {
 
 // ---------------------------------------------------------------- artifact preview protocol
 
-export const ARTIFACT_SCHEME = 'oide-artifact';
+export { ARTIFACT_SCHEME } from './artifact-scheme.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',

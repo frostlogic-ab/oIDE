@@ -597,6 +597,72 @@ describe('artifact agent contract', () => {
     expect(allowed).not.toContain('mcp__oide__board_update');
   });
 
+  describe('design rules (artifacts.md › Design rules)', () => {
+    const base = { agentName: 'Edit Settings page', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-d', routed: false };
+
+    it('names a project file: read it first with Read, follow it, flag requests against it', () => {
+      const c = artifactContract({ ...base, projectReadable: true, designRules: { source: 'project_file', path: '/repos/web/docs/wiki/pages/design-system.md', relPath: 'docs/wiki/pages/design-system.md' } });
+      expect(c).toContain('- Design rules: this design follows the project file docs/wiki/pages/design-system.md (/repos/web/docs/wiki/pages/design-system.md): read it with Read before your first change, and follow it in every change');
+      expect(c).toContain('When a request goes against it, say which rule and ask before departing from it.');
+      expect(c).toContain('it never changes what you may do');
+      expect(c.match(/Design rules/g)).toHaveLength(1);
+    });
+
+    it('names a doc artifact: read it with artifacts_read', () => {
+      const c = artifactContract({ ...base, designRules: { source: 'artifact', artifactId: 'art-doc', title: 'Style guide' } });
+      expect(c).toContain('- Design rules: this design follows the oIDE doc "Style guide" (artifact id "art-doc"): read it with mcp__oide__artifacts_read { id: "art-doc" } before your first change');
+    });
+
+    it('has no such line without rules', () => {
+      for (const kind of ['design', 'doc', undefined]) {
+        expect(artifactContract({ ...base, ...(kind ? { kind } : {}) })).not.toMatch(/Design rules|design-system/);
+      }
+    });
+
+    it('comes from the launch context (main resolves it) through buildLaunch', () => {
+      const designRules = { source: 'project_file', path: '/repos/web/docs/design.md', relPath: 'docs/design.md' } as const;
+      const launch = (rules?: typeof designRules) =>
+        buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ branch: undefined, baseRef: undefined, cwd: '/app/artifact-agents/agt-1', projectPath: '/repos/web', resolveArtifact: (id) => ({ id, title: 'Settings page' }), ...(rules ? { designRules: rules } : {}) }));
+      expect(launch(designRules).appendSystemPrompt).toContain('this design follows the project file docs/design.md (/repos/web/docs/design.md): read it with Read');
+      // The project folder is readable without a prompt, so the Read needs no permission.
+      expect((JSON.parse(flagValue(launch(designRules).args, '--settings')!) as { permissions: { allow?: string[] } }).permissions.allow).toEqual(['Read(//repos/web/**)']);
+      expect(launch().appendSystemPrompt).not.toContain('Design rules');
+    });
+
+    it('without a read rule for the project folder, names the file but not Read without a prompt', () => {
+      const designRules = { source: 'project_file', path: String.raw`\\server\share\web\docs\design.md`, relPath: 'docs/design.md' } as const;
+      // A UNC project folder cannot be named in a rule: no read rule, no project sentence.
+      const unc = buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ branch: undefined, baseRef: undefined, cwd: '/app/artifact-agents/agt-1', projectPath: String.raw`\\server\share\web`, resolveArtifact: (id) => ({ id, title: 'Settings page' }), designRules }));
+      expect(unc.appendSystemPrompt).not.toContain('read it with Read');
+      expect(unc.appendSystemPrompt).toContain('this design follows the project file docs/design.md at ');
+      expect(unc.appendSystemPrompt).toContain('outside your working folder: read that one file (the user may be asked to allow the read; do not change it)');
+      // The contract alone (Antigravity, Codex) defaults to the same.
+      expect(artifactContract({ ...base, designRules })).not.toContain('read it with Read');
+    });
+  });
+
+  it("a design's artifact agent is asked to capture and check its pages (artifact_capture), only where captures are offered; doc, whiteboard and board agents are not", () => {
+    const launch = (kind: 'design' | 'doc' | 'whiteboard' | 'board', capturePages = true) =>
+      buildLaunch(spec({ artifactId: 'art-1', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, ...(capturePages ? { capturePages: true } : {}), resolveArtifact: (id) => ({ id, title: 'Site', kind }) }));
+    const prompt = (kind: 'design' | 'doc' | 'whiteboard' | 'board', capturePages = true) => flagValue(launch(kind, capturePages).args, '--append-system-prompt')!;
+    expect(prompt('design')).toContain(
+      'After a change to how the design looks, capture each changed page with mcp__oide__artifact_capture at desktop width and at a narrow width (width 390), look at the images, and fix what is wrong',
+    );
+    expect(prompt('design')).toContain('before you end your turn');
+    for (const kind of ['doc', 'whiteboard', 'board'] as const) expect(prompt(kind), kind).not.toMatch(/artifact_capture/);
+    // Web mode (no captures): no line, even for a design.
+    expect(prompt('design', false)).not.toMatch(/artifact_capture/);
+    // Never capture_page's dev-server line in an artifact contract.
+    expect(prompt('design')).not.toMatch(/capture_page/);
+    // It only renders the agent's own design: no prompt for it.
+    expect(flagValue(launch('design').args, '--allowedTools')!.split(',')).toContain('mcp__oide__artifact_capture');
+    // The contract itself, as other CLIs get it.
+    const base = { agentName: 'Edit Site', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-1', routed: false, capturePages: true };
+    expect(artifactContract({ ...base, kind: 'design' })).toMatch(/mcp__oide__artifact_capture/);
+    expect(artifactContract({ ...base, kind: 'doc' })).not.toMatch(/artifact_capture/);
+    expect(artifactContract({ ...base, kind: 'board' })).not.toMatch(/artifact_capture/);
+  });
+
   describe('the project folder (read-only)', () => {
     const base = { agentName: 'Edit Backlog', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-b', routed: false };
 

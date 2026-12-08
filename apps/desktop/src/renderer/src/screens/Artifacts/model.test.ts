@@ -4,6 +4,7 @@ import {
   ArtifactUse,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   type AgentSummary,
+  type DesignCheckFinding,
 } from '@oide/protocol';
 import {
   activeRetrieval,
@@ -17,9 +18,14 @@ import {
   conversationCompare,
   conversationVersionsLabel,
   buildFeedbackMessage,
+  findingCounts,
+  findingDetail,
+  findingPin,
+  frameFit,
   isAgentWorking,
   nextPinNumber,
   pinWhere,
+  previewSizeWidth,
   snippet,
   type FeedbackPin,
   authorLabel,
@@ -377,10 +383,54 @@ describe('point and comment', () => {
     expect(buildFeedbackMessage({ title: 'T', version: 1, pins: [pin(1, { comment: '<b>bold</b>', heading: 'H', block: 'paragraph' })] })).toContain(': <b>bold</b>\n');
   });
 
+  it('says the width a design pin was made at (Mobile), and nothing for a Fit pin', () => {
+    const at = { page: 'index.html', selector: 'main > h2', tag: 'h2', text: 'Pricing' };
+    const mobile = buildFeedbackMessage({ title: 'T', version: 2, pins: [pin(1, { ...at, width: previewSizeWidth('mobile') })] });
+    expect(mobile).toContain('1. index.html › `main > h2` (at 390px) ("Pricing"): Comment 1');
+    expect(previewSizeWidth('fit')).toBeUndefined();
+    const fit = buildFeedbackMessage({ title: 'T', version: 2, pins: [pin(1, at)] });
+    expect(fit).toContain('1. index.html › `main > h2` ("Pricing"): Comment 1');
+    expect(fit).not.toContain('(at ');
+  });
+
+  it('fits a fixed preview size into the pane: centred, scaled down when narrower, never wider', () => {
+    expect(frameFit({ w: 1000, h: 600 })).toEqual({ w: 1000, h: 600, scale: 1, left: 0 });
+    expect(frameFit({ w: 1000, h: 600 }, 390)).toEqual({ w: 390, h: 600, scale: 1, left: 305 });
+    const scaled = frameFit({ w: 720, h: 600 }, 1440);
+    expect(scaled).toEqual({ w: 1440, h: 1200, scale: 0.5, left: 0 });
+    expect(scaled.w * scaled.scale).toBeLessThanOrEqual(720);
+    // Not measured yet: nothing to scale to.
+    expect(frameFit({ w: 0, h: 0 }, 390).scale).toBe(1);
+  });
+
   it('cuts snippets and numbers new pins after the highest', () => {
     expect(snippet('  a\n\n b  ')).toBe('a b');
     expect(snippet('x'.repeat(200), 10)).toBe(`${'x'.repeat(9)}…`);
     expect(nextPinNumber([])).toBe(1);
     expect(nextPinNumber([pin(2), pin(5)])).toBe(6);
+  });
+});
+
+describe('design checks', () => {
+  const finding = (extra: Partial<DesignCheckFinding> & Pick<DesignCheckFinding, 'rule'>): DesignCheckFinding => ({ selector: 'main > p.muted', tag: 'p', text: '', ...extra });
+
+  it('words each finding from its rule and numbers', () => {
+    expect(findingDetail(finding({ rule: 'contrast', ratio: 2.8, need: 4.5 }))).toBe('Contrast 2.8:1, needs 4.5:1');
+    expect(findingDetail(finding({ rule: 'contrast', ratio: 2.1, need: 3 }))).toBe('Contrast 2.1:1, needs 3:1 (large text)');
+    expect(findingDetail(finding({ rule: 'alt', tag: 'img' }))).toBe('Alt text missing on this image');
+    expect(findingDetail(finding({ rule: 'name', tag: 'button' }))).toBe('Accessible name missing: this button has no text, aria-label or title');
+    expect(findingDetail(finding({ rule: 'name', tag: 'input' }))).toBe('Accessible name missing: this field has no label');
+    expect(findingDetail(finding({ rule: 'tap-size', tag: 'a', w: 16, h: 16 }))).toBe('Tap target 16×16 px, needs 24×24 px');
+    expect(findingDetail(finding({ rule: 'overflow', tag: 'div', w: 2000, by: 1625, viewport: 375 }))).toBe('Overflow: 2000 px wide, 1625 px past the 375 px page');
+    expect(findingCounts([finding({ rule: 'alt' }), finding({ rule: 'alt' }), finding({ rule: 'overflow' })])).toEqual({ contrast: 0, alt: 2, name: 0, 'tap-size': 0, overflow: 1 });
+  });
+
+  it('Add to feedback makes a pin whose sent message names the selector and the rule', () => {
+    const f = finding({ rule: 'contrast', ratio: 2.8, need: 4.5, text: 'Fine   print' });
+    const pin: FeedbackPin = { ...findingPin(f, 'index.html'), id: 'p1', n: 1, checked: true };
+    expect(pin).toMatchObject({ page: 'index.html', selector: 'main > p.muted', tag: 'p', text: 'Fine print', comment: 'Contrast 2.8:1, needs 4.5:1.' });
+    expect(buildFeedbackMessage({ title: 'Pricing', version: 2, pins: [pin] })).toBe(
+      ['Feedback on the preview of Pricing (v2):', '', '1. index.html › `main > p.muted` ("Fine print"): Contrast 2.8:1, needs 4.5:1.', '', 'Change the artifact to address this point.'].join('\n'),
+    );
   });
 });

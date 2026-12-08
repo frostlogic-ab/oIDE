@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
 import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
-import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
+import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile, resolveProjectFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
@@ -10,6 +10,7 @@ import { confirmNative, dialogOrigin, safeDialogText } from '../security/confirm
 import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
+import { describeDesignRules } from '../services/design-rules.js';
 
 const OK = { ok: true as const };
 
@@ -167,6 +168,39 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const bad = humanPaths.map(humanPathPatternProblem).find(Boolean);
     if (bad) throw new IpcError(bad, 'invalid_input');
     await svc.saveProjectConfig(p.path, { humanPaths: [...new Set(humanPaths)] });
+    return OK;
+  });
+  // The project's default design rules (artifacts.md › Design rules), in its main checkout's .oide/config.json.
+  router.register('settings.projectDesignRules', async ({ projectId }) => {
+    const p = project(projectId);
+    const rules = (await readOideFile(p.path, 'config')).value.designRules;
+    if (!rules) return { trusted: p.trusted };
+    const d = await describeDesignRules({ metaOf: (id) => s.artifacts.metaOf(id), project: (id) => s.projects.get(id) }, rules, p.path);
+    return { trusted: p.trusted, rules, label: d.label, ...(d.problem ? { problem: d.problem } : {}) };
+  });
+  // Writes the project's main checkout, so only for trusted projects (like its other settings files).
+  router.register('settings.saveProjectDesignRules', async ({ projectId, rules }) => {
+    const p = project(projectId);
+    if (!p.trusted) throw new IpcError('Trust this project before changing its .oide/config.json', 'forbidden');
+    const cur = await readOideFile(p.path, 'config');
+    if (cur.errors.length && cur.exists) throw new IpcError(`Fix .oide/config.json first: ${cur.errors.join('; ')}`, 'conflict');
+    if (rules?.source === 'project_file') {
+      await resolveProjectFile(p.path, rules.path).catch((e: Error) => {
+        throw new IpcError(e.message, 'invalid_input');
+      });
+    }
+    if (rules?.source === 'artifact') {
+      let doc: { kind: string; location: string; projectId?: string } | undefined;
+      try {
+        doc = s.artifacts.metaOf(rules.artifactId);
+      } catch {
+        doc = undefined;
+      }
+      if (doc?.kind !== 'doc') throw new IpcError('Design rules come from a doc or a project file.', 'invalid_input');
+      // .oide/config.json is shared through git: a doc only on this computer would be missing for teammates.
+      if (doc.location !== 'repo' || doc.projectId !== p.id) throw new IpcError("The project's default can be only a doc in this project's repository: teammates would not have this one.", 'invalid_input');
+    }
+    await svc.saveProjectConfig(p.path, { designRules: rules ?? undefined });
     return OK;
   });
   router.register('settings.builtIns', () => ({ presets: structuredClone(BUILTIN_PRESETS), techniques: structuredClone(BUILTIN_TECHNIQUES) }));

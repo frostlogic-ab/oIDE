@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -79,6 +79,16 @@ const CaptureToolInput = z.object({
   height: z.number().int().min(EVIDENCE_LIMITS.minHeight).max(EVIDENCE_LIMITS.maxHeight).optional(),
   fullPage: z.boolean().optional(),
   caption: z.string().max(EVIDENCE_LIMITS.caption).optional(),
+});
+/**
+ * `artifact_capture` (ADR 0041, amendment 2026-12-08): a page of the agent's own design. The page path is
+ * checked after parsing (`isSafeArtifactPath`), with a reason; the artifact and the URL come from main.
+ */
+const ArtifactCaptureToolInput = z.object({
+  page: z.string().min(1).max(ARTIFACT_LIMITS.pathLength * 2).optional(),
+  width: z.number().int().min(EVIDENCE_LIMITS.minWidth).max(EVIDENCE_LIMITS.maxWidth).optional(),
+  height: z.number().int().min(EVIDENCE_LIMITS.minHeight).max(EVIDENCE_LIMITS.maxHeight).optional(),
+  fullPage: z.boolean().optional(),
 });
 const TitleInput = z.object({ title: z.string().min(1).max(1000) });
 const ListInput = z.object({ kind: ArtifactKind.optional(), query: z.string().optional() });
@@ -235,6 +245,20 @@ const TOOLS = {
       required: ['url'],
     },
   },
+  artifact_capture: {
+    name: 'artifact_capture',
+    description: `Take a screenshot of your design as the user sees it in the preview, so you can check what you made: layout, overflowing text, contrast, missing images. oIDE renders the current version of your own design in a hidden window (with the design's own network rules) and returns the image. page is a file path of the design (an .html or .svg file; default: its entry). width and height set the page size in CSS pixels (default ${EVIDENCE_LIMITS.defaultWidth} x ${EVIDENCE_LIMITS.defaultHeight}; use width 390 for a phone); fullPage captures the whole scrolling page (at most ${EVIDENCE_LIMITS.maxWidth} x ${EVIDENCE_LIMITS.maxHeight} pixels). At most ${EVIDENCE_LIMITS.perTurn} captures per turn.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', description: 'A file of your design, e.g. pricing.html. Leave it out for the entry.' },
+        width: { type: 'integer', minimum: EVIDENCE_LIMITS.minWidth, maximum: EVIDENCE_LIMITS.maxWidth },
+        height: { type: 'integer', minimum: EVIDENCE_LIMITS.minHeight, maximum: EVIDENCE_LIMITS.maxHeight },
+        fullPage: { type: 'boolean' },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
   set_title: {
     name: 'set_title',
     description:
@@ -309,7 +333,7 @@ const TOOLS = {
   board_read: {
     name: 'board_read',
     description:
-      "Read an oIDE kanban board (an artifact of kind board): its columns, column roles (queue, inProgress, inReview, done: by column name), properties (with their options) and cards (id, title, column, property values by name; blockedBy as {id, title} and blocked: true while one of them is outside the done columns). Give cardId to read one card in full (its Markdown body, comments, linked agents and the cards it blocks), or column to list only that column's cards.",
+      "Read an oIDE kanban board (an artifact of kind board): its columns, column roles (queue, inProgress, inReview, done: by column name), properties (with their options) and cards (id, title, column, property values by name; blockedBy as {id, title} and blocked: true while one of them is outside the done columns). Give cardId to read one card in full (its Markdown body, comments, linked agents, linked designs as artifact ids and the cards it blocks), or column to list only that column's cards.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -325,9 +349,10 @@ const TOOLS = {
     name: 'board_update',
     description: [
       'Change an oIDE kanban board with a list of operations, applied in order as one new version (all or nothing; the user sees it at once and can restore older versions). Columns and properties are named by name or id, cards by id (from board_read or add_card).',
-      'Cards: {op:"add_card", title, column?, index?, props?, body?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?, blockedBy?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
+      'Cards: {op:"add_card", title, column?, index?, props?, body?, designs?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?, blockedBy?, designs?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
       'blockedBy is the whole list of card ids this card waits for (at most 20; [] clears it): a card is blocked while one of them is outside the done columns. A card cannot wait for itself, ids must be cards on this board, and loops (A waits for B, B waits for A) are refused. To lay out a chain, add the cards first, then set blockedBy with the ids add_card returned.',
-      "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body or blockedBy you change, needs the user's approval again.",
+      'Designs: {op:"link_artifact", cardId, artifactId} links a design or whiteboard artifact to the card (at most 10; the agent that builds the card gets it as context); {op:"unlink_artifact", cardId, artifactId}. designs on add_card / update_card is the whole list ([] clears it). Only a design or whiteboard of this project (or of no project) can be linked: find ids with artifacts_list.',
+      "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body, blockedBy or designs you change, needs the user's approval again.",
       'props is an object of property name to value: select = an option name (a new name adds the option), multi_select = a list of option names, text/url = a string, number, date = "YYYY-MM-DD", checkbox = true/false, null clears it. body is Markdown.',
       'Columns: {op:"add_column", name, color?, index?}; {op:"update_column", column, name?, color?}; {op:"move_column", column, index}; {op:"delete_column", column, moveCardsTo?}.',
       'Properties: {op:"add_property", name, type: select|multi_select|text|number|date|checkbox|url, options?: [{name, color?}], showOnCard?}; {op:"update_property", property, name?, type?, showOnCard?} (a new type converts the values that fit); {op:"move_property", property, index}; {op:"delete_property", property}; {op:"add_option", property, name, color?}; {op:"update_option", property, option, name?, color?}; {op:"delete_option", property, option}.',
@@ -481,6 +506,7 @@ const SUBMIT_WITHOUT_EVIDENCE = (() => {
  * anything. `propose_card` is a board write (amendment 2026-12-02): one Proposed card hanging off the
  * builder's card, and only when main names that card (`proposalCardOf`).
  */
+const ARTIFACT_CAPTURE_UNAVAILABLE = 'artifact_capture is only for the agent of a design, in the oIDE desktop app. Describe what you changed instead.';
 const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict', 'propose_card']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
 const REVIEWERS_ONLY = 'Only a reviewer agent oIDE started can use this tool.';
@@ -900,6 +926,8 @@ export class OideMcpServer {
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
+            // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
+            ...(this.ownsDesign(agent) ? [TOOLS.artifact_capture] : []),
           ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -927,6 +955,9 @@ export class OideMcpServer {
           case 'capture_page':
             if (!this.opts.capture) return text('Capturing pages is not available here (oIDE in a browser). Describe what you changed instead.', true);
             return await this.capturePage(agent, args, signal);
+          case 'artifact_capture':
+            if (!this.ownsDesign(agent)) return text(ARTIFACT_CAPTURE_UNAVAILABLE, true);
+            return await this.captureArtifact(agent, args, signal);
           case 'set_title': {
             const r = TitleInput.safeParse(args);
             if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
@@ -1281,6 +1312,56 @@ export class OideMcpServer {
         { type: 'image', data: out.png.toString('base64'), mimeType: 'image/png' },
       ],
     };
+  }
+
+  /**
+   * `artifact_capture`: the page path must be a safe path inside an artifact (checked here; main checks it
+   * is a page of the agent's own design's current version). Main finds the artifact and builds the URL.
+   */
+  private async captureArtifact(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const backend = this.opts.capture!;
+    const r = ArtifactCaptureToolInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    if (r.data.page !== undefined && !isSafeArtifactPath(r.data.page)) {
+      try {
+        backend.refusedArtifact?.(this.ctx(agent));
+      } catch (err) {
+        this.opts.log?.('capture.refusedArtifact threw', err);
+      }
+      return text(
+        `${JSON.stringify(r.data.page.slice(0, 200))} is not a page of your design. Give the path of one of its files as artifacts_read lists them, such as about.html (relative, no "..", not artifact.json or .versions), or leave page out for the entry.`,
+        true,
+      );
+    }
+    const out = await backend.captureArtifact!(this.ctx(agent), r.data, signal);
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            ok: true,
+            id: out.id,
+            ...(r.data.page ? { page: r.data.page } : {}),
+            width: out.width,
+            height: out.height,
+            next: 'Look at the image. Fix what is wrong (layout, overflow, contrast, missing images) with artifacts_write, then capture again to check.',
+          }),
+        },
+        { type: 'image', data: out.png.toString('base64'), mimeType: 'image/png' },
+      ],
+    };
+  }
+
+  /** `artifact_capture` is offered to the artifact agent of a design, where main can render one (desktop). */
+  private ownsDesign(agent: AgentEntry): boolean {
+    const c = this.opts.capture;
+    if (!c?.captureArtifact || !c.ownsDesign || this.isReviewer(agent) || this.isRetrievalAgent(agent)) return false;
+    try {
+      return c.ownsDesign(this.ctx(agent));
+    } catch (err) {
+      this.opts.log?.('capture.ownsDesign threw', err);
+      return false;
+    }
   }
 
   /** The evidence of a submit, checked by main; a string is the refusal the agent gets. */

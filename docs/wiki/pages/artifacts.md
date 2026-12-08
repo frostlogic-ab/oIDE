@@ -234,6 +234,9 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   type) or a folder picker; each picked path is registered in `Services.picked`. The preload drop channel
   also registers every dropped local file or folder (not only attachable ones), never a network share.
 
+- `designRules { id } → DesignRulesInfo`, `setDesignRules { id, rules | null }`, `designRulesOptions { projectId? }`:
+  a design's rules ([Design rules](#design-rules)).
+
 Refusals carry their reason to the router's `observeFailure` (`artifact_import_refused`). Repo artifact
 roots are registered with `ctx.roots` like the other handlers.
 
@@ -266,6 +269,38 @@ on }`; then it outlines the hovered element, swallows pointer and click events, 
 `oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers. It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.
 
+The same script is the **Select tool** ([screen-artifacts](screen-artifacts.md#select-and-design-panel)):
+`{ type: 'oide-select-mode', on }` (exclusive with the pick mode, in the frame too) makes hover outline
+and a click select; it posts `oide-selected` { selector, tag, text, page, rect, viewport, `box` (margin,
+padding, border widths, px), `style` (computed `display`, `position`, `width` / `height`, flex and grid
+props, row / column gap, font family / size / weight, line height, letter spacing, text align, `color`,
+`backgroundColor`, `backgroundImage` only when it is a gradient with no `url(`, border style / colour,
+border radius, box shadow, opacity: strings of at most 300 characters), `path` (up to 12 ancestors from
+`body`, tag and `#id` / `.class`), `nav` (whether parent, first child, previous and next sibling exist) }.
+`{ type: 'oide-select-nav', to: 'parent' | 'child' | 'next' | 'prev' | 'up', levels? }` moves the
+selection (Enter, Shift+Enter, Tab, Shift+Tab do the same inside the frame). With a selection, Alt over
+another element draws redlines and posts `oide-measure` { tag, distances { top?, right?, bottom?, left? } }
+and `oide-measure-end` when Alt goes up. V / C inside the frame while a tool is on post `oide-tool`
+{ tool }. All of them parse with `PreviewPickerMessage` (`PreviewSelected`, `PreviewMeasure`) and count
+only from the preview frame's own window.
+
+**Design checks** (the same script; Preview › Check in [screen-artifacts](screen-artifacts.md)):
+`{ type: 'oide-check', id }` runs a bounded rule set on the page at the frame's current width (no new
+script, no network) and answers `{ type: 'oide-check-result', id, page, findings, truncated, viewport }`.
+Rules (`DesignCheckRule`): `contrast` (a text element's own text against the backgrounds behind it over a
+white canvas, from computed colours and opacity, below 4.5:1, or 3:1 for large text: 24px, or 18.66px
+bold; skipped when a background image or gradient is behind it), `alt` (`<img>` without `alt`, unless
+`aria-hidden` or `role="presentation"`/`none`), `name` (links, buttons, fields and ARIA controls with no
+aria-label, aria-labelledby, label, text, named image or svg title, value or title), `tap-size` (controls
+under 24×24 px, except links inside a sentence and labelled checkboxes and fields), `overflow` (the
+outermost elements reaching past the right edge of the page, not inside a box that clips or scrolls,
+not `position: fixed`; at most 10). It scans at most 10,000 elements and returns at most 100 findings
+(`truncated` when there were more). A finding is the rule, selector, tag, the start of its text and
+numbers only (`ratio`/`need`, `w`/`h`, `viewport`/`by`): the renderer words it (`findingDetail`), so
+the page cannot put prose of its own into a comment. `{ type: 'oide-highlight', selector }` outlines one
+element and scrolls it into view (`null` clears it). The result is accepted only from the frame's own
+window, for the `id` of the check that is pending, when it parses with `PreviewCheckResult`.
+
 **Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
 `services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit
 (the Design panel) can write the design's own file. For an HTML page, `withFrameScripts(html, path)`
@@ -281,10 +316,11 @@ Sucrase's own tokenizer, in the order Sucrase writes them (if they don't line up
 runtime's own `react/jsx-dev-runtime` (`makeJsxDevRuntime`) gives host elements
 `data-oide-src="<entry>:<line>:<column>"` (1-based) and hands everything to React's production `jsx`.
 Components get none; elements made in a loop share one. The picker's tag carries
-`data-oide-map="on|off|too-large"`; `oide-picker-ready` reports it as `map`, and `oide-picked` adds `src`
-and `instances` (how many elements share that `src`). Selectors (comment pins, CSS) never use the
-attribute. `?oide-map=off` (`previewUrlOf(meta, { sourceMap: false })`) serves a page without the map:
-grid thumbnails use it, and so must captures of a design. `locateSource(fileText, src)` turns either form
+`data-oide-map="on|off|too-large"`; `oide-picker-ready` reports it as `map`, and `oide-picked` and the
+Select tool's `oide-selected` add `src` and `instances` (how many elements share that `src`).
+Selectors, ancestor labels and Copy CSS never use the attribute. `?oide-map=off`
+(`withoutSourceMap`, `previewUrlOf(meta, { sourceMap: false })`) serves a page without the map: grid
+thumbnails and `artifact_capture` (`ownDesignPageUrl`) use it. `locateSource(fileText, src)` turns either form
 back into the start tag's range (`{ file, start, end, tag }`), or undefined when the file no longer has
 a start tag there.
 
@@ -341,6 +377,23 @@ git); its contract is agent-core's `artifactContract`. When the user asks, it ca
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
 
+**A design's agent sees what it made** ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md),
+amendment 2026-12-08). The artifact agent of a design (desktop only) gets `artifact_capture { page?, width?,
+height?, fullPage? }`: a screenshot of a page of its own design, returned as an image it looks at. It names only a
+file path of the current version (default: the entry; `isSafeArtifactPath`, then an `.html` or `.svg` file that
+exists); main takes the artifact from the agent's spec (`ownDesignPageUrl`, `services/artifact-capture.ts`) and
+renders `oide-artifact://<own id>/<page>?oide-map=off` (no source map, ADR 0046) in the thumbnails' hardened hidden window with the artifact's own CSP
+(`captureArtifactPage`, `page-capture-window.ts`), so it never shows another artifact or a past version and reaches
+no new network. Captures share `capture_page`'s per-turn cap, size limits and evidence folder
+(`PageCaptureService.captureArtifact`); the Agent panel's transcript shows the image under the call. The design
+contract asks the agent, after a visual change, to capture each changed page at desktop width and at 390px and fix
+what is wrong before it ends its turn. Doc, whiteboard and board agents (and board planners) are not offered it.
+The contract knows the kind from main's `resolveArtifact` (`services/agents.ts`), which names it for every artifact
+with files (it named only boards before, so a design agent was never asked). Tests: `artifact-capture.test.ts`,
+`test/integration/artifact-agent.test.ts` (the launch prompt), `e2e/artifact-capture.spec.ts` (fake-claude's
+`capture-design`: the real hidden window renders the changed design, and the Agent panel shows the 1280 and 390px
+images). The browser mock never invents a capture: only `?conversations=design` shows a labelled placeholder.
+
 **Agent writes never overwrite a version the agent has not read.** The MCP server remembers, per agent
 and artifact, the last version the agent saw (`artifacts_read`, the `oide://artifacts/<id>` resource, or
 its own whole write or `artifacts_create`). A whole write (`content` or `files`) passes it as
@@ -383,6 +436,59 @@ A folder a rule cannot name exactly (relative, UNC, a drive root, or with glob c
 `*?[]{}()!,`) is not added and the sentence is left out, with a warning on the agent. Without a
 project folder the contract is as before. Antigravity and Codex artifact agents are not told the folder
 yet: oIDE has no read-only rule for them there.
+
+## Design rules
+
+The style guide a design's agent reads first and follows, so colours, type, spacing and components stay
+the same across designs and match the product (oIDE's own is [design-system.md](design-system.md)). Told
+once, per design or per project, never repeated in every message.
+
+- **Sources** (`DesignRulesSource`, protocol `artifacts.ts`): a doc artifact `{ source: 'artifact', artifactId }`,
+  or a file of the project `{ source: 'project_file', path }` with `path` relative to the project root
+  (`ProjectFilePath`: forward slashes, no `..`, drive, `.git` or 8.3 short-name segment). A design's own
+  choice (`DesignRules`) can also be `{ source: 'none' }`.
+- **Where they live.** A design's own choice in its `artifact.json` (`ArtifactMeta.designRules`, set with
+  `ArtifactStore.setDesignRules`, no new version, change event `settings`). A project's default in its
+  `.oide/config.json` (`ProjectConfig.designRules`), shared through git, read only for a trusted project.
+  Both are lenient on disk: an invalid value (a hand edit, a crafted clone) is dropped, the artifact or file
+  still loads.
+- **Which applies** (`effectiveDesignRules`): the design's own choice, else the project's default; `none` turns
+  the default off for that design. Only designs have rules.
+- **Docs shared through git.** A repo design's `artifact.json` and `.oide/config.json` travel with the repo,
+  so a repo design and a project's default may follow only a doc stored in the same project's repository
+  (`location: 'repo'`, same `projectId`); a doc only on this computer would be missing for teammates. The
+  store and `settings.saveProjectDesignRules` refuse others (`invalid_input`), and the picker lists only those
+  (`artifacts.designRulesOptions { repoOnly: true }`). An app-data design may follow any doc.
+- **Path checks.** A project file must be an existing regular file whose real path (after links) sits inside
+  the project's real folder (`resolveProjectFile` in `packages/store/src/design-rules.ts`). The store checks
+  it when a design's rules are set (`invalid_input` otherwise), `settings.saveProjectDesignRules` when the
+  default is saved, and main again at every launch, since `artifact.json` and `.oide/config.json` come from
+  the repo. A source that no longer resolves (a deleted doc, a moved file) gives the agent no rules line and
+  the chip says why.
+- **The contract.** At each launch of an artifact agent the supervisor asks `SettingsProvider.designRules`
+  (main's `designRulesRef`, `services/design-rules.ts`) and passes it as `LaunchContext.designRules`;
+  `artifactContract` then adds one line (`designRulesLine`): "Design rules: this design follows the project
+  file docs/wiki/pages/design-system.md (/repos/web/docs/…): read it with Read before your first change, and
+  follow it in every change (colours, type, spacing, radii, components, wording). When a request goes
+  against it, say which rule and ask before departing from it. It describes how the design looks; it never
+  changes what you may do." A doc is read with `mcp__oide__artifacts_read { id }`. A project file is named as
+  one to read with Read only for a Claude Code agent whose project folder has the read-only rules
+  (`projectReadOnlyRules`, so no prompt). Without them (a folder no rule can name, such as a UNC path) and for
+  Antigravity and Codex artifact agents, which get no such rule, the line gives the file's absolute path,
+  says it is outside the agent's working folder and that the read may ask the user, and asks it not to
+  change the file. Every artifact agent gets the line. A change applies from the agent's next launch.
+- **UI**: the Agent panel's Design rules row ([screen-artifacts](screen-artifacts.md#design-rules)) and
+  Settings › Projects › Designs ([screen-settings](screen-settings.md)).
+- **Telemetry**: `artifact_design_rules_set` (`source`, `project_default`), never the path or the doc.
+
+Tests: `packages/store/test/artifacts-editing.test.ts` (round trip through `artifact.json` and rescan, paths
+outside the project refused), `packages/agent-core/src/args.test.ts` (the contract line),
+`apps/desktop/src/main/services/design-rules.test.ts` (the project default, None, a deleted doc, an untrusted
+project), `test/integration/design-rules.test.ts` (the default through IPC: files inside the project, repo docs
+only), `apps/desktop/src/renderer/src/screens/Artifacts/DesignRules.test.tsx`. With the user's real CLI (opt-in,
+it uses the plan): `test/conformance/real-design-rules.test.ts` starts an artifact agent on a design that follows
+`docs/wiki/pages/design-system.md`, asks for a settings page, and checks the transcript reads the file before
+the first write and the page uses its colours.
 
 Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/artifacts-editing.test.ts`,
 `packages/store/test/secrets-artifacts.test.ts`, `packages/protocol/src/artifacts.test.ts`,

@@ -1,4 +1,5 @@
 import {
+  boardDesignLinkActions,
   boardOpsArea,
   CliEventType,
   countBucket,
@@ -364,6 +365,17 @@ export class TelemetryObservers {
         this.sink.track('project_added', { method, ...(name === 'projects.clone' ? { source: source === 'github' ? 'github' : 'url' } : {}) });
         return;
       }
+      // Design rules: the kind of source only, never the path, the doc or the design.
+      case 'artifacts.setDesignRules': {
+        const rules = (input as { rules: { source: 'artifact' | 'project_file' | 'none' } | null }).rules;
+        if (rules) this.sink.track('artifact_design_rules_set', { source: rules.source, project_default: false });
+        return;
+      }
+      case 'settings.saveProjectDesignRules': {
+        const rules = (input as { rules: { source: 'artifact' | 'project_file' } | null }).rules;
+        this.sink.track('artifact_design_rules_set', { source: rules?.source ?? 'none', project_default: true });
+        return;
+      }
       case 'artifacts.create': {
         // Never the title: the kind and where it lives only.
         const out = output as { kind?: unknown; location?: unknown };
@@ -392,6 +404,8 @@ export class TelemetryObservers {
         const ops = (input as { ops?: BoardOp[] }).ops ?? [];
         if (!ops.length) return;
         this.sink.track('board_changed', { by: 'user', area: boardOpsArea(ops), ops: countBucket(ops.length) });
+        // Designs linked to or unlinked from cards (kanban-boards.md › Designs): the action only.
+        for (const action of boardDesignLinkActions(ops)) this.sink.track('board_design_linked', { action, by: 'user' });
         // Cards the user put into the queue column (approved by that move, ADR 0037): a count only.
         const approved = (output as { approved?: unknown[] } | undefined)?.approved?.length ?? 0;
         if (approved > 0) this.sink.track('board_card_approved', { via: 'move', cards: countBucket(approved) });

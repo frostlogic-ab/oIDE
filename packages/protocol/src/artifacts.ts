@@ -44,6 +44,86 @@ export function isSafeArtifactPath(p: string): boolean {
 export const ArtifactPath = z.string().refine(isSafeArtifactPath, 'Not a valid file path inside an artifact');
 export type ArtifactPath = z.infer<typeof ArtifactPath>;
 
+/* ------------------------------------------------------------------ design rules */
+
+/**
+ * A file of a project named by its path relative to the project root (a design's rules file): relative,
+ * forward slashes, no empty, `.` or `..` segments, no `.git` segment, no drive letter, no control
+ * characters or `<>:"|?*\`, no segment ending in a dot or space or named like a Windows device, no
+ * `~<digit>` (an 8.3 short name), at most 32 deep and 1024 characters. Main still resolves it (and
+ * its links) and checks it sits inside the project before using it.
+ */
+export function isSafeProjectFilePath(p: string): boolean {
+  if (typeof p !== 'string' || p.length === 0 || p.length > 1024) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f<>:"|?*\\]/.test(p)) return false;
+  if (p.startsWith('/')) return false;
+  const parts = p.split('/');
+  if (parts.length > 32) return false;
+  return parts.every((s) => s && s !== '.' && s !== '..' && s.toLowerCase() !== '.git' && !/[. ]$/.test(s) && !WINDOWS_RESERVED.test(s) && !/~\d/.test(s));
+}
+
+export const ProjectFilePath = z.string().refine(isSafeProjectFilePath, 'Not a file path inside the project');
+export type ProjectFilePath = z.infer<typeof ProjectFilePath>;
+
+/**
+ * Where a design's rules come from (artifacts.md › Design rules): a doc artifact (read with
+ * `artifacts_read`) or a file of the project (relative to its root, read with Read). The agent of a
+ * design reads them first and follows them. A project's default (`.oide/config.json` › `designRules`)
+ * is one of the two; a design's own choice wins, and `none` on a design turns the default off for it.
+ */
+export const DesignRulesSource = z.discriminatedUnion('source', [
+  z.object({ source: z.literal('artifact'), artifactId: Id }),
+  z.object({ source: z.literal('project_file'), path: ProjectFilePath }),
+]);
+export type DesignRulesSource = z.infer<typeof DesignRulesSource>;
+
+/** A design's own choice: a source, or `none` (no rules, not even the project's default). */
+export const DesignRules = z.discriminatedUnion('source', [...DesignRulesSource.options, z.object({ source: z.literal('none') })]);
+export type DesignRules = z.infer<typeof DesignRules>;
+
+/** Lenient on disk: a value that is not valid (a hand edit, a newer oIDE) is dropped, never fails the file. */
+export const lenientOptional = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (schema.safeParse(v).success ? v : undefined), schema.optional());
+
+/**
+ * The rules a design follows: its own choice, else the project's default. `none` (or nothing at all)
+ * is `undefined`. `projectDefault` says the source came from the project.
+ */
+export function effectiveDesignRules(own: DesignRules | undefined, projectDefault: DesignRulesSource | undefined): { rules: DesignRulesSource; projectDefault: boolean } | undefined {
+  if (own) return own.source === 'none' ? undefined : { rules: own, projectDefault: false };
+  return projectDefault ? { rules: projectDefault, projectDefault: true } : undefined;
+}
+
+/** A design's rules as the Agent panel shows them (`artifacts.designRules`). */
+export const DesignRulesInfo = z.object({
+  /** The design's own choice (`none` included); unset follows the project's default. */
+  own: DesignRules.optional(),
+  /** The project's default (`.oide/config.json`, trusted projects only). */
+  projectDefault: DesignRulesSource.optional(),
+  /**
+   * What the agent follows and how the chip names it (the file name, the doc's title). `problem` when the
+   * source can no longer be read (a doc deleted, a file moved): the agent then gets no rules line.
+   */
+  effective: z.object({ rules: DesignRulesSource, projectDefault: z.boolean(), label: z.string(), problem: z.string().optional() }).optional(),
+  /** The design belongs to a project: its files can be picked. */
+  hasProject: z.boolean(),
+});
+export type DesignRulesInfo = z.infer<typeof DesignRulesInfo>;
+
+/** What the Design rules picker offers: the doc artifacts and the Markdown files of the project. */
+export const DesignRulesOptions = z.object({
+  docs: z.array(z.object({ id: Id, title: z.string() })),
+  files: z.array(z.string()),
+  /** More Markdown files than the list holds. */
+  truncated: z.boolean(),
+});
+export type DesignRulesOptions = z.infer<typeof DesignRulesOptions>;
+
+/** File name of a project path (`docs/wiki/pages/design-system.md` → `design-system.md`), for the chip. */
+export function designRulesFileName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
 /** One file of an artifact version, as listed by `artifacts.files` and the MCP `artifacts_read`. */
 export const ArtifactFile = z.object({
   path: ArtifactPath,
@@ -112,6 +192,11 @@ export const ArtifactMeta = z.object({
    * still decides the storage format; the extension's viewer iframe shows and edits the content.
    */
   type: z.string().max(300).optional(),
+  /**
+   * Design rules of a design (artifacts.md › Design rules): a doc artifact or a project file its agent
+   * reads first and follows, or `none` to turn the project's default off. Unset: the project's default.
+   */
+  designRules: lenientOptional(DesignRules),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -517,9 +602,126 @@ export const PreviewPicked = z.object({
   instances: z.number().int().positive().max(1_000_000).optional(),
 });
 export type PreviewPicked = z.infer<typeof PreviewPicked>;
+
+/** The design checks the picker runs on `{ type: 'oide-check' }` (Preview › Check). */
+export const DESIGN_CHECK_RULES = ['contrast', 'alt', 'name', 'tap-size', 'overflow'] as const;
+export const DesignCheckRule = z.enum(DESIGN_CHECK_RULES);
+export type DesignCheckRule = z.infer<typeof DesignCheckRule>;
+/** At most this many findings in one check result. */
+export const MAX_DESIGN_CHECK_FINDINGS = 100;
+const CheckPx = z.number().finite().min(0).max(1_000_000);
+/**
+ * One problem the checks found: the rule, where (selector and tag, as for a pick), the start of the
+ * element's text, and the numbers the renderer words the finding from (contrast ratio and what it
+ * needs; box size; how far past the page's width). The frame sends no prose of its own.
+ */
+export const DesignCheckFinding = z.object({
+  rule: DesignCheckRule,
+  selector: z.string().max(500),
+  tag: z.string().max(40),
+  text: z.string().max(300).default(''),
+  ratio: z.number().finite().min(1).max(21).optional(),
+  need: z.union([z.literal(3), z.literal(4.5)]).optional(),
+  w: CheckPx.optional(),
+  h: CheckPx.optional(),
+  viewport: CheckPx.optional(),
+  by: CheckPx.optional(),
+});
+export type DesignCheckFinding = z.infer<typeof DesignCheckFinding>;
+export const PreviewCheckResult = z.object({
+  type: z.literal('oide-check-result'),
+  /** Echoes the `id` of the `oide-check` request it answers. */
+  id: z.number().int().nonnegative(),
+  page: z.string().max(500).default(''),
+  findings: z.array(DesignCheckFinding).max(MAX_DESIGN_CHECK_FINDINGS),
+  /** More problems than the cap: only the first 100 are listed. */
+  truncated: z.boolean().default(false),
+  /** The width the checks ran at (the frame's current width), and its height, in CSS pixels. */
+  viewport: z.object({ w: z.number().finite().positive(), h: z.number().finite().positive() }),
+});
+export type PreviewCheckResult = z.infer<typeof PreviewCheckResult>;
+
+/** A computed CSS value as the frame reports it: a bounded string, shown as text and never applied. */
+const CssValue = z.string().max(300).optional();
+const Px = z.number().finite();
+const BoxSides = z.object({ top: Px, right: Px, bottom: Px, left: Px });
+/**
+ * The subset of an element's computed style the Select tool reports (Design panel). Every value is
+ * the browser's computed string (`16px`, `rgb(122, 162, 247)`, `flex`), at most 300 characters.
+ */
+export const PreviewSelectStyle = z.object({
+  display: CssValue,
+  position: CssValue,
+  width: CssValue,
+  height: CssValue,
+  flexDirection: CssValue,
+  flexWrap: CssValue,
+  justifyContent: CssValue,
+  alignItems: CssValue,
+  gridTemplateColumns: CssValue,
+  gridTemplateRows: CssValue,
+  rowGap: CssValue,
+  columnGap: CssValue,
+  fontFamily: CssValue,
+  fontSize: CssValue,
+  fontWeight: CssValue,
+  lineHeight: CssValue,
+  letterSpacing: CssValue,
+  textAlign: CssValue,
+  color: CssValue,
+  backgroundColor: CssValue,
+  /** Only a gradient (`linear-gradient(…)`): image URLs are never reported. */
+  backgroundImage: CssValue,
+  borderStyle: CssValue,
+  borderColor: CssValue,
+  borderRadius: CssValue,
+  boxShadow: CssValue,
+  opacity: CssValue,
+});
+export type PreviewSelectStyle = z.infer<typeof PreviewSelectStyle>;
+/** One step of the selection's ancestor path (outermost first), for the Design panel's breadcrumb. */
+export const PreviewSelectCrumb = z.object({ tag: z.string().max(40), label: z.string().max(80).default('') });
+export type PreviewSelectCrumb = z.infer<typeof PreviewSelectCrumb>;
+/** Select tool: the frame selected an element (a click, or a step through the tree). */
+export const PreviewSelected = z.object({
+  type: z.literal('oide-selected'),
+  selector: z.string().max(500),
+  tag: z.string().max(40),
+  text: z.string().max(300).default(''),
+  page: z.string().max(500).default(''),
+  rect: PickRect,
+  viewport: z.object({ w: z.number().finite().positive(), h: z.number().finite().positive() }),
+  /** The box model, in CSS pixels. */
+  box: z.object({ margin: BoxSides, padding: BoxSides, border: BoxSides }),
+  style: PreviewSelectStyle,
+  /** Ancestors from the outermost (`body`) to the parent; at most 12. */
+  path: z.array(PreviewSelectCrumb).max(12).default([]),
+  /** Where Shift+Enter, Enter, Shift+Tab and Tab can go from here. */
+  nav: z.object({ parent: z.boolean(), child: z.boolean(), prev: z.boolean(), next: z.boolean() }),
+  /** Where the element comes from (ADR 0046), as on `oide-picked`; absent when the page carries no source map. */
+  src: z.string().max(600).optional(),
+  /** How many elements in the page share `src` (a React element made in a loop: editing it edits all). */
+  instances: z.number().int().positive().max(1_000_000).optional(),
+});
+export type PreviewSelected = z.infer<typeof PreviewSelected>;
+/**
+ * Select tool, Alt held over another element: the distances in CSS pixels from the selection to it
+ * (gaps when apart, insets when one holds the other); a side is missing when it has no distance.
+ */
+export const PreviewMeasure = z.object({
+  type: z.literal('oide-measure'),
+  tag: z.string().max(40),
+  distances: z.object({ top: Px.nonnegative().optional(), right: Px.nonnegative().optional(), bottom: Px.nonnegative().optional(), left: Px.nonnegative().optional() }),
+});
+export type PreviewMeasure = z.infer<typeof PreviewMeasure>;
+/** The tools of a design's Preview toolbar. */
+export const PreviewTool = z.enum(['select', 'comment']);
+export type PreviewTool = z.infer<typeof PreviewTool>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
-  /** Esc pressed inside the frame while picking. */
+  /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
+  PreviewCheckResult,
+  /** Esc pressed inside the frame while picking or selecting. */
   z.object({ type: z.literal('oide-pick-cancel') }),
   /** The picker loaded (sent on each page load, so the screen re-sends the pick mode and the pins). */
   z.object({
@@ -528,6 +730,12 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
     /** Whether the page carries the source map (ADR 0046); `too-large` pages are served without it, so direct editing is off. */
     map: PreviewSourceMap.optional(),
   }),
+  PreviewSelected,
+  PreviewMeasure,
+  /** Alt released, or the pointer left the element measured to. */
+  z.object({ type: z.literal('oide-measure-end') }),
+  /** V or C pressed inside the frame while a tool is on: switch to that tool. */
+  z.object({ type: z.literal('oide-tool'), tool: PreviewTool }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 

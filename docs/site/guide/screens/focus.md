@@ -41,7 +41,9 @@ deny. The answer goes to that exact request and only once.
 
 Enter (or Ctrl/Cmd+Enter) sends, Shift+Enter adds a line, Shift+Tab switches the permission mode.
 Type `/` for the CLI's slash commands (from the CLI itself; `/compact` always asks first). **Attach
-artifact** adds a local artifact to the message. Messages typed while viewing a subagent go to the
+artifact** adds a local artifact to the message. **Sketch** (the pencil) opens a canvas: draw what you
+mean and **Attach sketch** adds it as an image (see
+[Sketch what should change](/guide/screens/artifacts#sketch-what-should-change)). Messages typed while viewing a subagent go to the
 lead, prefixed with the subagent's name. The composer is disabled while the agent is queued.
 
 ## Inspector

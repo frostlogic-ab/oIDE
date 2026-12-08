@@ -203,6 +203,23 @@ describe('commands', () => {
     ]);
   });
 
+  it('design rules: the kind of source and whether it is the project default, never the path', () => {
+    const { o, events } = make();
+    o.command('artifacts.setDesignRules', { id: 'd1', rules: { source: 'project_file', path: 'docs/secret-plan.md' } }, {});
+    o.command('artifacts.setDesignRules', { id: 'd1', rules: { source: 'none' } }, {});
+    // Back to the project default: not a choice of rules.
+    o.command('artifacts.setDesignRules', { id: 'd1', rules: null }, {});
+    o.command('settings.saveProjectDesignRules', { projectId: 'p1', rules: { source: 'artifact', artifactId: 'doc-1' } }, { ok: true });
+    o.command('settings.saveProjectDesignRules', { projectId: 'p1', rules: null }, { ok: true });
+    expect(events).toEqual([
+      { name: 'artifact_design_rules_set', props: { source: 'project_file', project_default: false } },
+      { name: 'artifact_design_rules_set', props: { source: 'none', project_default: false } },
+      { name: 'artifact_design_rules_set', props: { source: 'artifact', project_default: true } },
+      { name: 'artifact_design_rules_set', props: { source: 'none', project_default: true } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret-plan|doc-1|d1|p1/);
+  });
+
   it('quick open: one event per run of keystrokes, with the last result count bucketed', async () => {
     const { o, events } = make();
     for (const n of [120, 40, 3])
@@ -534,6 +551,19 @@ describe('archived agents and the PR lifecycle', () => {
       { name: 'board_card_approved', props: { via: 'button', cards: '1' } },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|c_other|b1/);
+  });
+
+  it('board_design_linked says link or unlink, never the card or the design', () => {
+    const { o, events } = make();
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'link_artifact', cardId: 'c_secret', artifactId: 'design-secret' }] }, {});
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'unlink_artifact', cardId: 'c_secret', artifactId: 'design-secret' }] }, {});
+    expect(events).toEqual([
+      { name: 'board_changed', props: { by: 'user', area: 'design_link', ops: '1' } },
+      { name: 'board_design_linked', props: { action: 'link', by: 'user' } },
+      { name: 'board_changed', props: { by: 'user', area: 'design_link', ops: '1' } },
+      { name: 'board_design_linked', props: { action: 'unlink', by: 'user' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret|b1/);
   });
 
   it('board_card_images_added counts the images a save carries, never their names or bytes', () => {

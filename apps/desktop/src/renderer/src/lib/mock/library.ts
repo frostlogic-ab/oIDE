@@ -35,6 +35,9 @@ import {
   parseBoard,
   serializeBoard,
   designEntryFor,
+  designRulesFileName,
+  effectiveDesignRules,
+  type DesignRulesSource,
   inferKindFromContent,
   isDesignContent,
   isImportStubContent,
@@ -207,7 +210,7 @@ const BACKLOG_BOARD = (() => {
   const ops = [
     { op: 'add_card', title: 'Database backups with point-in-time restore', column: 'Proposed', props: { Priority: 'P0', Effort: 'M', Type: 'Build' } },
     { op: 'add_card', title: 'Envelope auto-approval fails open on three failed reads', column: 'Proposed', props: { Priority: 'P1', Effort: 'S', Type: 'Fix' } },
-    { op: 'add_card', title: 'Create virtual metric dialog: label Formula and Sampling rate', column: 'Approved', props: { Priority: 'P2', Effort: 'S', Type: 'Fix' }, body: '## Why\n\nThe dialog mixes two fields.\n\n## Acceptance criteria\n\n- [ ] Labels read Formula and Sampling rate\n- [ ] Tab leaves Formula' },
+    { op: 'add_card', title: 'Create virtual metric dialog: label Formula and Sampling rate', column: 'Approved', props: { Priority: 'P2', Effort: 'S', Type: 'Fix' }, designs: ['art-main-v2'], body: '## Why\n\nThe dialog mixes two fields.\n\n## Acceptance criteria\n\n- [ ] Labels read Formula and Sampling rate\n- [ ] Tab leaves Formula' },
     { op: 'add_card', title: 'Split oversized files and merge copy-pasted UI code', column: 'In progress', props: { Priority: 'P2', Effort: 'L', Type: 'Tech debt' } },
     { op: 'add_card', title: 'Tenant language and data storage live only on the Tenants page', column: 'In review', props: { Priority: 'P2', Effort: 'S', Type: 'Improve' } },
     { op: 'add_card', title: 'Signed-in users get 502 Bad Gateway: proxy header limit too small', column: 'Shipped', props: { Priority: 'P0', Effort: 'M', Type: 'Fix' } },
@@ -654,6 +657,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     ['docs-site', { allow: [], ask: [], deny: [] }],
   ]);
   const projectHumanPaths = new Map<string, string[]>([['billing-api', ['src/billing/**', 'migrations/']]]);
+  /** Design rules (artifacts.md › Design rules): each project's default and the Markdown files the picker offers. */
+  const projectDesignRules = new Map<string, DesignRulesSource>([['oide', { source: 'project_file', path: 'docs/wiki/pages/design-system.md' }]]);
+  const MOCK_MARKDOWN = ['README.md', 'CLAUDE.md', 'docs/wiki/index.md', 'docs/wiki/pages/design-system.md', 'docs/wiki/pages/artifacts.md'];
+  const rulesLabel = (r: DesignRulesSource) => (r.source === 'project_file' ? designRulesFileName(r.path) : (artifacts.get(r.artifactId)?.meta.title ?? 'a deleted doc'));
   const authorized = new Set<string>(['custom-team-wiki']);
 
   const changedExt = () => ctx.emit('extensions.changed', installed);
@@ -765,6 +772,38 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     if (!committedVersion.has(meta.id)) committedVersion.set(meta.id, meta.version);
     return { committable: true, changes: Math.max(0, meta.version - committedVersion.get(meta.id)!), folder: `.oide/artifacts/${meta.slug}`, branch: 'main' };
   };
+  /** Screenshots the mock's design agents "captured" (agents.capture), by agent and evidence id. */
+  const captures = new Map<string, string>();
+  /**
+   * A placeholder for a capture, drawn on a canvas and labelled as one: the browser mock cannot render a
+   * design, so it never pretends to (a real capture is covered by e2e/artifact-capture.spec.ts). Undefined
+   * where there is no canvas (jsdom).
+   */
+  const mockCapture = (agentId: string): string | undefined => {
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+    const g = canvas?.getContext('2d');
+    if (!canvas || !g) return undefined;
+    canvas.width = 390;
+    canvas.height = 844;
+    g.fillStyle = '#15181D';
+    g.fillRect(0, 0, 390, 844);
+    g.strokeStyle = '#F2C078';
+    g.setLineDash([10, 8]);
+    g.lineWidth = 4;
+    g.strokeRect(12, 12, 366, 820);
+    g.fillStyle = '#F2C078';
+    g.font = '700 28px Inter, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('MOCK CAPTURE', 195, 380);
+    g.fillStyle = '#C9CED6';
+    g.font = '16px Inter, sans-serif';
+    g.fillText('Browser mock: not a render', 195, 420);
+    g.fillText('of the design. The desktop app', 195, 446);
+    g.fillText('shows the real page here.', 195, 472);
+    const id = `ev-${Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
+    captures.set(`${agentId}/${id}`, canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''));
+    return id;
+  };
   const runArtifactAgent = (a: MockArtifact, agentId: string, text: string) => {
     const said = text.replace(/\s+/g, ' ').trim().slice(0, 80);
     /** The version the agent read (artifacts_read) as it started: like main, a whole write only goes on from it. */
@@ -801,6 +840,33 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'ready-for-review', lastMessage: report, updatedAt: Date.now() });
     }, 3200);
   };
+
+  /**
+   * `?conversations=design` (dev screenshots of the transcript row only): a scripted conversation on the oIDE site whose
+   * artifact_capture result is a labelled placeholder (mockCapture), never a render of the design. Off in normal mock runs.
+   */
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('conversations') === 'design' && artifacts.has('art-site')) {
+    const agentId = 'conv-design';
+    const now = Date.now();
+    const ask = 'Make the hero two columns and check it on mobile';
+    addConversation('art-site', agentId);
+    const report = 'Scripted mock conversation: the image above is a placeholder, not a capture of the design.';
+    ctx.putAgent?.(
+      AgentSummary.parse({ id: agentId, projectId: 'docs-site', title: ask, status: 'ready-for-review', mode: 'acceptEdits', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-site', lastMessage: report, contextUsed: 32_000, createdAt: now - 60_000, updatedAt: now }),
+    );
+    const shot = mockCapture(agentId);
+    ctx.addEvents?.(agentId, [
+      { type: 'user-text', text: ask },
+      { type: 'assistant-text', text: "I'll put the hero copy and the screenshot side by side, then check it at phone width." },
+      { type: 'tool-use', toolUseId: 'tu-d1', name: 'mcp__oide__artifacts_write', input: { id: 'art-site', edits: [{ path: 'site.css', oldString: '.hero {', newString: '.hero { display: grid; grid-template-columns: 1fr 1fr;' }] } },
+      { type: 'tool-result', toolUseId: 'tu-d1', isError: false, content: '{"ok":true,"version":3}' },
+      { type: 'tool-use', toolUseId: 'tu-d2', name: 'mcp__oide__artifact_capture', input: { width: 390, fullPage: true } },
+      shot
+        ? { type: 'tool-result', toolUseId: 'tu-d2', isError: false, content: `${JSON.stringify({ ok: true, id: shot, width: 390, height: 844 })}\n[image]` }
+        : { type: 'tool-result', toolUseId: 'tu-d2', isError: true, content: 'Capturing designs is not available here.' },
+      { type: 'assistant-text', text: report },
+    ]);
+  }
 
   /**
    * Plan with an agent, simulated: a planning agent (`boardPlan`) that, a moment later, adds two cards with
@@ -874,6 +940,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       runPlanningAgent(a, agentId, goal);
       return summary;
     },
+    'agents.capture': ({ agentId, id }) => {
+      const data = captures.get(`${agentId}/${id}`) ?? fail('not_found', 'This screenshot is no longer available.');
+      return { mediaType: 'image/png' as const, dataBase64: data, width: 390, height: 844 };
+    },
     'artifacts.startAgent': ({ id, projectId, text, mode, model }) => {
       const a = getArt(id);
       roomForConversation(id);
@@ -918,6 +988,19 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
+    'artifacts.designCards': ({ id }) => {
+      getArt(id);
+      const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+      for (const a of artifacts.values()) {
+        if (a.meta.kind !== 'board' || a.meta.version === 0) continue;
+        try {
+          for (const c of parseBoard(a.content).cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title });
+        } catch {
+          // not a board that reads
+        }
+      }
+      return out.slice(0, 50);
+    },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {
       const a = getArt(id);
@@ -955,6 +1038,33 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'renamed', version: a.meta.version });
       return a.meta;
     },
+    'artifacts.designRules': ({ id }) => {
+      const a = getArt(id);
+      const projectDefault = a.meta.kind === 'design' && a.meta.projectId ? projectDesignRules.get(a.meta.projectId) : undefined;
+      const own = a.meta.kind === 'design' ? a.meta.designRules : undefined;
+      const eff = a.meta.kind === 'design' ? effectiveDesignRules(own, projectDefault) : undefined;
+      return {
+        hasProject: !!a.meta.projectId,
+        ...(own ? { own } : {}),
+        ...(projectDefault ? { projectDefault } : {}),
+        ...(eff ? { effective: { ...eff, label: rulesLabel(eff.rules) } } : {}),
+      };
+    },
+    'artifacts.setDesignRules': ({ id, rules }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'design') fail('invalid_input', 'Only designs have design rules.');
+      if (rules?.source === 'project_file' && !MOCK_MARKDOWN.includes(rules.path)) fail('invalid_input', `"${rules.path}" is not a file in the project.`);
+      const { designRules: _old, ...rest } = a.meta;
+      void _old;
+      a.meta = { ...rest, ...(rules ? { designRules: rules } : {}), updatedAt: Date.now() };
+      ctx.emit('artifacts.changed', { id, change: 'settings', version: a.meta.version });
+      return a.meta;
+    },
+    'artifacts.designRulesOptions': ({ projectId, repoOnly }) => ({
+      docs: [...artifacts.values()].filter((x) => x.meta.kind === 'doc' && (!repoOnly || (x.meta.location === 'repo' && x.meta.projectId === projectId))).map((x) => ({ id: x.meta.id, title: x.meta.title })),
+      files: projectId ? [...MOCK_MARKDOWN] : [],
+      truncated: false,
+    }),
     'artifacts.boardApply': ({ id, ops, seen, images }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a board.`);
@@ -1396,6 +1506,17 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'settings.saveProjectConfig': ({ projectId, humanPaths }) => {
       if (!projects.find((x) => x.id === projectId)?.trusted) fail('forbidden', 'Trust this project before changing its .oide/config.json');
       projectHumanPaths.set(projectId, [...humanPaths]);
+      return { ok: true as const };
+    },
+    'settings.projectDesignRules': ({ projectId }) => {
+      const rules = projectDesignRules.get(projectId);
+      const trusted = projects.find((x) => x.id === projectId)?.trusted ?? false;
+      return rules ? { trusted, rules, label: rulesLabel(rules) } : { trusted };
+    },
+    'settings.saveProjectDesignRules': ({ projectId, rules }) => {
+      if (!projects.find((x) => x.id === projectId)?.trusted) fail('forbidden', 'Trust this project before changing its .oide/config.json');
+      if (rules) projectDesignRules.set(projectId, rules);
+      else projectDesignRules.delete(projectId);
       return { ok: true as const };
     },
     'cli.openSignIn': () => ({ terminalId: 'term-signin' }),
