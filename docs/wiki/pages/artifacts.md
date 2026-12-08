@@ -271,7 +271,8 @@ that is gone (boards keep only their newest). `resolveArtifactRequest` answers `
 through `fileInsideFolder` on the snapshot's real folder with `noLinks` (a link or junction in any
 component is refused, even one that stays inside). The `.versions` segment is never reachable from a
 request path. Same host, so the same `cspFor(id)`; HTML pages get the network reporter and picker, and
-a React version's `index.html` is the generated page of its own source. Relative links resolve inside
+a React version's `index.html` is the generated page of its own source. A past version is read-only, so
+it carries no source map (`data-oide-map="off"`, ADR 0046). Relative links resolve inside
 the same snapshot; a root-absolute link (`/site.css`) reaches the current version, as on any page.
 
 **Point-and-comment picker** ([ADR 0017](../../adr/0017-artifact-agents.md)): every HTML page served
