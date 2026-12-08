@@ -2,6 +2,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   artifactConversationCapMessage,
   boardPlanBrief,
+  type BoardPlanCoveredCard,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
   countBucket,
@@ -68,6 +69,8 @@ export interface ArtifactAgentDeps {
   plan?: {
     readBoard(id: string): Promise<{ board: KanbanBoard }>;
     projectPath(projectId: string): string | undefined;
+    /** The cards that link a design (its "On cards"): Plan the build's "Plan only what's not covered". */
+    designCards?(id: string): Promise<BoardPlanCoveredCard[]>;
   };
   /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
   repo?: {
@@ -237,6 +240,11 @@ export class ArtifactAgentService {
         if (a.kind === 'design') designs.push({ id: a.id, title: a.title });
       } else throw new IpcError('Give files of the project or artifacts: the planning agent does not browse.', 'invalid_input');
     }
+    // "Plan only what's not covered": the cards that already link the designs go in the brief.
+    const covered: { designTitle: string; cards: BoardPlanCoveredCard[] }[] = [];
+    if (input.covered === 'missing' && plan.designCards) {
+      for (const d of designs) covered.push({ designTitle: d.title, cards: await plan.designCards(d.id).catch(() => []) });
+    }
     const defaults = await this.d.defaults(projectId);
     // Never Bypass: the planning agent's writes are board cards, and Auto already adds them without asking.
     const wanted = input.mode ?? defaults.mode;
@@ -247,7 +255,7 @@ export class ArtifactAgentService {
     const [agent] = await this.d.spawn({
       projectId,
       title: boardPlanTitle(input.goal),
-      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath, images, designs }),
+      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath, images, designs, covered }),
       workIn: 'artifact-folder',
       artifactId: meta.id,
       boardPlan: true,
@@ -264,6 +272,7 @@ export class ArtifactAgentService {
       source: input.source ?? 'header',
       images: countBucket(images),
       alongside: countBucket(live.length),
+      covered: input.covered ?? 'none',
     });
     return agent;
   }

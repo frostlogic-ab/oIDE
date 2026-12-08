@@ -71,13 +71,15 @@ describe('telemetry catalogue', () => {
   });
 
   it('board_plan_started says where Plan with an agent was opened (header or the Agent panel), how many screenshots came and how many conversations it started alongside, from main only', () => {
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', goal: 'Add SSO' })).toEqual({
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', covered: 'none', goal: 'Add SSO' })).toEqual({
       name: 'board_plan_started',
-      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0' },
+      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0', covered: 'none' },
     });
-    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5' })).not.toBeNull();
-    // A design's Plan the build… (screen-artifacts.md › Plan the build).
-    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5', covered: 'none' })).not.toBeNull();
+    // A design's Plan the build… (screen-artifacts.md › Plan the build), planned again while already on cards.
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', covered: 'missing' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', covered: 'some' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0' })).toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0' })).toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0' })).toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0' })).toBeNull();

@@ -134,11 +134,43 @@ function designsLine(designs: readonly { id: string; title: string }[]): string 
   return `The goal's context has ${one ? 'a design' : 'designs'}: ${list}. Set designs on every card that builds part of ${one ? 'it' : 'one'} (add_card with designs: [the artifact id], or update_card), so the agent that builds the card gets the design as context.`;
 }
 
+/** A card that already links a design in the goal's context (`artifacts.designCards`). */
+export interface BoardPlanCoveredCard {
+  boardId: string;
+  boardTitle: string;
+  cardId: string;
+  cardTitle: string;
+  column: string;
+  done: boolean;
+}
+
+/**
+ * The brief's section when the person chose "Plan only what's not covered" in a design's Plan the build…
+ * (screen-artifacts.md › Plan the build): the cards that already link each design, so the planner adds
+ * only what they miss instead of planning the whole design again.
+ */
+function coveredSection(covered: readonly { designTitle: string; cards: readonly BoardPlanCoveredCard[] }[]): string[] {
+  const out = ['## Already on cards', ''];
+  for (const { designTitle, cards } of covered) {
+    if (!cards.length) continue;
+    const done = cards.filter((c) => c.done).length;
+    out.push(`The design "${designTitle}" is already on ${cards.length === 1 ? 'this card' : `these ${cards.length} cards`} (${done} of ${cards.length} done):`, '');
+    for (const c of cards) out.push(`- "${c.cardTitle}" (card id ${c.cardId} on the board "${c.boardTitle}", board id ${c.boardId}; ${c.column ? `in ${c.column}` : 'no column'}${c.done ? ', done' : ''})`);
+    out.push('');
+  }
+  out.push(
+    'Plan only what these cards do not cover: never add a card that repeats one, whatever column it is in. Read a card with board_read when its title is not enough to tell. A new card may wait for one of them (blockedBy, on the same board). If they cover all of the design, add no cards and say so.',
+    '',
+  );
+  return out;
+}
+
 /**
  * The first message of a planning agent, built by main from the person's goal and the board as it is.
  * `projectPath`: the folder it reads (read-only). `images`: how many images the person attached to the
  * goal (they travel with this message). `designs`: the designs in the goal's context, which the cards
- * that build them link. Its context chips (files, docs) follow it, as for any agent.
+ * that build them link. `covered`: the cards that already link them, when the person asked to plan only
+ * what those don't cover. Its context chips (files, docs) follow it, as for any agent.
  */
 export function boardPlanBrief(input: {
   board: KanbanBoard;
@@ -148,6 +180,7 @@ export function boardPlanBrief(input: {
   projectPath: string;
   images?: number;
   designs?: readonly { id: string; title: string }[];
+  covered?: readonly { designTitle: string; cards: readonly BoardPlanCoveredCard[] }[];
 }): string {
   const { board, boardId } = input;
   const column = boardPlanColumn(board);
@@ -168,6 +201,7 @@ export function boardPlanBrief(input: {
     '',
     ...(input.images ? [imagesLine(input.images), ''] : []),
     ...(input.designs?.length ? [designsLine(input.designs), ''] : []),
+    ...(input.covered?.some((d) => d.cards.length) ? coveredSection(input.covered) : []),
     '## How to plan',
     '',
     `1. Read the board with oIDE's board_read tool ${read}: its columns, properties and the cards already on it. Do not plan work that is already a card; a new card may wait for one that is there.`,
