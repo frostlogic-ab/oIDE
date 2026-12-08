@@ -343,7 +343,10 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   declares --brand-blue in styles.css". **Make variable** writes it as one version (`makeVariablePlan`):
   every counted use replaced, the variable declared once in the main stylesheet (in an unconditional
   `:root`, never only under `@media`; the one with a `:root` already, else the one the entry links, else the first), and in the `<style>` of a page with
-  uses that does not link it (a design without a stylesheet: each page that uses the colour). A React
+  uses that does not link it (a design without a stylesheet: each page that uses the colour). Another
+  stylesheet with uses gets its own declaration when some page loads it without the declaring sheet.
+  An `.svg` file with uses is its own document: it gets the declaration in a `<style>` inside its
+  `<svg>` element, so it stays well-formed XML. A React
   design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
   styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
   request goes to the Feedback tray for its agent.

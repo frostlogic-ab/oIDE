@@ -1176,6 +1176,16 @@ function declareIn(f: StyleFile, name: string, value: string): string {
     return `${f.text.slice(0, at)}\n${indent}${decl}${f.text.slice(at)}`;
   }
   if (SHEET_FILE.test(f.path)) return `:root {\n  ${decl}\n}\n\n${f.text}`;
+  // An SVG is its own document (an <img> does not see the page's variables) and XML has one root
+  // element: the declaration goes in a <style> inside <svg>, where `:root` is the <svg> element.
+  if (/\.svg$/i.test(f.path)) {
+    const svg = /<svg\b[^>]*>/i.exec(f.text);
+    if (!svg) return f.text;
+    if (svg[0].endsWith('/>')) return `${f.text.slice(0, svg.index)}${svg[0].slice(0, -2).trimEnd()}><style>:root { ${decl} }</style></svg>${f.text.slice(svg.index + svg[0].length)}`;
+    const style = /<style\b[^>]*>/i.exec(f.text.slice(svg.index));
+    const at = style ? svg.index + style.index + style[0].length : svg.index + svg[0].length;
+    return `${f.text.slice(0, at)}${style ? `\n:root { ${decl} }\n` : `<style>:root { ${decl} }</style>`}${f.text.slice(at)}`;
+  }
   const style = /<style\b[^>]*>/i.exec(f.text);
   if (style) {
     const at = style.index + style[0].length;
@@ -1229,9 +1239,13 @@ export function makeVariablePlan(files: readonly StyleFile[], entry: string, key
   };
   if (sheet) {
     declare(sheet.path);
+    const pages = files.filter((f) => /\.html?$/i.test(f.path));
     for (const path of byPath.keys()) {
       const f = files.find((x) => x.path === path)!;
+      // A page (or an SVG, its own document) that does not load the declaring sheet declares it itself.
       if (MARKUP_FILE.test(path) && !linkedSheets(f).includes(sheet.path)) declare(path);
+      // Another stylesheet: declared in it too when some page loads it without the declaring sheet.
+      else if (SHEET_FILE.test(path) && path !== sheet.path && pages.some((p) => linkedSheets(p).includes(path) && !linkedSheets(p).includes(sheet.path))) declare(path);
     }
   } else {
     const rootedFiles = files.filter((f) => !SHEET_FILE.test(f.path) && parseFile(f).roots.length);

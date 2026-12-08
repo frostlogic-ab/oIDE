@@ -588,6 +588,39 @@ describe('styles and variables', () => {
     expect(plan.files[0]!.text).toContain('linear-gradient(var(--paper), #000)');
   });
 
+  it('an SVG with uses declares the variable inside its own <svg> element, so it stays one well-formed document', () => {
+    const page = { path: 'index.html', text: '<link rel="stylesheet" href="styles.css"><img src="logo.svg">' };
+    const sheet = { path: 'styles.css', text: ':root{--a:#111}' };
+    const logo = { path: 'logo.svg', text: '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:#222222" d="M0 0h1v1z"/></svg>' };
+    const plan = makeVariablePlan([page, sheet, logo], 'index.html', '#222222', '--ink');
+    expect(plan.replaced).toBe(1);
+    expect(plan.declaredIn).toEqual(['styles.css', 'logo.svg']);
+    const svg = plan.files.find((f) => f.path === 'logo.svg')!.text;
+    expect(svg).toBe('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><style>:root { --ink: #222222; }</style><path style="fill:var(--ink)" d="M0 0h1v1z"/></svg>');
+    // One root element: nothing before <svg> but the prolog, nothing after </svg>.
+    expect(svg.replace(/^<\?xml[^>]*\?>\s*/, '')).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
+    // No stylesheet at all, an existing <style>, and a self-closing <svg/>.
+    const styled = { path: 'a.svg', text: '<svg><style>circle{fill:#222222}</style><circle/></svg>' };
+    const bare = { path: 'b.svg', text: '<svg style="color:#222222"/>' };
+    const only = makeVariablePlan([styled, bare], 'a.svg', '#222222', '--ink');
+    expect(only.files.map((f) => f.text)).toEqual(['<svg><style>\n:root { --ink: #222222; }\ncircle{fill:var(--ink)}</style><circle/></svg>', '<svg style="color:var(--ink)"><style>:root { --ink: #222222; }</style></svg>']);
+  });
+
+  it('a stylesheet loaded by a page that does not load the declaring sheet declares the variable too', () => {
+    const files = [
+      { path: 'index.html', text: '<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="shared.css">' },
+      { path: 'about.html', text: '<link rel="stylesheet" href="b.css">' },
+      { path: 'a.css', text: ':root{--x:#111} h1{color:#222222}' },
+      { path: 'b.css', text: 'h2{color:#222222}' },
+      { path: 'shared.css', text: 'h3{color:#222222}' },
+    ];
+    const plan = makeVariablePlan(files, 'index.html', '#222222', '--ink');
+    expect(plan.replaced).toBe(3);
+    // shared.css is only loaded next to a.css: one declaration there is enough.
+    expect(plan.declaredIn).toEqual(['a.css', 'b.css']);
+    expect(plan.files.find((f) => f.path === 'b.css')!.text).toBe(':root {\n  --ink: #222222;\n}\n\nh2{color:var(--ink)}');
+  });
+
   it("a React design declares a new variable in its component's :root, never in a stylesheet it does not load", () => {
     const files = [
       { path: 'App.jsx', text: 'export default () => <style>{`:root{--a:#fff} .x{color:#222222}`}</style>;' },
