@@ -14,6 +14,8 @@ import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protoco
 export interface WebMarker {
   token: string;
   platform: string;
+  /** The server renders a design's Export › PNG / PDF (it has a headless Chromium; `data-export`). */
+  designExport: boolean;
 }
 
 /** The marker the web server puts in index.html, or null (desktop, the dev mock). */
@@ -21,7 +23,7 @@ export function readWebMarker(doc: Document = document): WebMarker | null {
   const meta = doc.querySelector<HTMLMetaElement>('meta[name="oide-web"]');
   const token = meta?.content;
   if (!meta || !token) return null;
-  return { token, platform: meta.dataset.platform || 'linux' };
+  return { token, platform: meta.dataset.platform || 'linux', designExport: meta.dataset.export === '1' };
 }
 
 /** While the stream is closed for good (server restarted: old token, or proxy error), poll this often for the server. */
@@ -194,6 +196,7 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
 }
 
 let active = false;
+let designExport = false;
 let connection: WebConnectionState = 'connecting';
 const connectionListeners = new Set<(s: WebConnectionState) => void>();
 
@@ -212,6 +215,11 @@ export function isWebMode(): boolean {
   return active;
 }
 
+/** Web mode with a server that renders a design's Export › PNG / PDF as a download. */
+export function webDesignExport(): boolean {
+  return active && designExport;
+}
+
 /** main.tsx: in a page served by the oIDE web server (no preload), install the web bridge. */
 export function installWebBridge(): boolean {
   if (typeof window === 'undefined' || window.oide) return false;
@@ -224,5 +232,6 @@ export function installWebBridge(): boolean {
     },
   });
   active = true;
+  designExport = marker.designExport;
   return true;
 }

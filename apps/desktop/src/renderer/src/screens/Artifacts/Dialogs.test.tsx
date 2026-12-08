@@ -112,7 +112,7 @@ describe('NewArtifactDialog scrim dismissal', () => {
 
   it('keeps the dialog open on a scrim click after a link is typed', () => {
     const { onClose } = setup();
-    fireEvent.click(screen.getByRole('button', { name: 'A claude.ai link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'A claude.ai or Figma link' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Link' }), { target: { value: 'https://claude.ai/public/artifacts/abc' } });
     fireEvent.mouseDown(scrim());
     expect(onClose).not.toHaveBeenCalled();

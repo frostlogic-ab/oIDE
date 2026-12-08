@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignEdit, DesignEditsResult, DESIGN_EDIT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignEdit, DesignEditsResult, DESIGN_EDIT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -1035,7 +1035,11 @@ export const Commands = {
    * shows; `clipboard` puts the PNG on the clipboard; `files` copies every file of the current version
    * into a new folder inside the one the user picks in the native folder dialog (an existing name gets a
    * suffix, nothing is overwritten). The renderer never gives a path: the input is strict, so one is
-   * refused. Desktop only (`unavailable` in web mode). `cancelled`: the user closed the dialog.
+   * refused. `cancelled`: the user closed the dialog.
+   * Web mode (ADR 0025 amendment 2026-12-08): no save dialog or clipboard on a server, so `png` and `pdf`
+   * answer `download` (the file's base name, its type and its bytes as base64, at most
+   * ARTIFACT_EXPORT_LIMITS.downloadBytes) for the browser to download, when the server has a headless
+   * Chromium to render in; `clipboard` is `unavailable` there, and so is everything but `files` without one.
    */
   'artifacts.export': cmd(
     z
@@ -1053,13 +1057,22 @@ export const Commands = {
       z.object({ status: z.literal('saved'), name: z.string().max(260), files: z.number().int().nonnegative().optional() }),
       z.object({ status: z.literal('copied') }),
       z.object({ status: z.literal('cancelled') }),
+      z.object({
+        status: z.literal('download'),
+        name: z.string().max(260),
+        mime: ArtifactExportMime,
+        data: z
+          .string()
+          .max(Math.ceil(ARTIFACT_EXPORT_LIMITS.downloadBytes / 3) * 4)
+          .regex(/^[A-Za-z0-9+/]*={0,2}$/),
+      }),
     ]),
   ),
   /**
-   * New artifact from a link (ADR 0014). Main never downloads it: it creates the artifact at version 0
+   * New artifact from a claude.ai or Figma frame link (ADR 0014, ADR 0047). Main never downloads it: it creates the artifact at version 0
    * with `retrieval.status: 'retrieving'` and starts an agent in `projectId` (queued behind Max running)
    * that reads the link with the user's `claude` CLI and hands the files back over MCP. The link is
-   * checked with `classifyClaudeLink` first (`invalid_input`, reason `bad_link`).
+   * checked with `classifyDesignLink` first (`invalid_input`, reason `bad_link`).
    */
   'artifacts.importLink': cmd(
     z.object({

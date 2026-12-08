@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyClaudeLink,
+  classifyDesignLink,
+  classifyFigmaLink,
+  designLinkSource,
+  FIGMA_NEEDS_FRAME,
   designEntryFor,
   inferKindFromContent,
   isDesignContent,
@@ -158,6 +162,45 @@ describe('artifact import helpers', () => {
     const t0 = performance.now();
     expect(no('https://claude.ai/artifact/' + '-'.repeat(1900) + 'x')).toBeTruthy();
     expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('classifies Figma frame links (ADR 0047): a frame, on figma.com, with no credentials', () => {
+    const frame = 'https://www.figma.com/design/AbCdEf0123456789xyz/Marketing-site?node-id=12-345&t=k3y';
+    expect(classifyFigmaLink(frame)).toEqual({ ok: true, type: 'figma', url: frame, fileKey: 'AbCdEf0123456789xyz', nodeId: '12-345' });
+    expect(classifyDesignLink(frame)).toEqual({ ok: true, source: 'figma', type: 'figma', url: frame, fileKey: 'AbCdEf0123456789xyz', nodeId: '12-345' });
+    // Older /file/ links, a node id with a colon, and the bare host (stored as www.figma.com).
+    expect(classifyDesignLink('https://www.figma.com/file/AbCdEf0123456789xyz/Site?node-id=1%3A2')).toMatchObject({ ok: true, source: 'figma', nodeId: '1:2' });
+    expect(classifyDesignLink('https://figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatchObject({ ok: true, url: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2' });
+    const no = (raw: string) => {
+      const r = classifyDesignLink(raw);
+      return r.ok ? '' : r.reason;
+    };
+    // A whole file: how to copy a frame's link.
+    expect(no('https://www.figma.com/design/AbCdEf0123456789xyz/Marketing-site')).toBe(FIGMA_NEEDS_FRAME);
+    expect(no('https://www.figma.com/file/AbCdEf0123456789xyz/Marketing-site?t=abc')).toBe(FIGMA_NEEDS_FRAME);
+    expect(FIGMA_NEEDS_FRAME).toBe('Copy a link to a frame: right-click it › Copy link.');
+    // Credentials in the link.
+    expect(no('https://user:pass@www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/user name or password/);
+    // Look-alike hosts, http, another port: not Figma.
+    expect(no('https://www.figma.com.evil.io/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/claude.ai or figma.com/);
+    expect(no('https://evilfigma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/claude.ai or figma.com/);
+    expect(no('https://www-figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/claude.ai or figma.com/);
+    expect(no('https://embed.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/claude.ai or figma.com/);
+    expect(no('https://figma.co/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/claude.ai or figma.com/);
+    expect(no('http://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/https/);
+    expect(no('https://www.figma.com:8443/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/https links on figma.com/);
+    // Not a design: a prototype, community page or a bad key or node id.
+    expect(no('https://www.figma.com/proto/AbCdEf0123456789xyz/Site?node-id=1-2')).toMatch(/isn't a link to a Figma design/);
+    expect(no('https://www.figma.com/community/file/123')).toMatch(/isn't a link to a Figma design/);
+    expect(no('https://www.figma.com/design/../Site?node-id=1-2')).toMatch(/isn't a link to a Figma design/);
+    expect(no('https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=%3Cscript%3E')).toMatch(/node-id/);
+    // claude.ai links still pass, with their source.
+    expect(classifyDesignLink('https://claude.ai/design/p/0f8fad5b-d9cb-469f-a165-70867728950e')).toMatchObject({ ok: true, source: 'claude', type: 'design' });
+    expect(no('https://claude.ai/chat/0f8fad5b-d9cb-469f-a165-70867728950e')).toMatch(/chat link/);
+    expect(no('https://example.com/x')).toMatch(/claude.ai or figma.com/);
+    expect(designLinkSource('https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toBe('figma');
+    expect(designLinkSource('https://claude.ai/artifact/x')).toBe('claude');
+    expect(designLinkSource('https://www.figma.com.evil.io/design/x')).toBeUndefined();
   });
 
   it('artifacts.import refuses a link alone at the IPC boundary', () => {

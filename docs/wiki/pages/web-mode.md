@@ -36,6 +36,8 @@ Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oID
 | `OIDE_WEB_BROWSE_ROOT` | `/workspace` | Folder the server-side pickers may not leave (symlinks resolved). `/` opens the whole container, including the home folder with the Claude Code sign-in. |
 | `OIDE_INSTALL_CLAUDE_CLI` / `OIDE_CLAUDE_CLI_VERSION` | `true` / `latest` | Build args: install `@anthropic-ai/claude-code` from npm, unmodified. |
 | `OIDE_INSTALL_GH` | `false` | Build arg: install the GitHub CLI (pull requests). |
+| `OIDE_INSTALL_CHROMIUM` | `true` | Build arg: install Debian's `chromium` (and fonts, about 300 MB) so a design's Export downloads a PNG or PDF ([Design export](#design-export)). `false`: Export stays hidden. |
+| `OIDE_WEB_CHROMIUM_SANDBOX` | `off` | `off` runs that Chromium with `--no-sandbox`: Docker's default seccomp profile refuses the user namespaces its sandbox needs. Set `on` when the container runs with a profile that allows them. |
 
 Basic auth sends the password with every request. Over the internet, put HTTPS in front of `web` (a
 TLS-terminating proxy, which must pass the `Host` header through).
@@ -51,7 +53,22 @@ network shares (and links or mapped drives that lead to one) are never browsed o
 Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317), `OIDE_USER_DATA`
 (default `~/.oide-web`), `OIDE_WEB_BROWSE_ROOT`, `OIDE_WEB_START_PATH` (where pickers open),
 `OIDE_WEB_ALLOWED_HOSTS` (default on loopback: `localhost`, `127.0.0.1`, `[::1]` with the port),
-`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_LOG_LEVEL`.
+`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_LOG_LEVEL`,
+`OIDE_WEB_CHROMIUM` (an absolute path to Chrome, Chromium or Edge, or `off`; default: the first usual
+install path that exists) and `OIDE_WEB_CHROMIUM_SANDBOX` (`off` adds `--no-sandbox`; default on).
+
+## Design export
+
+A design's More actions › **Download PNG**, **Download full page PNG** and **Download PDF** work in web mode
+when the server has a headless Chromium ([ADR 0025](../../adr/0025-web-mode.md), amendment 2026-12-08). The
+server renders the design there (`server/design-render.ts`, `server/chromium.ts`) and the browser downloads
+the file; nothing is written on the server. Each export launches a fresh Chromium over
+`--remote-debugging-pipe` with a temporary profile. The design opens on a private origin whose files are
+answered in-process with the artifact's own CSP; any other request fails, except subresources from hosts
+the user allowed that artifact, and every other connection (loopback included) goes to a dead proxy. So
+a design never reaches the server's ports or network. Copy as image and Save files to a folder stay
+desktop-only. Without Chromium the Export items are hidden. Details:
+[artifacts › Export](artifacts.md#export).
 
 ## How it works
 

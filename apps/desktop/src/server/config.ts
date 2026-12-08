@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { isInside } from './browse.js';
+import { findChromium } from './chromium.js';
 
 /**
  * Web server settings, all from the environment (docs/wiki/pages/web-mode.md lists them). The
@@ -32,6 +33,13 @@ export interface WebConfig {
   bundledIndexPath: string;
   cliPath?: string;
   logLevel?: string;
+  /**
+   * The headless Chromium that renders a design's Export › PNG / PDF (design-render.ts): `OIDE_WEB_CHROMIUM`
+   * (an absolute path, or `off`), else the first usual install path that exists. None: Export stays hidden.
+   */
+  chromiumPath?: string;
+  /** `OIDE_WEB_CHROMIUM_SANDBOX=off`: run it with `--no-sandbox` (containers without user namespaces). */
+  chromiumNoSandbox: boolean;
 }
 
 /** The folder holding `pnpm-workspace.yaml` above `start` (dev), or the folder four levels up (the Docker image's /app). */
@@ -61,6 +69,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
   // On loopback, only loopback names by default: a page that reaches the port through DNS rebinding is refused.
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
   const allowedHosts = hosts.length ? hosts : loopback ? [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`] : null;
+  const chromiumPath = findChromium(env.OIDE_WEB_CHROMIUM, process.platform);
   const lsp = env.OIDE_WEB_LANGUAGE_SERVERS ? env.OIDE_WEB_LANGUAGE_SERVERS.split(delimiter).filter(Boolean) : [join(root, 'node_modules')];
   return {
     host,
@@ -77,5 +86,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     bundledIndexPath: join(root, 'tools', 'marketplace-index', 'bundled', 'index.json'),
     ...(env.OIDE_CLAUDE_PATH ? { cliPath: env.OIDE_CLAUDE_PATH } : {}),
     ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
+    ...(chromiumPath ? { chromiumPath } : {}),
+    chromiumNoSandbox: (env.OIDE_WEB_CHROMIUM_SANDBOX ?? '').trim().toLowerCase() === 'off',
   };
 }

@@ -39,6 +39,10 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 - `githubusercontent.com` is not on the external-link allow-list (anyone can host there); hosts
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
   `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, and project remotes added at runtime.
+  `www.figma.com` is allowed as an exact host only (no subdomains, no other port), for Open in Figma on a
+  design imported from a Figma frame ([ADR 0047](../../adr/0047-figma-links-retrieved-by-agents.md)); oIDE
+  never calls Figma's API or holds a Figma token, and `test/no-credentials.test.ts` fails on the token
+  header, the usual token env names or the API host in source.
   Single pages on otherwise-blocked hosts are allowed by exact host and path (any query): only
   `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
   the rest of Product Hunt (user content, `/r/...` redirect links) or other servers' Discord invites.
@@ -106,6 +110,18 @@ id, checked against what was asked (picked paths realpath-resolved inside `OIDE_
 `/workspace` in docker-compose); no tab or no answer is Cancel. Because the browser page answers them,
 these confirmations guard against mistakes, not against a compromised renderer as they do on the
 desktop (ADR 0025).
+
+A design's Export renders in a headless Chromium on the server (ADR 0025 amendment 2026-12-08,
+`server/chromium.ts`, `server/design-render.ts`), treated like the desktop's hidden window: a fresh
+browser and temporary profile per export, driven over `--remote-debugging-pipe` (no debugging port), an
+allow-listed environment (no tokens or keys), an absolute path (no PATH lookup), downloads and
+permission prompts denied. The design's files are answered in-process with the artifact's CSP on a
+`.invalid` origin; every other request fails unless it is a subresource from a host the user allowed
+that artifact, and every connection, loopback included (`<-loopback>`), goes to a dead proxy otherwise,
+so a design cannot reach the server's ports or its network. In Docker it runs with `--no-sandbox`
+(`OIDE_WEB_CHROMIUM_SANDBOX=off`: the default seccomp profile refuses user namespaces); a page that
+escaped the renderer would run as the container's `node` user, which anyone past the proxy already
+controls.
 
 ## Programs oIDE runs (Windows planting)
 
