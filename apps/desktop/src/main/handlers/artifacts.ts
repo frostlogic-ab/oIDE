@@ -1,7 +1,7 @@
 import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { previewUrlOf } from '../services/artifact-preview.js';
+import { PreviewDraftError, previewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
@@ -161,7 +161,17 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // Meta from the index only: building the URL never reads the artifact's files.
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
-  router.register('artifacts.previewUrl', ({ id }) => ({ url: previewUrlOf(metaOf(id)) }));
+  router.register('artifacts.previewUrl', ({ id, draft }) => ({ url: previewUrlOf(metaOf(id), { draft: draft === true }) }));
+  // Live preview of unsaved edits: in memory only, served under the draft URL (artifact-preview.ts).
+  router.register('artifacts.previewDraft', async ({ id, path, content }) => {
+    try {
+      await s.previewDrafts.set(a, id, path, content);
+    } catch (err) {
+      if (err instanceof PreviewDraftError) throw new IpcError(err.message, err.code);
+      throw err;
+    }
+    return OK;
+  });
   // ADR 0032: the user answered a preview's "Allow this site?" bar. The renderer reloads the frame,
   // which main then serves with the host in its CSP (and, on desktop, past the no-network proxy).
   router.register('artifacts.allowHost', ({ id, host, scope }) => {

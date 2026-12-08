@@ -961,7 +961,18 @@ export const Commands = {
    * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
    */
   'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
-  'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
+  /**
+   * The URL the preview frame loads. `draft`: the open view's live preview, which answers files with
+   * a draft (`artifacts.previewDraft`) with the draft and every other file from disk.
+   */
+  'artifacts.previewUrl': cmd(z.object({ id: Id, draft: z.boolean().optional() }), z.object({ url: z.string() })),
+  /**
+   * Live preview of unsaved edits: the text of one file of the current version as the user is
+   * editing it (Code, or the Files panel's editor), or null to drop it. Main keeps it in memory only
+   * (never on disk) and serves it to the draft preview URL; refused for a path that is not a text
+   * file of the current version. Dropped on a new version (any save), and at quit.
+   */
+  'artifacts.previewDraft': cmd(z.object({ id: Id, path: ArtifactPath, content: z.string().max(ARTIFACT_LIMITS.fileBytes).nullable() }), Ok),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
    * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from

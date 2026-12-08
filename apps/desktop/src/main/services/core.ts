@@ -39,7 +39,7 @@ import { bundledInitializationOptions, bundledServerScript } from '@oide/languag
 import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
 import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capture.js';
-import { previewUrlOf } from './artifact-preview.js';
+import { PreviewDrafts, previewUrlOf } from './artifact-preview.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
 import { DesignCompareService } from './design-compare.js';
@@ -121,6 +121,8 @@ export interface Services {
   designCompare: DesignCompareService;
   /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
   artifactNetwork: ArtifactNetwork;
+  /** Unsaved edits the open view previews live (`artifacts.previewDraft`), in memory only. */
+  previewDrafts: PreviewDrafts;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
   cleanup: CleanupScheduler;
   /** Which programs hold a folder open; unset in plain-Node runs. */
@@ -469,11 +471,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Worktree folders a program kept us from deleting: retried in the folder-delete helper too.
   const cleanup = new CleanupQueue(ctx.userDataDir, { rm: (p) => treeDeleter.deleteInPlace(p, { retries: 0 }) });
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation, deleteTree: (p, o) => treeDeleter.deleteTree(p, o) });
+  const previewDrafts = new PreviewDrafts();
   const artifacts = new ArtifactStore({
     db: store.database,
     appDataDir: ctx.userDataDir,
     projectPath: (id) => store.projects.pathOf(id),
     onChange: (id, info) => {
+      // A new version (the user's own save or someone else's change) or a deleted artifact: the
+      // preview drafts belonged to the version before (the open view sends them again while still unsaved).
+      if (id && (info?.change === 'saved' || info?.change === 'deleted')) previewDrafts.clear(id);
       ctx.emit('artifacts.changed', id ? { id, ...info } : {});
       // Cards follow their agents: the agent → card index follows the boards.
       late.boardFollow?.artifactChanged(id, info);
@@ -1816,6 +1822,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     capture,
     designCompare,
     artifactNetwork,
+    previewDrafts,
     humanPaths,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
@@ -1873,6 +1880,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cardChanges.dispose();
       verification.dispose();
       artifactNetwork.dispose();
+      previewDrafts.clearAll();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.
       await checks.dispose().catch(() => undefined);
       await baseChecks.dispose().catch(() => undefined);
@@ -1919,6 +1927,11 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
 };
+
+/** The content type main serves an artifact file with, by its extension (unknown: octet-stream). */
+export function artifactMimeOf(path: string): string {
+  return MIME[extname(path).toLowerCase()] ?? 'application/octet-stream';
+}
 
 /** The artifact preview CSP (artifact-network.ts, ADR 0032): re-exported for the protocol handlers. */
 export { ARTIFACT_CSP, artifactCsp } from './artifact-network.js';
@@ -1981,5 +1994,5 @@ export function resolveArtifactUrl(artifacts: ArtifactStore, url: string): { fil
   const r = relative(dir, real);
   if (!r || r.startsWith('..') || r.includes(`..${sep}`) || resolve(dir, r) !== real || denied(r)) return null;
   if (!statSync(real).isFile()) return null;
-  return { file: real, mime: MIME[extname(real).toLowerCase()] ?? 'application/octet-stream' };
+  return { file: real, mime: artifactMimeOf(real) };
 }
