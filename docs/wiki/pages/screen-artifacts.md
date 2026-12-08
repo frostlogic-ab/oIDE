@@ -797,6 +797,30 @@ has no board ("<project> has no kanban board to plan on. Create one with New boa
 (`artifacts.create { kind: 'board', location: 'repo' }`, the default columns) and opens the dialog on it.
 Telemetry: `board_plan_started` with `source: 'design'`.
 
+**Save first.** The planner reads the saved version, so unsaved edits (the entry, another open file, the
+Design panel's edits) come first. In the open view the button (and its More actions item) becomes
+**Save and plan…**, titled "Save the design first: the planner reads the saved version. Save and plan
+saves your edits, then opens the plan."; it runs the view's Save and opens the dialog once nothing is
+unsaved (a failed save shows its error and opens nothing). With a newer version to settle (the conflict
+banner) it is off: "… Settle the newer version first (Keep mine or Use theirs).". In the details pane a
+kept draft or Design panel edits turn it off: "… Open it to save or discard your edits." (`usePlanBuild(meta,
+edits?)`, `PlanBuildEdits`).
+
+**Already on cards.** Plan the build reads the design's [On cards](kanban-boards.md#designs) before the
+dialog opens. When cards already link it, the dialog shows **Already on N cards** ("1 of 3 done, on
+<board>": the board most of them are on) under the board, with two radios and **Open the board** (opens
+that board and closes the dialog):
+
+- **Plan only what's not covered** (the default): the goal becomes "Build what the design <title> still
+  needs in this project. It is already on N cards (listed for you below): plan only what they don't
+  cover, each new card linking the design." and `artifacts.planBoard { covered: 'missing' }` makes main
+  list those cards (title, card and board id, column, done) in the brief's **Already on cards** section
+  (`boardPlanBrief({ covered })`, read with `ArtifactStore.cardsLinking`), with "never add a card that
+  repeats one".
+- **Plan the whole design again**: the usual goal, `covered: 'all'`.
+
+Picking a radio rewrites the goal. Telemetry: `board_plan_started { covered: none | missing | all }`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
