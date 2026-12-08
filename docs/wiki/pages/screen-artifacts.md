@@ -41,7 +41,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   them chosen.
 - **Detail pane** (320–380px, `panel`): 190px live preview, title with Rename and Delete (trash
   icon) beside it, "Kind · project · origin" (origin "from claude.ai" for a claude.ai link), Open,
-  Give to an agent, **Update** (refresh icon, accessible name "Update from claude.ai"; only for a
+  Give to an agent, **Plan the build…** (designs only, see [Plan the build](#plan-the-build)), **Update** (refresh icon, accessible name "Update from claude.ai"; only for a
   claude.ai link with files and no retrieval running or failed), Open in claude.ai, a line
   "Retrieved 2h ago. Not synced: Update gets the latest version.", the retrieval block when one is
   running or failed, AGENTS USING IT, HISTORY (with "Compare versions"; "No versions yet." at
@@ -472,6 +472,27 @@ the field (`/` opens and focuses it too; it closes again when empty and it loses
 artifact's canvas ([Artifacts.dc.html](../raw/design/Artifacts.dc.html)) draws only the library, not an
 open artifact's header, so this layout adds to the design rather than departing from it.
 
+### Plan the build
+
+A design hands itself to the factory in one step (`PlanBuild.tsx`, `usePlanBuild`): **Plan the build…**
+(agents icon) in the open view's header before Save, in its **More actions** menu, and in the details pane
+under Open / Give to an agent. Designs only, with files and not a broken import. It opens the board's
+[Plan with an agent](kanban-boards.md#plan-with-an-agent) dialog on a board of the design's project
+(`artifacts.list { projectId, kind: 'board' }`, the most recently changed first; a **Board** select when
+there are several, else "Board: <title>"), with the design as an Artifact context chip and the goal
+"Build the design <title> in this project: split it into cards a builder can finish, each linking the
+design." (both editable). The planner's brief then asks it to set `designs` on every card that builds
+part of the design, so the cards it adds show it in their **Designs** row and the design's **On cards**
+lists them. On success the board opens (`navigate('artifacts', { artifactId, open: true })`) with its
+Agent panel on the planning agent, and a toast says the cards link the design.
+
+Disabled, with the reason as its `title` (and, in the details pane, as a line under it), when the design
+has no project ("This design belongs to no project, so there is no code to build it in.") or the project
+has no board ("<project> has no kanban board to plan on. Create one with New board."). Then **New board**
+(details pane, and More actions) creates a board titled "Backlog" in the project's repo
+(`artifacts.create { kind: 'board', location: 'repo' }`, the default columns) and opens the dialog on it.
+Telemetry: `board_plan_started` with `source: 'design'`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
@@ -852,7 +873,9 @@ PNG and the whiteboard id in the text, opened with the Agent panel; off while th
 `retrievalLine` / `canUpdateFromLink`, Monaco language per entry and per file, `fileTree`, image data
 URLs and pages, front matter, whiteboard validation, `liveDecision`, author labels, diff text, rename
 titles), `Artifacts.test.tsx` (kind / scope / search filtering, one creation button, Give to an agent
-route with the context chip, Open in claude.ai only for claude.ai imports, DOMPurify strips scripts;
+route with the context chip, Plan the build… opening the board's Plan dialog with the design chip, the
+goal and a board select of the design's project only, then the board with the planner; disabled with the
+reason when the project has no board, New board creating one and opening the dialog; not on docs, Open in claude.ai only for claude.ai imports, DOMPurify strips scripts;
 **New artifact**: opens on create with Title focused, import behind the secondary buttons, the
 "Import from" radio group with arrow keys, and back to create with focus following; A link: live check with the chat-link
 reason and `aria-invalid`, each disabled reason as `aria-describedby`, no paste box or steps,

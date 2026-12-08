@@ -51,6 +51,7 @@ import { useArtifactFeedback, usePreviewSize, type ContentView } from './feedbac
 import { DesignCanvas, canvasPages } from './Canvas';
 import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
+import { usePlanBuild } from './PlanBuild';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import { startDesign } from './startDesign';
 import {
@@ -211,6 +212,8 @@ export function Viewer({
     else drafts.clear(meta.id);
   }, [dirty, baseline, draft, base, meta.id]);
   const retrieval = useRetrieval(meta, onMeta);
+  // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
+  const planBuild = usePlanBuild(meta);
 
   // Several files: the Files panel, and one other file open at a time (null = the entry).
   const multi = (meta.fileCount ?? 1) > 1;
@@ -479,6 +482,11 @@ export function Viewer({
         strip={<DesignCardsStrip meta={meta} />}
         actions={
           <>
+            {planBuild.available && !meta.brokenImport && !noFiles && (
+              <Button size={32} icon="agents" aria-label="Plan the build…" onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.blocked}>
+                Plan the build…
+              </Button>
+            )}
             {!meta.brokenImport && !noFiles && (
               <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
                 {(fileMode ? file.saving : saving) ? 'Saving…' : 'Save'}
@@ -502,6 +510,10 @@ export function Viewer({
                       },
                     ]
                   : []),
+                ...(planBuild.available && !meta.brokenImport && !noFiles
+                  ? [{ id: 'plan-build', label: 'Plan the build…', disabled: planBuild.blocked !== undefined, title: planBuild.blocked, onSelect: planBuild.open }]
+                  : []),
+                ...(planBuild.canCreateBoard && !meta.brokenImport && !noFiles ? [{ id: 'new-board', label: 'New board', onSelect: planBuild.createBoard }] : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },
                 { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
               ]}
@@ -764,6 +776,7 @@ export function Viewer({
           </>
         }
       />
+      {planBuild.dialog}
     </section>
   );
 }
