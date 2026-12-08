@@ -542,9 +542,11 @@ test("Design panel: a heading's size and colour, changed by hand and saved with 
   // The preview reloads on v2 with the saved style.
   await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontSize), { timeout: 20_000 }).toBe('40px');
 
-  // Compare (v1 › v2) shows the change on that tag.
+  // Compare (v1 › v2) shows the change on that tag: a design opens on Visual, its Code shows the tag.
   await viewer.getByRole('radio', { name: 'Compare' }).click();
   await expect(viewer.getByText(/Comparing v1 with v2/)).toBeVisible({ timeout: 20_000 });
+  await page.screenshot({ path: join(shots, 'artifact-design-direct-edits-compare-visual.png') });
+  await viewer.getByRole('radiogroup', { name: 'Compare as' }).getByRole('radio', { name: 'Code' }).click();
   await expect(viewer.getByRole('combobox', { name: 'To' })).toContainText('edited in the Design panel: 2 changes');
   // The changed line, on the modified side (Monaco writes spaces as U+00A0 and adds a colour swatch: whitespace normalised).
   await expect
