@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentSpecInput, AgentStatus, AgentSummary } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
-import { AGENT_STOPPED, ArtifactRetrievalService, FIGMA_KIND_DESIGN, FIGMA_NEEDS_REFERENCE, FIGMA_NO_TOOL, figmaRetrievalGoal, figmaWantsReact, readAgentFile, retrievalGoal, type RetrievalAgents } from './artifact-retrieval.js';
+import { AGENT_STOPPED, ArtifactRetrievalService, FIGMA_KIND_DESIGN, FIGMA_NO_REFERENCE_NOTE, FIGMA_NO_TOOL, FIGMA_REFERENCE_NOT_PNG, figmaRetrievalGoal, figmaWantsReact, readAgentFile, retrievalGoal, type RetrievalAgents } from './artifact-retrieval.js';
 
 const made: string[] = [];
 const temp = (p: string) => {
@@ -19,6 +19,8 @@ afterAll(() => {
 const LINK = 'https://claude.ai/artifact/NFaggV4JC9X6prTgKhobKm';
 const FIGMA = 'https://www.figma.com/design/AbCdEf0123456789xyz/Marketing-site?node-id=12-345';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
+/** A file that starts like a real PNG (the signature main checks for reference.png). */
+const REAL_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 
 /** A fake agent service: spawned agents are summaries whose status the test drives. */
 function fakeAgents() {
@@ -153,15 +155,17 @@ describe('ArtifactRetrievalService', () => {
     const wt = fake.agents.get('agt-2')!.worktreePath!;
     mkdirSync(join(wt, 'assets'), { recursive: true });
     writeFileSync(join(wt, 'assets', 'logo.png'), Buffer.from(PNG, 'base64'));
-    writeFileSync(join(wt, 'frame.png'), Buffer.from(PNG, 'base64'));
+    // The screenshot Claude Code saved from the Figma tool's inline image, copied into the working folder.
+    writeFileSync(join(wt, 'frame.png'), REAL_PNG);
     await svc.addFiles('agt-2', art.id, [
       { path: 'index.html', content: '<!doctype html><img src="assets/logo.png">' },
       { path: 'assets/logo.png', fromFile: 'assets/logo.png' },
       { path: 'tokens.md', content: '| name | value |\n|---|---|\n| color/brand | #7AA2F7 |\n' },
+      { path: 'reference.png', content: 'x' },
     ]);
-    // Without the frame's screenshot, or as another kind, finishing is refused to the agent and the
-    // retrieval keeps going, so it can still add reference.png (or finish not ok with why).
-    await expect(svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'design' })).rejects.toThrow(FIGMA_NEEDS_REFERENCE);
+    // A reference.png that is not a PNG, or another kind, is refused to the agent and the retrieval
+    // keeps going, so it can hand over the real file.
+    await expect(svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'design' })).rejects.toThrow(FIGMA_REFERENCE_NOT_PNG);
     await svc.addFiles('agt-2', art.id, [{ path: 'reference.png', fromFile: 'frame.png' }]);
     await expect(svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'doc' })).rejects.toThrow(FIGMA_KIND_DESIGN);
     expect(artifacts.metaOf(art.id)).toMatchObject({ version: 0, retrieval: { status: 'retrieving', agentId: 'agt-2' } });
@@ -177,8 +181,23 @@ describe('ArtifactRetrievalService', () => {
     expect(goal).toMatch(/http:\/\/localhost:3845\/assets\//);
     expect(goal).toMatch(/the only HTTP you may use: never any other URL/);
     expect(goal).toMatch(/Never open the Figma link itself in a browser or fetch it/);
-    expect(goal).toMatch(/never type out base64 for it from memory/);
+    expect(goal).toMatch(/never from base64 you type out/);
+    // An inline screenshot: the file Claude Code saved it to, copied in.
+    expect(goal).toContain('[Image: source: <path>]');
+    expect(goal).toMatch(/copy that file into your working folder as reference\.png/);
     expect(goal).toMatch(/fromFile/);
+  });
+
+  it('a Figma retrieval with no screenshot file still becomes a design; History says the screenshot is missing', async () => {
+    const { artifacts, fake, svc, projectId } = setup();
+    await svc.recover();
+    const art = await artifacts.createLinked({ url: FIGMA, projectId });
+    await svc.start(art.id, 'import', projectId);
+    fake.setStatus('agt-1', 'running');
+    await svc.addFiles('agt-1', art.id, [{ path: 'index.html', content: '<!doctype html><h1>Hero</h1>' }, { path: 'tokens.md', content: 'No variables.\n' }]);
+    expect(await svc.finish('agt-1', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'design' })).toMatchObject({ status: 'ready', version: 1 });
+    expect(artifacts.metaOf(art.id)).toMatchObject({ kind: 'design', fileCount: 2, retrieval: { status: 'ready' } });
+    expect((await artifacts.versions(art.id))[0]).toMatchObject({ note: `Retrieved from Figma, ${FIGMA_NO_REFERENCE_NOTE}` });
   });
 
   it('React or HTML: the title the user gave before the first retrieval, the current entry after it', () => {

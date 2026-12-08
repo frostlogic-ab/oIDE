@@ -101,9 +101,13 @@ export function retrievalGoal(input: { url: string; artifactId: string; title: s
 
 /** What a Figma retrieval agent says when its CLI has no Figma tool (ADR 0047). */
 export const FIGMA_NO_TOOL = 'Connect the Figma connector in Claude Code, then Retry.';
-/** Told to a Figma retrieval agent that finishes ok without the frame's screenshot (the retrieval keeps going). */
-export const FIGMA_NEEDS_REFERENCE =
-  "Add the frame's screenshot as reference.png with artifact_retrieval_add_files first (a file a Figma tool saved, or the frame's image URL a Figma tool returned, downloaded into your working folder; then fromFile). If no Figma tool gives you the frame's image as a file or a URL, call artifact_retrieval_finish with ok: false and one sentence that says so.";
+/** Told to a Figma retrieval agent whose reference.png is not a PNG file (the retrieval keeps going). */
+export const FIGMA_REFERENCE_NOT_PNG =
+  'reference.png is not a PNG file. Hand over the real screenshot file again with the same path ({ path: "reference.png", fromFile }), then finish again.';
+/** The version note of a Figma retrieval that brought no reference.png: shown in History, so the user knows. */
+export const FIGMA_NO_REFERENCE_NOTE = "without the frame's screenshot (no reference.png)";
+/** A PNG file's first eight bytes. */
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** Told to a Figma retrieval agent that finishes ok with another kind than design. */
 export const FIGMA_KIND_DESIGN = 'A Figma frame becomes a design: finish with kind "design".';
 
@@ -138,7 +142,7 @@ export function figmaRetrievalGoal(input: { url: string; artifactId: string; tit
     `   If you have no Figma tool, call artifact_retrieval_finish { id: "${input.artifactId}", ok: false, reason: "${FIGMA_NO_TOOL}" } and end your turn. If the Figma tools refuse the link (no access, the frame is gone), finish the same way with one sentence the user can act on. Do not try any other way.`,
     `2. Write ${page}. Make it faithful to the frame: the same layout, sizes, spacing, colours, type and text. Use the variables as CSS custom properties where the frame uses them.`,
     '3. Images and icons go next to the page in assets/, linked with relative paths; the page links nothing on the network. Get them as files in your working folder: when a Figma tool can save them there itself (a download tool or option), use that; when a Figma tool gives you their URLs (for example http://localhost:3845/assets/… from the Figma desktop app, or the asset URLs of Figma\'s remote server), download exactly those URLs into your working folder (curl -o, or a short script). Downloading the image and asset URLs a Figma tool returned to you is the only HTTP you may use: never any other URL.',
-    "4. Add the frame's screenshot as reference.png (a PNG file). Get it the same way as the images: a Figma tool that saves the frame's image into your working folder, or the image URL a Figma tool returns for the frame, downloaded there. An image a tool only shows you is not a file: never type out base64 for it from memory. oIDE refuses to finish a Figma retrieval without reference.png, so if no Figma tool gives you the frame's image as a file or a URL, finish not ok with one sentence that says so.",
+    "4. Add the frame's screenshot as reference.png (a real PNG file), from a file, never from base64 you type out. Ways to get it: a Figma tool that saves the frame's image into your working folder; the image URL a Figma tool returns for the frame, downloaded there; or, when the screenshot tool only shows you the image, the file Claude Code saved it to: the tool result then names it (a line like \"[Image: source: <path>]\"), so copy that file into your working folder as reference.png (cp) and hand it over with fromFile. If you have no file for it at all, finish without reference.png: oIDE notes that the screenshot is missing.",
     '   Add tokens.md too: a Markdown table of the variables (name, value, and the collection or mode when there is one); say so in one line when the frame uses none.',
     `5. Hand the files to oIDE with the oIDE MCP tool artifact_retrieval_add_files { id: "${input.artifactId}", files }, in batches (keep each call under about 8 MB). Each file is { path, content } for text, or { path, fromFile } for a file you saved inside your working folder (reference.png and the images: "fromFile": "assets/logo.png").`,
     `6. Finish with artifact_retrieval_finish { id: "${input.artifactId}", ok: true, entry: "${input.react ? 'App.jsx' : 'index.html'}", title, kind: "design" }, title being the frame's name.`,
@@ -343,20 +347,25 @@ export class ArtifactRetrievalService {
       }
       const ts = this.now;
       const stage = this.stagingOf(artifactId, agentId);
-      // ADR 0047: a Figma frame is a design with the frame's screenshot beside it. Refused to the agent
-      // (thrown: the retrieval keeps going), so it can add the screenshot or finish not ok with why.
+      // ADR 0047: a Figma frame is a design, and the reference.png beside it is a real PNG. Those are
+      // refused to the agent (thrown: the retrieval keeps going), so it can fix them. A missing
+      // screenshot is not refused (a Figma server may only show it inline): the version note says so.
       const figma = designLinkSource(meta.importedFrom) === 'figma';
+      let missingReference = false;
       if (figma) {
         if (result.kind && result.kind !== 'design') throw new Error(FIGMA_KIND_DESIGN);
         const staged = await walkFolder(stage, { unsafe: 'skip' }).catch(() => []);
-        if (!staged.some((f) => foldPath(f.path) === 'reference.png')) throw new Error(FIGMA_NEEDS_REFERENCE);
+        const ref = staged.find((f) => foldPath(f.path) === 'reference.png');
+        if (!ref) missingReference = true;
+        else if (!(await readFile(await resolveInside(stage, ref.path.split('/')))).subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error(FIGMA_REFERENCE_NOT_PNG);
       }
+      const source = DESIGN_LINK_SOURCE_LABELS[designLinkSource(meta.importedFrom) ?? 'claude'];
       try {
         const out = await this.o.artifacts.commitFolder(artifactId, stage, {
           ...(result.entry ? { entry: result.entry } : {}),
           ...(figma ? { kind: 'design' as const } : result.kind ? { kind: result.kind } : {}),
           ...(result.title ? { title: result.title } : {}),
-          note: `${meta.version === 0 ? 'Retrieved' : 'Updated'} from ${DESIGN_LINK_SOURCE_LABELS[designLinkSource(meta.importedFrom) ?? 'claude']}`,
+          note: `${meta.version === 0 ? 'Retrieved' : 'Updated'} from ${source}${missingReference ? `, ${FIGMA_NO_REFERENCE_NOTE}` : ''}`,
           author: `agent:${agentId}`,
           retrieval: { status: 'ready', agentId, trigger: r.trigger, startedAt: r.startedAt, finishedAt: ts, retrievedAt: ts },
         });

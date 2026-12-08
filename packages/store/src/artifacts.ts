@@ -298,6 +298,13 @@ export function importLinkUrl(raw: string): string {
   return link.url;
 }
 
+/** ADR 0047: a Figma frame is only ever a design, whatever the import path (a link, files, pasted code). */
+function checkFigmaKind(importedFrom: string | undefined, kind: ArtifactKind): void {
+  if (kind !== 'design' && designLinkSource(importedFrom) === 'figma') {
+    throw new ArtifactError('A Figma frame is imported as a design: choose Design, or clear the Figma link.', 'invalid_input', 'wrong_kind');
+  }
+}
+
 function stripBom(s: string): string {
   return s.charCodeAt(0) === 0xfeff ? s.slice(1) : s;
 }
@@ -862,6 +869,7 @@ export class ArtifactStore {
     const importedFrom = importLinkUrl(input.url);
     const title = cleanTitle(input.title);
     const kind = input.kind ?? 'design';
+    checkFigmaKind(importedFrom, kind);
     const internal: Internal = { ...(title ? {} : { autoTitle: true }), ...(input.kind ? {} : { autoKind: true }) };
     const { dir, meta } = await this.newFolder(
       { title: title ?? `Imported from ${DESIGN_LINK_SOURCE_LABELS[designLinkSource(importedFrom) ?? 'claude']}`, kind, importedFrom, ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.location ? { location: input.location } : {}) },
@@ -1228,6 +1236,7 @@ export class ArtifactStore {
     const pasted = stripBom(input.content);
     checkImportSize(pasted);
     const kind = input.kind ?? inferKindFromContent(pasted);
+    checkFigmaKind(url, kind);
     checkImportContent(kind, pasted);
     const title = input.title?.trim() || titleFromContent(kind, pasted) || 'Imported from claude.ai';
     return this.create({ title, kind, content: pasted, projectId: input.projectId, location: input.location, ...(url ? { importedFrom: url } : {}) }, author);
@@ -1249,6 +1258,7 @@ export class ArtifactStore {
     const content = stripBom(await readFile(input.filePath, 'utf8'));
     const kind = input.kind ?? inferKind(input.filePath, content);
     if (!kind) throw new ArtifactError('Unknown artifact type. Use an .html, .jsx, .tsx, .svg, .md or .excalidraw file.', 'invalid_input', 'wrong_kind');
+    checkFigmaKind(importedFrom, kind);
     // An .html file is a page by its name (any content but empty or the old placeholder); other files
     // picked as a design must hold HTML or React.
     if (kind === 'design' && /\.html?$/i.test(input.filePath)) {
@@ -1305,6 +1315,7 @@ export class ArtifactStore {
     }
     if (!kind) kind = (['design', 'doc', 'whiteboard'] as const).find((k) => pickEntry(k, paths));
     if (!kind) throw new ArtifactError('None of the files can open as an artifact: add an HTML page, a React component, a Markdown file or an Excalidraw file.', 'invalid_input', 'wrong_kind');
+    checkFigmaKind(importedFrom, kind);
     const entry = input.entry ?? pickEntry(kind, paths);
     if (!entry) throw new ArtifactError(`None of the files can open the ${kind}.`, 'invalid_input', 'wrong_kind');
     const entryFile = plan.get(foldPath(entry));

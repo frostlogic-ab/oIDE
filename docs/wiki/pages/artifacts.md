@@ -198,7 +198,8 @@ API, never reads a Figma token and never touches Claude credentials (CLAUDE.md h
   opening or fetching the Figma link itself, the Figma REST API or a Figma token; the only HTTP it may
   use is downloading the image and asset URLs a Figma tool returned (`http://localhost:3845/assets/…`
   from the desktop app, the remote server's asset URLs) into its working folder, handed over with
-  `fromFile` (never base64 typed out for an image it was only shown). It writes a faithful `index.html`
+  `fromFile` (never base64 typed out for an image it was only shown; an inline screenshot comes from
+  the file Claude Code saved it to, named `[Image: source: <path>]` in the tool result, copied in). It writes a faithful `index.html`
   (or `App.jsx`: `figmaWantsReact`, the current entry once the artifact has files, else the title the
   user gave) with its images under `assets/`, the frame's screenshot as `reference.png` and its variables
   as `tokens.md`; finishes ok with kind `design`, or, with no Figma tool, not ok with `FIGMA_NO_TOOL`
@@ -212,9 +213,13 @@ API, never reads a Figma token and never touches Claude credentials (CLAUDE.md h
 - `finish(agentId, artifactId, { ok, reason?, entry?, title?, kind? })`: ok → `commitFolder` (note
   "Retrieved from claude.ai" at version 0, else "Updated from claude.ai", or "… from Figma", author `agent:<id>`), status
   `ready`, staging removed; the agent is archived (reason `completed`, worktree deleted) once it ends its
-  turn, or after 60 s. For a Figma link an ok finish without `reference.png` (`FIGMA_NEEDS_REFERENCE`)
-  or with another kind than design (`FIGMA_KIND_DESIGN`) is refused to the agent as a tool error and the
-  retrieval keeps going; the kind is always stored as design. Not ok, or files the store refuses → status `failed` with the reason, staging
+  turn, or after 60 s. For a Figma link an ok finish with another kind than design (`FIGMA_KIND_DESIGN`)
+  or a `reference.png` that is not a PNG (`FIGMA_REFERENCE_NOT_PNG`, the 8-byte signature) is refused to
+  the agent as a tool error and the retrieval keeps going; the kind is always stored as design. Without
+  `reference.png` the version is still made, its note ending ", without the frame's screenshot (no
+  reference.png)" (`FIGMA_NO_REFERENCE_NOTE`). The store refuses another kind than design for a Figma
+  link on every import path (`checkFigmaKind`: `createLinked`, `importUrl`, `importFile`, `importFiles`;
+  `wrong_kind`). Not ok, or files the store refuses → status `failed` with the reason, staging
   removed, the current version untouched, the agent left on the Wall so the user can read it.
 - The agent ending while `retrieving` (done, stopped, error, ready-for-review, archived or removed) fails
   it with "The agent stopped before it handed over the files." `needs-permission`, `has-question`,

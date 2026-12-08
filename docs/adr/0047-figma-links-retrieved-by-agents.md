@@ -29,11 +29,15 @@ the frame's structure (design context), its variables and a screenshot.
    asset URLs from the remote server) or as an image the model can only see. So the agent may
    download **exactly the image and asset URLs a Figma tool returned to it** into its working folder
    and hand them over with `fromFile`; no other HTTP request, never the Figma link itself, the REST
-   API or a token. It never types out base64 for an image it was only shown.
-3. **Main checks what a Figma retrieval hands over.** `importLink` refuses another kind than design
-   for a Figma link. `finish` refuses (to the agent, as a tool error: the retrieval keeps going) an ok
-   finish without `reference.png` or with another kind than design, so the agent adds the screenshot
-   or finishes not ok with why.
+   API or a token. It never types out base64 for an image it was only shown. When the screenshot
+   tool returns the image inline, Claude Code saves it to a file and names it in the tool result
+   (`[Image: source: <path>]`); the agent copies that file into its working folder as `reference.png`.
+3. **Main checks what a Figma retrieval hands over.** Every import path (`importLink`, Files with a
+   Came from link, pasted code with a link) refuses another kind than design for a Figma link
+   (`wrong_kind`). `finish` refuses, as a tool error to the agent (the retrieval keeps going), an ok
+   finish with another kind than design or with a `reference.png` that is not a PNG file (its first
+   eight bytes). A missing `reference.png` is not refused: the design is still made, and its version
+   note says "without the frame's screenshot (no reference.png)".
 4. oIDE never calls the Figma API, never opens the link itself and never reads a Figma token. The
    only Figma URL oIDE handles is the link the user pasted: **Open in Figma** opens it in the system
    browser (`www.figma.com` is on the external-link allow-list), **Update** retrieves it again.
@@ -41,10 +45,9 @@ the frame's structure (design context), its variables and a screenshot.
 ## Consequences
 - Importing a frame works only when the user connected Figma in Claude Code; otherwise the artifact
   shows the agent's reason with Retry, as for any failed retrieval.
-- A Figma server that shows the frame's screenshot to the model but offers it neither as a file nor
-  as a URL cannot complete an import: the agent says so and the artifact shows the reason. The
-  downloads go to the Figma server's own asset URLs, which the agent's permission prompts show the
-  user like any command.
+- If neither a Figma tool nor Claude Code gives the agent the screenshot as a file, the import still
+  makes the design, without `reference.png`, and History says so. The downloads go to the Figma
+  server's own asset URLs, which the agent's permission prompts show the user like any command.
 - The result is the agent's rendition of the frame, not Figma's own export: `reference.png` sits
   next to it so the user (and later agents) can compare.
 - Each retrieval spends plan usage like any agent run, and Figma's own MCP rate limits apply.

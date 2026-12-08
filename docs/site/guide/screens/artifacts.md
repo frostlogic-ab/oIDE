@@ -88,8 +88,11 @@ Figma's own export.
 - **The agent downloads only Figma's own image links.** To save the images and the screenshot as
   files, it may download the image URLs the Figma tools hand it (for example
   `http://localhost:3845/assets/…` from the Figma desktop app), and nothing else; like any command,
-  that can ask for your permission. If your Figma server only shows the screenshot without a file or
-  link for it, the import stops and says so.
+  that can ask for your permission. When Figma only shows it the screenshot, it copies the file
+  Claude Code saved that image to. If there is no file at all, the design is still made without
+  `reference.png`, and its History entry says so.
+- **A Figma link is always a design.** Importing files or code with a Figma link as **Came from**
+  works only as a design.
 - **Open in Figma** opens the frame in your browser; **Update** has an agent recreate it again as
   the next version.
 

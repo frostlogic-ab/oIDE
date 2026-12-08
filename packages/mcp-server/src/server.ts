@@ -409,7 +409,7 @@ const TOOLS = {
   artifact_retrieval_finish: {
     name: 'artifact_retrieval_finish',
     description:
-      'Only for the agent oIDE started to retrieve a claude.ai artifact or a Figma frame: finish it. ok=true with entry (the file to open first, e.g. index.html), title and kind (design, doc or whiteboard) makes the files handed over the next version. ok=false with reason (one sentence the user can act on) records why it could not be retrieved. A Figma frame must be a design with reference.png among its files.',
+      'Only for the agent oIDE started to retrieve a claude.ai artifact or a Figma frame: finish it. ok=true with entry (the file to open first, e.g. index.html), title and kind (design, doc or whiteboard) makes the files handed over the next version. ok=false with reason (one sentence the user can act on) records why it could not be retrieved. A Figma frame must be a design; its reference.png, when there is one, must be a real PNG file.',
     inputSchema: {
       type: 'object',
       properties: {
