@@ -395,6 +395,22 @@ double-click on a text-only element makes it `contenteditable` (Enter or a click
 `oide-history { redo }`, Ctrl/Cmd+S `oide-save`. `oide-selected` also carries the parent's display and
 direction, the element's inline width / height / flex, and `textOnly`.
 
+The [Layers panel](screen-artifacts.md#layers-panel): `{ type: 'oide-tree-watch', on }` makes the frame
+post `oide-tree { page, nodes: [{ tag, name, kind, depth, src?, hidden? }], truncated, root? }` (`body`'s
+descendants in document order, at most 2000 and 30 deep; `kind` frame, text, image, button, input or
+svg; `name` from `data-name`, id, first class or text, at most 80 characters; `root` is `body`'s own
+`data-oide-src`) now, on each change of the page's elements (a `MutationObserver`, debounced 120 ms,
+ignoring the picker's own layers) and again after each structural edit; `oide-selected` then adds
+`node`, the element's row. `{ type: 'oide-select-node', index, src? }` selects a row's element (Select
+on; `src` wins when the tree changed since); `{ type: 'oide-hide', index, src?, hidden }` sets
+`display: none !important` on it and puts the page's own display back (preview only).
+`{ type: 'oide-structure', op, … }` shows a structural edit by `data-oide-src`: `duplicate { src, newId }`
+(a deep copy right after it; the copies' references get `+newId`), `delete { src }`, `move { src,
+beforeSrc | intoSrc }`, `wrap { srcs, ref }` (a flex-column `div` with `data-oide-src = ref` around the
+siblings from the first to the last), `unwrap { src }`, `rename { src, name }` (`data-name`); never on
+`body` or `html`. With Select on and an element selected, Ctrl/Cmd+D, Del / Backspace, Ctrl/Cmd+G,
+Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key { action }`; Alt+1 posts `oide-layers-toggle`.
+
 ### Direct edits
 
 `artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr', prop, value }], over? }`
@@ -413,6 +429,25 @@ an element with children `has_children`; a file that is not there `missing`; the
 index, and nothing is written when all are. `conflict` when the artifact is not at `baseVersion`,
 unless `over` names the version it is at now (the conflict banner's Keep mine). Agents read the new
 version with `artifacts_read` like any other.
+
+Structural edits (the [Layers panel](screen-artifacts.md#layers-panel)): `{ kind: 'duplicate', src, newId }`
+(the element copied right after itself, on its own line with its indentation when it has a line of its
+own), `{ kind: 'delete', src }` (with its line when it has one to itself), `{ kind: 'move', src,
+beforeSrc | intoSrc }` (exactly one: before that element, or last inside it, indented like its last
+child), `{ kind: 'wrap', srcs, newId }` (siblings, at most 50, wrapped from the first to the last in
+`<div data-name="Frame" style="display: flex; flex-direction: column;">`, the lines inside one level in
+unless they hold `<pre>` or `<textarea>`), `{ kind: 'unwrap', src }` (start and end tags removed, lines
+inside one level out), `{ kind: 'rename', src, value }` (`data-name`, one line of at most 100
+characters, `''` removes it). Edits now go **in order** on one text per file (`FileDoc`): every element's
+reference is followed through each change (an edit can name an element an earlier one moved), and the
+call's new elements can be named too: a wrap's `div` is `<path>:<newId>`, a duplicate's elements are
+the copied ones' references with `+<newId>` (`index.html:120+n3`); `newId` is `n` and digits. Runs of
+property edits between two structural ones are cut from the same text as before. Refusals: `moved`
+(the reference lands on no start tag, or names an element an earlier edit removed, or a new id not
+made), `unsupported` (the page's `html`, `head` or `body`; an element without its end tag; a move into
+itself or into an element that holds no children; a wrap of elements that are not siblings; references
+in two files; a React reference). Only the changed text moves: the rest of the file stays
+byte-identical, CRLF files stay CRLF.
 
 **Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
 `services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit

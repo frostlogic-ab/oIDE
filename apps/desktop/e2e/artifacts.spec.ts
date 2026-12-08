@@ -555,6 +555,44 @@ test("Design panel: a heading's size and colour, changed by hand and saved with 
   await page.screenshot({ path: join(shots, 'artifact-design-direct-edits-compare.png') });
 });
 
+test('Layers: dragging a section above another and pressing Ctrl+S reorders it in index.html', async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  await openArtifacts(page);
+  const hero = '  <section id="hero">\n    <h1>Hero</h1>\n  </section>\n';
+  const pricingBlock = '  <section id="pricing">\n    <h2>Pricing</h2>\n  </section>\n';
+  const html = `<!doctype html>\n<html>\n<body>\n${hero}${pricingBlock}</body>\n</html>\n`;
+  const made = await page.evaluate(async (content) => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    return (await oide.invoke('artifacts.create', { title: 'E2E layers', kind: 'design', location: 'app-data', content })) as { id: string; entry: string };
+  }, html);
+  await page.getByRole('button', { name: /E2E layers/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E layers (open)' });
+  await expect(viewer.frameLocator('iframe').getByRole('heading', { name: 'Hero' })).toBeVisible({ timeout: 20_000 });
+  await viewer.getByRole('button', { name: 'Layers', exact: true }).click();
+  const layers = page.getByRole('complementary', { name: 'Layers' });
+  const heroRow = layers.getByRole('treeitem', { name: /^hero, frame/ });
+  const pricingRow = layers.getByRole('treeitem', { name: /^pricing, frame/ });
+  await expect(pricingRow).toBeVisible({ timeout: 20_000 });
+  // Onto the top edge of the hero row: before it.
+  await pricingRow.dragTo(heroRow, { targetPosition: { x: 40, y: 2 } });
+  await expect(viewer.getByText('Unsaved changes')).toBeVisible();
+  // Live in the frame, and in the tree, before anything is saved.
+  await expect(layers.getByRole('treeitem').first()).toHaveAccessibleName(/^pricing, frame/);
+  await page.screenshot({ path: join(shots, 'artifact-design-layers.png') });
+
+  await page.keyboard.press(SAVE);
+  await expect(page.getByText(/Saved E2E layers as v2/)).toBeVisible();
+  const text = await page.evaluate(
+    async ({ id, entry }) => {
+      const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+      return ((await oide.invoke('artifacts.readFile', { id, path: entry })) as { data: string }).data;
+    },
+    { id: made.id, entry: made.entry },
+  );
+  expect(text).toBe(html.replace(hero + pricingBlock, pricingBlock + hero));
+});
+
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
   const { page } = ctx;
   await openArtifacts(page);

@@ -298,7 +298,7 @@ export function LayersPanel({ tree, selected, onSelect, onAction, onRename, onDr
                       align="end"
                       portal
                       triggerClassName="w-5 h-5 px-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
-                      trigger={<Icon name="more" size={13} />}
+                      trigger={<Icon name="more" size={16} />}
                       items={items(i)}
                     />
                   </span>

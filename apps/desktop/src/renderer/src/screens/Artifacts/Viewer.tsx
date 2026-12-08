@@ -869,18 +869,24 @@ export function Viewer({
           <span className="flex-1" />
           {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
           {canSize && (
-            <Button
-              size={28}
-              variant="ghost"
-              icon="layers"
+            <button
+              type="button"
               aria-pressed={layersOpen}
+              aria-keyshortcuts="Alt+1"
               title={commentBlocked ? 'Layers need the live preview, which the desktop app serves for the saved version.' : 'Show or hide Layers (Alt+1)'}
               disabled={!!commentBlocked}
-              className={cn(layersOpen && 'bg-selected text-ink')}
               onClick={() => setLayersOpen(!layersOpen)}
+              className={cn(
+                'h-7 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
+                layersOpen ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised',
+              )}
             >
+              <Icon name="layers" size={14} />
               Layers
-            </Button>
+              <span aria-hidden className="text-[10.5px] text-ink-3 font-mono">
+                Alt+1
+              </span>
+            </button>
           )}
           {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} />}
         </div>
