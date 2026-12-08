@@ -55,19 +55,27 @@ export const NET_SOURCE = String.raw`(function () {
 `;
 
 /**
- * Point and comment (Artifacts › open view › Comment). Inert until the Artifacts screen (the frame's
- * parent, and only it) posts `{ type: 'oide-pick-mode', on: true }`: then it outlines the element under
- * the pointer, swallows the click and posts `oide-picked` (a CSS selector, tag, the start of its text,
- * the page, its box) to the parent; Esc posts `oide-pick-cancel`. `{ type: 'oide-pins', pins }` draws
- * numbered markers on the elements already commented. `{ type: 'oide-check', id }` runs the design
- * checks at the frame's current width and answers `oide-check-result` (at most 100 findings: rule,
- * selector, tag, the start of the text and numbers such as the contrast ratio or the box size; never
- * free text of its own); `{ type: 'oide-highlight', selector }` outlines one element (null clears).
- * The checks: text contrast below 4.5:1 (3:1 for large text) from computed colours, `<img>` without
- * `alt`, controls without an accessible name, controls under 24×24 px, and elements reaching past
- * the right edge of the page. It reads only the page's own DOM, makes no
- * requests (the artifact CSP blocks them anyway) and posts only to the parent, which treats every
- * message as untrusted (PreviewPickerMessage in @oide/protocol).
+ * Point and comment, and Select (Artifacts › open view › Preview toolbar). Inert until the Artifacts
+ * screen (the frame's parent, and only it) turns a tool on:
+ * - `{ type: 'oide-pick-mode', on: true }` (Comment): it outlines the element under the pointer,
+ *   swallows the click and posts `oide-picked` (a CSS selector, tag, the start of its text, the page,
+ *   its box) to the parent; Esc posts `oide-pick-cancel`. `{ type: 'oide-pins', pins }` draws numbered
+ *   markers on the elements already commented.
+ * - `{ type: 'oide-select-mode', on: true }` (Select): hover outlines, a click selects (accent box and
+ *   a "320 × 48" label under it) and posts `oide-selected` (selector, tag, text, box, box model, a
+ *   subset of the computed style as bounded strings, the ancestor path, where it can step to). Enter /
+ *   Shift+Enter select the first child / the parent, Tab / Shift+Tab the next / previous sibling (also
+ *   from the parent: `{ type: 'oide-select-nav', to }`). With a selection, holding Alt over another
+ *   element draws red distance lines and posts `oide-measure` (the distances); `oide-measure-end` when
+ *   Alt is released. Esc posts `oide-pick-cancel`; V / C post `oide-tool` to switch tools.
+ * - `{ type: 'oide-check', id }` (Check) runs the design checks at the frame's current width and
+ *   answers `oide-check-result` (at most 100 findings: rule, selector, tag, the start of the text
+ *   and numbers such as the contrast ratio or the box size; never free text of its own):
+ *   text contrast below 4.5:1 (3:1 for large text) from computed colours, `<img>` without `alt`,
+ *   controls without an accessible name, controls under 24×24 px, and elements reaching past the
+ *   right edge of the page. `{ type: 'oide-highlight', selector }` outlines one element (null clears).
+ * It reads only the page's own DOM, makes no requests (the artifact CSP blocks them anyway) and posts
+ * only to the parent, which treats every message as untrusted (PreviewPickerMessage in @oide/protocol).
  */
 export const PICKER_SOURCE = String.raw`(function () {
   'use strict';
@@ -77,6 +85,17 @@ export const PICKER_SOURCE = String.raw`(function () {
   if (!host || host === window) return;
   var on = false;
   var hover = null;
+  // Select tool: its own hover outline, the selection's box and size label, the measure layers.
+  var selOn = false;
+  var selected = null;
+  var selHover = null;
+  var selBox = null;
+  var selLabel = null;
+  var lastHover = null;
+  var measuring = null;
+  var mlayers = [];
+  var SKIP = /^(SCRIPT|STYLE|TEMPLATE|LINK|META|NOSCRIPT|TITLE|HEAD|BASE)$/;
+  var STYLE_KEYS = ['display', 'position', 'width', 'height', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'gridTemplateColumns', 'gridTemplateRows', 'rowGap', 'columnGap', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'color', 'backgroundColor', 'backgroundImage', 'borderStyle', 'borderColor', 'borderRadius', 'boxShadow', 'opacity'];
   var pins = [];
   var marks = [];
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
@@ -128,33 +147,207 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function target(e) { var el = e.target; return el && el.nodeType === 1 && !ours(el) && el !== document.documentElement ? el : null; }
   function onMove(e) {
-    if (!on) return;
+    if (!on && !selOn) return;
     var el = target(e);
     if (!el) return;
-    if (!hover) hover = layer('border:2px solid #7AA2F7;border-radius:4px;background:rgba(122,162,247,0.12);');
-    place(hover, el, 2);
+    if (on) {
+      if (!hover) hover = layer('border:2px solid #7AA2F7;border-radius:4px;background:rgba(122,162,247,0.12);');
+      place(hover, el, 2);
+      return;
+    }
+    lastHover = el;
+    if (e.altKey && selected && el !== selected) {
+      if (selHover) selHover.style.display = 'none';
+      measureTo(el);
+      return;
+    }
+    endMeasure();
+    if (el === selected) { if (selHover) selHover.style.display = 'none'; return; }
+    if (!selHover) selHover = layer('border:1px solid #7AA2F7;');
+    place(selHover, el, 0);
   }
   function swallow(e) {
-    if (!on || !target(e)) return;
+    if ((!on && !selOn) || !target(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
   }
   function onClick(e) {
-    if (!on) return;
+    if (!on && !selOn) return;
     var el = target(e);
     if (!el) return;
     swallow(e);
+    if (selOn) { selectEl(el); return; }
     var r = el.getBoundingClientRect();
     post({ type: 'oide-picked', selector: selectorOf(el), tag: el.tagName.toLowerCase().slice(0, 40), text: textOf(el), page: page(), rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: { w: window.innerWidth || 1, h: window.innerHeight || 1 } });
   }
+  function editable(el) { return !!(el && el.nodeType === 1 && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))); }
   function onKey(e) {
-    if (on && e.key === 'Escape') { e.preventDefault(); post({ type: 'oide-pick-cancel' }); }
+    if (!on && !selOn) return;
+    if (selOn && e.key === 'Alt') {
+      if (selected && lastHover && lastHover !== selected) measureTo(lastHover);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') { e.preventDefault(); post({ type: 'oide-pick-cancel' }); return; }
+    if (editable(e.target)) return;
+    var k = String(e.key || '').toLowerCase();
+    if (!e.shiftKey && (k === 'v' || k === 'c')) { e.preventDefault(); post({ type: 'oide-tool', tool: k === 'v' ? 'select' : 'comment' }); return; }
+    if (!selOn || !selected) return;
+    // Only when there is somewhere to go, so Tab still leaves the frame from the last sibling.
+    var to = e.key === 'Enter' ? (e.shiftKey ? 'parent' : 'child') : e.key === 'Tab' ? (e.shiftKey ? 'prev' : 'next') : '';
+    if (to && destination(to, 0)) { e.preventDefault(); go(to, 0); }
   }
+  function onKeyUp(e) { if (e.key === 'Alt') endMeasure(); }
   function setOn(v) {
     on = v === true;
+    if (on) setSel(false);
     document.documentElement.style.cursor = on ? 'crosshair' : '';
     if (!on && hover) hover.style.display = 'none';
+  }
+  function setSel(v) {
+    selOn = v === true;
+    if (selOn && on) setOn(false);
+    if (!selOn) {
+      selected = null;
+      lastHover = null;
+      endMeasure();
+      if (selHover) selHover.style.display = 'none';
+    }
+    drawSelection();
+  }
+
+  // ---- Select tool
+  function tagOf(el) { return el.tagName.toLowerCase().slice(0, 40); }
+  function usable(el) { return !!el && el.nodeType === 1 && el !== document.documentElement && !ours(el) && !SKIP.test(el.tagName); }
+  function parentOf(el) { var p = el.parentElement; return el !== document.body && p && p !== document.documentElement ? p : null; }
+  function firstChild(el) { var c = el.firstElementChild; while (c && !usable(c)) c = c.nextElementSibling; return c; }
+  function sibling(el, next) { var n = el; do { n = next ? n.nextElementSibling : n.previousElementSibling; } while (n && !usable(n)); return n; }
+  function destination(to, levels) {
+    if (!selected) return null;
+    if (to === 'parent') return parentOf(selected);
+    if (to === 'child') return firstChild(selected);
+    if (to === 'next' || to === 'prev') return sibling(selected, to === 'next');
+    if (to === 'up') { var n = selected; for (var i = 0; i < levels && n; i++) n = parentOf(n); return n; }
+    return null;
+  }
+  function go(to, levels) {
+    if (!selOn) return;
+    var n = destination(to, levels);
+    if (n && usable(n)) selectEl(n);
+  }
+  function num(v) { return Math.round(v * 100) / 100; }
+  function px(v) { var n = parseFloat(v); return isFinite(n) ? num(n) : 0; }
+  function sides(cs, pre, post) { return { top: px(cs[pre + 'Top' + post]), right: px(cs[pre + 'Right' + post]), bottom: px(cs[pre + 'Bottom' + post]), left: px(cs[pre + 'Left' + post]) }; }
+  function labelOf(el) {
+    if (el.id) return ('#' + el.id).slice(0, 80);
+    var c = String(el.getAttribute('class') || '').trim().split(/\s+/)[0];
+    return c ? ('.' + c).slice(0, 80) : '';
+  }
+  function infoOf(el) {
+    var cs = window.getComputedStyle(el);
+    var style = {};
+    for (var i = 0; i < STYLE_KEYS.length; i++) {
+      var k = STYLE_KEYS[i];
+      var v = cs[k];
+      if (typeof v !== 'string' || !v) continue;
+      // Gradients only: an image URL never leaves the frame.
+      if (k === 'backgroundImage' && (!/gradient\(/i.test(v) || /url\(/i.test(v))) continue;
+      style[k] = v.slice(0, 300);
+    }
+    var path = [];
+    for (var p = parentOf(el); p && path.length < 12; p = parentOf(p)) path.unshift({ tag: tagOf(p), label: labelOf(p) });
+    var r = el.getBoundingClientRect();
+    return {
+      type: 'oide-selected', selector: selectorOf(el), tag: tagOf(el), text: textOf(el), page: page(),
+      rect: { x: r.left, y: r.top, w: r.width, h: r.height }, viewport: { w: window.innerWidth || 1, h: window.innerHeight || 1 },
+      box: { margin: sides(cs, 'margin', ''), padding: sides(cs, 'padding', ''), border: sides(cs, 'border', 'Width') },
+      style: style, path: path,
+      nav: { parent: !!parentOf(el), child: !!firstChild(el), prev: !!sibling(el, false), next: !!sibling(el, true) }
+    };
+  }
+  function selectEl(el) {
+    if (!usable(el)) return;
+    selected = el;
+    endMeasure();
+    if (selHover) selHover.style.display = 'none';
+    drawSelection();
+    post(infoOf(el));
+  }
+  function drawSelection() {
+    if (!selOn || !selected || !selected.isConnected) {
+      if (selBox) selBox.style.display = 'none';
+      if (selLabel) selLabel.style.display = 'none';
+      return;
+    }
+    if (!selBox) selBox = layer('border:2px solid #7AA2F7;');
+    if (!selLabel) selLabel = layer('padding:1px 6px;border-radius:4px;background:#7AA2F7;color:#0E1013;font:600 11px/16px Inter,system-ui,sans-serif;white-space:nowrap;');
+    place(selBox, selected, 1);
+    var r = selected.getBoundingClientRect();
+    selLabel.textContent = num(r.width) + ' \u00d7 ' + num(r.height);
+    selLabel.style.display = 'block';
+    var lw = selLabel.offsetWidth || 0;
+    var vh = window.innerHeight || 0;
+    selLabel.style.left = Math.max(0, r.left + r.width / 2 - lw / 2) + 'px';
+    selLabel.style.top = (vh && r.bottom + 24 > vh ? Math.max(0, r.top - 22) : r.bottom + 4) + 'px';
+  }
+
+  // ---- Measure (Alt): Figma-style redlines from the selection to the element under the pointer.
+  function edges(el) { var r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.left + r.width, b: r.top + r.height }; }
+  function distancesOf(a, b) {
+    var d = {};
+    if (b.l >= a.r || b.r <= a.l || b.t >= a.b || b.b <= a.t) {
+      if (b.l >= a.r) d.right = num(b.l - a.r); else if (b.r <= a.l) d.left = num(a.l - b.r);
+      if (b.t >= a.b) d.bottom = num(b.t - a.b); else if (b.b <= a.t) d.top = num(a.t - b.b);
+    } else {
+      // One holds the other (or they overlap): the insets between matching edges.
+      d.top = num(Math.abs(a.t - b.t)); d.right = num(Math.abs(b.r - a.r)); d.bottom = num(Math.abs(b.b - a.b)); d.left = num(Math.abs(a.l - b.l));
+    }
+    return d;
+  }
+  function redline(x1, y1, x2, y2, v) {
+    if (!(v > 0)) return;
+    var line = layer('background:#F08A8A;');
+    line.style.left = Math.min(x1, x2) + 'px';
+    line.style.top = Math.min(y1, y2) + 'px';
+    line.style.width = (x1 === x2 ? 1 : Math.abs(x2 - x1)) + 'px';
+    line.style.height = (y1 === y2 ? 1 : Math.abs(y2 - y1)) + 'px';
+    var tag = layer('padding:0 4px;border-radius:3px;background:#F08A8A;color:#0E1013;font:600 10px/14px Inter,system-ui,sans-serif;white-space:nowrap;');
+    tag.textContent = String(v);
+    tag.style.left = ((x1 + x2) / 2 + (x1 === x2 ? 4 : -10)) + 'px';
+    tag.style.top = ((y1 + y2) / 2 + (y1 === y2 ? 4 : -7)) + 'px';
+    mlayers.push(line, tag);
+  }
+  function measureTo(el) {
+    if (measuring === el || !selected) return;
+    clearMeasure();
+    measuring = el;
+    var a = edges(selected);
+    var b = edges(el);
+    var d = distancesOf(a, b);
+    var outline = layer('border:1px solid #F08A8A;');
+    place(outline, el, 0);
+    mlayers.push(outline);
+    var ox = Math.max(a.l, b.l);
+    var oy = Math.max(a.t, b.t);
+    var x = ox < Math.min(a.r, b.r) ? (ox + Math.min(a.r, b.r)) / 2 : (a.l + a.r) / 2;
+    var y = oy < Math.min(a.b, b.b) ? (oy + Math.min(a.b, b.b)) / 2 : (a.t + a.b) / 2;
+    var inset = d.top !== undefined && d.right !== undefined;
+    if (d.top !== undefined) redline(x, inset ? Math.min(a.t, b.t) : b.b, x, inset ? Math.max(a.t, b.t) : a.t, d.top);
+    if (d.bottom !== undefined) redline(x, inset ? Math.min(a.b, b.b) : a.b, x, inset ? Math.max(a.b, b.b) : b.t, d.bottom);
+    if (d.left !== undefined) redline(inset ? Math.min(a.l, b.l) : b.r, y, inset ? Math.max(a.l, b.l) : a.l, y, d.left);
+    if (d.right !== undefined) redline(inset ? Math.min(a.r, b.r) : a.r, y, inset ? Math.max(a.r, b.r) : b.l, y, d.right);
+    post({ type: 'oide-measure', tag: tagOf(el), distances: d });
+  }
+  function clearMeasure() {
+    mlayers.forEach(function (l) { if (l.parentNode) l.parentNode.removeChild(l); });
+    mlayers = [];
+  }
+  function endMeasure() {
+    if (!measuring) return;
+    clearMeasure();
+    measuring = null;
+    post({ type: 'oide-measure-end' });
   }
   function drawPins() {
     marks.forEach(function (m) { if (m.box.parentNode) m.box.parentNode.removeChild(m.box); if (m.badge.parentNode) m.badge.parentNode.removeChild(m.badge); });
@@ -171,6 +364,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     reposition();
   }
   function reposition() {
+    drawSelection();
+    if (measuring) { var m = measuring; clearMeasure(); measuring = null; measureTo(m); }
     marks.forEach(function (m) {
       place(m.box, m.el, 2);
       var r = m.el.getBoundingClientRect();
@@ -355,6 +550,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     var d = e.data;
     if (!d || typeof d !== 'object') return;
     if (d.type === 'oide-pick-mode') setOn(d.on);
+    else if (d.type === 'oide-select-mode') setSel(d.on);
+    else if (d.type === 'oide-select-nav' && typeof d.to === 'string') go(d.to, typeof d.levels === 'number' && isFinite(d.levels) ? Math.max(0, Math.min(50, Math.floor(d.levels))) : 0);
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
       pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number'; }).slice(0, 100);
       drawPins();
@@ -370,6 +567,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   document.addEventListener('mouseup', swallow, true);
   document.addEventListener('click', onClick, true);
   document.addEventListener('keydown', onKey, true);
+  document.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('blur', endMeasure);
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
   // React designs render after load: draw the pins again once the page has settled.

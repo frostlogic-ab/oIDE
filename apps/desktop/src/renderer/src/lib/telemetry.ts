@@ -16,6 +16,7 @@
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
  * - design checks run on a preview (a count bucket per rule, whether the cap was hit);
+ * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
@@ -127,6 +128,15 @@ export function trackDesignCheck(counts: Record<DesignCheckRule, number>, trunca
     name: 'artifact_design_check',
     props: { contrast: countBucket(counts.contrast), alt: countBucket(counts.alt), name: countBucket(counts.name), tap_size: countBucket(counts['tap-size']), overflow: countBucket(counts.overflow), truncated },
   });
+}
+
+/**
+ * The design Preview's Select tool (Design panel): the first selection and the first measure of each
+ * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
+ */
+export function trackDesignSelect(action: 'select' | 'measure' | 'copy_css' | 'copy_tailwind'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_select_used', props: { action } });
 }
 
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */

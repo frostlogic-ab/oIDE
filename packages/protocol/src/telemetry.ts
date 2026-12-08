@@ -1080,6 +1080,12 @@ export const TELEMETRY_EVENTS = {
       truncated: z.boolean(),
     }),
   }),
+  design_select_used: def({
+    from: 'renderer',
+    question:
+      "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
+    props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:

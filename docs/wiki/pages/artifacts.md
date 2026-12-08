@@ -266,6 +266,21 @@ on }`; then it outlines the hovered element, swallows pointer and click events, 
 `oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers. It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.
 
+The same script is the **Select tool** ([screen-artifacts](screen-artifacts.md#select-and-design-panel)):
+`{ type: 'oide-select-mode', on }` (exclusive with the pick mode, in the frame too) makes hover outline
+and a click select; it posts `oide-selected` { selector, tag, text, page, rect, viewport, `box` (margin,
+padding, border widths, px), `style` (computed `display`, `position`, `width` / `height`, flex and grid
+props, row / column gap, font family / size / weight, line height, letter spacing, text align, `color`,
+`backgroundColor`, `backgroundImage` only when it is a gradient with no `url(`, border style / colour,
+border radius, box shadow, opacity: strings of at most 300 characters), `path` (up to 12 ancestors from
+`body`, tag and `#id` / `.class`), `nav` (whether parent, first child, previous and next sibling exist) }.
+`{ type: 'oide-select-nav', to: 'parent' | 'child' | 'next' | 'prev' | 'up', levels? }` moves the
+selection (Enter, Shift+Enter, Tab, Shift+Tab do the same inside the frame). With a selection, Alt over
+another element draws redlines and posts `oide-measure` { tag, distances { top?, right?, bottom?, left? } }
+and `oide-measure-end` when Alt goes up. V / C inside the frame while a tool is on post `oide-tool`
+{ tool }. All of them parse with `PreviewPickerMessage` (`PreviewSelected`, `PreviewMeasure`) and count
+only from the preview frame's own window.
+
 **Design checks** (the same script; Preview › Check in [screen-artifacts](screen-artifacts.md)):
 `{ type: 'oide-check', id }` runs a bounded rule set on the page at the frame's current width (no new
 script, no network) and answers `{ type: 'oide-check-result', id, page, findings, truncated, viewport }`.
