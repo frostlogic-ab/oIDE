@@ -661,7 +661,8 @@ stored with its version and agent) and the unsent one stays; kept pins: stored p
 artifact opens and still show after a restart (store reset, new mount), a later version by the agent the
 pins went to offers Addressed in v4? with Resolve (Show 1 resolved) and Reopen (sent again with the next
 Send), another author's version leaves them Sent (`artifact-pins.test.ts` in `@oide/store`: limits,
-unparseable rows ignored, deleting the artifact deletes its key); comments start an
+unparseable rows ignored, deleting the artifact deletes its key; e2e `artifact-pins.spec.ts`: a pin made in the
+built app is in the tray again after quitting and starting on the same profile); comments start an
 agent when there is none (with the typed text), Esc in the frame turns Comment off, a doc block
 picked by click with its heading, marked and removed, Comment disabled with a reason on the
 `srcdoc` fallback; design checks: results from another window, malformed ones and answers to
