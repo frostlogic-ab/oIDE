@@ -148,6 +148,11 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   Ctrl/Cmd+S saves in every editor. Plain keys typed in an editor stay there (`keepKeysInEditor`):
   Monaco types through an EditContext element and Excalidraw through its canvas, which the keymap
   does not see as editable, so J / K / N / Esc would otherwise also run app shortcuts.
+  `SourceEditor` writes its `value` prop into the model only when the value came from elsewhere
+  (another version, Discard). A value it reported itself through `onChange` is an echo and stays out,
+  even when it is behind the model. The sync is a layout effect. EditContext `textupdate` events render at
+  React's default priority, so a key could land between a render and a passive effect. Writing that
+  render's stale value back then dropped keys mid-typing (the macOS E2E lost "with **jitter**.").
   With no files yet (version 0), and for a broken import, the retrieval block (or the fix panel)
   stands in for the Agent panel, the View switch, the editors and Save.
 - **Files panel** (`FilesPanel.tsx`, open view, when `fileCount > 1`): a 232px `nav` "Files" left of
