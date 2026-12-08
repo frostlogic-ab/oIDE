@@ -1,22 +1,29 @@
 /**
- * Point and comment (Artifacts › open view › Preview): the user turns on Comment, points at a part
+ * Point and comment, and Select (Artifacts › open view › Preview). Comment: the user points at a part
  * of the preview and writes what should change there. Each comment becomes a numbered pin
- * (feedbackStore.ts) that the Agent panel's Feedback tray sends to the artifact agent.
+ * (feedbackStore.ts) that the Agent panel's Feedback tray sends to the artifact agent. Select (designs
+ * only): click an element to inspect it in the Design panel (DesignPanel.tsx). The two tools are one
+ * switch, Select (V) | Comment (C): at most one is on, and Esc leaves either.
  *
  * - Design: the preview is the user's or an agent's page in a sandboxed, opaque-origin frame. Every
  *   HTML page main serves loads a picker script. The screen tells the frame the pick mode and the
  *   pins of its page (`oide-pick-mode`, `oide-pins`); the frame answers with `oide-picked` (selector,
  *   tag, text, page, rect), `oide-pick-cancel` (Esc) and `oide-picker-ready` (each load, so mode and
- *   pins are sent again). A message counts only when it comes from that frame's window and parses
- *   with `PreviewPickerMessage`; its text only ever fills a note the user writes and chooses to send.
+ *   pins are sent again). Select sends `oide-select-mode` and `oide-select-nav` (breadcrumb, keys); the
+ *   frame answers with `oide-selected`, `oide-measure` / `oide-measure-end` (Alt) and `oide-tool` (V, C
+ *   pressed in the frame). A message counts only when it comes from that frame's window and parses
+ *   with `PreviewPickerMessage`; its text only ever fills a note the user writes and chooses to send,
+ *   or the read-only Design panel.
  *   The srcdoc fallback (past versions, the dev mock without a URL) runs no scripts: no picker.
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
-import { PreviewPickerMessage, type ArtifactMeta, type PreviewPicked } from '@oide/protocol';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
+import { trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
+import { DesignPanel, type SelectNav } from './DesignPanel';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { pinWhere, snippet, type FeedbackPin, type FrameFit } from './model';
@@ -32,32 +39,59 @@ export function CommentIcon({ size = 14, className }: { size?: number; className
   );
 }
 
-/** The preview toolbar's Comment toggle (icon and text, aria-pressed). */
-export function CommentToggle({ on, onChange, disabledReason }: { on: boolean; onChange: (on: boolean) => void; disabledReason?: string }) {
-  const hintId = useId();
+/** Pointer-arrow stroke icon for the Select tool (viewBox 24, stroke 1.7). */
+export function SelectIcon({ size = 14, className }: { size?: number; className?: string }) {
   return (
-    <>
-      <button
-        type="button"
-        aria-pressed={on}
-        aria-describedby={disabledReason ? hintId : undefined}
-        disabled={!!disabledReason}
-        title={disabledReason ?? (on ? 'Stop commenting (Esc)' : 'Point at the preview and say what should change')}
-        onClick={() => onChange(!on)}
-        className={cn(
-          'h-7 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
-          on ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised',
-        )}
-      >
-        <CommentIcon />
-        Comment
-      </button>
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false" className={cn('ico shrink-0', className)} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 3.5l13 7.2-5.6 1.6 3.4 6.2-2.6 1.4-3.4-6.2-4.3 3.9z" />
+    </svg>
+  );
+}
+
+/** One toggle of the preview toolbar (icon, text and its key, aria-pressed). */
+function ToolToggle({ on, label, keyHint, icon, title, hintId, disabledReason, onClick }: { on: boolean; label: string; keyHint: string; icon: ReactNode; title: string; hintId: string; disabledReason?: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-keyshortcuts={keyHint}
+      aria-describedby={disabledReason ? hintId : undefined}
+      disabled={!!disabledReason}
+      title={disabledReason ?? (on ? `Stop (Esc)` : `${title} (${keyHint})`)}
+      onClick={onClick}
+      className={cn(
+        'h-7 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
+        on ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised',
+      )}
+    >
+      {icon}
+      {label}
+      <span aria-hidden className="text-[10.5px] text-ink-3 font-mono">
+        {keyHint}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The preview toolbar's tool switch: Select (V, designs only) | Comment (C). At most one is on; a
+ * click on the one that is on turns it off (as Esc does).
+ */
+export function PreviewToolSwitch({ tool, onTool, select, disabledReason }: { tool: PreviewTool | null; onTool: (tool: PreviewTool | null) => void; select: boolean; disabledReason?: string }) {
+  const hintId = useId();
+  const toggle = (t: PreviewTool) => onTool(tool === t ? null : t);
+  return (
+    <div role="group" aria-label="Preview tool" className="flex items-center gap-1.5">
+      {select && (
+        <ToolToggle on={tool === 'select'} label="Select" keyHint="V" icon={<SelectIcon />} title="Click an element to inspect its size, layout, type and colours" hintId={hintId} disabledReason={disabledReason} onClick={() => toggle('select')} />
+      )}
+      <ToolToggle on={tool === 'comment'} label="Comment" keyHint="C" icon={<CommentIcon />} title="Point at the preview and say what should change" hintId={hintId} disabledReason={disabledReason} onClick={() => toggle('comment')} />
       {disabledReason && (
         <span id={hintId} className="sr-only">
           {disabledReason}
         </span>
       )}
-    </>
+    </div>
   );
 }
 
@@ -129,7 +163,7 @@ function formPosition(box: { w: number; h: number }, target: { x: number; y: num
   return { left, top: Math.max(scrollTop + 8, top) };
 }
 
-/** Escape while commenting (focus outside the frame and outside a field) stops commenting, not the Viewer. */
+/** Escape while a tool is on (focus outside the frame and outside a field) stops it, not the Viewer. */
 function useStopOnEscape(on: boolean, stop: () => void) {
   useKeymapScope('artifact-commenting', { 'view.back': () => stop() }, { enabled: on });
 }
@@ -143,8 +177,9 @@ export interface DesignCommentPreviewProps {
   meta: ArtifactMeta;
   saved: { version: number; content: string };
   dirty: boolean;
-  commenting: boolean;
-  onCommenting: (on: boolean) => void;
+  /** The Preview toolbar's tool (Select or Comment), or null for the plain preview. */
+  tool: PreviewTool | null;
+  onTool: (tool: PreviewTool | null) => void;
   /** Whether the frame can take comments (main serves it with the picker), for the toolbar. */
   onPickable: (pickable: boolean) => void;
   /** The Size's CSS width (Desktop, Tablet, Mobile); undefined at Fit. Pins made now record it. */
@@ -153,13 +188,15 @@ export interface DesignCommentPreviewProps {
   onFit?: (fit: FrameFit) => void;
 }
 
-/** The design preview (saved version) with the picker wired in. */
-export function DesignCommentPreview({ meta, saved, dirty, commenting, onCommenting, onPickable, width, onFit }: DesignCommentPreviewProps) {
+/** The design preview (saved version) with the picker wired in, and the Design panel while selecting. */
+export function DesignCommentPreview({ meta, saved, dirty, tool, onTool, onPickable, width, onFit }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const pins = usePins(meta.id);
   const [page, setPage] = useState('');
   const [picked, setPicked] = useState<PreviewPicked | null>(null);
+  const [selection, setSelection] = useState<PreviewSelected | null>(null);
+  const [measure, setMeasure] = useState<PreviewMeasure | null>(null);
   const [source, setSource] = useState<DesignSource>('loading');
   const [fit, setFit] = useState<FrameFit | null>(null);
   const fitChanged = useCallback(
@@ -170,11 +207,15 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
     [onFit],
   );
   const pickable = source === 'url';
+  const commenting = tool === 'comment';
+  const selecting = tool === 'select' && pickable;
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
-  useStopOnEscape(commenting, () => onCommenting(false));
+  useStopOnEscape(tool !== null, () => onTool(null));
 
-  const live = useRef({ commenting, pins, page });
-  live.current = { commenting, pins, page };
+  const live = useRef({ tool, pins, page });
+  live.current = { tool, pins, page };
+  /** Telemetry: the first select and the first measure of each time Select is on. */
+  const tracked = useRef({ select: false, measure: false });
 
   const post = useCallback((msg: unknown) => {
     // The frame is an opaque origin: '*' is the only target origin it matches. What goes in is
@@ -190,27 +231,62 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
       const parsed = PreviewPickerMessage.safeParse(e.data);
       if (!parsed.success) return;
       const m = parsed.data;
+      const { tool: now } = live.current;
       if (m.type === 'oide-picker-ready') {
+        // A new page: the selection there is gone.
         setPage(m.page);
-        post({ type: 'oide-pick-mode', on: live.current.commenting });
+        setSelection(null);
+        setMeasure(null);
+        post({ type: 'oide-pick-mode', on: now === 'comment' });
+        post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
-        onCommenting(false);
-      } else if (live.current.commenting) {
+        onTool(null);
+      } else if (m.type === 'oide-tool') {
+        if (now) onTool(m.tool);
+      } else if (m.type === 'oide-selected') {
+        if (now !== 'select') return;
+        setPage(m.page);
+        setSelection(m);
+        setMeasure(null);
+        if (!tracked.current.select) {
+          tracked.current.select = true;
+          trackDesignSelect('select');
+        }
+      } else if (m.type === 'oide-measure') {
+        if (now !== 'select') return;
+        setMeasure(m);
+        if (!tracked.current.measure) {
+          tracked.current.measure = true;
+          trackDesignSelect('measure');
+        }
+      } else if (m.type === 'oide-measure-end') {
+        setMeasure(null);
+      } else if (m.type === 'oide-picked' && now === 'comment') {
         setPage(m.page);
         setPicked(m);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [post, pagePins, onCommenting]);
+  }, [post, pagePins, onTool]);
 
   useEffect(() => {
     if (!pickable) return;
-    post({ type: 'oide-pick-mode', on: commenting });
-    if (!commenting) setPicked(null);
-  }, [commenting, pickable, post]);
+    // The tool going off first, so the frame never has both on.
+    if (tool !== 'comment') post({ type: 'oide-pick-mode', on: false });
+    if (tool !== 'select') post({ type: 'oide-select-mode', on: false });
+    if (tool === 'comment') post({ type: 'oide-pick-mode', on: true });
+    if (tool === 'select') post({ type: 'oide-select-mode', on: true });
+    if (tool !== 'comment') setPicked(null);
+    if (tool !== 'select') {
+      setSelection(null);
+      setMeasure(null);
+      tracked.current = { select: false, measure: false };
+    }
+  }, [tool, pickable, post]);
+  const nav = useCallback((to: SelectNav, levels?: number) => post({ type: 'oide-select-nav', to, ...(levels !== undefined ? { levels } : {}) }), [post]);
   useEffect(() => {
     if (pickable) post({ type: 'oide-pins', pins: pagePins(pins, page) });
   }, [pins, page, pickable, post, pagePins]);
@@ -230,8 +306,9 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-1.5">
-      <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', commenting && pickable ? 'border-accent' : 'border-line-2')}>
+    <div className="flex-1 min-w-0 min-h-0 flex">
+    <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
+      <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
         <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} />
         {picked && (
           <CommentForm
@@ -250,10 +327,14 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
       <span className="text-[11.5px] text-ink-3" aria-live="polite">
         {commenting && pickable
           ? 'Click a part of the page to comment on it. Esc stops.'
-          : dirty
-            ? `Showing v${saved.version}. Save to refresh the preview.`
-            : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
+          : selecting
+            ? 'Click an element to inspect it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
+            : dirty
+              ? `Showing v${saved.version}. Save to refresh the preview.`
+              : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
       </span>
+    </div>
+    {selecting && <DesignPanel selection={selection} measure={measure} onNav={nav} />}
     </div>
   );
 }

@@ -1072,6 +1072,12 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  design_select_used: def({
+    from: 'renderer',
+    question:
+      "Do people inspect designs with the Preview's Select tool and Design panel: select an element, measure between two (Alt), or copy the selection's CSS or Tailwind classes?",
+    props: z.object({ action: z.enum(['select', 'measure', 'copy_css', 'copy_tailwind']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:

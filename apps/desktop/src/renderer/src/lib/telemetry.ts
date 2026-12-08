@@ -16,6 +16,7 @@
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
  * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
+ * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
@@ -122,6 +123,15 @@ export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'):
 export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'mobile'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_preview_size', props: { size } });
+}
+
+/**
+ * The design Preview's Select tool (Design panel): the first selection and the first measure of each
+ * time the tool is on, and every Copy CSS / Copy as Tailwind. Never the element, its styles or the design.
+ */
+export function trackDesignSelect(action: 'select' | 'measure' | 'copy_css' | 'copy_tailwind'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_select_used', props: { action } });
 }
 
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */

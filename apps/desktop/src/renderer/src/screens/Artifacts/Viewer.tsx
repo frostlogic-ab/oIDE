@@ -7,7 +7,9 @@
  *   Monaco (HTML).
  * - whiteboard: the embedded Excalidraw editor.
  * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits.
- * Preview has Comment (Comments.tsx): point at the preview and pin a note for the agent.
+ * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
+ * preview and pins a note for the agent; Select inspects an element in the Design panel
+ * (DesignPanel.tsx) and measures between two with Alt. Esc leaves either.
  *
  * Save writes a new numbered version (`artifacts.save` with `baseVersion`; `artifacts.writeFiles`
  * for an artifact of several files). When an agent saves while the artifact is open
@@ -20,7 +22,7 @@
  * the retrieval status stands in for the editors.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ArtifactFile, ArtifactMeta, CommandOutput } from '@oide/protocol';
+import type { ArtifactFile, ArtifactMeta, CommandOutput, PreviewTool } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -33,7 +35,7 @@ import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
-import { CommentToggle, DesignCommentPreview, DocCommentPreview } from './Comments';
+import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback, usePreviewSize } from './feedbackStore';
@@ -121,7 +123,8 @@ export function Viewer({
   const [mode, setModeState] = useState<ViewerMode>(
     () => initialMode ?? (kind === 'whiteboard' ? 'edit' : meta.type ? 'preview' : resumed ? 'edit' : useArtifactFeedback.getState().view === 'code' ? 'edit' : 'preview'),
   );
-  const [commenting, setCommenting] = useState(false);
+  /** The Preview toolbar's tool: Select (designs) or Comment, at most one; null is the plain preview. */
+  const [tool, setTool] = useState<PreviewTool | null>(null);
   /** Whether the design frame is served by main with its picker (not srcdoc, not a React notice). */
   const [pickable, setPickable] = useState(false);
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
@@ -131,7 +134,7 @@ export function Viewer({
   const [fit, setFit] = useState<FrameFit | null>(null);
   const setMode = (m: ViewerMode) => {
     setModeState(m);
-    if (m !== 'preview') setCommenting(false);
+    if (m !== 'preview') setTool(null);
     if (kind !== 'whiteboard' && m !== 'compare') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : 'preview');
   };
   const [base, setBase] = useState(resumed ? { version: resumed.baseVersion, content: resumed.baseContent } : { version: meta.version, content: detail.content });
@@ -326,7 +329,12 @@ export function Viewer({
         ];
   const canComment = mode === 'preview' && kind !== 'whiteboard' && !extType;
   const canSize = mode === 'preview' && kind === 'design' && !extType;
-  const commentBlocked = kind === 'design' && !pickable ? 'Comments need the live preview, which the desktop app serves for the saved version.' : undefined;
+  const commentBlocked = kind === 'design' && !pickable ? 'Comments and Select need the live preview, which the desktop app serves for the saved version.' : undefined;
+  // V / C switch the tool (a second press turns it off); not while typing (the keymap leaves fields alone).
+  const toolKey = (t: PreviewTool) => {
+    if (t === 'select' && kind !== 'design') return;
+    setTool((cur) => (cur === t ? null : t));
+  };
 
   const openCompare = (sides: { from: CompareSide; to: CompareSide }) => {
     setCompare(sides);
@@ -362,6 +370,7 @@ export function Viewer({
 
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
+  useKeymapScope('artifact-preview-tools', { 'artifacts.selectTool': () => toolKey('select'), 'artifacts.commentTool': () => toolKey('comment') }, { enabled: canComment && !commentBlocked && !fileMode });
   const canSave = fileMode ? file.dirty && !file.saving : dirty && !saving;
   const metaLine = [
     extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
@@ -501,7 +510,7 @@ export function Viewer({
             busy={saving}
             entryDirty={dirty}
             onOpenOn={(p) => void openOn(p)}
-            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={false} onCommenting={setCommenting} onPickable={setPickable} /> : null}
+            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
           />
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
@@ -519,7 +528,7 @@ export function Viewer({
             />
           )}
           <span className="flex-1" />
-          {canComment && <CommentToggle on={commenting && !commentBlocked} onChange={setCommenting} disabledReason={commentBlocked} />}
+          {canComment && <PreviewToolSwitch tool={commentBlocked ? null : tool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} />}
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
         <Suspense fallback={<Loading />}>
@@ -561,7 +570,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} commenting={commenting && !commentBlocked} onCommenting={setCommenting} onPickable={setPickable} width={sizeWidth} onFit={setFit} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} tool={commentBlocked ? null : tool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} />
             ))}
           {mode === 'compare' && (
             <Compare
@@ -811,7 +820,7 @@ function Banner({
 
 /**
  * Doc: live render of the draft. Design: the saved version in the sandboxed frame (reloads on save).
- * Both take comments while `commenting` (Comments.tsx).
+ * Both take comments while the Comment tool is on; a design is inspected with Select (Comments.tsx).
  */
 function PreviewPane({
   kind,
@@ -819,8 +828,8 @@ function PreviewPane({
   draft,
   saved,
   dirty,
-  commenting,
-  onCommenting,
+  tool,
+  onTool,
   onPickable,
   width,
   onFit,
@@ -830,15 +839,15 @@ function PreviewPane({
   draft: string;
   saved: { version: number; content: string };
   dirty: boolean;
-  commenting: boolean;
-  onCommenting: (on: boolean) => void;
+  tool: PreviewTool | null;
+  onTool: (tool: PreviewTool | null) => void;
   onPickable: (pickable: boolean) => void;
   /** Design: the Size's CSS width (undefined at Fit). */
   width?: number;
   onFit?: (fit: FrameFit) => void;
 }) {
-  if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={commenting} onCommenting={onCommenting} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} commenting={commenting} onCommenting={onCommenting} onPickable={onPickable} width={width} onFit={onFit} />;
+  if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} />;
 }
 
 /**

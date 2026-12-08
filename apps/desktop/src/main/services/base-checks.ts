@@ -5,6 +5,7 @@ import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShell
 import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { failingExcerpt, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
 import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } from './checks.js';
+import { defaultInstall, type DefaultInstall } from './default-setup.js';
 
 /**
  * Not caused by this branch (wiki verification.md › Base comparison): when a gate check fails on an
@@ -13,16 +14,20 @@ import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } fr
  *
  * - The base runs in a throwaway detached worktree (`<userData>/base-checks/<project>/<sha>`), with the
  *   project's `.oide/setup` first, then removed. Trusted projects only, and only the accepted list from
- *   the main checkout (the same rules as ChecksService).
+ *   the main checkout (the same rules as ChecksService). Without a `.oide/setup`, the install line for the
+ *   base commit's lockfile runs in its place (`defaultInstall`: `pnpm install --frozen-lockfile`, `npm ci`,
+ *   ...), unless `.oide/config.json` says `"installDependencies": false`; it counts as a setup.
  * - At most one base run at a time in the app; every other request waits its turn. Like a gate check run,
  *   each command waits while the CPU is busy (`machine`, at most `MAX_MACHINE_WAIT_MS`).
  * - A check passes on the base when it exits 0, and fails there when it exits otherwise with no sign of an
  *   overloaded machine or of missing dependencies. `unknown` instead: a timeout; output with only load
  *   symptoms (EPERM, a test timeout, a worker that could not start); a tool or module that is not installed
- *   (exit 127, "command not found", "Cannot find module"); a base run that could not run at all (the
- *   worktree, the setup, oIDE quitting). Without a `.oide/setup` the base worktree has no dependencies of
- *   its own, so only a recognisable code failure (an assertion, a type error, lint errors) counts as
- *   failing there. The gate treats `unknown` as the branch's failure, as before.
+ *   (exit 127, "command not found", "Cannot find module"), also when the only type errors say so (TS2688,
+ *   TS2307 on a package) or pnpm says `node_modules` is missing (whatever else the output says); a base run
+ *   that could not run at all (the worktree, the setup, oIDE quitting). Without a setup (no `.oide/setup`
+ *   and no lockfile, or the install turned off) the base worktree has no dependencies of its own, so only a
+ *   recognisable code failure (an assertion, a type error, lint errors) counts as failing there. The gate
+ *   treats `unknown` as the branch's failure, as before.
  * - Throwaway worktrees left by a quit or a crash are swept at startup (`sweep`).
  * - Answers are kept per base commit, check list and check, so eight agents on the same main cost one base
  *   run, and a request for a check another request is already running waits for that run. `unknown` is
@@ -101,6 +106,13 @@ export interface BaseChecksOptions {
   checks(projectId: string): Promise<{ checks: ProjectCheck[]; accepted: boolean; hash: string }>;
   /** The project's `.oide/setup` command (trusted projects), if any. */
   setup(projectPath: string): Promise<string | undefined>;
+  /**
+   * Whether a project without a setup gets its dependencies installed from the lockfile (`.oide/config.json`
+   * `installDependencies`, on unless `false`). Absent: on.
+   */
+  installDependencies?(projectPath: string): Promise<boolean>;
+  /** The install line for a base worktree's lockfile (default `defaultInstall`; tests). */
+  defaultSetup?: (dir: string) => Promise<DefaultInstall | undefined>;
   /** The machine's CPU use (0..1, undefined while not known): base commands wait while it is busy. */
   machine?: { cpuLoad(): number | undefined };
   git?: BaseChecksGit;
@@ -176,6 +188,28 @@ export function hasMissingDependency(output: string): boolean {
   return MISSING_DEPENDENCY.some((r) => r.test(output));
 }
 
+/** pnpm/npm say the worktree has no `node_modules`: nothing the command printed says anything about main. */
+const NO_NODE_MODULES: readonly RegExp[] = [/\bLocal package\.json exists, but node_modules missing\b/i, /\bnode_modules (?:missing|not found)\b/i];
+
+/**
+ * A TypeScript error that only says a dependency is not installed: a type definition file (TS2688) or a
+ * package (TS2307 on a bare specifier; a relative `./x` that is missing is the code's own error).
+ */
+const DEPENDENCY_TYPE_ERROR = /^.*\berror TS(?:2688\b.*|2307\b: Cannot find module ['"](?![./])[^'"\n]*['"].*)$/gm;
+
+/**
+ * The output without its dependency-only type errors (`DEPENDENCY_TYPE_ERROR`), and whether it had any.
+ * Base comparison only: gate check runs keep counting every type error as a code failure.
+ */
+export function withoutDependencyTypeErrors(output: string): { rest: string; found: boolean } {
+  let found = false;
+  const rest = output.replace(DEPENDENCY_TYPE_ERROR, () => {
+    found = true;
+    return '';
+  });
+  return { rest, found };
+}
+
 /**
  * How a base command ended: passing, a real failure, or something that says nothing about main.
  * `setup`: the project's `.oide/setup` ran in the base worktree first (else it has no dependencies).
@@ -188,8 +222,11 @@ export function baseResult(r: { exitCode: number | null; timedOut: boolean; outp
 export function baseAnswer(r: { exitCode: number | null; timedOut: boolean; output: string }, opts: { setup: boolean } = { setup: true }): BaseAnswer {
   if (r.timedOut) return { r: 'unknown', why: 'timeout' };
   if (r.exitCode === 0) return { r: 'passing' };
-  const code = hasCodeFailure(r.output);
-  if (r.exitCode === 127 || (hasMissingDependency(r.output) && !code)) return { r: 'unknown', why: 'missing_tool' };
+  // Without node_modules every error may be the missing dependencies', a type error included.
+  if (NO_NODE_MODULES.some((x) => x.test(r.output))) return { r: 'unknown', why: 'missing_tool' };
+  const deps = withoutDependencyTypeErrors(r.output);
+  const code = hasCodeFailure(deps.rest);
+  if (r.exitCode === 127 || ((deps.found || hasMissingDependency(r.output)) && !code)) return { r: 'unknown', why: 'missing_tool' };
   if (hasLoadSymptom(r.output) && !code) return { r: 'unknown', why: 'machine' };
   // No setup: a failure that is not recognisably the code's may be the missing dependencies.
   if (!opts.setup && !code) return { r: 'unknown', why: 'no_setup' };
@@ -738,6 +775,20 @@ export class BaseChecksService {
     }
   }
 
+  /**
+   * What prepares the base worktree: the project's `.oide/setup`, else (unless the project turned it off)
+   * the install line for the lockfile the base commit has, else nothing. Only the lockfile's name is logged.
+   */
+  private async setupFor(projectId: string, projectPath: string, dir: string): Promise<{ command: string; lockfile?: string } | undefined> {
+    const declared = await this.o.setup(projectPath).catch(() => undefined);
+    if (declared) return { command: declared };
+    const on = this.o.installDependencies ? await this.o.installDependencies(projectPath).catch(() => true) : true;
+    if (!on) return undefined;
+    const install = await (this.o.defaultSetup ?? defaultInstall)(dir).catch(() => undefined);
+    if (install) this.o.log?.debug('base checks: installing dependencies from the lockfile', { project: projectId, lockfile: install.lockfile });
+    return install;
+  }
+
   /** One base run: a throwaway worktree at `sha`, the setup, each check, then the worktree goes. */
   private async runAt(projectId: string, projectPath: string, sha: string, checks: ProjectCheck[]): Promise<Map<string, BaseAnswer>> {
     const out = new Map<string, BaseAnswer>();
@@ -752,13 +803,13 @@ export class BaseChecksService {
       if (existsSync(dir)) await this.git.remove(projectPath, dir);
       await mkdir(join(this.root, safeSegment(projectId)), { recursive: true });
       await this.git.add(projectPath, dir, sha);
-      const setup = await this.o.setup(projectPath).catch(() => undefined);
+      const setup = await this.setupFor(projectId, projectPath, dir);
       const hadSetup = !!setup;
       if (setup) {
         await this.waitForMachine(signal);
-        const r = await this.runCommand(dir, setup, SETUP_TIMEOUT_MS, signal);
+        const r = await this.runCommand(dir, setup.command, SETUP_TIMEOUT_MS, signal);
         if (r.exitCode !== 0) {
-          this.o.log?.debug('base checks: the setup failed on the base', { project: projectId, exitCode: r.exitCode, timedOut: r.timedOut });
+          this.o.log?.debug('base checks: the setup failed on the base', { project: projectId, lockfile: setup.lockfile, exitCode: r.exitCode, timedOut: r.timedOut });
           for (const c of checks) out.set(c.id, { r: 'unknown', why: 'setup' });
           return out;
         }
