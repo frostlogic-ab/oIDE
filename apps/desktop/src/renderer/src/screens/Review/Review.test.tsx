@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
+import { pageFromCaption, Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -14,7 +14,6 @@ import { SummaryPanel } from './SummaryPanel';
 import { parseHunks, reverseApply, sidesFromHunks } from './diff';
 import ReviewScreen from './index';
 import { UnifiedDiff } from './UnifiedDiff';
-import { pageFromCaption } from './DesignCompare';
 import { gateNotApplying } from './verification';
 
 afterEach(cleanup);

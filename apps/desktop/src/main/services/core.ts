@@ -1336,6 +1336,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : provider === 'codex' ? await codex.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     // The builder's screenshots (ADR 0041), as images on the reviewer's first message.
     evidence: (builderId, evidence, limits) => capture.attachments(builderId, evidence, limits),
+    // The designs linked on the builder's card, rendered beside those screenshots (ADR 0034 amendment), as images after them.
+    designs: async (builderId, shots, limits) => {
+      const { linked, renders } = await designCompare.forReview(builderId, shots, limits);
+      return { linked, renders: renders.map((r, i) => ({ title: r.title, page: r.page, screenshots: r.screenshots, image: { kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: r.dataBase64, name: `design-${i + 1}.png` } })) };
+    },
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,

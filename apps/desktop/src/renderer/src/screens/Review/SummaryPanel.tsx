@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
+import { designMismatch, designVerdictLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -132,6 +132,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   const pending = comments.filter((c) => !c.sent);
   // A reviewer's unmet acceptance criteria not sent yet: Send feedback sends them first, even with no comment.
   const unmetToSend = agent.reviewVerdict && !agent.reviewVerdict.criteriaSent ? unmetCriteria(agent.reviewVerdict).length : 0;
+  // A design mismatch not sent yet goes with it (its differences, once).
+  const designToSend = agent.reviewVerdict && !agent.reviewVerdict.designSent ? designMismatch(agent.reviewVerdict).length : 0;
   const sendRef = useRef<HTMLButtonElement>(null);
   const mergeRef = useRef<HTMLButtonElement>(null);
   const [sendState, setSendState] = useState<'idle' | 'busy' | 'sent'>('idle');
@@ -263,9 +265,11 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         ? `Send ${plural(pending.length, 'comment', 'comments')} to agent`
         : unmetToSend > 0
           ? `Send ${plural(unmetToSend, 'unmet criterion', 'unmet criteria')} to agent`
-          : 'Send feedback to agent';
+          : designToSend > 0
+            ? `Send ${plural(designToSend, 'design difference', 'design differences')} to agent`
+            : 'Send feedback to agent';
   // Nothing pending after a send: the agent has it and is working on it.
-  const revising = sendState === 'sent' && pending.length === 0 && unmetToSend === 0;
+  const revising = sendState === 'sent' && pending.length === 0 && unmetToSend === 0 && designToSend === 0;
   const prLabel = pr?.url ? `View pull request${pr.number ? ` #${pr.number}` : ''}` : prBusy ? 'Opening…' : 'Open pull request';
 
   return (
@@ -349,7 +353,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       <DeployActions agent={agent} />
       {sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} onJump={onJump} />}
       <div className="flex flex-col gap-2">
-        <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || (pending.length === 0 && unmetToSend === 0)} onClick={() => void send()}>
+        <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || (pending.length === 0 && unmetToSend === 0 && designToSend === 0)} onClick={() => void send()}>
           {sendLabel}
         </Button>
         <OnceTip id="review.feedback" anchorRef={sendRef} placement="left" title="Ask for changes">
@@ -594,6 +598,7 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
           {state?.changedSinceReview && <span className="text-[12px] text-warn">Changed since this review</span>}
         </div>
       )}
+      {verdict?.design && <DesignVerdictBlock design={verdict.design} />}
       {/* Due together with the checks tip: the verdict, then its criteria, each after the one before. */}
       <OnceTip id="review.verdict" anchorRef={verdictRef} when={Boolean(verdict)} delayMs={700} placement="left" title="A second opinion">
         A separate agent reviewed this work read-only. Send its findings back to the builder, or dismiss them.
@@ -619,6 +624,42 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
             </span>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/** Colour of each design result: matches green, minor amber, mismatch red, not checked quiet. */
+const DESIGN_TONE: Record<ReviewDesignVerdict['result'], string> = {
+  matches: '#7FC8A9',
+  minor: '#F2C078',
+  mismatch: '#F08A8A',
+  not_checked: '#9AA3AE',
+};
+
+/**
+ * The reviewer's design verdict, under its verdict (ADR 0034 amendment): how the built screens compare with the
+ * design linked on the card, and each difference it listed. The findings are the reviewer's text: plain text only.
+ */
+function DesignVerdictBlock({ design }: { design: ReviewDesignVerdict }) {
+  return (
+    <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal" role="group" aria-label="Design check" data-testid="review-verdict-design">
+      <span className="self-start text-[12.5px] font-semibold" style={{ color: DESIGN_TONE[design.result] }}>
+        {designVerdictLine(design)}
+      </span>
+      {design.result !== 'not_checked' && design.designs !== undefined && (
+        <span className="text-[12px] text-ink-3">
+          Compared with {plural(design.designs, 'design render', 'design renders')}
+        </span>
+      )}
+      {design.findings.length > 0 && (
+        <ul className="m-0 pl-4 flex flex-col gap-1 text-[12.5px] text-ink-2">
+          {design.findings.map((f, i) => (
+            <li key={i} className="whitespace-pre-wrap break-words">
+              {f}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
