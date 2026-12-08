@@ -85,6 +85,11 @@ Figma's own export.
 - **Set up the connector first.** Add Figma's MCP server to Claude Code (see Figma's guide to its
   MCP server) and sign in to Figma there, in Claude Code. Without it the retrieval fails with
   "Connect the Figma connector in Claude Code, then Retry."
+- **The agent downloads only Figma's own image links.** To save the images and the screenshot as
+  files, it may download the image URLs the Figma tools hand it (for example
+  `http://localhost:3845/assets/…` from the Figma desktop app), and nothing else; like any command,
+  that can ask for your permission. If your Figma server only shows the screenshot without a file or
+  link for it, the import stops and says so.
 - **Open in Figma** opens the frame in your browser; **Update** has an agent recreate it again as
   the next version.
 

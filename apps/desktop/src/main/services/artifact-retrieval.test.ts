@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentSpecInput, AgentStatus, AgentSummary } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
-import { AGENT_STOPPED, ArtifactRetrievalService, FIGMA_NO_TOOL, figmaRetrievalGoal, readAgentFile, retrievalGoal, type RetrievalAgents } from './artifact-retrieval.js';
+import { AGENT_STOPPED, ArtifactRetrievalService, FIGMA_KIND_DESIGN, FIGMA_NEEDS_REFERENCE, FIGMA_NO_TOOL, figmaRetrievalGoal, figmaWantsReact, readAgentFile, retrievalGoal, type RetrievalAgents } from './artifact-retrieval.js';
 
 const made: string[] = [];
 const temp = (p: string) => {
@@ -124,7 +124,7 @@ describe('ArtifactRetrievalService', () => {
     expect(goal).toBe(figmaRetrievalGoal({ url: FIGMA, artifactId: art.id, title: 'Imported from Figma' }));
     expect(goal).toContain(FIGMA);
     expect(goal).toMatch(/only with the Figma tools from your connectors/);
-    expect(goal).toMatch(/never call the Figma REST API or look for a Figma token/);
+    expect(goal).toMatch(/never call the Figma REST API, never look for a Figma token/);
     expect(goal).toMatch(/reference\.png/);
     expect(goal).toMatch(/tokens\.md/);
     expect(goal).toContain(FIGMA_NO_TOOL);
@@ -146,19 +146,47 @@ describe('ArtifactRetrievalService', () => {
     expect(await svc.finish('agt-1', art.id, { ok: false, reason: FIGMA_NO_TOOL })).toEqual({ status: 'failed', version: 0, error: FIGMA_NO_TOOL });
     expect(artifacts.metaOf(art.id)).toMatchObject({ version: 0, retrieval: { status: 'failed', error: FIGMA_NO_TOOL } });
     expect(events.at(-1)).toMatchObject({ name: 'artifact_retrieval_finished', props: { outcome: 'failed' } });
-    // Retry, now with the connector: the page, its screenshot and its tokens become version 1.
+    // Retry, now with the connector. The agent downloaded the asset URLs the Figma tools returned into
+    // its working folder and hands them over with fromFile.
     await svc.start(art.id, 'retry', projectId);
     fake.setStatus('agt-2', 'running');
+    const wt = fake.agents.get('agt-2')!.worktreePath!;
+    mkdirSync(join(wt, 'assets'), { recursive: true });
+    writeFileSync(join(wt, 'assets', 'logo.png'), Buffer.from(PNG, 'base64'));
+    writeFileSync(join(wt, 'frame.png'), Buffer.from(PNG, 'base64'));
     await svc.addFiles('agt-2', art.id, [
       { path: 'index.html', content: '<!doctype html><img src="assets/logo.png">' },
-      { path: 'assets/logo.png', base64: PNG },
-      { path: 'reference.png', base64: PNG },
+      { path: 'assets/logo.png', fromFile: 'assets/logo.png' },
       { path: 'tokens.md', content: '| name | value |\n|---|---|\n| color/brand | #7AA2F7 |\n' },
     ]);
-    expect(await svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'design' })).toMatchObject({ status: 'ready', version: 1 });
-    expect(artifacts.metaOf(art.id)).toMatchObject({ title: 'Hero', fileCount: 4, importedFrom: FIGMA });
+    // Without the frame's screenshot, or as another kind, finishing is refused to the agent and the
+    // retrieval keeps going, so it can still add reference.png (or finish not ok with why).
+    await expect(svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'design' })).rejects.toThrow(FIGMA_NEEDS_REFERENCE);
+    await svc.addFiles('agt-2', art.id, [{ path: 'reference.png', fromFile: 'frame.png' }]);
+    await expect(svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'doc' })).rejects.toThrow(FIGMA_KIND_DESIGN);
+    expect(artifacts.metaOf(art.id)).toMatchObject({ version: 0, retrieval: { status: 'retrieving', agentId: 'agt-2' } });
+    expect(await svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero' })).toMatchObject({ status: 'ready', version: 1 });
+    expect(artifacts.metaOf(art.id)).toMatchObject({ title: 'Hero', kind: 'design', fileCount: 4, importedFrom: FIGMA });
     expect((await artifacts.readFile(art.id, 'reference.png')).encoding).toBe('base64');
     expect((await artifacts.versions(art.id))[0]).toMatchObject({ note: 'Retrieved from Figma' });
+  });
+
+  it('a Figma goal lets the agent download only the asset URLs the Figma tools return', () => {
+    const goal = figmaRetrievalGoal({ url: FIGMA, artifactId: 'a1', title: 'Hero' });
+    expect(goal).toMatch(/download exactly those URLs into your working folder/);
+    expect(goal).toMatch(/http:\/\/localhost:3845\/assets\//);
+    expect(goal).toMatch(/the only HTTP you may use: never any other URL/);
+    expect(goal).toMatch(/Never open the Figma link itself in a browser or fetch it/);
+    expect(goal).toMatch(/never type out base64 for it from memory/);
+    expect(goal).toMatch(/fromFile/);
+  });
+
+  it('React or HTML: the title the user gave before the first retrieval, the current entry after it', () => {
+    expect(figmaWantsReact({ version: 0, entry: 'index.html', title: 'Pricing (React)' })).toBe(true);
+    expect(figmaWantsReact({ version: 0, entry: 'index.html', title: 'Imported from Figma' })).toBe(false);
+    // The agent named it after a frame called "React docs banner": an Update stays HTML.
+    expect(figmaWantsReact({ version: 1, entry: 'index.html', title: 'React docs banner' })).toBe(false);
+    expect(figmaWantsReact({ version: 2, entry: 'App.jsx', title: 'Hero' })).toBe(true);
   });
 
   it('add files + finish ok: one new version replacing the set, staging gone, agent archived once its turn ends', async () => {

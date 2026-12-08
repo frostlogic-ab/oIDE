@@ -20,17 +20,31 @@ the frame's structure (design context), its variables and a screenshot.
    Copy link."
 2. **The same retrieval as ADR 0014, with a Figma goal.** `figmaRetrievalGoal` tells the agent to
    use only the Figma tools of its connectors (design context, variables, screenshot), write a
-   faithful HTML page (React when the artifact is already a React design, or its title asks for React) with its assets, add the frame's screenshot
-   as `reference.png` and the variables as `tokens.md`, and hand the files over with
+   faithful HTML page (React when the artifact is already a React design, or, before its first
+   retrieval, when the title the user gave asks for React) with its assets, add the frame's
+   screenshot as `reference.png` and the variables as `tokens.md`, and hand the files over with
    `artifact_retrieval_add_files` / `artifact_retrieval_finish`. With no Figma tool it finishes not
    ok with "Connect the Figma connector in Claude Code, then Retry."
-3. oIDE never calls the Figma API, never opens the link itself and never reads a Figma token. The
+   Figma's MCP servers give images as URLs (`http://localhost:3845/assets/…` from the desktop app,
+   asset URLs from the remote server) or as an image the model can only see. So the agent may
+   download **exactly the image and asset URLs a Figma tool returned to it** into its working folder
+   and hand them over with `fromFile`; no other HTTP request, never the Figma link itself, the REST
+   API or a token. It never types out base64 for an image it was only shown.
+3. **Main checks what a Figma retrieval hands over.** `importLink` refuses another kind than design
+   for a Figma link. `finish` refuses (to the agent, as a tool error: the retrieval keeps going) an ok
+   finish without `reference.png` or with another kind than design, so the agent adds the screenshot
+   or finishes not ok with why.
+4. oIDE never calls the Figma API, never opens the link itself and never reads a Figma token. The
    only Figma URL oIDE handles is the link the user pasted: **Open in Figma** opens it in the system
    browser (`www.figma.com` is on the external-link allow-list), **Update** retrieves it again.
 
 ## Consequences
 - Importing a frame works only when the user connected Figma in Claude Code; otherwise the artifact
   shows the agent's reason with Retry, as for any failed retrieval.
+- A Figma server that shows the frame's screenshot to the model but offers it neither as a file nor
+  as a URL cannot complete an import: the agent says so and the artifact shows the reason. The
+  downloads go to the Figma server's own asset URLs, which the agent's permission prompts show the
+  user like any command.
 - The result is the agent's rendition of the frame, not Figma's own export: `reference.png` sits
   next to it so the user (and later agents) can compare.
 - Each retrieval spends plan usage like any agent run, and Figma's own MCP rate limits apply.

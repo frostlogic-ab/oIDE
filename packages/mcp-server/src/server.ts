@@ -403,13 +403,13 @@ const TOOLS = {
   artifact_retrieval_add_files: {
     name: 'artifact_retrieval_add_files',
     description:
-      'Only for the agent oIDE started to retrieve a claude.ai artifact: hand oIDE a batch of its files (keep each call under about 8 MB; use fromFile for big files). Text as content, binary as base64, or fromFile for a file you saved in your working folder. A path given again replaces that file. Nothing reaches the user until artifact_retrieval_finish.',
+      'Only for the agent oIDE started to retrieve a claude.ai artifact or a Figma frame: hand oIDE a batch of its files (keep each call under about 8 MB; use fromFile for big files). Text as content, binary as base64, or fromFile for a file you saved in your working folder. A path given again replaces that file. Nothing reaches the user until artifact_retrieval_finish.',
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The oIDE artifact id from your task.' }, files: { type: 'array', items: FILE_SCHEMA } }, required: ['id', 'files'] },
   },
   artifact_retrieval_finish: {
     name: 'artifact_retrieval_finish',
     description:
-      'Only for the agent oIDE started to retrieve a claude.ai artifact: finish it. ok=true with entry (the file to open first, e.g. index.html), title and kind (design, doc or whiteboard) makes the files handed over the next version. ok=false with reason (one sentence the user can act on) records why it could not be retrieved.',
+      'Only for the agent oIDE started to retrieve a claude.ai artifact or a Figma frame: finish it. ok=true with entry (the file to open first, e.g. index.html), title and kind (design, doc or whiteboard) makes the files handed over the next version. ok=false with reason (one sentence the user can act on) records why it could not be retrieved. A Figma frame must be a design with reference.png among its files.',
     inputSchema: {
       type: 'object',
       properties: {

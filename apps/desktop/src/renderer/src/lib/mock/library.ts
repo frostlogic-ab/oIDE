@@ -1169,7 +1169,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       if (!projects.some((p) => p.id === projectId)) fail('not_found', `No project ${projectId}`);
       const fallback = info.ok && info.source === 'figma' ? 'Imported from Figma' : info.ok && info.type === 'design' ? 'Claude Design project' : 'claude.ai artifact';
       const a = pendingArt(
-        { id: newId('art'), title: title ?? fallback, kind: kind ?? 'design', projectId, location, importedFrom: info.ok ? info.url : url },
+        { id: newId('art'), title: title ?? fallback, kind: info.ok && info.source === 'figma' ? 'design' : (kind ?? 'design'), projectId, location, importedFrom: info.ok ? info.url : url },
         { status: 'retrieving', trigger: 'import', startedAt: Date.now() },
       );
       artifacts.set(a.meta.id, a);

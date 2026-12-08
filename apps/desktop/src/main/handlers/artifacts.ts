@@ -166,6 +166,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.importLink', async ({ url, title, kind, projectId, location }) => {
     const link = classifyDesignLink(url);
     if (!link.ok) throw new IpcError(link.reason, 'invalid_input', 'bad_link');
+    // ADR 0047: a Figma frame always becomes a design.
+    if (link.source === 'figma' && kind && kind !== 'design') throw new IpcError('A Figma frame is imported as a design.', 'invalid_input', 'wrong_kind');
     s.projects.require(projectId);
     const meta = await wrap(a.createLinked({ url: link.url, ...(title ? { title } : {}), ...(kind ? { kind } : {}), projectId, location }));
     registerRoot(meta);

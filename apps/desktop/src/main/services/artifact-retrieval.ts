@@ -101,6 +101,20 @@ export function retrievalGoal(input: { url: string; artifactId: string; title: s
 
 /** What a Figma retrieval agent says when its CLI has no Figma tool (ADR 0047). */
 export const FIGMA_NO_TOOL = 'Connect the Figma connector in Claude Code, then Retry.';
+/** Told to a Figma retrieval agent that finishes ok without the frame's screenshot (the retrieval keeps going). */
+export const FIGMA_NEEDS_REFERENCE =
+  "Add the frame's screenshot as reference.png with artifact_retrieval_add_files first (a file a Figma tool saved, or the frame's image URL a Figma tool returned, downloaded into your working folder; then fromFile). If no Figma tool gives you the frame's image as a file or a URL, call artifact_retrieval_finish with ok: false and one sentence that says so.";
+/** Told to a Figma retrieval agent that finishes ok with another kind than design. */
+export const FIGMA_KIND_DESIGN = 'A Figma frame becomes a design: finish with kind "design".';
+
+/**
+ * Whether a Figma retrieval writes React (App.jsx) instead of HTML. Once the artifact has files, its
+ * current entry decides, so an Update never switches the format (the agent sets the title from the
+ * frame's name, which may say "React"). Before that, the title the user gave at import decides.
+ */
+export function figmaWantsReact(meta: Pick<ArtifactMeta, 'version' | 'entry' | 'title'>): boolean {
+  return meta.version > 0 ? /\.[jt]sx$/i.test(meta.entry) : /\breact\b/i.test(meta.title);
+}
 
 /**
  * The agent's goal for a Figma frame link (ADR 0047): read the frame only with the Figma tools of its
@@ -120,12 +134,13 @@ export function figmaRetrievalGoal(input: { url: string; artifactId: string; tit
     '',
     'Your only job is to recreate this Figma frame as a design in oIDE. oIDE does not read Figma itself, so it asks you.',
     '',
-    '1. Read the frame only with the Figma tools from your connectors (the Figma MCP server): its design context (structure, layout, text, styles), its variables, and a screenshot of the frame. Never open the link in a browser, never use WebFetch, curl or any other HTTP request, and never call the Figma REST API or look for a Figma token.',
+    '1. Read the frame only with the Figma tools from your connectors (the Figma MCP server): its design context (structure, layout, text, styles, and the URLs of its images), its variables, and a screenshot of the frame. Never open the Figma link itself in a browser or fetch it, never call the Figma REST API, never look for a Figma token, and never fetch any other site.',
     `   If you have no Figma tool, call artifact_retrieval_finish { id: "${input.artifactId}", ok: false, reason: "${FIGMA_NO_TOOL}" } and end your turn. If the Figma tools refuse the link (no access, the frame is gone), finish the same way with one sentence the user can act on. Do not try any other way.`,
     `2. Write ${page}. Make it faithful to the frame: the same layout, sizes, spacing, colours, type and text. Use the variables as CSS custom properties where the frame uses them.`,
-    '3. Save the images and icons the frame needs (from the Figma tools) next to the page, in assets/, and link them with relative paths. Do not link anything on the network.',
-    "4. Add the frame's screenshot as reference.png, and tokens.md: a Markdown table of the variables (name, value, and the collection or mode when there is one); say so in one line when the frame uses none.",
-    `5. Hand the files to oIDE with the oIDE MCP tool artifact_retrieval_add_files { id: "${input.artifactId}", files }, in batches (keep each call under about 8 MB). Each file is { path, content } for text, { path, base64 } for binary (reference.png and images), or { path, fromFile } for a file you saved inside your working folder.`,
+    '3. Images and icons go next to the page in assets/, linked with relative paths; the page links nothing on the network. Get them as files in your working folder: when a Figma tool can save them there itself (a download tool or option), use that; when a Figma tool gives you their URLs (for example http://localhost:3845/assets/… from the Figma desktop app, or the asset URLs of Figma\'s remote server), download exactly those URLs into your working folder (curl -o, or a short script). Downloading the image and asset URLs a Figma tool returned to you is the only HTTP you may use: never any other URL.',
+    "4. Add the frame's screenshot as reference.png (a PNG file). Get it the same way as the images: a Figma tool that saves the frame's image into your working folder, or the image URL a Figma tool returns for the frame, downloaded there. An image a tool only shows you is not a file: never type out base64 for it from memory. oIDE refuses to finish a Figma retrieval without reference.png, so if no Figma tool gives you the frame's image as a file or a URL, finish not ok with one sentence that says so.",
+    '   Add tokens.md too: a Markdown table of the variables (name, value, and the collection or mode when there is one); say so in one line when the frame uses none.',
+    `5. Hand the files to oIDE with the oIDE MCP tool artifact_retrieval_add_files { id: "${input.artifactId}", files }, in batches (keep each call under about 8 MB). Each file is { path, content } for text, or { path, fromFile } for a file you saved inside your working folder (reference.png and the images: "fromFile": "assets/logo.png").`,
     `6. Finish with artifact_retrieval_finish { id: "${input.artifactId}", ok: true, entry: "${input.react ? 'App.jsx' : 'index.html'}", title, kind: "design" }, title being the frame's name.`,
     '7. Do not change the repository, do not commit, and do not call submit_for_review. When artifact_retrieval_finish has answered, end your turn.',
     '',
@@ -251,7 +266,7 @@ export class ArtifactRetrievalService {
       const title = `Retrieve ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
       const goal =
         link.source === 'figma'
-          ? figmaRetrievalGoal({ url: link.url, artifactId, title: meta.title, react: (meta.version > 0 && /\.[jt]sx$/i.test(meta.entry)) || /\breact\b/i.test(meta.title) })
+          ? figmaRetrievalGoal({ url: link.url, artifactId, title: meta.title, react: figmaWantsReact(meta) })
           : retrievalGoal({ url: link.url, artifactId, title: meta.title });
       const [agent] = await this.o.agents.spawn({
         projectId,
@@ -328,10 +343,18 @@ export class ArtifactRetrievalService {
       }
       const ts = this.now;
       const stage = this.stagingOf(artifactId, agentId);
+      // ADR 0047: a Figma frame is a design with the frame's screenshot beside it. Refused to the agent
+      // (thrown: the retrieval keeps going), so it can add the screenshot or finish not ok with why.
+      const figma = designLinkSource(meta.importedFrom) === 'figma';
+      if (figma) {
+        if (result.kind && result.kind !== 'design') throw new Error(FIGMA_KIND_DESIGN);
+        const staged = await walkFolder(stage, { unsafe: 'skip' }).catch(() => []);
+        if (!staged.some((f) => foldPath(f.path) === 'reference.png')) throw new Error(FIGMA_NEEDS_REFERENCE);
+      }
       try {
         const out = await this.o.artifacts.commitFolder(artifactId, stage, {
           ...(result.entry ? { entry: result.entry } : {}),
-          ...(result.kind ? { kind: result.kind } : {}),
+          ...(figma ? { kind: 'design' as const } : result.kind ? { kind: result.kind } : {}),
           ...(result.title ? { title: result.title } : {}),
           note: `${meta.version === 0 ? 'Retrieved' : 'Updated'} from ${DESIGN_LINK_SOURCE_LABELS[designLinkSource(meta.importedFrom) ?? 'claude']}`,
           author: `agent:${agentId}`,
