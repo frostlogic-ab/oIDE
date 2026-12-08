@@ -1,6 +1,7 @@
 import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
+import { designPageUrl } from '../services/artifact-capture.js';
 import { previewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
@@ -161,7 +162,16 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // Meta from the index only: building the URL never reads the artifact's files.
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
-  router.register('artifacts.previewUrl', ({ id }) => ({ url: previewUrlOf(metaOf(id)) }));
+  // Another page (the design canvas): checked to be an .html or .svg file of the current version.
+  router.register('artifacts.previewUrl', async ({ id, page }) => {
+    const meta = metaOf(id);
+    if (page === undefined) return { url: previewUrlOf(meta) };
+    try {
+      return { url: await designPageUrl({ files: (x) => a.files(x), previewUrl: previewUrlOf }, meta, page) };
+    } catch (err) {
+      throw new IpcError((err as Error).message, 'invalid_input');
+    }
+  });
   // ADR 0032: the user answered a preview's "Allow this site?" bar. The renderer reloads the frame,
   // which main then serves with the host in its CSP (and, on desktop, past the no-network proxy).
   router.register('artifacts.allowHost', ({ id, host, scope }) => {
