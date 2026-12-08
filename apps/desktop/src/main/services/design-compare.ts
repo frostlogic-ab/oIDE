@@ -1,4 +1,4 @@
-import { EVIDENCE_LIMITS, cardDesigns, cardRefOfGoal, isSafeArtifactPath, type ArtifactFile, type ArtifactMeta, type DesignShot, type KanbanBoard, type ReviewDesign } from '@oide/protocol';
+import { EVIDENCE_LIMITS, cardDesigns, cardRefOfGoal, isSafeArtifactPath, pageFromCaption, type ArtifactFile, type ArtifactMeta, type DesignShot, type KanbanBoard, type ReviewDesign } from '@oide/protocol';
 import { DESIGN_PAGE, designPageUrl } from './artifact-capture.js';
 import { withoutSourceMap } from './artifact-scheme.js';
 import { pngSize, type CapturePageFn } from './page-capture.js';
@@ -50,6 +50,18 @@ export interface DesignCompareDeps {
   /** Renders an `oide-artifact://` page (desktop only, `captureArtifactPage`). None: no compare. */
   render?: CapturePageFn;
   log?: { warn(msg: string, err?: unknown): void };
+}
+
+/** One design render a reviewer is shown: the design, its page and width, the screenshots it goes with, the PNG. */
+export interface ReviewDesignRender {
+  id: string;
+  title: string;
+  page: string;
+  width: number;
+  version: number;
+  /** The screenshots (1-based, in the order they are attached) this render stands beside. */
+  screenshots: number[];
+  dataBase64: string;
 }
 
 /** Images kept in memory (each at most the per-image attachment limit, usually far less). */
@@ -108,6 +120,51 @@ export class DesignCompareService {
           return !!meta && this.visible(meta, read.meta.projectId);
         })
       : [];
+  }
+
+  /**
+   * The design renders an independent reviewer compares the builder's screenshots with (ADR 0034, amendment
+   * "The reviewer checks the built screens against the design"). For each available design on the builder's
+   * card, the page each screenshot's caption names (`pageFromCaption`, as Compare with design picks it; else the
+   * entry), rendered at that screenshot's width: one render per design, page and width, in order, each with the
+   * screenshots it stands beside (1-based), within `limits`. A render that fails is left out. `linked` counts the
+   * available designs: 0 means the card links none, and the review has no design section. No screenshots, or no
+   * renderer here: nothing is rendered.
+   */
+  async forReview(
+    agentId: string,
+    shots: ReadonlyArray<{ caption: string; width: number }>,
+    limits: { count: number; imageBytes: number; imagesTotalBytes: number },
+  ): Promise<{ linked: number; renders: ReviewDesignRender[] }> {
+    const designs = (await this.designs(agentId)).flatMap((d) => (d.status === 'available' ? [d] : []));
+    const renders: ReviewDesignRender[] = [];
+    if (!designs.length || !shots.length || !this.d.render) return { linked: designs.length, renders };
+    // What to render, in order: each design, then each screenshot's page at its width.
+    const wanted: Array<{ design: (typeof designs)[number]; page: string; width: number; screenshots: number[] }> = [];
+    for (const design of designs) {
+      shots.forEach((s, i) => {
+        const page = pageFromCaption(s.caption, design.pages) ?? design.pages[0] ?? '';
+        const width = Math.round(Math.min(EVIDENCE_LIMITS.maxWidth, Math.max(EVIDENCE_LIMITS.minWidth, s.width)));
+        const same = wanted.find((w) => w.design.id === design.id && w.page === page && w.width === width);
+        if (same) same.screenshots.push(i + 1);
+        else wanted.push({ design, page, width, screenshots: [i + 1] });
+      });
+    }
+    let total = 0;
+    for (const w of wanted) {
+      if (renders.length >= limits.count) break;
+      // The entry renders as the design preview opens it (no page argument), as in Compare with design.
+      const shot = await this.shot(agentId, w.design.id, w.width, w.page && w.page !== w.design.pages[0] ? w.page : undefined).catch((err: unknown) => {
+        this.d.log?.warn('design render for the reviewer failed', err);
+        return undefined;
+      });
+      if (!shot) continue;
+      const bytes = Math.floor((shot.dataBase64.length * 3) / 4);
+      if (bytes > limits.imageBytes || total + bytes > limits.imagesTotalBytes) continue;
+      total += bytes;
+      renders.push({ id: w.design.id, title: w.design.title, page: w.page, width: w.width, version: shot.version, screenshots: w.screenshots, dataBase64: shot.dataBase64 });
+    }
+    return { linked: designs.length, renders };
   }
 
   /** A design's pages for the picker: its entry, then its other .html and .svg files (at most 50). */

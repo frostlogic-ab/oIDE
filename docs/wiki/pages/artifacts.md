@@ -256,10 +256,23 @@ Tailwind's browser build and resolves imports only from those.
 404; `.versions` (any segment), `artifact.json`, `.staging`, `__oide` and `~<digit>` segments are refused
 case-insensitively, before and after resolving; backslashes and NUL are refused before the file system is
 touched (SEC-32); real paths come from `realpathSync.native` (the OS expands 8.3 short names, the JS
-implementation keeps them) and must stay inside the real folder. The artifact CSP allows no network
+implementation keeps them) and must stay inside the real folder (`fileInsideFolder`). The artifact CSP allows no network
 (`ARTIFACT_CSP`) except the sites the user allowed for that artifact (`cspFor(id)`, below); it allows `'unsafe-inline'` and `'unsafe-eval'` scripts so claude.ai design exports
 (`*.dc.html` pages whose `_runtime/support.js` compiles the component with `new Function`) render
 ([ADR 0015](../../adr/0015-artifact-previews-allow-eval.md)).
+
+**Past versions** ([ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)):
+`artifacts.previewUrl { id, version }` (not together with `page`) returns `oide-artifact://<id>/__oide/v/<n>/<entry>`
+(`versionPreviewUrlOf`; a React entry opens on `index.html`), with the entry that version had
+(`ArtifactStore.versionSnapshot`); `invalid_input` for 0, a version past the current one or a snapshot
+that is gone (boards keep only their newest). `resolveArtifactRequest` answers `__oide/v/<n>/<path>`
+(exact spelling, `n` a plain number) from the snapshot read-only: the path must pass
+`isSafeArtifactPath`, the store resolves `.versions/<n>/` (`resolveInside`, no links), and the file goes
+through `fileInsideFolder` on the snapshot's real folder with `noLinks` (a link or junction in any
+component is refused, even one that stays inside). The `.versions` segment is never reachable from a
+request path. Same host, so the same `cspFor(id)`; HTML pages get the network reporter and picker, and
+a React version's `index.html` is the generated page of its own source. Relative links resolve inside
+the same snapshot; a root-absolute link (`/site.css`) reaches the current version, as on any page.
 
 **Point-and-comment picker** ([ADR 0017](../../adr/0017-artifact-agents.md)): every HTML page served
 (files with an HTML type, and the React page) gets `<script src="/__oide/picker.js"></script>` before its

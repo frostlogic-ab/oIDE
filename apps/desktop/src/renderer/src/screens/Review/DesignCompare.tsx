@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { EVIDENCE_LIMITS, type DesignCompareMode, type ReviewDesign } from '@oide/protocol';
+import { EVIDENCE_LIMITS, pageFromCaption, type DesignCompareMode, type ReviewDesign } from '@oide/protocol';
 import { Dialog, SegmentedControl } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackDesignCompareOpened } from '../../lib/telemetry';
@@ -35,26 +35,6 @@ function renderWidth(w: number): number {
   return Math.round(Math.min(EVIDENCE_LIMITS.maxWidth, Math.max(EVIDENCE_LIMITS.minWidth, w)));
 }
 
-/**
- * The design page a caption names (the builder captions each screenshot with the page it matches), or
- * undefined: the longest of `pages` written whole in the caption, else the one whose file name is.
- */
-export function pageFromCaption(caption: string, pages: readonly string[]): string | undefined {
-  const named = (p: string) => {
-    let from = 0;
-    for (let i = caption.indexOf(p, from); i >= 0; i = caption.indexOf(p, from)) {
-      const before = caption[i - 1] ?? ' ';
-      const after = caption[i + p.length] ?? ' ';
-      if (!/[\w./-]/.test(before) && !/[\w/-]/.test(after)) return true;
-      from = i + 1;
-    }
-    return false;
-  };
-  const whole = [...pages].sort((a, b) => b.length - a.length).find(named);
-  if (whole) return whole;
-  const byName = pages.filter((p) => p.includes('/') && named(p.slice(p.lastIndexOf('/') + 1)));
-  return byName.length === 1 ? byName[0] : undefined;
-}
 
 /** The name a design shows under in the picker. */
 function designLabel(d: ReviewDesign, i: number): string {

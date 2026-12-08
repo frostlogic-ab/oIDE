@@ -1,7 +1,8 @@
-import { HTML_DESIGN_ENTRY, type ArtifactMeta } from '@oide/protocol';
+import { HTML_DESIGN_ENTRY, isSafeArtifactPath, type ArtifactMeta } from '@oide/protocol';
 import { isReactEntry, safeEntry, type ArtifactStore } from '@oide/store';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { ARTIFACT_SCHEME, resolveArtifactUrl } from './core.js';
+import { ARTIFACT_SCHEME, fileInsideFolder, resolveArtifactUrl } from './core.js';
 import { SOURCE_MAP_PARAM, withoutSourceMap } from './artifact-scheme.js';
 import { withSourceMap, type SourceMapState } from './design-source-map.js';
 
@@ -14,6 +15,12 @@ import { withSourceMap, type SourceMapState } from './design-source-map.js';
  * beyond the web hosts the user allowed (ADR 0032).
  */
 
+/**
+ * Past versions (ADR 0048): `__oide/v/<n>/<path>` is file `<path>` of version n's snapshot
+ * (`.versions/<n>/`), served read-only with the same checks, CSP and frame scripts as the current
+ * version. The request names only the number; the store finds the folder.
+ */
+export const VERSION_PREFIX = '__oide/v/';
 /** The paths under `__oide/`; anything else there is refused. */
 export const REACT_RUNTIME_PATH = '__oide/react-runtime.js';
 /** The point-and-comment picker, loaded by every HTML page main serves (see PICKER_SOURCE). */
@@ -716,9 +723,12 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
   } catch {
     return null;
   }
-  // `__oide` is oIDE's own namespace (case-folded, as Windows and macOS ignore case): one exact file.
+  // `__oide` is oIDE's own namespace (case-folded, as Windows and macOS ignore case): exact files, and
+  // past versions under `__oide/v/<n>/` (exact spelling, a plain number; ADR 0048).
   const first = rel.split(/[\\/]/)[0]?.toLowerCase().replace(/[. ]+$/, '');
   if (first === '__oide') {
+    const past = /^__oide\/v\/([1-9][0-9]{0,8})\/(.*)$/s.exec(rel);
+    if (past) return resolveVersionRequest(artifacts, meta, Number(past[1]), past[2]!);
     if (rel === PICKER_PATH) return { body: PICKER_SOURCE, mime: JS_MIME };
     if (rel === NET_PATH) return { body: NET_SOURCE, mime: JS_MIME };
     return rel === REACT_RUNTIME_PATH && runtimeFile ? { file: runtimeFile, mime: JS_MIME } : null;
@@ -739,6 +749,39 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
   if (hit && /^text\/html\b/i.test(hit.mime)) {
     try {
       return { body: withFrameScripts(await readFile(hit.file, 'utf8'), sourceMap ? rel : undefined), mime: hit.mime };
+    } catch {
+      return null;
+    }
+  }
+  return hit;
+}
+
+/**
+ * File `rel` of version `version`'s snapshot, or null: what `__oide/v/<n>/<rel>` answers. The path
+ * must be a valid artifact path (no `..`, backslash, NUL, reserved or 8.3 names), then goes through
+ * `fileInsideFolder` on the snapshot's real folder with links refused. A React design's past version
+ * answers `index.html` with the generated page of the entry that version had.
+ */
+async function resolveVersionRequest(artifacts: ArtifactStore, meta: ArtifactMeta, version: number, rel: string): Promise<ArtifactResponse | null> {
+  if (meta.version === 0 || !isSafeArtifactPath(rel)) return null;
+  let dir: string;
+  let entry: string;
+  try {
+    const snap = await artifacts.versionSnapshot(meta.id, version);
+    dir = realpathSync.native(snap.dir);
+    entry = snap.entry;
+  } catch {
+    return null;
+  }
+  const react = meta.kind === 'design' && isReactEntry(entry) && rel === HTML_DESIGN_ENTRY;
+  const hit = fileInsideFolder(dir, react ? entry : rel, { noLinks: true });
+  if (!hit) return null;
+  // Every HTML page gets the network reporter and the picker, as the current version's do. A past
+  // version is read-only: no source map (ADR 0046), nothing to edit there.
+  if (react ||/^text\/html\b/i.test(hit.mime)) {
+    try {
+      const text = await readFile(hit.file, 'utf8');
+      return react ? { body: reactPreviewPage(text, { file: entry, sourceMap: false }), mime: HTML_MIME } : { body: withFrameScripts(text), mime: hit.mime };
     } catch {
       return null;
     }
@@ -772,4 +815,14 @@ export function previewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind' | 'entry'>, 
   const path = isReactDesign(meta) ? HTML_DESIGN_ENTRY : safeEntry(meta);
   const url = `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${path.split('/').map(encodeURIComponent).join('/')}`;
   return opts.sourceMap === false ? withoutSourceMap(url) : url;
+}
+
+/**
+ * `oide-artifact://<id>/__oide/v/<n>/<entry>`: version n's entry (from `versionSnapshot`), each
+ * segment encoded, so its relative links resolve inside the same snapshot. A React entry opens on the
+ * generated page at `index.html` (ADR 0048).
+ */
+export function versionPreviewUrlOf(meta: Pick<ArtifactMeta, 'id' | 'kind'>, version: number, entry: string): string {
+  const path = meta.kind === 'design' && isReactEntry(entry) ? HTML_DESIGN_ENTRY : entry;
+  return `${ARTIFACT_SCHEME}://${encodeURIComponent(meta.id)}/${VERSION_PREFIX}${version}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }

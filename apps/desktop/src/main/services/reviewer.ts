@@ -5,6 +5,8 @@ import {
   ATTACHMENT_LIMITS,
   countBucket,
   criteriaAnswersProblem,
+  designAnswerProblem,
+  EVIDENCE_LIMITS,
   normalizeVerdict,
   providerOf,
   reviewerCandidates,
@@ -19,6 +21,7 @@ import {
   type ImageAttachment,
   type ModelStrategy,
   type ReviewComment,
+  type ReviewDesignVerdict,
   type ReviewEvidence,
   type ReviewerCli,
   type ReviewVerdict,
@@ -62,6 +65,17 @@ export interface ReviewerAgents {
   defaults(projectId: string, provider?: AgentProvider): Promise<{ strategy: ModelStrategy }>;
 }
 
+/** A render of a design linked on the builder's card, as the reviewer is shown it. */
+export interface ReviewerDesignRender {
+  /** The design's title (untrusted: quoted as data). */
+  title: string;
+  /** The page of the design it shows. */
+  page: string;
+  /** The screenshots (1-based) it stands beside. */
+  screenshots: number[];
+  image: ImageAttachment;
+}
+
 export interface ReviewerOptions {
   agents: ReviewerAgents;
   /** The project's workspace trust; undefined for a project oIDE does not know. */
@@ -89,7 +103,14 @@ export interface ReviewerOptions {
    * The builder's screenshots (ADR 0041) as image attachments, in order and within `limits`; those
    * that are gone or too large are left out. None: the reviewer is shown no images.
    */
-  evidence?: (builderId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }) => Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment }>>;
+  evidence?: (builderId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }) => Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment; width?: number }>>;
+  /**
+   * The designs linked on the builder's card, rendered beside its screenshots (ADR 0034, amendment "The reviewer
+   * checks the built screens against the design"): `linked` counts the available designs (0: none, and the
+   * verdict has no design section); `renders` are the images, in order and within `limits` (none without
+   * screenshots). None: no design check.
+   */
+  designs?: (builderId: string, shots: ReadonlyArray<{ caption: string; width: number }>, limits: { imageBytes: number; imagesTotalBytes: number; count: number }) => Promise<{ linked: number; renders: ReviewerDesignRender[] }>;
   /** Settings › agents.verification.reviewerModel: a Claude Code reviewer's model. */
   reviewerModel?: () => string | undefined;
   /** Settings › agents.verification.reviewerAgyModel: an Antigravity reviewer's model. */
@@ -137,6 +158,8 @@ interface Review {
   criteriaChanged: boolean;
   /** Screenshots of the running app the reviewer was shown (ADR 0041). */
   evidence: number;
+  /** The card links designs: how many, and the renders the reviewer was shown (0 without screenshots or a render). */
+  design?: { linked: number; renders: number };
   /**
    * A resolution review (ADR 0036): only how main's conflicts were resolved is judged. `criteria` are the
    * answers of the review the feature passed, carried over (the reviewer answers none).
@@ -157,7 +180,7 @@ const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for
 const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 
 export const NUDGE =
-  'You ended your turn without a verdict. Call mcp__oide__submit_verdict exactly once now (verdict, summary, findings, and criteria when the review has acceptance criteria), then end your turn. Do nothing else.';
+  'You ended your turn without a verdict. Call mcp__oide__submit_verdict exactly once now (verdict, summary, findings, criteria when the review has acceptance criteria, and design when your first message attached design renders), then end your turn. Do nothing else.';
 
 /** The product names of the CLIs, as the verdict and messages name them. */
 export const CLI_NAME: Record<AgentProvider, string> = AGENT_PROVIDER_LABELS;
@@ -233,10 +256,20 @@ function measuredChecks(builder: AgentSummary): string | undefined {
  * own summary and checks, the measured checks, then the rubric. Every block from an agent, a card or
  * the repo is labelled as data.
  */
-export function reviewerGoal(input: { builder: AgentSummary; spec?: AgentSpec; card?: { title: string; body: string }; criteria?: readonly string[]; evidence?: readonly ReviewEvidence[]; evidenceLeftOut?: number }): string {
+export function reviewerGoal(input: {
+  builder: AgentSummary;
+  spec?: AgentSpec;
+  card?: { title: string; body: string };
+  criteria?: readonly string[];
+  evidence?: readonly ReviewEvidence[];
+  evidenceLeftOut?: number;
+  /** Renders of the card's designs, attached after the screenshots. */
+  designs?: ReadonlyArray<Pick<ReviewerDesignRender, 'title' | 'page' | 'screenshots'>>;
+}): string {
   const { builder, spec, card } = input;
   const criteria = input.criteria ?? [];
   const evidence = input.evidence ?? [];
+  const designs = evidence.length ? (input.designs ?? []) : [];
   const parts = [
     `[Sent by oIDE] Review the work of the oIDE agent "${builder.title.replace(/\s+/g, ' ').slice(0, 200)}" (id ${builder.id})${builder.branch ? ` on branch ${builder.branch}` : ''}. Your working folder is a read-only copy of that branch.`,
     '',
@@ -259,6 +292,17 @@ export function reviewerGoal(input: { builder: AgentSummary; spec?: AgentSpec; c
     );
   }
   if (input.evidenceLeftOut) parts.push('', `${input.evidenceLeftOut} more screenshot${input.evidenceLeftOut === 1 ? ' is' : 's are'} not attached (gone, or too large to send).`);
+  if (designs.length) {
+    const n = evidence.length;
+    parts.push(
+      '',
+      `The card links a design. After the screenshots, ${designs.length} render${designs.length === 1 ? '' : 's'} of it ${designs.length === 1 ? 'is' : 'are'} attached (images ${n + 1}${designs.length > 1 ? ` to ${n + designs.length}` : ''}), each at the width of the screenshots it stands beside. Compare each screenshot with its design: layout, hierarchy, colour, and elements missing or added. Ignore placeholder content and data (text, names, numbers, sample images): the design shows made-up content.`,
+      dataBlock(
+        'Design renders',
+        designs.map((d, i) => `${n + i + 1}. ${d.title.replace(/\s+/g, ' ').trim().slice(0, 200) || '(untitled design)'}, page ${d.page.slice(0, 300)}, beside screenshot${d.screenshots.length === 1 ? '' : 's'} ${d.screenshots.join(', ')}`).join('\n'),
+      ),
+    );
+  }
   if (criteria.length) {
     parts.push(
       '',
@@ -266,6 +310,7 @@ export function reviewerGoal(input: { builder: AgentSummary; spec?: AgentSpec; c
       dataBlock('Acceptance criteria', criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')),
     );
   }
+  const designStep = designs.length ? ' Answer design too: { result (matches; minor: small differences; mismatch: the build does not follow the design, which fails the verdict), findings (each difference, in a sentence) }.' : '';
   parts.push(
     '',
     'Review the change with this rubric:',
@@ -276,13 +321,16 @@ export function reviewerGoal(input: { builder: AgentSummary; spec?: AgentSpec; c
     '- Changes outside the task.',
     '- Anything that weakens a test, a check or a lint rule.',
     ...(evidence.length ? ['- Do the screenshots show what the goal asks for?'] : []),
+    ...(designs.length ? ['- Do the screenshots match the design? List each concrete difference ("The primary button is outlined in the design, filled in the build").'] : []),
     'No style remarks.',
     '',
     '1. Read the change with mcp__oide__review_diff {}.',
     '2. Read the files around it with Read, Grep and Glob as you need.',
     criteria.length
-      ? `3. Call mcp__oide__submit_verdict exactly once with your verdict, a short summary, your findings and criteria: one { index, met, note } for each of criteria 1 to ${criteria.length} (note: why, in a sentence). Any unmet criterion makes the verdict fail. Then end your turn.`
-      : '3. Call mcp__oide__submit_verdict exactly once with your verdict, a short summary and your findings, then end your turn.',
+      ? `3. Call mcp__oide__submit_verdict exactly once with your verdict, a short summary, your findings and criteria: one { index, met, note } for each of criteria 1 to ${criteria.length} (note: why, in a sentence). Any unmet criterion makes the verdict fail.${designStep} Then end your turn.`
+      : designs.length
+        ? `3. Call mcp__oide__submit_verdict exactly once with your verdict, a short summary and your findings.${designStep} Then end your turn.`
+        : '3. Call mcp__oide__submit_verdict exactly once with your verdict, a short summary and your findings, then end your turn.',
   );
   return parts.join('\n');
 }
@@ -513,6 +561,8 @@ export class ReviewerService {
       // Screenshots the builder handed over with its review (ADR 0041), as images on the first message.
       const submitted = builder.review?.evidence ?? [];
       const shots = submitted.length && this.o.evidence ? await this.o.evidence(builderId, submitted, ATTACHMENT_LIMITS).catch(() => []) : [];
+      // The designs linked on the card, rendered beside those screenshots, in what the attachment limits leave.
+      const design = resolution ? undefined : await this.designsFor(builderId, shots);
       const cli = await this.reviewerCli(builder, spec, forced);
       choice = cli;
       const { strategy } = await this.o.agents.defaults(builder.projectId, cli.provider);
@@ -526,10 +576,10 @@ export class ReviewerService {
         goal: forReviewerCli(
           resolution
             ? resolutionGoal({ builder, ...(spec ? { spec } : {}), resolution: resolution.merge, featureReviewedAt: resolution.featureReviewedAt })
-            : reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length }),
+            : reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length, designs: design?.renders ?? [] }),
           cli.provider,
         ),
-        ...(shots.length && !resolution ? { attachments: shots.map((s) => s.image) } : {}),
+        ...(shots.length && !resolution ? { attachments: [...shots.map((s) => s.image), ...(design?.renders ?? []).map((r) => r.image)] } : {}),
         workIn: 'worktree-from-main',
         baseRef: builder.branch,
         mode: 'default',
@@ -556,6 +606,7 @@ export class ReviewerService {
         criteria,
         criteriaChanged: changed,
         evidence: resolution ? 0 : shots.length,
+        ...(design?.linked ? { design: { linked: design.linked, renders: design.renders.length } } : {}),
         ...(resolution
           ? {
               resolution: {
@@ -587,6 +638,23 @@ export class ReviewerService {
     } finally {
       this.starting.delete(builderId);
     }
+  }
+
+  /**
+   * The designs linked on the builder's card and their renders beside `shots`, within what the screenshots left of
+   * the attachment limits. Undefined when there is no design check (no service, or it failed: logged).
+   */
+  private async designsFor(builderId: string, shots: ReadonlyArray<{ evidence: ReviewEvidence; image: ImageAttachment; width?: number }>): Promise<{ linked: number; renders: ReviewerDesignRender[] } | undefined> {
+    if (!this.o.designs) return undefined;
+    const used = shots.reduce((n, s) => n + Math.floor((s.image.dataBase64.length * 3) / 4), 0);
+    const limits = { imageBytes: ATTACHMENT_LIMITS.imageBytes, imagesTotalBytes: Math.max(0, ATTACHMENT_LIMITS.imagesTotalBytes - used), count: Math.max(0, ATTACHMENT_LIMITS.count - shots.length) };
+    const asked = shots.map((s) => ({ caption: s.evidence.caption, width: s.width ?? EVIDENCE_LIMITS.defaultWidth }));
+    const out = await this.o.designs(builderId, asked, limits).catch((err: unknown) => {
+      this.o.log?.warn('could not render the linked designs for the reviewer', err);
+      return undefined;
+    });
+    // Never more than the limits allow, and none without a screenshot to compare with.
+    return out && { linked: out.linked, renders: shots.length ? out.renders.slice(0, limits.count) : [] };
   }
 
   /**
@@ -674,7 +742,8 @@ export class ReviewerService {
   async submitVerdict(reviewerId: string, input: ReviewVerdictInput): Promise<{ result: 'pass' | 'fail'; findings: number; comments: number; inSummary: number }> {
     const review = this.requireReview(reviewerId);
     if (review.verdict) throw new Error('Your verdict was already recorded; oIDE accepts one. End your turn now.');
-    const problem = criteriaAnswersProblem(review.criteria.length, input.criteria);
+    const designAsked = (review.design?.renders ?? 0) > 0;
+    const problem = criteriaAnswersProblem(review.criteria.length, input.criteria) ?? designAnswerProblem(designAsked, input.design);
     if (problem) throw new Error(problem);
     // Answers only count when the review has criteria (extra ones on a review without any are ignored).
     const answers = review.criteria.length ? (input.criteria ?? []) : [];
@@ -682,7 +751,13 @@ export class ReviewerService {
       const a = answers.find((x) => x.index === i + 1)!;
       return { text, met: a.met, ...(a.note ? { note: a.note } : {}) };
     });
-    const result = normalizeVerdict({ ...input, criteria });
+    // The design section: the reviewer's answer when it was shown renders; Not checked when the card links a design it could not compare.
+    const design: ReviewDesignVerdict | undefined = !review.design
+      ? undefined
+      : designAsked && input.design
+        ? { result: input.design.result, findings: input.design.findings, designs: review.design.renders }
+        : { result: 'not_checked', reason: review.evidence ? 'not_rendered' : 'no_evidence', findings: [] };
+    const result = normalizeVerdict({ ...input, criteria, design });
     const diff = await this.o.git.diff(review.builderId).catch(() => [] as FileDiff[]);
     const placed = placeFindings(input.findings, diff);
     const severities = { blocker: 0, major: 0, minor: 0 };
@@ -702,8 +777,10 @@ export class ReviewerService {
       at: this.now,
       ...(criteria.length ? { criteria, ...(review.criteriaChanged ? { criteriaChanged: true } : {}) } : review.resolution?.criteria ? { criteria: review.resolution.criteria } : {}),
       ...(review.resolution ? { resolution: { files: review.resolution.files.slice(0, 500), featureReviewedAt: review.resolution.featureReviewedAt } } : {}),
+      ...(design ? { design } : {}),
     };
     review.verdict = verdict;
+    if (design) this.o.track?.('reviewer_design_verdict', { result: design.result });
     const comments = placed.comments.length ? this.o.addComments(review.builderId, placed.comments) : [];
     this.o.agents.setVerdict(review.builderId, verdict);
     if (comments.length) this.o.onCommentsChanged?.(review.builderId);

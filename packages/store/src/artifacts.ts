@@ -758,6 +758,39 @@ export class ArtifactStore {
     throw last;
   }
 
+  /**
+   * The snapshot folder of version `version` (`.versions/<n>/`, every component checked: inside the
+   * artifact, no links) and the entry that version opened on (as `readVersion` picks it: the one it
+   * recorded, else the current one, else the kind's default; the first that is a file of the snapshot).
+   * History serves past versions from it read-only (ADR 0048). Refused with `invalid_input` for
+   * version 0, a version past the current one, or a snapshot that is gone (boards keep only their newest).
+   */
+  async versionSnapshot(id: string, version: number): Promise<{ dir: string; entry: string }> {
+    const meta = this.metaFromIndex(id);
+    const gone = () => new ArtifactError(`${meta.title} has no v${version}.`, 'invalid_input', 'no_content');
+    if (!Number.isInteger(version) || version < 1 || version > meta.version) throw gone();
+    const root = this.dirOf(id);
+    let dir: string;
+    try {
+      dir = await resolveInside(root, [VERSIONS_DIR, String(version)], { reservedTop: VERSIONS_DIR });
+    } catch {
+      throw gone();
+    }
+    const st = await lstat(dir).catch(() => undefined);
+    if (!st?.isDirectory()) throw gone();
+    const stored = (await this.storedVersions(id)).find((v) => v.version === version)?.entry;
+    const candidates = [
+      ...(stored && isSafeArtifactPath(stored) ? [stored] : []),
+      safeEntry(meta),
+      ...(meta.kind === 'design' ? [HTML_DESIGN_ENTRY, REACT_DESIGN_ENTRY] : [ENTRY_FILES[meta.kind]]),
+    ];
+    for (const entry of [...new Set(candidates)]) {
+      const file = await this.filePath(id, entry, version).catch(() => undefined);
+      if (file && (await lstat(file).catch(() => undefined))?.isFile()) return { dir, entry };
+    }
+    throw gone();
+  }
+
   /** Files of the current version, or of `version`, sorted by path. `text` decides how `readFile` returns each. */
   async files(id: string, version?: number): Promise<ArtifactFile[]> {
     const meta = this.metaFromIndex(id);

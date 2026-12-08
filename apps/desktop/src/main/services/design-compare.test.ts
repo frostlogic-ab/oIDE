@@ -146,6 +146,51 @@ This task is a ticket on a board. Read the card in full with oIDE's board_read t
     expect(await svc.designs('ag3')).toEqual([]);
   });
 
+  it("renders the card's designs for a reviewer: the page each caption names at its screenshot's width, once each, within the limits", async () => {
+    const { svc, renders } = world();
+    const limits = { count: 10, imageBytes: 5 * 1024 * 1024, imagesTotalBytes: 20 * 1024 * 1024 };
+    const shots = [
+      { caption: 'Settings: matches pages/settings.html', width: 1280 },
+      { caption: 'Home page', width: 390 },
+      { caption: 'Settings again (settings.html)', width: 1280 },
+    ];
+    const out = await svc.forReview('ag1', shots, limits);
+    // art-a, art-free and art-repo are available (the hidden and deleted ones are not linked for a review).
+    expect(out.linked).toBe(3);
+    expect(out.renders.map((r) => [r.id, r.page, r.width, r.screenshots])).toEqual([
+      ['art-a', 'pages/settings.html', 1280, [1, 3]],
+      ['art-a', 'index.html', 390, [2]],
+      ['art-free', 'index.html', 1280, [1, 3]],
+      ['art-free', 'index.html', 390, [2]],
+      ['art-repo', 'index.html', 1280, [1, 3]],
+      ['art-repo', 'index.html', 390, [2]],
+    ]);
+    expect(out.renders[0]).toMatchObject({ title: 'Title of art-a', version: 7 });
+    expect(renders[0]).toEqual({ url: 'oide-artifact://art-a/pages/settings.html?oide-map=off', width: 1280, height: 800, fullPage: true });
+    // Within the count left after the screenshots.
+    expect((await svc.forReview('ag1', shots, { ...limits, count: 2 })).renders).toHaveLength(2);
+    // No screenshots: the designs are counted, nothing is rendered.
+    const before = renders.length;
+    expect(await svc.forReview('ag1', [], limits)).toEqual({ linked: 3, renders: [] });
+    expect(renders).toHaveLength(before);
+    // A card without a design.
+    expect(await svc.forReview('ag3', shots, limits)).toEqual({ linked: 0, renders: [] });
+  });
+
+  it('a design that fails to render is left out of the reviewer renders', async () => {
+    const svc = new DesignCompareService({
+      cardsOf: () => [{ boardId: 'b', cardId: 'c' }],
+      readBoard: async () => ({ meta: meta('b', 'board'), board: board([{ id: 'c', designs: ['d'] }]) }),
+      meta: (id) => (id === 'd' ? meta('d', 'design') : undefined),
+      trusted: () => true,
+      files: async () => [],
+      previewUrl: (m) => `oide-artifact://${m.id}/${m.entry}`,
+      render: async () => ({ ok: false, message: 'The page did not load.' }) as never,
+      log: { warn: () => undefined },
+    });
+    expect(await svc.forReview('ag', [{ caption: '', width: 1280 }], { count: 10, imageBytes: 1e9, imagesTotalBytes: 1e9 })).toEqual({ linked: 1, renders: [] });
+  });
+
   it('is unavailable without a renderer (web mode)', async () => {
     const svc = new DesignCompareService({
       cardsOf: () => [{ boardId: 'b', cardId: 'c' }],

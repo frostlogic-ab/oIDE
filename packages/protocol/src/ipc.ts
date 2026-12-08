@@ -973,9 +973,15 @@ export const Commands = {
   'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
   /**
    * The `oide-artifact://` URL of a design's entry, or of another page of its current version (`page`:
-   * an .html or .svg file path; the design canvas shows every page side by side).
+   * an .html or .svg file path; the design canvas shows every page side by side), or of a past
+   * version's entry (`version`: `oide-artifact://<id>/__oide/v/<n>/…`, served read-only from its
+   * snapshot, ADR 0048). `invalid_input` for version 0, a version that does not exist (any more), or
+   * `page` and `version` together.
    */
-  'artifacts.previewUrl': cmd(z.object({ id: Id, page: z.string().min(1).max(500).optional() }), z.object({ url: z.string() })),
+  'artifacts.previewUrl': cmd(
+    z.object({ id: Id, page: z.string().min(1).max(500).optional(), version: z.number().int().min(0).max(1_000_000_000).optional() }),
+    z.object({ url: z.string() }),
+  ),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
    * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from
