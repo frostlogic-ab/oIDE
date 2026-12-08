@@ -102,6 +102,7 @@ async function start(): Promise<void> {
     runtimeFile: config.runtimeFile,
     artifacts: () => services.artifacts,
     artifactCsp: (id) => services.artifactNetwork.cspFor(id),
+    previewDrafts: () => services.previewDrafts,
     extensionUi: (origin) => services.extensions.uiSite(origin),
     openDialogs: () => broker.open(),
     platform: process.platform,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Commands, type AgentSummary, type CommandName, type CommandOutput } from '@oide/protocol';
+import { Commands, parseBoard, type AgentSummary, type CommandName, type CommandOutput } from '@oide/protocol';
 import { settings } from './fixtures';
 import { libraryHandlers } from './library';
 
@@ -25,6 +25,15 @@ describe('mock artifacts: retrieval and files', () => {
     call = async (name, input) => Commands[name].output.parse(await handlers[name]!(Commands[name].input.parse(input))) as CommandOutput<typeof name>;
   });
   afterEach(() => vi.useRealTimers());
+
+  it("planning from a design (Plan the build…) adds cards whose Designs row shows that design", async () => {
+    const planner = await call('artifacts.planBoard', { id: 'art-backlog', goal: 'Build the design Main window v2', context: [{ kind: 'artifact', id: 'art-main-v2', title: 'Main window v2' }], source: 'design' });
+    await vi.advanceTimersByTimeAsync(2000);
+    const added = parseBoard((await call('artifacts.get', { id: 'art-backlog' })).content).cards.filter((c) => c.createdBy === `agent:${planner.id}`);
+    expect(added.length).toBe(2);
+    for (const c of added) expect(c.designs).toEqual(['art-main-v2']);
+    expect((await call('artifacts.designCards', { id: 'art-main-v2' })).map((c) => c.cardTitle)).toEqual(expect.arrayContaining(added.map((c) => c.title)));
+  });
 
   it('fails an /artifact/ link after a short while, with the reason and the agent', async () => {
     const m = await call('artifacts.importLink', { url: 'https://claude.ai/artifact/MyEmjmATV3mpUv6SZmFj4T', projectId: 'oide' });

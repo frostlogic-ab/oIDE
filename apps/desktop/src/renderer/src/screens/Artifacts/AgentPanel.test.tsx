@@ -1374,7 +1374,7 @@ describe('Design checks', () => {
     withAgent();
     const { frame, toFrame, list } = await startCheck();
     post(result(), frame.contentWindow);
-    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_design_check', props: { contrast: '1', alt: '0', name: '1', tap_size: '0', overflow: '1', truncated: false } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_design_check', props: { contrast: '1', alt: '0', name: '1', tap_size: '0', overflow: '1', truncated: false, draft: false } });
     const rows = within(list).getAllByRole('listitem');
     // Rule in words and an icon, never colour alone.
     expect(within(rows[0]!).getByText('Contrast 2.8:1, needs 4.5:1')).toBeTruthy();

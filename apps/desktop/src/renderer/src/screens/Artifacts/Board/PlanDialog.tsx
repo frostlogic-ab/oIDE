@@ -6,11 +6,15 @@
  * the project read-only and adds cards to the board's first column without a role; nothing reaches the
  * queue or starts until a person moves it there.
  *
+ * A design's Plan the build… (screen-artifacts.md › Plan the build) opens it with the goal and the design
+ * as a context chip filled in (both editable) and, when the project has several boards, a board select
+ * (`boardField`).
+ *
  * The planning agent starts alongside the board's live conversations (ADR 0017, amendment 2026-12-07):
  * they keep going, and the dialog says so and where to switch. At `MAX_LIVE_ARTIFACT_CONVERSATIONS` it
  * says which one to end first, before Start (which is off).
  */
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   artifactConversationCapMessage,
   BOARD_PLAN_LIMITS,
@@ -33,8 +37,13 @@ import { ContextChips } from '../../Spawn/components/ContextChips';
 export interface PlanDialogProps {
   meta: ArtifactMeta;
   board: KanbanBoard;
-  /** Where it was opened: the board header (default) or the Agent panel's empty state (telemetry only). */
+  /** Where it was opened: the board header (default), the Agent panel's empty state or a design (telemetry only). */
   source?: BoardPlanSource;
+  /** The goal and context the dialog opens with (a design's Plan the build…); the person can change both. */
+  initialGoal?: string;
+  initialContext?: readonly ContextChip[];
+  /** Above the goal: which board the cards go to (a design's Plan the build…). */
+  boardField?: ReactNode;
   onClose: () => void;
   /** The planning agent started (the board's Agent panel selects it); `alongside`: the live conversations that keep going. */
   onStarted: (agent: AgentSummary, alongside: readonly AgentSummary[]) => void;
@@ -42,9 +51,9 @@ export interface PlanDialogProps {
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
 
-export function PlanDialog({ meta, board, source = 'header', onClose, onStarted }: PlanDialogProps) {
-  const [goal, setGoal] = useState('');
-  const [context, setContext] = useState<ContextChip[]>([]);
+export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, onClose, onStarted }: PlanDialogProps) {
+  const [goal, setGoal] = useState(initialGoal);
+  const [context, setContext] = useState<ContextChip[]>(() => [...initialContext]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const goalRef = useRef<HTMLTextAreaElement>(null);
@@ -112,6 +121,7 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
           void start();
         }}
       >
+        {boardField}
         <div className="flex flex-col gap-2" {...atts.dropProps}>
           <TextArea
             ref={goalRef}

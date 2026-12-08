@@ -341,6 +341,20 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     expect(resolveArtifactUrl(h.services.artifacts, `oide-artifact://${art.id}/artifact.json`)).toBeNull();
     expect(await h.fails('artifacts.import', { filePath: join(h.userData, 'oide.db') })).toBe('forbidden_path');
 
+    // Live preview of unsaved edits: in memory, at the draft URL only, refused off the version's text files, gone on save.
+    expect((await h.call('artifacts.previewUrl', { id: art.id, draft: true })).url).toBe(`oide-artifact://${art.id}/__oide/draft/index.html`);
+    expect(await h.fails('artifacts.previewUrl', { id: art.id, draft: true, page: 'pages/about us.html' })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewUrl', { id: art.id, draft: true, version: 1 })).toBe('invalid_input');
+    const current = (await h.call('artifacts.get', { id: art.id })).meta.version;
+    await h.call('artifacts.previewDraft', { id: art.id, path: 'index.html', content: '<h1>Draft</h1>' });
+    expect(h.services.previewDrafts.get(art.id, 'index.html', current)).toBe('<h1>Draft</h1>');
+    expect(await h.fails('artifacts.previewDraft', { id: art.id, path: 'other.html', content: 'x' })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewDraft', { id: art.id, path: '../x.html', content: 'x' })).toBe('invalid_input');
+    expect(await h.fails('artifacts.previewDraft', { id: 'nope', path: 'index.html', content: 'x' })).toBe('not_found');
+    expect((await h.call('artifacts.get', { id: art.id })).versions).toHaveLength(current);
+    await h.call('artifacts.save', { id: art.id, content: '<h1>Saved</h1>' });
+    expect(h.services.previewDrafts.has(art.id)).toBe(false);
+
     const saved = await h.call('settings.saveCustomModel', { model: { id: 'm1', name: 'Local', provider: 'local', baseUrl: 'http://127.0.0.1:9', model: 'x', extraEnv: {} }, apiKey: 'sk-secret-123' });
     expect(saved.hasKey).toBe(true);
     const s = await h.call('settings.get', undefined);
