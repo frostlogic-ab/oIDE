@@ -433,6 +433,14 @@ from Layers) adds or removes an element of a multiple selection: the frame outli
 on each change (no items once it ends; `parent`, with its display, direction and wrap, when they share
 one), and again after an `oide-apply-style` moves them.
 
+A **Canvas frame** (the design Canvas sends `{ type: 'oide-canvas-frame', on: true }` on each page load)
+inspects only: none of the above gestures, handles, in-place text edits or edit keys (Ctrl/Cmd+Z / S,
+the Layers keys, F / T, nudges, Alt+1), since the Canvas shows the saved version and keeps no edits
+([screen-artifacts](screen-artifacts.md#canvas)). Instead Ctrl/Cmd+wheel posts
+`oide-wheel { x, y, deltaX, deltaY, deltaMode }` (page coordinates; the page does not zoom), Ctrl/Cmd+= / -,
+Shift+1, Shift+0 and Shift+2 post `oide-canvas-key { key: zoom_in | zoom_out | fit | actual | frame }`, and
+the page posts `oide-page-height { h }` (the body's height) now and after it changes size.
+
 ### Direct edits
 
 `artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr' | 'class', prop, value }], over? }`

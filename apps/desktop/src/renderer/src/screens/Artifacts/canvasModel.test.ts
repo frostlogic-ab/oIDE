@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   CANVAS_MAX_FRAMES,
   FIT_PADDING,
+  FULL_HEIGHT,
   addFrame,
+  duplicateFrame,
+  frameBoxHeight,
+  resizeFrame,
+  restoreFrame,
+  setFullHeight,
+  wheelView,
+  withPageHeight,
+  zoomToFrame,
   canvasBounds,
   defaultLayout,
   frameAt,
@@ -124,5 +133,79 @@ describe('design canvas layout', () => {
     expect(parseCanvasLayout({ frames: [{ id: 'a', page: 'index.html', width: 10, x: 0, y: 0 }] })).toBeUndefined();
     expect(parseCanvasLayout({ frames: 'x' })).toBeUndefined();
     expect(parseCanvasLayout({ frames: [], view: { zoom: 99, x: 0, y: 0 } })).toEqual({ frames: [] });
+  });
+
+  it('parses Full height and the measured page height, dropping junk', () => {
+    const f = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0 };
+    expect(parseCanvasLayout({ frames: [{ ...f, full: true, pageHeight: 2400 }] })).toEqual({ frames: [{ ...f, full: true, pageHeight: 2400 }] });
+    expect(parseCanvasLayout({ frames: [{ ...f, full: 'yes', pageHeight: -4 }] })).toEqual({ frames: [f] });
+  });
+
+  it('Full height: the frame is as tall as its page once measured, within bounds; off it is the device height', () => {
+    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0 };
+    expect(frameBoxHeight(f)).toBe(844);
+    expect(frameBoxHeight({ ...f, full: true })).toBe(844);
+    expect(frameBoxHeight({ ...f, full: true, pageHeight: 3000 })).toBe(3000);
+    expect(frameBoxHeight({ ...f, full: true, pageHeight: 50 })).toBe(FULL_HEIGHT.min);
+    expect(frameBoxHeight({ ...f, full: true, pageHeight: 999_999 })).toBe(FULL_HEIGHT.max);
+    expect(frameBoxHeight({ ...f, pageHeight: 3000 })).toBe(844);
+    const on = setFullHeight([f], 'a', true);
+    expect(on[0]!.full).toBe(true);
+    expect(setFullHeight(on, 'a', false)[0]).toEqual(f);
+    // A measurement that did not change keeps the same array (nothing is written).
+    const measured = withPageHeight([f], 'a', 1200.4);
+    expect(measured[0]!.pageHeight).toBe(1200);
+    expect(withPageHeight(measured, 'a', 1200)).toBe(measured);
+    expect(withPageHeight(measured, 'zz', 5)).toBe(measured);
+  });
+
+  it('resizes a frame within the custom bounds and forgets the height measured at the old width', () => {
+    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 3000 };
+    expect(resizeFrame([f], 'a', 768)).toEqual([{ id: 'a', page: 'index.html', width: 768, x: 0, y: 0, full: true }]);
+    expect(resizeFrame([f], 'a', 5)[0]!.width).toBe(240);
+    expect(resizeFrame([f], 'a', 99999)[0]!.width).toBe(2560);
+    const same = [f];
+    expect(resizeFrame(same, 'a', 390)[0]).toBe(f);
+  });
+
+  it('duplicates a frame to the right of its row, and not past the limit', () => {
+    const frames: CanvasFrame[] = [
+      { id: 'a', page: 'index.html', width: 1440, x: 0, y: 0 },
+      { id: 'b', page: 'index.html', width: 390, x: 1600, y: 0 },
+      { id: 'c', page: 'about.html', width: 390, x: 5000, y: 3000 },
+    ];
+    const d = duplicateFrame(frames, 'a')!;
+    expect(d.frames).toHaveLength(4);
+    expect(d.copy).toMatchObject({ page: 'index.html', width: 1440, y: 0, x: 1600 + 390 + 160 });
+    expect(d.copy.id).not.toBe('a');
+    expect(duplicateFrame(frames, 'nope')).toBeNull();
+    const fullCanvas = Array.from({ length: CANVAS_MAX_FRAMES }, (_, i) => ({ id: `f${i}`, page: 'index.html', width: 390, x: i * 600, y: 0 }));
+    expect(duplicateFrame(fullCanvas, 'f0')).toBeNull();
+  });
+
+  it('puts a removed frame back where it was, unless the canvas filled up or it is already there', () => {
+    const frames = defaultLayout(['index.html', 'about.html']);
+    const gone = frames[1]!;
+    const rest = frames.filter((f) => f !== gone);
+    expect(restoreFrame(rest, gone, 1)).toEqual(frames);
+    expect(restoreFrame(frames, gone, 1)).toBeNull();
+    expect(restoreFrame([], gone, 5)).toEqual([gone]);
+    const fullCanvas = Array.from({ length: CANVAS_MAX_FRAMES }, (_, i) => ({ id: `f${i}`, page: 'index.html', width: 390, x: i * 600, y: 0 }));
+    expect(restoreFrame(fullCanvas, gone, 0)).toBeNull();
+  });
+
+  it('a wheel turn pans, Shift turns it sideways, Ctrl zooms around the pointer; zoom to frame fits one frame', () => {
+    const v = { zoom: 1, x: 0, y: 0 };
+    expect(wheelView(v, { x: 0, y: 0 }, { deltaX: 0, deltaY: 30, deltaMode: 0, zoom: false, shift: false })).toEqual({ zoom: 1, x: 0, y: -30 });
+    expect(wheelView(v, { x: 0, y: 0 }, { deltaX: 0, deltaY: 30, deltaMode: 0, zoom: false, shift: true })).toEqual({ zoom: 1, x: -30, y: 0 });
+    const z = wheelView(v, { x: 100, y: 100 }, { deltaX: 0, deltaY: -100, deltaMode: 0, zoom: true, shift: false });
+    // Clamped to 50 per turn: ×√2, around the pointer.
+    expect(z.zoom).toBeCloseTo(Math.SQRT2);
+    expect(z.x).toBeCloseTo(100 - 100 * Math.SQRT2);
+    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 1000, y: 500 };
+    const view = zoomToFrame(f, { w: 1200, h: 800 });
+    const r = frameOnScreen(f, view);
+    expect(r.y).toBeCloseTo(FIT_PADDING);
+    expect(r.x + r.w / 2).toBeCloseTo(600);
   });
 });

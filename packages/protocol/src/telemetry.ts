@@ -1142,6 +1142,12 @@ export const TELEMETRY_EVENTS = {
     question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
     props: z.object({ frames: CountBucket }),
   }),
+  design_canvas_frame: def({
+    from: 'renderer',
+    question:
+      "Do people reshape the Canvas's frames (change a frame's size from its menu or by dragging its right edge, show a page at full height, duplicate a frame), take back a removed frame with Undo, and start an emptied canvas over? Never the pages, sizes or the design.",
+    props: z.object({ action: z.enum(['size', 'drag_width', 'full_height', 'duplicate', 'remove', 'undo_remove', 'reset_layout']) }),
+  }),
   design_select_used: def({
     from: 'renderer',
     question:
