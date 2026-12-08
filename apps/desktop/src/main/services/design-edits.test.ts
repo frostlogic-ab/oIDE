@@ -76,7 +76,7 @@ describe('applyDesignEditsToFiles', () => {
     expect(r.refused).toEqual([
       { index: 0, reason: 'has_children' },
       { index: 1, reason: 'moved' },
-      { index: 2, reason: 'unsupported' },
+      { index: 2, reason: 'missing' }, // a React file (design-edits-jsx.test.ts) this page set does not have
       { index: 3, reason: 'missing' },
     ]);
     expect(r.files.size).toBe(0);

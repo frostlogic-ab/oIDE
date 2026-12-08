@@ -107,3 +107,180 @@ export function jsxStartTagEnd(source: string, offset: number): number {
   });
   return end;
 }
+
+// ------------------------------------------------------------------ one element, for direct edits
+
+/** An attribute's value as written: none (`disabled`), a string, or an expression in braces. */
+export type JsxAttrValue =
+  | { kind: 'none' }
+  /** `"…"`, `'…'`, `{"…"}` or a template without `${}`: `start` / `end` hold the text between the quotes. */
+  | { kind: 'string'; start: number; end: number }
+  /** `{…}` (`start` at `{`, `end` past `}`); `object` when it holds one object literal (`style={{ … }}`). */
+  | { kind: 'expr'; start: number; end: number; object?: JsxObject };
+
+/** An object literal's entries: `key: value`, a shorthand `key`, a spread or anything else, as written. */
+export interface JsxObject {
+  /** Offsets of its `{` and `}`. */
+  open: number;
+  close: number;
+  /** `key` is the property name (null for a spread or a computed key); `start` / `end` span the entry. */
+  entries: Array<{ key: string | null; start: number; end: number }>;
+}
+
+export interface JsxAttr {
+  name: string;
+  /** From the name to the end of the value. */
+  start: number;
+  end: number;
+  value: JsxAttrValue;
+}
+
+/** A child as written: text, `{expression}` (`string` when it is one string literal, `empty` for `{}` or a comment) or an element. */
+export type JsxChild = { kind: 'text'; start: number; end: number; blank: boolean } | { kind: 'expr'; start: number; end: number; string?: { start: number; end: number }; empty: boolean } | { kind: 'element'; start: number; end: number };
+
+export interface JsxElementInfo {
+  /** Just past the tag name: where a new attribute goes. */
+  nameEnd: number;
+  attrs: JsxAttr[];
+  /** It has a `{...spread}` attribute. */
+  spread: boolean;
+  selfClosing: boolean;
+  children: JsxChild[];
+  /** Between the start and the end tag (null when self-closing). */
+  content: { start: number; end: number } | null;
+}
+
+/** The index of the `}` closing the `{` (or `${`) at `k`, or -1. */
+function matchBrace(tokens: Token[], k: number): number {
+  let depth = 0;
+  for (let j = k; j < tokens.length; j++) {
+    const t = tokens[j]!.type;
+    if (t === tt.braceL || t === tt.dollarBraceL) depth++;
+    else if (t === tt.braceR && --depth === 0) return j;
+  }
+  return -1;
+}
+
+/** The entries of the object literal whose `{` is token `open` and `}` token `close`. */
+function objectOf(source: string, tokens: Token[], open: number, close: number): JsxObject {
+  const entries: JsxObject['entries'] = [];
+  let depth = 0;
+  let from = open + 1;
+  const push = (to: number) => {
+    if (to <= from) return;
+    const first = tokens[from]!;
+    const keyed = (first.type === tt.name || first.type === tt.string) && (tokens[from + 1]?.type === tt.colon || to === from + 1);
+    const text = source.slice(first.start, first.end);
+    entries.push({ key: keyed ? (first.type === tt.string ? text.slice(1, -1) : text) : null, start: first.start, end: tokens[to - 1]!.end });
+  };
+  for (let j = open + 1; j < close; j++) {
+    const t = tokens[j]!.type;
+    if (t === tt.braceL || t === tt.dollarBraceL || t === tt.parenL || t === tt.bracketL) depth++;
+    else if (t === tt.braceR || t === tt.parenR || t === tt.bracketR) depth--;
+    else if (t === tt.comma && depth === 0) {
+      push(j);
+      from = j + 1;
+    }
+  }
+  push(close);
+  return { open: tokens[open]!.start, close: tokens[close]!.start, entries };
+}
+
+/**
+ * The element whose start tag's `<` is token `i`: its attributes, children and the index of its
+ * last token (the closing tag's `>`, or the `>` of `/>`). Null when the tokens do not make one.
+ */
+function scan(source: string, tokens: Token[], i: number): { info: JsxElementInfo; last: number } | null {
+  let k = i + 1;
+  let nameEnd = tokens[i]!.end;
+  while (k < tokens.length && (tokens[k]!.type === tt.jsxName || tokens[k]!.type === tt.dot) && (k === i + 1 || tokens[k - 1]!.type === tt.dot || tokens[k]!.type === tt.dot)) nameEnd = tokens[k++]!.end;
+  const attrs: JsxAttr[] = [];
+  let spread = false;
+  let selfClosing = false;
+  for (; k < tokens.length; k++) {
+    const t = tokens[k]!;
+    if (t.type === tt.jsxTagEnd) break;
+    if (t.type === tt.slash) selfClosing = true;
+    else if (t.type === tt.braceL) {
+      spread = true;
+      k = matchBrace(tokens, k);
+      if (k === -1) return null;
+    } else if (t.type === tt.jsxName) {
+      const name = source.slice(t.start, t.end);
+      if (tokens[k + 1]?.type !== tt.eq) {
+        attrs.push({ name, start: t.start, end: t.end, value: { kind: 'none' } });
+        continue;
+      }
+      const v = tokens[k + 2];
+      if (!v) return null;
+      if (v.type === tt.string) {
+        attrs.push({ name, start: t.start, end: v.end, value: { kind: 'string', start: v.start + 1, end: v.end - 1 } });
+        k += 2;
+      } else if (v.type === tt.braceL) {
+        const close = matchBrace(tokens, k + 2);
+        if (close === -1) return null;
+        const inner = tokens.slice(k + 3, close);
+        let value: JsxAttrValue = { kind: 'expr', start: v.start, end: tokens[close]!.end };
+        if (inner.length === 1 && inner[0]!.type === tt.string) value = { kind: 'string', start: inner[0]!.start + 1, end: inner[0]!.end - 1 };
+        else if (inner.length === 3 && inner[0]!.type === tt.backQuote && inner[1]!.type === tt.template && inner[2]!.type === tt.backQuote) value = { kind: 'string', start: inner[1]!.start, end: inner[1]!.end };
+        else if (inner.length >= 2 && inner[0]!.type === tt.braceL && matchBrace(tokens, k + 3) === close - 1) value = { ...value, object: objectOf(source, tokens, k + 3, close - 1) };
+        attrs.push({ name, start: t.start, end: tokens[close]!.end, value });
+        k = close;
+      } else return null;
+    }
+  }
+  if (k >= tokens.length) return null;
+  const tagEnd = k;
+  if (selfClosing) return { info: { nameEnd, attrs, spread, selfClosing, children: [], content: null }, last: tagEnd };
+  const children: JsxChild[] = [];
+  for (k = tagEnd + 1; k < tokens.length; k++) {
+    const t = tokens[k]!;
+    if (t.type === tt.jsxText || t.type === tt.jsxEmptyText) children.push({ kind: 'text', start: t.start, end: t.end, blank: !/\S/.test(source.slice(t.start, t.end)) });
+    else if (t.type === tt.braceL) {
+      const close = matchBrace(tokens, k);
+      if (close === -1) return null;
+      const inner = tokens.slice(k + 1, close);
+      children.push({ kind: 'expr', start: t.start, end: tokens[close]!.end, empty: inner.length === 0, ...(inner.length === 1 && inner[0]!.type === tt.string ? { string: { start: inner[0]!.start + 1, end: inner[0]!.end - 1 } } : {}) });
+      k = close;
+    } else if (t.type === tt.jsxTagStart && isClosing(tokens, k)) {
+      const content = { start: tokens[tagEnd]!.end, end: t.start };
+      while (k < tokens.length && tokens[k]!.type !== tt.jsxTagEnd) k++;
+      return k < tokens.length ? { info: { nameEnd, attrs, spread, selfClosing, children, content }, last: k } : null;
+    } else if (t.type === tt.jsxTagStart) {
+      const child = scan(source, tokens, k);
+      if (!child) return null;
+      children.push({ kind: 'element', start: t.start, end: tokens[child.last]!.end });
+      k = child.last;
+    }
+  }
+  return null;
+}
+
+/**
+ * A design's JSX elements by the offset of their `<`, read with Sucrase's tokenizer (TypeScript on,
+ * as `compileDesign` parses). Null when the source does not parse.
+ */
+export function readJsx(source: string): { elementAt(offset: number): JsxElementInfo | null; classNameStrings(): string[] } | null {
+  let tokens: Token[];
+  try {
+    tokens = parse(source, true, true, false).tokens;
+  } catch {
+    return null;
+  }
+  const at = new Map<number, number>();
+  tokens.forEach((t, i) => {
+    if (t.type === tt.jsxTagStart && !isClosing(tokens, i)) at.set(t.start, i);
+  });
+  return {
+    elementAt: (offset) => {
+      const i = at.get(offset);
+      return i === undefined ? null : (scan(source, tokens, i)?.info ?? null);
+    },
+    /** Every `className="…"` string in the file (to tell a design that writes Tailwind classes). */
+    classNameStrings: () =>
+      tokens.flatMap((t, i) => {
+        const v = tokens[i + 2];
+        return t.type === tt.jsxName && source.slice(t.start, t.end) === 'className' && tokens[i + 1]?.type === tt.eq && v?.type === tt.string ? [source.slice(v.start + 1, v.end - 1)] : [];
+      }),
+  };
+}

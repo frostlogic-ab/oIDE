@@ -4,7 +4,7 @@ import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, Arti
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
-import { DesignEdit, DesignEditsResult, DESIGN_EDIT_LIMITS } from './artifacts.js';
+import { DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_EDIT_LIMITS } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -1188,7 +1188,8 @@ export const Commands = {
   ),
   /**
    * Design panel direct edits (screen-artifacts.md › Design panel): merge each `style` edit into its
-   * element's `style` attribute, replace a `text` edit's element text, set an `attr` edit's attribute,
+   * element's `style` attribute (a React element's Tailwind class, or its `style={{…}}` object),
+   * replace a `text` edit's element text, set an `attr` edit's attribute, add or remove a `class`,
    * locating every element by its source reference (ADR 0046, `locateSource`) in the files of
    * `baseVersion`; then write the changed files as one version noted "Edited in the Design panel: N
    * changes". `conflict` when the artifact is no longer at `baseVersion`, unless `over` names the
@@ -1204,6 +1205,12 @@ export const Commands = {
     }),
     DesignEditsResult,
   ),
+  /**
+   * What the Design panel can edit of a React element in its own source (DesignSourceInfo): its
+   * `className` classes when that is a string (the class chips), and what its text is. `src` is the
+   * preview's `<file>.jsx:<line>:<column>` reference into `version` (the current one when absent).
+   */
+  'artifacts.designSource': cmd(z.object({ id: Id, version: z.number().int().positive().optional(), src: z.string().min(3).max(600) }), DesignSourceInfo),
   /**
    * New artifact from files the user picked (`dialog.pickArtifactFiles`), dropped, or a folder picked
    * there with `folder: true` (its files, recursively, keeping relative paths). Main accepts only paths
