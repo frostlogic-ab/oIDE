@@ -62,3 +62,14 @@ that breaks on repeated structure and does not work for JSX at all.
   picked again; `locateSource` returns nothing rather than a wrong place.
 - React elements made by a component the design does not define (a lucide icon's `<svg>`) have no
   source and cannot be edited directly.
+
+## Amendment 2026-12-08: the first writer
+
+The Design panel's direct edits now write through this map: `artifacts.applyDesignEdits`
+(`services/design-edits.ts`, [artifacts.md](../wiki/pages/artifacts.md#direct-edits)) finds each element
+by its start-tag offset in the files of the version the edits were made on, merges `style`
+declarations into its `style` attribute, replaces a text-only element's text or sets one of a few text
+attributes, and writes one version. It takes the version check this ADR asked for: `conflict` when the
+artifact moved on, unless the user chose Keep mine in the conflict banner (`over`: the edited files of
+their version are written on top). Only HTML pages are written; a React reference is refused, and the
+panel turns those changes into a request for the agent until React designs get their own card.

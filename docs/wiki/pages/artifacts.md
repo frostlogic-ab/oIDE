@@ -341,6 +341,35 @@ window, for the `id` of the check that is pending, when it parses with `PreviewC
 sets custom properties on the page's root as a live preview of an edit (`--name` only, at most 200, values
 up to 200 characters without `; { } < >`; `null` removes one); it posts nothing back.
 
+`{ type: 'oide-apply-style', src?, selector?, styles: [{ prop, value }], text? }` (the Design panel's
+[direct edits](screen-artifacts.md#direct-edits-design-panel)) sets inline styles on the elements with
+that `data-oide-src` (else the one the selector finds): lowercase property names, values up to 300
+characters without `; { } < >`; `value: null` puts back what the page had (remembered per element the
+first time), as does `text: null` for the text of an element without child elements. With Select on, a
+double-click on a text-only element makes it `contenteditable` (Enter or a click away posts
+`oide-text-edited { selector, page, src?, text }`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
+`oide-history { redo }`, Ctrl/Cmd+S `oide-save`. `oide-selected` also carries the parent's display and
+direction, the element's inline width / height / flex, and `textOnly`.
+
+### Direct edits
+
+`artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr', prop, value }], over? }`
+(`services/design-edits.ts`): the Design panel's Save. Zod-validated: at most 200 edits; `style` props
+only from `DESIGN_EDIT_CSS_PROPS` (type, colour, fill, stroke, radius, size, flex and auto layout,
+padding, margin, shadow, opacity), values at most 300 characters with no `; { } < > \`, `url(`,
+`expression(`, `@import` or `!important` (`''` removes the declaration); `text` up to 5,000 characters;
+`attr` only `alt`, `title`, `aria-label`, `placeholder`. Main reads the files of `baseVersion`, finds
+each element by its start-tag offset (parse5, as `locateSource`), and merges `style` declarations into
+the element's `style` attribute (an existing one keeps its place, a new one goes last, CSS strings in
+single quotes), replaces the content of a text-only element (escaped), or sets the attribute; every cut
+is made on the text as read and applied from the end. It writes the changed files through `writeFiles`
+as **one version** noted "Edited in the Design panel: N changes" (author: user). An edit whose offset no
+longer lands on a start tag is refused `moved`; a React reference `unsupported` (its own card); text of
+an element with children `has_children`; a file that is not there `missing`; the result lists them by
+index, and nothing is written when all are. `conflict` when the artifact is not at `baseVersion`,
+unless `over` names the version it is at now (the conflict banner's Keep mine). Agents read the new
+version with `artifacts_read` like any other.
+
 **Source map** ([ADR 0046](../../adr/0046-direct-design-editing-through-a-source-map.md),
 `services/design-source-map.ts`): every element in a preview says where it comes from, so a direct edit
 (the Design panel) can write the design's own file. For an HTML page, `withFrameScripts(html, path)`
