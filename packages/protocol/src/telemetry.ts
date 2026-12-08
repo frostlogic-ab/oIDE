@@ -1087,6 +1087,11 @@ export const TELEMETRY_EVENTS = {
       'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
     props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
   }),
+  artifact_preview_size: def({
+    from: 'renderer',
+    question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
+    props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
+  }),
   design_select_used: def({
     from: 'renderer',
     question:

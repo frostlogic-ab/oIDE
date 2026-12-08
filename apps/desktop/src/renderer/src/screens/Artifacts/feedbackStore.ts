@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { nextPinNumber, type FeedbackPin } from './model';
+import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
 
 /**
  * The open view's working state that outlives one Viewer (in memory only, like draftStore.ts):
@@ -9,6 +9,7 @@ import { nextPinNumber, type FeedbackPin } from './model';
  * - `view`: Preview or Code, the content pane's last choice for docs and designs.
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
  *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
+ * - `size`: per artifact id, the design Preview's Size (Fit, Desktop, Tablet, Mobile); Fit at first.
  */
 export type ContentView = 'preview' | 'code';
 
@@ -17,6 +18,8 @@ interface FeedbackState {
   panelOpen: boolean;
   view: ContentView;
   conversation: Record<string, string>;
+  size: Record<string, PreviewSize>;
+  setSize: (artifactId: string, size: PreviewSize) => void;
   /** Select a conversation in an artifact's Agent panel (an agent id, or `NEW_CONVERSATION`). */
   selectConversation: (artifactId: string, agentId: string) => void;
   setPanelOpen: (open: boolean) => void;
@@ -36,6 +39,8 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => ({
   panelOpen: true,
   view: 'preview',
   conversation: {},
+  size: {},
+  setSize: (artifactId, size) => set((s) => (s.size[artifactId] === size ? s : { size: { ...s.size, [artifactId]: size } })),
   selectConversation: (artifactId, agentId) =>
     set((s) =>
       s.conversation[artifactId] === agentId
@@ -65,8 +70,13 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => ({
       const { [artifactId]: _gone, ...others } = s.pins;
       return { pins: others };
     }),
-  reset: () => set({ pins: {}, panelOpen: true, view: 'preview', conversation: {} }),
+  reset: () => set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {} }),
 }));
+
+/** An artifact's design Preview size (Fit until chosen). */
+export function usePreviewSize(artifactId: string): PreviewSize {
+  return useArtifactFeedback((s) => s.size[artifactId] ?? 'fit');
+}
 
 /** An artifact's pins (a stable empty list when there are none). */
 export function usePins(artifactId: string): FeedbackPin[] {

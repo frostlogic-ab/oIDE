@@ -15,6 +15,7 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
@@ -130,6 +131,12 @@ export function trackSketchDiscarded(surface: SketchSurface): void {
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile). Never the artifact. */
+export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'mobile'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_preview_size', props: { size } });
 }
 
 /**
