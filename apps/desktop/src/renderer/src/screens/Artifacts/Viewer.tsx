@@ -7,9 +7,13 @@
  * - design: Preview is the sandboxed frame of the saved version (reloads when you save); Code is
  *   Monaco (HTML).
  * - whiteboard: the embedded Excalidraw editor.
- * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits; a design's
- * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side or
- * overlaid), with a Visual | Code switch (Visual compares saved versions: your unsaved edits are only offered in Code).
+ * History (HistoryView.tsx) shows any saved version full size, with Compare with current and Restore.
+ * Compare diffs any two versions, or a version and your unsaved edits (side by side or inline, with
+ * Previous / Next change on [ / ], and "These versions are identical" when nothing changed); a design's
+ * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side, as a
+ * wipe overlay, faded or as a difference), with a Visual | Code switch (Visual compares saved versions:
+ * your unsaved edits are only offered in Code). Its From / To can be swapped (X), stepped together one
+ * version older or newer (, / .), and the past one restored.
  * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
  * preview and pins a note for the agent; Select inspects an element in the Design panel
  * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
@@ -34,10 +38,10 @@
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
-import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner, cn } from '@oide/ui';
+import { Badge, Button, Dialog, DiffStat, Icon, IconButton, Kbd, Menu, SegmentedControl, Select, Spinner, cn } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
-import { trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackDesignEdit } from '../../lib/telemetry';
+import { trackArtifactCompareLayout, trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackArtifactVersionRestored, trackDesignEdit } from '../../lib/telemetry';
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
@@ -62,6 +66,8 @@ import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
 import { VisualCompare } from './VisualCompare';
+import { HistoryView } from './HistoryView';
+import type { VersionDiffHandle, VersionDiffStats } from './VersionDiff';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import { startDesign } from './startDesign';
 import { Variations } from './Variations';
@@ -80,6 +86,8 @@ import {
   previewSizeWidth,
   promotePlan,
   promoteReads,
+  restorableSide,
+  stepCompareSides,
   variantPins,
   validateContent,
   variantsOf,
@@ -98,9 +106,10 @@ const WhiteboardEditor = lazy(() => import('./WhiteboardEditor'));
 type Detail = CommandOutput<'artifacts.get'>;
 /**
  * The content pane: `edit` is Code (whiteboards: the Board), `preview` the preview, `canvas` a design's Canvas,
- * `compare` the diff, `variants` a design's Variations (only while it has some).
+ * `history` every saved version full size (HistoryView.tsx), `compare` the diff, `variants` a design's
+ * Variations (only while it has some).
  */
-export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'compare' | 'variants';
+export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'history' | 'compare' | 'variants';
 /** A side of the comparison: a version number or the unsaved draft. */
 export type CompareSide = number | 'draft';
 
@@ -190,7 +199,7 @@ export function Viewer({
     setPreviewPage(null);
     // Preview and Canvas each have their own frames: a tool does not carry from one to the other.
     if (m !== mode) setTool(null);
-    if (kind !== 'whiteboard' && m !== 'compare' && m !== 'variants') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
+    if (kind !== 'whiteboard' && m !== 'compare' && m !== 'variants' && m !== 'history') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
   };
   /** A Canvas frame's label, double-clicked: Preview on that page at that size. */
   const openInPreview = (page: string, width: number) => {
@@ -485,12 +494,14 @@ export function Viewer({
     kind === 'whiteboard'
       ? [
           { value: 'edit', label: 'Board' },
+          { value: 'history', label: 'History' },
           { value: 'compare', label: 'Compare' },
         ]
       : [
           { value: 'preview', label: 'Preview' },
           ...(kind === 'design' && !extType ? [{ value: 'canvas' as const, label: 'Canvas' }] : []),
           { value: 'edit', label: 'Code' },
+          ...(!extType ? [{ value: 'history' as const, label: 'History' }] : []),
           { value: 'compare', label: 'Compare' },
           ...(variants.length ? [{ value: 'variants' as const, label: 'Variations' }] : []),
         ];
@@ -514,6 +525,37 @@ export function Viewer({
     setCompare(sides);
     setCompareKey((k) => k + 1);
     setMode('compare');
+  };
+
+  /** Compare's code diff: two columns or one (inline is the default beside the Agent panel, where room is short). */
+  const [codeLayout, setCodeLayout] = useState<CodeLayout>(() => (useArtifactFeedback.getState().panelOpen ? 'inline' : 'side'));
+
+  /**
+   * History's and Compare's Restore: the whole snapshot of `version` (every file, and its entry)
+   * becomes a new version (`artifacts.restore`), which the editors then start from. Resolves to it.
+   */
+  const [restoring, setRestoring] = useState(false);
+  const restoreBlocked = anyDirty ? 'Save or discard your changes first: Restore makes a new version from the past one.' : undefined;
+  const restoreVersion = async (version: number, from: 'history' | 'compare'): Promise<number | undefined> => {
+    if (restoring || restoreBlocked) return undefined;
+    setRestoring(true);
+    setError(null);
+    try {
+      // Its entry's text, for the editors (the restore brings back every file and the entry it had).
+      const { content } = await oide.invoke('artifacts.readVersion', { id: meta.id, version });
+      const next = await oide.invoke('artifacts.restore', { id: meta.id, version, baseVersion: base.version });
+      own.current.add(next.version);
+      loadOther({ version: next.version, content, author: 'user' }, false);
+      onSaved(next, content);
+      trackArtifactVersionRestored(from, kind);
+      toast(`Restored v${version} as v${next.version}`, 'success');
+      return next.version;
+    } catch (err) {
+      setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't restore v${version}: ${ipcErrorMessage(err)}`);
+      return undefined;
+    } finally {
+      setRestoring(false);
+    }
   };
 
   /** Files panel: open another file; unsaved edits to the one open (not the entry) need a confirm. */
@@ -980,6 +1022,19 @@ export function Viewer({
               onDiscardOthers={() => void discardVariants(variants)}
             />
           )}
+          {view === 'history' && (
+            <HistoryView
+              meta={meta}
+              versions={detail.versions}
+              content={detail.content}
+              agentTitle={agentTitle}
+              width={kind === 'design' ? sizeWidth : undefined}
+              restoreBlocked={restoreBlocked}
+              restoring={restoring}
+              onRestore={(v) => restoreVersion(v, 'history')}
+              onCompare={(v) => openCompare({ from: v, to: meta.version })}
+            />
+          )}
           {view === 'compare' && (
             <Compare
               key={compareKey}
@@ -990,6 +1045,16 @@ export function Viewer({
               agentTitle={agentTitle}
               visual={kind === 'design' && !extType}
               width={sizeWidth}
+              codeLayout={codeLayout}
+              onCodeLayout={setCodeLayout}
+              restoreBlocked={restoreBlocked}
+              restoring={restoring}
+              onRestore={async (v) => {
+                const before = meta.version;
+                const next = await restoreVersion(v, 'compare');
+                // Show what the restore changed: the version it replaced → the new one.
+                if (next !== undefined) setCompare({ from: before, to: next });
+              }}
             />
           )}
         </Suspense>
@@ -1340,9 +1405,17 @@ interface CompareProps {
   visual: boolean;
   /** The Preview's Size as a CSS width (undefined: Fit), for Visual's frames. */
   width: number | undefined;
+  /** The code diff's layout (kept by the Viewer while it is open). */
+  codeLayout: CodeLayout;
+  onCodeLayout: (l: CodeLayout) => void;
+  /** Why Restore is off (unsaved edits), if it is. */
+  restoreBlocked: string | undefined;
+  restoring: boolean;
+  onRestore: (version: number) => Promise<void>;
 }
 
 type CompareView = 'visual' | 'code';
+export type CodeLayout = 'side' | 'inline';
 
 /** Two saved versions to render (Visual compares saved versions): a draft side becomes the latest version. */
 function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number): { from: number; to: number } {
@@ -1353,9 +1426,10 @@ function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number):
 
 /**
  * Pick two versions (or a version and your draft) and diff them; a design shows them rendered first
- * (Visual), with a Visual | Code switch.
+ * (Visual), with a Visual | Code switch. ⇄ swaps From and To (X); ‹ › move both one version older or
+ * newer (, / .); Restore brings back the past side. The code diff steps through its changes ([ / ]).
  */
-function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: CompareProps) {
+function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, codeLayout, onCodeLayout, restoreBlocked, restoring, onRestore }: CompareProps) {
   const { meta, versions } = detail;
   const latest = meta.version;
   const fallback = useMemo<{ from: CompareSide; to: CompareSide }>(
@@ -1367,7 +1441,10 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
       ? sides
       : fallback;
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const [stats, setStats] = useState<{ additions: number; deletions: number } | null>(null);
+  const [stats, setStats] = useState<VersionDiffStats | null>(null);
+  /** The change the code diff last stepped to (0-based). */
+  const [change, setChange] = useState<number | null>(null);
+  const diff = useRef<VersionDiffHandle>(null);
   const [failed, setFailed] = useState<string | null>(null);
   // Visual needs two saved versions; it opens there unless asked to compare your unsaved changes.
   const canVisual = visual && versions.length >= 2;
@@ -1409,7 +1486,33 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidesShown.from, sidesShown.to, latest, meta.id]);
 
-  if (versions.length < 2 && draft === null) {
+  const many = versions.length >= 2 || draft !== null;
+  const swap = () => onSides({ from: sidesShown.to, to: sidesShown.from });
+  const older = stepCompareSides(sidesShown, versions, -1);
+  const newer = stepCompareSides(sidesShown, versions, 1);
+  const a = textOf(sidesShown.from);
+  const b = textOf(sidesShown.to);
+  const same = sidesShown.from === sidesShown.to;
+  const original = a === undefined ? undefined : contentForDiff(meta.kind, a);
+  const modified = b === undefined ? undefined : contentForDiff(meta.kind, b);
+  const identical = !same && original !== undefined && original === modified;
+  const showDiff = !isVisual && !same && !identical && !failed && original !== undefined && modified !== undefined;
+  const stepChange = (dir: 1 | -1) => {
+    if (showDiff && stats?.changes) diff.current?.step(dir);
+  };
+  useKeymapScope(
+    'artifact-compare',
+    {
+      'artifacts.compareSwap': swap,
+      'artifacts.olderVersion': () => void (older && onSides(older)),
+      'artifacts.newerVersion': () => void (newer && onSides(newer)),
+      'review.nextHunk': () => stepChange(1),
+      'review.prevHunk': () => stepChange(-1),
+    },
+    { enabled: many },
+  );
+
+  if (!many) {
     return (
       <div className="flex-1 flex items-center justify-center text-[12.5px] text-ink-3">
         Only one version so far. Save a change to compare versions.
@@ -1423,18 +1526,22 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
   ];
   const parse = (v: string): CompareSide => (v === 'draft' ? 'draft' : Number(v));
   const name = (s: CompareSide) => (s === 'draft' ? 'your changes' : `v${s}`);
-  const a = textOf(sidesShown.from);
-  const b = textOf(sidesShown.to);
   const short = (n: number) => {
     const v = versions.find((x) => x.version === n);
     return v ? versionShortLabel(v, agentTitle) : `v${n}`;
   };
+  const restorable = restorableSide(sidesShown, latest);
+  const setCodeLayout = (l: CodeLayout) => {
+    if (l === codeLayout) return;
+    onCodeLayout(l);
+    trackArtifactCompareLayout(l === 'inline' ? 'code_inline' : 'code_side_by_side');
+  };
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-      <div className="flex items-end gap-3 flex-wrap">
+      <div className="flex items-end gap-2 flex-wrap">
         {canVisual && (
-          <div className="pb-0.5">
+          <div className="pb-0.5 mr-1">
             <SegmentedControl
               label="Compare as"
               options={[
@@ -1452,28 +1559,74 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
           options={options}
           value={String(sidesShown.from)}
           onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
-          containerClassName="min-w-[240px]"
+          containerClassName="min-w-[220px]"
         />
+        <IconButton icon="swap" aria-label="Swap From and To" aria-keyshortcuts="X" title="Swap From and To (X)" onClick={swap} variant="outline" />
         <Select
           label="To"
           size={28}
           options={options}
           value={String(sidesShown.to)}
           onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
-          containerClassName="min-w-[240px]"
+          containerClassName="min-w-[220px]"
         />
-        <span className="text-[12.5px] text-ink-3 pb-2" aria-live="polite">
-          Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
-          {!isVisual && stats && (
+        <span className="flex items-center gap-1">
+          <IconButton icon="chevron-left" aria-label="Both one version older" aria-keyshortcuts="," title="Both one version older (,)" disabled={!older} onClick={() => older && onSides(older)} variant="outline" />
+          <IconButton icon="chevron-right" aria-label="Both one version newer" aria-keyshortcuts="." title="Both one version newer (.)" disabled={!newer} onClick={() => newer && onSides(newer)} variant="outline" />
+        </span>
+        {restorable !== undefined && (
+          <Button size={28} icon="undo" onClick={() => void onRestore(restorable)} disabled={restoring || restoreBlocked !== undefined} title={restoreBlocked ?? `Make v${restorable} the current version again (a new version: nothing is lost)`}>
+            {restoring ? 'Restoring…' : `Restore v${restorable}`}
+          </Button>
+        )}
+        <span className="text-[12.5px] text-ink-3 pb-1.5" aria-live="polite">
+          {same ? (
+            <span role="note">Same version on both sides</span>
+          ) : (
             <>
-              {' · '}
-              <DiffStat additions={stats.additions} deletions={stats.deletions} />
-              {' lines'}
+              Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+              {showDiff && stats && (
+                <>
+                  {' · '}
+                  <DiffStat additions={stats.additions} deletions={stats.deletions} />
+                  {' lines'}
+                </>
+              )}
             </>
           )}
         </span>
       </div>
-      {isVisual && sidesShown.from !== 'draft' && sidesShown.to !== 'draft' ? (
+      {!isVisual && !same && !identical && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <SegmentedControl
+            label="Diff layout"
+            options={[
+              { value: 'side', label: 'Side by side' },
+              { value: 'inline', label: 'Inline' },
+            ]}
+            value={codeLayout}
+            onChange={setCodeLayout}
+          />
+          <span className="flex items-center gap-1">
+            <Button size={28} variant="ghost" icon="arrow-up" kbd="[" aria-keyshortcuts="[" disabled={!stats?.changes} onClick={() => stepChange(-1)}>
+              Previous change
+            </Button>
+            <Button size={28} variant="ghost" icon="arrow-down" kbd="]" aria-keyshortcuts="]" disabled={!stats?.changes} onClick={() => stepChange(1)}>
+              Next change
+            </Button>
+          </span>
+          {stats && stats.changes > 0 && (
+            <span className="text-[12px] text-ink-3" aria-live="polite">
+              {change === null ? `${stats.changes} ${stats.changes === 1 ? 'change' : 'changes'}` : `Change ${change + 1} of ${stats.changes}`}
+            </span>
+          )}
+        </div>
+      )}
+      {same ? (
+        <Notice>
+          Same version on both sides. Pick another version, use ‹ › to step both, or <Kbd>X</Kbd> to swap.
+        </Notice>
+      ) : isVisual && sidesShown.from !== 'draft' && sidesShown.to !== 'draft' ? (
         <VisualCompare
           artifactId={meta.id}
           title={meta.title}
@@ -1485,17 +1638,31 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
         <div role="alert" className="text-[12.5px] text-bad">
           {failed}
         </div>
-      ) : a === undefined || b === undefined ? (
+      ) : original === undefined || modified === undefined ? (
         <Loading />
+      ) : identical ? (
+        <Notice>These versions are identical: {name(sidesShown.from)} and {name(sidesShown.to)} have the same text.</Notice>
       ) : (
         <VersionDiff
-          original={contentForDiff(meta.kind, a)}
-          modified={contentForDiff(meta.kind, b)}
+          ref={diff}
+          original={original}
+          modified={modified}
           language={sourceLanguage(meta.kind, meta.entry)}
           label={`Changes from ${name(sidesShown.from)} to ${name(sidesShown.to)}`}
+          inline={codeLayout === 'inline'}
           onStats={setStats}
+          onCurrent={setChange}
         />
       )}
+    </div>
+  );
+}
+
+/** A message in place of the comparison (the same version twice, or nothing changed). */
+function Notice({ children }: { children: ReactNode }) {
+  return (
+    <div role="status" className="flex-1 min-h-0 rounded-xl border border-line-2 bg-panel flex items-center justify-center p-6 text-center text-[13px] text-ink-2">
+      <p className="m-0 max-w-[420px]">{children}</p>
     </div>
   );
 }
