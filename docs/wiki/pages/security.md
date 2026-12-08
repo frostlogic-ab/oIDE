@@ -39,6 +39,10 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 - `githubusercontent.com` is not on the external-link allow-list (anyone can host there); hosts
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
   `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, and project remotes added at runtime.
+  `www.figma.com` is allowed as an exact host only (no subdomains, no other port), for Open in Figma on a
+  design imported from a Figma frame ([ADR 0047](../../adr/0047-figma-links-retrieved-by-agents.md)); oIDE
+  never calls Figma's API or holds a Figma token, and `test/no-credentials.test.ts` fails on the token
+  header, the usual token env names or the API host in source.
   Single pages on otherwise-blocked hosts are allowed by exact host and path (any query): only
   `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
   the rest of Product Hunt (user content, `/r/...` redirect links) or other servers' Discord invites.

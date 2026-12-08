@@ -1056,10 +1056,10 @@ export const Commands = {
     ]),
   ),
   /**
-   * New artifact from a link (ADR 0014). Main never downloads it: it creates the artifact at version 0
+   * New artifact from a claude.ai or Figma frame link (ADR 0014, ADR 0047). Main never downloads it: it creates the artifact at version 0
    * with `retrieval.status: 'retrieving'` and starts an agent in `projectId` (queued behind Max running)
    * that reads the link with the user's `claude` CLI and hands the files back over MCP. The link is
-   * checked with `classifyClaudeLink` first (`invalid_input`, reason `bad_link`).
+   * checked with `classifyDesignLink` first (`invalid_input`, reason `bad_link`).
    */
   'artifacts.importLink': cmd(
     z.object({

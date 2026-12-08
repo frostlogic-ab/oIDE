@@ -30,7 +30,8 @@ import {
   cardContentHash,
   resolveRoles,
   BoardOpError,
-  classifyClaudeLink,
+  classifyDesignLink,
+  designLinkSource,
   defaultBoard,
   parseBoard,
   serializeBoard,
@@ -334,6 +335,35 @@ function sampleFile(name: string): ArtifactFileContent {
 const NO_TOOL_REASON =
   "This Claude Code CLI has no tool that can read claude.ai artifact links. It can read Claude Docs (the Claude Docs connector) and claude.ai/design projects (DesignSync), but not artifacts from a chat. Download the artifact's files on claude.ai and use New artifact › Files, or ask Claude on claude.ai to save it as a Doc.";
 
+/** A Figma frame as a retrieval agent writes it (ADR 0047): the page, the frame's screenshot and its variables. */
+const FIGMA_FRAME_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pricing hero</title>
+<style>
+:root { --color-brand: #7AA2F7; --color-ink: #0E1013; --space-6: 48px; --radius-md: 12px; }
+body { margin: 0; font: 16px/1.5 Inter, system-ui, sans-serif; color: var(--color-ink); background: #F6F7F9; }
+.hero { max-width: 960px; margin: 0 auto; padding: var(--space-6) 24px; text-align: center; }
+.hero h1 { font-size: 44px; line-height: 1.1; margin: 0 0 16px; }
+.hero p { color: #4A5361; margin: 0 0 28px; }
+.cta { display: inline-block; padding: 12px 22px; border-radius: var(--radius-md); background: var(--color-brand); color: #0B0D10; font-weight: 600; text-decoration: none; }
+</style></head>
+<body><section class="hero"><h1>Simple pricing for every team</h1><p>Start free. Upgrade when your agents need more room.</p><a class="cta" href="#plans">See plans</a></section></body></html>
+`;
+const FIGMA_TOKENS_MD = `# Variables of the frame
+
+| Name | Value | Collection |
+|---|---|---|
+| color/brand | #7AA2F7 | Primitives |
+| color/ink | #0E1013 | Primitives |
+| space/6 | 48 | Spacing |
+| radius/md | 12 | Radius |
+`;
+const FIGMA_FILES: Record<string, ArtifactFileContent> = {
+  'index.html': { encoding: 'utf8', data: FIGMA_FRAME_HTML },
+  'reference.png': { encoding: 'base64', data: PNG_1PX },
+  'tokens.md': { encoding: 'utf8', data: FIGMA_TOKENS_MD },
+};
+const FIGMA_LINK = 'https://www.figma.com/design/AbCdEf0123456789xyz/Marketing-site?node-id=12-345';
+
 const artifactSeed: MockArtifact[] = [
   art({ id: 'art-main-v2', title: 'Main window v2', kind: 'design', projectId: 'oide', location: 'repo', importedFrom: 'https://claude.ai/public/artifacts/0b6c-main-window-v2', version: 4, updatedAt: 0 }, DESIGN_HTML, [
     ['user', 900, 'Imported from claude.ai'],
@@ -373,6 +403,14 @@ const artifactSeed: MockArtifact[] = [
       ['agent:a-docs', 90, 'Retrieved from claude.ai'],
     ]);
     a.meta = { ...a.meta, retrieval: { status: 'ready', agentId: 'a-docs', trigger: 'update', startedAt: ago(92), finishedAt: ago(90), retrievedAt: ago(90) } };
+    return a;
+  })(),
+  // A Figma frame an agent turned into a design (ADR 0047): Open in Figma, Update, reference.png.
+  (() => {
+    const a = multiArt({ id: 'art-figma-hero', title: 'Pricing hero', kind: 'design', projectId: 'oide', location: 'app-data', importedFrom: FIGMA_LINK, version: 1, updatedAt: 0 }, FIGMA_FILES, 'index.html', [
+      ['agent:a-figma', 120, 'Retrieved from Figma'],
+    ]);
+    a.meta = { ...a.meta, retrieval: { status: 'ready', agentId: 'a-figma', trigger: 'import', startedAt: ago(122), finishedAt: ago(120), retrievedAt: ago(120) } };
     return a;
   })(),
   multiArt({ id: 'art-landing', title: 'Relay landing page', kind: 'design', projectId: 'billing-api', location: 'app-data', version: 2, updatedAt: 0 }, LANDING_FILES, 'index.html', [
@@ -722,35 +760,36 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const startRetrieval = (a: MockArtifact, projectId: string, trigger: ArtifactRetrieval['trigger'], renameOnSuccess: boolean) => {
     const agentId = newId('a-retrieve');
     const startedAt = Date.now();
+    const figma = designLinkSource(a.meta.importedFrom) === 'figma';
     a.meta = { ...a.meta, retrieval: { status: 'retrieving', agentId, trigger, startedAt, retrievedAt: a.meta.retrieval?.retrievedAt } };
     putAgent(
       AgentSummary.parse({
         id: agentId,
         projectId,
-        title: `Retrieve ${a.meta.title} from claude.ai`,
+        title: `Retrieve ${a.meta.title} from ${figma ? 'Figma' : 'claude.ai'}`,
         status: 'running',
         mode: 'default',
         model: 'sonnet',
         branch: `oide/retrieve-${a.meta.slug}`.slice(0, 60),
-        activity: ['Reading the link with the claude.ai tools…'],
+        activity: [figma ? 'Reading the frame with the Figma connector…' : 'Reading the link with the claude.ai tools…'],
         createdAt: startedAt,
         updatedAt: startedAt,
       }),
     );
-    const design = classifyClaudeLink(a.meta.importedFrom ?? '');
-    const works = design.ok && design.type === 'design';
+    const design = classifyDesignLink(a.meta.importedFrom ?? '');
+    const works = design.ok && (design.source === 'figma' || design.type === 'design');
     timers.set(
       a.meta.id,
       setTimeout(() => {
         const step = agentFor.get(agentId);
-        if (step) putAgent({ ...step, activity: [...step.activity, works ? 'DesignSync: 9 files' : 'No tool can read this link'], updatedAt: Date.now() });
+        if (step) putAgent({ ...step, activity: [...step.activity, works ? (figma ? 'Figma: design context, variables, screenshot' : 'DesignSync: 9 files') : 'No tool can read this link'], updatedAt: Date.now() });
       }, 1800),
     );
     setTimeout(() => {
       if (artifacts.get(a.meta.id) !== a || a.meta.retrieval?.agentId !== agentId || a.meta.retrieval.status !== 'retrieving') return;
       if (works) {
-        if (renameOnSuccess) a.meta = { ...a.meta, title: 'oIDE site' };
-        finishRetrieval(a, { ok: true, set: SITE_FILES, entry: 'index.html' });
+        if (renameOnSuccess) a.meta = { ...a.meta, title: figma ? 'Pricing hero' : 'oIDE site' };
+        finishRetrieval(a, { ok: true, set: figma ? FIGMA_FILES : SITE_FILES, entry: 'index.html' });
       } else finishRetrieval(a, { ok: false, error: NO_TOOL_REASON });
     }, 4500);
   };
@@ -765,7 +804,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     if (result.ok) {
       a.meta = { ...a.meta, retrieval: { ...r, status: 'ready', finishedAt, retrievedAt: finishedAt, error: undefined } };
       if (r.agentId) uses = [...uses, ArtifactUse.parse({ artifactId: a.meta.id, agentId: r.agentId, op: 'write', ts: finishedAt })];
-      writeVersion(a, { ...result.set }, result.entry, `agent:${r.agentId ?? 'retrieval'}`, 'Retrieved from claude.ai');
+      writeVersion(a, { ...result.set }, result.entry, `agent:${r.agentId ?? 'retrieval'}`, `Retrieved from ${designLinkSource(a.meta.importedFrom) === 'figma' ? 'Figma' : 'claude.ai'}`);
     } else {
       a.meta = { ...a.meta, retrieval: { ...r, status: 'failed', finishedAt, error: result.error }, updatedAt: finishedAt };
       ctx.emit('artifacts.changed', { id: a.meta.id, change: 'retrieval', version: a.meta.version });
@@ -1178,7 +1217,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'artifacts.import': ({ url, content: pasted, filePath, title, kind, projectId, location }) => {
       // Same rules as the store: nothing is created without the artifact's real content.
       if (url) {
-        const info = classifyClaudeLink(url);
+        const info = classifyDesignLink(url);
         if (!info.ok) fail('invalid_input', info.reason);
       }
       if (filePath && pasted !== undefined) fail('invalid_input', 'Paste the content or pick a file, not both.');
@@ -1249,7 +1288,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     },
     'artifacts.importFiles': ({ filePaths, folderPath, entry, url, title, kind, projectId, location }) => {
       if (url) {
-        const info = classifyClaudeLink(url);
+        const info = classifyDesignLink(url);
         if (!info.ok) fail('invalid_input', info.reason);
       }
       if (location === 'repo' && !projectId) fail('invalid_input', 'A repo artifact needs a project');
@@ -1270,11 +1309,12 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       return a.meta;
     },
     'artifacts.importLink': ({ url, title, kind, projectId, location }) => {
-      const info = classifyClaudeLink(url);
+      const info = classifyDesignLink(url);
       if (!info.ok) fail('invalid_input', info.reason);
       if (!projects.some((p) => p.id === projectId)) fail('not_found', `No project ${projectId}`);
+      const fallback = info.ok && info.source === 'figma' ? 'Imported from Figma' : info.ok && info.type === 'design' ? 'Claude Design project' : 'claude.ai artifact';
       const a = pendingArt(
-        { id: newId('art'), title: title ?? (info.ok && info.type === 'design' ? 'Claude Design project' : 'claude.ai artifact'), kind: kind ?? 'design', projectId, location, importedFrom: url },
+        { id: newId('art'), title: title ?? fallback, kind: info.ok && info.source === 'figma' ? 'design' : (kind ?? 'design'), projectId, location, importedFrom: info.ok ? info.url : url },
         { status: 'retrieving', trigger: 'import', startedAt: Date.now() },
       );
       artifacts.set(a.meta.id, a);
@@ -1285,7 +1325,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'artifacts.refresh': ({ id, projectId }) => {
       const a = getArt(id);
       if (a.meta.retrieval?.status === 'retrieving') fail('busy', 'An agent is already retrieving it.');
-      if (!a.meta.importedFrom || !classifyClaudeLink(a.meta.importedFrom).ok) fail('invalid_input', 'This artifact has no claude.ai link to retrieve.');
+      if (!a.meta.importedFrom || !classifyDesignLink(a.meta.importedFrom).ok) fail('invalid_input', 'This artifact has no claude.ai or Figma link to retrieve.');
       const runIn = a.meta.projectId ?? projectId;
       if (!runIn) fail('needs_project', 'Pick a project for the retrieval agent to run in.');
       startRetrieval(a, runIn!, a.meta.retrieval?.status === 'failed' ? 'retry' : a.meta.version === 0 || a.meta.brokenImport ? 'import' : 'update', false);

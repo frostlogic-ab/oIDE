@@ -3,7 +3,7 @@
  *
  * Grid of local artifacts filtered by kind, the shared project scope and a search; a detail pane
  * with a live preview, Open, Give to an agent, Update (a linked artifact, retrieved again by an
- * agent), Open in claude.ai, Rename, Delete, Agents using it and History (view, restore or compare
+ * agent), Open in claude.ai (or Figma), Rename, Delete, Agents using it and History (view, restore or compare
  * versions); one New artifact dialog (from a link, files, or blank). A link is retrieved by an agent
  * (ADR 0014): the card and the detail pane show it retrieving, or why it failed. Open shows the
  * editor for the kind (Viewer.tsx).
@@ -36,7 +36,7 @@ import {
   KIND_TABS,
   activeRetrieval,
   agentsUsing,
-  canOpenClaudeLink,
+  openLinkOf,
   canUpdateFromLink,
   filterArtifacts,
   relativeTime,
@@ -366,7 +366,7 @@ export default function ArtifactsScreen() {
           <EmptyState
             icon="artifacts"
             title={list.length ? 'No artifacts match' : 'No artifacts yet'}
-            description={list.length ? 'Try another type, project or search.' : 'Start a design, doc, whiteboard or kanban board from a claude.ai link, from files, or blank. Agents read and write them through oIDE.'}
+            description={list.length ? 'Try another type, project or search.' : 'Start a design, doc, whiteboard or kanban board from a claude.ai or Figma link, from files, or blank. Agents read and write them through oIDE.'}
             className="flex-1"
           />
         ) : (
@@ -538,8 +538,9 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
   const planBuild = usePlanBuild(meta);
 
   const users = agentsUsing(detail.uses);
-  const claude = canOpenClaudeLink(meta.importedFrom) ? meta.importedFrom : undefined;
-  const origin = meta.importedFrom ? (claude ? 'from claude.ai' : 'imported') : meta.location === 'repo' ? 'in the repo' : 'personal';
+  // Open in claude.ai or Open in Figma (ADR 0047), for a link main lets the system browser open.
+  const opener = openLinkOf(meta.importedFrom);
+  const origin = meta.importedFrom ? (opener ? `from ${opener.label}` : 'imported') : meta.location === 'repo' ? 'in the repo' : 'personal';
   const state = activeRetrieval(meta);
   const noFiles = meta.version === 0;
   // Update: a linked artifact with files, when no retrieval is running or waiting for a Retry.
@@ -646,17 +647,17 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
             size={32}
             className="rounded-md"
             icon="refresh"
-            aria-label="Update from claude.ai"
-            title="Update from claude.ai: an agent retrieves the latest version"
+            aria-label={`Update from ${opener?.label ?? 'claude.ai'}`}
+            title={`Update from ${opener?.label ?? 'claude.ai'}: an agent retrieves the latest version`}
             onClick={() => void retrieval.refresh()}
             disabled={retrieval.busy !== null}
           >
             {retrieval.busy === 'refresh' ? 'Starting…' : 'Update'}
           </Button>
         )}
-        {claude && (
-          <Button size={32} className="rounded-md" icon="external-link" onClick={() => void oide.invoke('shell.openExternal', { url: claude }).catch((err) => toast(ipcErrorMessage(err), 'error'))}>
-            Open in claude.ai
+        {opener && (
+          <Button size={32} className="rounded-md" icon="external-link" onClick={() => void oide.invoke('shell.openExternal', { url: opener.url }).catch((err) => toast(ipcErrorMessage(err), 'error'))}>
+            Open in {opener.label}
           </Button>
         )}
       </div>
@@ -664,7 +665,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
       {meta.importedFrom && !noFiles && !meta.brokenImport && (
         <span className="text-[11.5px] text-ink-3 -mt-1.5">
           {retrievedAt ? `Retrieved ${relativeTime(retrievedAt)}. ` : ''}
-          {canUpdateFromLink(meta) ? 'Not synced: Update gets the latest version.' : "A copy, not synced. Changes on claude.ai don't show up here."}
+          {canUpdateFromLink(meta) ? 'Not synced: Update gets the latest version.' : `A copy, not synced. Changes on ${opener?.label ?? 'claude.ai'} don't show up here.`}
         </span>
       )}
       {!noFiles && !meta.brokenImport && <RetrievalStatus meta={meta} actions={retrieval} onDelete={onDelete} />}
