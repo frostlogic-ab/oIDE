@@ -2007,6 +2007,56 @@ describe('Layers panel (designs)', () => {
     expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
   });
 
+  it('with three rows selected, the Layers panel’s own keys and row menu act on all three; on a row outside the selection, on that row only', async () => {
+    const { frame, toFrame } = await openLayers();
+    const item = (node: number) => ({ selector: `s${node}`, tag: TREE.nodes[node]!.tag, src: TREE.nodes[node]!.src, node, rect: { x: 0, y: node * 10, w: 10, h: 10 }, position: 'static', left: 0, top: 0 });
+    const steps = () => useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    const toasts = () => useUi.getState().toasts.map((t) => t.message);
+    const structures = () => toFrame.mock.calls.map((c) => c[0] as { type: string; op?: string; src?: string }).filter((m) => m.type === 'oide-structure');
+    fireEvent.click(row(/^top, frame/));
+    post(selected(0), frame.contentWindow);
+    fireEvent.click(row(/^hero, frame/), { shiftKey: true });
+    fireEvent.click(row(/^pricing, frame/), { shiftKey: true });
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [0, 2, 4].map(item) }, frame.contentWindow);
+    toFrame.mockClear();
+
+    // Ctrl+D in the tree: all three, one step.
+    fireEvent.keyDown(row(/^pricing, frame/), { key: 'd', ctrlKey: true });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([
+      ['duplicate', 'index.html:10'],
+      ['duplicate', 'index.html:60'],
+      ['duplicate', 'index.html:160'],
+    ]);
+    expect(steps()).toHaveLength(1);
+    // Ctrl+[ in the tree: not supported for several, and it says so.
+    fireEvent.keyDown(row(/^hero, frame/), { key: '[', ctrlKey: true });
+    expect(steps()).toHaveLength(1);
+    expect(toasts()).toContain('Moving several layers up or down isn’t supported yet. Select one, or drag them in Layers.');
+    // Group from the row menu of one of them: one frame around all three.
+    toFrame.mockClear();
+    fireEvent.contextMenu(row(/^hero, frame/));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Group into a frame/ }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:10', 'index.html:60', 'index.html:160'], ref: 'index.html:n4' }, '*');
+    expect(steps()).toHaveLength(2);
+    // Del in the tree: all three.
+    toFrame.mockClear();
+    fireEvent.keyDown(row(/^top, frame/), { key: 'Delete' });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([
+      ['delete', 'index.html:10'],
+      ['delete', 'index.html:60'],
+      ['delete', 'index.html:160'],
+    ]);
+    expect(steps()).toHaveLength(3);
+
+    // A row outside the selection acts on itself alone.
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [2, 4].map(item) }, frame.contentWindow);
+    toFrame.mockClear();
+    fireEvent.keyDown(row(/^Hero, text/), { key: 'd', ctrlKey: true });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([['duplicate', 'index.html:90']]);
+  });
+
   it('Shift+click adds a row to the selection, and every selected row shows as selected', async () => {
     const { frame, toFrame } = await openLayers();
     fireEvent.click(row(/^hero, frame/));

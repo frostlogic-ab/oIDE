@@ -577,10 +577,17 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     n = p.posted.length;
     p.mouse(p.document.querySelector('body')!, 'click', 700, 500, { buttons: 0 });
     expect(types(p.posted.slice(n))).toEqual(['oide-deselected']);
-    // With nothing selected, a click there does nothing.
+    // With nothing selected, a click there does nothing: the body is no longer selected by a click
+    // (it is the empty page); Shift+Enter from an element still reaches it.
     n = p.posted.length;
     p.mouse(p.document.querySelector('body')!, 'click', 700, 500, { buttons: 0 });
     expect(p.posted.length).toBe(n);
+    p.pick(p.q('.a'));
+    press(p, p.q('.a'), { key: 'Enter', shiftKey: true });
+    expect(p.posted.at(-1)).toMatchObject({ type: 'oide-selected', tag: 'main' });
+    press(p, p.q('.a'), { key: 'Enter', shiftKey: true });
+    expect(p.posted.at(-1)).toMatchObject({ type: 'oide-selected', tag: 'body' });
+    press(p, p.q('.a'), { key: 'Escape' });
     // The parent's Esc (focus outside the frame).
     p.pick(p.q('.a'));
     n = p.posted.length;

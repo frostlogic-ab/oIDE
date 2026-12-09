@@ -374,7 +374,8 @@ A Figma-style inspector for designs, whose fields edit an HTML design directly (
   returns to the plain preview. With Select on and something selected (one element or several), the
   first Esc only **clears the selection** (Select stays on and the Design panel shows Styles; the
   frame posts `oide-deselected`, the screen's own Esc sends `oide-select-clear`) and the next Esc
-  leaves Select. A click on the empty page (the body itself, or below it) clears it too, as does a
+  leaves Select. A click on the empty page (the body itself, or below it) clears it too (so a click no
+  longer selects `body`; Shift+Enter from an element still reaches it), as does a
   click on the empty Canvas; the same holds in [Canvas](#canvas) for its frames. V and C are keymap actions (`artifacts.selectTool`,
   `artifacts.commentTool`, rebindable; not while typing); pressed inside the frame while a tool is on,
   the picker posts `oide-tool`. Both need the live preview main serves (disabled with the reason
@@ -622,7 +623,9 @@ already positioned (absolute or fixed) move freely.
     in-flow elements, different parents, a grid or block parent ("add auto layout to it first").
     Distribute needs three or more.
 
-  The Layers keys act on the **whole selection** (`layersModel.ts` `planMulti`, one step each):
+  The Layers keys act on the **whole selection** (`layersModel.ts` `planMulti`, one step each), pressed
+  in the preview, or in the [Layers](#layers-panel) panel or from a row's menu on any of the selected
+  rows (on a row outside the selection they act on that row alone):
   **Ctrl/Cmd+D** duplicates every one (the selection moves to the copies), **Del** deletes every one
   (the selection goes), **Shift+Ctrl/Cmd+G** ungroups those that hold layers, and **Ctrl/Cmd+G**
   wraps them in one frame when they are siblings next to each other with an HTML source. Otherwise a
@@ -1133,7 +1136,9 @@ click on the empty page and `oide-select-clear`; with three selected an arrow nu
 `oide-canvas-edit` with `also`, or none on an auto margin; Ctrl+D / Del / Ctrl+G post `oide-layers-key`,
 duplicates keep the selection on the copies and deletes drop it). `AgentPanel.test.tsx` (Esc outside
 and inside the frame; three selected: Ctrl+D, Ctrl+G and Del act on all three as one step each, moving
-several and grouping across frames toast why; a nudge with `also` is one step, one Ctrl+Z undoes it).
+several and grouping across frames toast why; the same from the Layers panel's keys and row menu on
+three selected rows, and on a row outside them only that row; a nudge with `also` is one step, one
+Ctrl+Z undoes it).
 `layersModel.test.ts` › `planMulti`.
 
 Select and Design panel: `artifact-preview.test.ts` runs the picker in a jsdom page (select mode posts

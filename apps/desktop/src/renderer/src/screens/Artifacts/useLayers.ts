@@ -4,8 +4,8 @@
  * Layers keys work with the panel closed), the frame watches its page (`oide-tree-watch`) and posts
  * `oide-tree`; a row picked here selects that element with the Select tool
  * (`oide-select-node`), and the Select tool's selection (`oide-selected` with `node`) marks its row.
- * Actions (the row menu, the panel's keys, the frame's keys: `oide-layers-key`, on every row of a
- * multiple selection: layersModel.ts `planMulti`) and drops become
+ * Actions (the row menu, the panel's keys, the frame's keys: `oide-layers-key`; on every row of a
+ * multiple selection when the row acted on is one of it: layersModel.ts `planMulti`) and drops become
  * structural edits through useDesignEditing.ts (`onStructure`): pending, undoable and saved like the
  * Design panel's. The eye hides an element in the preview only (`oide-hide`): never an edit.
  */
@@ -165,6 +165,23 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
     },
     [act, actMany],
   );
+  /**
+   * A Layers action from the panel (its keys or a row's menu) on row `i`: on every selected row when
+   * `i` is one of a multiple selection (as the frame's keys do), else on that row alone.
+   */
+  const onPanelAction = useCallback(
+    (action: LayersAction, i: number) => {
+      const { selection: sel, multi: many } = live.current;
+      const items = many && many.items.length >= 2 ? many.items : null;
+      const inSelection = !!items && (sel?.node === i || items.some((it) => it.node === i));
+      if (!inSelection) {
+        act(action, i);
+        return;
+      }
+      onKey(action);
+    },
+    [act, onKey],
+  );
 
   const rename = useCallback(
     (i: number, name: string) => {
@@ -206,7 +223,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
     selected: selection?.node ?? null,
     also: (multi?.items ?? []).flatMap((it) => (it.node !== undefined && it.node !== selection?.node ? [it.node] : [])),
     onSelect: select,
-    onAction: act,
+    onAction: onPanelAction,
     onRename: rename,
     onDrop: drop,
     onHide: hide,
