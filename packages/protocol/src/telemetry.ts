@@ -275,6 +275,8 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.maxHours',
   'agents.autopilot.budgetHandStarted',
   'agents.autopilot.fixMain',
+  'agents.autopilot.pool',
+  'agents.autopilot.pick',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
