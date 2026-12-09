@@ -898,12 +898,37 @@ part of the design, so the cards it adds show it in their **Designs** row and th
 lists them. On success the board opens (`navigate('artifacts', { artifactId, open: true })`) with its
 Agent panel on the planning agent, and a toast says the cards link the design.
 
+**Changes since** (`Board/DesignSinceField.tsx`, model in `Board/designSince.ts`): planning a design again,
+the person should not have to remember which version the last build came from. For each design chip in
+the context, a select labelled **Changes since** (with several designs, "Changes since in <title>") sits
+under the Context row: "Nothing: plan the whole design" and every earlier kept version, newest first, as
+`v<n> · <note> · <date>` (`artifacts.get`'s `versions`). Its default, in this order:
+
+1. the version recorded by the design's last plan (`artifacts.designPlanned`), the option ending
+   "(last planned <date>)";
+2. else the design's version that was current when the newest card on this board linking the design was
+   created (cards' `designs` and `createdAt`, versions' `ts`), "(when the cards were planned)";
+3. else Nothing (a first build).
+
+A guessed version that is no longer kept is skipped for the next rule; the current version is offered
+only when it is the default (the design is unchanged). The default follows the board when the person picks
+another one, until they pick a version themselves. Under the select: the counts from
+`artifacts.designChanges` ("6 versions, 4 files changed"), "No changes since v<n>" when the design is
+unchanged (no call; Start stays available), or "The planner gets the whole design (v<n>)." for Nothing.
+While the person has not edited the goal it follows the first design's choice (`PlanDialog`'s
+`designGoal`, `planBuildGoal(title, { from, to })`): "Update the build of the design <title> to its v<to>:
+plan every change since v<from> into cards, each linking the design.", back to the build goal for Nothing
+or an unchanged design. Start waits until the context's artifacts are read and sends
+`designSince: [{ id, version }]` for every design with a version (none for Nothing), so the planner's
+first message lists what changed ([kanban-boards › Plan with an agent](kanban-boards.md#plan-with-an-agent)).
+
 Disabled, with the reason as its `title` (and, in the details pane, as a line under it), when the design
 has no project ("This design belongs to no project, so there is no code to build it in.") or the project
 has no board ("<project> has no kanban board to plan on. Create one with New board."). Then **New board**
 (details pane, and More actions) creates a board titled "Backlog" in the project's repo
 (`artifacts.create { kind: 'board', location: 'repo' }`, the default columns) and opens the dialog on it.
-Telemetry: `board_plan_started` with `source: 'design'`.
+Telemetry: `board_plan_started` with `source: 'design'` and `design_since` (the default kept and the rule
+that gave it, or what the person picked instead).
 
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 

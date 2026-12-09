@@ -308,6 +308,13 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
     `ui_state` `design-planned:<design id>` = `{ version, boardId, at }` (the design's version then; oIDE's
     own database, never the repo). `artifacts.designPlanned { id }` returns it (null when never planned),
     for the dialog's "Changes since" choice.
+  - **Changes since** ([screen-artifacts › Plan the build](screen-artifacts.md#plan-the-build)): the dialog
+    shows, per design in the context (from either entry point), a **Changes since** select under the
+    Context row, defaulting to the version of the design's last plan, else the version current when this
+    board's newest card linking the design was made, else Nothing; the counts from
+    `artifacts.designChanges` under it. Start sends the chosen versions as `designSince`, and
+    `designSinceChoice` (telemetry only: `last_planned`, `cards`, `first_build`, `picked_version`,
+    `picked_whole`) for the first design, which `board_plan_started.design_since` reports.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
