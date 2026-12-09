@@ -66,7 +66,9 @@ instance in main shared with [Autopilot](autopilot.md#the-governor-hard-rule-6),
 holds the other: `rate_limited` (a reset ahead, or less than two minutes after it, or an agent on the
 account rate-limited), `signed_out`, `usage_ceiling` (`agents.autopilot.usageCeiling`), `no_slot` (no free
 slot under Max running, or an agent queued on the account). The account is the schedule's own
-(`accountKeyOf(spec)`). Autopilot's pace, daily cap and review limit are Autopilot's only.
+(`accountKeyOf(spec)`): the CLI and account saved with it (Spawn's default when it was made), never
+Autopilot's [account pool](autopilot.md#which-account-a-start-uses). Autopilot's pace, daily cap and review limit
+are Autopilot's only.
 
 ## Run now
 

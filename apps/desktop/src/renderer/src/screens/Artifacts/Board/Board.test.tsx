@@ -21,7 +21,11 @@ import { keymap } from '../../../lib/keymap';
 import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
 
 type Detail = CommandOutput<'artifacts.get'>;
-const now = Date.now();
+/**
+ * The fixtures' "now", stamped afresh before each test: stamped once at load, a test that runs more than 30 s
+ * into the file (a slow machine, other files in parallel) reads "last change … 1m ago" instead of "just now".
+ */
+let now = Date.now();
 
 let board: KanbanBoard;
 let version: number;
@@ -135,6 +139,7 @@ function Harness() {
 }
 
 beforeEach(() => {
+  now = Date.now();
   installFallbackBridge(bridge);
   let n = 0;
   const newId = (p: string) => `${p}_${++n}`;
@@ -901,6 +906,20 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(autopilotLine({ ...base, waiting: 0, unapproved: 0 }, noQueue)).toBe('Choose a queue column in Columns and properties');
     // An older main without the split counts.
     expect(line({ waiting: 2, unapproved: 0 })).toBe('2 cards in Approved wait for a blocker or an agent');
+  });
+
+  it('the Autopilot line names the account of the next start, and a hold of the whole pool', () => {
+    const next = board.cards[0]!;
+    const base = { boardId: 'art-b', enabled: true, eligible: 1, waiting: 0, unapproved: 0, running: 0, startsToday: 0, next: next.id };
+    expect(autopilotLine({ ...base, nextAccount: { provider: 'claude', label: 'Work' } }, board)).toBe(`Next: ${next.title} · starting on Work (Claude Code)`);
+    expect(autopilotLine({ ...base, nextAccount: { provider: 'codex', label: 'Codex' } }, board)).toBe(`Next: ${next.title} · starting on Codex`);
+    expect(autopilotLine(base, board)).toBe(`Next: ${next.title} · starting`);
+    expect(autopilotLine({ ...base, holding: 'usage_ceiling', poolSize: 2 }, board, { usageCeiling: 0.8 })).toBe('Holding: every account Autopilot may use is at the usage ceiling (80%)');
+    expect(autopilotLine({ ...base, holding: 'no_slot', poolSize: 3 }, board)).toBe(`Next: ${next.title} · waiting for a free slot on any account Autopilot may use`);
+    // One account: the hold reads as before.
+    expect(autopilotLine({ ...base, holding: 'usage_ceiling' }, board, { usageCeiling: 0.8 })).toBe('Holding: plan usage above 80%');
+    // The daily cap is the board's own, not the pool's.
+    expect(autopilotLine({ ...base, holding: 'daily_cap', poolSize: 2 }, board)).toBe('Holding: the starts for today are used up');
   });
 });
 

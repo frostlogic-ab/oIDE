@@ -237,3 +237,15 @@ never ran (no runner) or were cancelled starts no fixer (the PR CI rule). One fi
 same commit takes the other signal as a comment and ends only once neither is red. CI green again ends it (its card
 to Shipped once it landed); red on a commit that has the landed fix fails it, with no second fixer. With the setting
 off, the watcher's card as before. Telemetry: `main_fix` gains `source: checks | ci | both`.
+
+**Amendment 2026-12-09: the governor's lines apply to each pool member.** Autopilot started every agent on the
+CLI and account Spawn preselects. With `agents.autopilot.pool` and `pick` (`round_robin` or `least_usage`; the
+default `spawn_default` keeps the old behaviour), the governor's account lines (rate limit and its margin, signed
+out, usage ceiling, a free slot and nobody queued) and Autopilot's one-start-a-minute pace are checked for every
+member of the effective pool, and a start goes to the member the pick chooses among those that do not hold; it
+uses that member's CLI, account and Spawn's mode and model for that CLI. The board holds only when every member
+holds, with one reason (the first of no slot, rate limited, usage ceiling, signed out that any member has). The
+round-robin cursor is saved with the pace, before the spawn. Max running stays per account (ADR 0024), so a pool of
+two accounts runs up to twice Max running; the daily cap, the review limit and Pause stay per board or global.
+Schedules keep the account in their spec. The board's bar and the status bar's popover name the account of the
+next start; telemetry adds `pick` and a pool size bucket to `autopilot_start`, never which accounts.

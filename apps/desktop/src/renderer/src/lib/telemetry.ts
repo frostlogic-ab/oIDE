@@ -117,8 +117,8 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
   send({ type: 'event', name: 'artifact_agent_message', props: { kind, feedback: Math.max(0, Math.min(10_000, Math.round(feedback))), has_text: hasText } });
 }
 
-/** Feedback tray: a sent comment resolved or reopened once the agent's next version landed. Never the comment. */
-export function trackArtifactPinReview(kind: ArtifactKind, action: 'resolve' | 'reopen'): void {
+/** Feedback tray: a sent comment resolved, reopened or compared once the agent's next version landed, or a lost one re-pinned. Never the comment. */
+export function trackArtifactPinReview(kind: ArtifactKind, action: 'resolve' | 'reopen' | 'resolve_all' | 'compare' | 'repin'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_pin_review', props: { kind, action } });
 }
@@ -187,6 +187,12 @@ export function trackArtifactVersionRestored(from: 'grid' | 'history' | 'compare
 export function trackDesignCanvasOpened(frames: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'design_canvas_opened', props: { frames: countBucket(frames) } });
+}
+
+/** A change to the Canvas's frames (`design_canvas_frame`): size, full height, duplicate, remove, undo, reset. */
+export function trackDesignCanvasFrame(action: 'size' | 'drag_width' | 'full_height' | 'duplicate' | 'remove' | 'undo_remove' | 'reset_layout' | 'undo_reset'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_canvas_frame', props: { action } });
 }
 
 /**

@@ -139,6 +139,8 @@ export interface JsxAttr {
 export type JsxChild = { kind: 'text'; start: number; end: number; blank: boolean } | { kind: 'expr'; start: number; end: number; string?: { start: number; end: number }; empty: boolean } | { kind: 'element'; start: number; end: number };
 
 export interface JsxElementInfo {
+  /** The tag name as written (`div`, `Card`, `motion.div`); '' for a fragment (`<>`). */
+  name: string;
   /** Just past the tag name: where a new attribute goes. */
   nameEnd: number;
   attrs: JsxAttr[];
@@ -189,11 +191,13 @@ function objectOf(source: string, tokens: Token[], open: number, close: number):
 /**
  * The element whose start tag's `<` is token `i`: its attributes, children and the index of its
  * last token (the closing tag's `>`, or the `>` of `/>`). Null when the tokens do not make one.
+ * `parents` gets each element written as a direct child (not inside `{…}`): its `<` → this one's.
  */
-function scan(source: string, tokens: Token[], i: number): { info: JsxElementInfo; last: number } | null {
+function scan(source: string, tokens: Token[], i: number, parents?: Map<number, number | null>): { info: JsxElementInfo; last: number } | null {
   let k = i + 1;
   let nameEnd = tokens[i]!.end;
   while (k < tokens.length && (tokens[k]!.type === tt.jsxName || tokens[k]!.type === tt.dot) && (k === i + 1 || tokens[k - 1]!.type === tt.dot || tokens[k]!.type === tt.dot)) nameEnd = tokens[k++]!.end;
+  const name = nameEnd === tokens[i]!.end ? '' : source.slice(tokens[i + 1]!.start, nameEnd);
   const attrs: JsxAttr[] = [];
   let spread = false;
   let selfClosing = false;
@@ -231,7 +235,7 @@ function scan(source: string, tokens: Token[], i: number): { info: JsxElementInf
   }
   if (k >= tokens.length) return null;
   const tagEnd = k;
-  if (selfClosing) return { info: { nameEnd, attrs, spread, selfClosing, children: [], content: null }, last: tagEnd };
+  if (selfClosing) return { info: { name, nameEnd, attrs, spread, selfClosing, children: [], content: null }, last: tagEnd };
   const children: JsxChild[] = [];
   for (k = tagEnd + 1; k < tokens.length; k++) {
     const t = tokens[k]!;
@@ -245,9 +249,10 @@ function scan(source: string, tokens: Token[], i: number): { info: JsxElementInf
     } else if (t.type === tt.jsxTagStart && isClosing(tokens, k)) {
       const content = { start: tokens[tagEnd]!.end, end: t.start };
       while (k < tokens.length && tokens[k]!.type !== tt.jsxTagEnd) k++;
-      return k < tokens.length ? { info: { nameEnd, attrs, spread, selfClosing, children, content }, last: k } : null;
+      return k < tokens.length ? { info: { name, nameEnd, attrs, spread, selfClosing, children, content }, last: k } : null;
     } else if (t.type === tt.jsxTagStart) {
-      const child = scan(source, tokens, k);
+      parents?.set(t.start, tokens[i]!.start);
+      const child = scan(source, tokens, k, parents);
       if (!child) return null;
       children.push({ kind: 'element', start: t.start, end: tokens[child.last]!.end });
       k = child.last;
@@ -256,11 +261,31 @@ function scan(source: string, tokens: Token[], i: number): { info: JsxElementInf
   return null;
 }
 
+/** One JSX element for a structural edit: what `elementAt` gives, its whole range and its parent. */
+export interface JsxNode extends JsxElementInfo {
+  /** Its `<`. */
+  start: number;
+  /** Just past its last `>` (the end tag's, or the `/>`'s). */
+  end: number;
+  /** The `<` of the element it is written in as a direct child (not inside `{…}`), or null (a component's root, an element in `{…}` or an attribute). */
+  parent: number | null;
+}
+
+export interface JsxSource {
+  elementAt(offset: number): JsxElementInfo | null;
+  /** The element at `offset` with its range and its parent, or null. */
+  nodeAt(offset: number): JsxNode | null;
+  /** The `<` of every element, in order. */
+  starts(): number[];
+  /** Every `className="…"` string in the file (to tell a design that writes Tailwind classes). */
+  classNameStrings(): string[];
+}
+
 /**
  * A design's JSX elements by the offset of their `<`, read with Sucrase's tokenizer (TypeScript on,
  * as `compileDesign` parses). Null when the source does not parse.
  */
-export function readJsx(source: string): { elementAt(offset: number): JsxElementInfo | null; classNameStrings(): string[] } | null {
+export function readJsx(source: string): JsxSource | null {
   let tokens: Token[];
   try {
     tokens = parse(source, true, true, false).tokens;
@@ -271,12 +296,31 @@ export function readJsx(source: string): { elementAt(offset: number): JsxElement
   tokens.forEach((t, i) => {
     if (t.type === tt.jsxTagStart && !isClosing(tokens, i)) at.set(t.start, i);
   });
+  let parents: Map<number, number | null> | null = null;
+  /** Each element's static parent: one scan from every element no scan reached yet (those in `{…}` start their own). */
+  const parentOf = (offset: number): number | null => {
+    if (!parents) {
+      const map = new Map<number, number | null>();
+      for (const [o, i] of at) {
+        if (map.has(o)) continue;
+        map.set(o, null);
+        scan(source, tokens, i, map);
+      }
+      parents = map;
+    }
+    return parents.get(offset) ?? null;
+  };
   return {
     elementAt: (offset) => {
       const i = at.get(offset);
       return i === undefined ? null : (scan(source, tokens, i)?.info ?? null);
     },
-    /** Every `className="…"` string in the file (to tell a design that writes Tailwind classes). */
+    nodeAt: (offset) => {
+      const i = at.get(offset);
+      const r = i === undefined ? null : scan(source, tokens, i);
+      return r ? { ...r.info, start: offset, end: tokens[r.last]!.end, parent: parentOf(offset) } : null;
+    },
+    starts: () => [...at.keys()],
     classNameStrings: () =>
       tokens.flatMap((t, i) => {
         const v = tokens[i + 2];

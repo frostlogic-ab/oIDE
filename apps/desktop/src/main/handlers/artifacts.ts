@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
@@ -13,6 +14,7 @@ import { designChangesCommand } from '../services/design-changes.js';
 import { designAssets, designSourceInfo, runDesignEdits } from '../services/design-edits.js';
 import { designRulesInfo, isMarkdownPath, writeDesignRules } from '../services/design-rules.js';
 import { listCheckoutFiles } from '../services/file-search.js';
+import { FigmaConnectorChecker } from '../services/figma-connector.js';
 
 const OK = { ok: true as const };
 
@@ -282,6 +284,21 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
 
   // A link becomes an artifact at version 0 and an agent (the user's own CLI) retrieves its files.
   // Main never downloads it. The link is checked before anything is created.
+  // ADR 0047: the Figma connector, checked before Retrieve starts an agent. In a trusted project's
+  // folder (its local and project MCP servers count); else in the home folder, so the check never
+  // starts the MCP servers of an untrusted project's .mcp.json.
+  const figma = new FigmaConnectorChecker({
+    cliPath: async () => {
+      const info = await s.cli.ensure();
+      return info.found ? info.path : undefined;
+    },
+  });
+  router.register('artifacts.figmaConnector', async ({ projectId, refresh }) => {
+    const project = projectId ? s.projects.get(projectId) : undefined;
+    const status = await figma.check(project?.trusted ? project.path : homedir(), refresh === true);
+    ctx.telemetry?.service.track('figma_connector_checked', { state: status.state, refresh: refresh === true });
+    return status;
+  });
   router.register('artifacts.importLink', async ({ url, title, kind, projectId, location }) => {
     const link = classifyDesignLink(url);
     if (!link.ok) throw new IpcError(link.reason, 'invalid_input', 'bad_link');
