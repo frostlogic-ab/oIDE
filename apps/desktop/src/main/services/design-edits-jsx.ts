@@ -1,5 +1,6 @@
 import { classesOf, designInsertKind, DESIGN_INSERT_JSX, editClassList, tailwindFor, tailwindGroupOf, toggleClass, type DesignEdit, type DesignEditRefusal, type DesignSourceInfo } from '@oide/protocol';
-import { readJsx, type JsxElementInfo, type JsxObject } from '../../artifact-runtime/jsx-source.js';
+import { readJsx, type JsxElementInfo, type JsxNode, type JsxObject, type JsxSource } from '../../artifact-runtime/jsx-source.js';
+import { lineStarts, TextDoc, type Cut } from './design-edits-text.js';
 
 /**
  * Direct edits of a React design (`.jsx` / `.tsx`; screen-artifacts.md › Design panel), in the
@@ -23,11 +24,18 @@ import { readJsx, type JsxElementInfo, type JsxObject } from '../../artifact-run
  * Every offset is one of the file as it was read; the cuts are applied from the end.
  */
 
+/** A property edit of a React file (or a template inserted into an element). */
+export type JsxPropertyEdit = Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'class' | 'insert' | 'rename' }>;
+/** A structural edit of a React file (Layers). */
+export type JsxStructuralEdit = Extract<DesignEdit, { kind: 'duplicate' | 'delete' | 'move' | 'wrap' | 'unwrap' }>;
+/** Every edit main writes into a React file. */
+export type JsxFileEdit = JsxPropertyEdit | JsxStructuralEdit;
+
 /** One edit of a React file at the offset of its element's `<`. */
 export interface JsxEdit {
   index: number;
   offset: number;
-  edit: Extract<DesignEdit, { kind: 'style' | 'text' | 'attr' | 'class' | 'insert' }>;
+  edit: JsxPropertyEdit;
 }
 
 export interface JsxEditsResult {
@@ -110,16 +118,29 @@ interface Work {
   classes?: string;
   /** Style entries by camelCase name: a value, or null to remove. */
   style: Map<string, string | null>;
-  attrs: Map<string, string>;
+  /** Attributes set to a string, or removed (`null`). */
+  attrs: Map<string, string | null>;
   text?: { start: number; end: number; expr: boolean; value: string };
 }
 
-/** Apply edits to one React file's text. Pure. */
+/** Apply property edits to one React file's text. Pure. */
 export function applyJsxEdits(text: string, edits: readonly JsxEdit[]): JsxEditsResult {
+  const jsx = readJsx(text);
+  if (!jsx) return { text, applied: [], refused: edits.map((e) => ({ index: e.index, reason: 'moved' as const })) };
+  const r = propertyCuts(text, jsx, edits);
+  return { text: applyCuts(text, r.cuts), applied: r.applied, refused: r.refused };
+}
+
+function applyCuts(text: string, cuts: readonly Cut[]): string {
+  let out = text;
+  for (const c of [...cuts].sort((a, b) => b.start - a.start || b.end - a.end)) out = out.slice(0, c.start) + c.text + out.slice(c.end);
+  return out;
+}
+
+/** The cuts that make property edits (offsets of `text`, which `jsx` read), and which edits went in. */
+function propertyCuts(text: string, jsx: JsxSource, edits: readonly JsxEdit[]): { cuts: Cut[]; applied: number[]; refused: JsxEditsResult['refused'] } {
   const applied: number[] = [];
   const refused: JsxEditsResult['refused'] = [];
-  const jsx = readJsx(text);
-  if (!jsx) return { text, applied, refused: edits.map((e) => ({ index: e.index, reason: 'moved' as const })) };
   let tailwind: boolean | undefined;
   const usesTailwind = () => (tailwind ??= writesTailwind(jsx.classNameStrings()));
 
@@ -154,7 +175,7 @@ export function applyJsxEdits(text: string, edits: readonly JsxEdit[]): JsxEdits
       applied.push(index);
       continue;
     }
-    const w = work.get(offset) ?? { el, style: new Map<string, string | null>(), attrs: new Map<string, string>() };
+    const w = work.get(offset) ?? { el, style: new Map<string, string | null>(), attrs: new Map<string, string | null>() };
     const cn = classNameOf(el);
     const styleAttr = el.attrs.find((a) => a.name === 'style');
     const classText = () => w.classes ?? (cn.kind === 'string' ? text.slice(cn.start, cn.end) : '');
@@ -189,18 +210,20 @@ export function applyJsxEdits(text: string, edits: readonly JsxEdit[]): JsxEdits
       }
       w.text = { ...range, value: edit.value };
     } else {
-      const a = el.attrs.find((x) => x.name === edit.prop);
+      // `attr`, or `rename`: the `data-name` the Layers panel shows ('' removes it).
+      const name = edit.kind === 'rename' ? 'data-name' : edit.prop;
+      const a = el.attrs.find((x) => x.name === name);
       if (a?.value.kind === 'expr') {
         refused.push({ index, reason: 'expression' });
         continue;
       }
-      w.attrs.set(edit.prop, edit.value);
+      w.attrs.set(name, edit.kind === 'rename' ? edit.value.replace(/\s+/g, ' ').trim() || null : edit.value);
     }
     work.set(offset, w);
     applied.push(index);
   }
 
-  const cuts: Array<{ start: number; end: number; text: string }> = [];
+  const cuts: Cut[] = [];
   for (const w of work.values()) {
     const inserts: string[] = [];
     const cn = classNameOf(w.el);
@@ -222,18 +245,257 @@ export function applyJsxEdits(text: string, edits: readonly JsxEdit[]): JsxEdits
     }
     for (const [name, value] of w.attrs) {
       const a = w.el.attrs.find((x) => x.name === name);
-      if (a) cuts.push({ start: a.start, end: a.end, text: `${name}=${jsxAttrValue(value)}` });
+      if (value === null) {
+        if (a) cuts.push({ start: a.start - (/\s/.test(text[a.start - 1] ?? '') ? 1 : 0), end: a.end, text: '' });
+      } else if (a) cuts.push({ start: a.start, end: a.end, text: `${name}=${jsxAttrValue(value)}` });
       else inserts.push(` ${name}=${jsxAttrValue(value)}`);
     }
     if (inserts.length) cuts.push({ start: w.el.nameEnd, end: w.el.nameEnd, text: inserts.join('') });
     if (w.text) cuts.push({ start: w.text.start, end: w.text.end, text: w.text.expr ? `{${JSON.stringify(w.text.value)}}` : jsxText(w.text.value) });
   }
   for (const [at, list] of children) cuts.push({ start: at, end: at, text: list.join('') });
-  cuts.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = text;
-  for (const c of cuts) out = out.slice(0, c.start) + c.text + out.slice(c.end);
   applied.sort((a, b) => a - b);
-  return { text: out, applied, refused };
+  return { cuts, applied, refused };
+}
+
+// ------------------------------------------------------------------ structure (the Layers panel)
+
+/** A host element (`div`, `my-widget`): written as itself in the DOM, not a component (`Card`, `motion.div`). */
+const isHost = (name: string) => /^[a-z][\w-]*(?::[\w-]+)?$/.test(name);
+/** An element whose children are as written: a host element or a fragment (`<>`). */
+const isStaticContainer = (n: JsxNode) => n.name === '' || isHost(n.name);
+/** The children hold code (`{items.map(…)}`, `{cond && …}`): a new child among them could be lost or doubled. */
+const hasCodeChildren = (n: JsxNode) => n.children.some((c) => c.kind === 'expr' && !c.empty && !c.string);
+/** Text whose line breaks must not be re-indented: a template literal, or a `pre` / `textarea`. */
+const KEEP_LINES = /`|<(pre|textarea)\b/i;
+/** The wrapper Group writes around sibling elements (as the Insert tools' Frame, without its padding and gap). */
+export const JSX_GROUP_OPEN_TAG = `<div data-name="Frame" style={{ display: 'flex', flexDirection: 'column' }}>`;
+
+/**
+ * A React file being edited: every element's reference (`<file>:<line>:<column>` of the file as it
+ * was read) follows the edits, as do the new elements of this call (`<file>:<newId>`, `+<newId>`).
+ */
+class JsxDoc extends TextDoc {
+  private parsed: JsxSource | null | undefined;
+  constructor(file: string, text: string) {
+    super(file, text);
+    const jsx = this.jsx();
+    if (!jsx) return;
+    let line = 1;
+    let ls = 0;
+    let nl = text.indexOf('\n');
+    for (const o of jsx.starts()) {
+      while (nl !== -1 && nl < o) {
+        line++;
+        ls = nl + 1;
+        nl = text.indexOf('\n', ls);
+      }
+      this.refs.set(`${file}:${line}:${o - ls + 1}`, o);
+    }
+  }
+  protected override changed(): void {
+    this.parsed = undefined;
+  }
+  jsx(): JsxSource | null {
+    if (this.parsed === undefined) this.parsed = readJsx(this.text);
+    return this.parsed;
+  }
+  node(src: string): JsxNode | null {
+    const o = this.refs.get(src);
+    return o === undefined ? null : (this.jsx()?.nodeAt(o) ?? null);
+  }
+  parentOf(n: JsxNode): JsxNode | null {
+    return n.parent === null ? null : (this.jsx()?.nodeAt(n.parent) ?? null);
+  }
+  /**
+   * The outermost element of `n`'s static tree (followed through parents up to one written in `{…}`,
+   * a `return`, an attribute): every element of that tree is in the same function scope, so JSX can
+   * move inside it and keep the names it uses (`{title}`, `{item.name}`).
+   */
+  rootOf(n: JsxNode): number {
+    const jsx = this.jsx();
+    let at = n;
+    for (let p = at.parent; p !== null && jsx; p = at.parent) {
+      const up = jsx.nodeAt(p);
+      if (!up) break;
+      at = up;
+    }
+    return at.start;
+  }
+  /** Whether `n` is written as a child of a host element or fragment of this file: what Layers may restructure. */
+  staticChild(n: JsxNode): boolean {
+    const p = this.parentOf(n);
+    return !!p && isStaticContainer(p);
+  }
+}
+
+/** Where a new last child of `target` goes: a line of its own before the end tag's when that has one. */
+function intoPlace(doc: JsxDoc, target: JsxNode, skip?: number): { at: number; pre: string; post: string } {
+  const e = target.content!.end;
+  const ind = doc.indentAt(e);
+  const ls = doc.text.lastIndexOf('\n', e - 1) + 1;
+  if (ind !== null && ls > target.content!.start) {
+    const last = target.children.filter((c) => c.kind === 'element' && c.start !== skip).at(-1);
+    const childInd = (last && doc.indentAt(last.start)) ?? `${ind}${ind.includes('\t') ? '\t' : '  '}`;
+    return { at: ls, pre: childInd, post: doc.nl };
+  }
+  return { at: e, pre: '', post: '' };
+}
+
+/**
+ * One structural edit of a React file; a refusal reason, or null when it went in. Only elements
+ * written as children of a host element (or fragment) of the file move: one in a `{…}` (a `.map`, a
+ * condition), a component's root, or the child of a component is code (`expression`: Ask the agent).
+ */
+function structural(doc: JsxDoc, edit: JsxStructuralEdit): DesignEditRefusal | null {
+  const text = doc.text;
+  const nl = doc.nl;
+  if (edit.kind === 'wrap') {
+    const els: JsxNode[] = [];
+    for (const src of edit.srcs) {
+      const n = doc.node(src);
+      if (!n) return 'moved';
+      els.push(n);
+    }
+    if (els.some((n) => !doc.staticChild(n))) return 'expression';
+    if (new Set(els.map((n) => n.start)).size !== els.length || els.some((n) => n.parent !== els[0]!.parent)) return 'unsupported';
+    if (doc.refs.has(`${doc.file}:${edit.newId}`)) return 'unsupported';
+    els.sort((a, b) => a.start - b.start);
+    const first = els[0]!;
+    const lastEnd = Math.max(...els.map((n) => n.end));
+    const ind = doc.indentAt(first.start);
+    const cuts: Cut[] = [];
+    if (ind !== null && doc.lineEndsAt(lastEnd)) {
+      const unit = ind.includes('\t') ? '\t' : '  ';
+      cuts.push({ start: first.start, end: first.start, text: `${JSX_GROUP_OPEN_TAG}${nl}${ind}${unit}` });
+      if (!KEEP_LINES.test(text.slice(first.start, lastEnd))) for (const ls of lineStarts(text, first.start, lastEnd)) cuts.push({ start: ls, end: ls, text: unit });
+      cuts.push({ start: lastEnd, end: lastEnd, text: `${nl}${ind}</div>` });
+    } else {
+      cuts.push({ start: first.start, end: first.start, text: JSX_GROUP_OPEN_TAG }, { start: lastEnd, end: lastEnd, text: '</div>' });
+    }
+    doc.splice(cuts);
+    doc.refs.set(`${doc.file}:${edit.newId}`, first.start);
+    return null;
+  }
+  const el = doc.node(edit.src);
+  if (!el) return 'moved';
+  if (!doc.staticChild(el)) return 'expression';
+  if (edit.kind === 'unwrap') {
+    if (!el.content || !isStaticContainer(el)) return 'unsupported';
+    const open = doc.lineSpan(el.start, el.content.start);
+    const close = doc.lineSpan(el.content.end, el.end);
+    const cuts: Cut[] = [
+      { start: open.start, end: open.end, text: '' },
+      { start: close.start, end: close.end, text: '' },
+    ];
+    // Lines inside move out one level, when the tags had lines of their own.
+    const ind = doc.indentAt(el.start);
+    if (ind !== null && open.end > el.content.start && close.start < el.content.end && !KEEP_LINES.test(text.slice(el.content.start, el.content.end))) {
+      for (const ls of [open.end, ...lineStarts(text, open.end, close.start)]) {
+        if (ls >= close.start) continue;
+        const extra = /^[ \t]*/.exec(text.slice(ls, ls + 200))![0];
+        if (!extra.startsWith(ind) || extra.length <= ind.length) continue;
+        const unit = extra[ind.length] === '\t' ? 1 : Math.min(2, extra.length - ind.length);
+        cuts.push({ start: ls + ind.length, end: ls + ind.length + unit, text: '' });
+      }
+    }
+    doc.splice(cuts);
+    return null;
+  }
+  if (edit.kind === 'delete') {
+    doc.splice([{ ...doc.lineSpan(el.start, el.end), text: '' }]);
+    return null;
+  }
+  const block = text.slice(el.start, el.end);
+  if (edit.kind === 'duplicate') {
+    const copies = doc.inside(el.start, el.end).map(({ ref, rel }) => ({ ref: `${ref}+${edit.newId}`, rel }));
+    if (copies.some((c) => doc.refs.has(c.ref))) return 'unsupported';
+    const ind = doc.indentAt(el.start);
+    const pre = ind !== null && doc.lineEndsAt(el.end) ? `${nl}${ind}` : '';
+    doc.splice([{ start: el.end, end: el.end, text: pre + block }]);
+    for (const c of copies) doc.refs.set(c.ref, el.end + pre.length + c.rel);
+    return null;
+  }
+  // move
+  const target = doc.node((edit.beforeSrc ?? edit.intoSrc)!);
+  if (!target) return 'moved';
+  if (target.start >= el.start && target.start < el.end) return 'unsupported';
+  // Out of its own JSX tree (into another component, out of a `.map` callback) its names would not resolve.
+  if (doc.rootOf(target) !== doc.rootOf(el)) return 'expression';
+  let at: number;
+  let pre = '';
+  let post = '';
+  if (edit.beforeSrc !== undefined) {
+    if (!doc.staticChild(target)) return 'expression';
+    at = target.start;
+    const ind = doc.indentAt(target.start);
+    if (ind !== null) post = `${nl}${ind}`;
+  } else {
+    if (!target.content || !isStaticContainer(target)) return 'unsupported';
+    if (hasCodeChildren(target)) return 'expression';
+    ({ at, pre, post } = intoPlace(doc, target, el.start));
+  }
+  const moving = doc.inside(el.start, el.end);
+  for (const m of moving) doc.refs.delete(m.ref);
+  const gone = doc.lineSpan(el.start, el.end);
+  doc.splice([
+    { start: at, end: at, text: pre + block + post },
+    { start: gone.start, end: gone.end, text: '' },
+  ]);
+  const newStart = (gone.end <= at ? at - (gone.end - gone.start) : at) + pre.length;
+  for (const m of moving) doc.refs.set(m.ref, newStart + m.rel);
+  return null;
+}
+
+const STRUCTURAL = new Set<DesignEdit['kind']>(['duplicate', 'delete', 'move', 'wrap', 'unwrap']);
+
+/**
+ * Apply edits to one React file's text, in order (design-edits.ts routes a React reference's edits
+ * here): runs of property edits are cut from the same text, structural ones one at a time, every
+ * reference followed through them. An edit that would leave the file unparseable is refused
+ * (`unsupported`) and undone. Pure.
+ */
+export function applyJsxFile(file: string, text: string, list: ReadonlyArray<{ index: number; edit: JsxFileEdit }>): JsxEditsResult {
+  const doc = new JsxDoc(file, text);
+  if (!doc.jsx()) return { text, applied: [], refused: list.map((e) => ({ index: e.index, reason: 'moved' as const })) };
+  const applied: number[] = [];
+  const refused: JsxEditsResult['refused'] = [];
+  let run: JsxEdit[] = [];
+  /** Apply `change` and keep it only when the file still parses. */
+  const guarded = (indexes: readonly number[], change: () => void) => {
+    const before = doc.snapshot();
+    change();
+    if (doc.jsx()) return true;
+    doc.restore(before);
+    for (const index of indexes) refused.push({ index, reason: 'unsupported' });
+    return false;
+  };
+  const flush = () => {
+    if (!run.length) return;
+    const r = propertyCuts(doc.text, doc.jsx()!, run);
+    refused.push(...r.refused);
+    if (r.cuts.length && !guarded(r.applied, () => doc.splice(r.cuts))) r.applied.length = 0;
+    applied.push(...r.applied);
+    run = [];
+  };
+  for (const { index, edit } of list) {
+    if (!STRUCTURAL.has(edit.kind)) {
+      const e = edit as JsxPropertyEdit;
+      const anchor = e.kind === 'insert' ? e.intoSrc : e.src;
+      run.push({ index, offset: anchor === undefined ? -1 : (doc.refs.get(anchor) ?? -1), edit: e });
+      continue;
+    }
+    flush();
+    const out: { reason: DesignEditRefusal | null } = { reason: null };
+    if (guarded([index], () => (out.reason = structural(doc, edit as JsxStructuralEdit)))) {
+      if (out.reason) refused.push({ index, reason: out.reason });
+      else applied.push(index);
+    }
+  }
+  flush();
+  applied.sort((a, b) => a - b);
+  refused.sort((a, b) => a.index - b.index);
+  return { text: doc.text, applied, refused };
 }
 
 /** What the Design panel can edit of the element at `offset` (`artifacts.designSource`). */
