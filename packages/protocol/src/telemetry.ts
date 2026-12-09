@@ -976,10 +976,11 @@ export const TELEMETRY_EVENTS = {
   autopilot_start: def({
     from: 'main',
     question:
-      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board.',
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)?',
     props: z.object({
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
+      reordered: z.boolean().optional(),
     }),
   }),
   autopilot_main_hold: def({
