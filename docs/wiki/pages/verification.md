@@ -1417,7 +1417,11 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      other work lands, so the warning is said once;
   3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
      tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
-     also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate;
+     also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate. When
+     main brought only what the branch already had (the same edit on both sides), the merge commit leaves the
+     worktree's tree, so its fingerprint, as it was: the verified tree is the merged tree, there is no recheck,
+     and it goes straight to step 4 (before, the gate published nothing new and the queue warned it "could not
+     check" the work again);
   4. Verified again on the merged tree: `mergeLocal` without auto-stash and with `beforeMerge` (still the
      verified fingerprint, main's HEAD unchanged and in the branch, main still clean), then `pushMain` with push on.
 - **When it does not merge.** Failed checks on the merged tree are a normal gate round: the `check-failure` goes

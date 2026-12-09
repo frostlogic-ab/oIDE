@@ -594,7 +594,7 @@ export class LocalLandingService {
 
   /** One agent: keep its branch current (then wait for the gate), or merge it into main (and push). */
   private async land(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, passed: Set<string>): Promise<'wait' | 'next'> {
-    const fp = await this.o.verified(a.id).catch(() => undefined);
+    let fp = await this.o.verified(a.id).catch(() => undefined);
     const vfp = a.verification?.fingerprint;
     // Changed since verified: the gate's own re-verify looks at it; not this round.
     if (!fp || fp !== vfp) {
@@ -607,10 +607,13 @@ export class LocalLandingService {
           const r = await this.updateBranch(projectId, a, base, head, vfp);
           if (r !== 'current') return r;
         }
-        return this.recheck(projectId, a, base, vfp);
+        if ((await this.o.verified(a.id).catch(() => undefined)) !== vfp) return this.recheck(projectId, a, base, vfp);
+        // The worktree is the verified tree again: land it as any other.
+        fp = vfp;
+      } else {
+        passed.add(a.id);
+        return 'next';
       }
-      passed.add(a.id);
-      return 'next';
     }
     if (await this.o.needsPerson(a.id).catch(() => true)) {
       this.skipForGood(a.id, fp);
@@ -624,14 +627,15 @@ export class LocalLandingService {
     if (!(await this.o.git.branchHas(a.id, head))) {
       const r = await this.updateBranch(projectId, a, base, head, fp);
       if (r !== 'current') return r;
-      // Main was already in the branch after all: merge it.
+      // Main was already in the branch after all, or merging it changed nothing: merge it.
     }
     return this.mergeIntoMain(projectId, a, base, head, push, fp, passed);
   }
 
   /**
    * Merge main (`head`) into the agent's branch, then have the gate check that tree (`'wait'`). `'next'`: it did not
-   * merge (conflicts, or an error tried again later); `'current'`: main was already in the branch.
+   * merge (conflicts, or an error tried again later); `'current'`: main was already in the branch, or merging it left
+   * the verified tree as it was.
    */
   private async updateBranch(projectId: string, a: AgentSummary, base: string, head: string, fp: string): Promise<'wait' | 'next' | 'current'> {
     this.current.set(projectId, { agentId: a.id, step: 'updating', fromFp: fp });
@@ -654,7 +658,10 @@ export class LocalLandingService {
       });
       return 'next';
     }
-    if (r.merged) return this.recheck(projectId, a, base, fp);
+    // Main brought only what the branch already had (the same edit on both sides): the merge commit left the
+    // worktree's tree as it was, so the tree the gate verified is the merged tree. Nothing new to check; merge it.
+    // (The gate would see the same fingerprint, publish nothing new, and the queue could not tell it ran.)
+    if (r.merged && (await this.o.verified(a.id).catch(() => undefined)) !== fp) return this.recheck(projectId, a, base, fp);
     this.current.delete(projectId);
     return 'current';
   }
