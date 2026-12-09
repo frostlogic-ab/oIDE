@@ -2276,7 +2276,14 @@ describe('Insert tools and Assets (designs)', () => {
     const menuOf = (n: string) => within(assets).getByRole('button', { name: `Actions for the block ${n}` });
     const item = (label: string) => screen.getByRole('menuitem', { name: label });
 
-    // Rename: a taken name is refused, then a free one is a pending block edit.
+    // Rename: an empty name left with a click away gives up (the field closes).
+    fireEvent.click(menuOf('Card'));
+    fireEvent.click(item('Rename'));
+    fireEvent.change(within(assets).getByLabelText('Rename the block Card'), { target: { value: '  ' } });
+    fireEvent.blur(within(assets).getByLabelText('Rename the block Card'));
+    expect(within(assets).queryByLabelText('Rename the block Card')).toBeNull();
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'block' }), '*');
+    // A taken name is refused, then a free one is a pending block edit.
     fireEvent.click(menuOf('Card'));
     fireEvent.click(item('Rename'));
     const input = within(assets).getByLabelText('Rename the block Card');

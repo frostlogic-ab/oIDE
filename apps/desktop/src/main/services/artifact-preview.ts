@@ -136,11 +136,12 @@ export const NET_SOURCE = String.raw`(function () {
  *   `data-name`, id, first class or the start of the text, `data-oide-src`, hidden) now and again
  *   (debounced) after each change of the page's elements; with it on, `oide-selected` carries the
  *   element's row (`node`). `{ type: 'oide-select-node', index, src? }` selects a row's element (Select
- *   on); `{ type: 'oide-hide', index, src?, hidden }` hides it in the preview only (`display: none`,
+ *   on); `{ type: 'oide-hide', index, src?, tag?, name?, hidden }` hides it in the preview only (`display: none`,
  *   never saved; the screen keeps the list and sends it again after each load, by `src` when it has
- *   one: the rows are read once for it when nothing watches them). `{ type: 'oide-structure', op, … }` shows a structural edit live by the
+ *   one, else by its place, then only while the element there has that `tag` and `name`: the rows
+ *   are read once for it when nothing watches them). `{ type: 'oide-structure', op, … }` shows a structural edit live by the
  *   elements' `data-oide-src`: `duplicate` (src, newId: the copies' references get `+newId`),
- *   `delete` (src), `move` (src, beforeSrc or intoSrc), `wrap` (srcs, ref: a flex-column `div`
+ *   `delete` (src), `move` (src, beforeSrc or intoSrc), `insert` (html or cloneSrc; intoSrc, afterSrc, beforeSrc or none: the end of body), `wrap` (srcs, ref: a flex-column `div`
  *   around them), `unwrap` (src), `rename` (src, name: `data-name`). With Select on and an element
  *   selected, Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key`;
  *   Alt+1 posts `oide-layers-toggle`.
@@ -937,6 +938,9 @@ export const PICKER_SOURCE = String.raw`(function () {
     var el = typeof d.index === 'number' && d.index >= 0 && d.index < treeEls.length ? treeEls[Math.floor(d.index)] : null;
     // The tree changed since the parent saw it: the row's source names the element.
     if (typeof d.src === 'string' && (!el || el.getAttribute('data-oide-src') !== d.src)) el = byRef(d.src) || null;
+    // A row without a source, named by its place only (a hidden row put back after a reload): only
+    // when the element there is still the one it was (its tag and name), never another one moved in.
+    else if (typeof d.src !== 'string' && el && typeof d.tag === 'string' && (tagOf(el) !== d.tag || (typeof d.name === 'string' && layerName(el) !== d.name))) el = null;
     return el && el.isConnected && usable(el) ? el : null;
   }
   function selectRow(d) {
@@ -1060,10 +1064,13 @@ export const PICKER_SOURCE = String.raw`(function () {
     for (var i = 0; i < inner.length; i++) { inner[i].removeAttribute('data-oide-src'); inner[i].removeAttribute('data-oide-block'); }
     if (typeof d.ref === 'string' && d.ref.length <= 600 && /:n\d{1,6}$/.test(d.ref)) made.setAttribute('data-oide-src', d.ref);
     if (made.tagName === 'IMG' && livePicture(d.picture)) made.setAttribute('src', d.picture);
-    var at = typeof d.intoSrc === 'string' ? byRef(d.intoSrc) : typeof d.afterSrc === 'string' ? byRef(d.afterSrc) : document.body;
+    // Last inside intoSrc, right after afterSrc, right before beforeSrc (an Assets drop, a placing click), else at the end of body.
+    var at = typeof d.intoSrc === 'string' ? byRef(d.intoSrc) : typeof d.afterSrc === 'string' ? byRef(d.afterSrc) : typeof d.beforeSrc === 'string' ? byRef(d.beforeSrc) : document.body;
     if (!at) return;
-    if (typeof d.afterSrc === 'string') { if (at === document.body || !at.parentNode) return; at.parentNode.insertBefore(made, at.nextSibling); }
-    else at.appendChild(made);
+    if (typeof d.intoSrc !== 'string' && (typeof d.afterSrc === 'string' || typeof d.beforeSrc === 'string')) {
+      if (at === document.body || !at.parentNode) return;
+      at.parentNode.insertBefore(made, typeof d.afterSrc === 'string' ? at.nextSibling : at);
+    } else at.appendChild(made);
     reposition();
     queueTree();
     if (selOn) {

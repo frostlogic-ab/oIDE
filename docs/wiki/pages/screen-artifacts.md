@@ -509,7 +509,8 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   refused.
 - **Hide in preview** (the eye, or the row menu): `oide-hide` sets `display: none` on that element in
   the frame only. Never an edit, never saved. The app keeps the hidden rows per page (`useLayers.ts`,
-  by source, else by row) and hides them again after each load (an Undo of a structural edit reloads
+  by source; a row without one by its place with its tag and name, hidden again only while the element
+  there is still that one) and hides them again after each load (an Undo of a structural edit reloads
   the page), until shown again: the header then says **"N hidden in the preview · Show all"**, and Show
   all shows every one.
 - **Edits**: every action is a structural direct edit (`designEdits.ts` `kind: 'structure'`), pending,
@@ -1169,7 +1170,9 @@ a React reference, another file). `artifact-picker.test.ts` › "Layers panel" (
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
 `oide-structure` op; the shortcuts and Alt+1); › "insert where dropped or clicked, hidden rows after a
 reload" (`oide-drop-probe` before / after / into / end, the line drawn and cleared; placing posts the
-click's place instead of selecting, Esc cancels; `oide-hide` by source before the tree is watched).
+click's place instead of selecting, Esc cancels; an insert `beforeSrc` lands right before its element
+live, never before `body`; `oide-hide` by source before the tree is watched, by place only while the
+tag and name still match).
 `layersModel.test.ts` (tree shape, visible rows, move up / down, drop zones and refusals; the filter,
 Shift+click ranges, branches; the hidden list; block names). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
 the request's wording). `AgentPanel.test.tsx` › "Layers panel (designs)": the tree renders from an

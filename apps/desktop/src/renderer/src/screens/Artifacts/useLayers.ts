@@ -37,18 +37,32 @@ export interface LayersOptions {
   onTool: (tool: PreviewTool | null) => void;
 }
 
-/** A row hidden in the preview: its source when it has one (it survives a reload), else its place. */
+/**
+ * A row hidden in the preview: its source when it has one (it survives a reload), else its place with
+ * its tag and name, so a reload that moved another element there does not hide that one.
+ */
 export interface HiddenRow {
   src?: string;
   index: number;
+  tag?: string;
+  name?: string;
 }
 
 /** The hidden list with row `n` (at `index`) hidden or shown again. */
-export function withHidden(list: readonly HiddenRow[], n: { src?: string }, index: number, hidden: boolean): HiddenRow[] {
+export function withHidden(list: readonly HiddenRow[], n: { src?: string; tag?: string; name?: string }, index: number, hidden: boolean): HiddenRow[] {
   const same = (h: HiddenRow) => (n.src ? h.src === n.src : !h.src && h.index === index);
   const rest = list.filter((h) => !same(h));
-  return hidden ? [...rest, { ...(n.src ? { src: n.src } : {}), index }] : rest;
+  if (!hidden) return rest;
+  return [...rest, n.src ? { src: n.src, index } : { index, ...(n.tag !== undefined ? { tag: n.tag } : {}), ...(n.name !== undefined ? { name: n.name } : {}) }];
 }
+
+/** The `oide-hide` that names a kept row: by source, else by place while the element there is the same one. */
+export const hideMessage = (h: HiddenRow, hidden: boolean) => ({
+  type: 'oide-hide',
+  index: h.index,
+  ...(h.src ? { src: h.src } : { ...(h.tag !== undefined ? { tag: h.tag } : {}), ...(h.name !== undefined ? { name: h.name } : {}) }),
+  hidden,
+});
 
 /** A new op with this new-element id (duplicate and group make one). */
 function withId(op: StructureOp, id: string): StructureOp {
@@ -80,7 +94,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
     (loaded?: string) => {
       setTree(null);
       if (live.current.watching) post({ type: 'oide-tree-watch', on: true });
-      for (const h of hiddenRef.current.get(loaded ?? live.current.page) ?? []) post({ type: 'oide-hide', index: h.index, ...(h.src ? { src: h.src } : {}), hidden: true });
+      for (const h of hiddenRef.current.get(loaded ?? live.current.page) ?? []) post(hideMessage(h, true));
     },
     [post],
   );
@@ -201,7 +215,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
     const list = hiddenRef.current.get(p) ?? [];
     const shown = new Set<string>();
     for (const h of list) {
-      post({ type: 'oide-hide', index: h.index, ...(h.src ? { src: h.src } : {}), hidden: false });
+      post(hideMessage(h, false));
       shown.add(h.src ?? `#${h.index}`);
     }
     // Rows the frame reports hidden that the list does not name (a page hidden before a reload of the list).

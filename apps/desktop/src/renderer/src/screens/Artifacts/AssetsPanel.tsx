@@ -98,9 +98,11 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
                   <BlockRename
                     block={b}
                     blocks={blocks}
-                    onDone={(name) => {
-                      if (name === null || cleanBlockName(name) === b.name) setRenaming(null);
-                      else if (cleanBlockName(name) && onBlock?.(b, name)) setRenaming(null);
+                    onDone={(name, blur) => {
+                      if (name === null || cleanBlockName(name) === b.name) return setRenaming(null);
+                      // Enter keeps the field open when the name cannot be used; a click away gives up.
+                      const done = !!cleanBlockName(name) && !!onBlock?.(b, name);
+                      if (done || blur) setRenaming(null);
                     }}
                   />
                 </li>
@@ -175,8 +177,8 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
   );
 }
 
-/** Rename a block in place: Enter keeps the name (unless another block has it), Esc gives up. */
-function BlockRename({ block, blocks, onDone }: { block: DesignBlock; blocks: readonly DesignBlock[]; onDone: (name: string | null) => void }) {
+/** Rename a block in place: Enter keeps the name (unless another block has it or it is empty), Esc or a click away gives up. */
+function BlockRename({ block, blocks, onDone }: { block: DesignBlock; blocks: readonly DesignBlock[]; onDone: (name: string | null, blur?: boolean) => void }) {
   const [value, setValue] = useState(block.name);
   const id = useId();
   const taken = blockNameTaken(blocks, cleanBlockName(value), block.src);
@@ -204,7 +206,7 @@ function BlockRename({ block, blocks, onDone }: { block: DesignBlock; blocks: re
             onDone(null);
           }
         }}
-        onBlur={() => onDone(taken ? null : value)}
+        onBlur={() => onDone(taken ? null : value, true)}
         className="h-6 px-1.5 rounded-sm border border-line-3 bg-chrome text-ink text-[12.5px] outline-none focus:border-accent"
       />
       {taken && (

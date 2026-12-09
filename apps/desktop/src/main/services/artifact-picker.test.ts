@@ -389,6 +389,31 @@ describe('picker: insert where dropped or clicked, hidden rows after a reload', 
     expect(p.posted.at(-1)).toEqual({ type: 'oide-place-cancel' });
   });
 
+  it('an insert before an element (a drop or a click on its top half) lands right before it, live; never before body', () => {
+    const p = start();
+    p.send({ type: 'oide-structure', op: 'insert', html: '<p>Text</p>', beforeSrc: 'index.html:90', ref: 'index.html:n1' });
+    const made = p.document.querySelector('[data-oide-src="index.html:n1"]') as unknown as { parentElement: Box | null; nextElementSibling: Box | null };
+    expect(made.parentElement?.getAttribute('data-oide-src')).toBe('index.html:60');
+    expect(made.nextElementSibling?.getAttribute('data-oide-src')).toBe('index.html:90');
+    // A block of the page, cloned before another section.
+    p.send({ type: 'oide-structure', op: 'insert', cloneSrc: 'index.html:60', beforeSrc: 'index.html:160', ref: 'index.html:n2' });
+    const copy = p.document.querySelector('[data-oide-src="index.html:n2"]') as unknown as { nextElementSibling: Box | null };
+    expect(copy.nextElementSibling?.getAttribute('id')).toBe('pricing');
+    p.document.querySelector('body')!.setAttribute('data-oide-src', 'index.html:5');
+    p.send({ type: 'oide-structure', op: 'insert', html: '<p>Text</p>', beforeSrc: 'index.html:5', ref: 'index.html:n3' });
+    expect(p.document.querySelector('[data-oide-src="index.html:n3"]')).toBeNull();
+  });
+
+  it('a row hidden by its place only is hidden again only while the element there is the same one', () => {
+    const p = start();
+    const h1 = p.document.querySelector('h1') as unknown as Box;
+    // Row 1 is the h1 "Brand": another element there (after a reload that moved things) is left alone.
+    p.send({ type: 'oide-hide', index: 1, tag: 'h2', name: 'Hero', hidden: true });
+    expect(h1.style.getPropertyValue('display')).toBe('');
+    p.send({ type: 'oide-hide', index: 1, tag: 'h1', name: 'Brand', hidden: true });
+    expect(h1.style.getPropertyValue('display')).toBe('none');
+  });
+
   it('hides a row by its source on a new page before anything watches the tree (the list sent again after a reload)', () => {
     const p = start();
     const hero = p.document.querySelector('#hero') as unknown as Box;

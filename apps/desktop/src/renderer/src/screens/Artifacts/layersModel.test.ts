@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PreviewTree } from '@oide/protocol';
 import { branchRows, dropZoneAt, filterRows, planAction, planDrop, rangeRows, treeShape, visibleRows } from './layersModel';
-import { withHidden } from './useLayers';
+import { hideMessage, withHidden } from './useLayers';
 import { blockNameTaken, cleanBlockName } from './useDesignEditing';
 
 const tree: PreviewTree = {
@@ -103,6 +103,10 @@ describe('the hidden list and block names', () => {
     expect(list).toEqual([{ src: 'index.html:60', index: 4 }, { index: 7 }]);
     expect(withHidden(list, { src: 'index.html:60' }, 0, false)).toEqual([{ index: 7 }]);
     expect(withHidden(list, {}, 7, false)).toEqual([{ src: 'index.html:60', index: 4 }]);
+    // Without a source, the row's tag and name go with its place (a reload must find the same element there).
+    expect(withHidden([], { tag: 'p', name: 'Lead' }, 3, true)).toEqual([{ index: 3, tag: 'p', name: 'Lead' }]);
+    expect(hideMessage({ index: 3, tag: 'p', name: 'Lead' }, true)).toEqual({ type: 'oide-hide', index: 3, tag: 'p', name: 'Lead', hidden: true });
+    expect(hideMessage({ src: 'index.html:60', index: 4 }, false)).toEqual({ type: 'oide-hide', index: 4, src: 'index.html:60', hidden: false });
   });
 
   it('a block name is one clean line; another block with it (any case) is found', () => {
