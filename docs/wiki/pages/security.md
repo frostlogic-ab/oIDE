@@ -542,7 +542,7 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
   `.oide/config.json`, `permissions.json` or `techniques.json` only while the file's sha-256 still equals what
   oIDE recorded writing (main only, in `ui_state`; a hand edit holds again, fail closed). `.oide/checks.json`
   is never exempt. The merge runs without auto-stash, so git refuses to overwrite either, and that agent is
-  skipped with a warning (ADR 0038 amendment 2026-12-09).
+  skipped with a warning until a person commits those files (ADR 0038 amendment 2026-12-09).
 - Undo is a revert commit. `landing.revert` takes only an id main gave one of its last 20 merges, never a
   commit from the renderer.
 - Pause in the status bar stops the next step at once.

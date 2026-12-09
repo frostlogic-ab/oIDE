@@ -106,6 +106,8 @@ export interface LocalLandingOptions {
   git: {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
+    /** A signature of the main checkout's local state of `files` (GitService.mainFilesState). */
+    filesState(projectId: string, files: string[]): Promise<string>;
     mergeMainIn(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }>;
     /**
      * GitService.mergeLocal without auto-stash; `beforeMerge` false throws (see `isChanged`). `blockedBy`: git
@@ -164,6 +166,13 @@ export class LocalLandingService {
   private readonly firstSeen = new Map<string, number>();
   /** Per agent: the verified fingerprint the queue gave up on (conflicts, a failed merge); tried again once it changes. */
   private readonly skipped = new Map<string, string>();
+  /**
+   * Per agent: git refused to merge its verified work over files oIDE left uncommitted in the main checkout
+   * (blocked_uncommitted): those files and their local state then (`git.filesState`). Tried again once the work
+   * or that state changes (a person committed, discarded or edited them, as the warning asks), which the agent's
+   * own fingerprint never shows; other work landing changes neither, so the warning is said once.
+   */
+  private readonly blocked = new Map<string, { fp: string; files: string[]; state: string }>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private pokeQueued = false;
   private lastEmitted = '';
@@ -214,6 +223,7 @@ export class LocalLandingService {
     const live = new Set(this.o.agents().map((a) => a.id));
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
     for (const id of [...this.skipped.keys()]) if (!live.has(id)) this.skipped.delete(id);
+    for (const id of [...this.blocked.keys()]) if (!live.has(id)) this.blocked.delete(id);
     await Promise.all([...on].map((id) => this.run(id)));
     this.emitIfChanged();
   }
@@ -347,6 +357,13 @@ export class LocalLandingService {
       // Main is safe again (a person pushed it, or turned "and push" off): the refused push is behind us.
       this.pushRefused.delete(projectId);
       this.holds.delete(projectId);
+      // Refused over oIDE's uncommitted files, still as they were, for this same work: said once already, next one.
+      const b = this.blocked.get(a.id);
+      if (b && b.fp === a.verification?.fingerprint && (await this.o.git.filesState(projectId, b.files).catch(() => b.state)) === b.state) {
+        passed.add(a.id);
+        continue;
+      }
+      this.blocked.delete(a.id);
       const done = await this.land(projectId, a, base, main.head, push, passed);
       if (done === 'wait') return;
     }
@@ -484,14 +501,17 @@ export class LocalLandingService {
     }
     if (!res.ok || !res.sha) {
       this.current.delete(projectId);
-      this.skipped.set(a.id, fp);
       if (!res.conflicts.length && res.blockedBy?.length) {
         // The branch changes a file oIDE left uncommitted in the main checkout (settings it saved, an artifact):
-        // git refused, nothing was merged. Only this agent waits; the queue moves on.
+        // git refused, nothing was merged. Only this agent waits, until its work or those files change (a person
+        // committed them, as the warning asks); the queue moves on.
+        this.blocked.set(a.id, { fp, files: res.blockedBy, state: await this.o.git.filesState(projectId, res.blockedBy).catch(() => '') });
+        passed.add(a.id);
         this.o.track('blocked_uncommitted');
         this.o.notify({ level: 'warning', message: blockedMessage(a.title, res.blockedBy), agentId: a.id });
         return 'next';
       }
+      this.skipped.set(a.id, fp);
       if (res.conflicts.length && (await this.sendConflicts(a, `${a.title} conflicts with ${base} (${fileList(res.conflicts)})`))) return 'next';
       this.o.track(res.conflicts.length ? 'conflicts' : 'failed', res.conflicts.length ? { gated: false } : undefined);
       this.o.notify({

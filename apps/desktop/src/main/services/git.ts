@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   GhCli,
   Git,
@@ -2350,6 +2351,23 @@ export class GitService {
     }
     const head = await git.revParse('HEAD');
     return head ? { ok: true, head } : { ok: false, hold: 'main_not_base' };
+  }
+
+  /**
+   * Local landing: a signature of the main checkout's local state of `files` (paths from the repository root, as
+   * git names files that would be overwritten): their status and content. It changes when a person commits,
+   * discards or edits them, and not when other work lands.
+   */
+  async mainFilesState(projectId: string, files: string[]): Promise<string> {
+    const p = this.project(projectId);
+    const env = { GIT_OPTIONAL_LOCKS: '0' };
+    const top = (await new Git({ cwd: p.path }).out(['rev-parse', '--show-toplevel'], { env })).trim();
+    const git = new Git({ cwd: top });
+    const list = [...new Set(files)].sort().slice(0, 50);
+    const status = await git.out(['status', '--porcelain', '-z', '--untracked-files=all', '--', ...list.map((f) => `:(top,literal)${f}`)], { env });
+    const present = list.filter((f) => existsSync(join(top, f)));
+    const blobs = present.length ? await git.out(['hash-object', '--no-filters', '--', ...present], { env }) : '';
+    return createHash('sha256').update(list.join('\0')).update('\0\0').update(status).update('\0\0').update(blobs).digest('hex');
   }
 
   /** Whether commit `sha` (main's HEAD) is already in the agent's branch. False when it cannot tell. */

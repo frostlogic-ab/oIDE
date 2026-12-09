@@ -192,7 +192,8 @@ holders ([reliability](reliability.md#windows)).
   new file whose content still hashes to what oIDE last wrote there (`store.oideWrites.ownNow`, recorded by
   `OideFilesWritten.write` on every settings save; ADR 0038 amendment 2026-12-09). `.oide/checks.json` never is.
   With `autoStash: false` a merge git refuses over such files returns `blockedBy` (the files) instead of throwing,
-  so the queue skips that agent alone; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
+  so the queue skips that agent alone; `mainFilesState(projectId, files)` (a hash of those files' status and content
+  in the main checkout) tells the queue when to try it again (a person committed them); `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
   agent's `serialPush`, leftovers committed first, `mergeRefInto`; a conflict keep-both did not resolve aborts the
   merge and sets the agent's `baseConflict` (target the local `base`, `targetSha` main's HEAD, files, binary and
   submodules from `merge-tree`) as `mergeLandsOn` does, so Ask to resolve › keep-current, by a person or the

@@ -435,9 +435,11 @@ exempting `.oide/artifacts/`), with a settings file.
   A staged change, a deletion or a rename is never exempt. `.oide/checks.json` (and `extensions.json`) is never
   recorded: a changed checks list always holds, whoever wrote it.
 - **The merge never overwrites them.** Merging runs without auto-stash, so git refuses a branch that changes one of
-  those files ("local changes would be overwritten"); nothing is merged. That agent alone is skipped (until its
-  verified work changes) with one warning, "<title> changes .oide/config.json, which has settings oIDE saved and
-  nobody committed yet. Commit them, then it lands.", and the queue moves on to the next one.
+  those files ("local changes would be overwritten"); nothing is merged. That agent alone is skipped with one warning, "<title> changes .oide/config.json, which has settings oIDE saved and
+  nobody committed yet. Commit them, then it lands.", and the queue moves on to the next one. The skip is keyed on
+  the agent's verified work **and** the local state of those files (`GitService.mainFilesState`: their status and
+  content): once a person commits (or discards, or edits) them the agent is tried again at once and lands, or takes
+  the conflict path; other work landing meanwhile changes neither, so the warning is not repeated.
 - Settings says it under each of those controls: "Saved to .oide/<file> in the project folder. Commit it to share
   it with the team."
 

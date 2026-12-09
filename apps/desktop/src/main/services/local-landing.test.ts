@@ -241,6 +241,7 @@ async function setup(opts: Opts = {}) {
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
+      filesState: (projectId, files) => git.mainFilesState(projectId, files),
       mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
       mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
       push: (projectId) => git.pushMain(projectId),
@@ -510,7 +511,41 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(existsSync(join(t.main, 'a1.txt'))).toBe(false);
     expect(configJson(t)).toBe(saved);
     expect(run(t.main, 'status', '--porcelain')).toBe(' M .oide/config.json\n');
+    // a2 landing moved main, but the blocking file is as it was: a1 is not tried (or warned about) again.
     await t.landing.evaluate();
+    expect(t.notices.filter((n) => n.level === 'warning')).toHaveLength(1);
+    expect(t.tracked).toEqual(['blocked_uncommitted', 'merged']);
+
+    // The person does what the warning says: a1 is tried again at once. Its branch changes the same lines
+    // differently, so it reaches the conflict path (offered to resolve), never stuck in silence.
+    run(t.main, 'commit', '-q', '-am', 'settings');
+    await t.landing.evaluate();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged', 'conflicts']), WAIT);
+    expect(t.live.get('a1')?.baseConflict?.files).toEqual(['.oide/config.json']);
+    expect(t.notices.at(-1)).toMatchObject({ agentId: 'a1', message: expect.stringMatching(/conflicts with Agent a1's branch \(\.oide\/config\.json\)/) });
+    await t.dispose();
+  });
+
+  it('once the person commits the settings oIDE saved, a branch git refused over them is tried again and lands', async () => {
+    const t = await setup({ oideConfig: true });
+    await saveDesignRules(t);
+    const saved = configJson(t);
+    // a1 set the same design rules on its branch: refused while oIDE's copy is uncommitted, clean once committed.
+    const wt = t.live.get('a1')!.worktreePath!;
+    writeFileSync(join(wt, '.oide', 'config.json'), saved);
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', 'a1 sets the design rules');
+    const a = t.live.get('a1')!;
+    t.live.set('a1', { ...a, verification: { ...a.verification!, fingerprint: (await worktreeFingerprint(wt)).slice(0, 100) } } as AgentSummary);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a2']);
+    run(t.main, 'commit', '-q', '-am', 'design rules');
+    t.landing.poke();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a2', 'a1']);
+    expect(existsSync(join(t.main, 'a1.txt'))).toBe(true);
+    expect(run(t.main, 'status', '--porcelain')).toBe('');
     expect(t.notices.filter((n) => n.level === 'warning')).toHaveLength(1);
     await t.dispose();
   });

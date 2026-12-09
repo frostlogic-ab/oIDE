@@ -1412,7 +1412,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      2026-12-09; a design-rules click held 27 Verified cards before). A person's edit changes the hash and holds;
      `.oide/checks.json` always holds. A branch that changes one of those files is refused by git (no auto-stash):
      that agent alone is skipped with one warning ("<title> changes .oide/config.json, which has settings oIDE
-     saved and nobody committed yet. Commit them, then it lands.") and the queue moves on;
+     saved and nobody committed yet. Commit them, then it lands.") and the queue moves on. It is tried again as soon
+     as its work or those files' local state changes (`mainFilesState`: committed, discarded or edited), not when
+     other work lands, so the warning is said once;
   3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
      tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
      also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate;

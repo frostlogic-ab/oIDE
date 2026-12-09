@@ -142,7 +142,9 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
         desc={
           <>
             {scope === 'all' ? (
-              "Your own techniques, for every project. A project's are shared through its folder."
+              <>
+                Project techniques are stored in the project's <span className="font-mono">.oide/techniques.json</span>, so they can be shared with your team through git.
+              </>
             ) : (
               <SavedToProject file="techniques.json" />
             )}

@@ -13,7 +13,7 @@ Decision (ADR 0038 amendment 2026-12-09):
 - `localMainCheck` lets those files be uncommitted while their content still hashes to the record (an unstaged
   change or a new file only). A hand edit holds again; `.oide/checks.json` always holds.
 - A branch that changes such a file is refused by git (no auto-stash): one warning names the file, that agent is
-  skipped, the queue moves on. Telemetry outcome `blocked_uncommitted`.
+  skipped, the queue moves on. Once a person commits the file (its local state changes), the agent is tried again. Telemetry outcome `blocked_uncommitted`.
 - Settings says under each of those controls that the setting is saved to `.oide/<file>` in the project folder,
   to commit to share it with the team.
 
