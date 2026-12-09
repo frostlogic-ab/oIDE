@@ -280,7 +280,7 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   panel." (two: "**A** and **B** keep going.", oldest first), and the success toast adds "Your other
   conversations keep going: switch at the top of the Agent panel." At `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3)
   it says before Start, which is off, that the board already has 3 live conversations and which one to end
-  first (the oldest not on a turn) and how (its tab's menu › End conversation); a `busy` answer (another
+  first (the oldest not on a turn) and how (the × on its tab at the top of the Agent panel); a `busy` answer (another
   started meanwhile) shows main's message. A board without a project, or where every column is the queue or
   done, says so and cannot start.
 - **From a design** ([screen-artifacts › Plan the build](screen-artifacts.md#plan-the-build)): a design's
@@ -352,7 +352,7 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 - After planning, the person reads the cards in Proposed, edits them, and approves the ones they want by
   moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning conversation
   stays a tab in the board's Agent panel (messages to it keep the same limits) until the person ends it
-  (its tab's menu › End conversation; it stays in History).
+  (the × on its tab, or a middle click on it; it stays in History).
 - **Telemetry**: `board_plan_started { context, source, images, alongside }` (`source`: `header`,
   `agent_panel` or `design`; `alongside`: how many of the board's conversations were live, a count bucket) and `board_plan_refused { reason }`
   ([telemetry](telemetry.md)); never the goal, the cards or the paths.

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
+import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
@@ -674,13 +674,19 @@ export const TELEMETRY_EVENTS = {
   branch_kept_current: def({
     from: 'main',
     question:
-      'With Settings › Agents › Keep branches current with main on, how often does oIDE merge main into a waiting branch cleanly, and how often does it find conflicts (offered to a person, or sent back as a gated round)?',
+      'With Settings › Agents › Keep branches current with main on (or for work that lands on its own), how often does oIDE merge main into a waiting branch cleanly, and how often does it find conflicts: offered to a person, sent back as a gated round, or held (and why) so the send waits for a later round?',
     props: z.object({
-      outcome: z.enum(['merged', 'conflicts']),
+      /**
+       * `merged`: main merged in cleanly. `conflicts`: conflicts offered to a person (Ask to resolve).
+       * `conflicts_sent`: sent to the agent as a gated round. `conflicts_held`: the send could not happen yet (`reason`).
+       */
+      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held']),
       /** The branch has an open pull request (merged with `origin/<base>`). */
       pr: z.boolean(),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean(),
+      /** `conflicts_held` only: why the send waits (`gave_up`: tried `maxRounds` times on one commit of main). */
+      reason: z.enum([...BaseConflictHeldReason.options, 'gave_up']).optional(),
     }),
   }),
   pr_auto_opened: def({
@@ -972,10 +978,11 @@ export const TELEMETRY_EVENTS = {
   autopilot_start: def({
     from: 'main',
     question:
-      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board.',
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)?',
     props: z.object({
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
+      reordered: z.boolean().optional(),
     }),
   }),
   autopilot_main_hold: def({
@@ -1085,6 +1092,19 @@ export const TELEMETRY_EVENTS = {
       source: z.enum(['dev-server', 'artifact']),
     }),
   }),
+  peers_read: def({
+    from: 'main',
+    question:
+      'Do agents look at what the other agents of their project are changing (mcp__oide__peers, ADR on agents seeing their peers), how many peers do they see, and how often does one of them change the same files? Never a path, a note, a title or an id.',
+    props: z.object({
+      /** Other live branch agents of the same project listed. */
+      peers: CountBucket,
+      /** Of those, the ones that change at least one file the caller changes too. */
+      overlapping: CountBucket,
+      /** The caller gave a note this call. */
+      note: z.boolean(),
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
@@ -1159,10 +1179,10 @@ export const TELEMETRY_EVENTS = {
   design_edit: def({
     from: 'renderer',
     question:
-      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded or sent to the agent as a request (an element the source map can't edit)? Never the values, the elements or the design.",
+      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded (and brought back with Undo discard), taken back one by one from the pending list, refused by Save, or sent to the agent as a request (an element the source map can't edit), at once or queued in Feedback? Never the values, the elements or the design.",
     props: z.object({
       section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity', 'classes', 'layers', 'insert']),
-      outcome: z.enum(['saved', 'discarded', 'via_agent']),
+      outcome: z.enum(['saved', 'discarded', 'via_agent', 'queued', 'restored', 'reverted', 'refused']),
       count: CountBucket,
     }),
   }),

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
@@ -42,6 +42,7 @@ import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capt
 import { PreviewDrafts, previewUrlOf } from './artifact-preview.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
+import { PeersService } from './peers.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -559,6 +560,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(platform.captureArtifactPage ? { render: platform.captureArtifactPage } : {}),
     log: ctx.log,
   });
+  // Agents see their peers (ADR 0049): the other live branch agents of the caller's project and the files
+  // they change. The card title is the Autopilot card's, else the first card the agent is linked to.
+  const peers = new PeersService({
+    agents: () => late.agents?.supervisor.list() ?? [],
+    projectPath: (id) => store.projects.get(id)?.path,
+    cardTitle: async (a) => {
+      if (a.autopilot?.cardTitle) return a.autopilot.cardTitle;
+      const ref = late.boardFollow?.cardsOf(a.id)[0];
+      if (!ref) return undefined;
+      const board = await artifacts.readBoard(ref.boardId).catch(() => undefined);
+      return board?.board.cards.find((c) => c.id === ref.cardId)?.title;
+    },
+    // Counts only: never a path, a note, a title or an id.
+    track: (props) => void ctx.telemetry?.service.track('peers_read', props),
+    log: (m, d) => ctx.log.debug('[peers]', m, d ?? ''),
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -575,6 +592,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       isReviewer: (agentId) => late.reviewer?.isReviewer(agentId) ?? false,
       diff: (c) => (late.reviewer ? late.reviewer.diff(c.agentId) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       submitVerdict: (c, input) => (late.reviewer ? late.reviewer.submitVerdict(c.agentId, input) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+    },
+    peers: {
+      available: (c) => peers.available(c.agentId),
+      list: (c, o) => peers.list(c.agentId, o),
     },
     ...(capture.available
       ? {
@@ -1040,6 +1061,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
     },
     spawn: (spec) => agents.spawn(spec, { autopilot: true }),
+    // Cards that touch different files first (autopilot.md): what a live agent changed in its worktree.
+    changedFiles: async (a) => (a.worktreePath && a.baseRef && existsSync(a.worktreePath) ? gitChangedFiles(a.worktreePath, a.baseRef) : []),
     onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
     confirmEnable: (info) =>
       confirmNative(ctx, {
@@ -1058,6 +1081,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
+    debug: (m, d) => ctx.log.debug(m, d ?? ''),
     ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
   });
   late.autopilot = autopilot;
@@ -1516,7 +1540,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   git.prGate = (id, kind) => verification.prPush(id, kind);
   // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
-  git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
+  // A send the gate refuses says why (`conflictRoundWhy`), so a held one is tried again on the next round.
+  git.onBaseConflict = (id) => verification.conflictRoundWhy(id, () => git.askToResolve(id, 'keep-current'));
+  // Work that lands on its own (ADR 0038 amendment 2026-12-09): linked to a card on a board with Autopilot on.
+  git.onAutopilotBoard = (id) => {
+    const own = agents.supervisor.spec(id)?.autopilot;
+    return (own ? autopilot.watches(own.boardId) : false) || boardFollow.cardsOf(id).some((c) => autopilot.watches(c.boardId));
+  };
   git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
   // Gate failed work comes back when main moves (verification.md): the keep-current round asks the gate.
   git.gateRetry = {
@@ -1592,7 +1622,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
     // Conflicts with main go to the agent as a gated round, the way keep-current sends them ("Conflicts with
     // main", set by mergeMainIntoBranch); the rare conflict of the final merge goes as Merge's own conflicts.
-    onConflicts: (id) => verification.conflictRound(id, () => git.askToResolve(id, agents.supervisor.get(id)?.baseConflict ? 'keep-current' : 'merge')),
+    // "Conflicts with main" goes through GitService so a held send is kept and tried again on the next round.
+    onConflicts: (id) => (agents.supervisor.get(id)?.baseConflict ? git.sendBaseConflict(id, { isPr: false }) : verification.conflictRound(id, () => git.askToResolve(id, 'merge'))),
+    landsOnItsOwn: (a) => git.landsOnItsOwn(a),
     // "Checks pass" means the project's own checks, declared and accepted here, pass on the merged tree.
     hasChecks: async (projectId) => {
       const c = await checks.forProject(projectId);

@@ -24,7 +24,29 @@ Eligible, all of:
 - no live agent (on the Wall) is linked to it.
 
 Order: the board's select property named Priority (`P<n>` names by number, P0 first; other names in
-option order; cards without one last), then position in the column (`orderQueue`).
+option order; cards without one last), then position in the column (`orderQueue`, `priorityRank`).
+
+### Cards that touch different files first
+
+Most merge conflicts start at dispatch: cards planned together often name the same files. So among the
+eligible cards **of the first card's priority**, Autopilot starts the first whose named files do not touch
+what running work on the project touches (`startNext` → `leastOverlapping`, pure helpers in
+`services/card-files.ts`). It costs no tokens and no model call.
+
+- **Named files** (`cardFiles(body)`): backticked tokens in the card's body that look like repo paths
+  (`src/a.ts`, `packages/git/src/overlaps.ts`, `git.ts`, `src/a.ts:42`, a directory `packages/git/`, a
+  dot-folder file `.oide/setup`); never code like `git merge`, `pnpm test`, `origin/main`, `@oide/git`, URLs
+  or anything inside a fenced block. Case-folded on Windows and macOS, like `intersectChangedFiles`.
+- **Busy files**: the named files of every card on the board with a live agent on the project (linked,
+  or marked as Autopilot's), plus each live agent's actual changed files (`changedFiles` from `@oide/git`
+  against its base, read only when a choice exists). Agents `done` or `stopped` do not count.
+- **Touch**: equal, a directory holding the file, or one path a shorter form of the other on a folder
+  boundary (`git.ts` and `packages/git/src/git.ts`).
+- Never holds the line: when every card of that priority overlaps, the first starts as before. Never
+  skips a priority: a P0 that overlaps still starts before a P1 that does not. A card that names no files
+  never overlaps. The fixer of a failing main is never passed over.
+- No new UI: the status (`next`) keeps naming the first card in order. The debug log says which cards
+  were passed over and which busy files each named; telemetry sends `autopilot_start { reordered }`.
 
 ## The start
 
@@ -147,6 +169,20 @@ card gets one oIDE comment, "Main moved (<sha7>): checking again", and a pass en
 acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve otherwise). Such agents
 count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
 check run use no plan; no agent turn starts on a rate-limited account.
+
+## Verified work never waits on conflicts with main
+
+In a project whose work lands on its own (How work lands is Merge into main, or Pull request with auto-merge on),
+an agent Autopilot started, or one a person started from a card on a board with Autopilot on, never waits on a
+person when main moves and its waiting branch now conflicts (`landsOnItsOwn`, [ADR 0038 amendment
+2026-12-09](../../adr/0038-landing-policy.md#amendment-2026-12-09-work-that-lands-on-its-own-never-waits-on-conflicts)).
+Every fetch round, and after each local merge, oIDE checks the branch with `git merge-tree` (Keep branches current
+may be off: a clean merge is then left to landing), and a conflict goes to the agent as a gated round, state
+`fixing` (`conflicts`), with no click. An open PR is sent as soon as `merge-tree` shows it, before GitHub says
+`conflicting`, and PR auto-fix never sends the same head again. A send that could not happen (a rate-limited account,
+the gate still working, a stale "Resolving merge conflicts" mark) is tried again on the next round, at most
+`maxRounds` times on one commit of main; over its budget it waits for the person. Review's "Conflicts with main" note
+and the tile's badge say why while it waits ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
 
 ## Fix main on its own
 
@@ -500,8 +536,9 @@ jobs that produced no result are simply not reported as failures.
 
 ## Telemetry
 
-`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
+`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered? }` (a hold once
+per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
+files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.
@@ -558,7 +595,10 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
-boards taking turns),
+boards taking turns, cards that touch different files first: a `src/y.ts` card before a second `src/x.ts`
+card, a P0 that overlaps before a P1 that does not, a running agent's changed files),
+`apps/desktop/src/main/services/card-files.test.ts` (`cardFiles` finds paths and ignores code,
+`pathsOverlap`, `pickLeastOverlapping`),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
 workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
 leaving the run window, a run that failed only on jobs no runner took, fetch off, stale memory,

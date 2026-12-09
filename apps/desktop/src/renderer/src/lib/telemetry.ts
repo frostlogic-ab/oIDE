@@ -227,11 +227,16 @@ export function trackDesignCanvasAction(action: DesignCanvasAction): void {
   send({ type: 'event', name: 'design_canvas_action', props: { action } });
 }
 
+/** What happened to Design panel edits (`design_edit` outcome). */
+export type DesignEditOutcome = 'saved' | 'discarded' | 'via_agent' | 'queued' | 'restored' | 'reverted' | 'refused';
+
 /**
- * Design panel direct edits leaving the pending list: saved, discarded, or sent to the agent as a
- * request; one event per section with how many edits (bucketed). Never the values, elements or design.
+ * Design panel direct edits leaving the pending list: saved, discarded (or brought back with Undo
+ * discard: `restored`), taken back one by one from the list (`reverted`), refused by Save and kept as
+ * requests (`refused`), or sent to the agent as a request (`via_agent`; `queued`: added to Feedback);
+ * one event per section with how many edits (bucketed). Never the values, elements or design.
  */
-export function trackDesignEdit(outcome: 'saved' | 'discarded' | 'via_agent', sections: Partial<Record<DesignEditSection, number>>): void {
+export function trackDesignEdit(outcome: DesignEditOutcome, sections: Partial<Record<DesignEditSection, number>>): void {
   if (!usageOn()) return;
   for (const [section, n] of Object.entries(sections) as Array<[DesignEditSection, number]>) {
     if (n > 0) send({ type: 'event', name: 'design_edit', props: { section, outcome, count: countBucket(n) } });

@@ -435,13 +435,29 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
 - **Dirty like Code**: pending edits show **Unsaved changes**, make **Save** / Ctrl/Cmd+S (also inside
   the frame: `oide-save`) write them, survive leaving the screen (Keep as draft; the grid card shows
   Unsaved and the screen reopens on it), and the close dialog's Discard drops them. Code is read-only
-  while they wait; the fields are read-only (with the reason) while Code has unsaved edits, since the
+  while they wait, and its notice has **Save**, **Discard** (with Undo discard) and **Show in Design
+  panel** (Preview with Select on); the fields are read-only (with the reason) while Code has unsaved edits, since the
   frame then shows the draft, whose offsets are not the saved file's. Save calls
   `artifacts.applyDesignEdits { id, baseVersion, edits }` ([artifacts.md](artifacts.md#direct-edits)):
-  one version, noted "Edited in the Design panel: N changes"; an edit main refuses (its element moved)
-  is named in a toast and dropped. When someone else saves meanwhile, the conflict banner appears (for
+  one version, noted "Edited in the Design panel: N changes", then the [variable edits](#styles-and-variables)
+  as another. An edit main refuses is never dropped: it stays as a request for the agent with why
+  (`refused`: its element moved, its file is gone, it is written as code, …), every one named in a
+  toast and listed in the panel; one whose element moved is then named by its selector. When someone else saves meanwhile, the conflict banner appears (for
   Design panel edits any new version is one): **Keep mine** writes the edits on the version they were
   made on over the new one (`over`), **Use theirs** drops them.
+- **The pending bar** (`DesignPanel.tsx` `PendingBar`): its summary names both kinds, "3 to save · 2
+  for the agent", and opens the list of pending changes grouped by element (`editGroups`), in the
+  words of the agent request (`editWords`), each marked *to save* or *for the agent* (and *Not saved:
+  why* after a refusal). Clicking an element selects it in the frame (`oide-select-node` by its
+  source; one without a source is outlined with `oide-highlight`; one on another page says so); ×
+  takes one change back (`withoutEdit`: a property with its earlier values; an inserted, duplicated
+  or grouped element with the edits of it), the frame showing the page's own value again (a structural
+  one reloads the page). **Discard** puts the frame back and drops every pending change, requests
+  included, with a toast whose **Undo discard** brings them back (`designDrafts.ts`
+  `discardDesignDrafts`: the page loads again and plays them; edits made since stay after them).
+  Brought back on a version saved over since, they wait on the conflict banner (Keep mine / Use theirs).
+  The banner's **Use theirs** drops the field edits the same way (with Undo discard) and keeps the
+  variable edits, which Save writes on whatever version is newest.
 - **React designs** (references `App.jsx:12:5`, the JSX element's `<`): main writes Tailwind classes
   when the element's `className` is a string (or it has none in a design that writes Tailwind classes)
   and the value has a utility: the unprefixed class of that group is replaced (`md:text-xl`,
@@ -461,11 +477,18 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   kept after Save, with a toast, for Ask the agent).
 - **Ask the agent**: an element the source map cannot edit (no `data-oide-src`: made by a script, a
   page over 2 MB) keeps the fields usable; a note says so, and its changes are
-  requests, shown live by selector but not saved. **Ask the agent (N)** sends them to the selected
-  conversation (or starts one) as one line per element: "On index.html › `main > h2`: set font-size
-  32px, color #1E2430" (class chips: "add the class `md:text-xl`").
+  requests, shown live by selector but not saved. **Ask the agent (N)** first shows the request
+  (`AskAgentForm.tsx`), editable, one line per element: "On index.html › `main > h2`: set font-size
+  32px, color #1E2430" (class chips: "add the class `md:text-xl`"), and says where it goes; **Send**
+  sends it to the selected conversation (or starts one), **Add to Feedback** puts it in the Agent
+  panel's Feedback tray to send with the comments. Either way the requests in the form leave the
+  pending list (`withoutSent`); one made while the form is open is not in its message, so it stays
+  (the form says so). A request in the message undone or taken back meanwhile makes it wait: Send
+  and Add to Feedback are off until **Rebuild the message** writes it again from what is pending.
+  The Styles tab's Ask the agent (Make a variable in a Tailwind design) is the same form.
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
-  via_agent, `count` bucket; no values; [telemetry.md](telemetry.md)).
+  restored (Undo discard), reverted (the list's ×), refused (Save could not write it), via_agent,
+  queued (Add to Feedback); `count` bucket; no values; [telemetry.md](telemetry.md)).
 
 ### Layers panel
 
@@ -645,15 +668,26 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
 - **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
   field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
   property on the page's root; sent again on every page the frame loads, so it shows across a
-  multi-page design) and the bar on top says how many changed: **Save** writes every unconditional
-  declaration as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
+  multi-page design). The edits are kept in `draftStore.ts` (`designVars`) like the
+  [direct edits](#direct-edits-design-panel): they count as unsaved (Unsaved changes, the close dialog's
+  Keep as draft, the grid's Unsaved badge, Code read-only) and stay live when Select goes off, an element
+  is selected or the view closes. The Design panel's footer strip says how many changed, whatever is
+  selected: **Save** (also the header's Save and Ctrl/Cmd+S, after the direct edits; with direct edits
+  to save the strip's button reads **Save all** and says it saves those first, since variables saved
+  alone would leave them on an older version) reads the current
+  version's files again and writes every unconditional
+  declaration as one version (`designDrafts.ts` `saveVariableEdits`: `artifacts.writeFiles` with that version as `baseVersion`, note
   "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
   keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
-  that declaration written (the row says so too). If nothing can be written, the bar says so and the
-  edit stays: it is never dropped silently. **Discard** puts the saved values
-  back in the frame, and so does turning Select off (a toast says the edits were discarded). The
+  that declaration written (the row says so too). If nothing can be written, the view says so and the
+  edit stays: it is never dropped silently. Only the variables the files then hold with the typed
+  value leave the pending edits: one a newer version no longer declares (an agent removed or renamed
+  it since it was typed) stays, a toast says so, and the Styles tab shows it under Variables as "not
+  saved" with **Ask the agent** (the request form, "Set the CSS variable --brand to #0000FF on
+  :root …") and **Discard**. **Discard** puts the saved values
+  back in the frame, with Undo discard. The
   Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
-  while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
+  while the Code view has unsaved edits (the strip says so). A value must be one CSS value that cannot
   break the file it is written into (`validVariableValue`: no semicolon, braces, angle brackets,
   backslash, backtick or comment; quotes and brackets closed).
 - **Colours** › **In use**: each colour, "N uses in M files" (the files on hover) and **Make variable**:
@@ -668,7 +702,7 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   `<svg>` element, so it stays well-formed XML. A React
   design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
   styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
-  request goes to the Feedback tray for its agent.
+  request is shown first (the same form as the Design panel's), then sent or added to the Feedback tray.
 - **Colours** › **From design rules** (a design with [Design rules](artifacts.md)): the colours the
   rules name (`--accent: #7AA2F7` gives the name; otherwise the words before it on the line,
   `rulesColours`) that the design does not use yet, each with **Add variable** (declared, nothing to
@@ -916,7 +950,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Detail | `artifacts.get({ id })` (meta, content, uses, versions), reloaded on `artifacts.changed` for that id |
 | Design preview | `artifacts.previewUrl` → `oide-artifact://<id>/<entry>` in `<iframe sandbox="allow-scripts">` (opaque origin, main serves it with a no-network CSP except the sites the user allowed). When the page is blocked from an https site, the open view shows a bar over the preview, *This preview wants to load content from `<host>`*, with Deny, Allow once (this view) and Always allow (every artifact; Settings › Privacy lists them), then reloads the frame ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)). The detail pane and grid thumbnails never ask. Main returns the **entry's** URL, so relative links to CSS, images and other pages of a multi-file design work. React designs (`entry: App.jsx`) use the same URL: main serves a generated page that runs the bundled offline runtime, under the same no-network CSP. A past version shown from History loads `artifacts.previewUrl { id, version }`, its snapshot served read-only (`oide-artifact://<id>/__oide/v/<n>/…`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)), so multi-file and React versions render as they looked. Without a URL (dev mock, or main refuses the version), **HTML** goes in through `srcdoc` with `sandbox=""` (no scripts; relative files don't load). **React source never goes into `srcdoc`** (`looksLikeReact` on the content): the frame shows a notice ("v1 of a React design can't be previewed here. Use Compare to see its code." for a past version, "React designs preview in the desktop app." without a URL). |
 | Design draft preview | Code and the Files panel's editor: `draftStore.ts` `usePreviewDraftPush` sends each design file's unsaved text with `artifacts.previewDraft { id, path, content }` about 400 ms after typing stops (`PREVIEW_DRAFT_DEBOUNCE_MS`; the same text for the same version is not sent twice), and `content: null` at once on Save, Discard, Use theirs, switching files and closing the view. After main takes a draft, `usePreviewDrafts` bumps the artifact's number; the Viewer's `DesignCommentPreview` passes it to `DesignFrame` as `draft`, which loads `artifacts.previewUrl { draft: true }` (`oide-artifact://<id>/__oide/draft/<entry>`; only the entry's Preview: Canvas frames, another page opened in Preview and past versions stay saved) and reloads on each number. The picker posts `oide-scroll` { x, y } as the page scrolls; when the reloaded page's picker is ready the frame posts `{ type: 'oide-scroll-to', x, y }` back (`useKeptScroll`). Main drops drafts on every new version, so while edits stay unsaved the renderer sends them again for the new version |
-| Doc preview | `marked` → DOMPurify (no `script`, `style`, `iframe`, `form`, `style=`); link clicks never navigate the window, https links go to `shell.openExternal` |
+| Doc preview | `marked` → DOMPurify (no `script`, `style`, `iframe`, `form`, `style=`); then colour values (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`/`rgba()`, `hsl()`/`hsla()`) in text, inline code and table cells get a colour swatch before them (`lib/colourSwatches.ts`, a pass over the sanitised HTML): an 11 px `aria-hidden` square titled with the value, bordered in the text colour so white, black and the page colour show in any theme, over a checkerboard when the colour has alpha; its only style is `--oide-swatch:#rrggbbaa` built from the parsed numbers. None inside `<pre>` or links, and none for `#123`/`#1234` (issue numbers; `#000` is black) or `#fix-this`. Clicking a swatch copies the value ("Copied #…" toast); link clicks never navigate the window, https links go to `shell.openExternal` |
 | Whiteboard preview | Read-only SVG render of the Excalidraw JSON (`Whiteboard.tsx`: rectangle, ellipse, diamond, line, arrow, freedraw, text) so the detail pane never loads Excalidraw. Colours are stored as Excalidraw stores them (light theme) and drawn through Excalidraw's dark-theme filter (`invert(93%) hue-rotate(180deg)`), so it matches the editor |
 | Open | Editors per kind (above). Save → `artifacts.save({ id, content, note: 'Edited by you', baseVersion })`, a new numbered version; for an artifact of several files `artifacts.writeFiles({ id, files: [{ path: entry, encoding: 'utf8', data }], note, baseVersion })`, so the other files stay as they are. Whiteboards save `serializeAsJSON(elements, appState, files, 'local')`; selecting, zooming and panning are not edits (the first serialisation after loading is the baseline). Esc / Artifacts goes back, with a "Discard your changes?" confirm when dirty |
 | Agent writes while open | `artifacts.changed` reloads `artifacts.get`. A newer version the viewer did not save itself: with no unsaved edits it is loaded (Excalidraw remounts with it) and a blue status bar says "Updated by <agent> agent · v5" with See changes (v4 → v5) and Dismiss; with unsaved edits the edits stay and an amber alert says "<Agent> saved v5 while you were editing" with Compare (theirs vs yours), **Keep mine** (saves yours as v6 on top, `baseVersion: 5`, note "Edited by you over v5"; v5 stays in History) and **Use theirs**. A save refused with `conflict` (the event not seen yet) opens the same banner. Decision logic: `liveDecision` in `model.ts`. A newer version that left the entry unchanged (an agent wrote another file) is taken quietly: no reload, no conflict. A version whose entry moved to another file reloads the editor from the new entry |
@@ -928,7 +962,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
 | Open in claude.ai / Open in Figma | `openLinkOf(importedFrom)`: an https link on claude.ai (`canOpenClaudeLink`) or a Figma frame link on `www.figma.com` (`canOpenFigmaLink`, ADR 0047); `shell.openExternal` (main allows `www.figma.com` exactly, not its subdomains). Hidden for claude.site imports: that host is not on the external-link allow-list, since anyone can publish there |
 | Agents using it | Uses grouped per agent: "writes" if it ever wrote or created, else "reads"; status dot and title from the agents store; click → Focus |
-| History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` (its entry's text, the fallback and what Restore hands back) and the frame loads `artifacts.previewUrl { id, version }` (that version's files served read-only, so its CSS, images and React render; no Comment or Select on it) → "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare still diffs the entry's text (`readVersion`) |
+| History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` (its entry's text, the fallback and what Restore hands back) and the frame loads `artifacts.previewUrl { id, version }` (that version's files served read-only, so its CSS, images and React render; no Comment or Select on it) → "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare still diffs the entry's text (`readVersion`). **What changed** (designs, for the planner): `artifacts.designChanges { id, from, to? }` (`to` defaults to the current version; main's `design-changes.ts`) lists what changed between two kept versions: the notes of every version in (from, to] oldest first (author, date), the files added, removed and changed between the two snapshots, a line diff per changed text file (`line-diff.ts`, shared with Send the changes), only the differing span of a changed line over 300 characters (`…color:#1f6feb…` → `…color:#0b5cd5…`), and binary files (images, fonts) listed with their sizes, never diffed. It returns the counts (`versions`, `files`, `added`, `removed`) and the Markdown an agent reads (`formatDesignChanges`: summary line "v30 → v36: 6 versions, 4 files changed, +38 −21 lines", notes, file list, a section per diff; past 40,000 characters the diffs that do not fit are left out, saying so, `cut: true`). `from` ≥ `to`, a version that is not kept and an artifact that is not a design are refused with `invalid_input` |
 | Fix a broken import | `FixImportPanel`: **Retrieve with an agent** → `artifacts.refresh` (as above). **Choose files…** → `dialog.pickArtifactFiles({ folder: false })`, then `artifacts.importFiles({ filePaths, url: importedFrom (only a link `classifyDesignLink` accepts), title, projectId, location })`, then `artifacts.get` and `artifacts.delete` of the empty import only if it is still the same broken version (an agent may have written it meanwhile); the new artifact is selected |
 | New artifact › Import from a claude.ai or Figma link | `artifacts.importLink({ url, title?, kind?, projectId, location })` (`kind: 'design'` for a Figma frame). Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
@@ -943,9 +977,24 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
 Wall, Files and Source control, and a scope chosen there filters this grid. Selection lives in the
-route (`artifacts.artifactId`, via `replace`); such a route only selects the card. **Open artifact**
-(Focus suggestions, the Command bar, a notification, the rail's needs-you mark) adds `open: true`: once the list has loaded the screen opens that
-artifact's Viewer and replaces the route without the flag, so closing the Viewer stays on the grid.
+route (`artifacts.artifactId`, via `replace`, so clicking cards adds no history); such a route only selects the card.
+An open Viewer is in the route too (`open: true`, with `cardId` for a board opened on a card), for as long as it is
+open, so Back and Forward (Alt+Left / Alt+Right) step through it:
+
+- Opening a Viewer is a `navigate`: the grid's Open, a card's double-click, Compare, **Open artifact** (Wall, Focus
+  suggestions, Review, the Command bar, a notification, the rail's needs-you mark), a design's **On cards** link, a
+  board card's design. The router puts that artifact's grid before it (`historyStepsFor` in `stores/router.ts`), so
+  Back from the Viewer shows the grid with its card selected and a second Back the screen before (Wall → Open
+  artifact → Back → Back is the grid, then the Wall).
+- Closing the Viewer (its Artifacts control, Keep as draft, Discard) is `closeArtifactViewer`: a step back to that
+  grid, so Forward reopens it; a Viewer set with `replace` (a dev deep link) is replaced by its grid instead.
+- Leaving an open artifact for another screen (its Agent panel opening Focus, Settings from the readiness panel) and
+  pressing Back reopens it: same artifact, and the board on the same card. Back with unsaved edits shows it once with
+  the edits (the draft resume below sees the route already opens it and adds no step); Back from a Viewer with edits
+  leaves them as a draft (the card shows Unsaved), and a grid step reached again by Back or Forward stays the grid
+  (the resume skips a screen arrived at with Forward steps left, so they are not dropped).
+- An open artifact deleted since it was in history: the screen replaces the route with the grid, with no error and
+  no `artifacts.get`.
 
 ### Where artifact agents live
 
@@ -1220,8 +1269,10 @@ allow it, no model picker for a custom model, Stop; several conversations: the s
 status (newest selected), switching shows each one's transcript, mode and composer and a message goes to
 the selected one only, Ctrl+Alt+← / → and ← / → on a tab, the needs-you mark on a tab not selected and a
 notification (`artifacts.openRequested`) selecting it with its prompt, New conversation alongside (selected,
-then off at the cap with the reason), End conversation (no "Archived" or "Wall"; Undo brings it back as a
-live tab; asks to stop one that works; the last one ended leaves the first-message composer), History with
+then off at the cap with the reason; the draft tab has no ×), End conversation by a tab's × or a middle
+click (no `Conversation menu` button; the × does not select the tab first; no "Archived" or "Wall"; Undo
+brings it back as a live tab; asks to stop one that works; a right click ends nothing; the last one ended
+leaves the first-message composer), History with
 live ones on top (opening one selects its tab), Continue alongside (nothing ends) and off at the cap; point
 and comment: a pick from the frame's own
 window opens the form while picks from another source or malformed messages are ignored, two pins
