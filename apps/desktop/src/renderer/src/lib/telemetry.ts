@@ -170,7 +170,7 @@ export function trackDesignCanvasOpened(frames: number): void {
 }
 
 /** A change to the Canvas's frames (`design_canvas_frame`): size, full height, duplicate, remove, undo, reset. */
-export function trackDesignCanvasFrame(action: 'size' | 'drag_width' | 'full_height' | 'duplicate' | 'remove' | 'undo_remove' | 'reset_layout'): void {
+export function trackDesignCanvasFrame(action: 'size' | 'drag_width' | 'full_height' | 'duplicate' | 'remove' | 'undo_remove' | 'reset_layout' | 'undo_reset'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'design_canvas_frame', props: { action } });
 }

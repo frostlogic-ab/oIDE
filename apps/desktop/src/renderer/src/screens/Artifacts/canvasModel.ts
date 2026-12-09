@@ -46,8 +46,12 @@ export interface CanvasFrame {
   y: number;
   /** Full height: the frame is as tall as its page (`pageHeight`), not its device. */
   full?: boolean;
-  /** The page's height last measured at this width (CSS px), for Full height. */
+  /**
+   * The page's height measured at this width with the frame at its device height (CSS px), for Full
+   * height; `pageVersion` is the saved version it was measured on (another version forgets it).
+   */
   pageHeight?: number;
+  pageVersion?: number;
 }
 
 /** Pan and zoom: a canvas point p is drawn at `p × zoom + (x, y)` in the viewport. */
@@ -157,8 +161,7 @@ export function resizeFrame(frames: readonly CanvasFrame[], id: string, width: n
   const w = clampWidth(width);
   return frames.map((f) => {
     if (f.id !== id || f.width === w) return f;
-    const { pageHeight: _old, ...rest } = f;
-    return { ...rest, width: w };
+    return { ...withoutHeight(f), width: w };
   });
 }
 
@@ -176,12 +179,32 @@ export function setFullHeight(frames: readonly CanvasFrame[], id: string, full: 
   });
 }
 
-/** The page's height as its frame measured it; the same array when nothing changed (so nothing is written). */
-export function withPageHeight(frames: CanvasFrame[], id: string, h: number): CanvasFrame[] {
+/** A frame without its measured page height (a new width or version measures it again). */
+export function withoutHeight(f: CanvasFrame): CanvasFrame {
+  const { pageHeight: _h, pageVersion: _v, ...rest } = f;
+  return rest;
+}
+
+/** The viewport heights a measurement may be made at and still count as the device's (px of rounding). */
+const DEVICE_SLACK = 2;
+
+/**
+ * The page's height as its frame measured it, kept only when the frame was at its device height then
+ * (`vh`): measured inside a Full height frame, content sized by the viewport (100vh) would grow with
+ * the frame and feed back on itself. The same array when nothing changed (so nothing is written).
+ */
+export function withPageHeight(frames: CanvasFrame[], id: string, h: number, vh: number, version: number): CanvasFrame[] {
   const f = frames.find((x) => x.id === id);
   const v = Math.round(Math.min(1_000_000, Math.max(0, h)));
-  if (!f || !v || (f.pageHeight !== undefined && Math.abs(f.pageHeight - v) < 1)) return frames;
-  return frames.map((x) => (x.id === id ? { ...x, pageHeight: v } : x));
+  if (!f || !v || Math.abs(vh - frameHeight(f.width)) > DEVICE_SLACK) return frames;
+  if (f.pageHeight !== undefined && Math.abs(f.pageHeight - v) < 1 && f.pageVersion === version) return frames;
+  return frames.map((x) => (x.id === id ? { ...x, pageHeight: v, pageVersion: version } : x));
+}
+
+/** Forget the heights measured on another saved version than the one shown; the same array when none. */
+export function forgetStaleHeights(frames: CanvasFrame[], version: number): CanvasFrame[] {
+  if (!frames.some((f) => f.pageHeight !== undefined && f.pageVersion !== version)) return frames;
+  return frames.map((f) => (f.pageHeight !== undefined && f.pageVersion !== version ? withoutHeight(f) : f));
 }
 
 /** A removed frame put back where it was in the list (the canvas may have filled up meanwhile: null). */
@@ -333,11 +356,12 @@ export function parseCanvasLayout(raw: unknown): CanvasLayout | undefined {
   if (!Array.isArray(frames) || frames.length > CANVAS_MAX_FRAMES) return undefined;
   const out: CanvasFrame[] = [];
   for (const f of frames as unknown[]) {
-    const { id, page, width, x, y, full, pageHeight } = (f ?? {}) as Record<string, unknown>;
+    const { id, page, width, x, y, full, pageHeight, pageVersion } = (f ?? {}) as Record<string, unknown>;
     if (typeof id !== 'string' || !id || id.length > 64 || typeof page !== 'string' || !page || page.length > 500) return undefined;
     if (!num(width) || !Number.isInteger(width) || width < CUSTOM_WIDTH.min || width > CUSTOM_WIDTH.max || !num(x) || !num(y)) return undefined;
     const ph = num(pageHeight) && pageHeight > 0 && pageHeight <= 1_000_000 ? Math.round(pageHeight) : undefined;
-    out.push({ id, page, width, x, y, ...(full === true ? { full: true } : {}), ...(ph ? { pageHeight: ph } : {}) });
+    const pv = num(pageVersion) && Number.isInteger(pageVersion) && pageVersion >= 0 ? pageVersion : undefined;
+    out.push({ id, page, width, x, y, ...(full === true ? { full: true } : {}), ...(ph && pv !== undefined ? { pageHeight: ph, pageVersion: pv } : {}) });
   }
   const v = (view ?? undefined) as Record<string, unknown> | undefined;
   const okView = v && num(v.zoom) && v.zoom >= MIN_ZOOM && v.zoom <= MAX_ZOOM && num(v.x) && num(v.y);

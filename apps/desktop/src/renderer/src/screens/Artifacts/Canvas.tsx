@@ -44,6 +44,7 @@ import {
   addFrame,
   clampWidth,
   duplicateFrame,
+  forgetStaleHeights,
   frameBoxHeight,
   frameLabel,
   frameOnScreen,
@@ -59,6 +60,7 @@ import {
   visibleFrameIds,
   wheelView,
   withPageHeight,
+  withoutHeight,
   zoomAround,
   zoomToFit,
   zoomToFrame,
@@ -304,11 +306,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   };
   const shown = (f: CanvasFrame): CanvasFrame => {
     if (dragged?.id !== f.id) return f;
-    if (dragged.width !== undefined) {
-      if (dragged.width === f.width) return f;
-      const { pageHeight: _measured, ...rest } = f;
-      return { ...rest, width: dragged.width };
-    }
+    if (dragged.width !== undefined) return dragged.width === f.width ? f : { ...withoutHeight(f), width: dragged.width };
     return { ...f, x: f.x + dragged.dx, y: f.y + dragged.dy };
   };
 
@@ -331,8 +329,8 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   const [selection, setSelection] = useState<PreviewSelected | null>(null);
   const [measure, setMeasure] = useState<PreviewMeasure | null>(null);
   const selecting = tool === 'select' && pickable;
-  const live = useRef({ tool, pins, active });
-  live.current = { tool, pins, active };
+  const live = useRef({ tool, pins, active, version: saved.version });
+  live.current = { tool, pins, active, version: saved.version };
   const telemetry = useRef({ select: false, measure: false });
   useKeymapScope('artifact-commenting', { 'view.back': () => onTool(null) }, { enabled: tool !== null });
 
@@ -401,7 +399,11 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
         const r = frameRectToScreen({ x: m.x, y: m.y, w: 0, h: 0 }, f, viewRef.current ?? ORIGIN);
         wheelAt({ x: r.x, y: r.y }, { deltaX: m.deltaX, deltaY: m.deltaY, deltaMode: m.deltaMode, zoom: true, shift: false });
       } else if (m.type === 'oide-page-height') {
-        const next = withPageHeight(framesRef.current, id, m.h);
+        // Not while its edge is dragged (the width it was measured at is not kept yet); after the drag
+        // the frame is asked again. Kept only when measured at the device height (withPageHeight).
+        const d = drag.current;
+        if (d?.kind === 'width' && d.id === id) return;
+        const next = withPageHeight(framesRef.current, id, m.h, m.vh, live.current.version);
         if (next !== framesRef.current) saveRef.current(next);
       } else if (m.type === 'oide-canvas-key') {
         const k = keys.current;
@@ -462,6 +464,23 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     });
   }, [mounted]);
 
+  /* ---------------------------------------------------------------- Full height: measured again */
+  // A height measured on another version is forgotten (the page may have changed).
+  useEffect(() => {
+    const next = forgetStaleHeights(framesRef.current, saved.version);
+    if (next !== framesRef.current) saveFrames(next);
+  }, [saved.version, frames, saveFrames]);
+  // A frame whose width changed (its menu, its edge) is asked to measure again: the page may be just as
+  // tall at the new width, and the picker posts only what changed.
+  const widths = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const f of frames) {
+      const was = widths.current.get(f.id);
+      if (was !== undefined && was !== f.width) post(f.id, { type: 'oide-canvas-frame', on: true });
+      widths.current.set(f.id, f.width);
+    }
+  }, [frames, post]);
+
   /* ---------------------------------------------------------------- add and remove */
   const [adding, setAdding] = useState(false);
   const [customFor, setCustomFor] = useState<CanvasFrame | null>(null);
@@ -517,6 +536,8 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   };
   /** Reset layout / Add all pages: a row per page at Desktop and Mobile, as a new canvas starts. */
   const resetLayout = () => {
+    const before = framesRef.current;
+    const viewBefore = viewRef.current;
     const next = defaultLayout(pages);
     saveFrames(next);
     setView(zoomToFit(next, box));
@@ -524,6 +545,21 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     setSelection(null);
     setPicked(null);
     trackDesignCanvasFrame('reset_layout');
+    // An arranged canvas comes back with Undo (an empty one had nothing to lose).
+    if (!before.length) return;
+    const artifactId = meta.id;
+    toast('Reset the layout of the canvas.', 'info', {
+      key: `canvas-reset:${artifactId}`,
+      duration: 10000,
+      action: {
+        label: 'Undo',
+        run: () => {
+          useCanvasLayouts.getState().setLayout(artifactId, { frames: before, ...(viewBefore ? { view: viewBefore } : {}) });
+          if (viewBefore) setView(viewBefore);
+          trackDesignCanvasFrame('undo_reset');
+        },
+      },
+    });
   };
   /** Shift+2: zoom to the frame given (a picker's), else the active one, else the one nearest the middle. */
   const toFrame = (id?: string) => {

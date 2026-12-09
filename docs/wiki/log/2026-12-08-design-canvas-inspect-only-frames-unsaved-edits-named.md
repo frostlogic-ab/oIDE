@@ -10,5 +10,10 @@ an empty canvas offers Add frame and Add all pages (Reset layout in the zoom men
 Ctrl/Cmd+= / -, Shift+2 (to a frame), the arrow keys pan, and a frame passes Ctrl+wheel and the zoom
 keys on to the Canvas. New telemetry event `design_canvas_frame`.
 
+After review: Full height keeps only a height measured while the frame is at its device height
+(`oide-page-height` carries the viewport height), so 100vh content cannot feed back through a tall
+frame; a new width makes the Canvas ask the frame to measure again (the picker posts only changes);
+heights are tied to the saved version; Reset layout has Undo.
+
 Pages: [screen-artifacts](../pages/screen-artifacts.md#canvas), [artifacts](../pages/artifacts.md),
 [telemetry](../pages/telemetry.md).

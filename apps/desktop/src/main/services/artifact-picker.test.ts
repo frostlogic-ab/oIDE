@@ -1,7 +1,7 @@
 import { PreviewPickerMessage } from '@oide/protocol';
 // @ts-expect-error jsdom ships no types (Vitest's DOM environment); `Dom` names what this test uses.
 import { JSDOM } from 'jsdom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PICKER_SOURCE } from './artifact-preview.js';
 
 type El = { setAttribute(k: string, v: string): void; dispatchEvent(e: unknown): boolean };
@@ -45,6 +45,13 @@ function startPicker(body: string, map: string) {
   return {
     document,
     posted,
+    /** The window the picker sees (its viewport size can be changed). */
+    frame: win,
+    /** Fire an event on the page's window (resize, load). */
+    fire: (type: string) => {
+      const w = window as unknown as { Event: new (t: string) => unknown; dispatchEvent(e: unknown): boolean };
+      w.dispatchEvent(new w.Event(type));
+    },
     send: (data: unknown) => onMessage!({ source: host, data }),
     pick(el: El) {
       el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -532,7 +539,7 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     place(p.document.querySelector('body')!, 0, 0, 1000, 1800);
     p.send({ type: 'oide-canvas-frame', on: true });
     const parsed = () => p.posted.map((m) => PreviewPickerMessage.safeParse(m)).flatMap((r) => (r.success ? [r.data] : []));
-    expect(parsed().filter((m) => m.type === 'oide-page-height')).toEqual([{ type: 'oide-page-height', h: 1800 }]);
+    expect(parsed().filter((m) => m.type === 'oide-page-height')).toEqual([{ type: 'oide-page-height', h: 1800, vh: 800 }]);
 
     const card = p.q('.card');
     p.pick(card);
@@ -580,6 +587,33 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     expect(wheel({ ctrlKey: true }).defaultPrevented).toBe(true);
     expect(wheel({}).defaultPrevented).toBe(false);
     expect(parsed().filter((m) => m.type === 'oide-wheel')).toEqual([{ type: 'oide-wheel', x: 120, y: 130, deltaX: 0, deltaY: -40, deltaMode: 0 }]);
+  });
+
+  it('a Canvas frame measures again when it is resized (posting the viewport height too) and when the Canvas asks, even at the same height', () => {
+    vi.useFakeTimers();
+    try {
+      const p = start(CARD, CARD_BOXES);
+      place(p.document.querySelector('body')!, 0, 0, 1000, 1800);
+      p.send({ type: 'oide-canvas-frame', on: true });
+      const heights = () => p.posted.filter((m) => (m as { type: string }).type === 'oide-page-height');
+      vi.advanceTimersByTime(300);
+      expect(heights()).toEqual([{ type: 'oide-page-height', h: 1800, vh: 800 }]);
+      // The frame grows to the page: same page height, a new viewport: posted, so the Canvas can tell.
+      p.frame.innerHeight = 1800;
+      p.fire('resize');
+      vi.advanceTimersByTime(300);
+      expect(heights().at(-1)).toEqual({ type: 'oide-page-height', h: 1800, vh: 1800 });
+      // Nothing changed: nothing posted, until the Canvas asks again (after a new width).
+      p.fire('resize');
+      vi.advanceTimersByTime(300);
+      expect(heights()).toHaveLength(2);
+      p.send({ type: 'oide-canvas-frame', on: true });
+      vi.advanceTimersByTime(300);
+      expect(heights()).toHaveLength(3);
+      expect(PreviewPickerMessage.safeParse(heights().at(-1)).success).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('without oide-canvas-frame (Preview) nothing is passed on: Ctrl+wheel and the zoom keys stay the page’s', () => {

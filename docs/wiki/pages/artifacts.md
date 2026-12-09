@@ -439,7 +439,9 @@ the Layers keys, F / T, nudges, Alt+1), since the Canvas shows the saved version
 ([screen-artifacts](screen-artifacts.md#canvas)). Instead Ctrl/Cmd+wheel posts
 `oide-wheel { x, y, deltaX, deltaY, deltaMode }` (page coordinates; the page does not zoom), Ctrl/Cmd+= / -,
 Shift+1, Shift+0 and Shift+2 post `oide-canvas-key { key: zoom_in | zoom_out | fit | actual | frame }`, and
-the page posts `oide-page-height { h }` (the body's height) now and after it changes size.
+the page posts `oide-page-height { h, vh }` (the body's height, and the viewport height it was measured at)
+now, after the page or the frame changes size (only when either changed), and again on each
+`oide-canvas-frame`. The Canvas keeps only a measurement made at the frame's device height.
 
 ### Direct edits
 

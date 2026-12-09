@@ -5,6 +5,7 @@ import {
   FULL_HEIGHT,
   addFrame,
   duplicateFrame,
+  forgetStaleHeights,
   frameBoxHeight,
   resizeFrame,
   restoreFrame,
@@ -137,8 +138,10 @@ describe('design canvas layout', () => {
 
   it('parses Full height and the measured page height, dropping junk', () => {
     const f = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0 };
-    expect(parseCanvasLayout({ frames: [{ ...f, full: true, pageHeight: 2400 }] })).toEqual({ frames: [{ ...f, full: true, pageHeight: 2400 }] });
-    expect(parseCanvasLayout({ frames: [{ ...f, full: 'yes', pageHeight: -4 }] })).toEqual({ frames: [f] });
+    expect(parseCanvasLayout({ frames: [{ ...f, full: true, pageHeight: 2400, pageVersion: 3 }] })).toEqual({ frames: [{ ...f, full: true, pageHeight: 2400, pageVersion: 3 }] });
+    expect(parseCanvasLayout({ frames: [{ ...f, full: 'yes', pageHeight: -4, pageVersion: 3 }] })).toEqual({ frames: [f] });
+    // A height without the version it was measured on is not kept.
+    expect(parseCanvasLayout({ frames: [{ ...f, pageHeight: 2400 }] })).toEqual({ frames: [f] });
   });
 
   it('Full height: the frame is as tall as its page once measured, within bounds; off it is the device height', () => {
@@ -153,14 +156,39 @@ describe('design canvas layout', () => {
     expect(on[0]!.full).toBe(true);
     expect(setFullHeight(on, 'a', false)[0]).toEqual(f);
     // A measurement that did not change keeps the same array (nothing is written).
-    const measured = withPageHeight([f], 'a', 1200.4);
-    expect(measured[0]!.pageHeight).toBe(1200);
-    expect(withPageHeight(measured, 'a', 1200)).toBe(measured);
-    expect(withPageHeight(measured, 'zz', 5)).toBe(measured);
+    const measured = withPageHeight([f], 'a', 1200.4, 844, 3);
+    expect(measured[0]).toMatchObject({ pageHeight: 1200, pageVersion: 3 });
+    expect(withPageHeight(measured, 'a', 1200, 844, 3)).toBe(measured);
+    expect(withPageHeight(measured, 'zz', 5, 844, 3)).toBe(measured);
+  });
+
+  it('keeps only a height measured at the device height, so 100vh content cannot feed back through a Full height frame', () => {
+    // <header style="height:100vh"> + <main style="height:1200px">: 844 + 1200 at the Mobile height.
+    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true };
+    const first = withPageHeight([f], 'a', 2044, 844, 1);
+    expect(frameBoxHeight(first[0]!)).toBe(2044);
+    // The frame is now 2044 tall: the page measures 2044 + 1200 there, which is not kept.
+    expect(withPageHeight(first, 'a', 3244, 2044, 1)).toBe(first);
+    // A custom width's device height is its class's (1024 for 1000 px).
+    const custom: CanvasFrame = { ...f, width: 1000 };
+    expect(withPageHeight([custom], 'a', 1500, 1024, 1)[0]!.pageHeight).toBe(1500);
+    expect(withPageHeight([custom], 'a', 1500, 900, 1)[0]!.pageHeight).toBeUndefined();
+  });
+
+  it('forgets heights measured on another version', () => {
+    const frames: CanvasFrame[] = [
+      { id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 2000, pageVersion: 2 },
+      { id: 'b', page: 'index.html', width: 390, x: 600, y: 0, pageHeight: 1500, pageVersion: 3 },
+    ];
+    expect(forgetStaleHeights(frames, 2)).toEqual([frames[0], { id: 'b', page: 'index.html', width: 390, x: 600, y: 0 }]);
+    const fresh = forgetStaleHeights(frames, 3);
+    expect(fresh[0]).toEqual({ id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true });
+    const none = [{ id: 'c', page: 'index.html', width: 390, x: 0, y: 0 }];
+    expect(forgetStaleHeights(none, 9)).toBe(none);
   });
 
   it('resizes a frame within the custom bounds and forgets the height measured at the old width', () => {
-    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 3000 };
+    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 3000, pageVersion: 1 };
     expect(resizeFrame([f], 'a', 768)).toEqual([{ id: 'a', page: 'index.html', width: 768, x: 0, y: 0, full: true }]);
     expect(resizeFrame([f], 'a', 5)[0]!.width).toBe(240);
     expect(resizeFrame([f], 'a', 99999)[0]!.width).toBe(2560);

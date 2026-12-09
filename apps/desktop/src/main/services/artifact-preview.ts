@@ -158,8 +158,9 @@ export const NET_SOURCE = String.raw`(function () {
  *   no handles or gestures, no text edited in place, and none of the edit keys (Ctrl/Cmd+Z, Ctrl/Cmd+S,
  *   the Layers keys, F / T, arrow nudges), so nothing the Canvas does not keep is ever shown as made.
  *   Ctrl/Cmd+wheel posts `oide-wheel` (pointer and deltas) instead of zooming the page, the Canvas's
- *   zoom keys post `oide-canvas-key`, and the page posts `oide-page-height` (its scroll height) now
- *   and after it changes size.
+ *   zoom keys post `oide-canvas-key`, and the page posts `oide-page-height` (its body's height and the
+ *   viewport height it was measured at) now, after the page or the frame changes size, and again when
+ *   the Canvas sends `oide-canvas-frame` (as it does after a frame's width changes).
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -213,7 +214,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   // A Canvas frame (oide-canvas-frame): Select inspects only (no handles, gestures, in-place text or
   // edit keys); Ctrl/Cmd+wheel and the Canvas's zoom keys go to the Canvas; the page's height is posted.
   var canvasFrame = false;
-  var lastHeight = -1;
+  var lastHeight = '';
   var heightTimer = null;
   // Whether this page carries the source map (ADR 0046): 'on', 'off' (a thumbnail or capture) or
   // 'too-large' (served without it). Read once, from this script's own tag.
@@ -1748,7 +1749,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (!d || typeof d !== 'object') return;
     if (d.type === 'oide-pick-mode') setOn(d.on);
     else if (d.type === 'oide-select-mode') setSel(d.on);
-    else if (d.type === 'oide-canvas-frame') { canvasFrame = d.on === true; if (canvasFrame) { cancelDrag(); lastHeight = -1; postHeight(); } drawSelection(); }
+    else if (d.type === 'oide-canvas-frame') { canvasFrame = d.on === true; if (canvasFrame) { cancelDrag(); lastHeight = ''; postHeight(); heightSoon(); } drawSelection(); }
     else if (d.type === 'oide-select-nav' && typeof d.to === 'string') go(d.to, typeof d.levels === 'number' && isFinite(d.levels) ? Math.max(0, Math.min(50, Math.floor(d.levels))) : 0);
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
       pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number'; }).slice(0, 100);
@@ -1837,7 +1838,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     var clip = function (v, m) { v = Number(v) || 0; return Math.max(-m, Math.min(m, v)); };
     post({ type: 'oide-wheel', x: clip(e.clientX, 100000), y: clip(e.clientY, 100000), deltaX: clip(e.deltaX, 10000), deltaY: clip(e.deltaY, 10000), deltaMode: e.deltaMode === 1 || e.deltaMode === 2 ? e.deltaMode : 0 });
   }, { passive: false, capture: true });
-  // A Canvas frame: the page's full height (Full height), now and after the page changes size.
+  // A Canvas frame: the page's full height (Full height), now and after the page or the frame changes
+  // size, with the viewport height it was measured at (vh). The Canvas keeps only a measurement made at
+  // the device's height: one made while the frame shows the page at full height would grow with any
+  // content sized by the viewport (100vh), and feed back on itself.
   function postHeight() {
     if (!canvasFrame) return;
     // The body's own height (its content), not the document's: that is never less than the frame, so a
@@ -1851,15 +1855,19 @@ export const PICKER_SOURCE = String.raw`(function () {
       h = Math.max(b.scrollHeight, b.getBoundingClientRect().bottom + (window.scrollY || 0) + mb);
     }
     if (!(h > 0)) h = de ? de.scrollHeight : 0;
-    if (!(h > 0) || Math.abs(h - lastHeight) < 1) return;
-    lastHeight = h;
-    post({ type: 'oide-page-height', h: Math.min(1000000, Math.round(h)) });
+    var vh = Math.min(1000000, Math.max(0, Math.round(window.innerHeight || 0)));
+    var key = Math.round(h) + 'x' + vh;
+    if (!(h > 0) || key === lastHeight) return;
+    lastHeight = key;
+    post({ type: 'oide-page-height', h: Math.min(1000000, Math.round(h)), vh: vh });
   }
   function heightSoon() { if (!canvasFrame || heightTimer) return; heightTimer = setTimeout(function () { heightTimer = null; postHeight(); }, 200); }
   if (typeof ResizeObserver === 'function') {
     try { var ro = new ResizeObserver(heightSoon); ro.observe(document.documentElement); if (document.body) ro.observe(document.body); } catch (e) { /* old engine */ }
   }
   window.addEventListener('load', heightSoon);
+  // The frame resized (a new width, or Full height on or off): measure again, even if the page is as tall.
+  window.addEventListener('resize', heightSoon);
   window.addEventListener('blur', function () { endMeasure(); if (drag) finishDrag(null); });
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);

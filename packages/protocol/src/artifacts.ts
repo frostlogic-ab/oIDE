@@ -1063,8 +1063,16 @@ export const PreviewWheel = z.object({
   deltaMode: z.number().int().min(0).max(2),
 });
 export type PreviewWheel = z.infer<typeof PreviewWheel>;
-/** A Canvas frame: the page's full height in CSS px (its document's scroll height), for Full height. */
-export const PreviewPageHeight = z.object({ type: z.literal('oide-page-height'), h: z.number().finite().min(0).max(1_000_000) });
+/**
+ * A Canvas frame: the page's full height in CSS px (its body's), for Full height, and the viewport
+ * height it was measured at (`vh`). The Canvas keeps only a measurement made at the frame's device
+ * height, so content sized by the viewport (100vh) cannot grow with the frame and feed back.
+ */
+export const PreviewPageHeight = z.object({
+  type: z.literal('oide-page-height'),
+  h: z.number().finite().min(0).max(1_000_000),
+  vh: z.number().finite().min(0).max(1_000_000),
+});
 export type PreviewPageHeight = z.infer<typeof PreviewPageHeight>;
 /**
  * A Canvas frame: one of the Canvas's zoom keys pressed inside the page (Ctrl/Cmd+= / -, Shift+1 fit,

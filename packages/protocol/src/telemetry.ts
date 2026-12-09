@@ -1146,7 +1146,7 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question:
       "Do people reshape the Canvas's frames (change a frame's size from its menu or by dragging its right edge, show a page at full height, duplicate a frame), take back a removed frame with Undo, and start an emptied canvas over? Never the pages, sizes or the design.",
-    props: z.object({ action: z.enum(['size', 'drag_width', 'full_height', 'duplicate', 'remove', 'undo_remove', 'reset_layout']) }),
+    props: z.object({ action: z.enum(['size', 'drag_width', 'full_height', 'duplicate', 'remove', 'undo_remove', 'reset_layout', 'undo_reset']) }),
   }),
   design_select_used: def({
     from: 'renderer',

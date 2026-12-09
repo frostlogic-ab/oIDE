@@ -165,6 +165,12 @@ describe('design Canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: /Zoom, \d+%/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /Reset layout/ }));
     expect(labels()).toHaveLength(6);
+    // A reset can be taken back.
+    const t = useUi.getState().toasts.at(-1)!;
+    expect(t.message).toBe('Reset the layout of the canvas.');
+    act(() => t.action!.run());
+    expect(labels()).toHaveLength(5);
+    expect(labels()).not.toContain('index.html · Desktop');
   });
 
   it("a frame's menu changes its size and duplicates it; its right edge takes the arrow keys", async () => {
@@ -196,7 +202,7 @@ describe('design Canvas', () => {
     renderCanvas();
     await waitFor(() => expect(frames()).toHaveLength(1));
     const win = document.querySelector('iframe')!.contentWindow;
-    act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h: 2600 } })));
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h: 2600, vh: 844 } })));
     const box = () => (document.querySelector('[data-frame-id="a"]') as HTMLElement).style.height;
     expect(box()).toBe('844px');
     fireEvent.click(screen.getByRole('button', { name: 'Frame options for index.html · Mobile' }));
@@ -205,6 +211,53 @@ describe('design Canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Frame options for index.html · Mobile' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Show device height' }));
     expect(box()).toBe('844px');
+  });
+
+  it('Full height does not feed back: a page measured inside the tall frame (100vh content) is not kept', async () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true }], view: { zoom: 0.5, x: 0, y: 40 } });
+    renderCanvas();
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    const win = document.querySelector('iframe')!.contentWindow;
+    const height = (h: number, vh: number) => act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h, vh } })));
+    const box = () => (document.querySelector('[data-frame-id="a"]') as HTMLElement).style.height;
+    // <header style="height:100vh"> + <main style="height:1200px"> at the Mobile height: 2044.
+    height(2044, 844);
+    expect(box()).toBe('2044px');
+    // Inside the 2044 px frame the header is 2044 tall: 3244, then 4444… none of it is kept.
+    height(3244, 2044);
+    height(4444, 3244);
+    expect(box()).toBe('2044px');
+    expect(useCanvasLayouts.getState().byArtifact.d1!.frames[0]!.pageHeight).toBe(2044);
+  });
+
+  it('a Full height frame given a new width is measured again, even when the page is just as tall there', async () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 2400, pageVersion: 3 }], view: { zoom: 0.5, x: 0, y: 40 } });
+    renderCanvas();
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    const win = document.querySelector('iframe')!.contentWindow!;
+    const sent = vi.spyOn(win, 'postMessage');
+    const box = () => (document.querySelector('[data-frame-id="a"]') as HTMLElement).style.height;
+    expect(box()).toBe('2400px');
+    fireEvent.click(screen.getByRole('button', { name: 'Frame options for index.html · Mobile' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Tablet 768/ }));
+    // At the device height until the page answers; the frame is asked to measure again.
+    expect(box()).toBe('1024px');
+    expect(sent).toHaveBeenCalledWith({ type: 'oide-canvas-frame', on: true }, '*');
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h: 2400, vh: 1024 } })));
+    expect(box()).toBe('2400px');
+    // The same through the right edge.
+    sent.mockClear();
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Width of index.html · Tablet' }), { key: 'ArrowRight' });
+    expect(sent).toHaveBeenCalledWith({ type: 'oide-canvas-frame', on: true }, '*');
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h: 2400, vh: 1024 } })));
+    expect(box()).toBe('2400px');
+  });
+
+  it('forgets a height measured on another version', () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 2400, pageVersion: 2 }], view: { zoom: 0.5, x: 0, y: 40 } });
+    renderCanvas();
+    expect((document.querySelector('[data-frame-id="a"]') as HTMLElement).style.height).toBe('844px');
+    expect(useCanvasLayouts.getState().byArtifact.d1!.frames[0]!.pageHeight).toBeUndefined();
   });
 
   it('frames are inspect only: each picker is told so, and the Design panel says to open Preview to edit', async () => {
