@@ -184,7 +184,7 @@ windows again, for watching or debugging a test. On Linux CI the run still needs
 tests share it; a retry runs in a fresh app. A state the app keeps while it runs (the Layers panel stays
 open across design viewers, `useArtifactFeedback` `layersOpen`) is left by one test for the next, so a test
 must not click a toggle blindly: it would close what the last test opened, fail on the first attempt and
-pass on the retry. Bring the toggle to the state you need by its `aria-pressed` (`showLayers(viewer)` in
+pass on the retry. Bring the toggle to the state you need by its `aria-pressed` (`openLayers(viewer)` in
 `artifacts.spec.ts`: click only while it is not pressed, then expect it pressed). A test must also pass when
 run alone (`-g`), since a retry is.
 

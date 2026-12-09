@@ -43,16 +43,14 @@ async function openArtifacts(page: Page): Promise<void> {
 }
 
 /**
- * Shows the Layers panel of an open design viewer. The toolbar button toggles, and the app keeps
- * the panel open across viewers while it runs (useArtifactFeedback layersOpen), so a test that ran
- * before may have left it open: click only when it is closed, so the click never hides it.
+ * Opens a design's Layers panel. Its open state is app-wide (it stays open when another design
+ * opens), so an earlier test may have left it open: click the toggle only when it is not pressed.
  */
-async function showLayers(viewer: Locator): Promise<void> {
-  const button = viewer.getByRole('button', { name: 'Layers', exact: true });
-  // Disabled until the live preview serves the design; its pressed state is settled by then.
-  await expect(button).toBeEnabled({ timeout: 20_000 });
-  if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
+async function openLayers(viewer: Locator): Promise<void> {
+  const toggle = viewer.getByRole('button', { name: 'Layers', exact: true });
+  await expect(toggle).toBeVisible({ timeout: 20_000 });
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 }
 
 test('edit a doc artifact in Monaco and save it as version 2', async () => {
@@ -582,7 +580,7 @@ test('Layers: dragging a section above another and pressing Ctrl+S reorders it i
   await page.getByRole('button', { name: /E2E layers/ }).first().dblclick();
   const viewer = page.getByRole('region', { name: 'E2E layers (open)' });
   await expect(viewer.frameLocator('iframe').getByRole('heading', { name: 'Hero' })).toBeVisible({ timeout: 20_000 });
-  await showLayers(viewer);
+  await openLayers(viewer);
   const layers = page.getByRole('complementary', { name: 'Layers' });
   const heroRow = layers.getByRole('treeitem', { name: /^hero, frame/ });
   const pricingRow = layers.getByRole('treeitem', { name: /^pricing, frame/ });
@@ -651,7 +649,7 @@ test('Insert: a block from another page and a new text, inserted from Assets and
   await expect(frame.getByRole('heading', { name: 'Home' })).toBeVisible({ timeout: 20_000 });
 
   // Assets › Blocks lists the block of about.html; Enter on it inserts a copy at the end of this page, live.
-  await showLayers(viewer);
+  await openLayers(viewer);
   await page.getByRole('complementary', { name: 'Layers' }).getByRole('tab', { name: 'Assets' }).click();
   const assets = page.getByRole('complementary', { name: 'Assets' });
   const block = assets.getByRole('button', { name: 'Card, block from about.html' });
