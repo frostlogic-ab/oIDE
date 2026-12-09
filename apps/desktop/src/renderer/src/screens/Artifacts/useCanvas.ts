@@ -63,7 +63,9 @@ export function useCanvas({ selection, design }: CanvasOptions) {
         same && m.action === 'resize' && (prop === 'width' || prop === 'height') ? sizeChanges(sel!, prop, 'fixed', value) : [[prop, value]],
       );
       const section = m.action === 'nudge' && m.styles.every((s) => s.prop.startsWith('margin')) ? 'spacing' : SECTION[m.action];
-      const made = live.current.design.onTargets([{ target: { ...(m.src ? { src: m.src } : {}), selector: m.selector, page: m.page }, section, changes }], { shown: true });
+      // A nudge of a multiple selection: the others moved too, in the same step.
+      const others = (m.also ?? []).map((o) => ({ target: { ...(o.src ? { src: o.src } : {}), selector: o.selector, page: m.page }, section, changes: o.styles.map(({ prop, value }): StyleChange => [prop, value]) }));
+      const made = live.current.design.onTargets([...others, { target: { ...(m.src ? { src: m.src } : {}), selector: m.selector, page: m.page }, section, changes }], { shown: true });
       if (made) track(m.action === 'nudge' ? 'move' : m.action, m.action === 'nudge');
     },
     [track],

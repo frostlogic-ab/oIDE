@@ -24,7 +24,29 @@ Eligible, all of:
 - no live agent (on the Wall) is linked to it.
 
 Order: the board's select property named Priority (`P<n>` names by number, P0 first; other names in
-option order; cards without one last), then position in the column (`orderQueue`).
+option order; cards without one last), then position in the column (`orderQueue`, `priorityRank`).
+
+### Cards that touch different files first
+
+Most merge conflicts start at dispatch: cards planned together often name the same files. So among the
+eligible cards **of the first card's priority**, Autopilot starts the first whose named files do not touch
+what running work on the project touches (`startNext` → `leastOverlapping`, pure helpers in
+`services/card-files.ts`). It costs no tokens and no model call.
+
+- **Named files** (`cardFiles(body)`): backticked tokens in the card's body that look like repo paths
+  (`src/a.ts`, `packages/git/src/overlaps.ts`, `git.ts`, `src/a.ts:42`, a directory `packages/git/`, a
+  dot-folder file `.oide/setup`); never code like `git merge`, `pnpm test`, `origin/main`, `@oide/git`, URLs
+  or anything inside a fenced block. Case-folded on Windows and macOS, like `intersectChangedFiles`.
+- **Busy files**: the named files of every card on the board with a live agent on the project (linked,
+  or marked as Autopilot's), plus each live agent's actual changed files (`changedFiles` from `@oide/git`
+  against its base, read only when a choice exists). Agents `done` or `stopped` do not count.
+- **Touch**: equal, a directory holding the file, or one path a shorter form of the other on a folder
+  boundary (`git.ts` and `packages/git/src/git.ts`).
+- Never holds the line: when every card of that priority overlaps, the first starts as before. Never
+  skips a priority: a P0 that overlaps still starts before a P1 that does not. A card that names no files
+  never overlaps. The fixer of a failing main is never passed over.
+- No new UI: the status (`next`) keeps naming the first card in order. The debug log says which cards
+  were passed over and which busy files each named; telemetry sends `autopilot_start { reordered }`.
 
 ## The start
 
@@ -97,6 +119,30 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
 sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
 
+### Account pool (setting and picker; not wired yet)
+
+`agents.autopilot.pool` and `agents.autopilot.pick` (local settings only) store which agent CLIs and
+Claude Code accounts Autopilot may start on and how it chooses. Nothing reads them yet: separate cards wire
+them into `AutopilotService` and the readiness panel, so Autopilot still starts on Spawn's default above.
+
+- `pool`: optional list of `{ provider, account? }` (`account` only for Claude Code: `default` or `acc-…`;
+  Codex and Antigravity have one sign-in each), unique, at most `AUTOPILOT_POOL_MAX` (every Claude Code
+  account plus Codex and Antigravity). `pick`: `spawn_default` (default: the pool is ignored, today's
+  behaviour), `round_robin` or `least_usage`.
+- `packages/protocol/src/autopilot-pool.ts` is the pure picker. `poolMembers(settings, found)` is the
+  effective pool: members whose account was removed from `settings.accounts`, or whose CLI was not found,
+  are dropped; with none left (or no pool, or `spawn_default`) it is Spawn's default member
+  (`spawnDefaultMember`, the same rule as `AutopilotService.accountKey()`).
+- `chooseAccount({ members, pick, verdicts, usage, tokensToday, lastPicked })`, keyed by
+  `poolMemberKey` (`claude:default`, `claude:acc-…`, `codex`, `antigravity`; `poolMemberAccount` gives the
+  governor's `accountKeyOf` key). **Round robin**: the first member after `lastPicked`, in pool order and
+  wrapping, whose governor verdict does not hold. **Least usage**: of the members not held, the lowest
+  tightest-window share; a Claude Code account or Codex with no window counts as 0, Antigravity (never
+  reports usage) after every other member; ties go to fewer `tokensToday`, then pool order.
+- When every member holds it reports one hold for the pool, the first any member has of `no_slot`,
+  `rate_limited`, `usage_ceiling` (with the lowest usage of the members at the ceiling), `signed_out`,
+  and the earliest `retryAt` of any member.
+
 **Several boards** share the slots, the pace and Max running, and take turns (round robin): of the
 boards with a card that may start, the one start of an evaluation goes to a fixer of a failing main
 first, then to the board with the fewest live Autopilot agents (one with nothing running before one
@@ -123,6 +169,20 @@ card gets one oIDE comment, "Main moved (<sha7>): checking again", and a pass en
 acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve otherwise). Such agents
 count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
 check run use no plan; no agent turn starts on a rate-limited account.
+
+## Verified work never waits on conflicts with main
+
+In a project whose work lands on its own (How work lands is Merge into main, or Pull request with auto-merge on),
+an agent Autopilot started, or one a person started from a card on a board with Autopilot on, never waits on a
+person when main moves and its waiting branch now conflicts (`landsOnItsOwn`, [ADR 0038 amendment
+2026-12-09](../../adr/0038-landing-policy.md#amendment-2026-12-09-work-that-lands-on-its-own-never-waits-on-conflicts)).
+Every fetch round, and after each local merge, oIDE checks the branch with `git merge-tree` (Keep branches current
+may be off: a clean merge is then left to landing), and a conflict goes to the agent as a gated round, state
+`fixing` (`conflicts`), with no click. An open PR is sent as soon as `merge-tree` shows it, before GitHub says
+`conflicting`, and PR auto-fix never sends the same head again. A send that could not happen (a rate-limited account,
+the gate still working, a stale "Resolving merge conflicts" mark) is tried again on the next round, at most
+`maxRounds` times on one commit of main; over its budget it waits for the person. Review's "Conflicts with main" note
+and the tile's badge say why while it waits ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
 
 ## Fix main on its own
 
@@ -476,8 +536,9 @@ jobs that produced no result are simply not reported as failures.
 
 ## Telemetry
 
-`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
+`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered? }` (a hold once
+per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
+files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.
@@ -534,7 +595,10 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
-boards taking turns),
+boards taking turns, cards that touch different files first: a `src/y.ts` card before a second `src/x.ts`
+card, a P0 that overlaps before a P1 that does not, a running agent's changed files),
+`apps/desktop/src/main/services/card-files.test.ts` (`cardFiles` finds paths and ignores code,
+`pathsOverlap`, `pickLeastOverlapping`),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
 workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
 leaving the run window, a run that failed only on jobs no runner took, fetch off, stale memory,
@@ -546,6 +610,8 @@ card an agent moved or edited, a blocked card, restart), `test/integration/autop
 whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
+Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
+pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry).
 Fix main on its own: the `Fix main on its own` cases in `autopilot.test.ts` (one card at the top of the queue, started
 past the hold while the others wait, past the daily cap and review limit but not Pause, an edited or forged card,
 the setting off, a failing fixer and no second one, landing and the next card, waiting for a person, main passing

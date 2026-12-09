@@ -1,5 +1,5 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import { AGENT_PROVIDER_LABELS, needsPersonPathsText, providerOf, type AgentSummary } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, baseConflictHeldLine, needsPersonPathsText, providerOf, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { isGateFailed, needsAPerson, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
@@ -216,7 +216,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {agent.baseConflict && !agent.mergeConflict && (
-            <Badge tone="warn" icon="branch" title={`Merging ${agent.baseConflict.target} into this branch conflicts, so oIDE merged nothing. Open Review to ask the agent to resolve it.`}>
+            <Badge
+              tone="warn"
+              icon="branch"
+              title={baseConflictHeldLine(agent.baseConflict, agent) ?? `Merging ${agent.baseConflict.target} into this branch conflicts, so oIDE merged nothing. Open Review to ask the agent to resolve it.`}
+            >
               Conflicts with {agent.baseConflict.target.replace(/^origin\//, '')}
             </Badge>
           )}

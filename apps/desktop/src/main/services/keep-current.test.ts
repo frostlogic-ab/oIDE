@@ -680,3 +680,264 @@ describe('GitService: gate failed work comes back when main moves', { timeout: 6
     await t.svc.dispose();
   });
 });
+
+/**
+ * Work that lands on its own never waits on conflicts (ADR 0038 amendment 2026-12-09): with Keep branches current
+ * off, the round still probes the waiting branch of an agent whose work lands without a person, and its conflicts
+ * with what it lands on go to it as a gated round; a held send is tried again on the next round, within maxRounds.
+ */
+describe('GitService: work that lands on its own sends its conflicts with main to the agent', { timeout: 60_000 }, () => {
+  const AUTOPILOT = { autopilot: { boardId: 'b1', cardId: 'c1' } } as const;
+
+  /** The real verification gate (checks on, reviewer off), wired to GitService as core does. */
+  function gate(t: ReturnType<typeof repo>) {
+    const gitWork = new Set<Promise<unknown>>();
+    const tracked = <T,>(p: Promise<T>): Promise<T> => {
+      gitWork.add(p);
+      const done = () => void gitWork.delete(p);
+      p.then(done, done);
+      return p;
+    };
+    let limited = false;
+    const verification = new VerificationService({
+      settings: { get: () => t.settings },
+      agents: {
+        get: (id) => t.agents.get(id),
+        spec: () => undefined,
+        list: () => [...t.agents.values()],
+        send: async () => {},
+        setVerification: (id, v) => t.update(id, { verification: v }),
+      },
+      projects: { get: () => t.project },
+      checks: { planned: async () => ({ run: true }), run: async () => {}, idle: async () => {}, cancel: () => true, output: async () => ({ text: '' }) },
+      reviewer: { whyNot: () => undefined, start: async () => ({}), cancel: async () => {}, onEnded: () => () => {} },
+      sendFeedback: () => true,
+      fingerprint: async (id) => {
+        const w = t.agents.get(id)?.worktreePath;
+        return w ? tracked(worktreeFingerprint(w)) : undefined;
+      },
+      accountLimited: () => limited,
+      reverifyDelayMs: 0,
+      notifyReady: () => {},
+    });
+    t.onSummary((a) => verification.noteSummary(a));
+    t.svc.onKeptCurrent = (id) => verification.noteWorkChanged(id);
+    // As core wires it: a refused send says why, so the next round can try it again.
+    t.svc.onBaseConflict = (id) => verification.conflictRoundWhy(id, () => t.svc.askToResolve(id, 'keep-current'));
+    return {
+      verification,
+      setLimited: (l: boolean) => void (limited = l),
+      close: async () => {
+        verification.dispose();
+        await t.svc.dispose();
+        while (gitWork.size) await Promise.allSettled([...gitWork]);
+      },
+    };
+  }
+
+  const verifiedOn = async (wt: string): Promise<AgentVerification> => ({
+    state: 'verified',
+    round: 0,
+    maxRounds: 3,
+    checks: 'passed',
+    reviewer: 'off',
+    startedAt: 1,
+    finishedAt: 2,
+    fingerprint: (await worktreeFingerprint(wt)).slice(0, 100),
+  });
+  const kept = (t: ReturnType<typeof repo>) => t.tracked.filter(([n]) => n === 'branch_kept_current').map(([, p]) => p);
+
+  it('acceptance: keep-current off, Merge into main, started by a person from a card on an Autopilot board; another branch lands and this Verified branch gets its conflicts as a gated round with no click', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    t.svc.onAutopilotBoard = (id) => id === 'a2';
+    const wt1 = t.agent('a1', 'shared.txt', 'line one from a1\nline 2\n');
+    const wt2 = t.agent('a2', 'shared.txt', 'line one from a2\nline 2\n');
+    t.update('a1', { verification: await verifiedOn(wt1) });
+    t.update('a2', { verification: await verifiedOn(wt2) });
+    const head2 = run(wt2, 'rev-parse', 'HEAD');
+    const g = gate(t);
+    expect(t.svc.landsOnItsOwn(t.agents.get('a2')!)).toBe(true);
+    expect(t.svc.landsOnItsOwn(t.agents.get('a1')!)).toBe(false);
+
+    // a1 lands (as the local landing queue merges it); the round that follows a local merge runs on its own.
+    expect((await t.svc.mergeLocal('a1')).ok).toBe(true);
+    const mainSha = run(t.main, 'rev-parse', 'HEAD');
+    await t.svc.keepCurrent();
+
+    // Nothing merged into a2's branch; the conflicts went to it as a gated round.
+    expect(run(wt2, 'rev-parse', 'HEAD')).toBe(head2);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toMatchObject({ id: 'a2', msg: { kind: 'merge-conflicts', target: 'main', targetSha: mainSha, files: ['shared.txt'], keepCurrent: true } });
+    expect(t.agents.get('a2')?.verification).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1, maxRounds: 3 });
+    expect(t.agents.get('a2')?.mergeConflict).toMatchObject({ target: 'main', targetSha: mainSha });
+    expect(t.agents.get('a2')?.baseConflict).toBeUndefined();
+    expect(kept(t)).toEqual([{ outcome: 'conflicts_sent', pr: false, gated: true }]);
+    await g.close();
+  });
+
+  it('a send refused because the account is rate-limited is held and sent on the next round for the same main commit', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    t.agent('a1', 'shared.txt', 'agent line\nline 2\n', AUTOPILOT);
+    const g = gate(t);
+    g.setLimited(true);
+    const mainSha = t.landOnMain('shared.txt', 'main line\nline 2\n');
+
+    await t.svc.keepCurrent();
+    expect(t.sent).toEqual([]);
+    expect(t.agents.get('a1')?.baseConflict).toMatchObject({ targetSha: mainSha, held: { reason: 'rate_limit', tries: 1 } });
+    expect(t.agents.get('a1')?.verification?.state).toBeUndefined();
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringContaining('its account is rate-limited. oIDE tries again on the next round.') });
+
+    // The limit resets; main has not moved. The next round sends it.
+    g.setLimited(false);
+    await t.svc.keepCurrent();
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toMatchObject({ id: 'a1', msg: { kind: 'merge-conflicts', targetSha: mainSha } });
+    expect(t.agents.get('a1')?.verification).toMatchObject({ state: 'fixing', fixing: 'conflicts' });
+    expect(kept(t)).toEqual([
+      { outcome: 'conflicts_held', pr: false, gated: false, reason: 'rate_limit' },
+      { outcome: 'conflicts_sent', pr: false, gated: true },
+    ]);
+    await g.close();
+  });
+
+  it(`after maxRounds held tries on one main commit it stops trying and says so`, async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    t.agent('a1', 'shared.txt', 'agent line\nline 2\n', AUTOPILOT);
+    const g = gate(t);
+    g.setLimited(true);
+    t.landOnMain('shared.txt', 'main line\nline 2\n');
+
+    for (let i = 0; i < 5; i++) await t.svc.keepCurrent();
+    expect(t.sent).toEqual([]);
+    expect(t.agents.get('a1')?.baseConflict?.held).toMatchObject({ reason: 'rate_limit', tries: 3, gaveUp: true });
+    expect(kept(t)).toEqual([
+      { outcome: 'conflicts_held', pr: false, gated: false, reason: 'rate_limit' },
+      { outcome: 'conflicts_held', pr: false, gated: false, reason: 'rate_limit' },
+      { outcome: 'conflicts_held', pr: false, gated: false, reason: 'gave_up' },
+    ]);
+    // Said when first held, and once when oIDE stopped.
+    const said = t.notes.filter((n) => n.message.includes('could not send Agent a1 its conflicts'));
+    expect(said).toHaveLength(2);
+    expect(said[1]!.message).toContain('It tried 3 times on this commit; over to you (Ask to resolve).');
+
+    // Main moves: a new conflict, tried afresh.
+    g.setLimited(false);
+    const moved = t.landOnMain('shared.txt', 'main line again\nline 2\n');
+    await t.svc.keepCurrent();
+    expect(t.sent[0]).toMatchObject({ id: 'a1', msg: { targetSha: moved } });
+    await g.close();
+  });
+
+  it('over its budget stays held for the person: not tried again on the same commit', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    t.agent('a1', 'shared.txt', 'agent line\nline 2\n', { ...AUTOPILOT, budget: { over: 'tokens' } } as never);
+    const g = gate(t);
+    t.landOnMain('shared.txt', 'main line\nline 2\n');
+    await t.svc.keepCurrent();
+    await t.svc.keepCurrent();
+    expect(t.sent).toEqual([]);
+    expect(t.agents.get('a1')?.baseConflict?.held).toMatchObject({ reason: 'budget', tries: 1 });
+    expect(kept(t)).toEqual([{ outcome: 'conflicts_held', pr: false, gated: false, reason: 'budget' }]);
+    await g.close();
+  });
+
+  it('Pull request with auto-merge: an open PR that merge-tree shows conflicting with origin/main is sent at once, and PR auto-fix does not send the same head again', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'pull_request' } as never;
+    t.landing.autoMerge = { p1: { on: true } } as never;
+    (t.settings.agents.autoFixPrs as { conflicts: boolean }).conflicts = true;
+    const wt = t.agent('a1', 'shared.txt', 'agent line\nline 2\n', AUTOPILOT);
+    run(wt, 'push', '-q', '-u', 'origin', 'oide/a1');
+    const headSha = run(wt, 'rev-parse', 'HEAD');
+    t.update('a1', { pr: { ...PR, headSha, baseBranch: 'main' } });
+    const originMain = t.landOnMain('shared.txt', 'main line\nline 2\n', true);
+    run(t.main, 'fetch', '-q', 'origin');
+    let sends = 0;
+    t.svc.onBaseConflict = async (id) => {
+      sends++;
+      await t.svc.askToResolve(id, 'keep-current');
+      return true;
+    };
+
+    // GitHub has not said `conflicting` yet: the round sends it anyway.
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toMatchObject({ id: 'a1', msg: { kind: 'merge-conflicts', target: 'origin/main', targetSha: originMain, keepCurrent: true } });
+    expect(kept(t)).toEqual([{ outcome: 'conflicts_sent', pr: true, gated: true }]);
+
+    // The agent ends its turn; GitHub now says the PR conflicts, on the same head: PR auto-fix sends nothing.
+    t.update('a1', { mergeConflict: undefined });
+    await t.svc.autoFixPr(t.agents.get('a1')!, { ...t.agents.get('a1')!.pr!, mergeable: 'conflicting' });
+    expect(t.sent).toHaveLength(1);
+    // Nor does the next round, for the same head.
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(sends).toBe(1);
+    expect(t.sent).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('a PR head PR auto-fix already sent is not sent again by the round', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'pull_request' } as never;
+    t.landing.autoMerge = { p1: { on: true } } as never;
+    (t.settings.agents.autoFixPrs as { conflicts: boolean }).conflicts = true;
+    const wt = t.agent('a1', 'shared.txt', 'agent line\nline 2\n', AUTOPILOT);
+    run(wt, 'push', '-q', '-u', 'origin', 'oide/a1');
+    const headSha = run(wt, 'rev-parse', 'HEAD');
+    t.landOnMain('shared.txt', 'main line\nline 2\n', true);
+    run(t.main, 'fetch', '-q', 'origin');
+    t.update('a1', { pr: { ...PR, headSha, baseBranch: 'main', mergeable: 'conflicting' } });
+    await t.svc.autoFixPr(t.agents.get('a1')!, t.agents.get('a1')!.pr!);
+    expect(t.sent).toHaveLength(1);
+    t.update('a1', { mergeConflict: undefined, prFix: undefined });
+    const onConflict = vi.fn(async () => true as const);
+    t.svc.onBaseConflict = onConflict;
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(t.sent).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('nothing changes with landing Manual, or for an agent on no Autopilot board: no probe, Ask to resolve as today', async () => {
+    // Manual landing, even for an Autopilot agent.
+    const t = repo({ keepCurrent: false });
+    const onConflict = vi.fn(async () => true);
+    t.svc.onBaseConflict = onConflict;
+    t.agent('a1', 'shared.txt', 'agent line\nline 2\n', AUTOPILOT);
+    // Merge into main, but started by a person and on no Autopilot board.
+    t.agent('a2', 'shared.txt', 'other line\nline 2\n');
+    t.svc.onAutopilotBoard = () => false;
+    t.landOnMain('shared.txt', 'main line\nline 2\n');
+    expect(t.svc.landsOnItsOwn(t.agents.get('a1')!)).toBe(false);
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
+    t.landing.mode = { p1: 'merge_main' } as never;
+    expect(t.svc.landsOnItsOwn(t.agents.get('a2')!)).toBe(false);
+    expect(await t.svc.keepBranchCurrent('a2')).toBe('skipped');
+    // Pull request without auto-merge: a person merges, so nothing either.
+    t.landing.mode = { p1: 'pull_request' } as never;
+    expect(t.svc.landsOnItsOwn(t.agents.get('a1')!)).toBe(false);
+    await t.svc.keepCurrent();
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(t.sent).toEqual([]);
+    expect(t.agents.get('a1')?.baseConflict).toBeUndefined();
+    expect(t.agents.get('a2')?.baseConflict).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it('with keep-current off a clean branch behind main is only probed: nothing merged (landing merges it)', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    const wt = t.agent('a1', 'a.txt', 'a\n', AUTOPILOT);
+    const head = run(wt, 'rev-parse', 'HEAD');
+    t.landOnMain('m.txt', 'm\n');
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('behind');
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(t.tracked).toEqual([]);
+    await t.svc.dispose();
+  });
+});

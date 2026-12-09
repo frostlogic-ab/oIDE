@@ -26,6 +26,9 @@
  *   `<path>:<newId>` like a group. An image picked from disk travels with its step (`PendingAsset`,
  *   shown live as a `data:` URL) until Save sends it as `assets` with the edits (`assetsOf`).
  * - `attr` edits set an `img`'s alt text (Design panel › Image).
+ * - The pending bar lists the edits grouped by element (`editGroups`), in the words the agent request
+ *   uses (`editWords`); × takes one back (`withoutEdit`). An edit Save could not write stays as a
+ *   request for the agent with why (`refused`), never dropped.
  */
 import type { DesignAsset, DesignEdit, DesignEditRefusal, DesignEditCssProp } from '@oide/protocol';
 import { DESIGN_EDIT_CSS_PROPS, designRelativePath, isSafeCssEditValue, isTailwindClassToken } from '@oide/protocol';
@@ -93,6 +96,8 @@ export interface PendingEdit {
   structure?: StructureOp;
   /** `kind: 'structure'`: how a request words where it goes ("before the hero section"). */
   detail?: string;
+  /** Save sent it and main could not write it (now a request for the agent): why. */
+  refused?: DesignEditRefusal;
 }
 
 export interface EditStep {
@@ -177,7 +182,8 @@ export function isAllowedStyle(prop: string, value: string): prop is DesignEditC
 
 /** The element an edit is about: its source, else its page and selector. */
 const targetKey = (e: Pick<PendingEdit, 'src' | 'page' | 'selector'>) => (e.src ? `src:${e.src}` : `sel:${e.page}\0${e.selector}`);
-const editKey = (e: PendingEdit) => `${targetKey(e)}\0${e.kind}\0${e.prop}`;
+/** One element's one property (edits with the same key collapse into the last one). */
+export const editKey = (e: PendingEdit) => `${targetKey(e)}\0${e.kind}\0${e.prop}`;
 
 /**
  * The edits Save sends, in order: the last value of each element and property, in the order they
@@ -287,37 +293,6 @@ export function isLiveStructure(edit: PendingEdit): boolean {
 /** A structural edit the frame does not show yet is pending (a React design's): the tree is as it was before it. */
 export function hasUnshownStructure(steps: readonly EditStep[]): boolean {
   return steps.some((s) => s.edits.some((e) => e.kind === 'structure' && e.writable && !isLiveStructure(e)));
-}
-
-/** The references an edit names: its element, a move's target, a group's elements, an insert's place. */
-function refsNamed(e: PendingEdit): string[] {
-  const s = e.structure;
-  const out = [e.src];
-  if (s?.op === 'move') out.push(s.beforeSrc ?? s.intoSrc);
-  else if (s?.op === 'wrap') out.push(...s.srcs);
-  else if (s?.op === 'insert') out.push(s.intoSrc ?? s.afterSrc);
-  return out.filter((r): r is string => !!r);
-}
-/** The new-element ids a reference names (`App.jsx:12:5+n2` → n2, `App.jsx:n1` → n1). */
-const newIdsIn = (ref: string) => [...ref.matchAll(/[:+](n\d{1,6})(?=\+|$)/g)].map((m) => m[1]!);
-
-/**
- * After Save: the refused edits (indexes into `edits`, as sent) that go to the agent as requests:
- * those main refused as code (`expression`), and those that name a new element one of them was to
- * make (refused `moved`: it was never made), so the agent hears the whole change.
- */
-export function refusedToAsk(edits: readonly PendingEdit[], refused: ReadonlyArray<{ index: number; reason: DesignEditRefusal }>): Set<number> {
-  const ask = new Set<number>();
-  const unmade = new Set<string>();
-  for (const r of [...refused].sort((a, b) => a.index - b.index)) {
-    const e = edits[r.index];
-    if (!e) continue;
-    if (r.reason !== 'expression' && !(r.reason === 'moved' && refsNamed(e).some((ref) => newIdsIn(ref).some((id) => unmade.has(id))))) continue;
-    ask.add(r.index);
-    const s = e.structure;
-    if (s && (s.op === 'duplicate' || s.op === 'wrap' || s.op === 'insert')) unmade.add(s.newId);
-  }
-  return ask;
 }
 
 /**
@@ -445,37 +420,107 @@ const quote = (s: string, max = 200) => {
   return `"${t.length > max ? `${t.slice(0, max - 1)}…` : t}"`;
 };
 
+/** One edit in words, as the agent request and the pending list say it ("font-size 32px", "delete it"). */
+export function editWords(e: PendingEdit): string {
+  return e.kind === 'structure'
+    ? structureWords(e)
+    : e.kind === 'attr'
+      ? `set its ${e.prop} text to ${quote(e.value)}`
+      : e.kind === 'text'
+        ? `set the text to ${quote(e.value)}`
+        : e.kind === 'class'
+          ? `${e.value} the class \`${e.prop}\``
+          : e.value === ''
+            ? `remove ${e.prop}`
+            : `${e.prop} ${e.value}`;
+}
+
+/** The pending edits of one element, for the pending list and the agent request. */
+export interface EditGroup {
+  key: string;
+  page: string;
+  selector: string;
+  /** The element's source reference, when an edit has one (the list selects the element by it). */
+  src?: string;
+  edits: PendingEdit[];
+}
+
+/** The edits grouped by element (page and selector), in the order first edited. */
+export function editGroups(edits: readonly PendingEdit[], entry: string): EditGroup[] {
+  const by = new Map<string, EditGroup>();
+  for (const e of edits) {
+    const page = e.page || entry;
+    const key = `${page}\0${e.selector}`;
+    const cur = by.get(key) ?? { key, page, selector: e.selector, edits: [] };
+    if (!cur.src && e.src) cur.src = e.src;
+    cur.edits.push(e);
+    by.set(key, cur);
+  }
+  return [...by.values()];
+}
+
+/** "set font-size 32px, color #1E2430": "set" once, before the first property. */
+const wordsOf = (edits: readonly PendingEdit[]) =>
+  edits
+    .map(editWords)
+    .map((p, i) => (/^(set|remove|add) /.test(p) || ACTION_WORD.test(p) || i > 0 ? p : `set ${p}`))
+    .join(', ');
+
 /**
  * Ask the agent: one line per element, e.g. "On index.html › `main > h2`: set font-size 32px, color
  * #1E2430". `entry` names the page when the frame reported none.
  */
 export function askMessage(edits: readonly PendingEdit[], entry: string): string {
-  const by = new Map<string, { where: string; parts: string[] }>();
-  for (const e of edits) {
-    const key = `${e.page}\0${e.selector}`;
-    const cur = by.get(key) ?? { where: `On ${e.page || entry} › \`${e.selector.replace(/`/g, "'")}\``, parts: [] };
-    cur.parts.push(
-      e.kind === 'structure'
-        ? structureWords(e)
-        : e.kind === 'attr'
-          ? `set its ${e.prop} text to ${quote(e.value)}`
-          : e.kind === 'text'
-          ? `set the text to ${quote(e.value)}`
-          : e.kind === 'class'
-            ? `${e.value} the class \`${e.prop}\``
-            : e.value === ''
-              ? `remove ${e.prop}`
-              : `${e.prop} ${e.value}`,
-    );
-    by.set(key, cur);
-  }
-  return [...by.values()]
-    .map(({ where, parts }) => {
-      // "set" once, before the first property: "set font-size 32px, color #1E2430".
-      const words = parts.map((p, i) => (/^(set|remove|add) /.test(p) || ACTION_WORD.test(p) || i > 0 ? p : `set ${p}`));
-      return `${where}: ${words.join(', ')}`;
-    })
+  return editGroups(edits, entry)
+    .map((g) => `On ${g.page} › \`${g.selector.replace(/`/g, "'")}\`: ${wordsOf(g.edits)}`)
     .join('\n');
+}
+
+/**
+ * The steps without the requests that were sent (Ask the agent): each one, and the earlier values of
+ * its element's property; a value set after it (once the request was shown) stays, as does every
+ * other edit.
+ */
+export function withoutSent(steps: readonly EditStep[], sent: readonly PendingEdit[]): EditStep[] {
+  const sentSet = new Set(sent);
+  // Per property key: the sent value not reached yet (edits of that key up to it go).
+  const waiting = new Map<string, PendingEdit>();
+  for (const e of sent) if (e.kind !== 'structure') waiting.set(editKey(e), e);
+  return steps
+    .map((st) => ({
+      edits: st.edits.filter((e) => {
+        if (sentSet.has(e)) {
+          if (e.kind !== 'structure') waiting.delete(editKey(e));
+          return false;
+        }
+        return !(e.kind !== 'structure' && !e.writable && waiting.has(editKey(e)));
+      }),
+    }))
+    .filter((st) => st.edits.length);
+}
+
+/**
+ * The steps without `edit` (the pending list's ×): a property edit goes with every earlier value of
+ * that property of that element; a structural one with the edits of the elements it made. Returns the
+ * edits taken out, for the frame.
+ */
+export function withoutEdit(steps: readonly EditStep[], edit: PendingEdit): { steps: EditStep[]; removed: PendingEdit[] } {
+  const removed: PendingEdit[] = [];
+  const s = edit.structure;
+  const made = s && (s.op === 'duplicate' || s.op === 'wrap' || s.op === 'insert') ? s.newId : null;
+  const madeRef = made ? new RegExp(`(?::|[+])${made}(?:[+]|$)`) : null;
+  const key = edit.kind === 'structure' ? null : editKey(edit);
+  const gone = (e: PendingEdit) => e === edit || (key !== null && e.kind !== 'structure' && editKey(e) === key) || (!!madeRef && !!e.src && madeRef.test(e.src));
+  const out = steps
+    .map((st) => ({
+      edits: st.edits.filter((e) => {
+        if (!gone(e)) return true;
+        removed.push(e);
+        return false;
+      }),
+    }))
+    .filter((st) => st.edits.length);
+  return { steps: out, removed };
 }
 
 /** A structural request's words ("duplicate it", "move it before the hero section"). */
@@ -489,7 +534,7 @@ function structureWords(e: PendingEdit): string {
     case 'move':
       return `move it ${e.detail ?? (s.beforeSrc !== undefined ? 'before another element' : 'into another element')}`;
     case 'wrap':
-      return 'group it in a frame (a div with display: flex; flex-direction: column)';
+      return `group it${s.srcs.length > 1 && e.detail ? ` ${e.detail}` : ''} in a frame (a div with display: flex; flex-direction: column)`;
     case 'unwrap':
       return 'ungroup it (keep its children where it is, without it)';
     case 'rename':
@@ -537,6 +582,9 @@ const STRUCT_WHAT: Record<StructureOp['op'], string> = {
   image: 'the image',
   block: 'the block',
 };
+
+/** Why main could not write an edit, in words. */
+export const refusalText = (reason: DesignEditRefusal): string => REFUSAL[reason];
 
 /** "font-size on h2 (the page changed there since you selected it)", for the toast after Save. */
 export function refusedLabel(edit: PendingEdit, reason: DesignEditRefusal): string {
