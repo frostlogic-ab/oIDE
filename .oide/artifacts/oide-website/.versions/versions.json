@@ -201,5 +201,54 @@
     "author": "agent:agt-6f2bace1-b3e6-4e40-8def-62f20c0e923a",
     "note": "Codex support and the Autopilot software factory: new Autopilot section, copy updates throughout",
     "entry": "Full.dc.html"
+  },
+  {
+    "version": 30,
+    "ts": 1796762800066,
+    "author": "user",
+    "note": "Edited in the Design panel: 1 change",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 31,
+    "ts": 1796764044303,
+    "author": "agent:agt-caf7ca90-3f85-4702-bb22-be48398c1b9e",
+    "note": "Three hero variations: film, line, atoms (animated 10-second tours of plan → stories → Autopilot → merged)",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 32,
+    "ts": 1796764060799,
+    "author": "agent:agt-caf7ca90-3f85-4702-bb22-be48398c1b9e",
+    "note": "Let hero headlines wrap on phones",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 33,
+    "ts": 1796764295290,
+    "author": "user",
+    "note": "Used variant film",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 34,
+    "ts": 1796764300140,
+    "author": "user",
+    "note": "Discarded variant line",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 35,
+    "ts": 1796764301513,
+    "author": "user",
+    "note": "Discarded variant atoms",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 36,
+    "ts": 1796764611422,
+    "author": "agent:agt-caf7ca90-3f85-4702-bb22-be48398c1b9e",
+    "note": "Remove version numbers from section labels; Autopilot no longer marked new",
+    "entry": "Full.dc.html"
   }
 ]

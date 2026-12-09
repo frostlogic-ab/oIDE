@@ -241,7 +241,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     expect(err?.code).toBe('busy');
     expect(err?.message).toMatch(/already has 3 live conversations/);
     expect(err?.message).toMatch(/"Idle chat"/);
-    expect(err?.message).toMatch(/End conversation/);
+    expect(err?.message).toMatch(/the × on its tab/);
     expect(spawn).not.toHaveBeenCalled();
     // Two live: a third plan starts.
     await expect(code(planner({ agents: live.slice(1) }).svc.plan({ id: 'board-1', goal: 'Add SSO' }))).resolves.toBe('ok');

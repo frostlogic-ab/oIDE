@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
+import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
 import type { AcpMcpServer, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -91,6 +92,8 @@ const ArtifactCaptureToolInput = z.object({
   fullPage: z.boolean().optional(),
 });
 const TitleInput = z.object({ title: z.string().min(1).max(1000) });
+/** A longer note is cut to PEERS_LIMITS.note, not refused (ADR 0049); a huge one is refused. */
+const PeersInput = z.object({ note: z.string().max(10_000).optional() });
 const ListInput = z.object({ kind: ArtifactKind.optional(), query: z.string().optional() });
 const ReadInput = z.object({ id: z.string().min(1), path: ArtifactPath.optional() });
 const FileInputs = z.array(AgentArtifactFileInput).max(ARTIFACT_LIMITS.files);
@@ -418,6 +421,12 @@ const TOOLS = {
       required: ['goal'],
     },
   },
+  peers: {
+    name: 'peers',
+    description: `See what the other oIDE agents of this project are changing, each in its own worktree: title, card, status, its note, and its changed files (uncommitted edits included); files you change too are marked * and listed first. note: one line on what you are changing (at most ${PEERS_LIMITS.note} characters, e.g. "rewrites the retry loop in git.ts keepCurrent"); oIDE keeps it and shows it to them. Read-only.`,
+    inputSchema: { type: 'object', properties: { note: { type: 'string', description: 'What you are changing, in one line.' } } },
+    annotations: { readOnlyHint: true },
+  },
   agents_list: {
     name: 'agents_list',
     description:
@@ -620,6 +629,7 @@ interface Pending {
 
 /** The tool name oIDE's own `agents_start` prompt carries (as the CLI would name it). */
 const START_AGENT_TOOL = 'mcp__oide__agents_start';
+const PEERS_UNAVAILABLE = 'peers is only for an oIDE agent working in its own worktree of a project.';
 const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
@@ -645,6 +655,8 @@ export class OideMcpServer {
   private readonly seen = new Map<string, Map<string, number>>();
   /** Reviewer agents whose verdict was accepted: a second one is refused (ADR 0034). */
   private readonly verdicts = new Set<string>();
+  /** Each agent's last `peers` note, shown to the other agents of its project (ADR 0049). In memory only. */
+  private readonly notes = new Map<string, string>();
 
   constructor(private readonly opts: OideMcpServerOptions) {}
 
@@ -755,6 +767,7 @@ export class OideMcpServer {
     this.verdicts.delete(agentId);
     this.proposals.delete(agentId);
     this.seen.delete(agentId);
+    this.notes.delete(agentId);
     if (entry) await rm(entry.mcpConfigPath, { force: true }).catch(() => undefined);
     // The whole per-agent folder (<app-data>/agents/<id>/) goes with the agent. The id is ours, but
     // never let one that looks like a path reach rm.
@@ -932,6 +945,8 @@ export class OideMcpServer {
             ...(this.proposalCard(agent) ? [TOOLS.propose_card] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
+            // Ordinary agents in their own worktree (ADR 0049): main decides.
+            ...(this.peersFor(agent) ? [TOOLS.peers] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
@@ -991,6 +1006,9 @@ export class OideMcpServer {
           case 'agents_list':
             if (!this.agentToolsFor(agent)) return text(AGENTS_UNAVAILABLE, true);
             return text(JSON.stringify({ agents: this.opts.agents!.list(this.ctx(agent)) }));
+          case 'peers':
+            if (!this.peersFor(agent)) return text(PEERS_UNAVAILABLE, true);
+            return await this.peersTool(agent, args);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -1385,6 +1403,33 @@ export class OideMcpServer {
 
   private isRetrievalAgent(agent: AgentEntry): boolean {
     return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
+  }
+
+  /** `peers` (ADR 0049): offered when main says this agent works in its own worktree of a project. */
+  private peersFor(agent: AgentEntry): boolean {
+    const b = this.opts.peers;
+    if (!b || !agent.projectId || this.isRetrievalAgent(agent) || this.isReviewer(agent)) return false;
+    try {
+      return b.available(this.ctx(agent));
+    } catch (err) {
+      this.opts.log?.('peers.available threw', err);
+      return false;
+    }
+  }
+
+  /** `peers`: keep the caller's note (an empty one clears it), then list its peers with their notes. */
+  private async peersTool(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    const r = PeersInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const noted = r.data.note !== undefined;
+    if (noted) {
+      const note = cleanPeerNote(r.data.note!);
+      if (note) this.notes.set(agent.agentId, note);
+      else this.notes.delete(agent.agentId);
+    }
+    const peers = await this.opts.peers!.list(this.ctx(agent), { noted });
+    const own = this.notes.get(agent.agentId);
+    return text(formatPeers(peers, this.notes, noted && own ? { note: own } : undefined));
   }
 
   /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0027). */

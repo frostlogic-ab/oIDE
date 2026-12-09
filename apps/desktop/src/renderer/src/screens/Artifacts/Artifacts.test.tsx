@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, ArtifactMeta, ArtifactUse, Project, defaultBoard, serializeBoard, type DesignCardLink, type OideBridge } from '@oide/protocol';
+import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type DesignCardLink, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -44,6 +44,8 @@ const list = [
 /** What `artifacts.designCards` answers (the design's "On cards"); empty unless a test sets it. */
 let designCards: DesignCardLink[] = [];
 const linkCard = (cardId: string, cardTitle: string, column: string, done: boolean, boardId = 'b-new', boardTitle = 'Sprint board'): DesignCardLink => ({ boardId, boardTitle, cardId, cardTitle, column, done });
+/** A kanban board's content (the default board when unset). */
+let boardContent: string | null = null;
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   switch (command) {
@@ -55,7 +57,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return { 'a-design': [ArtifactUse.parse({ artifactId: 'a-design', agentId: 'ag1', op: 'read', ts: now }), ArtifactUse.parse({ artifactId: 'a-design', agentId: 'ag2', op: 'read', ts: now })] };
     case 'artifacts.get': {
       const m = list.find((a) => a.id === (input as { id: string }).id)!;
-      const content = m.kind === 'doc' ? '# Retry\n\n<script>alert(1)</script>Backoff' : m.kind === 'whiteboard' ? '{"elements":[]}' : m.kind === 'board' ? serializeBoard(defaultBoard()) : '<p>hi</p>';
+      const content = m.kind === 'doc' ? '# Retry\n\n<script>alert(1)</script>Backoff' : m.kind === 'whiteboard' ? '{"elements":[]}' : m.kind === 'board' ? (boardContent ?? serializeBoard(defaultBoard())) : '<p>hi</p>';
       return { meta: m, content, uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
     }
     case 'scope.set':
@@ -148,14 +150,15 @@ describe('Artifacts screen', () => {
     expect(cardTitles()).toEqual(['Session lifecycle']);
   });
 
-  it('Open artifact (route with open) opens the Viewer, then drops the flag so closing stays on the grid', async () => {
+  it('Open artifact (route with open) opens the Viewer and keeps it in the route; closing goes to the grid', async () => {
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc', open: true } }, back: [], forward: [] });
     render(<ArtifactsScreen />);
     const viewer = await screen.findByRole('region', { name: /Webhook retry design \(open\)/ });
-    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true } });
     fireEvent.click(within(viewer).getByRole('button', { name: 'Artifacts' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
     expect(screen.getByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
   });
 
   it('a route with only an artifact selects its card without opening it', async () => {
@@ -207,6 +210,139 @@ describe('Artifacts screen', () => {
     expect(screen.getByRole('button', { name: 'Update from Figma' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open in Figma' }));
     expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=12-345' });
+  });
+});
+
+describe('Back and Forward step through an open artifact', () => {
+  /** The app's screen switch, reduced to Artifacts and a stand-in for any other screen. */
+  function Routed() {
+    const id = useRouter((s) => s.route.screen);
+    return id === 'artifacts' ? <ArtifactsScreen /> : <div data-testid={`screen-${id}`} />;
+  }
+  const router = () => useRouter.getState();
+  const back = () => act(() => router().goBack());
+  const forward = () => act(() => router().goForward());
+  const viewerOf = (title: string) => screen.findByRole('region', { name: new RegExp(`${title} \\(open\\)`) });
+  const noViewer = () => waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
+  const selected = async (title: RegExp) => expect((await cardOf(title)).getAttribute('aria-pressed')).toBe('true');
+
+  it('grid → open A → Back shows the grid with A selected, Forward reopens A; clicking cards adds no history', async () => {
+    render(<Routed />);
+    // Selecting cards replaces the route: no history entries.
+    fireEvent.click(await cardOf(/Session lifecycle/));
+    fireEvent.click(await cardOf(/Webhook retry design/));
+    expect(router().back).toEqual([]);
+    await screen.findByRole('heading', { name: 'Webhook retry design', level: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await viewerOf('Webhook retry design');
+    expect(router().back).toEqual([{ screen: 'artifacts', params: { artifactId: 'a-doc' } }]);
+
+    back();
+    await noViewer();
+    await selected(/Webhook retry design/);
+    expect(screen.getByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
+
+    forward();
+    await viewerOf('Webhook retry design');
+  });
+
+  it('a double-click on a card opens it as a step too', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-design' } }, back: [], forward: [] });
+    render(<Routed />);
+    const card = await cardOf(/Session lifecycle/);
+    fireEvent.click(card);
+    fireEvent.doubleClick(card);
+    await viewerOf('Session lifecycle');
+    back();
+    await noViewer();
+    await selected(/Session lifecycle/);
+    expect(router().back).toEqual([]);
+  });
+
+  it('Wall → Open artifact → Back shows the grid, a second Back the Wall', async () => {
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    render(<Routed />);
+    // A Wall tile's Open artifact (ReviewActions, openArtifactAgent).
+    act(() => router().navigate('artifacts', { artifactId: 'a-doc', open: true }));
+    await viewerOf('Webhook retry design');
+    back();
+    await noViewer();
+    await selected(/Webhook retry design/);
+    back();
+    expect(await screen.findByTestId('screen-wall')).toBeTruthy();
+    // And Forward the other way: the grid, then the open artifact.
+    forward();
+    await selected(/Webhook retry design/);
+    forward();
+    await viewerOf('Webhook retry design');
+  });
+
+  it("open A → an agent from its Agent panel (Focus) → Back shows A's Viewer open, not the grid", async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: {} }, back: [], forward: [] });
+    render(<Routed />);
+    const card = await cardOf(/Webhook retry design/);
+    fireEvent.click(card);
+    fireEvent.doubleClick(card);
+    await viewerOf('Webhook retry design');
+    act(() => router().navigate('focus', { agentId: 'ag-1' }));
+    expect(await screen.findByTestId('screen-focus')).toBeTruthy();
+
+    back();
+    await viewerOf('Webhook retry design');
+    // Back again: the grid; Forward twice: the Viewer, then Focus.
+    back();
+    await noViewer();
+    await selected(/Webhook retry design/);
+    forward();
+    await viewerOf('Webhook retry design');
+    forward();
+    expect(await screen.findByTestId('screen-focus')).toBeTruthy();
+  });
+
+  it('a board opened on a card ("On cards") → another screen → Back reopens the board on that card', async () => {
+    const board = applyBoardOps(defaultBoard(), [{ op: 'add_card', title: 'Fix login', column: 'Approved' }], { author: 'user' }).board;
+    boardContent = serializeBoard(board);
+    list.push(meta('k-board', 'Product backlog', 'board', 'oide', { entry: 'board.json' }));
+    onTestFinished(() => {
+      list.pop();
+      boardContent = null;
+    });
+    const cardId = board.cards[0]!.id;
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-design', open: true } }, back: [], forward: [] });
+    render(<Routed />);
+    // The design's On cards link (DesignCards.tsx).
+    act(() => router().navigate('artifacts', { artifactId: 'k-board', open: true, cardId }));
+    expect(await screen.findByRole('button', { name: 'Delete Fix login' })).toBeTruthy();
+    act(() => router().navigate('settings', {}));
+    await screen.findByTestId('screen-settings');
+
+    back();
+    expect(await screen.findByRole('button', { name: 'Delete Fix login' })).toBeTruthy();
+    expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'k-board', open: true, cardId } });
+    // Back from the board: its grid, then the design it was opened from.
+    back();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete Fix login' })).toBeNull());
+    await selected(/Product backlog/);
+    back();
+    await viewerOf('Main window v2');
+  });
+
+  it('a deleted artifact in history: Back lands on the grid without an error', async () => {
+    list.push(meta('a-gone', 'Old notes', 'doc', 'oide'));
+    render(<Routed />);
+    act(() => router().navigate('artifacts', { artifactId: 'a-gone', open: true }));
+    await viewerOf('Old notes');
+    act(() => router().navigate('wall'));
+    await screen.findByTestId('screen-wall');
+    list.pop();
+    invoke.mockClear();
+
+    back();
+    await screen.findByRole('tabpanel', { name: 'Artifacts' });
+    await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: {} }));
+    expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull();
+    expect(useUi.getState().toasts.filter((t) => t.level === 'error')).toEqual([]);
+    expect(invoke).not.toHaveBeenCalledWith('artifacts.get', { id: 'a-gone' });
   });
 });
 
