@@ -37,6 +37,7 @@ import {
   effectiveEdits,
   frameMessages,
   hasStructure,
+  insertAnchor,
   isAllowedStyle,
   isHtmlSrc,
   hasUnshownStructure,
@@ -86,6 +87,19 @@ export interface DesignEditingOptions {
   reload?: () => void;
   /** Read an image picked from disk as a pending asset (null: it could not be, and the user was told). */
   readImage?: (file: File) => Promise<PendingAsset | null>;
+  /** The blocks Assets lists now (a new block's name must not be taken), or null while read. */
+  blocks?: () => readonly DesignBlock[] | null;
+  /** Show the Layers panel's Assets tab (the Make a block toast's Show). */
+  onShowAssets?: () => void;
+}
+
+/** A point of the page a new element goes by (an Assets drop, a placing click): `PreviewDropPlace`. */
+export interface InsertAt {
+  zone: 'into' | 'before' | 'after' | 'end';
+  src?: string;
+  selector: string;
+  page: string;
+  instances?: number;
 }
 
 /** What an insert adds besides a fixed template: an image (picked, or one of the design's) or a block. */
@@ -94,6 +108,9 @@ export interface InsertOptions {
   /** An image of the design (Assets › Images), from its root. */
   image?: string;
   block?: DesignBlock;
+  /** Where it goes (else by the selection), and how it was chosen: dropped there or clicked. */
+  at?: InsertAt;
+  via?: 'drop' | 'click';
 }
 
 /** The element a style edit is about: its source reference when it has one, else its selector. */
@@ -135,7 +152,7 @@ export function keepDesignEdits(artifactId: string, keep: (e: PendingEdit) => bo
   store.setDesign(artifactId, { baseVersion: baseVersion ?? cur.baseVersion, steps: prune(cur.steps), redo: prune(cur.redo) });
 }
 
-export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage }: DesignEditingOptions) {
+export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage, blocks, onShowAssets }: DesignEditingOptions) {
   const draft = useArtifactDrafts((s) => s.design[meta.id]);
   const steps = draft?.steps;
   const split = useMemo(() => (steps ? splitEdits(steps) : { save: EMPTY, ask: EMPTY }), [steps]);
@@ -161,8 +178,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   }, [meta.id, savedVersion, reactSrc, sourceKey]);
   const info = source?.key === sourceKey ? source.info : null;
 
-  const live = useRef({ selection, page, map, blocked, savedVersion, info, reload, readImage });
-  live.current = { selection, page, map, blocked, savedVersion, info, reload, readImage };
+  const live = useRef({ selection, page, map, blocked, savedVersion, info, reload, readImage, blocks, onShowAssets });
+  live.current = { selection, page, map, blocked, savedVersion, info, reload, readImage, blocks, onShowAssets };
   // Undo discard brought edits back: load the page again, which plays them (onPickerReady).
   const restores = useArtifactDrafts((s) => s.restores[meta.id] ?? 0);
   const seenRestores = useRef(restores);
@@ -307,9 +324,10 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   );
 
   /**
-   * Insert (the toolbar's tools, F / T, Assets): a fixed template, an image or a block's copy, inside
-   * the selection (last) when it can hold elements, else after it; at the end of the page with nothing
-   * selected. Returns the edit, or null when nothing can be edited now.
+   * Insert (the toolbar's tools, F / T, Assets): a fixed template, an image or a block's copy, where
+   * `opts.at` says (an Assets drop, a placing click: inside, before or after the element there), else
+   * inside the selection (last) when it can hold elements, else after it; at the end of the page with
+   * nothing selected. Returns the edit, or null when nothing can be edited now.
    */
   const onInsert = useCallback(
     (what: InsertWhat, opts: InsertOptions = {}): PendingEdit | null => {
@@ -319,18 +337,31 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
         return null;
       }
       const sel = cur.selection;
-      const pageNow = sel?.page || cur.page || meta.entry;
-      const react = isReactSrc(sel?.src) || /\.(?:jsx|tsx)$/i.test(meta.entry);
-      const anchor = sel ? (sel.src ?? '') : undefined;
-      const place: Pick<InsertOp, 'intoSrc' | 'afterSrc' | 'page'> = !sel ? { page: pageNow } : sel.container ? { intoSrc: anchor! } : { afterSrc: anchor! };
+      const at = opts.at;
+      const pageNow = (at ? at.page : sel?.page) || cur.page || meta.entry;
+      // The element it goes by: the one at the point, else the selection (none: the end of the page).
+      const by = at ? (at.zone === 'end' ? null : { src: at.src, selector: at.selector, instances: at.instances ?? 1 }) : sel ? { src: sel.src, selector: sel.selector, instances: sel.instances ?? 1 } : null;
+      const react = isReactSrc(by?.src) || /\.(?:jsx|tsx)$/i.test(meta.entry);
+      const anchor = by ? (by.src ?? '') : undefined;
+      const place: Pick<InsertOp, 'intoSrc' | 'afterSrc' | 'beforeSrc' | 'page'> = !by
+        ? { page: pageNow }
+        : at
+          ? at.zone === 'into'
+            ? { intoSrc: anchor! }
+            : at.zone === 'before'
+              ? { beforeSrc: anchor! }
+              : { afterSrc: anchor! }
+          : sel!.container
+            ? { intoSrc: anchor! }
+            : { afterSrc: anchor! };
       const html = what === 'block' ? undefined : what === 'image' ? designImageHtml(opts.asset?.path ?? opts.image ?? '', '') : templateOf(what as DesignInsertTemplate);
       const on = cur.map === 'on';
       // Main writes HTML pages, and a template into a React element (one, not a list) whose children are static.
       const writable =
         on &&
         (react
-          ? what !== 'image' && what !== 'block' && isReactSrc(place.intoSrc) && (sel?.instances ?? 1) === 1
-          : sel
+          ? what !== 'image' && what !== 'block' && isReactSrc(place.intoSrc) && (by?.instances ?? 1) === 1
+          : by
             ? isHtmlSrc(anchor)
             : /\.html?$/i.test(pageNow));
       const id = newId();
@@ -347,7 +378,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       const edit: PendingEdit = {
         ...(anchor ? { src: anchor } : {}),
         writable,
-        selector: sel?.selector ?? 'body',
+        selector: by?.selector ?? 'body',
         page: pageNow,
         kind: 'structure',
         prop: 'insert',
@@ -358,7 +389,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       const m = writable ? structureMessage(edit, true) : null;
       if (m) post(m);
       record([edit]);
-      trackDesignInsert(what);
+      trackDesignInsert(what, at ? (opts.via ?? 'drop') : sel ? 'selection' : 'end');
       if (what === 'image' && writable && !react) setAltFor(`${fileOfInsert(structure)}:${id}`);
       if (!writable) toast(react && (what === 'image' || what === 'block') ? 'Added as a request for the agent: images and blocks go into a React design through its agent. Send it with Ask the agent.' : 'Added as a request for the agent: this place is not written in the page\'s HTML. Send it with Ask the agent.', 'info');
       return edit;
@@ -406,23 +437,51 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [record],
   );
 
-  /** Make a block (or, with '', stop being one): `data-oide-block` on the selection. */
-  const onMakeBlock = useCallback(
-    (name: string) => {
-      const sel = live.current.selection;
-      if (!sel?.src || !isHtmlSrc(sel.src)) return;
+  /**
+   * Name a block (or, with '', stop it being one): `data-oide-block` on an element by its source. A
+   * name another block has is refused with a warning. Returns whether the edit was made.
+   */
+  const blockEdit = useCallback(
+    (target: { src: string; selector: string; page: string }, name: string, track: 'make_block' | 'rename_block' | 'unblock'): boolean => {
+      if (!isHtmlSrc(target.src)) return false;
       if (live.current.blocked) {
         toast(live.current.blocked, 'info');
-        return;
+        return false;
       }
-      const clean = name.replace(/[\r\n<>]/g, ' ').trim().slice(0, 100);
-      const edit: PendingEdit = { src: sel.src, writable: live.current.map === 'on', selector: sel.selector, page: sel.page, kind: 'structure', prop: 'block', value: '', section: 'insert', structure: { op: 'block', name: clean } };
+      const clean = cleanBlockName(name);
+      const other = clean ? blockNameTaken(live.current.blocks?.() ?? null, clean, target.src) : undefined;
+      if (other) {
+        toast(`“${clean}” is already a block (on ${other.file}). Choose another name.`, 'warning');
+        return false;
+      }
+      const edit: PendingEdit = { src: target.src, writable: live.current.map === 'on' || track !== 'make_block', selector: target.selector, page: target.page, kind: 'structure', prop: 'block', value: '', section: 'insert', structure: { op: 'block', name: clean } };
       const m = edit.writable ? structureMessage(edit, true) : null;
       if (m) post(m);
       record([edit]);
-      if (clean) trackDesignInsert('make_block');
+      trackDesignInsert(track);
+      if (track === 'make_block') {
+        const show = live.current.onShowAssets;
+        toast(`Added “${clean}” to Assets.`, 'success', show ? { action: { label: 'Show', run: show } } : {});
+      }
+      return true;
     },
     [post, record],
+  );
+
+  /** Make a block (or, with '', stop being one): `data-oide-block` on the selection. */
+  const onMakeBlock = useCallback(
+    (name: string): boolean => {
+      const sel = live.current.selection;
+      if (!sel?.src || !isHtmlSrc(sel.src)) return false;
+      return blockEdit({ src: sel.src, selector: sel.selector, page: sel.page }, name, name.trim() ? 'make_block' : 'unblock');
+    },
+    [blockEdit],
+  );
+
+  /** Assets › a block's menu: Rename (a new name) or Stop being a block (''), on whichever page it is. */
+  const onBlock = useCallback(
+    (block: DesignBlock, name: string): boolean => blockEdit({ src: block.src, selector: `${block.tag}[data-oide-block="${block.name.replace(/["\\]/g, '')}"]`, page: block.file }, name, name.trim() ? 'rename_block' : 'unblock'),
+    [blockEdit],
   );
 
   /** The classes the chips show now (set below), for an added class to replace its group's. */
@@ -624,7 +683,9 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     ...(classes ? { classes: { ...classes, onChange: onClass } } : {}),
     ...(reactSrc && info?.text === 'expression' && selection?.textOnly ? { textNote: 'Its text is written as code, so a text edit goes to the agent as a request.' } : {}),
     ...(img ? { image: { alt, onAlt, onReplace: (file: File) => void replaceWith(file), autoFocus: !!img.src && img.src === altFor } } : {}),
-    ...(selection?.src && isHtmlSrc(selection.src) && map === 'on' ? { block: { name: selection.block ?? '', onMake: onMakeBlock } } : {}),
+    ...(selection?.src && isHtmlSrc(selection.src) && map === 'on'
+      ? { block: { name: selection.block ?? '', onMake: onMakeBlock, taken: (name: string) => blockNameTaken(live.current.blocks?.() ?? null, cleanBlockName(name), selection.src!)?.file ?? null } }
+      : {}),
     onStyle,
     fonts,
     swatches,
@@ -642,11 +703,21 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onRevert: revert,
     onPick: pick,
   };
-  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onStructures, onTargets, onInsert, onReplaceImage, onMakeBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onStructures, onTargets, onInsert, onReplaceImage, onMakeBlock, onBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+}
+
+/** A block name as it is written (`data-oide-block`): one line, no angle brackets, at most 100 characters. */
+export const cleanBlockName = (name: string): string => name.replace(/[\r\n<>]/g, ' ').trim().slice(0, 100);
+
+/** Another block (not `src`) with this name (case-insensitive), if any. */
+export function blockNameTaken(blocks: readonly DesignBlock[] | null, name: string, src: string): DesignBlock | undefined {
+  const n = name.trim().toLowerCase();
+  if (!n || !blocks) return undefined;
+  return blocks.find((b) => b.src !== src && b.name.trim().toLowerCase() === n);
 }
 
 /** The file an insert goes into (its page, or its anchor's file). */
 function fileOfInsert(s: InsertOp): string {
-  const anchor = s.intoSrc ?? s.afterSrc;
+  const anchor = insertAnchor(s);
   return s.page ?? (anchor ? anchor.replace(/:[^:]*$/, '') : '');
 }

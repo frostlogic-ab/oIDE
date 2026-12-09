@@ -32,7 +32,8 @@ export interface ArtifactFileState {
   error: string | null;
   notice: OtherVersion | null;
   conflict: OtherVersion | null;
-  save: () => Promise<void>;
+  /** True when the file was saved (false: nothing to save, or it failed and says why). */
+  save: () => Promise<boolean>;
   takeTheirs: () => void;
   dismissNotice: () => void;
 }
@@ -124,8 +125,8 @@ export function useArtifactFile(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
 
-  const save = async () => {
-    if (!path || !base || !dirty || saving) return;
+  const save = async (): Promise<boolean> => {
+    if (!path || !base || !dirty || saving) return false;
     const data = draft;
     const over = conflict;
     setSaving(true);
@@ -142,6 +143,7 @@ export function useArtifactFile(opts: {
       setConflict(null);
       setNotice(null);
       onSaved(next);
+      return true;
     } catch (err) {
       if (ipcErrorCode(err) === 'conflict') {
         try {
@@ -152,6 +154,7 @@ export function useArtifactFile(opts: {
           setError(ipcErrorMessage(err));
         }
       } else setError(ipcErrorMessage(err));
+      return false;
     } finally {
       setSaving(false);
     }

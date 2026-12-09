@@ -132,8 +132,9 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
       onKeyDown={onMenuKey}
       style={portal ? pos : undefined}
       className={cn(
-        // Long menus (a project's run scripts) scroll instead of running off the window.
-        'z-40 min-w-[180px] max-h-[min(70vh,480px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
+        // Long menus (a project's run scripts) scroll instead of running off the window. As wide as its
+        // longest item (the popup sits on a narrow trigger, which would otherwise squeeze it to min-w).
+        'z-40 w-max min-w-[180px] max-w-[min(28rem,90vw)] max-h-[min(70vh,480px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
         portal ? 'fixed' : cn('absolute', side === 'top' ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]', align === 'end' ? 'right-0' : 'left-0'),
       )}
     >
@@ -155,7 +156,8 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
             it.onSelect();
           }}
           className={cn(
-            'w-full flex items-center gap-2 h-8 px-3 border-0 text-left text-[12.5px] disabled:opacity-50',
+            // min-h: a label that still wraps (at the max width) grows its row instead of overlapping the next.
+            'w-full flex items-center gap-2 min-h-8 py-1 px-3 border-0 text-left text-[12.5px] disabled:opacity-50',
             i === active ? 'bg-selected' : 'bg-transparent',
             it.danger ? 'text-bad' : 'text-ink',
           )}
@@ -166,7 +168,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
             it.icon && <Icon name={it.icon} size={14} className="text-ink-3" />
           )}
           <span className="flex-1">{it.label}</span>
-          {it.hint && <span className="text-ink-3 text-[11px]">{it.hint}</span>}
+          {it.hint && <span className="shrink-0 whitespace-nowrap text-ink-3 text-[11px]">{it.hint}</span>}
         </button>
       ))}
     </div>

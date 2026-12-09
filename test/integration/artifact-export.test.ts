@@ -77,12 +77,12 @@ describe('artifacts.export', () => {
     expect(pickSavePath).not.toHaveBeenCalled();
     expect(existsSync(elsewhere)).toBe(false);
 
-    expect(await h.call('artifacts.export', { id: art.id, format: 'png', width: 768, height: 900 })).toEqual({ status: 'saved', name: 'chosen.png' });
+    expect(await h.call('artifacts.export', { id: art.id, format: 'png', width: 768, height: 900 })).toEqual({ status: 'saved', name: 'chosen.png', path: chosen });
     expect(readFileSync(chosen)).toEqual(PNG);
     expect(readdirSync(dir)).toEqual(['chosen.png']);
     expect(pickSavePath).toHaveBeenCalledWith(expect.objectContaining({ defaultName: `${art.slug}.png`, filters: [{ name: 'PNG image', extensions: ['png'] }] }));
     // Main built the URL from the artifact: its own entry, at the preview's size.
-    expect(render).toHaveBeenCalledWith({ url: `oide-artifact://${art.id}/index.html`, width: 768, height: 900, fullPage: false, as: 'png' });
+    expect(render).toHaveBeenCalledWith({ url: `oide-artifact://${art.id}/index.html`, width: 768, height: 900, fullPage: false, as: 'png', scale: 1 });
   });
 
   it('cancelled dialog: nothing rendered or written', async () => {
@@ -101,9 +101,9 @@ describe('artifacts.export', () => {
     const art = await design(h);
     await h.call('artifacts.writeFiles', { id: art.id, files: [{ path: 'pages/about.html', encoding: 'utf8', data: '<h1>About</h1>' }] });
     // The dialog's name without an extension gets one.
-    expect(await h.call('artifacts.export', { id: art.id, format: 'pdf', fullPage: true, page: 'pages/about.html' })).toEqual({ status: 'saved', name: 'pricing.pdf' });
+    expect(await h.call('artifacts.export', { id: art.id, format: 'pdf', fullPage: true, page: 'pages/about.html' })).toEqual({ status: 'saved', name: 'pricing.pdf', path: join(dir, 'pricing.pdf') });
     expect(readFileSync(join(dir, 'pricing.pdf'))).toEqual(PDF);
-    expect(render).toHaveBeenCalledWith({ url: `oide-artifact://${art.id}/pages/about.html`, width: 1280, height: 800, fullPage: true, as: 'pdf' });
+    expect(render).toHaveBeenCalledWith({ url: `oide-artifact://${art.id}/pages/about.html`, width: 1280, height: 800, fullPage: true, as: 'pdf', scale: 1 });
     // A page that is not a file of the design, or not a page, is refused before anything renders.
     render.mockClear();
     expect(await h.fails('artifacts.export', { id: art.id, format: 'pdf', page: 'pages/none.html' })).toBe('invalid_input');
@@ -137,7 +137,7 @@ describe('artifacts.export', () => {
     const h = await harness({ exportArtifactPage: render });
     const art = await design(h);
     expect(await h.call('artifacts.export', { id: art.id, format: 'png', width: 640, height: 480 })).toEqual({ status: 'download', name: `${art.slug}.png`, mime: 'image/png', data: PNG.toString('base64') });
-    expect(render).toHaveBeenLastCalledWith({ url: `oide-artifact://${art.id}/index.html`, width: 640, height: 480, fullPage: false, as: 'png' });
+    expect(render).toHaveBeenLastCalledWith({ url: `oide-artifact://${art.id}/index.html`, width: 640, height: 480, fullPage: false, as: 'png', scale: 1 });
     expect(await h.call('artifacts.export', { id: art.id, format: 'pdf', fullPage: true })).toEqual({ status: 'download', name: `${art.slug}.pdf`, mime: 'application/pdf', data: PDF.toString('base64') });
     // No clipboard on a server.
     expect(await h.fails('artifacts.export', { id: art.id, format: 'clipboard' })).toBe('unavailable');
@@ -155,7 +155,7 @@ describe('artifacts.export', () => {
     mkdirSync(join(parent, art.slug));
     writeFileSync(join(parent, art.slug, 'index.html'), 'mine');
 
-    expect(await h.call('artifacts.export', { id: art.id, format: 'files' })).toEqual({ status: 'saved', name: `${art.slug} (2)`, files: 3 });
+    expect(await h.call('artifacts.export', { id: art.id, format: 'files' })).toEqual({ status: 'saved', name: `${art.slug} (2)`, path: join(parent, `${art.slug} (2)`), files: 3 });
     expect(readFileSync(join(parent, art.slug, 'index.html'), 'utf8')).toBe('mine');
     expect(readdirSync(join(parent, art.slug))).toEqual(['index.html']);
     const dest = join(parent, `${art.slug} (2)`);
@@ -166,5 +166,43 @@ describe('artifacts.export', () => {
     // Again: the next free name, both earlier folders as they were.
     expect(await h.call('artifacts.export', { id: art.id, format: 'files' })).toMatchObject({ status: 'saved', name: `${art.slug} (3)`, files: 3 });
     expect(readdirSync(parent).sort()).toEqual([art.slug, `${art.slug} (2)`, `${art.slug} (3)`].sort());
+  });
+
+  it('PNG at 2× of the page Preview shows: the scale goes to the render, a PDF ignores it, a variation names the file', async () => {
+    const dir = out();
+    const render = vi.fn(async (req: ExportRenderRequest) => ({ ok: true as const, data: req.as === 'pdf' ? PDF : PNG }));
+    const pickSavePath = vi.fn(async (o: { defaultName: string }) => join(dir, o.defaultName));
+    const h = await harness({ exportArtifactPage: render, pickSavePath });
+    const art = await design(h);
+    await h.call('artifacts.writeFiles', { id: art.id, files: [{ path: 'variants/b/index.html', encoding: 'utf8', data: '<h1>B</h1>' }] });
+    expect(await h.call('artifacts.export', { id: art.id, format: 'png', width: 800, height: 600, scale: 2, page: 'variants/b/index.html' })).toEqual({ status: 'saved', name: `${art.slug}-b.png`, path: join(dir, `${art.slug}-b.png`) });
+    expect(render).toHaveBeenLastCalledWith({ url: `oide-artifact://${art.id}/variants/b/index.html`, width: 800, height: 600, fullPage: false, as: 'png', scale: 2 });
+    await h.call('artifacts.export', { id: art.id, format: 'pdf', scale: 2, page: 'variants/b/index.html' });
+    expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ as: 'pdf', scale: 1 }));
+    // Only 1× and 2×.
+    expect(await h.fails('artifacts.export', { id: art.id, format: 'png', scale: 3 } as never)).toBe('invalid_input');
+  });
+
+  it('Show in folder opens only what an export of this session wrote', async () => {
+    const dir = out();
+    const chosen = join(dir, 'shot.png');
+    const revealPath = vi.fn();
+    const h = await harness({ exportArtifactPage: async () => ({ ok: true as const, data: PNG }), pickSavePath: async () => chosen, revealPath });
+    const art = await design(h);
+    expect(await h.fails('artifacts.revealExport', { path: chosen })).toBe('forbidden_path');
+    const saved = await h.call('artifacts.export', { id: art.id, format: 'png' });
+    expect(saved).toMatchObject({ status: 'saved', path: chosen });
+    expect(await h.call('artifacts.revealExport', { path: chosen })).toEqual({ ok: true });
+    expect(revealPath).toHaveBeenCalledWith(chosen);
+    // Anything else (next to it, relative, the folder it is in) is refused.
+    expect(await h.fails('artifacts.revealExport', { path: join(dir, 'other.png') })).toBe('forbidden_path');
+    expect(await h.fails('artifacts.revealExport', { path: 'shot.png' })).toBe('forbidden_path');
+    expect(await h.fails('artifacts.revealExport', { path: dir })).toBe('forbidden_path');
+    expect(revealPath).toHaveBeenCalledTimes(1);
+  });
+
+  it('Show in folder is unavailable without a file manager (web mode)', async () => {
+    const h = await harness();
+    expect(await h.fails('artifacts.revealExport', { path: join(out(), 'x.png') })).toBe('unavailable');
   });
 });
