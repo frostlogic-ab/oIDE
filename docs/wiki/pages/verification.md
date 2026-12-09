@@ -643,6 +643,38 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 **No evidence, no Verified.** If nothing produced evidence (no checks declared, and the reviewer off or
 unable to start), the gate clears its state and the ordinary "ready for review" notice fires.
 
+### Pre-flight: conflicts with main before the checks
+
+For work that lands on its own (`GitService.landsOnItsOwn`: the project lands Verified work without a person,
+and the agent is an Autopilot agent or linked to a card on a board with Autopilot on,
+[ADR 0038](../../adr/0038-landing-policy.md#amendment-2026-12-09-work-that-lands-on-its-own-never-waits-on-conflicts)),
+every gate pass first looks at what the branch lands on (`VerificationService.preflight`, before step 1). Without it, a
+branch submitted behind main and in conflict with it paid for the full checks and a reviewer turn on code that had to
+change anyway, waited Verified, conflicted at landing and went round again.
+
+- **The look** is read-only and cheap: `GitService.baseConflictPreflight(agentId)` asks whether HEAD is behind what the
+  branch lands on (`landsOn`: `origin/<base>` through a pull request, else the local `<base>`) and, when it is, whether
+  `git merge-tree --write-tree` predicts conflicts. It returns `{ behind, conflicts, files }` (and the binary and
+  submodule paths, the target and HEAD). Nothing in the worktree is touched.
+- **Conflicts predicted**: no check command runs and no reviewer starts. `GitService.preflightConflicts` sets "Conflicts
+  with main" (`baseConflict`) and the gate sends it to the agent as this gate's round (`fixing: conflicts`, reason
+  `CONFLICTS_NOTE`, Ask to resolve › keep-current), counted against `maxRounds` like any send-back (`mayAsk`: the bound,
+  a plan limit and a blocked resume hand it over instead, with "Conflicts with main" left for a person). The agent's
+  next submit runs the gate again from the pre-flight; ending its turn without one hands the work over. The card gets
+  one line: "Conflicts with main before checks: sent to the agent".
+- **Every conflicted hunk only added lines** on both sides and Settings › Projects › Resolve conflicts where both sides
+  only added lines is on (`keepBoth`): oIDE keeps both first (`keepBothInBranch`, in the agent's push queue, HEAD
+  unchanged and nothing uncommitted), Review says "Resolved by oIDE: kept both sides", and the pass goes on to the
+  checks on the merged tree with no agent turn.
+- **Behind but clean, or current**: unchanged. The checks run as before; Keep branches current merges main in when it
+  is on, landing does otherwise.
+- **The pre-flight cannot tell** (an unknown ref, git older than 2.38): never a failed gate. The checks run as before
+  and the debug log notes it.
+- Work that does not land on its own (landing Manual, or no Autopilot) has no pre-flight.
+
+Telemetry: `gate_preflight { outcome: clean | behind_clean | conflicts_sent | kept_both | error }` once per pass that
+looked ([telemetry](telemetry.md)).
+
 ### What the builder is told: the gate runs the checks, not the builder
 
 Without this, every card paid for the full suite twice: the builder ran `pnpm typecheck`, `pnpm lint`,
@@ -1162,7 +1194,8 @@ A gate that ends Verified with only main merged in since the work was last Verif
 "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4". A re-verify on
 its own posts one line when main was merged in ("Main merged in …") or when it did not end Verified
 ("Checked again after the work changed · <outcome>"); Verified again after a person's edit adds nothing. The card panel
-pins the latest of these gate lines above the comments.
+pins the latest of these gate lines above the comments. A [pre-flight](#pre-flight-conflicts-with-main-before-the-checks)
+that sends the conflicts with main before the checks posts "Conflicts with main before checks: sent to the agent".
 
 ### UI
 
@@ -1282,6 +1315,7 @@ rerun by their failing test files only. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 `review_design_compare_opened { mode }` when a person compares a screenshot with the linked design.
+`gate_preflight { outcome }` per pass of work that lands on its own ([pre-flight](#pre-flight-conflicts-with-main-before-the-checks)).
 
 ### Flow numbers
 

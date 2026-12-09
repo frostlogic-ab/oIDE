@@ -291,6 +291,21 @@ export type KeepCurrentOutcome = 'merged' | 'conflicts' | 'current' | 'behind' |
 export type BaseConflictSend = boolean | 'off' | BaseConflictHeldReason;
 
 /**
+ * The gate's pre-flight (`baseConflictPreflight`): whether HEAD is behind what the branch lands on, and whether
+ * merging that in would conflict (`git merge-tree`, nothing touched). `files` are the conflicted paths.
+ */
+export interface BaseConflictPreflight {
+  behind: boolean;
+  conflicts: boolean;
+  files: string[];
+  binary: string[];
+  submodules: string[];
+  /** What the branch lands on and the HEAD the prediction was made on (empty when not behind). */
+  target?: { ref: string; sha: string };
+  head?: string;
+}
+
+/**
  * Work that lands on its own (ADR 0038 amendment 2026-12-09): its project lands Verified work without a person
  * (How work lands is Merge into main, or Pull request with the forge's auto-merge on) and the agent is an
  * Autopilot agent or is linked to a card on a board with Autopilot on (`onAutopilotBoard`). For such an agent a
@@ -1453,11 +1468,12 @@ export class GitService {
     worktree: string,
     head: string,
     target: { ref: string; sha: string },
-    hooks: { still(): boolean },
+    hooks: { still(): boolean; ready?(now: AgentSummary): boolean },
   ): Promise<KeepCurrentOutcome | 'needs_agent'> {
     return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome | 'needs_agent'> => {
       const now = this.o.agents.get(a.id);
-      if (this.closed || !now || !this.waitingToLand(now) || !hooks.still() || !this.keepBothOn(now.projectId)) return 'skipped';
+      // The gate's pre-flight holds the agent itself (its own `ready`); keep-current wants it waiting to land.
+      if (this.closed || !now || !(hooks.ready ?? ((x: AgentSummary) => this.waitingToLand(x)))(now) || !hooks.still() || !this.keepBothOn(now.projectId)) return 'skipped';
       if ((await new Git({ cwd: worktree }).revParse('HEAD')) !== head || (await this.hasLocalChanges(worktree))) return 'skipped';
       const r = await this.mergeKeepingBoth(now, worktree, target.sha, target.ref);
       if (r.outcome === 'needs_agent') return 'needs_agent';
@@ -1470,6 +1486,55 @@ export class GitService {
       } catch {}
       return 'merged';
     });
+  }
+
+  // ---------------------------------------------------------------- gate pre-flight
+
+  /**
+   * The verification gate's pre-flight (verification.md, "Pre-flight"), read-only: is the agent's HEAD behind
+   * what its branch lands on (`landsOn`), and would merging that in conflict (`git merge-tree`, no checkout
+   * touched)? Undefined when there is nothing to look at (not a branch agent in a worktree of its own, an
+   * untrusted project, nothing it lands on). Throws when git cannot tell (an unknown ref, git older than 2.38):
+   * the gate then runs its checks as before.
+   */
+  async baseConflictPreflight(agentId: string): Promise<BaseConflictPreflight | undefined> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.branch || !a.worktreePath || !a.baseRef) return undefined;
+    const p = this.o.projects.get(a.projectId);
+    if (!p?.trusted || samePath(a.worktreePath, p.path) || !existsSync(a.worktreePath)) return undefined;
+    const target = await this.landsOn(a, p);
+    if (!target) return undefined;
+    const git = new Git({ cwd: a.worktreePath });
+    const head = await git.revParse('HEAD');
+    if (!head) throw new Error('HEAD could not be read');
+    const none = { conflicts: false, files: [], binary: [], submodules: [] };
+    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return { behind: false, ...none };
+    const f = await this.mergeTree(git, head, target.sha);
+    if (!f) throw new Error('git merge-tree could not predict the merge');
+    return { behind: true, ...f, files: f.files.slice(0, 1000), target: { ref: target.ref, sha: target.sha }, head };
+  }
+
+  /**
+   * The pre-flight predicted conflicts (`pf`): where every conflicted hunk only added lines on both sides and
+   * Resolve conflicts where both sides only added lines is on, keep both now (`keepBothInBranch`, in the agent's
+   * push queue, HEAD unchanged and nothing uncommitted): `kept_both`, and the gate runs its checks on the merged
+   * tree. Otherwise "Conflicts with main" (`baseConflict`) is set for the gate to send (`askToResolve`
+   * 'keep-current'): `needs_agent`. Nothing is sent here.
+   */
+  async preflightConflicts(agentId: string, pf: BaseConflictPreflight): Promise<'kept_both' | 'needs_agent'> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !pf.target || !pf.head) throw new Error('nothing to resolve');
+    const target = pf.target;
+    if (this.keepBothOn(a.projectId)) {
+      if (pf.binary.length || pf.submodules.length) this.trackKeepBoth('needs_agent', 0);
+      else {
+        const r = await this.keepBothInBranch(a, a.worktreePath, pf.head, target, { still: () => !this.closed, ready: (now) => !now.archived && KEEP_CURRENT_FROM.has(now.status) });
+        if (r === 'merged') return 'kept_both';
+      }
+    }
+    this.o.agents.setBaseConflict?.(agentId, { target: target.ref, targetSha: target.sha, files: pf.files.slice(0, 1000), binary: pf.binary, submodules: pf.submodules, at: Date.now() });
+    this.noteConflicts(a.projectId, pf.files, false);
+    return 'needs_agent';
   }
 
   /**
