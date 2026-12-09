@@ -439,8 +439,11 @@ first-time dialog, whatever the answer; that dialog's text points at "Ready"); C
 **The Accounts picker** (`components/AutopilotPoolPicker.tsx`, also in Settings › Agents › Autopilot): a checkbox
 per Claude Code account (label, then "Claude Code · 42% used" or "signed out"), Codex and Antigravity (only those
 found), and a radio group How Autopilot picks: Spawn's default, Round robin, Least usage. With fewer than two
-checked the last two are disabled (and the strategy goes back to Spawn's default), and the last checked
-member is disabled ("At least one stays checked."). Each change saves `{ agents: { autopilot: { pool, pick } } }`
+checked the last two are disabled (unchecking down to one goes back to Spawn's default), and the last
+checked member is disabled ("At least one stays checked."). It shows the saved strategy as it is, like the
+station: when a pool lost members on its own (accounts removed, CLIs no longer found) down to one, Round robin
+or Least usage stays selected but disabled, with **Use Spawn's default**, which saves the one left and
+Spawn's default. So a Missing pool that fell back can always be cleared from the station or from Settings. Each change saves `{ agents: { autopilot: { pool, pick } } }`
 at once (local settings, so it survives a restart); the pool is in candidate order, the order round robin walks.
 Both places read the live settings store, so a change in one shows in the other without reopening.
 

@@ -1280,6 +1280,17 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     render(<Harness />);
     await waitFor(() => expect(station('accounts').getAttribute('data-state')).toBe('missing'));
     expect(station('accounts').textContent).toContain('Round robin has no member left: the account you chose was removed in Settings › Claude Code › Accounts and Codex is no longer found.');
+
+    // Recoverable from the station: the picker shows Round robin as saved, stranded with one sign-in, and Use Spawn's default clears it.
+    fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Choose…' }));
+    const rr = within(station('accounts')).getByRole('radio', { name: /^Round robin/ }) as HTMLInputElement;
+    expect(rr.checked).toBe(true);
+    expect(rr.disabled).toBe(true);
+    expect(station('accounts').textContent).toContain('Round robin has only one of your chosen sign-ins left.');
+    fireEvent.click(within(station('accounts')).getByRole('button', { name: "Use Spawn's default" }));
+    await waitFor(() => expect(station('accounts').getAttribute('data-state')).toBe('ready'));
+    expect(settingsPatches.at(-1)).toEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'default' }], pick: 'spawn_default' } } });
+    expect(station('accounts').textContent).toContain('Claude Code · Default: the only sign-in');
   });
 
   it('checks accepted but no setup and no lockfile: the Checks station is missing and says why', async () => {

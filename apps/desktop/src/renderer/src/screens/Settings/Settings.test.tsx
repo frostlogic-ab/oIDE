@@ -211,6 +211,22 @@ describe('Settings screen', () => {
     }
   });
 
+  it("Accounts Autopilot uses: a pool reduced to one sign-in on its own shows its saved strategy, as the station does, and Use Spawn's default saves", async () => {
+    // Round robin over Work and Codex; Codex is no longer found.
+    current = Settings.parse({ ...current, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }] }, agents: { ...current.agents, autopilot: { ...current.agents.autopilot, pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work01' }, { provider: 'codex' }] } } });
+    useSettings.setState({ settings: current });
+    open('agents');
+    const pool = within(screen.getByTestId('autopilot-pool'));
+    const rr = pool.getByRole('radio', { name: /^Round robin/ }) as HTMLInputElement;
+    expect(rr.checked).toBe(true);
+    expect(rr.disabled).toBe(true);
+    expect((pool.getByRole('checkbox', { name: /^Work/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(pool.getByRole('button', { name: "Use Spawn's default" }));
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'acc-work01' }], pick: 'spawn_default' } } }));
+    await waitFor(() => expect((pool.getByRole('radio', { name: /^Spawn's default/ }) as HTMLInputElement).checked).toBe(true));
+    expect(pool.queryByRole('button', { name: "Use Spawn's default" })).toBeNull();
+  });
+
   it('Budget per card: tokens in thousands, whole hours, and the hand-started switch save under agents.autopilot; out of range is refused', async () => {
     open('agents');
     const tokens = screen.getByRole('spinbutton', { name: 'Tokens per card' });

@@ -238,7 +238,7 @@ export function accountsStation(settings: Settings, info: PoolInfo): Station {
         ...base,
         state: 'missing',
         text: `${PICK_LABELS[pick]} has no member left: ${listing(why)}.`,
-        detail: `Autopilot falls back to Spawn's default${spawnDefault ? `: ${candidateName(spawnDefault)}` : ''}. Choose again.`,
+        detail: `Autopilot falls back to Spawn's default${spawnDefault ? `: ${candidateName(spawnDefault)}` : ''}. Choose again, or use Spawn's default.`,
         action: choose,
       };
     }

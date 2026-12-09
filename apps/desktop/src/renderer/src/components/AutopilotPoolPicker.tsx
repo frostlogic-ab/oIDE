@@ -5,8 +5,13 @@
  * settings, so a change in one place shows in the other at once.
  *
  * Saves `{ agents: { autopilot: { pool, pick } } }` on every change. At least one member stays checked
- * (the last one can't be unchecked), and Round robin and Least usage need two or more: with fewer the
- * strategy goes back to Spawn's default.
+ * (the last one can't be unchecked), and Round robin and Least usage need two or more: unchecking down to
+ * one goes back to Spawn's default.
+ *
+ * It shows the saved strategy as it is, like the Accounts station. When a pool lost members on its own
+ * (accounts removed, CLIs no longer found) down to one, Round robin or Least usage shows selected but
+ * disabled, with **Use Spawn's default**, which saves the one left and Spawn's default, so a fallen-back
+ * pool can always be cleared from here.
  */
 import { useId } from 'react';
 import { AUTOPILOT_PICKS, poolMemberKey, spawnDefaultMember, type AutopilotPick, type Settings } from '@oide/protocol';
@@ -35,7 +40,9 @@ export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: 
   const found = poolFound(info);
   const candidates = poolCandidates(settings, info);
   const checked = checkedKeys(settings, candidates, found);
-  const pick = checked.length < 2 ? 'spawn_default' : settings.agents.autopilot.pick;
+  const pick = settings.agents.autopilot.pick;
+  // A strategy saved with fewer members left than it needs (they were removed or are no longer found).
+  const stranded = pick !== 'spawn_default' && checked.length < 2;
   const spawnDefault = candidates.find((c) => c.key === poolMemberKey(spawnDefaultMember(settings, found)));
   const lastId = `${base}-last`;
   const fewId = `${base}-few`;
@@ -98,9 +105,21 @@ export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: 
             </label>
           );
         })}
-        {checked.length < 2 && (
+        {checked.length < 2 && !stranded && (
           <span id={fewId} className="text-[11.5px] text-ink-3 leading-[1.45]">
             Check two or more sign-ins for Round robin or Least usage.
+          </span>
+        )}
+        {stranded && (
+          <span id={fewId} className="flex flex-col items-start gap-1 text-[11.5px] text-warn leading-[1.45]">
+            {PICK_LABELS[pick]} has only one of your chosen sign-ins left. Check another, or use Spawn's default.
+            <button
+              type="button"
+              onClick={() => choose('spawn_default')}
+              className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px]"
+            >
+              Use Spawn's default
+            </button>
           </span>
         )}
       </fieldset>
