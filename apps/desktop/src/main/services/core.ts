@@ -1486,6 +1486,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       if (s && git.landing?.commentOnCard) void git.landing.commentOnCard(s, `Main moved (${sha.slice(0, 7)}): checking again`).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
     },
+    // Pre-flight (verification.md): work that lands on its own and conflicts with main goes back before any check runs.
+    preflight: {
+      applies: (id) => {
+        const s = agents.supervisor.get(id);
+        return !!s && git.landsOnItsOwn(s);
+      },
+      check: (id) => git.baseConflictPreflight(id),
+      resolve: (id, pf) => git.preflightConflicts(id, pf),
+      send: (id) => git.askToResolve(id, 'keep-current'),
+      onOutcome: (id, outcome) => {
+        ctx.telemetry?.service.track('gate_preflight', { outcome });
+        const s = agents.supervisor.get(id);
+        if (outcome === 'conflicts_sent' && s && git.landing?.commentOnCard) {
+          void git.landing.commentOnCard(s, 'Conflicts with main before checks: sent to the agent').catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
+        }
+      },
+    },
     // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work, or
     // gate failed work brought back when main moved, is not a submission: neither counts towards first-pass yield.
     // A gate that went on from `base-failing` ends the submit's own gate (that submit never counted), so it does.

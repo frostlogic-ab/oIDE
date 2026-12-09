@@ -669,6 +669,19 @@ export const TELEMETRY_EVENTS = {
       hunks: CountBucket,
     }),
   }),
+  gate_preflight: def({
+    from: 'main',
+    question:
+      'For work that lands on its own, how often is a submitted branch already conflicting with what it lands on when the verification gate starts (conflicts sent to the agent before any check or reviewer runs, or kept both with no agent turn), how often is it behind but clean, and how often can the pre-flight not tell?',
+    props: z.object({
+      /**
+       * `clean`: current with what it lands on. `behind_clean`: behind, merges cleanly (the checks run as before).
+       * `conflicts_sent`: the conflicts went to the agent as the gate's round. `kept_both`: both sides only added
+       * lines, kept both, then the checks ran. `error`: git could not tell (the checks ran as before).
+       */
+      outcome: z.enum(['clean', 'behind_clean', 'conflicts_sent', 'kept_both', 'error']),
+    }),
+  }),
   branch_kept_current: def({
     from: 'main',
     question:
