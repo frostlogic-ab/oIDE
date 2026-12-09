@@ -33,7 +33,7 @@ describe('mock artifacts: retrieval and files', () => {
     const added = parseBoard((await call('artifacts.get', { id: 'art-backlog' })).content).cards.filter((c) => c.createdBy === `agent:${planner.id}`);
     expect(added.length).toBe(2);
     for (const c of added) expect(c.designs).toEqual(['art-main-v2']);
-    expect((await call('artifacts.designCards', { id: 'art-main-v2' })).map((c) => c.cardTitle)).toEqual(expect.arrayContaining(added.map((c) => c.title)));
+    expect((await call('artifacts.designCards', { id: 'art-main-v2' })).cards.map((c) => c.cardTitle)).toEqual(expect.arrayContaining(added.map((c) => c.title)));
     // As main: the plan records the design's version (Changes since starts there next time), and what changed since an earlier one counts.
     const { meta } = await call('artifacts.get', { id: 'art-main-v2' });
     expect(await call('artifacts.designPlanned', { id: 'art-main-v2' })).toMatchObject({ version: meta.version, boardId: 'art-backlog' });

@@ -1077,6 +1077,41 @@ has no board ("<project> has no kanban board to plan on. Create one with New boa
 Telemetry: `board_plan_started` with `source: 'design'` and `design_since` (the default kept and the rule
 that gave it, or what the person picked instead).
 
+**Save first.** The planner reads the saved version, so unsaved edits (the entry, another open file, the
+Design panel's edits) come first. In the open view the button (and its More actions item) becomes
+**Save and plan…**, titled "Save the design first: the planner reads the saved version. Save and plan
+saves your edits, then opens the plan."; it runs the view's Save and opens the dialog once nothing is
+unsaved (a failed save shows its error and opens nothing). With a newer version to settle (the conflict
+banner) it is off: "… Settle the newer version first (Keep mine or Use theirs).". In the details pane a
+kept draft or Design panel edits turn it off: "… Open it to save or discard your edits." (`usePlanBuild(meta,
+edits?)`, `PlanBuildEdits`). **New board** (when the project has no board) follows the same rule, since it
+opens the plan too: in the open view it saves first, then creates the board and opens the dialog; in the
+details pane, or with a conflict to settle, it is off with the same reason (`createBlocked`, `createHint`).
+
+**Already on cards.** Plan the build reads the design's [On cards](kanban-boards.md#designs) before the
+dialog opens. When cards already link it, the dialog shows **Already on N cards** ("1 of 3 done, on
+<board>": the board most of them are on) under the board, with two radios and **Open the board** (opens
+that board and closes the dialog):
+
+- **Plan only what's not covered** (the default): the goal becomes "Build what the design <title> still
+  needs in this project. It is already on N cards (listed for you below): plan only what they don't
+  cover, each new card linking the design." and `artifacts.planBoard { covered: 'missing' }` makes main
+  list those cards (title, card and board id, column, done) in the brief's **Already on cards** section
+  (`boardPlanBrief({ covered })`, read with `ArtifactStore.cardsLinking`), with "never add a card that
+  repeats one".
+- **Plan the whole design again**: the usual goal, `covered: 'all'`.
+
+Picking a radio rewrites the goal (it drops the person's edits so the goal follows the choices again).
+With **Changes since** set to an earlier version, the goal stays "Update the build … plan every change
+since vN" and `covered` still lists the existing cards in the brief; with Changes since on Nothing (or
+the current version), Plan only what's not covered gives the "still needs" goal. The counts are over every card that links the design, also past the 50
+the list holds (`total`, `done`); the brief then lists the first 50 and says how many more there are.
+`covered` goes with the plan only while the design is still in the context (main lists cards only for
+the designs there): removing the design chip with Plan only what's not covered turns **Start planning**
+off with "<design> is no longer in the context, so the planner would not get the cards it is already
+on. Add it back, or choose Plan the whole design again." A failed read of the cards counts as none (the
+dialog opens as for a design on no card). Telemetry: `board_plan_started { covered: none | missing | all }`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.

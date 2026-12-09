@@ -29,6 +29,8 @@ import {
   checkPlanningOps,
   cardApprovalContent,
   cardContentHash,
+  cardColumnState,
+  type DesignCardLink,
   resolveRoles,
   BoardOpError,
   classifyDesignLink,
@@ -1105,16 +1107,17 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     },
     'artifacts.designCards': ({ id }) => {
       getArt(id);
-      const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+      const out: DesignCardLink[] = [];
       for (const a of artifacts.values()) {
         if (a.meta.kind !== 'board' || a.meta.version === 0) continue;
         try {
-          for (const c of parseBoard(a.content).cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title });
+          const board = parseBoard(a.content);
+          for (const c of board.cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title, ...cardColumnState(board, c) });
         } catch {
           // not a board that reads
         }
       }
-      return out.slice(0, 50);
+      return { cards: out.slice(0, 50), total: out.length, done: out.filter((c) => c.done).length };
     },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {
