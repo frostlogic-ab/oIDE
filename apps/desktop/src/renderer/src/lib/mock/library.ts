@@ -1060,11 +1060,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
     // No hidden window or native dialogs in the browser mock: a design export takes a moment and answers
-    // as if the user had picked the Downloads folder, so the progress and done toasts can be seen.
+    // as if the user had picked the Downloads folder, so the progress and done toasts can be seen
+    // (`?exportDelay=<ms>`, default 1200, for dev screenshots of either).
     'artifacts.export': async ({ id, format, page, scale }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'design') return fail('invalid_input', 'Only designs can be exported.');
-      await new Promise((r) => setTimeout(r, 1200));
+      const delay = Number(typeof location !== 'undefined' ? (new URLSearchParams(location.search).get('exportDelay') ?? 1200) : 0);
+      await new Promise((r) => setTimeout(r, Number.isFinite(delay) ? Math.min(delay, 30_000) : 1200));
       if (format === 'clipboard') return { status: 'copied' as const };
       const variant = page ? /^variants\/([^/]+)\//.exec(page)?.[1] ?? page.split('/').pop()!.replace(/\.[^.]+$/, '') : '';
       const base = `${a.meta.slug}${variant ? `-${variant}` : ''}`;

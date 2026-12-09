@@ -1080,7 +1080,7 @@ export function Viewer({
         open={exportAsk !== null}
         onClose={() => setExportAsk(null)}
         title="Export without your unsaved changes?"
-        description={`${unsavedNote ?? `Exports v${meta.version}`}: oIDE exports the saved version. Save first to include your edits${file.dirty ? ` to ${otherPath}` : ''}.`}
+        description={`${unsavedNote ?? `Exports v${meta.version}`}. Save first to include your edits${file.dirty ? ` to ${otherPath}` : ''}.`}
         footer={
           <>
             <Button size={32} onClick={() => setExportAsk(null)}>

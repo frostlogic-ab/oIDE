@@ -18,6 +18,11 @@ but disabled items in a closed menu, and toasted only a file name.
   artifact's origin across windows and even across runs in a test app).
 - Telemetry: `artifact_exported` gains `scale` and `page` (entry, variant, other); new
   `artifact_export_revealed`.
+- `Menu` (packages/ui) sizes its list to its longest item (it sat on a 32px trigger, so it stayed at
+  its 180px minimum and labels like "Export bold PNG at 2×" wrapped over the next row) and lets a row grow.
+- Dev screenshots: `&click` may repeat (run in order), `&menuitem=<label start>` picks a menu item,
+  `&draft=<text>` opens with unsaved entry edits, and the browser mock answers exports after
+  `?exportDelay=<ms>`.
 
 Pages: [artifacts](../pages/artifacts.md#export), [screen-artifacts](../pages/screen-artifacts.md),
-[security](../pages/security.md), [telemetry](../pages/telemetry.md).
+[security](../pages/security.md), [telemetry](../pages/telemetry.md), [design-system](../pages/design-system.md).
