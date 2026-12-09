@@ -713,6 +713,9 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const artifacts = new Map(artifactSeed.map((a) => [a.meta.id, structuredClone(a)]));
   /** The version each design was last planned from (`artifacts.designPlanned`). */
   const designPlans = new Map<string, DesignPlanned>();
+  // `?planned=<version>`: Main window v2 was last planned from that version an hour ago (Plan the build's Changes since).
+  const plannedParam = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('planned')) : 0;
+  if (Number.isInteger(plannedParam) && plannedParam > 0) designPlans.set('art-main-v2', { version: plannedParam, boardId: 'art-backlog', at: Date.now() - 3_600_000 });
   let uses = [...useSeed];
   let installed = installedSeed();
   let custom = customSeed();
