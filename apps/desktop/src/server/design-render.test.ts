@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { artifactCsp } from '../main/services/artifact-network.js';
-import { chromiumArgs, chromiumEnv, findChromium } from './chromium.js';
-import { createDesignRenderer, DESIGN_ORIGIN, designPageUrl, routeRequest, type ResolvedFile } from './design-render.js';
+import { CdpError, CdpPipe, chromiumArgs, chromiumEnv, findChromium, type launchChromium } from './chromium.js';
+import { chromiumSandboxUnusable, createDesignRenderer, DESIGN_ORIGIN, designPageUrl, routeRequest, SANDBOX_UNUSABLE_MESSAGE, type ResolvedFile } from './design-render.js';
 
 const silent = { debug() {}, warn() {}, error() {}, info() {} };
 
@@ -83,6 +84,53 @@ describe('createDesignRenderer', () => {
     expect(await render({ url: 'https://example.com/', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 })).toMatchObject({ ok: false, reason: 'refused' });
     expect(await render({ url: 'oide-artifact://a1/missing.html', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 })).toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/not a file of the design/) });
     expect(launched).toBe(0);
+  });
+});
+
+describe('a Chromium that exits at start', () => {
+  /** What Chromium 1xx writes on Ubuntu 24.04 (and in node:24-bookworm as non-root) without user namespaces. */
+  const NO_SANDBOX =
+    '[1208/120000.000000:FATAL:zygote_host_impl_linux.cc(130)] No usable sandbox! If you are running on Ubuntu 23.10+ or another Linux distro that has disabled unprivileged user namespaces with AppArmor, see https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md.\n';
+
+  /** A launcher whose Chromium writes `stderr` (in two chunks, split mid-line) and exits. */
+  const dying = (stderr: string): typeof launchChromium => async (o) => {
+    const cdp = new CdpPipe(new PassThrough(), new PassThrough());
+    const half = Math.floor(stderr.length / 2);
+    o.onStderr?.(stderr.slice(0, half));
+    o.onStderr?.(stderr.slice(half));
+    cdp.close(new CdpError('Chromium closed the connection.'));
+    return { cdp, exited: Promise.resolve(), dispose: async () => undefined };
+  };
+  const render = (launch: typeof launchChromium, warnings: unknown[][] = []) =>
+    createDesignRenderer({
+      chromiumPath: '/usr/bin/chromium',
+      noSandbox: false,
+      resolve: async () => ({ body: '<p>hi</p>', mime: 'text/html' }),
+      csp: () => artifactCsp(),
+      hosts: () => [],
+      log: { ...silent, warn: (...a: unknown[]) => void warnings.push(a) },
+      launch,
+    })({ url: 'oide-artifact://a1/index.html', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 });
+
+  it('says the sandbox is unusable and names OIDE_WEB_CHROMIUM_SANDBOX, in the outcome and the log', async () => {
+    const warnings: unknown[][] = [];
+    const out = await render(dying(NO_SANDBOX), warnings);
+    expect(out).toEqual({ ok: false, reason: 'error', message: SANDBOX_UNUSABLE_MESSAGE });
+    expect(SANDBOX_UNUSABLE_MESSAGE).toMatch(/OIDE_WEB_CHROMIUM_SANDBOX=off/);
+    expect(SANDBOX_UNUSABLE_MESSAGE).toMatch(/AppArmor/);
+    expect(warnings.map((w) => String(w[0])).join('\n')).toMatch(/no usable sandbox.*OIDE_WEB_CHROMIUM_SANDBOX=off/);
+  });
+
+  it('keeps the general message when Chromium died for another reason', async () => {
+    const out = await render(dying('[1208/120000.000000:ERROR:something_else.cc(1)] Out of memory\n'));
+    expect(out).toMatchObject({ ok: false, reason: 'error' });
+    expect(out.ok ? '' : out.message).not.toBe(SANDBOX_UNUSABLE_MESSAGE);
+  });
+
+  it('recognises the sandbox lines Chromium writes', () => {
+    expect(chromiumSandboxUnusable(NO_SANDBOX)).toBe(true);
+    expect(chromiumSandboxUnusable('[0:ERROR:zygote_host_impl_linux.cc(100)] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.')).toBe(true);
+    expect(chromiumSandboxUnusable('DevTools listening on pipe')).toBe(false);
   });
 });
 

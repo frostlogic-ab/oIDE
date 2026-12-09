@@ -18,6 +18,9 @@ import type { DesignEditDraft, EditStep } from './designEdits';
  * `design` holds the Design panel's pending direct edits per artifact (designEdits.ts): the steps
  * Undo walks back and the ones Redo brings again, on the version they were made on. They make the
  * view dirty and survive leaving the screen like a text draft (the grid shows Unsaved too).
+ * `designVars` holds the Styles tab's variable edits the same way (the value typed per `--name`), so
+ * turning Select off, selecting an element, switching to Code or closing the view never drops them.
+ * `restores` counts Undo discard per artifact: the preview loads the page again to show them.
  */
 export interface ArtifactDraft {
   /** The saved version the draft was started from. */
@@ -31,6 +34,12 @@ export interface ArtifactDraft {
   draft: string;
 }
 
+/** The Styles tab's variable edits not saved yet: the value typed per variable name, and the version they were typed on. */
+export interface VariableDraft {
+  baseVersion: number;
+  edits: Record<string, string>;
+}
+
 interface DraftState {
   drafts: Record<string, ArtifactDraft>;
   /** Design panel edits not saved yet, per artifact. */
@@ -42,6 +51,13 @@ interface DraftState {
   redoDesign: (id: string) => EditStep | undefined;
   /** Replace (or with null drop) an artifact's Design panel edits. */
   setDesign: (id: string, d: DesignEditDraft | null) => void;
+  /** Variable edits (Styles) not saved yet, per artifact. */
+  designVars: Record<string, VariableDraft>;
+  /** Replace (or with null, or no edits, drop) an artifact's variable edits. */
+  setDesignVars: (id: string, d: VariableDraft | null) => void;
+  /** Bumped by Undo discard: the preview loads its page again, which plays the edits brought back. */
+  restores: Record<string, number>;
+  bumpRestore: (id: string) => void;
   /** The artifact whose Viewer was open when the screen last unmounted (null once closed to the grid). */
   lastOpenId: string | null;
   setLastOpen: (id: string | null) => void;
@@ -55,6 +71,8 @@ interface DraftState {
 export const useArtifactDrafts = create<DraftState>((set, get) => ({
   drafts: {},
   design: {},
+  designVars: {},
+  restores: {},
   lastOpenId: null,
   pushDesign: (id, baseVersion, step) =>
     set((s) => {
@@ -83,6 +101,14 @@ export const useArtifactDrafts = create<DraftState>((set, get) => ({
       const { [id]: _gone, ...rest } = s.design;
       return { design: rest };
     }),
+  setDesignVars: (id, d) =>
+    set((s) => {
+      if (d && Object.keys(d.edits).length) return { designVars: { ...s.designVars, [id]: d } };
+      if (!(id in s.designVars)) return s;
+      const { [id]: _gone, ...rest } = s.designVars;
+      return { designVars: rest };
+    }),
+  bumpRestore: (id) => set((s) => ({ restores: { ...s.restores, [id]: (s.restores[id] ?? 0) + 1 } })),
   setLastOpen: (id) => set((s) => (s.lastOpenId === id ? s : { lastOpenId: id })),
   set: (id, d) =>
     set((s) => {
@@ -100,17 +126,21 @@ export const useArtifactDrafts = create<DraftState>((set, get) => ({
     set((s) => {
       const keep = Object.entries(s.drafts).filter(([id]) => existing.has(id));
       const keepDesign = Object.entries(s.design).filter(([id]) => existing.has(id));
-      if (keep.length === Object.keys(s.drafts).length && keepDesign.length === Object.keys(s.design).length) return s;
-      return { drafts: Object.fromEntries(keep), design: Object.fromEntries(keepDesign) };
+      const keepVars = Object.entries(s.designVars).filter(([id]) => existing.has(id));
+      if (keep.length === Object.keys(s.drafts).length && keepDesign.length === Object.keys(s.design).length && keepVars.length === Object.keys(s.designVars).length) return s;
+      return { drafts: Object.fromEntries(keep), design: Object.fromEntries(keepDesign), designVars: Object.fromEntries(keepVars) };
     }),
-  reset: () => set({ drafts: {}, design: {}, lastOpenId: null }),
+  reset: () => set({ drafts: {}, design: {}, designVars: {}, restores: {}, lastOpenId: null }),
 }));
 
-/** Whether an artifact has Design panel edits that Save would write (not only requests for the agent). */
-export const hasDesignEdits = (s: Pick<DraftState, 'design'>, id: string): boolean => (s.design[id]?.steps ?? []).some((st) => st.edits.some((e) => e.writable));
+/** Whether an artifact has variable edits (Styles) not saved yet. */
+export const hasVariableEdits = (s: Pick<DraftState, 'designVars'>, id: string): boolean => Object.keys(s.designVars[id]?.edits ?? {}).length > 0;
+
+/** Whether an artifact has Design panel edits that Save would write (not only requests for the agent): field edits or variable edits. */
+export const hasDesignEdits = (s: Pick<DraftState, 'design' | 'designVars'>, id: string): boolean => (s.design[id]?.steps ?? []).some((st) => st.edits.some((e) => e.writable)) || hasVariableEdits(s, id);
 
 /** The ids that have a draft or Design panel edits to save, sorted: a stable string to subscribe to (no re-render per keystroke). */
-export const draftIdsKey = (s: DraftState): string => [...new Set([...Object.keys(s.drafts), ...Object.keys(s.design).filter((id) => hasDesignEdits(s, id))])].sort().join(',');
+export const draftIdsKey = (s: DraftState): string => [...new Set([...Object.keys(s.drafts), ...[...Object.keys(s.design), ...Object.keys(s.designVars)].filter((id) => hasDesignEdits(s, id))])].sort().join(',');
 
 /* ------------------------------------------------------------ live preview of unsaved edits */
 

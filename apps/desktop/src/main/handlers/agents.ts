@@ -111,13 +111,26 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     const rec = live ? undefined : s.store.agents.get(agentId);
     const title = live?.title ?? rec?.summary?.title ?? rec?.title;
     if (!title) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
-    const ok = await confirmNative(ctx, {
-      title: 'Delete agent permanently',
-      message: `Delete "${safeDialogText(title, { max: 80 })}" permanently?`,
-      detail: 'Its transcript and history are deleted from oIDE, and its worktree folder too if it still exists. This cannot be undone. Commits already merged stay in your project.',
-      confirmLabel: 'Delete permanently',
-      danger: true,
-    });
+    // An artifact's conversation (Agent panel › History) has no worktree or commits: say what it loses.
+    const conversation = Boolean(live?.artifactId ?? rec?.summary?.artifactId);
+    const ok = await confirmNative(
+      ctx,
+      conversation
+        ? {
+            title: 'Delete conversation permanently',
+            message: `Delete this conversation permanently? "${safeDialogText(title, { max: 80 })}"`,
+            detail: "Its transcript is deleted from oIDE and it leaves the artifact's History. This cannot be undone. The versions it wrote stay in the artifact.",
+            confirmLabel: 'Delete permanently',
+            danger: true,
+          }
+        : {
+            title: 'Delete agent permanently',
+            message: `Delete "${safeDialogText(title, { max: 80 })}" permanently?`,
+            detail: 'Its transcript and history are deleted from oIDE, and its worktree folder too if it still exists. This cannot be undone. Commits already merged stay in your project.',
+            confirmLabel: 'Delete permanently',
+            danger: true,
+          },
+    );
     if (!ok) return { deleted: false };
     await a.deletePermanently(agentId);
     return { deleted: true };

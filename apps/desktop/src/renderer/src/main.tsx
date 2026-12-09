@@ -96,14 +96,20 @@ async function boot() {
       };
       setTimeout(tick, 100);
     }
-    // `&radio=<label>` picks that option of a radio group (a View switch, say: `&radio=Variations`) once it renders, then `&click` (dev screenshots).
-    const radio = q.get('radio');
-    if (radio) {
-      const started = Date.now();
+    // `&radio=<label>` picks that option of a radio group (a View switch, say: `&radio=Variations`) once it renders, then `&click`;
+    // several labels, comma-separated, are picked in turn (`&radio=Compare,Difference`) (dev screenshots).
+    const radios = q.get('radio')?.split(',').filter(Boolean) ?? [];
+    if (radios.length) {
+      let started = Date.now();
       const tick = () => {
-        const el = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent?.trim() === radio);
-        if (el) el.click();
-        else if (Date.now() - started < 5000) setTimeout(tick, 100);
+        const label = radios[0];
+        const el = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent?.trim() === label);
+        if (el) {
+          el.click();
+          radios.shift();
+          started = Date.now();
+          if (radios.length) setTimeout(tick, 300);
+        } else if (Date.now() - started < 5000) setTimeout(tick, 100);
       };
       setTimeout(tick, 100);
     }

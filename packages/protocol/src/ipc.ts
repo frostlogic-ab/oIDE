@@ -850,6 +850,25 @@ export const Commands = {
   /** Content of one numbered snapshot (History › view version). */
   'artifacts.readVersion': cmd(z.object({ id: Id, version: z.number().int().positive() }), z.object({ content: z.string() })),
   /**
+   * What changed in a design from version `from` to `to` (default: the current one), for a planner
+   * (screen-artifacts.md › History › What changed): the counts and the Markdown an agent reads (summary,
+   * version notes, file list, line diffs; diffs left out past the length limit, `cut`). Refused with
+   * `invalid_input` for `from` ≥ `to`, a version that is not kept, or an artifact that is not a design.
+   */
+  'artifacts.designChanges': cmd(
+    z.object({ id: Id, from: z.number().int().positive(), to: z.number().int().positive().optional() }),
+    z.object({
+      from: z.number().int().positive(),
+      to: z.number().int().positive(),
+      versions: z.number().int().nonnegative(),
+      files: z.number().int().nonnegative(),
+      added: z.number().int().nonnegative(),
+      removed: z.number().int().nonnegative(),
+      text: z.string(),
+      cut: z.boolean(),
+    }),
+  ),
+  /**
    * History > Restore: commits the full snapshot of `version` (every file, and the entry it had) as a
    * new version with the note `Restored v<n>`. `baseVersion` (the version the user was looking at)
    * refuses with code `conflict` when the artifact has moved on, like `artifacts.save`.
