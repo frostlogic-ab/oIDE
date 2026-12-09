@@ -6,7 +6,7 @@ import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
 import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_ASSET_LIMITS, DESIGN_EDIT_LIMITS } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
-import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
+import { BOARD_PLAN_LIMITS, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
@@ -1168,9 +1168,24 @@ export const Commands = {
       model: ModelSlot.optional(),
       /** Where the dialog was opened (telemetry only): the board header, or the Agent panel's empty state. */
       source: BoardPlanSource.default('header'),
+      /**
+       * Planning a design again: per design in `context`, the version to list the changes from (to its
+       * current one). At most one per design; a design that is not in `context` is refused (`invalid_input`).
+       */
+      designSince: z
+        .array(z.object({ id: Id, version: z.number().int().positive() }))
+        .max(BOARD_PLAN_LIMITS.context)
+        .refine((a) => new Set(a.map((d) => d.id)).size === a.length, 'Give at most one version per design.')
+        .optional(),
     }),
     AgentSummary,
   ),
+  /**
+   * The plan a design was last planned in (kanban-boards.md › Plan with an agent › From a design): the
+   * design's version then, the board and when; null when it was never planned. Recorded by main when
+   * `artifacts.planBoard` starts with the design in its context.
+   */
+  'artifacts.designPlanned': cmd(z.object({ id: Id }), DesignPlanned.nullable()),
   /**
    * A repo artifact's folder in its project's git checkout: whether it can be committed and how many
    * uncommitted files it has. App-data artifacts are never in a repository (`committable: false`).
