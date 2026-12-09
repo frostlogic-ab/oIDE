@@ -880,6 +880,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     plan: {
       readBoard: (id) => artifacts.readBoard(id),
       projectPath: (id) => projects.get(id)?.path,
+      designCards: (id) => artifacts.cardsLinking(id),
       designs: {
         metaOf: (id) => artifacts.metaOf(id),
         versions: (id) => artifacts.versions(id),

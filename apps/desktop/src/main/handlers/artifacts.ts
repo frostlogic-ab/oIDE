@@ -354,7 +354,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}) }),
   );
   // Plan with an agent: the board's artifact agent in planning mode, with a brief main builds (services/artifact-agent.ts).
-  router.register('artifacts.planBoard', ({ id, projectId, goal, context, attachments, mode, model, source, designSince, designSinceChoice }) =>
+  router.register('artifacts.planBoard', ({ id, projectId, goal, context, attachments, mode, model, source, designSince, designSinceChoice, covered }) =>
     s.artifactAgents.plan({
       id,
       goal,
@@ -366,6 +366,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
       ...(model ? { model } : {}),
       ...(designSince?.length ? { designSince } : {}),
       ...(designSinceChoice ? { designSinceChoice } : {}),
+      ...(covered ? { covered } : {}),
     }),
   );
   // The version a design was last planned from (Plan the build…'s starting point).

@@ -257,9 +257,28 @@ describe('ArtifactStore: designs linked to cards (kanban-boards.md › Designs)'
     const { store, p } = setup();
     const { meta, cardId } = await boardWithCard(store, p.id);
     const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
-    expect(await store.cardsLinking(design.id)).toEqual([]);
+    expect(await store.cardsLinking(design.id)).toEqual({ cards: [], total: 0, done: 0 });
     await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: design.id }], { author: 'user' });
-    expect(await store.cardsLinking(design.id)).toEqual([{ boardId: meta.id, boardTitle: 'Backlog', cardId, cardTitle: 'Build login' }]);
+    expect(await store.cardsLinking(design.id)).toEqual({ cards: [{ boardId: meta.id, boardTitle: 'Backlog', cardId, cardTitle: 'Build login', column: 'Proposed', done: false }], total: 1, done: 0 });
+  });
+
+  it('cardsLinking says where each card sits and whether it is done (the build progress)', async () => {
+    const { store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: design.id }, { op: 'move_card', cardId, column: 'Shipped' }], { author: 'user' });
+    expect(await store.cardsLinking(design.id)).toEqual({ cards: [expect.objectContaining({ cardId, column: 'Shipped', done: true })], total: 1, done: 1 });
+  });
+
+  it('cardsLinking lists at most `limit` cards but counts every one (progress past the cap)', async () => {
+    const { store, p } = setup();
+    const meta = await store.create({ title: 'Backlog', kind: 'board', projectId: p.id });
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    const added = await store.updateBoard(meta.id, Array.from({ length: 5 }, (_, i) => ({ op: 'add_card' as const, title: `Card ${i}`, designs: [design.id] })), { author: 'user' });
+    await store.updateBoard(meta.id, [{ op: 'move_card', cardId: added.results[4]!.cardId!, column: 'Shipped' }], { author: 'user' });
+    const out = await store.cardsLinking(design.id, 3);
+    expect(out.cards.map((c) => c.cardTitle)).toEqual(['Card 0', 'Card 1', 'Card 2']);
+    expect(out).toMatchObject({ total: 5, done: 1 });
   });
 
   it('a deleted design leaves a dangling link: the board still reads, other edits still save, and it can be unlinked', async () => {
