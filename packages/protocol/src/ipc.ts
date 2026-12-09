@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
@@ -1042,11 +1042,13 @@ export const Commands = {
    * A design's More actions › Export (artifacts.md › Export). Main renders the page (the entry, or `page`:
    * an HTML or SVG file of the current version) in the hidden, sandboxed window the thumbnails use, with
    * the artifact's own CSP, at `width` x `height` CSS pixels (default 1280 x 800); `fullPage` grows it to
-   * the page's height. `png` and `pdf` are written where the user says in the native save dialog main
-   * shows; `clipboard` puts the PNG on the clipboard; `files` copies every file of the current version
-   * into a new folder inside the one the user picks in the native folder dialog (an existing name gets a
-   * suffix, nothing is overwritten). The renderer never gives a path: the input is strict, so one is
-   * refused. `cancelled`: the user closed the dialog.
+   * the page's height; `scale` 2 renders a PNG (or the clipboard's) at twice the pixels, same layout. `png`
+   * and `pdf` are written where the user says in the native save dialog main shows; `clipboard` puts the
+   * PNG on the clipboard; `files` copies every file of the current version into a new folder inside the
+   * one the user picks in the native folder dialog (an existing name gets a suffix, nothing is
+   * overwritten). The renderer never gives a path: the input is strict, so one is refused. `saved` names
+   * the file or folder and gives its full `path` back, for Show in folder (`artifacts.revealExport`).
+   * `cancelled`: the user closed the dialog.
    * Web mode (ADR 0025 amendment 2026-12-08): no save dialog or clipboard on a server, so `png` and `pdf`
    * answer `download` (the file's base name, its type and its bytes as base64, at most
    * ARTIFACT_EXPORT_LIMITS.downloadBytes) for the browser to download, when the server has a headless
@@ -1061,11 +1063,12 @@ export const Commands = {
         height: z.number().int().min(ARTIFACT_EXPORT_LIMITS.minHeight).max(ARTIFACT_EXPORT_LIMITS.maxHeight).optional(),
         fullPage: z.boolean().optional(),
         page: ArtifactPath.optional(),
+        scale: ArtifactExportScale.optional(),
       })
       .strict(),
     z.discriminatedUnion('status', [
-      /** `name`: the file or folder written (its base name only); `files`: how many files went into it. */
-      z.object({ status: z.literal('saved'), name: z.string().max(260), files: z.number().int().nonnegative().optional() }),
+      /** `name`: the file or folder written (its base name); `path`: its full path; `files`: how many files went into it. */
+      z.object({ status: z.literal('saved'), name: z.string().max(260), path: z.string().max(4096).optional(), files: z.number().int().nonnegative().optional() }),
       z.object({ status: z.literal('copied') }),
       z.object({ status: z.literal('cancelled') }),
       z.object({
@@ -1079,6 +1082,12 @@ export const Commands = {
       }),
     ]),
   ),
+  /**
+   * The done toast of an export › Show in folder: the file (or folder) in the system file manager. Main
+   * accepts only a `path` an `artifacts.export` of this session wrote; anything else is `forbidden_path`.
+   * `unavailable` in web mode (no file manager of this computer from a server).
+   */
+  'artifacts.revealExport': cmd(z.object({ path: z.string().min(1).max(4096) }).strict(), Ok),
   /**
    * New artifact from a claude.ai or Figma frame link (ADR 0014, ADR 0047). Main never downloads it: it creates the artifact at version 0
    * with `retrieval.status: 'retrieving'` and starts an agent in `projectId` (queued behind Max running)

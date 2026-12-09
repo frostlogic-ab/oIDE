@@ -80,8 +80,8 @@ describe('createDesignRenderer', () => {
         throw new Error('not here');
       },
     });
-    expect(await render({ url: 'https://example.com/', width: 400, height: 300, fullPage: false, as: 'png' })).toMatchObject({ ok: false, reason: 'refused' });
-    expect(await render({ url: 'oide-artifact://a1/missing.html', width: 400, height: 300, fullPage: false, as: 'png' })).toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/not a file of the design/) });
+    expect(await render({ url: 'https://example.com/', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 })).toMatchObject({ ok: false, reason: 'refused' });
+    expect(await render({ url: 'oide-artifact://a1/missing.html', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 })).toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/not a file of the design/) });
     expect(launched).toBe(0);
   });
 });
@@ -176,10 +176,14 @@ describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
     const requested: string[] = [];
     // A CSP that allows everything, so the request routing, the dead proxy (both checked above) and
     // Chromium's own local-network rules are what stand in the way.
-    const out = await renderer(files(probe.url), requested, "sandbox allow-scripts; default-src * 'unsafe-inline'")({ url: 'oide-artifact://d1/index.html', width: 640, height: 400, fullPage: false, as: 'png' });
+    const out = await renderer(files(probe.url), requested, "sandbox allow-scripts; default-src * 'unsafe-inline'")({ url: 'oide-artifact://d1/index.html', width: 640, height: 400, fullPage: false, as: 'png', scale: 1 });
     expect(out.ok, show(out)).toBe(true);
     if (!out.ok) return;
     expect(pngSize(out.data)).toEqual({ width: 640, height: 400 });
+    // PNG at 2×: twice the pixels on each side, the same layout.
+    const x2 = await renderer(files(probe.url), [])({ url: 'oide-artifact://d1/index.html', width: 640, height: 400, fullPage: false, as: 'png', scale: 2 });
+    expect(x2.ok, show(x2)).toBe(true);
+    if (x2.ok) expect(pngSize(x2.data)).toEqual({ width: 1280, height: 800 });
     expect(requested).toContain('oide-artifact://d1/site.css');
     // The page's script ran (it asked the design origin for a file), and its loopback requests went nowhere.
     expect(requested).toContain('oide-artifact://d1/from-script.txt');
@@ -189,14 +193,14 @@ describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
   it('grows a full-page PNG to the page height, and prints a PDF', async () => {
     const probe = await probeServer();
     const render = renderer(files(probe.url, 1500), []);
-    const full = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'png' });
+    const full = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'png', scale: 1 });
     expect(full.ok, show(full)).toBe(true);
     if (full.ok) {
       const { width, height } = pngSize(full.data);
       expect(width).toBe(500);
       expect(height).toBeGreaterThan(1500);
     }
-    const pdf = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'pdf' });
+    const pdf = await render({ url: 'oide-artifact://d1/index.html', width: 500, height: 300, fullPage: true, as: 'pdf', scale: 1 });
     expect(pdf.ok, show(pdf)).toBe(true);
     if (pdf.ok) expect(pdf.data.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(probe.hits).toEqual([]);

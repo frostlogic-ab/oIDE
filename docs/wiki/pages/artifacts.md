@@ -272,8 +272,9 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
 
 - `designRules { id } → DesignRulesInfo`, `setDesignRules { id, rules | null }`, `designRulesOptions { projectId? }`:
   a design's rules ([Design rules](#design-rules)).
-- `export { id, format, width?, height?, fullPage?, page? }` (strict input: no path): a design's More actions ›
-  Export ([Export](#export)).
+- `export { id, format, width?, height?, fullPage?, page?, scale? }` (strict input: no path): a design's More
+  actions › Export ([Export](#export)). `revealExport { path }`: its done toast's Show in folder, only for a
+  path an export of this session wrote.
 
 Refusals carry their reason to the router's `observeFailure` (`artifact_import_refused`). Repo artifact
 roots are registered with `ctx.roots` like the other handlers.
@@ -616,9 +617,30 @@ Plain Node (tests) has no `snapshotPage`: designs answer `none`. Telemetry:
 ## Export
 
 A design leaves oIDE from its open view's More actions ([screen-artifacts](screen-artifacts.md)):
-**Export PNG** (the Preview's size), **Export full page PNG**, **Export PDF**, **Copy as image** and **Save
-files to a folder…**. All five are `artifacts.export { id, format: png | pdf | clipboard | files, width?,
-height?, fullPage?, page? }` (`handlers/artifacts.ts` → `services/artifact-export.ts`):
+**Export PNG** (the Preview's size), **Export PNG at 2×**, **Export full page PNG**, **Export PDF**, **Copy as
+image** and **Save files to a folder…**. All six are `artifacts.export { id, format: png | pdf | clipboard |
+files, width?, height?, fullPage?, page?, scale? }` (`handlers/artifacts.ts` → `services/artifact-export.ts`):
+
+- **The page on screen**: the Viewer sends `page` when the Preview shows another page than the entry (a
+  variation from Variations › Comment, a Canvas frame opened in Preview), and the items name it ("Export
+  bold PNG", `exportPageOf`). The default file name is `<slug>-<variation>` for a variation's page
+  (`variants/<name>/…`), else `<slug>-<file name>` (`exportBaseName`).
+- **Unsaved edits are named first**: main renders the saved version, so with unsaved edits (the entry, the
+  open file or the Design panel's) each item's hint says "Exports v7, without your unsaved changes"
+  (`unsavedExportNote`) and choosing one asks first: **Export v7**, **Cancel**, or **Save and export** (when
+  one Save covers every unsaved edit and no conflict is open; it exports only once the save went through).
+- **Progress and Show in folder**: an "Exporting <title> as PNG…" toast at once (`exportProgressMessage`;
+  sticky until the answer, as the native dialog and a render can take up to 30 s) and a spinner on the More
+  actions button. `saved` carries the file's (or folder's) full `path`; the done toast's **Show in folder**
+  sends `artifacts.revealExport { path }`, which main answers only for a path it recorded when an export of
+  this session wrote it (`onWritten`, at most 200 kept), else `forbidden_path`; then
+  `Platform.revealPath` (`shell.showItemInFolder`). `unavailable` in web mode.
+- **2×** (`scale: 2`, PNG and Copy as image; ignored for a PDF, `ArtifactExportScale` allows only 1 and 2):
+  the layout stays at the CSS size and the image has twice the pixels on each side. On the desktop main
+  attaches its own DevTools protocol client to the hidden window (`webContents.debugger`, the page cannot
+  reach it) and takes `Page.captureScreenshot` with a clip scale of 2 (`scaledPng`); a zoom factor would
+  have been simpler but Chromium keeps it per origin, so it would stick to the artifact for every window.
+  In web mode the server's Chromium takes the same screenshot with that clip scale.
 
 - **Only designs**: `not_found` for an unknown id; `invalid_input` for a doc, board or whiteboard, and for a
   design with no files yet or being retrieved. `page` (default: the entry) must be an HTML or SVG file of the
@@ -647,8 +669,8 @@ height?, fullPage?, page? }` (`handlers/artifacts.ts` → `services/artifact-exp
   non-recursive `mkdir`, so an existing folder is never written into), relative paths kept so links between
   files still work, each file created with `wx` (never over an existing file). The answer names the folder
   and the number of files.
-- Answers `{ status: 'saved', name, files? }` (a base name only), `{ status: 'copied' }`, `{ status:
-  'cancelled' }`, or in web mode `{ status: 'download', name, mime, data }`.
+- Answers `{ status: 'saved', name, path, files? }` (`name` the base name, `path` the full one),
+  `{ status: 'copied' }`, `{ status: 'cancelled' }`, or in web mode `{ status: 'download', name, mime, data }`.
 - **Web mode** ([web-mode › Design export](web-mode.md#design-export), ADR 0025 amendment 2026-12-08): no
   native dialogs or clipboard on the user's machine, so the platform has no `pickSavePath` or `copyImage`.
   When the server has a headless Chromium (`OIDE_WEB_CHROMIUM`, or a usual install path),
@@ -662,15 +684,17 @@ height?, fullPage?, page? }` (`handlers/artifacts.ts` → `services/artifact-exp
   `export_failed`), which the renderer saves through a Blob URL (`downloadExport`); nothing is written on
   the server. `clipboard` answers `unavailable`. The app page's `oide-web` marker carries `data-export="1"`
   when the server renders (`webDesignExport()`); the More actions menu then shows **Download PNG**,
-  **Download full page PNG** and **Download PDF**. Without Chromium, everything but `files` answers
+  **Download PNG at 2×**, **Download full page PNG** and **Download PDF**. Without Chromium, everything but `files` answers
   `unavailable` and the Export items stay hidden.
 
-Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files), observed in main for
-an export that saved, copied or handed over a download; never the design, page, name, path or image.
-Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads), `e2e/artifact-export.spec.ts`
-(a React design in Electron), `server/design-render.test.ts` (request routing, Chromium flags and, when a
-Chromium is installed, real PNG, full-page and PDF renders that reach nothing on loopback) and
-`screens/Artifacts/exportDesign.test.ts` (the web menu and the download).
+Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files; `scale`: 1x, 2x; `page`:
+entry, variant, other), observed in main for an export that saved, copied or handed over a download; never
+the design, page, name, path or image. `artifact_export_revealed` per Show in folder.
+Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads, 2× and a variation's page,
+Show in folder only for what an export wrote), `e2e/artifact-export.spec.ts` (a React design in Electron, its
+PNG at 2× too), `server/design-render.test.ts` (request routing, Chromium flags and, when a Chromium is
+installed, real PNG, 2× PNG, full-page and PDF renders that reach nothing on loopback) and
+`screens/Artifacts/exportDesign.test.ts` (the menu with a page and unsaved edits, progress text, the download).
 
 ## MCP tools and agents
 

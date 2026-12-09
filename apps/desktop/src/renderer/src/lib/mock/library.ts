@@ -1059,10 +1059,22 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
-    // No hidden window or native dialogs in the browser mock: export is a desktop feature.
-    'artifacts.export': ({ id }) => {
-      getArt(id);
-      return fail('unavailable', 'Exporting a design needs the desktop app.');
+    // No hidden window or native dialogs in the browser mock: a design export takes a moment and answers
+    // as if the user had picked the Downloads folder, so the progress and done toasts can be seen.
+    'artifacts.export': async ({ id, format, page, scale }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'design') return fail('invalid_input', 'Only designs can be exported.');
+      await new Promise((r) => setTimeout(r, 1200));
+      if (format === 'clipboard') return { status: 'copied' as const };
+      const variant = page ? /^variants\/([^/]+)\//.exec(page)?.[1] ?? page.split('/').pop()!.replace(/\.[^.]+$/, '') : '';
+      const base = `${a.meta.slug}${variant ? `-${variant}` : ''}`;
+      if (format === 'files') return { status: 'saved' as const, name: a.meta.slug, path: `/Users/you/Downloads/${a.meta.slug}`, files: a.meta.fileCount ?? 1 };
+      const name = `${base}${scale === 2 ? '@2x' : ''}.${format}`;
+      return { status: 'saved' as const, name, path: `/Users/you/Downloads/${name}` };
+    },
+    'artifacts.revealExport': ({ path }) => {
+      ctx.emit('notify', { level: 'info', message: `Would show ${path} in its folder.` });
+      return { ok: true as const };
     },
     'artifacts.designCards': ({ id }) => {
       getArt(id);
