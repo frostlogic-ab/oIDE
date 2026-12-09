@@ -715,7 +715,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <section class="sec alt factory" id="autopilot">
         <div class="wrap">
           <div class="sec-head">
-            <span class="label go"><i></i>Autopilot · new in 1.0</span>
+            <span class="label go"><i></i>Autopilot</span>
             <h2><span class="s">Approve the card.</span> <span class="s">The line does the rest.</span></h2>
             <p>Switch a board to Autopilot and oIDE runs it as a software factory, on your own plans. Every card you approve into the queue starts an agent. A verification gate checks the work until it is Verified, and verified work opens its own pull request. You decide what goes in, and nothing leaves the line that the gate did not pass.</p>
           </div>
@@ -965,7 +965,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <section class="sec" id="download">
         <div class="wrap">
           <div class="sec-head">
-            <span class="label go"><i></i>Download · 1.0</span>
+            <span class="label go"><i></i>Download</span>
             <h2>Get oIDE for your desktop or your server</h2>
             <p>The same app on all three platforms, plus a Docker Compose setup that serves it to a browser, for teams. The desktop app checks for updates and asks before it installs one.</p>
           </div>

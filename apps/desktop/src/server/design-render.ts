@@ -110,9 +110,17 @@ async function renderOnce(o: DesignRendererOptions, req: ExportRenderRequest, si
 
   const hosts = o.hosts(id);
   const csp = o.csp(id);
+  // Chromium's stderr: logged at debug, and watched for the one reason an operator must act on.
+  let tail = '';
+  let sandboxUnusable = false;
+  const onStderr = (c: string) => {
+    o.log.debug('[chromium]', c.trimEnd());
+    tail = (tail + c).slice(-STDERR_TAIL);
+    if (!sandboxUnusable && chromiumSandboxUnusable(tail)) sandboxUnusable = true;
+  };
   let browser: RunningChromium;
   try {
-    browser = await (o.launch ?? launchChromium)({ path: o.chromiumPath, hosts, noSandbox: o.noSandbox, onStderr: (c) => o.log.debug('[chromium]', c.trimEnd()) });
+    browser = await (o.launch ?? launchChromium)({ path: o.chromiumPath, hosts, noSandbox: o.noSandbox, onStderr });
   } catch (err) {
     o.log.warn('[web] Chromium did not start', err);
     return fail('error', 'The server could not start Chromium to render the design.');
@@ -126,17 +134,39 @@ async function renderOnce(o: DesignRendererOptions, req: ExportRenderRequest, si
     signal?.addEventListener('abort', onAbort, { once: true });
     void browser.exited.then(() => resolve(fail('error', 'Chromium stopped while it rendered the design.')));
   });
+  let outcome: ExportRenderOutcome;
   try {
-    return await Promise.race([drive(o, browser, req, { id, pageUrl, hosts, csp }), cutOff]);
+    outcome = await Promise.race([drive(o, browser, req, { id, pageUrl, hosts, csp }), cutOff]);
   } catch (err) {
-    o.log.warn('[web] rendering a design failed', err);
-    return fail('error', 'The design could not be rendered.');
+    if (!sandboxUnusable) o.log.warn('[web] rendering a design failed', err);
+    outcome = fail('error', 'The design could not be rendered.');
   } finally {
     clearTimeout(timer);
     if (onAbort) signal?.removeEventListener('abort', onAbort);
     await browser.dispose();
   }
+  // Checked after dispose: by then Chromium has exited and what it wrote to stderr has been read.
+  if (!outcome.ok && sandboxUnusable) {
+    o.log.warn('[web] Chromium has no usable sandbox on this server; set OIDE_WEB_CHROMIUM_SANDBOX=off (see docs/wiki/pages/web-mode.md, Design export)');
+    return fail('error', SANDBOX_UNUSABLE_MESSAGE);
+  }
+  return outcome;
 }
+
+/** Chromium's stderr kept to spot the sandbox line (a chunk may split it). */
+const STDERR_TAIL = 4096;
+
+/**
+ * Chromium exits at start when it cannot sandbox itself: unprivileged user namespaces are off (Ubuntu
+ * 23.10+ restricts them with AppArmor; Docker's default seccomp profile refuses them), or it runs as root.
+ */
+export function chromiumSandboxUnusable(stderr: string): boolean {
+  return /No usable sandbox!|Running as root without --no-sandbox is not supported/.test(stderr);
+}
+
+export const SANDBOX_UNUSABLE_MESSAGE =
+  "The server's Chromium could not start its sandbox (unprivileged user namespaces are off: Ubuntu 23.10+ restricts them with AppArmor; or it runs as root). " +
+  'Set OIDE_WEB_CHROMIUM_SANDBOX=off on the server, or allow user namespaces for Chromium.';
 
 async function drive(o: DesignRendererOptions, browser: RunningChromium, req: ExportRenderRequest, page: { id: string; pageUrl: string; hosts: string[]; csp: string }): Promise<ExportRenderOutcome> {
   const { cdp } = browser;

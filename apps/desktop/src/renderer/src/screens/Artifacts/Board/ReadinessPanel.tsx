@@ -169,7 +169,9 @@ export function openSettingsFor(boardId: string, projectId: string | undefined, 
   const target = SETTINGS_FOR[kind];
   if (!target) return false;
   const router = useRouter.getState();
-  if (router.route.screen === 'artifacts') router.replace('artifacts', { artifactId: boardId, open: true });
+  // The route already says so when the board was opened as a step (router.ts); not when it came with `replace`.
+  const r = router.route;
+  if (r.screen === 'artifacts' && !(r.params.open && r.params.artifactId === boardId)) router.replace('artifacts', { artifactId: boardId, open: true });
   router.navigate('settings', { section: target.section, anchor: target.anchor, ...(target.withProject && projectId ? { projectId } : {}) });
   return true;
 }

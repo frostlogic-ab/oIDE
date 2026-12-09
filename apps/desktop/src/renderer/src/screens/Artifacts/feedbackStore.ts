@@ -51,6 +51,12 @@ interface FeedbackState {
   reopen: (artifactId: string, ids: readonly string[]) => void;
   /** These pins now point at `page` (Variations › Use this one: a variant's page became the entry). */
   movePins: (artifactId: string, ids: readonly string[], page: string) => void;
+  /**
+   * Put pins back as they were (Undo of Variations › Use this one or Discard): a pin still there takes
+   * these fields again (its page), a removed one comes back, renumbered past the others when its number
+   * is taken meanwhile. Up to the limit (100 per artifact): the oldest resolved pins make room.
+   */
+  putBack: (artifactId: string, pins: readonly FeedbackPin[]) => void;
   reset: () => void;
 }
 
@@ -206,6 +212,23 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
       ),
     movePins: (artifactId, ids, page) =>
       change(artifactId, (list) => (ids.length && list.some((p) => ids.includes(p.id)) ? list.map((p) => (ids.includes(p.id) ? { ...p, page: page.slice(0, ARTIFACT_PIN_LIMITS.page) } : p)) : list)),
+    putBack: (artifactId, pins) => {
+      if (!pins.length) return;
+      const byId = new Map(pins.map((p) => [p.id, p]));
+      const list = (get().pins[artifactId] ?? NONE).map((p) => byId.get(p.id) ?? p);
+      const kept = new Set(list.map((p) => p.id));
+      let next = [...list];
+      for (const pin of pins) {
+        if (kept.has(pin.id)) continue;
+        next.push(next.some((x) => x.n === pin.n) ? { ...pin, n: nextPinNumber(next) } : pin);
+      }
+      if (next.length > ARTIFACT_PIN_LIMITS.pins) {
+        const drop = new Set(next.filter((p) => p.resolved).slice(0, next.length - ARTIFACT_PIN_LIMITS.pins).map((p) => p.id));
+        next = next.filter((p) => !drop.has(p.id)).slice(-ARTIFACT_PIN_LIMITS.pins);
+      }
+      set((s) => ({ pins: { ...s.pins, [artifactId]: next } }));
+      persist(artifactId);
+    },
     reset: () => {
       reading.clear();
       writing.clear();
