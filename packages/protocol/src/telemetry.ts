@@ -1129,6 +1129,17 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  landed_overlap_notice: def({
+    from: 'main',
+    question:
+      'How often does work that lands (a local merge, or a merged PR found by a fetch) touch files a still-running agent changes, so oIDE tells it to merge the base now, and how often is a conflict predicted? Never a path, a title or an id.',
+    props: z.object({
+      /** `git merge-tree` predicted a conflict with the agent's committed work (false when clean or unknown). */
+      conflicts: z.boolean(),
+      /** Overlapping files the notice is about (it names at most 10). */
+      files: CountBucket,
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
