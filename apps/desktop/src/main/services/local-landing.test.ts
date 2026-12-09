@@ -753,6 +753,32 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.dispose();
   });
 
+  it('main that brings only what the branch already has: merged into the branch, the tree is unchanged, so it lands with no recheck', async () => {
+    const t = await setup({ agents: ['a1'], oideConfig: true });
+    const config = '{\n  "version": 1,\n  "humanPaths": ["infra/**"]\n}\n';
+    // a1 commits an edit, and main then commits the very same edit: main is new to the branch, its tree is not.
+    const wt = t.live.get('a1')!.worktreePath!;
+    writeFileSync(join(wt, '.oide', 'config.json'), config);
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', 'a1 changes config');
+    const fingerprint = (await worktreeFingerprint(wt)).slice(0, 100);
+    const a = t.live.get('a1')!;
+    t.live.set('a1', { ...a, verification: { ...a.verification!, fingerprint } } as AgentSummary);
+    writeFileSync(join(t.main, '.oide', 'config.json'), config);
+    run(t.main, 'commit', '-q', '-am', 'same config on main');
+    run(t.main, 'push', '-q', 'origin', 'main');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged']), WAIT);
+    expect(t.merged).toEqual(['a1']);
+    // Main was merged into the branch first (a merge commit), and the verified tree was the merged tree: no recheck.
+    expect(run(t.main, 'log', '--format=%s', 'oide/a1')).toContain('same config on main');
+    expect(t.checkedTrees).toEqual([]);
+    expect(t.notices.map((n) => n.message)).toEqual(['Merged Agent a1 into main (verified).']);
+    expect(existsSync(join(t.main, 'a1.txt'))).toBe(true);
+    expect(run(t.main, 'status', '--porcelain')).toBe('');
+    await t.dispose();
+  });
+
   it('merges the commit the last check approved: a branch that moves during the check is not merged', async () => {
     const t = await setup({ agents: ['a1'] });
     const wt = t.live.get('a1')!.worktreePath!;
