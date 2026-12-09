@@ -710,7 +710,7 @@ export const TELEMETRY_EVENTS = {
     question:
       'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, and how often does a person revert a merge?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
     }),

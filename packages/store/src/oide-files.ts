@@ -49,6 +49,11 @@ function defaults<K extends OideFileKind>(kind: K): OideFileValue<K> {
  * are ever read, even if the file grows after the check.
  */
 async function readSmallRegularFile(p: string, max = MAX_OIDE_FILE_BYTES): Promise<string> {
+  return (await readSmallRegularBytes(p, max)).toString('utf8');
+}
+
+/** The bytes of a small regular file (readSmallRegularFile without decoding). */
+export async function readSmallRegularBytes(p: string, max = MAX_OIDE_FILE_BYTES): Promise<Buffer> {
   const fh = await open(p, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
   try {
     const st = await fh.stat();
@@ -62,7 +67,7 @@ async function readSmallRegularFile(p: string, max = MAX_OIDE_FILE_BYTES): Promi
       n += bytesRead;
     }
     if (n > max) throw new Error(`larger than ${max / 1024} KB`);
-    return buf.subarray(0, n).toString('utf8');
+    return buf.subarray(0, n);
   } finally {
     await fh.close();
   }
@@ -113,6 +118,15 @@ export async function readOideFile<K extends OideFileKind>(repo: string, kind: K
 
 /** Validate, then write pretty JSON (with `version`) atomically. A `$schema` key already in the file is kept. */
 export async function writeOideFile<K extends OideFileKind>(repo: string, kind: K, value: z.input<(typeof OIDE_FILES)[K]['schema']>): Promise<OideFileValue<K>> {
+  return (await writeOideFileText(repo, kind, value)).value;
+}
+
+/** writeOideFile, also giving the exact text written (OideFilesWritten records its hash). */
+export async function writeOideFileText<K extends OideFileKind>(
+  repo: string,
+  kind: K,
+  value: z.input<(typeof OIDE_FILES)[K]['schema']>,
+): Promise<{ value: OideFileValue<K>; text: string }> {
   const { schema } = OIDE_FILES[kind];
   const parsed = schema.parse(value) as OideFileValue<K>;
   const dir = join(repo, OIDE_DIR);
@@ -133,9 +147,10 @@ export async function writeOideFile<K extends OideFileKind>(repo: string, kind: 
   }
   const body = typeof schemaRef === 'string' ? { $schema: schemaRef, ...(parsed as object) } : parsed;
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, JSON.stringify(body, null, 2) + '\n', 'utf8');
+  const text = JSON.stringify(body, null, 2) + '\n';
+  await writeFile(tmp, text, 'utf8');
   await renameReplacing(tmp, p);
-  return parsed;
+  return { value: parsed, text };
 }
 
 export interface OideFiles {

@@ -772,7 +772,7 @@ export class GitService {
   async mergeLocal(
     agentId: string,
     opts: { autoStash?: false; beforeMerge?: () => Promise<boolean> } = {},
-  ): Promise<{ ok: boolean; conflicts: string[]; sha?: string; autoStash?: { files: string[]; restored: boolean; note: string } }> {
+  ): Promise<{ ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[]; autoStash?: { files: string[]; restored: boolean; note: string } }> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
@@ -815,6 +815,9 @@ export class GitService {
   ): Promise<Awaited<ReturnType<GitService['mergeLocal']>>> {
     const agentId = a.id;
     const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
+    // Local landing (no auto-stash): git refused because the merge would overwrite uncommitted files oIDE lets
+    // stay in the main checkout (its own artifacts and settings). Nothing was merged; the queue skips this one.
+    if (r.error && !r.conflicts.length && opts.autoStash === false && r.blockedBy?.length) return { ok: false, conflicts: [], blockedBy: r.blockedBy };
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
     if (r.conflicts.length) {
@@ -2214,9 +2217,19 @@ export class GitService {
     if (!st.branch || st.branch !== base) return { ok: false, hold: 'main_not_base' };
     // oIDE's own repo artifacts (the board Autopilot moves cards on) are written here as it works: they do
     // not hold the queue. A merge that would overwrite one is refused by git and fails closed.
-    const own = `${(await git.out(['rev-parse', '--show-prefix'], { env })).trim()}${REPO_ARTIFACTS_FOLDER}`;
+    const prefix = (await git.out(['rev-parse', '--show-prefix'], { env })).trim();
+    const own = `${prefix}${REPO_ARTIFACTS_FOLDER}`;
     const ownArtifact = (path: string | undefined) => path === undefined || path.startsWith(own);
-    if (raw.entries.some((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || !ownArtifact(e.path) || !ownArtifact(e.origPath)))) return { ok: false, hold: 'main_dirty' };
+    // Settings oIDE saved to `.oide/config.json`, `permissions.json` or `techniques.json` and nobody committed
+    // yet: oIDE's own while the file is exactly what it wrote (OideFilesWritten). A person's edit changes the
+    // hash and holds; `.oide/checks.json` is never exempt. Only an unstaged change or a new file: a staged one
+    // would ride into the merge commit, and a deletion or rename is never oIDE's.
+    const ownSettings = new Set([...(await this.o.store.oideWrites.ownNow(p.path))].map((rel) => `${prefix}${rel}`));
+    const ownSetting = (e: (typeof raw.entries)[number]) =>
+      !e.origPath && ownSettings.has(e.path) && (e.kind === 'untracked' || (e.kind === 'changed' && e.xy[0] === '.' && e.xy[1] === 'M'));
+    if (raw.entries.some((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || ((!ownArtifact(e.path) || !ownArtifact(e.origPath)) && !ownSetting(e))))) {
+      return { ok: false, hold: 'main_dirty' };
+    }
     if (push) {
       if (!st.upstream) return { ok: false, hold: 'no_upstream' };
       if (st.behind > 0) return { ok: false, hold: 'main_behind' };

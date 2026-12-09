@@ -48,7 +48,7 @@ const MERGES_MAX = 20;
 /** Agents looked at in one evaluation of a project before it yields (each may be skipped). */
 const STEPS_MAX = 20;
 
-export type LocalLandingOutcome = 'merged' | 'pushed' | 'push_failed' | 'checks_failed' | 'conflicts' | 'failed' | 'reverted';
+export type LocalLandingOutcome = 'merged' | 'pushed' | 'push_failed' | 'checks_failed' | 'conflicts' | 'blocked_uncommitted' | 'failed' | 'reverted';
 
 /** A merge the queue made (the last 20, in `ui_state`): what Revert this merge may undo. */
 export interface LocalMergeRecord {
@@ -102,8 +102,10 @@ export interface LocalLandingOptions {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
     mergeMainIn(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }>;
-    /** GitService.mergeLocal without auto-stash; `beforeMerge` false throws (see `isChanged`). */
-    mergeIntoMain(agentId: string, beforeMerge: () => Promise<boolean>): Promise<{ ok: boolean; conflicts: string[]; sha?: string }>;
+    /**
+     * GitService.mergeLocal without auto-stash; `beforeMerge` false throws (see `isChanged`). `blockedBy`: git
+     * refused, the merge would overwrite these uncommitted files in the main checkout (nothing merged). */
+    mergeIntoMain(agentId: string, beforeMerge: () => Promise<boolean>): Promise<{ ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] }>;
     push(projectId: string): Promise<void>;
     revert(projectId: string, sha: string, push: boolean): Promise<{ sha: string; pushed: boolean }>;
   };
@@ -131,7 +133,18 @@ export function baseBranchOf(a: Pick<AgentSummary, 'baseRef'>): string | undefin
 }
 
 const errText = (err: unknown) => ((err as Error)?.message || 'git gave no reason.').slice(0, 300);
+/** Settings files oIDE saves to the main checkout (OideFilesWritten): uncommitted, they let the queue run. */
+const OWN_SETTINGS_FILE = /(^|\/)\.oide\/(config|permissions|techniques)\.json$/;
+
 const fileList = (files: string[]) => files.slice(0, 5).join(', ') + (files.length > 5 ? `, and ${files.length - 5} more` : '');
+
+/** The warning when git refuses to merge a branch over files oIDE left uncommitted in the main checkout. */
+export function blockedMessage(title: string, files: string[]): string {
+  const has = files.length > 1 ? 'have' : 'has';
+  return files.length > 0 && files.every((f) => OWN_SETTINGS_FILE.test(f))
+    ? `${title} changes ${fileList(files)}, which ${has} settings oIDE saved and nobody committed yet. Commit them, then it lands.`
+    : `${title} changes ${fileList(files)}, which ${has} changes in the project folder that nobody committed yet, so oIDE did not merge it. Commit them, then it lands.`;
+}
 
 export class LocalLandingService {
   private paused: boolean;
@@ -443,7 +456,7 @@ export class LocalLandingService {
   private async mergeIntoMain(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next'> {
     this.current.set(projectId, { agentId: a.id, step: 'merging' });
     this.emitIfChanged();
-    let res: { ok: boolean; conflicts: string[]; sha?: string };
+    let res: { ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] };
     try {
       res = await this.o.git.mergeIntoMain(a.id, async () => {
         // Right before the merge: still exactly the work the gate verified on main as it is now.
@@ -467,6 +480,13 @@ export class LocalLandingService {
     if (!res.ok || !res.sha) {
       this.current.delete(projectId);
       this.skipped.set(a.id, fp);
+      if (!res.conflicts.length && res.blockedBy?.length) {
+        // The branch changes a file oIDE left uncommitted in the main checkout (settings it saved, an artifact):
+        // git refused, nothing was merged. Only this agent waits; the queue moves on.
+        this.o.track('blocked_uncommitted');
+        this.o.notify({ level: 'warning', message: blockedMessage(a.title, res.blockedBy), agentId: a.id });
+        return 'next';
+      }
       if (res.conflicts.length && (await this.sendConflicts(a, `${a.title} conflicts with ${base} (${fileList(res.conflicts)})`))) return 'next';
       this.o.track(res.conflicts.length ? 'conflicts' : 'failed', res.conflicts.length ? { gated: false } : undefined);
       this.o.notify({
