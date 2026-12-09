@@ -219,7 +219,10 @@ const CSS_PX_PER_INCH = 96;
  * in the same hidden window as `captureArtifactPage` (default session, so the artifact's own CSP; the
  * same hardened preferences; no navigation, windows or system browser), then return a PNG of it at its
  * CSS size (`capturePage`), or a one-page PDF of the same size (`printToPDF`, backgrounds printed, no
- * margins). Anything that is not an oide-artifact:// URL is refused. One render at a time, with captures.
+ * margins). A 2× PNG (`scale`) is drawn again at twice the pixels through main's own DevTools protocol
+ * client on that window (`Page.captureScreenshot` with a clip scale: the layout stays at the CSS size; a
+ * zoom factor would stick to the artifact's origin for every window). Anything that is not an
+ * oide-artifact:// URL is refused. One render at a time, with captures.
  */
 export function exportArtifactPage(req: ExportRenderRequest, signal?: AbortSignal): Promise<ExportRenderOutcome> {
   const url = artifactPageUrl(req.url);
@@ -241,6 +244,10 @@ export function exportArtifactPage(req: ExportRenderRequest, signal?: AbortSigna
           });
           return data.length ? { ok: true, data } : { ok: false, reason: 'error', message: 'The page printed nothing.' };
         }
+        if (req.scale > 1) {
+          const data = await scaledPng(wc, req.width, height, req.scale);
+          return data.length ? { ok: true, data } : { ok: false, reason: 'error', message: 'The page rendered nothing.' };
+        }
         const img = await wc.capturePage();
         if (img.isEmpty()) return { ok: false, reason: 'error', message: 'The page rendered nothing.' };
         return { ok: true, data: img.toPNG() };
@@ -249,6 +256,22 @@ export function exportArtifactPage(req: ExportRenderRequest, signal?: AbortSigna
   const next = captureChain.then(run, run);
   captureChain = next.catch(() => undefined);
   return next;
+}
+
+/**
+ * A PNG of the page's top `width` x `height` CSS pixels at `scale` pixels each, through main's own
+ * DevTools protocol client on the hidden window (the page cannot reach it). Detached again after.
+ */
+async function scaledPng(wc: WebContents, width: number, height: number, scale: number): Promise<Buffer> {
+  const dbg = wc.debugger;
+  const attached = dbg.isAttached();
+  if (!attached) dbg.attach('1.3');
+  try {
+    const shot = (await dbg.sendCommand('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale }, captureBeyondViewport: false })) as { data?: unknown };
+    return typeof shot.data === 'string' ? Buffer.from(shot.data, 'base64') : Buffer.alloc(0);
+  } finally {
+    if (!attached && !wc.isDestroyed() && dbg.isAttached()) dbg.detach();
+  }
 }
 
 interface HiddenRender {

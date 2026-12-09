@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignPlanned, type OideBridge } from '@oide/protocol';
+import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignCardLink, type DesignPlanned, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -12,6 +12,8 @@ import { draftIdsKey, useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import ArtifactsScreen from './index';
 import { connectArtifactOpenRequests } from './openArtifactAgent';
+import { DesignCardsStrip } from './DesignCards';
+import { PLAN_BUILD_SAVE_FIRST, planMissingGoal, usePlanBuild } from './PlanBuild';
 
 // Whiteboards: the Excalidraw editor and its PNG export are stubs (Excalidraw does not run in jsdom).
 vi.mock('./WhiteboardEditor', () => ({
@@ -39,6 +41,13 @@ const list = [
   meta('a-board', 'Session lifecycle', 'whiteboard', 'oide'),
 ];
 
+/** What `artifacts.designCards` answers (the design's "On cards"); empty unless a test sets it. */
+let designCards: DesignCardLink[] = [];
+/** Counts past the cards listed (main lists at most 50), or null for the list's own. */
+let designCounts: { total: number; done: number } | null = null;
+/** `artifacts.designCards` fails (not a missing command: a real error). */
+let designCardsFail = false;
+const linkCard = (cardId: string, cardTitle: string, column: string, done: boolean, boardId = 'b-new', boardTitle = 'Sprint board'): DesignCardLink => ({ boardId, boardTitle, cardId, cardTitle, column, done });
 /** A kanban board's content (the default board when unset). */
 let boardContent: string | null = null;
 /** Plan the build's Changes since: the design's current version and kept versions, and its last plan (per test). */
@@ -47,6 +56,9 @@ let designPlanned: DesignPlanned | null = null;
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   switch (command) {
+    case 'artifacts.designCards':
+      if (designCardsFail) throw new Error('[internal] a board did not read');
+      return { cards: designCards, total: designCounts?.total ?? designCards.length, done: designCounts?.done ?? designCards.filter((c) => c.done).length };
     case 'artifacts.list':
       return list;
     case 'artifacts.uses':
@@ -362,6 +374,10 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     designHistory = null;
     designPlanned = null;
     boardContent = null;
+    designCards = [];
+    designCounts = null;
+    designCardsFail = false;
+    useArtifactDrafts.getState().reset();
   });
   const hour = 3_600_000;
   /** v1..v9, v<n> saved (10 - n) hours ago; v3 and v7 with a note. */
@@ -470,6 +486,25 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     );
   });
 
+  it('with Changes since and Already on cards both: the goal plans the changes, and Start sends designSince and covered', async () => {
+    list.push(boards[1]!);
+    designHistory = nine();
+    designPlanned = { version: 3, boardId: 'b-new', at: now - 7 * hour };
+    designCards = [linkCard('c1', 'Build the header', 'Shipped', true)];
+    const { dialog, since, goalOf } = await openPlan();
+    await waitFor(() => expect(since.value).toBe('3'));
+    expect(within(dialog).getByRole('group', { name: /Already on one card/ })).toBeTruthy();
+    expect(goalOf()).toBe(update(3));
+    // Nothing (the whole design) with the cards already there: only what they don't cover.
+    fireEvent.change(since, { target: { value: 'nothing' } });
+    expect(goalOf()).toBe(planMissingGoal('Main window v2', 1));
+    fireEvent.change(since, { target: { value: '3' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ goal: update(3), designSince: [{ id: 'a-design', version: 3 }], covered: 'missing' })),
+    );
+  });
+
   it('says No changes since the version last planned when the design is unchanged, and Start stays available', async () => {
     list.push(boards[1]!);
     designHistory = nine();
@@ -480,6 +515,196 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect(goalOf()).toBe(goal);
     expect((within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith('artifacts.designChanges', expect.anything());
+  });
+
+  const openPlanBuild = async () => {
+    const plan = await screen.findByRole('button', { name: 'Plan the build…' });
+    await waitFor(() => expect((plan as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(plan);
+    return screen.findByRole('dialog', { name: 'Plan with an agent' });
+  };
+
+  it("a design already on cards says so and plans only what's not covered by default", async () => {
+    list.push(...boards);
+    designCards = [linkCard('c1', 'Build the header', 'Shipped', true), linkCard('c2', 'Build the sidebar', 'Proposed', false), linkCard('c3', 'Old card', 'In progress', false, 'b-old', 'Old backlog')];
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    const notice = within(dialog).getByRole('group', { name: /Already on 3 cards/ });
+    expect(notice.textContent).toContain('1 of 3 done, on Sprint board');
+    expect((within(notice).getByRole('radio', { name: /Plan only what's not covered/ }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(planMissingGoal('Main window v2', 3));
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'artifacts.planBoard',
+        expect.objectContaining({
+          id: 'b-new',
+          goal: planMissingGoal('Main window v2', 3),
+          context: [{ kind: 'artifact', id: 'a-design', title: 'Main window v2' }],
+          source: 'design',
+          covered: 'missing',
+        }),
+      ),
+    );
+  });
+
+  it('Plan the whole design again restores the full goal; Open the board opens the board most of its cards are on', async () => {
+    list.push(...boards);
+    designCards = [linkCard('c1', 'Build the header', 'Shipped', true)];
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    let dialog = await openPlanBuild();
+    expect(within(dialog).getByRole('group', { name: /Already on one card/ })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Plan the whole design again/ }));
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(goal);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ goal, covered: 'all' })));
+
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-design' } }, back: [], forward: [] });
+    dialog = await openPlanBuild();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open the board' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'b-new' } });
+    expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull();
+  });
+
+  it('counts every card past the 50 main lists: Already on 60 cards, 10 of 60 done', async () => {
+    list.push(...boards);
+    designCards = [linkCard('c1', 'Build the header', 'Shipped', true)];
+    designCounts = { total: 60, done: 10 };
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    expect(within(dialog).getByRole('group', { name: /Already on 60 cards/ }).textContent).toContain('10 of 60 done');
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(planMissingGoal('Main window v2', 60));
+  });
+
+  it("removing the design chip with Plan only what's not covered turns Start off and says why", async () => {
+    list.push(...boards);
+    designCards = [linkCard('c1', 'Build the header', 'Shipped', true)];
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Main window v2' }));
+    expect(within(dialog).getByRole('alert').textContent).toContain('Main window v2 is no longer in the context');
+    expect((within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled).toBe(true);
+    // Planning all of it again needs no list: Start is back, and no covered goes with it (no design to cover).
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Plan the whole design again/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === 'artifacts.planBoard')).toBe(true));
+    const sent = invoke.mock.calls.find((c) => c[0] === 'artifacts.planBoard')![1];
+    expect(sent).toEqual({ id: 'b-new', goal, context: [], source: 'design' });
+  });
+
+  it('still opens when the design\'s cards fail to read (as a design on no card)', async () => {
+    list.push(...boards);
+    designCardsFail = true;
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    expect(within(dialog).queryByRole('group', { name: /Already on/ })).toBeNull();
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(goal);
+  });
+
+  it('New board waits for unsaved edits too: off in the details pane with the reason', async () => {
+    list.push(boards[2]!);
+    useArtifactDrafts.getState().set('a-design', { baseVersion: 2, baseContent: '<p>hi</p>', baseline: '<p>hi</p>', entry: 'x', draft: '<p>edited</p>' });
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    expect(await screen.findByText('oide has no kanban board to plan on. Create one with New board.')).toBeTruthy();
+    const reason = `${PLAN_BUILD_SAVE_FIRST} Open it to save or discard your edits.`;
+    expect(screen.getByText(reason)).toBeTruthy();
+    const newBoard = screen.getByRole('button', { name: 'New board' }) as HTMLButtonElement;
+    expect(newBoard.disabled).toBe(true);
+    expect(newBoard.title).toBe(reason);
+    fireEvent.click(newBoard);
+    expect(invoke).not.toHaveBeenCalledWith('artifacts.create', expect.anything());
+  });
+
+  it('New board in the open view saves first, then creates the board and opens the plan; a failed save creates nothing', async () => {
+    list.push(boards[2]!);
+    const design = list[0]!;
+    let unsaved = true;
+    const save = vi.fn(async () => {
+      unsaved = false;
+    });
+    const { result } = renderHook(() => usePlanBuild(design, { unsaved, canSave: true, save }));
+    await waitFor(() => expect(result.current.canCreateBoard).toBe(true));
+    expect(result.current.createBlocked).toBeUndefined();
+    expect(result.current.createHint).toContain(PLAN_BUILD_SAVE_FIRST);
+    act(() => result.current.createBoard());
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.create', { title: 'Backlog', kind: 'board', projectId: 'oide', location: 'repo' }));
+    expect(invoke.mock.invocationCallOrder[invoke.mock.calls.findIndex((c) => c[0] === 'artifacts.create')]!).toBeGreaterThan(save.mock.invocationCallOrder[0]!);
+    await waitFor(() => expect(result.current.dialog).not.toBeNull());
+
+    list.splice(3);
+    list.push(boards[2]!);
+    invoke.mockClear();
+    const failed = renderHook(() => usePlanBuild(design, { unsaved: true, canSave: true, save: async () => undefined }));
+    await waitFor(() => expect(failed.result.current.canCreateBoard).toBe(true));
+    act(() => failed.result.current.createBoard());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(invoke).not.toHaveBeenCalledWith('artifacts.create', expect.anything());
+    expect(failed.result.current.dialog).toBeNull();
+    // A newer version to settle first: New board is off too.
+    const conflict = renderHook(() => usePlanBuild(design, { unsaved: true, canSave: false, save }));
+    await waitFor(() => expect(conflict.result.current.createBlocked).toContain(PLAN_BUILD_SAVE_FIRST));
+  });
+
+  it('a design on no card plans it all, with no notice and no covered', async () => {
+    list.push(...boards);
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    expect(within(dialog).queryByRole('group', { name: /Already on/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.not.objectContaining({ covered: expect.anything() })));
+  });
+
+  it('the details pane turns it off while the design has unsaved edits: the planner reads the saved version', async () => {
+    list.push(...boards);
+    useArtifactDrafts.getState().set('a-design', { baseVersion: 2, baseContent: '<p>hi</p>', baseline: '<p>hi</p>', entry: 'x', draft: '<p>edited</p>' });
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const reason = `${PLAN_BUILD_SAVE_FIRST} Open it to save or discard your edits.`;
+    expect(await screen.findByText(reason)).toBeTruthy();
+    const plan = screen.getByRole('button', { name: 'Plan the build…' }) as HTMLButtonElement;
+    expect(plan.disabled).toBe(true);
+    expect(plan.title).toBe(reason);
+  });
+
+  it('the open view makes it Save and plan…: it saves, then opens the plan; a failed save opens nothing', async () => {
+    list.push(...boards);
+    const design = list[0]!;
+    let unsaved = true;
+    const save = vi.fn(async () => {
+      unsaved = false;
+    });
+    const { result, rerender } = renderHook(() => usePlanBuild(design, { unsaved, canSave: true, save }));
+    await waitFor(() => expect(result.current.blocked).toBeUndefined());
+    expect(result.current.label).toBe('Save and plan…');
+    expect(result.current.hint).toContain(PLAN_BUILD_SAVE_FIRST);
+    act(() => result.current.open());
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    rerender();
+    await waitFor(() => expect(result.current.dialog).not.toBeNull());
+    expect(result.current.label).toBe('Plan the build…');
+
+    // The save failed (still unsaved): no dialog.
+    const failed = renderHook(() => usePlanBuild(design, { unsaved: true, canSave: true, save: async () => undefined }));
+    await waitFor(() => expect(failed.result.current.blocked).toBeUndefined());
+    act(() => failed.result.current.open());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(failed.result.current.dialog).toBeNull();
+    // A newer version to settle first: off, with the reason.
+    const conflict = renderHook(() => usePlanBuild(design, { unsaved: true, canSave: false, save }));
+    await waitFor(() => expect(conflict.result.current.blocked).toContain(PLAN_BUILD_SAVE_FIRST));
   });
 
   it("opens the board's Plan with an agent dialog with the design chip and the goal, then the board with the planner", async () => {
@@ -547,6 +772,52 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     render(<ArtifactsScreen />);
     await screen.findByRole('heading', { name: 'Webhook retry design', level: 2 });
     expect(screen.queryByRole('button', { name: 'Plan the build…' })).toBeNull();
+  });
+});
+
+describe('On cards: how much of the design is built (kanban-boards.md › Designs)', () => {
+  afterEach(() => {
+    designCards = [];
+    designCounts = null;
+  });
+
+  it('the details pane shows the done count and each card with its column', async () => {
+    designCards = [linkCard('c1', 'Build the header', 'Shipped', true), linkCard('c2', 'Build the sidebar', 'In progress', false)];
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const heading = await screen.findByRole('heading', { name: /On cards/ });
+    expect(heading.textContent).toContain('1 of 2 done');
+    const items = within(heading.closest('section')!).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['Build the header (Sprint board)Shipped (done)', 'Build the sidebar (Sprint board)In progress']);
+  });
+
+  it('past the 50 main lists, the counts are of every card and the list says it shows the first ones', async () => {
+    designCards = Array.from({ length: 4 }, (_, i) => linkCard(`c${i}`, `Card ${i}`, 'Approved', false));
+    designCounts = { total: 60, done: 12 };
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const heading = await screen.findByRole('heading', { name: /On cards/ });
+    expect(heading.textContent).toContain('12 of 60 done');
+    expect(screen.getByText('Showing the first 4 of 60.')).toBeTruthy();
+    cleanup();
+    render(<DesignCardsStrip meta={{ id: 'a-design', kind: 'design' }} />);
+    const strip = await screen.findByRole('group', { name: 'On cards' });
+    fireEvent.click(await within(strip).findByRole('button', { name: 'and 57 more' }));
+    expect((await screen.findByRole('dialog', { name: 'On cards' })).textContent).toContain('60 cards link this design: 12 of 60 done. Showing the first 4.');
+  });
+
+  it("the open view's strip shows three, and and N more opens every linked card", async () => {
+    designCards = Array.from({ length: 5 }, (_, i) => linkCard(`c${i}`, `Card ${i}`, i < 2 ? 'Shipped' : 'Approved', i < 2));
+    render(<DesignCardsStrip meta={{ id: 'a-design', kind: 'design' }} />);
+    const strip = await screen.findByRole('group', { name: 'On cards' });
+    await waitFor(() => expect(strip.textContent).toContain('2 of 5 done'));
+    expect(within(strip).getAllByRole('link')).toHaveLength(3);
+    fireEvent.click(within(strip).getByRole('button', { name: 'and 2 more' }));
+    const dialog = await screen.findByRole('dialog', { name: 'On cards' });
+    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(designCards.map((c) => `${c.cardTitle} (Sprint board)`));
+    fireEvent.click(within(dialog).getByRole('link', { name: /Card 4/ }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-new', open: true, cardId: 'c4' } });
+    expect(screen.queryByRole('dialog', { name: 'On cards' })).toBeNull();
   });
 });
 

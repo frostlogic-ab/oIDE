@@ -1,4 +1,6 @@
 import { homedir } from 'node:os';
+import { isAbsolute, resolve } from 'node:path';
+import { pathKey } from '@oide/git';
 import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
@@ -259,6 +261,9 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // A design's More actions › Export (services/artifact-export.ts): main renders it in the hidden
   // thumbnail window and writes only where the user said in a native dialog main shows itself. In web
   // mode the server's headless Chromium renders it and the file goes back as a download.
+  /** Files and folders exports wrote this session (`pathKey`): the only paths Show in folder opens. Newest last, bounded. */
+  const exported = new Set<string>();
+  const MAX_EXPORTED = 200;
   router.register('artifacts.export', (input) => {
     const p = s.platform;
     return wrap(
@@ -273,11 +278,27 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
           ...(p.copyImage ? { copyImage: (png) => p.copyImage!(png) } : {}),
           // Web mode: no save dialog on a server, so a rendered PNG or PDF goes back to the browser.
           ...(p.exportArtifactPage && !p.pickSavePath ? { download: true } : {}),
+          onWritten: (path) => {
+            const key = pathKey(resolve(path));
+            exported.delete(key);
+            exported.add(key);
+            if (exported.size > MAX_EXPORTED) exported.delete(exported.values().next().value!);
+          },
         },
         metaOf(input.id),
         input,
       ),
     );
+  });
+
+  // The export's done toast › Show in folder: only a file or folder an export of this session wrote
+  // (never an arbitrary path from the renderer; shell.revealPath keeps to the known roots).
+  router.register('artifacts.revealExport', ({ path }) => {
+    const reveal = s.platform.revealPath;
+    if (!reveal) throw new IpcError('Showing a file in its folder needs the desktop app.', 'unavailable');
+    if (!isAbsolute(path) || !exported.has(pathKey(resolve(path)))) throw new IpcError('Only a file oIDE exported can be shown in its folder.', 'forbidden_path');
+    reveal(resolve(path));
+    return { ok: true as const };
   });
 
   // ------------------------------------------------------------ multi-file artifacts (ADR 0014)
@@ -333,7 +354,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}) }),
   );
   // Plan with an agent: the board's artifact agent in planning mode, with a brief main builds (services/artifact-agent.ts).
-  router.register('artifacts.planBoard', ({ id, projectId, goal, context, attachments, mode, model, source, designSince, designSinceChoice }) =>
+  router.register('artifacts.planBoard', ({ id, projectId, goal, context, attachments, mode, model, source, designSince, designSinceChoice, covered }) =>
     s.artifactAgents.plan({
       id,
       goal,
@@ -345,6 +366,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
       ...(model ? { model } : {}),
       ...(designSince?.length ? { designSince } : {}),
       ...(designSinceChoice ? { designSinceChoice } : {}),
+      ...(covered ? { covered } : {}),
     }),
   );
   // The version a design was last planned from (Plan the build…'s starting point).

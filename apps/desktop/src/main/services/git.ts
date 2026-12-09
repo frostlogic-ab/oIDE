@@ -92,6 +92,7 @@ import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
 import { LeftoversService } from './leftovers.js';
 import { noteConflictFiles } from './conflict-hotspots.js';
+import type { BaseMove } from './landed-notice.js';
 
 /** Minimal view of the agents the git service needs (avoids a cycle with AgentsService). */
 export interface AgentLookup {
@@ -466,6 +467,11 @@ export class GitService {
       /** Test seam: the tree of a commit in a worktree (`git rev-parse <sha>^{tree}`), undefined when unknown. */
       treeOf?: (cwd: string, sha: string) => Promise<string | undefined>;
       now?: () => number;
+      /**
+       * A branch agents land on moved: oIDE merged into the main checkout, or a fetch, pull or push moved
+       * `origin/<base>` (landed-notice.ts tells the running agents whose files it touches).
+       */
+      onBaseMoved?: (move: BaseMove) => void;
     },
   ) {
     this.gh = o.gh ?? new GhCli();
@@ -558,7 +564,7 @@ export class GitService {
 
   async fetch(projectId: string): Promise<SyncState> {
     const p = this.project(projectId);
-    await this.remote(() => gitFetch(p.path, { prune: true }));
+    await this.watchingBase(p, [REMOTE_REFS], () => this.remote(() => gitFetch(p.path, { prune: true })));
     this.lastFetchAt.set(projectId, Date.now());
     // Only this project's PR states are stale now; other projects keep their lookups.
     for (const key of [...this.prCache.keys()]) if (key.startsWith(`${projectId}\0`)) this.prCache.delete(key);
@@ -583,13 +589,14 @@ export class GitService {
     await this.track(() => git.run(['fetch', '--quiet', '--end-of-options', 'origin', `+refs/heads/${branch}:${ref}`], { timeoutMs: 60_000 }));
     const after = await git.revParse(ref).catch(() => undefined);
     if (after === before) return false;
+    if (before && after) this.baseMoved({ projectId, ref: `origin/${branch}`, from: before, to: after });
     this.changed(projectId);
     return true;
   }
 
   async pull(projectId: string): Promise<SyncState> {
     const p = this.project(projectId);
-    await this.remote(() => gitPull(p.path));
+    await this.watchingBase(p, [HEAD_REF, REMOTE_REFS], () => this.remote(() => gitPull(p.path)));
     this.changed(projectId);
     return this.sync(projectId);
   }
@@ -602,9 +609,11 @@ export class GitService {
   ): Promise<{ sync: SyncState; conflicts: string[]; pushed: boolean; pushError?: string }> {
     const p = this.project(projectId);
     let result: DivergedPullResult | undefined;
-    await this.remote(async () => {
-      result = await gitPullDiverged(p.path, strategy);
-    });
+    await this.watchingBase(p, [HEAD_REF, REMOTE_REFS], () =>
+      this.remote(async () => {
+        result = await gitPullDiverged(p.path, strategy);
+      }),
+    );
     this.changed(projectId);
     if (!result!.ok) return { sync: await this.sync(projectId), conflicts: result!.conflicts, pushed: false };
     if (!push) return { sync: await this.sync(projectId), conflicts: [], pushed: false };
@@ -622,9 +631,43 @@ export class GitService {
     // "Not on a remote yet" offers Push; with no remote at all git only says "Could not read from remote repository".
     const remotes = (await new Git({ cwd: p.path }).out(['remote']).catch(() => '')).trim();
     if (!remotes) throw new IpcError(`${p.name} has no git remote to push to. Add one with "git remote add origin <url>", then push again.`, 'git_failed');
-    await this.remote(() => gitPush(p.path));
+    await this.watchingBase(p, [REMOTE_REFS], () => this.remote(() => gitPush(p.path)));
     this.changed(projectId);
     return this.sync(projectId);
+  }
+
+  /**
+   * Run `fn` (a merge into the main checkout, a fetch, pull or push) and report every watched ref it moved to
+   * `onBaseMoved` (landed-notice.ts). `HEAD_REF` is the main checkout's branch; `REMOTE_REFS` every `origin/*`.
+   * Nothing extra runs without the hook.
+   */
+  private async watchingBase<T>(p: Project, watched: string[], fn: () => Promise<T>, landed?: AgentSummary): Promise<T> {
+    if (!this.o.onBaseMoved) return fn();
+    const patterns = async () => (await Promise.all(watched.map((w) => (w === HEAD_REF ? headBranchRef(p.path) : Promise.resolve(w))))).filter((w): w is string => !!w);
+    const watchedNow = await patterns();
+    const before = await refShas(p.path, watchedNow);
+    const result = await fn();
+    const after = await refShas(p.path, watchedNow);
+    for (const [ref, to] of after) {
+      const from = before.get(ref);
+      if (from && from !== to) this.baseMoved({ projectId: p.id, ref: shortRef(ref), from, to, ...(landed ? { landed } : {}) });
+    }
+    return result;
+  }
+
+  private baseMoved(move: BaseMove): void {
+    if (this.closed) return;
+    try {
+      this.o.onBaseMoved?.(move);
+    } catch (err) {
+      this.o.ctx.log.debug('base move hook failed', (err as Error).message);
+    }
+  }
+
+  /** The ref the agent's branch lands on (`main`, or `origin/main` through a PR): see `landsOn`. */
+  async landingRef(a: AgentSummary): Promise<string | undefined> {
+    const p = this.o.projects.get(a.projectId);
+    return p ? (await this.landsOn(a, p))?.ref : undefined;
   }
 
   private async remote(fn: () => Promise<unknown>): Promise<void> {
@@ -847,7 +890,8 @@ export class GitService {
     opts: { autoStash?: false },
   ): Promise<Awaited<ReturnType<GitService['mergeLocal']>>> {
     const agentId = a.id;
-    const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
+    // The main checkout's branch moves: running agents whose files the merge touches hear of it (landed-notice.ts).
+    const r = await this.watchingBase(p, [HEAD_REF], () => gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) }), a);
     // Local landing (no auto-stash): git refused because the merge would overwrite uncommitted files oIDE lets
     // stay in the main checkout (its own artifacts and settings). Nothing was merged; the queue skips this one.
     if (r.error && !r.conflicts.length && opts.autoStash === false && r.blockedBy?.length) return { ok: false, conflicts: [], blockedBy: r.blockedBy };
@@ -3137,4 +3181,35 @@ export class GitService {
       if (this.inflight.size) this.o.ctx.log.warn('git work still running at shutdown', { pending: this.inflight.size });
     }
   }
+}
+
+/** `watchingBase`: the main checkout's current branch. */
+const HEAD_REF = 'HEAD';
+/** `watchingBase`: every remote-tracking branch of origin. */
+const REMOTE_REFS = 'refs/remotes/origin';
+
+/** `refs/heads/<branch>` the checkout is on, undefined when detached. */
+async function headBranchRef(cwd: string): Promise<string | undefined> {
+  const r = await new Git({ cwd })
+    .run(['symbolic-ref', '-q', 'HEAD'], { okExitCodes: [0, 1, 128], env: { GIT_OPTIONAL_LOCKS: '0' } })
+    .catch(() => undefined);
+  const ref = r?.exitCode === 0 ? r.stdout.trim() : '';
+  return ref.startsWith('refs/heads/') ? ref : undefined;
+}
+
+/** Full ref name → commit, for the refs under `patterns` (`git for-each-ref`). */
+async function refShas(cwd: string, patterns: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!patterns.length) return out;
+  const text = await new Git({ cwd }).out(['for-each-ref', '--format=%(objectname) %(refname)', ...patterns], { env: { GIT_OPTIONAL_LOCKS: '0' } }).catch(() => '');
+  for (const line of text.split('\n')) {
+    const at = line.indexOf(' ');
+    if (at > 0) out.set(line.slice(at + 1).trim(), line.slice(0, at));
+  }
+  return out;
+}
+
+/** `refs/heads/main` → `main`, `refs/remotes/origin/main` → `origin/main`. */
+function shortRef(ref: string): string {
+  return ref.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\//, '');
 }

@@ -267,8 +267,10 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'artifacts.export': {
       const f = (input as { format: string }).format;
       if (f === 'pdf') throw new Error('[export_failed] The page did not load (error -2).');
-      return f === 'clipboard' ? { status: 'copied' } : f === 'files' ? { status: 'saved', name: 'docs-site (2)', files: 4 } : { status: 'saved', name: 'docs-site.png' };
+      return f === 'clipboard' ? { status: 'copied' } : f === 'files' ? { status: 'saved', name: 'docs-site (2)', path: '/out/docs-site (2)', files: 4 } : { status: 'saved', name: 'docs-site.png', path: '/out/docs-site.png' };
     }
+    case 'artifacts.revealExport':
+      return { ok: true };
     case 'artifacts.files': {
       const a = arts[i.id]!;
       return Object.entries(a.files?.[i.version ?? a.meta.version] ?? {}).map(([path, c]) => ({ path, size: c.data.length, text: c.encoding === 'utf8' }));
@@ -836,10 +838,23 @@ describe('Rename, delete and compare', () => {
     const more = () => fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
     more();
     const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
-    expect(items.slice(0, 5)).toEqual(['Export PNG1280 × 800', 'Export full page PNG', 'Export PDF', 'Copy as image', 'Save files to a folder…']);
+    expect(items.slice(0, 6)).toEqual(['Export PNG1280 × 800', 'Export PNG at 2×2560 × 1600', 'Export full page PNG', 'Export PDF', 'Copy as image', 'Save files to a folder…']);
     fireEvent.click(screen.getByRole('menuitem', { name: /Export PNG1280/ }));
+    // "Exporting…" at once (the render can take seconds), gone when it is done.
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Exporting Docs site as PNG…');
     await waitFor(() => expect(calls('artifacts.export')).toEqual([{ id: 'a-site', format: 'png', width: 1280, height: 800 }]));
     await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Saved docs-site.png'));
+    expect(useUi.getState().toasts.map((t) => t.message)).not.toContain('Exporting Docs site as PNG…');
+    // The done toast opens the folder: main shows the file it wrote.
+    const done = useUi.getState().toasts.find((t) => t.message === 'Saved docs-site.png')!;
+    expect(done.action?.label).toBe('Show in folder');
+    done.action!.run();
+    await waitFor(() => expect(calls('artifacts.revealExport')).toEqual([{ path: '/out/docs-site.png' }]));
+
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Export PNG at 2×/ }));
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Exporting Docs site as PNG at 2×…');
+    await waitFor(() => expect(calls('artifacts.export')[1]).toEqual({ id: 'a-site', format: 'png', width: 1280, height: 800, scale: 2 }));
 
     more();
     fireEvent.click(await screen.findByRole('menuitem', { name: /Save files to a folder/ }));
@@ -850,8 +865,34 @@ describe('Rename, delete and compare', () => {
     more();
     fireEvent.click(await screen.findByRole('menuitem', { name: /Export PDF/ }));
     await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain("Couldn't export Docs site: The page did not load (error -2)."));
-    expect(calls('artifacts.export').map((c) => c.format)).toEqual(['png', 'files', 'clipboard', 'pdf']);
-    expect(calls('artifacts.export')[3]).toMatchObject({ fullPage: true });
+    expect(calls('artifacts.export').map((c) => c.format)).toEqual(['png', 'png', 'files', 'clipboard', 'pdf']);
+    expect(calls('artifacts.export')[4]).toMatchObject({ fullPage: true });
+  });
+
+  it('names unsaved edits before an export, and Save and export saves first', async () => {
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Home mine</h1>' } });
+    const more = () => fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Export PDF/ }));
+    const ask = await screen.findByRole('dialog', { name: 'Export without your unsaved changes?' });
+    expect(ask.textContent).toMatch(/Exports v1, without your unsaved changes/);
+    expect(calls('artifacts.export')).toEqual([]);
+    // Cancel exports nothing; Export v1 exports the saved version as it is.
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(calls('artifacts.export')).toEqual([]);
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Copy as image/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Export without your unsaved changes?' })).getByRole('button', { name: 'Export v1' }));
+    await waitFor(() => expect(calls('artifacts.export').map((c) => c.format)).toEqual(['clipboard']));
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+
+    more();
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Save files to a folder/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Export without your unsaved changes?' })).getByRole('button', { name: 'Save and export' }));
+    await waitFor(() => expect(calls('artifacts.export').map((c) => c.format)).toEqual(['clipboard', 'files']));
+    expect(calls('artifacts.writeFiles')).toEqual([expect.objectContaining({ id: 'a-site', files: [{ path: 'index.html', encoding: 'utf8', data: '<h1>Home mine</h1>' }] })]);
+    await waitFor(() => expect(within(viewer).queryByText('Unsaved changes')).toBeNull());
   });
 
   it('a doc offers no export', async () => {
@@ -1458,8 +1499,14 @@ describe('Variations (artifacts.md › Variations)', () => {
     const chip = within(viewer).getByRole('button', { name: 'Show index.html' }).parentElement!;
     expect(chip.textContent).toMatch(/^Variant split/);
     expect(await within(viewer).findByText('variants/split/index.html')).toBeTruthy();
+    // Export is of the variant on screen, and says so.
+    fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Relay landing' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Export split PNG\d/ }));
+    await waitFor(() => expect(calls('artifacts.export')).toEqual([expect.objectContaining({ id: 'a-land', format: 'png', page: 'variants/split/index.html' })]));
     fireEvent.click(within(chip).getByRole('button', { name: 'Show index.html' }));
     expect(within(viewer).queryByText('variants/split/index.html')).toBeNull();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Relay landing' }));
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toContain('Export PDF');
   });
 
   it("comments pinned on a variant's page move to the entry when it is used, and go when it is discarded", async () => {

@@ -21,7 +21,7 @@ import { launchChromium, type CdpEvent, type RunningChromium } from './chromium.
  *   for a host the user allowed this artifact (ADR 0032); a document elsewhere never loads. The proxy
  *   in chromium.ts is the backstop for what the protocol does not see (WebSocket, WebRTC).
  * - Load, then SETTLE_MS for fonts and images; a full-page render grows to the page's height (clamped);
- *   PNG at the CSS size, or a one-page PDF of that size. EXPORT_TIMEOUT_MS overall; one render at a time.
+ *   PNG at the CSS size (twice the pixels at `scale` 2), or a one-page PDF of that size. EXPORT_TIMEOUT_MS overall; one render at a time.
  */
 
 /** The origin a design page is rendered on: never resolved or connected to (`.invalid`, RFC 6761). */
@@ -239,7 +239,7 @@ async function drive(o: DesignRendererOptions, browser: RunningChromium, req: Ex
       const pdf = Buffer.from(data ?? '', 'base64');
       return pdf.length ? { ok: true, data: pdf } : fail('error', 'The page printed nothing.');
     }
-    const { data } = await send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: req.width, height, scale: 1 }, captureBeyondViewport: true });
+    const { data } = await send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: req.width, height, scale: req.scale }, captureBeyondViewport: true });
     const png = Buffer.from(data ?? '', 'base64');
     return png.length ? { ok: true, data: png } : fail('error', 'The page rendered nothing.');
   };

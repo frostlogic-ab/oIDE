@@ -418,6 +418,48 @@ Usage › Flow's conflict hotspots (`apps/desktop/src/main/services/conflict-hot
 `keep-current.test.ts` (rows added to the same table merge with no agent turn; a failing check after it
 is a normal round), `conflict-hotspots.test.ts`.
 
+## Landed work reaches working agents (`LandedNoticeService`)
+
+Keep-current only helps agents that are already idle. A **running** agent can fold landed work in right
+away, while its own diff is small and its context is fresh, so `services/landed-notice.ts` tells it to.
+
+- **When.** The branch agents land on moves. `GitService.watchingBase` reads the watched refs
+  (`git for-each-ref`) before and after: the main checkout's branch around a local merge
+  (`mergeIntoMainCheckout`: Merge in Review and [local landing](autopilot.md)), and every `origin/*`
+  around a fetch (the background fetch round and Fetch), pull, push and a diverged pull; `fetchBranch`
+  (Autopilot's hold on main) reports its own move. Every moved ref goes to `onBaseMoved` as
+  `{ projectId, ref: 'main' | 'origin/main', from, to, landed? }` (`landed`: the agent oIDE just merged).
+  Without the hook nothing extra runs.
+- **Who.** Trusted project, Settings › Agents › Tell agents when they change the same files on
+  (`agents.collaboration.overlapNotices`, the [overlap notices](agent-supervisor.md#overlap-notices)
+  setting). The project's branch agents (the peer service) that are `running`, other than the one whose
+  work landed, and whose branch lands on exactly that ref (`GitService.landingRef`, the same target as
+  keep-current: `origin/<base>` through a PR, else the local `<base>`). Only then does git run:
+  `git diff --name-only --no-renames from to` (the moved files), and the peer service's changed files of
+  those agents (`changesIn` with a filter; uncommitted included). An agent whose files the move does not
+  touch gets nothing (no tokens spent); one whose `HEAD` already has the new commit neither.
+- **The notice.** `supervisor.send` of an `oide-notice` with `notice: 'landed'` (`LandedNoticeMessage`:
+  `landed` {title?, cardTitle?, sha}, at most 10 `files`, `total`, `base`, `remote`, `conflicts?`), only
+  when the agent is still `running` right before the send (mid-turn, no wake-up, no Max running slot).
+  What landed is the merged agent and its card when oIDE merged it, else a live agent whose branch tip the
+  move brought in, else the commit. `conflicts` is `predictConflicts` (`git merge-tree`) of the agent's
+  `HEAD` and the new base: its committed work only. The text (`oideNoticeText`, at most 900 characters,
+  `LANDED_NOTICE_LIMITS`) starts `[Heads-up from oIDE, not from the user]`, quotes titles and paths as data,
+  says whether a conflict is predicted, and asks: at the next natural stopping point, commit, `git fetch`
+  (remote base only), `git merge <base>`, resolve conflicts keeping both sides' intent, commit the merge
+  and carry on; never rebase or force-push (the same rule as `syncContract`). Focus shows one line
+  (`oideNoticeSummary`).
+- **Once.** One notice per agent per base move: (agent, commit the base moved to) is remembered in memory,
+  so the same move seen again (a local merge then its push, a second fetch) sends nothing. Moves of one
+  project are handled one at a time, in order. Idle agents are left to keep-current.
+- **Hotspots.** Nothing is noted here: `noteConflictFiles` still records files only when a real merge
+  conflicts.
+- **Telemetry.** `landed_overlap_notice` with `conflicts` (a conflict was predicted) and the bucketed file
+  count ([telemetry](telemetry.md)).
+- **Tests.** `landed-notice.test.ts` runs on real git worktrees: a local merge of A tells running B (same
+  file, conflict predicted) and not C (other file); a fetch that finds `origin/main` moved in a local bare
+  remote tells B with `git fetch` first; idle agents, the same move twice and the setting off send nothing.
+
 ## Worktree fingerprint
 
 `worktreeFingerprint(worktree)` (`packages/git/src/fingerprint.ts`) answers "is this the same work as

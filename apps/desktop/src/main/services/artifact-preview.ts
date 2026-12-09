@@ -141,13 +141,22 @@ export const NET_SOURCE = String.raw`(function () {
  *   `data-name`, id, first class or the start of the text, `data-oide-src`, hidden) now and again
  *   (debounced) after each change of the page's elements; with it on, `oide-selected` carries the
  *   element's row (`node`). `{ type: 'oide-select-node', index, src? }` selects a row's element (Select
- *   on); `{ type: 'oide-hide', index, hidden }` hides it in the preview only (`display: none`, never
- *   saved, gone on reload). `{ type: 'oide-structure', op, … }` shows a structural edit live by the
+ *   on); `{ type: 'oide-hide', index, src?, tag?, name?, hidden }` hides it in the preview only (`display: none`,
+ *   never saved; the screen keeps the list and sends it again after each load, by `src` when it has
+ *   one, else by its place, then only while the element there has that `tag` and `name`: the rows
+ *   are read once for it when nothing watches them). `{ type: 'oide-structure', op, … }` shows a structural edit live by the
  *   elements' `data-oide-src`: `duplicate` (src, newId: the copies' references get `+newId`),
- *   `delete` (src), `move` (src, beforeSrc or intoSrc), `wrap` (srcs, ref: a flex-column `div`
+ *   `delete` (src), `move` (src, beforeSrc or intoSrc), `insert` (html or cloneSrc; intoSrc, afterSrc, beforeSrc or none: the end of body), `wrap` (srcs, ref: a flex-column `div`
  *   around them), `unwrap` (src), `rename` (src, name: `data-name`). With Select on and an element
  *   selected, Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G and Ctrl/Cmd+[ / ] post `oide-layers-key`;
  *   Alt+1 posts `oide-layers-toggle`.
+ * - Insert where dropped or clicked: `{ type: 'oide-drop-probe', x, y }` (an Assets drag over the
+ *   preview, in the page's CSS pixels; `clear: true` ends it) and `{ type: 'oide-place-mode', on }`
+ *   (Frame or Text with nothing selected: the pointer places, a click ends it) find the element under
+ *   the point and where a new element would go by it (before or after it along its parent's flow, or
+ *   last inside a frame from the frame's middle; `end` on the page itself), draw the insertion line,
+ *   and post `oide-drop-place` (zone, selector, tag, label, src; `final: true` for the click). Esc
+ *   while placing posts `oide-place-cancel`.
  * - Canvas (Select on, one element selected): 8 resize handles, padding handles and gap handles (a flex
  *   or grid container's), all picker layers (`data-oide-handle`). A drag sets the inline style live and,
  *   on release, posts `oide-canvas-edit` (action resize / padding / gap / move / nudge, the styles);
@@ -289,6 +298,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function target(e) { var el = e.target; return el && el.nodeType === 1 && !ours(el) && el !== document.documentElement ? el : null; }
   function onMove(e) {
+    if (placing) { probe(e.clientX, e.clientY); return; }
     if (drag) { dragMove(e); if (drag && drag.kind !== 'press') return; }
     if (!on && !selOn) return;
     var el = target(e);
@@ -311,6 +321,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function inEditing(e) { return !!(editing && e.target && e.target.nodeType === 1 && editing.contains(e.target)); }
   function swallow(e) {
+    if (placing && target(e)) { e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); return; }
     if ((!on && !selOn) || !target(e) || inEditing(e)) return;
     // A press on the selection may become a drag (reorder, move). Chromium fires no mousedown /
     // mousemove / mouseup after a cancelled pointerdown, so that one is only kept from the page.
@@ -324,6 +335,15 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
   }
   function onClick(e) {
+    if (placing) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      var pl = placeAt(e.clientX, e.clientY);
+      setPlacing(false);
+      post(placeMsg(pl, true));
+      return;
+    }
     if (!on && !selOn) return;
     if (dragged) { dragged = false; e.preventDefault(); e.stopPropagation(); return; }
     // Select: a click on the empty page (the body itself, or below it) clears the selection.
@@ -356,6 +376,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     return '';
   }
   function onKey(e) {
+    if (placing && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPlacing(false); post({ type: 'oide-place-cancel' }); return; }
     if (canvasFrame && !editable(e.target)) {
       var ck = canvasKey(e);
       if (ck) { e.preventDefault(); e.stopPropagation(); post({ type: 'oide-canvas-key', key: ck }); return; }
@@ -420,6 +441,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     selOn = v === true;
     if (selOn && on) setOn(false);
     if (!selOn) {
+      if (placing) setPlacing(false);
       if (editing) cancelText();
       cancelDrag();
       extras = [];
@@ -984,9 +1006,14 @@ export const PICKER_SOURCE = String.raw`(function () {
     else { treeEls = []; if (treeTimer) { clearTimeout(treeTimer); treeTimer = null; } }
   }
   function rowEl(d) {
+    // Nothing watched yet (a hidden list put back on a new page before the panel opens): read the rows once.
+    if (!treeEls.length && typeof d.index === 'number') walkTree();
     var el = typeof d.index === 'number' && d.index >= 0 && d.index < treeEls.length ? treeEls[Math.floor(d.index)] : null;
     // The tree changed since the parent saw it: the row's source names the element.
     if (typeof d.src === 'string' && (!el || el.getAttribute('data-oide-src') !== d.src)) el = byRef(d.src) || null;
+    // A row without a source, named by its place only (a hidden row put back after a reload): only
+    // when the element there is still the one it was (its tag and name), never another one moved in.
+    else if (typeof d.src !== 'string' && el && typeof d.tag === 'string' && (tagOf(el) !== d.tag || (typeof d.name === 'string' && layerName(el) !== d.name))) el = null;
     return el && el.isConnected && usable(el) ? el : null;
   }
   function selectRow(d) {
@@ -1117,10 +1144,13 @@ export const PICKER_SOURCE = String.raw`(function () {
     for (var i = 0; i < inner.length; i++) { inner[i].removeAttribute('data-oide-src'); inner[i].removeAttribute('data-oide-block'); }
     if (typeof d.ref === 'string' && d.ref.length <= 600 && /:n\d{1,6}$/.test(d.ref)) made.setAttribute('data-oide-src', d.ref);
     if (made.tagName === 'IMG' && livePicture(d.picture)) made.setAttribute('src', d.picture);
-    var at = typeof d.intoSrc === 'string' ? byRef(d.intoSrc) : typeof d.afterSrc === 'string' ? byRef(d.afterSrc) : document.body;
+    // Last inside intoSrc, right after afterSrc, right before beforeSrc (an Assets drop, a placing click), else at the end of body.
+    var at = typeof d.intoSrc === 'string' ? byRef(d.intoSrc) : typeof d.afterSrc === 'string' ? byRef(d.afterSrc) : typeof d.beforeSrc === 'string' ? byRef(d.beforeSrc) : document.body;
     if (!at) return;
-    if (typeof d.afterSrc === 'string') { if (at === document.body || !at.parentNode) return; at.parentNode.insertBefore(made, at.nextSibling); }
-    else at.appendChild(made);
+    if (typeof d.intoSrc !== 'string' && (typeof d.afterSrc === 'string' || typeof d.beforeSrc === 'string')) {
+      if (at === document.body || !at.parentNode) return;
+      at.parentNode.insertBefore(made, typeof d.afterSrc === 'string' ? at.nextSibling : at);
+    } else at.appendChild(made);
     reposition();
     queueTree();
     if (selOn) {
@@ -1485,6 +1515,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   // ---- gestures
   function onDown(e) {
     dragged = false;
+    if (placing) return;
     if (!selOn || canvasFrame || editing || (typeof e.button === 'number' && e.button !== 0)) return;
     var t = e.target && e.target.nodeType === 1 ? e.target : null;
     var h = t && t.closest ? t.closest('[data-oide-handle]') : null;
@@ -1810,6 +1841,105 @@ export const PICKER_SOURCE = String.raw`(function () {
     post(m);
   }
 
+  // ---- Insert where dropped or clicked: the element under a point, and where a new element goes by
+  // it (before or after it along its parent's flow, or last inside a frame when the point is in the
+  // frame's middle), drawn as an insertion line (and the frame's outline). An Assets drag over the
+  // preview sends oide-drop-probe (x, y in the page's CSS pixels; clear ends it); placing
+  // (oide-place-mode, a Frame or Text with nothing selected) follows the pointer and a click posts
+  // the place with final: true; Esc posts oide-place-cancel.
+  var placing = false;
+  var placeLine = null;
+  var placeBox = null;
+  var lastPlace = null;
+  function rowFlow(p) {
+    if (!p) return false;
+    var cs = window.getComputedStyle(p);
+    return isGridD(cs.display) || (isFlexD(cs.display) && !/column/.test(String(cs.flexDirection || '')));
+  }
+  function placeAt(x, y) {
+    var el = null;
+    try { el = document.elementFromPoint(x, y); } catch (e) { el = null; }
+    // Up to an element a new one can be placed by: the page's own (not a picker layer), with a
+    // source when the page carries the map (main writes by it).
+    while (el && el !== document.body && (ours(el) || !usable(el) || (map === 'on' && !el.getAttribute('data-oide-src')))) el = el.parentElement;
+    if (!el || el === document.body || el === document.documentElement) return { zone: 'end', el: null, row: false };
+    var r = rectOf(el);
+    var row = rowFlow(el.parentElement);
+    var ratio = row ? (r.w > 0 ? (x - r.l) / r.w : 0) : (r.h > 0 ? (y - r.t) / r.h : 0);
+    var zone;
+    if (!VOIDISH.test(el.tagName) && kindOf(el) === 'frame') zone = ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'into';
+    else zone = ratio < 0.5 ? 'before' : 'after';
+    return { zone: zone, el: el, row: row };
+  }
+  function lastKid(el) { for (var c = el.lastElementChild; c; c = c.previousElementSibling) if (usable(c)) return c; return null; }
+  function drawPlace(pl) {
+    if (!placeLine) { placeLine = layer('background:#7AA2F7;border-radius:1px;'); placeLine.setAttribute('data-oide-place-line', ''); }
+    if (!placeBox) placeBox = layer('border:1px dashed #7AA2F7;border-radius:2px;background:rgba(122,162,247,0.08);');
+    placeBox.style.display = 'none';
+    var row;
+    var r;
+    var after;
+    if (pl.zone === 'before' || pl.zone === 'after') {
+      row = pl.row;
+      r = rectOf(pl.el);
+      after = pl.zone === 'after';
+    } else {
+      // Last inside the frame (or the page): the line goes after its last child.
+      var host = pl.el || document.body;
+      if (pl.el) place(placeBox, pl.el, 0);
+      var last = lastKid(host);
+      row = last ? rowFlow(host) : false;
+      r = rectOf(last || host);
+      after = !!last;
+      if (!last) { r = { l: r.l + 4, t: r.t + 4, r: r.r - 4, b: r.b - 4, w: Math.max(0, r.w - 8), h: Math.max(0, r.h - 8) }; }
+    }
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
+    if (row) {
+      placeLine.style.left = ((after ? r.r + 1 : r.l - 2)) + 'px';
+      placeLine.style.top = Math.max(0, r.t) + 'px';
+      placeLine.style.width = '2px';
+      placeLine.style.height = Math.max(2, Math.min(r.b, vh) - Math.max(0, r.t)) + 'px';
+    } else {
+      placeLine.style.left = Math.max(0, r.l) + 'px';
+      placeLine.style.top = Math.max(0, Math.min(vh - 2, after ? r.b + 1 : r.t - 2)) + 'px';
+      placeLine.style.width = Math.max(8, Math.min(r.r, vw) - Math.max(0, r.l)) + 'px';
+      placeLine.style.height = '2px';
+    }
+    placeLine.style.display = 'block';
+  }
+  function clearPlace() {
+    lastPlace = null;
+    if (placeLine) placeLine.style.display = 'none';
+    if (placeBox) placeBox.style.display = 'none';
+  }
+  function placeMsg(pl, final) {
+    var el = pl.el;
+    var m = { type: 'oide-drop-place', zone: pl.zone, selector: el ? selectorOf(el) : 'body', tag: el ? tagOf(el) : 'body', label: el ? layerName(el).slice(0, 80) : '', page: page(), final: !!final };
+    var s = el && map === 'on' ? srcOf(el) : null;
+    if (s) { m.src = s.src; m.instances = s.instances; }
+    return m;
+  }
+  // Draw where a point would place, and tell the parent when that changes.
+  function probe(x, y) {
+    var pl = placeAt(x, y);
+    drawPlace(pl);
+    if (lastPlace && lastPlace.el === pl.el && lastPlace.zone === pl.zone) return;
+    lastPlace = pl;
+    post(placeMsg(pl, false));
+  }
+  function dropProbe(d) {
+    if (d.clear === true) { clearPlace(); return; }
+    if (typeof d.x !== 'number' || typeof d.y !== 'number' || !isFinite(d.x) || !isFinite(d.y)) return;
+    probe(Math.max(0, Math.min(100000, d.x)), Math.max(0, Math.min(100000, d.y)));
+  }
+  function setPlacing(v) {
+    placing = v === true;
+    document.documentElement.style.cursor = placing ? 'crosshair' : '';
+    if (!placing) clearPlace();
+    else if (selHover) selHover.style.display = 'none';
+  }
+
   function setVars(list) {
     var root = document.documentElement;
     list.slice(0, 200).forEach(function (v) {
@@ -1841,6 +1971,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     else if (d.type === 'oide-tree-watch') watchTree(d.on);
     else if (d.type === 'oide-select-node') selectRow(d);
     else if (d.type === 'oide-hide') { var hel = rowEl(d); if (hel) setHidden(hel, d.hidden === true); }
+    else if (d.type === 'oide-drop-probe') dropProbe(d);
+    else if (d.type === 'oide-place-mode') setPlacing(d.on === true);
     else if (d.type === 'oide-structure' && typeof d.op === 'string') structure(d);
     else if (d.type === 'oide-scroll-sync') scrollSync = d.on === true;
     else if (d.type === 'oide-scroll-to' && typeof d.x === 'number' && typeof d.y === 'number' && isFinite(d.x) && isFinite(d.y)) scrollBack(scrollPx(d.x), scrollPx(d.y));
