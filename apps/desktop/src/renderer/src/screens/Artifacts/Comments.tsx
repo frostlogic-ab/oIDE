@@ -47,6 +47,7 @@ import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } f
 import { discardDesignDrafts } from './designDrafts';
 import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
+import { jumpToHeading } from './DocOutline';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, validVariableValue, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
@@ -796,16 +797,25 @@ export function pickDocBlock(root: HTMLElement, target: EventTarget | null): Omi
   return { el, blockIndex, block: isHeading ? 'heading' : (BLOCK_LABEL[el.tagName] ?? 'block'), ...(heading ? { heading } : {}), text: snippet(raw, 300) };
 }
 
+/** The element that shows a picked block's pin: the block, or for a table its outer box. */
+export function pinTarget(block: HTMLElement | undefined): HTMLElement | undefined {
+  if (block?.tagName !== 'TABLE') return block;
+  const box = block.closest('.oide-md-table');
+  return box instanceof HTMLElement ? box : block;
+}
+
 export interface DocCommentPreviewProps {
   meta: ArtifactMeta;
   /** The text shown (the live draft). */
   source: string;
   commenting: boolean;
   onCommenting: (on: boolean) => void;
+  /** The Outline's last pick: scroll to the heading with this id (`n` tells two picks of one heading apart). */
+  jump?: { id: string; n: number } | null;
 }
 
 /** The rendered doc (live draft) with click-to-pick and markers on the picked blocks. */
-export function DocCommentPreview({ meta, source, commenting, onCommenting }: DocCommentPreviewProps) {
+export function DocCommentPreview({ meta, source, commenting, onCommenting, jump }: DocCommentPreviewProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const pins = useMarkerPins(meta.id);
@@ -814,6 +824,9 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting }: Do
   useEffect(() => {
     if (!commenting) setPick(null);
   }, [commenting]);
+  useEffect(() => {
+    if (jump) jumpToHeading(view.current, jump.id);
+  }, [jump]);
 
   // Markers: a numbered badge on each picked block (CSS draws it from data-oide-pin). The HTML is
   // React's dangerouslySetInnerHTML, which React never reconciles, so marking it here is safe.
@@ -824,7 +837,8 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting }: Do
     const blocks = root.querySelectorAll<HTMLElement>(BLOCKS);
     const byBlock = new Map<number, number[]>();
     for (const p of pins) if (p.blockIndex !== undefined) byBlock.set(p.blockIndex, [...(byBlock.get(p.blockIndex) ?? []), p.n]);
-    for (const [i, ns] of byBlock) blocks[i]?.setAttribute('data-oide-pin', ns.join(', '));
+    // A table's badge goes on its outer box (lib/markdown.ts): the scrolling box inside would clip it.
+    for (const [i, ns] of byBlock) pinTarget(blocks[i])?.setAttribute('data-oide-pin', ns.join(', '));
   });
 
   const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
