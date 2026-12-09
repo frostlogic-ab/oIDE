@@ -21,7 +21,11 @@ import { keymap } from '../../../lib/keymap';
 import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
 
 type Detail = CommandOutput<'artifacts.get'>;
-const now = Date.now();
+/**
+ * The fixtures' "now", stamped afresh before each test: stamped once at load, a test that runs more than 30 s
+ * into the file (a slow machine, other files in parallel) reads "last change … 1m ago" instead of "just now".
+ */
+let now = Date.now();
 
 let board: KanbanBoard;
 let version: number;
@@ -135,6 +139,7 @@ function Harness() {
 }
 
 beforeEach(() => {
+  now = Date.now();
   installFallbackBridge(bridge);
   let n = 0;
   const newId = (p: string) => `${p}_${++n}`;
