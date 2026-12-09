@@ -273,6 +273,21 @@ export interface PeersBackend {
   list(ctx: ArtifactContext, opts: { noted: boolean }): Promise<PeerInfo[]>;
 }
 
+/** What `message_agent` answers: delivered now, held for an idle peer, or refused with one sentence. */
+export type AgentMessageResult = { ok: true; delivered: 'now' | 'held'; to: { agentId: string; title: string } } | { ok: false; message: string };
+
+/**
+ * Implemented in main (`services/agent-message.ts`, next to the peer service): one agent sends a short note
+ * to a live branch agent of its own project (ADR 0049 amendment 2026-12-09). Main checks the target, the
+ * length and the caps, and refuses with one sentence; the note is data for the target, never an answer to a
+ * permission, a mode change or text in the person's input box.
+ */
+export interface AgentMessagesBackend {
+  /** True when the tool is offered to this agent: a branch agent of a trusted project. */
+  available(ctx: ArtifactContext): boolean;
+  send(ctx: ArtifactContext, input: { agentId: string; text: string }): AgentMessageResult | Promise<AgentMessageResult>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -284,6 +299,8 @@ export interface OideMcpServerOptions {
   capture?: CaptureBackend;
   /** What the other agents of the caller's project are changing (ADR 0049): `peers`. */
   peers?: PeersBackend;
+  /** A short note to a peer of the same project (ADR 0049 amendment 2026-12-09): `message_agent`. */
+  messages?: AgentMessagesBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

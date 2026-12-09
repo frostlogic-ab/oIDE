@@ -390,6 +390,10 @@ interface EventDef<S extends z.ZodObject> {
   question: string;
   props: S;
 }
+/** Why `message_agent` refused a note (ADR 0049 amendment 2026-12-09): `agent_message_sent` sends it as an enum. */
+export const AgentMessageRefusal = z.enum(['not_available', 'empty', 'too_long', 'self', 'unknown', 'other_project', 'not_branch_agent', 'sender_cap', 'rate', 'failed']);
+export type AgentMessageRefusal = z.infer<typeof AgentMessageRefusal>;
+
 const def = <S extends z.ZodObject>(d: EventDef<S>): EventDef<S> => d;
 
 export const TELEMETRY_EVENTS = {
@@ -672,6 +676,19 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['resolved', 'needs_agent']),
       /** Conflicted hunks found (resolved, or classified before one that was not add/add). */
       hunks: CountBucket,
+    }),
+  }),
+  gate_preflight: def({
+    from: 'main',
+    question:
+      'For work that lands on its own, how often is a submitted branch already conflicting with what it lands on when the verification gate starts (conflicts sent to the agent before any check or reviewer runs, or kept both with no agent turn), how often is it behind but clean, and how often can the pre-flight not tell?',
+    props: z.object({
+      /**
+       * `clean`: current with what it lands on. `behind_clean`: behind, merges cleanly (the checks run as before).
+       * `conflicts_sent`: the conflicts went to the agent as the gate's round. `kept_both`: both sides only added
+       * lines, kept both, then the checks ran. `error`: git could not tell (the checks ran as before).
+       */
+      outcome: z.enum(['clean', 'behind_clean', 'conflicts_sent', 'kept_both', 'error']),
     }),
   }),
   branch_kept_current: def({
@@ -1133,6 +1150,17 @@ export const TELEMETRY_EVENTS = {
     props: z.object({
       /** New overlapping files the notice is about (it names at most 10). */
       files: CountBucket,
+    }),
+  }),
+  agent_message_sent: def({
+    from: 'main',
+    question:
+      'Do agents send each other short notes (mcp__oide__message_agent, ADR 0049 amendment 2026-12-09) to agree on a shared file or name, does a note reach a working peer at once or wait for an idle one, and how often, and why, is a note refused? Never the text, a title or an id.',
+    props: z.object({
+      /** `now`: delivered mid-turn; `held`: kept for an idle peer until its next message; `refused`: not sent. */
+      delivered: z.enum(['now', 'held', 'refused']),
+      /** Why a note was refused (only with `refused`). */
+      refused: AgentMessageRefusal.optional(),
     }),
   }),
   landed_overlap_notice: def({

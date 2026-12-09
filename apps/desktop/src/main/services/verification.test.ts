@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CHECK_FAILURE_OUTPUT_MAX, type AgentProvider, type AgentSpec, type AgentStatus, type AgentSummary, type AgentVerification, type ChecksRun, type ChecksRunCheck, type ReviewVerdict, type Settings, type UserMessage } from '@oide/protocol';
-import { checksMissingReason, checksPlan, LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVERIFY_DELAY_MS, REVIEW_KEPT_NOTE, UNCHECKED_KEPT_NOTE, VerificationService, verifiedWithoutChecks, type ChecksPlan, type GateChecksList, type GateEnd, type ReviewEnded, type VerificationOptions } from './verification.js';
+import { checksMissingReason, checksPlan, CONFLICTS_NOTE, LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVERIFY_DELAY_MS, REVIEW_KEPT_NOTE, UNCHECKED_KEPT_NOTE, VerificationService, verifiedWithoutChecks, type ChecksPlan, type GateChecksList, type GateEnd, type ReviewEnded, type VerificationOptions } from './verification.js';
 import type { ReviewOutcome } from './reviewer.js';
 
 /** Let queued microtasks and the gate's async steps run. */
@@ -59,6 +59,8 @@ interface Opts {
   reviewerCli?: AgentProvider;
   /** The agent fixes a failing main (Fix main on its own). */
   fixesMain?: boolean;
+  /** The gate's pre-flight (work that lands on its own). */
+  preflight?: VerificationOptions['preflight'];
 }
 
 /**
@@ -187,6 +189,7 @@ function harness(opts: Opts = {}) {
     ...(opts.base !== undefined ? { base: { compare: baseCompare }, onNotBranch } : {}),
     ...(opts.fixesMain ? { fixesMain: () => true } : {}),
     ...(opts.producedBy ? { producedBy: opts.producedBy } : {}),
+    ...(opts.preflight ? { preflight: opts.preflight } : {}),
     onMainRetry,
     now: () => 1000,
   });
@@ -2248,5 +2251,144 @@ describe('VerificationService: gate failed work comes back when main moves', () 
     expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
     h.svc.noteUserAction('a1');
     expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+  });
+});
+
+describe('VerificationService: pre-flight, conflicts with main before the checks', () => {
+  const CONFLICTS = { behind: true, conflicts: true, files: ['shared.txt'], binary: [], submodules: [], target: { ref: 'main', sha: 'c'.repeat(40) }, head: 'd'.repeat(40) };
+  /** A pre-flight over fakes: `answers` is what each look finds, in order (the last one repeats). */
+  function preflight(answers: Array<Awaited<ReturnType<NonNullable<VerificationOptions['preflight']>['check']>> | Error>, opts: { applies?: boolean; resolve?: 'kept_both' | 'needs_agent' | Error } = {}) {
+    let i = 0;
+    const p = {
+      applies: vi.fn((_id: string) => opts.applies ?? true),
+      check: vi.fn(async (_id: string) => {
+        const a = answers[Math.min(i++, answers.length - 1)];
+        if (a instanceof Error) throw a;
+        return a;
+      }),
+      resolve: vi.fn(async (_id: string, _pf: unknown): Promise<'kept_both' | 'needs_agent'> => {
+        if (opts.resolve instanceof Error) throw opts.resolve;
+        return opts.resolve ?? 'needs_agent';
+      }),
+      send: vi.fn(async (_id: string) => ({})),
+      onOutcome: vi.fn(),
+    };
+    return p;
+  }
+
+  it('conflicts predicted: no check runs and no reviewer starts; the conflicts go to the agent as round 1, and its next submit runs the checks once', async () => {
+    const p = preflight([CONFLICTS, { behind: false, conflicts: false, files: [], binary: [], submodules: [] }]);
+    const h = harness({ verification: { reviewer: true }, preflight: p });
+    expect(await h.submit()).toBe(true);
+    expect(h.checks.run).not.toHaveBeenCalled();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(p.resolve).toHaveBeenCalledWith('a1', CONFLICTS);
+    expect(p.send).toHaveBeenCalledWith('a1');
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1, maxRounds: 3, reason: CONFLICTS_NOTE });
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'conflicts_sent');
+    expect(h.notifyReady).not.toHaveBeenCalled();
+
+    // The agent resolves them and submits again: the pre-flight finds it current, the checks and the reviewer run.
+    h.work();
+    await h.submit();
+    expect(p.check).toHaveBeenCalledTimes(2);
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 1, checks: 'passed', reviewer: 'pass' });
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'clean');
+    expect(h.onEnded).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'verified', rounds: 1 }));
+  });
+
+  it('a fix turn that ends without a new submit hands the work over', async () => {
+    const h = harness({ preflight: preflight([CONFLICTS]) });
+    await h.submit();
+    h.work();
+    h.setStatus('ready-for-review');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.checks.run).not.toHaveBeenCalled();
+  });
+
+  it('add/add-only conflicts with keep-both on are resolved without an agent turn, then the checks run', async () => {
+    const p = preflight([CONFLICTS], { resolve: 'kept_both' });
+    const h = harness({ preflight: p });
+    await h.submit();
+    expect(p.resolve).toHaveBeenCalledTimes(1);
+    expect(p.send).not.toHaveBeenCalled();
+    expect(h.sent).toEqual([]);
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0, checks: 'passed' });
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'kept_both');
+  });
+
+  it('behind but clean runs the checks as today', async () => {
+    const p = preflight([{ behind: true, conflicts: false, files: [], binary: [], submodules: [], target: { ref: 'main', sha: 'c'.repeat(40) }, head: 'd'.repeat(40) }]);
+    const h = harness({ preflight: p });
+    await h.submit();
+    expect(p.resolve).not.toHaveBeenCalled();
+    expect(p.send).not.toHaveBeenCalled();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.history).toEqual(['checking', 'verified']);
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'behind_clean');
+  });
+
+  it('with landing Manual (work that does not land on its own) the pre-flight does not run', async () => {
+    const p = preflight([CONFLICTS], { applies: false });
+    const h = harness({ preflight: p });
+    await h.submit();
+    expect(p.applies).toHaveBeenCalledWith('a1');
+    expect(p.check).not.toHaveBeenCalled();
+    expect(p.onOutcome).not.toHaveBeenCalled();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+  });
+
+  it('a pre-flight that throws leads to a normal checks run, not a failed gate', async () => {
+    const p = preflight([new Error('unknown revision main')]);
+    const h = harness({ preflight: p });
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed' });
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'error');
+    // Keeping both sides that throws is the same: the checks run.
+    const q = preflight([CONFLICTS], { resolve: new Error('git merge failed') });
+    const h2 = harness({ preflight: q });
+    await h2.submit();
+    expect(q.send).not.toHaveBeenCalled();
+    expect(h2.checks.run).toHaveBeenCalledTimes(1);
+    expect(h2.ver()).toMatchObject({ state: 'verified' });
+    expect(q.onOutcome).toHaveBeenCalledWith('a1', 'error');
+  });
+
+  it('counted against maxRounds like any send-back, and never sent under a plan limit (hard rule 6)', async () => {
+    const p = preflight([CONFLICTS]);
+    const h = harness({ verification: { maxRounds: 1 }, preflight: p });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'fixing', round: 1 });
+    h.work();
+    await h.submit();
+    expect(p.send).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.ver()?.reason).toContain('still conflicts with main after 1 round');
+    expect(h.checks.run).not.toHaveBeenCalled();
+
+    const q = preflight([CONFLICTS]);
+    const limited = harness({ accountLimited: true, preflight: q });
+    await limited.submit();
+    expect(q.send).not.toHaveBeenCalled();
+    expect(limited.ver()).toMatchObject({ state: 'failed' });
+    expect(limited.ver()?.reason).toContain('did not send the conflicts with main');
+  });
+
+  it('a send that fails hands the work over with the reason', async () => {
+    const p = preflight([CONFLICTS]);
+    p.send.mockRejectedValueOnce(new Error('the CLI is gone'));
+    const h = harness({ preflight: p });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.ver()?.reason).toContain('could not send the conflicts with main');
+    expect(p.onOutcome).not.toHaveBeenCalledWith('a1', 'conflicts_sent');
   });
 });

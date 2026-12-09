@@ -1643,6 +1643,26 @@ export const OverlapNoticeMessage = z.object({
 });
 export type OverlapNoticeMessage = z.infer<typeof OverlapNoticeMessage>;
 
+/**
+ * Bounds of a note one agent sends a peer (`message_agent`, ADR 0049 amendment 2026-12-09): its length,
+ * how many one agent sends while oIDE runs, and the gap between two notes to the same peer.
+ */
+export const PEER_MESSAGE_LIMITS = { text: 600, perSender: 5, perTargetMs: 60_000 } as const;
+
+/**
+ * `message`: a short note another live branch agent of the same project sent with `message_agent`. oIDE
+ * frames it as information from a peer, never as the user's instruction; the text is data. Delivered
+ * mid-turn to a running agent, held for an idle one until its next message (never wakes it).
+ */
+export const PeerMessageNotice = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('message'),
+  /** The sending agent: its id and title. */
+  from: z.object({ agentId: Id, title: z.string().min(1).max(500) }),
+  text: z.string().min(1).max(PEER_MESSAGE_LIMITS.text),
+});
+export type PeerMessageNotice = z.infer<typeof PeerMessageNotice>;
+
 /** Bounds of a landed notice: files it names, and the length of the text the agent reads (more steps to say). */
 export const LANDED_NOTICE_LIMITS = { files: 10, text: 900 } as const;
 
@@ -1672,7 +1692,11 @@ export const LandedNoticeMessage = z.object({
 });
 export type LandedNoticeMessage = z.infer<typeof LandedNoticeMessage>;
 
-export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage]);
+/**
+ * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
+ * notice or a peer's note. Built in main only: `agents.send` refuses them.
+ */
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, PeerMessageNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** User → agent messages, delivered as stream-json user messages. */
