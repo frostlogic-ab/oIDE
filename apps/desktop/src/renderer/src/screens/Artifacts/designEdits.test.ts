@@ -5,11 +5,16 @@ import {
   editGroups,
   editWords,
   effectiveEdits,
+  fileOfSrc,
   frameMessages,
+  hasUnshownStructure,
+  isLiveStructure,
+  isRestructurable,
   isWritableSrc,
   nextNewId,
   refusedValue,
   replayMessages,
+  sourceCounts,
   sourceLabel,
   sourceLocation,
   splitEdits,
@@ -137,7 +142,62 @@ describe('design edits: structure (Layers panel)', () => {
   it('takes new elements as writable references', () => {
     expect(isWritableSrc('index.html:n3')).toBe(true);
     expect(isWritableSrc('index.html:120+n2+n5')).toBe(true);
-    expect(isWritableSrc('App.jsx:12:5+n2')).toBe(false);
+    // A React design's new elements too: main follows them through the edits (design-edits-jsx.ts).
+    expect(isWritableSrc('App.jsx:12:5+n2')).toBe(true);
+    expect(isWritableSrc('App.jsx:n1')).toBe(true);
+    expect(isWritableSrc('App.js:n1')).toBe(false);
+  });
+
+  it('restructures a React element only when each element named is made once from its source', () => {
+    expect(isRestructurable(['index.html:120', 'index.html:n1'], 'move', false)).toBe(true);
+    expect(isRestructurable(['App.jsx:12:5'], 'delete', true)).toBe(true);
+    expect(isRestructurable(['App.jsx:12:5', 'App.jsx:n1'], 'move', true)).toBe(true);
+    expect(isRestructurable(['App.jsx:12:5'], 'delete', false)).toBe(false); // in a list, or a component used twice
+    expect(isRestructurable(['App.jsx:12:5', 'Card.jsx:3:5'], 'move', true)).toBe(false); // two files
+    expect(isRestructurable(['App.jsx:12:5', 'index.html:4'], 'move', true)).toBe(false);
+    expect(isRestructurable(['App.jsx:12:5', undefined], 'move', true)).toBe(false);
+    expect(isRestructurable(['App.jsx:12:5'], 'image', true)).toBe(false);
+    expect(isRestructurable(['App.jsx:12:5'], 'block', true)).toBe(false);
+  });
+
+  it('names the file of a React reference, new elements included (the group a wrap makes)', () => {
+    expect(fileOfSrc('App.jsx:12:5')).toBe('App.jsx');
+    expect(fileOfSrc('src/Card.tsx:3:7+n2')).toBe('src/Card.tsx');
+    expect(fileOfSrc('App.jsx:n1')).toBe('App.jsx');
+    expect(fileOfSrc('pages/a.html:120+n2')).toBe('pages/a.html');
+    // The group's reference is the one main gives it, and a React one: later edits of it are writable.
+    const wrap = struct({ op: 'wrap', srcs: ['App.jsx:12:5'], newId: 'n1' }, { src: 'App.jsx:12:5' });
+    const ref = `${fileOfSrc(wrap.src!)}:n1`;
+    expect(ref).toBe('App.jsx:n1');
+    expect(isWritableSrc(ref)).toBe(true);
+    expect(isRestructurable([ref], 'rename', true)).toBe(true);
+  });
+
+  it('shows React structural edits live only as a rename (React owns its DOM)', () => {
+    const wrap = struct({ op: 'wrap', srcs: ['App.jsx:12:5'], newId: 'n1' }, { src: 'App.jsx:12:5' });
+    const del = struct({ op: 'delete' }, { src: 'App.jsx:12:5' });
+    const move = struct({ op: 'move', beforeSrc: 'App.jsx:9:3' }, { src: 'App.jsx:12:5' });
+    const rename = struct({ op: 'rename', name: 'Hero' }, { src: 'App.jsx:12:5' });
+    for (const e of [wrap, del, move]) {
+      expect(isLiveStructure(e)).toBe(false);
+      expect(structureMessage(e)).toBeNull();
+    }
+    expect(replayMessages([del])).toEqual([]);
+    expect(structureMessage(rename)).toEqual({ type: 'oide-structure', op: 'rename', src: 'App.jsx:12:5', name: 'Hero' });
+    expect(isLiveStructure(struct({ op: 'delete' }, { src: 'index.html:6' }))).toBe(true);
+  });
+
+  it('knows when a React structural edit is pending unshown (Layers then waits for Save)', () => {
+    const del = struct({ op: 'delete' }, { src: 'App.jsx:12:5' });
+    expect(hasUnshownStructure([{ edits: [del] }])).toBe(true);
+    expect(hasUnshownStructure([{ edits: [{ ...del, writable: false }] }])).toBe(false); // a request: nothing to show
+    expect(hasUnshownStructure([{ edits: [struct({ op: 'rename', name: 'A' }, { src: 'App.jsx:12:5' })] }])).toBe(false);
+    expect(hasUnshownStructure([{ edits: [struct({ op: 'delete' }, { src: 'index.html:6' })] }])).toBe(false);
+  });
+
+  it('counts the tree elements made from each reference', () => {
+    const nodes = [{ src: 'App.jsx:3:5' }, { src: 'App.jsx:9:7' }, { src: 'App.jsx:9:7' }, {}];
+    expect(sourceCounts(nodes, ['App.jsx:3:5', 'App.jsx:9:7', 'App.jsx:1:1', undefined])).toEqual([1, 2, 0, 0]);
   });
 
   it('keeps structural edits in order, collapsing property edits only between them', () => {

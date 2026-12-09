@@ -646,10 +646,22 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   the frame and in main alike, so later edits (style the copy, move the group) name them. **Undo** of a
   structural step (Ctrl/Cmd+Z, the Design panel's Undo) and Discard load the page again
   (`DesignFrame` `reload`); the new page plays the steps left, in order.
-- **Ask the agent**: elements main cannot write (a React design, an element a script made, a page over
-  2 MB) get the same actions as requests (a note says so; nothing changes live), sent with Ask the
-  agent like the Design panel's: "On index.html › `section "hero"`: move it before the section
-  "pricing"". JSX elements are not restructured by main yet (see Gaps).
+- **React designs**: main restructures JSX too ([artifacts.md](artifacts.md#direct-edits)) when each
+  element the action names is the only one in the page made from its source (`isRestructurable`:
+  every reference counted once in the tree, which must not be truncated) and is written as a child of
+  a host element or fragment of its file (main's check). An element of a list or of a component used
+  twice is a request at once ("is made more than once from its source"); one main finds made in code
+  (inside `{…}`, a component's root or child) is refused `expression` on Save and stays as a request
+  (as every refused edit does, with the edits that name the new elements it was to make). React owns the page's DOM, so a React structural edit is **not shown live**
+  (`isLiveStructure`: only a rename is): a toast says it shows once saved, and until then Layers takes
+  no other structural change of the React design (`hasUnshownStructure`: the tree is stale, so a second
+  Move up would repeat the first; "Save first"). Its new elements (a
+  copy, a group: `<file>:<newId>`, `fileOfSrc` reading the React file) can be named by later edits.
+  The panel's note says so.
+- **Ask the agent**: elements main cannot write (an element a script made, a page over 2 MB, React
+  elements as above) get the same actions as requests (a note says so; nothing changes live), sent
+  with Ask the agent like the Design panel's: "On index.html › `section "hero"`: move it before the
+  section "pricing"".
 - Telemetry: `design_layers_action` (`action`: duplicate, delete, group, ungroup, move_up, move_down,
   drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
   ([telemetry.md](telemetry.md)).
@@ -1394,7 +1406,13 @@ Layers panel: `design-edits.test.ts` › "structure (Layers panel)" (each struct
 fixture gives the expected file with the rest byte-identical: duplicate, delete, move before / into,
 wrap with re-indented lines, unwrap, rename and back; references followed through earlier edits;
 CRLF kept; refusals for a stale source, the page's `body`, a move into itself, an unknown new element,
-a React reference, another file). `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
+another file). `design-edits-jsx.test.ts` › "React designs: Layers (structure)" (each op on the
+fixtures, the copy's `+newId` and the group's `<file>:<newId>` named by later edits, rename and its
+removal, refusals as `expression` for a `.map`, a component's root and child and a list target, every
+fixture element duplicated, deleted and ungrouped still compiling). `designEdits.test.ts` ›
+`isRestructurable`, `sourceCounts`, `fileOfSrc` of React references, React edits not shown live but a
+rename, `hasUnshownStructure`; `design-edits-jsx.test.ts` refuses a move into another
+component or out of a `.map` callback. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
 `oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
 up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
@@ -1586,9 +1604,9 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
 
 ## Gaps
 
-- Layers restructures HTML pages only: a React design's elements (JSX) get the actions as requests for
-  the agent, even an element with a single source and a static parent. Group takes one layer (no
-  multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
+- Layers on React: an element inserted with the Insert tools has no reference until Save (later
+  Layers actions on it are requests), and an element made once from a source the tree does not show
+  whole (over 2000 elements) is a request. Group takes one layer (no multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
   inside the page starts over).
 - Insert: a drop from Assets inserts at the selection, not at the point dropped on. Blocks come from
   HTML pages only; a block's URLs in `<style>` elements or stylesheets are not rebased (its own
