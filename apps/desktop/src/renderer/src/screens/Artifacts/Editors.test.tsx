@@ -18,6 +18,7 @@ import {
   type OideBridge,
 } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { keymap } from '../../lib/keymap';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
@@ -61,14 +62,29 @@ vi.mock('./WhiteboardEditor', () => ({
   ),
 }));
 
-vi.mock('./VersionDiff', () => ({
-  default: (p: { original: string; modified: string; label: string }) => (
-    <div data-testid="diff" aria-label={p.label}>
-      <pre data-testid="diff-original">{p.original}</pre>
-      <pre data-testid="diff-modified">{p.modified}</pre>
-    </div>
-  ),
-}));
+vi.mock('./VersionDiff', async () => {
+  const { forwardRef, useEffect, useImperativeHandle, useRef } = await import('react');
+  type P = { original: string; modified: string; label: string; inline?: boolean; onStats?: (s: { additions: number; deletions: number; changes: number }) => void; onCurrent?: (i: number | null) => void };
+  // Two changes, whatever the texts (Monaco computes the real ones); stepping wraps like the real one.
+  const Stub = forwardRef<{ step: (dir: 1 | -1) => void }, P>(function Stub(p, ref) {
+    const at = useRef<number | null>(null);
+    useImperativeHandle(ref, () => ({
+      step: (dir) => {
+        at.current = at.current === null ? (dir === 1 ? 0 : 1) : (at.current + dir + 2) % 2;
+        p.onCurrent?.(at.current);
+      },
+    }));
+    const { onStats, original, modified } = p;
+    useEffect(() => onStats?.({ additions: 1, deletions: 1, changes: 2 }), [onStats, original, modified]);
+    return (
+      <div data-testid="diff" aria-label={p.label} data-inline={String(Boolean(p.inline))}>
+        <pre data-testid="diff-original">{p.original}</pre>
+        <pre data-testid="diff-modified">{p.modified}</pre>
+      </div>
+    );
+  });
+  return { default: Stub };
+});
 
 /** What Excalidraw's serialiser would produce for the loaded scene (stub: compact JSON). */
 function normalised(content: string): string {
@@ -276,6 +292,14 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'artifacts.restore': {
       const a = arts[i.id]!;
       if (i.baseVersion !== undefined && i.baseVersion !== a.meta.version) throw new Error(`[conflict] changed (now v${a.meta.version})`);
+      if (!a.files) {
+        const v = a.meta.version + 1;
+        a.snapshots[v] = a.snapshots[i.version!]!;
+        a.versions = [{ version: v, ts: now, author: 'user', note: `Restored v${i.version}` }, ...a.versions];
+        a.meta = { ...a.meta, version: v };
+        queueMicrotask(() => emit('artifacts.changed', { id: i.id, change: 'saved', version: v, author: 'user' }));
+        return a.meta;
+      }
       const v = writeSet(a, { ...(a.files?.[i.version!] ?? {}) }, a.meta.entry, 'user', `Restored v${i.version}`);
       queueMicrotask(() => emit('artifacts.changed', { id: i.id, change: 'saved', version: v, author: 'user' }));
       return a.meta;
@@ -983,6 +1007,263 @@ describe('Compare: Visual for designs', () => {
       await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
     }
     expect(calls('artifacts.previewUrl').filter((c) => c.version !== undefined)).toEqual([]);
+  });
+});
+
+describe('History in the open view', () => {
+  let detach = () => {};
+  beforeEach(() => {
+    detach = keymap.attach(window);
+  });
+  afterEach(() => detach());
+
+  it('shows a past version full size, steps with , / ., and restores it as a new version the editor starts from', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    const rail = within(viewer).getByRole('navigation', { name: 'Versions' });
+    // Opens on the newest past version, full size.
+    expect(within(rail).getByRole('button', { name: /^v1 ·/ }).getAttribute('aria-current')).toBe('true');
+    const shown = within(viewer).getByTestId('history-version');
+    await waitFor(() => expect(shown.textContent).toContain('Backoff'));
+    expect(calls('artifacts.readVersion')).toEqual([{ id: 'a-doc', version: 1 }]);
+    // . is newer: the current version says so and offers no Restore.
+    fireEvent.keyDown(window, { key: '.' });
+    await waitFor(() => expect(shown.textContent).toContain('v2 text'));
+    expect(within(viewer).getByText('Current version')).toBeTruthy();
+    expect(within(viewer).queryByRole('button', { name: /^Restore/ })).toBeNull();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Older version' }));
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-doc', version: 1, baseVersion: 2 }]));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toContain('Restored v1 as v3'));
+    // The new current version is shown; the editor starts from it, not announced as someone else's.
+    await waitFor(() => expect(within(rail).getByRole('button', { name: /^v3 ·/ }).getAttribute('aria-current')).toBe('true'));
+    expect(within(viewer).queryByText(/Updated by/)).toBeNull();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    expect(((await within(viewer).findByLabelText('Source of Webhook retry design')) as HTMLTextAreaElement).value).toBe('# Retry\n\nBackoff');
+  });
+
+  it("a design's past version renders full size from its read-only snapshot at the Preview's Size, and Restore brings back every file", async () => {
+    agentWritesFiles('a-site', { 'site.css': 'h1{color:blue}', 'index.html': '<h1>Home v2</h1>' });
+    serveUrls = true;
+    useArtifactFeedback.getState().setSize('a-site', 'mobile');
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    const frameOf = (version: number) =>
+      waitFor(() => {
+        const f = within(within(viewer).getByTestId('history-version')).getByTitle(`Preview of Docs site, v${version}`) as HTMLIFrameElement;
+        if (!f.getAttribute('src')) throw new Error('no URL yet');
+        return f;
+      });
+    const past = await frameOf(1);
+    expect(past.getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/1/index.html');
+    expect(calls('artifacts.previewUrl')).toContainEqual({ id: 'a-site', version: 1 });
+    // Laid out at the Preview's Size (Mobile 390), like the Preview.
+    expect(past.style.width).toBe('390px');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-site', version: 1, baseVersion: 2 }]));
+    // The whole snapshot came back (site.css too), not only the entry's text.
+    expect(arts['a-site']!.files![3]).toEqual(SITE);
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+    // The new current version is shown from the live URL.
+    expect((await frameOf(3)).getAttribute('src')).toBe('oide-artifact://a-site/index.html');
+  });
+
+  it('Compare with current opens Compare on that version; Restore waits for unsaved edits', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    fireEvent.change(await within(viewer).findByLabelText('Source of Webhook retry design'), { target: { value: 'mine' } });
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    const restore = await within(viewer).findByRole('button', { name: 'Restore v1' });
+    expect((restore as HTMLButtonElement).disabled).toBe(true);
+    expect(restore.getAttribute('title')).toMatch(/Save or discard your changes first/);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Compare with current' }));
+    await waitFor(() => expect(within(viewer).getByTestId('diff-original').textContent).toBe('# Retry\n\nBackoff'));
+    expect(within(viewer).getByTestId('diff-modified').textContent).toBe('# Retry\n\nv2 text');
+    expect(calls('artifacts.restore')).toEqual([]);
+  });
+
+  it('whiteboards have History too', async () => {
+    const viewer = await openArtifact(/Session lifecycle/);
+    expect(within(viewer).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Board', 'History', 'Compare']);
+  });
+});
+
+describe('Compare: swap, step, restore, and the code diff', () => {
+  let detach = () => {};
+  beforeEach(() => {
+    detach = keymap.attach(window);
+  });
+  afterEach(() => detach());
+
+  const openDocCompare = async () => {
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Webhook retry design/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+    return screen.findByRole('region', { name: /\(open\)/ });
+  };
+  const sidesOf = (viewer: HTMLElement) => [(within(viewer).getByLabelText('From') as HTMLSelectElement).value, (within(viewer).getByLabelText('To') as HTMLSelectElement).value];
+
+  it('swaps (⇄ or X), steps both sides (‹ › or , / .), and says when nothing changed or it is the same version', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openDocCompare();
+    // v2 → v3 have the same text.
+    expect(sidesOf(viewer)).toEqual(['2', '3']);
+    await within(viewer).findByText(/These versions are identical/);
+    expect(within(viewer).queryByTestId('diff')).toBeNull();
+    fireEvent.keyDown(window, { key: ',' });
+    expect(sidesOf(viewer)).toEqual(['1', '2']);
+    await within(viewer).findByTestId('diff');
+    // Already the oldest: , does nothing and ‹ is off.
+    expect((within(viewer).getByRole('button', { name: 'Both one version older' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: ',' });
+    expect(sidesOf(viewer)).toEqual(['1', '2']);
+    fireEvent.keyDown(window, { key: 'x' });
+    expect(sidesOf(viewer)).toEqual(['2', '1']);
+    expect(within(viewer).getByTestId('diff-original').textContent).toBe('# Retry\n\nv2 text');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Swap From and To' }));
+    expect(sidesOf(viewer)).toEqual(['1', '2']);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Both one version newer' }));
+    expect(sidesOf(viewer)).toEqual(['2', '3']);
+    fireEvent.change(within(viewer).getByLabelText('From'), { target: { value: '3' } });
+    expect(within(viewer).getAllByText(/Same version on both sides/).length).toBeGreaterThan(0);
+    expect(within(viewer).queryByText(/Comparing v3 with v3/)).toBeNull();
+    expect(within(viewer).queryByTestId('diff')).toBeNull();
+  });
+
+  it('restores the past side from Compare, then shows what the restore changed', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openDocCompare();
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-doc', version: 1, baseVersion: 2 }]));
+    await waitFor(() => expect(sidesOf(viewer)).toEqual(['2', '3']));
+    expect(within(viewer).queryByRole('button', { name: /^Restore v/ })).toBeTruthy();
+    expect(within(viewer).getByRole('button', { name: 'Restore v2' })).toBeTruthy();
+  });
+
+  it('with several files, an unchanged entry is not called identical: the note is about the entry file', async () => {
+    agentWritesFiles('a-site', { 'site.css': 'h1{color:blue}' });
+    serveUrls = true;
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Docs site/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    const as = await within(viewer).findByRole('radiogroup', { name: 'Compare as' });
+    fireEvent.click(within(as).getByRole('radio', { name: 'Code' }));
+    const note = await within(viewer).findByText(/is the same in v1 and v2/);
+    expect(note.textContent).toMatch(/index\.html is the same in v1 and v2\. Code compares only this file; the artifact's other files may still differ/);
+    expect(within(viewer).queryByText(/These versions are identical/)).toBeNull();
+    expect(within(viewer).getByRole('button', { name: 'Restore v1' })).toBeTruthy();
+    // Visual is one click away and shows the versions rendered.
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Compare as Visual' }));
+    expect(within(as).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    await within(viewer).findByTestId('compare-to');
+  });
+
+  it("moving to other sides drops the last pair's change position", async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    agentWrites('a-doc', '# Retry\n\nv3 text');
+    const viewer = await openDocCompare();
+    await within(viewer).findByText('2 changes');
+    fireEvent.keyDown(window, { key: ']' });
+    expect(within(viewer).getByText('Change 1 of 2')).toBeTruthy();
+    fireEvent.keyDown(window, { key: ',' });
+    expect(sidesOf(viewer)).toEqual(['1', '2']);
+    await within(viewer).findByText('2 changes');
+    expect(within(viewer).queryByText('Change 1 of 2')).toBeNull();
+  });
+
+  it('a new pair with the same texts as the last one keeps its count and Previous / Next (after a Restore)', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openDocCompare();
+    await within(viewer).findByText('2 changes');
+    // Restore v1 makes v3 = v1's text and Compare shows v2 → v3.
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(sidesOf(viewer)).toEqual(['2', '3']));
+    await within(viewer).findByText('2 changes');
+    // v2 → v1 has the very same texts as v2 → v3.
+    fireEvent.change(within(viewer).getByLabelText('To'), { target: { value: '1' } });
+    await within(viewer).findByText('2 changes');
+    expect((within(viewer).getByRole('button', { name: /Next change/ }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(window, { key: ']' });
+    expect(within(viewer).getByText('Change 1 of 2')).toBeTruthy();
+  });
+
+  it('the code diff: Side by side / Inline, and Previous / Next change with [ / ]', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openDocCompare();
+    const diff = await within(viewer).findByTestId('diff');
+    // Beside the Agent panel the diff opens inline.
+    expect(diff.getAttribute('data-inline')).toBe('true');
+    const layout = within(viewer).getByRole('radiogroup', { name: 'Diff layout' });
+    fireEvent.click(within(layout).getByRole('radio', { name: 'Side by side' }));
+    expect(within(viewer).getByTestId('diff').getAttribute('data-inline')).toBe('false');
+    await within(viewer).findByText('2 changes');
+    fireEvent.click(within(viewer).getByRole('button', { name: /Next change/ }));
+    expect(within(viewer).getByText('Change 1 of 2')).toBeTruthy();
+    fireEvent.keyDown(window, { key: ']' });
+    expect(within(viewer).getByText('Change 2 of 2')).toBeTruthy();
+    fireEvent.keyDown(window, { key: '[' });
+    expect(within(viewer).getByText('Change 1 of 2')).toBeTruthy();
+  });
+});
+
+describe('Compare › Visual: what changed', () => {
+  let detach = () => {};
+  beforeEach(() => {
+    detach = keymap.attach(window);
+  });
+  afterEach(() => detach());
+
+  const openSiteCompare = async () => {
+    const a = arts['a-site']!;
+    writeSet(a, { ...SITE, 'index.html': { encoding: 'utf8', data: '<h1>Home, roomier</h1>' } }, 'index.html', 'user', 'Edited by you');
+    serveUrls = true;
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Docs site/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    await within(viewer).findByTestId('compare-to');
+    return viewer;
+  };
+
+  it('Opacity fades To over From with a slider; Difference blends To over From', async () => {
+    const viewer = await openSiteCompare();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Opacity' }));
+    const to = within(viewer).getByTestId('compare-to');
+    expect(to.style.opacity).toBe('0.5');
+    fireEvent.change(within(viewer).getByRole('slider', { name: 'To opacity' }), { target: { value: '80' } });
+    expect(to.style.opacity).toBe('0.8');
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Difference' }));
+    expect(within(viewer).getByTestId('compare-to').getAttribute('style')).toMatch(/mix-blend-mode: difference/);
+    expect(within(viewer).queryByRole('slider', { name: 'To opacity' })).toBeNull();
+  });
+
+  it('holding H shows From alone until released; side by side has no flip', async () => {
+    const viewer = await openSiteCompare();
+    expect(within(viewer).queryByRole('button', { name: /Hold to flip/ })).toBeNull();
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Opacity' }));
+    fireEvent.keyDown(window, { key: 'h' });
+    expect(within(viewer).getByText(/Showing From only/)).toBeTruthy();
+    expect(within(viewer).getByTestId('compare-to').style.opacity).toBe('0');
+    fireEvent.keyUp(window, { key: 'h' });
+    expect(within(viewer).queryByText(/Showing From only/)).toBeNull();
+    expect(within(viewer).getByTestId('compare-to').style.opacity).toBe('0.5');
+    // The button does the same while pressed.
+    const hold = within(viewer).getByRole('button', { name: /Hold to flip/ });
+    fireEvent.pointerDown(hold);
+    expect(hold.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.pointerUp(hold);
+    expect(hold.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('the same version on both sides shows a note, not two identical frames', async () => {
+    const viewer = await openSiteCompare();
+    fireEvent.change(within(viewer).getByLabelText('From'), { target: { value: '2' } });
+    expect(within(viewer).getAllByText(/Same version on both sides/).length).toBeGreaterThan(0);
+    expect(within(viewer).queryByTestId('compare-to')).toBeNull();
   });
 });
 

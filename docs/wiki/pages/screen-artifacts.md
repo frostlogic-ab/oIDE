@@ -144,7 +144,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   empty: draw the layout first." in a toast. Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
-  Home / End): docs **Preview | Code | Compare**, designs **Preview | Canvas | Code | Compare** (Canvas, below), whiteboards **Board | Compare**; and,
+  Home / End): docs **Preview | Code | History | Compare**, designs **Preview | Canvas | Code | History | Compare** (Canvas, below), whiteboards **Board | History | Compare** (extension types have no History); and,
   on Preview of a doc or design, the **Comment** toggle (point and comment, below). On Preview of a
   design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
   **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
@@ -344,10 +344,40 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     artifact deletes its pins (`ArtifactStore.delete`).
 - **Select and Design panel** (design Preview only): see [below](#select-and-design-panel); with
   nothing selected the panel shows the design's [Styles](#styles-and-variables).
+- **History** (`HistoryView.tsx`): every saved version full size, not in the detail pane's 190 px
+  frame. Left, a **Versions** rail (newest first, `versionLabel`, the current one marked "current";
+  ↑ / ↓, Home / End move through it); right, the selected version: a design's past version loads its
+  read-only snapshot (`DesignFrame` with `pastVersion`, `artifacts.previewUrl { id, version }`,
+  [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)) at the Preview's **Size**, so
+  React and multi-file versions render as they looked; a doc renders its Markdown, a whiteboard its
+  drawing (`artifacts.readVersion`). It opens on the newest past version. Above it: ‹ › (**Older
+  version** / **Newer version**, also `,` / `.`: `artifacts.olderVersion` / `artifacts.newerVersion`),
+  the version's label, "Current version" or "current is vN", **Compare with current** (Compare, this
+  version → the current one) and **Restore vN** (primary). Restore reads the version's entry text,
+  calls `artifacts.restore({ id, version, baseVersion })` (the whole snapshot, every file and its
+  entry, as a new version noted "Restored vN"), loads it in the editors as our own save (no "Updated
+  by"), toasts "Restored v2 as v5" and selects the new current version. Off while there are unsaved
+  edits ("Save or discard your changes first: Restore makes a new version from the past one.").
 - **Compare**: From / To selects (every version, plus "Your unsaved changes" when dirty) over a
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
   lines" count. Whiteboard JSON is pretty-printed first so the diff is per property. Docs and
   whiteboards have only this diff (boards have their own History, never this view).
+  - Between the selects, **⇄ Swap From and To** (`X`, `artifacts.compareSwap`); after them ‹ ›
+    (**Both one version older / newer**, `,` / `.`) move both saved sides one version (a draft side
+    stays; off at either end, `stepCompareSides`); then **Restore vN** for the side that is a past
+    saved version (From first, `restorableSide`), the same restore as History's, after which Compare
+    shows what it changed (the replaced version → the new one).
+  - The same version on both sides says "Same version on both sides" (no two identical frames or an
+    empty diff); two versions with the same text say "These versions are identical". Code diffs only
+    the entry file (`readVersion`), so for an artifact of several files an unchanged entry says
+    "`index.html` is the same in v1 and v2. Code compares only this file; the artifact's other files
+    may still differ" instead, with **Compare as Visual** for a design. The change count and position
+    reset whenever the sides change, and each pair gets its own diff editor (Monaco reports a diff only
+    when its texts change, and a new pair can have the same texts as the last, after a Restore say).
+  - The code diff has a **Diff layout** switch, **Side by side | Inline** (inline by default while the
+    Agent panel is open, where room is short; kept while the artifact is open), **Previous change** /
+    **Next change** (`[` / `]`, the Review keys `review.prevHunk` / `review.nextHunk`; they wrap and
+    reveal the change in the middle) and "N changes" / "Change 2 of 5".
   - **Designs: Visual | Code** (`Compare as` radio group; not extension types, and only with two
     versions or more). A design's Compare opens on **Visual** (`VisualCompare.tsx`): the From and To
     versions as two live `DesignFrame`s, each on its read-only versioned preview URL
@@ -355,9 +385,14 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     so React and multi-file versions render as they looked. Labels say who wrote each ("From v3 · edited
     by you", "To v5 · Retry policy agent", `versionShortLabel`). The page is laid out at the Preview's
     **Size** (the switch on the Preview toolbar; Fit by default); the frames never ask "Allow this site?" (the Preview does).
-    **Layout: Side by side | Overlay.** Overlay stacks the two in one box, From left of a draggable
+    **Layout: Side by side | Overlay | Opacity | Difference.** Overlay stacks the two in one box, From left of a draggable
     divider (`role="slider"`, "Overlay divider") and To right of it; with the divider focused ← / →
-    move it by 5%, Home / End to the edges. Switching layout keeps the same frames (no reload).
+    move it by 5%, Home / End to the edges. **Opacity** (onion skin) draws To over From at the **To
+    opacity** slider's value (50% at first). **Difference** draws To over From with
+    `mix-blend-mode: difference`: what is the same turns black and what changed stays lit, so a 2 px
+    spacing change shows as a bright edge. In the three stacked layouts, holding **H**
+    (`artifacts.compareFlip`) or the **Hold to flip** button shows From alone ("Showing From only:
+    …") until released. Switching layout keeps the same frames (no reload).
     **Synced scroll**: scrolling one frame scrolls the other to the same offset in CSS pixels (the
     picker script's `oide-scroll` / `oide-scroll-to`, see [Data flow](#data-flow)); a frame that
     (re)loads joins at the last offset.
@@ -367,6 +402,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   - Every "Compare" / "See changes" click (History's "Compare versions", the conflict and "Updated
     by" banners, a History conversation's Compare, "Wrote v12–v15") opens Compare afresh, so a
     design's opens on Visual even when Code was showing.
+  - Telemetry: `artifact_compare_layout` and `artifact_version_restored` ([telemetry.md](telemetry.md)).
 
 ### Select and Design panel
 
@@ -1425,7 +1461,10 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   Dropped images have no path, so they arrive as a second version ("Added the dropped images"), and
   images alone can't start an artifact by drop (Choose files… can).
 - React designs preview the current version and its unsaved edits; past versions render from
-  History (ADR 0048), but only in the detail pane's small frame, not in the open view.
+  History (ADR 0048), in the detail pane's small frame and full size in the open view's History.
+- Compare › Visual's Difference blends the two frames as rendered (CSS `mix-blend-mode`), not a
+  pixel diff: anti-aliasing and sub-pixel shifts light up too, and holding H flips in place but
+  does not mark the changes.
 - The live preview of unsaved edits reloads the whole page on each pause in typing: state inside the
   page (a React component's state, an open menu, a page reached by a link, variables set live in the
   Styles tab) starts over, and only the page's own scroll comes back (not a scrolling box inside it).

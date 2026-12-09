@@ -1151,6 +1151,17 @@ export const TELEMETRY_EVENTS = {
       "Do people review an artifact's versions by looking at them (Compare › Visual: a design's two versions rendered side by side or overlaid) or by reading the code diff, and for which kinds of artifact?",
     props: z.object({ view: z.enum(['visual', 'code']), kind: ArtifactKind }),
   }),
+  artifact_compare_layout: def({
+    from: 'renderer',
+    question:
+      "When people compare two versions, how do they look for what changed: a design side by side, as a wipe overlay, faded over each other (Opacity) or as a Difference that lights up changed pixels; code side by side or inline?",
+    props: z.object({ layout: z.enum(['side_by_side', 'overlay', 'opacity', 'difference', 'code_side_by_side', 'code_inline']) }),
+  }),
+  artifact_version_restored: def({
+    from: 'renderer',
+    question: 'Do people restore past versions of an artifact, and from where: the grid\'s detail pane, the open view\'s History or Compare?',
+    props: z.object({ from: z.enum(['grid', 'history', 'compare']), kind: ArtifactKind }),
+  }),
   artifact_variants: def({
     from: 'renderer',
     question:

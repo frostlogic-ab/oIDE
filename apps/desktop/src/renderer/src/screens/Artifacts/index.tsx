@@ -18,6 +18,7 @@ import { projectName as nameOf, useProjects } from '../../stores/projects';
 import { artifactGrid, closeArtifactViewer, navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
+import { trackArtifactVersionRestored } from '../../lib/telemetry';
 import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
 import { openArtifactAgent } from './openArtifactAgent';
 import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
@@ -564,6 +565,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
       // The whole snapshot comes back (every file, and its entry), not only the entry's text.
       const next = await oide.invoke('artifacts.restore', { id: meta.id, version: viewing.version, baseVersion: meta.version });
       toast(`Restored v${viewing.version} as v${next.version}`, 'success');
+      trackArtifactVersionRestored('grid', meta.kind);
       onRestored({ ...detail, meta: next, content: viewing.content });
       setViewing(null);
     } catch (err) {
