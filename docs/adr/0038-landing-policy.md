@@ -174,7 +174,8 @@ one agent at a time:
 2. **Main must be safe to merge into.** The main checkout is on the agent's base branch, has no local changes
    (tracked or untracked) and no merge in progress. With push on: the branch has an upstream, is not behind it
    (after the last fetch) and has no unpushed commits of its own (oIDE never publishes a person's commits).
-   Otherwise the project's queue holds, and the status bar says why.
+   Otherwise the project's queue holds, and the status bar says why. oIDE's own uncommitted files do not count: its repo artifacts, and
+   the settings it saved while they are exactly what it wrote ([amendment 2026-12-09](#amendment-2026-12-09-settings-oide-saved-to-the-main-checkout-do-not-hold-the-queue)).
 3. **Keep the branch current.** When main's HEAD is not in the branch, main is merged into the agent's
    worktree (`git merge --no-edit <base>`, never a rebase; leftovers committed first for the agent, as Merge does).
    A conflict aborts that merge, changes nothing, says so in one toast and skips the agent until its work changes.
@@ -411,3 +412,39 @@ again for the same main head; and in Pull request mode the conflicts reached the
   with Keep branches current off, and conflicts wait for Ask to resolve.
 - Telemetry: `branch_kept_current` gains `outcome: conflicts_sent | conflicts_held` with a `reason` enum (the held
   reasons plus `gave_up`); `conflicts` now means offered to a person.
+
+## Amendment (2026-12-09): settings oIDE saved to the main checkout do not hold the queue
+
+### Context
+Settings › Design rules ("use for the whole project"), Paths that always need a person, Permissions and Techniques
+save to the project's `.oide/config.json`, `permissions.json` and `techniques.json` in the main checkout, the files
+a team shares through git. Nobody commits them at once, so the main checkout had a modified tracked file, step 2
+("main must be safe to merge into") said `main_dirty`, and the whole project's queue held: 27 Verified cards sat in
+Ready for review behind one design-rules click. It was the same failure the repo board caused (fixed 2026-12-06 by
+exempting `.oide/artifacts/`), with a settings file.
+
+### Decision
+- **oIDE remembers what it wrote.** Every write oIDE makes to those three files goes through
+  `OideFilesWritten.write` (`packages/store/src/oide-files-written.ts`; `SettingsService` uses it for
+  `saveProjectConfig`, `saveProjectPermissions`, `saveTechnique` and `deleteTechnique`), which records the
+  sha-256 of the exact bytes written, per project folder, in oIDE's own database (`ui_state`,
+  `oide-files:written:<hash of the folder>`). A rewrite replaces the record.
+- **Step 2 treats them as oIDE's own** while they are exactly what it wrote: an unstaged modification or an
+  untracked file whose path is one of the three and whose working-tree content hashes to the record does not count
+  as `main_dirty`. A person's edit, or a hand edit after oIDE's write, changes the hash, so it holds (fail closed).
+  A staged change, a deletion or a rename is never exempt. `.oide/checks.json` (and `extensions.json`) is never
+  recorded: a changed checks list always holds, whoever wrote it.
+- **The merge never overwrites them.** Merging runs without auto-stash, so git refuses a branch that changes one of
+  those files ("local changes would be overwritten"); nothing is merged. That agent alone is skipped with one warning, "<title> changes .oide/config.json, which has settings oIDE saved and
+  nobody committed yet. Commit them, then it lands.", and the queue moves on to the next one. The skip is keyed on
+  the agent's verified work **and** the local state of those files (`GitService.mainFilesState`: their status and
+  content): once a person commits (or discards, or edits) them the agent is tried again at once and lands, or takes
+  the conflict path; other work landing meanwhile changes neither, so the warning is not repeated.
+- Settings says it under each of those controls: "Saved to .oide/<file> in the project folder. Commit it to share
+  it with the team."
+
+### Consequences
+- A person changing a setting in oIDE no longer stops the factory; the change stays uncommitted, the person's to
+  commit (the queue never commits, stashes or resets it).
+- Telemetry: `local_landing { outcome: blocked_uncommitted }` counts merges git refused over files oIDE left
+  uncommitted; never file names.

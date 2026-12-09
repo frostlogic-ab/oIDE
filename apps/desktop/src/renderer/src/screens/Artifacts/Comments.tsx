@@ -36,12 +36,16 @@
  *   the frame answers `oide-tree`, `oide-layers-key` (Ctrl/Cmd+D, Del, … on the selection) and
  *   `oide-layers-toggle` (Alt+1). The Insert tools (the toolbar's Insert group, F / T here or in the
  *   frame: `oide-insert-key`) and the Layers panel's Assets tab (AssetsPanel.tsx; a block or image
- *   dropped on the preview) add elements through the direct edits (`oide-structure` `insert`).
+ *   dropped on the preview) add elements through the direct edits (`oide-structure` `insert`). A drag
+ *   over the preview sends `oide-drop-probe` (the point in the page's pixels); the frame draws the
+ *   insertion line and answers `oide-drop-place`, where the drop then goes. Frame or Text with
+ *   nothing selected places by a click (`oide-place-mode`; the frame answers `oide-drop-place` with
+ *   `final`, or `oide-place-cancel`).
  * - Doc: the rendered Markdown is in the renderer's own DOM, so a click on a block picks it directly
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
+import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewDropPlace, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { trackArtifactPinReview, trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -55,7 +59,7 @@ import { jumpToHeading } from './DocOutline';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, validVariableValue, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
-import { useDesignEditing, type InsertOptions } from './useDesignEditing';
+import { useDesignEditing, type InsertAt, type InsertOptions } from './useDesignEditing';
 import { LayersPanel } from './LayersPanel';
 import { useLayers } from './useLayers';
 import { ASSET_DRAG_TYPE, AssetsPanel } from './AssetsPanel';
@@ -313,11 +317,19 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const commenting = tool === 'comment';
   const selecting = tool === 'select' && pickable;
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
-  // Esc outside the frame: with a selection, it clears it (Select stays on); else the tool goes off.
+  /** Frame or Text waiting for a click on the preview (nothing was selected). */
+  const [placing, setPlacing] = useState<'frame' | 'text' | null>(null);
+  const placingRef = useRef(placing);
+  placingRef.current = placing;
+  // Esc outside the frame: placing stops placing only; with a selection, it clears it (Select stays
+  // on); else the tool goes off.
   const hasSelection = useRef(false);
   hasSelection.current = selecting && !!selection;
   useStopOnEscape(tool !== null, () => {
-    if (hasSelection.current) clearSelection();
+    if (placingRef.current) {
+      post({ type: 'oide-place-mode', on: false });
+      setPlacing(null);
+    } else if (hasSelection.current) clearSelection();
     else onTool(null);
   });
 
@@ -363,6 +375,9 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const assetsRef = useRef(assets);
   assetsRef.current = assets;
   const designSteps = useArtifactDrafts((s) => s.design[meta.id]?.steps);
+  const shownBlocks = useMemo(() => (assets ? blocksWithPending(assets.blocks, designSteps ?? []) : null), [assets, designSteps]);
+  const shownBlocksRef = useRef(shownBlocks);
+  shownBlocksRef.current = shownBlocks;
   /** A picked image as a pending asset (`assets/<name>`, not taken by the design or the pending edits). */
   const readAsset = useCallback(
     async (file: File): Promise<PendingAsset | null> => {
@@ -398,6 +413,11 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     saving: savingEdits ?? false,
     reload: () => setReloads((n) => n + 1),
     readImage: readAsset,
+    blocks: () => shownBlocksRef.current,
+    onShowAssets: () => {
+      setLayersTab('assets');
+      onLayersOpen?.(true);
+    },
   });
   const designRef = useRef(design);
   designRef.current = design;
@@ -423,17 +443,26 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   saveRef.current = onSaveEdits;
   /** An insert turned Select on: the frame's next `oide-selected` (the new element) counts even before the tool shows as on. */
   const expectInsert = useRef(false);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   /**
    * Insert (the toolbar, F / T, Assets): Select goes on first, so the frame selects the new element
-   * (and a new Text starts in edit mode); then the pending edit.
+   * (and a new Text starts in edit mode); then the pending edit. Frame or Text with nothing selected
+   * waits for a click on the preview to say where (placing).
    */
   const insert = useCallback(
     (what: InsertWhat, opts?: InsertOptions) => {
       if (!pickable) return;
-      if (live.current.tool !== 'select') {
+      const wasSelecting = live.current.tool === 'select';
+      if (!wasSelecting) {
         post({ type: 'oide-pick-mode', on: false });
         post({ type: 'oide-select-mode', on: true });
         onTool('select');
+      }
+      if ((what === 'frame' || what === 'text') && !opts?.at && !(wasSelecting && selectionRef.current)) {
+        post({ type: 'oide-place-mode', on: true });
+        setPlacing(what);
+        return;
       }
       expectInsert.current = true;
       designRef.current.onInsert(what, opts);
@@ -458,10 +487,54 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       if (insertRequest.file) void insertFile(insertRequest.file);
     } else insert(insertRequest.what);
   }, [insertRequest, insert, insertFile]);
-  /** A block or image dragged from Assets: the preview takes the drop (at the selection). */
+  /** A block or image dragged from Assets: the preview takes the drop, where the frame says the point is. */
   const [assetDrag, setAssetDrag] = useState<{ block: DesignBlock } | { image: string } | null>(null);
-  const insertAsset = useCallback((item: { block: DesignBlock } | { image: string }) => ('block' in item ? insert('block', { block: item.block }) : insert('image', { image: item.image })), [insert]);
-  const shownBlocks = useMemo(() => (assets ? blocksWithPending(assets.blocks, designSteps ?? []) : null), [assets, designSteps]);
+  /** Where a drop at the pointer would go (the frame's last `oide-drop-place`), for the drop and its label. */
+  const [dropPlace, setDropPlace] = useState<PreviewDropPlace | null>(null);
+  const dropPlaceRef = useRef(dropPlace);
+  dropPlaceRef.current = dropPlace;
+  /** The last point asked about (a resting pointer is not asked again). */
+  const probeQueued = useRef<{ x: number; y: number } | null>(null);
+  const insertAsset = useCallback(
+    (item: { block: DesignBlock } | { image: string }, at?: InsertAt) => {
+      const where: InsertOptions = at ? { at, via: 'drop' } : {};
+      if ('block' in item) insert('block', { block: item.block, ...where });
+      else insert('image', { image: item.image, ...where });
+    },
+    [insert],
+  );
+  /** The pointer over the preview, as a point of the page (its CSS pixels): the frame is drawn at `fit`. */
+  const pagePoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const r = box.current?.getBoundingClientRect();
+      if (!r) return null;
+      const f = fit?.w ? fit : { scale: 1, left: 0 };
+      const scale = f.scale > 0 ? f.scale : 1;
+      const x = (clientX - r.left - f.left) / scale;
+      const y = (clientY - r.top) / scale;
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    },
+    [fit],
+  );
+  /** Assets › a block's Select original: the Select tool selects it on this page. */
+  const selectBlock = useCallback(
+    (block: DesignBlock) => {
+      if (!pickable) return;
+      if (live.current.tool !== 'select') {
+        post({ type: 'oide-pick-mode', on: false });
+        post({ type: 'oide-select-mode', on: true });
+        onTool('select');
+      }
+      expectInsert.current = true;
+      post({ type: 'oide-select-node', index: -1, src: block.src });
+    },
+    [pickable, post, onTool],
+  );
+  const endDrop = useCallback(() => {
+    probeQueued.current = null;
+    setDropPlace(null);
+    post({ type: 'oide-drop-probe', clear: true });
+  }, [post]);
   const savedBlocks = useMemo(() => new Set((assets?.blocks ?? []).map((b) => b.src)), [assets]);
   const pagePins = useCallback((list: readonly FeedbackPin[], p: string) => list.filter((x) => x.selector && (x.page ?? '') === p).slice(0, MAX_FRAME_PINS).map((x) => ({ n: x.n, selector: x.selector!.slice(0, 500) })), []);
 
@@ -481,7 +554,11 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         setMeasure(null);
         canvasRef.current.reset();
         designRef.current.onPickerReady(m.page);
-        layersRef.current.onReady();
+        layersRef.current.onReady(m.page);
+        if (placingRef.current) {
+          post({ type: 'oide-place-mode', on: false });
+          setPlacing(null);
+        }
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
@@ -559,6 +636,16 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         layersRef.current.toggle();
       } else if (m.type === 'oide-insert-key') {
         if (now === 'select') insertRef.current(m.what);
+      } else if (m.type === 'oide-drop-place') {
+        if (!m.final) {
+          setDropPlace(m);
+          return;
+        }
+        const what = placingRef.current;
+        setPlacing(null);
+        if (what && now === 'select') insertRef.current(what, { at: placeOf(m), via: 'click' });
+      } else if (m.type === 'oide-place-cancel') {
+        setPlacing(null);
       } else if (m.type === 'oide-canvas-edit') {
         if (now === 'select') canvasRef.current.onEdit(m);
       } else if (m.type === 'oide-canvas-reorder') {
@@ -599,6 +686,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     if (tool === 'select') post({ type: 'oide-select-mode', on: true });
     if (tool !== 'comment') setPicked(null);
     if (tool !== 'select') {
+      setPlacing(null);
       setSelection(null);
       setMeasure(null);
       canvasRef.current.reset();
@@ -734,7 +822,14 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
             savedBlocks={savedBlocks}
             onInsertBlock={(block) => insert('block', { block })}
             onInsertImage={(image) => insert('image', { image })}
-            onDrag={setAssetDrag}
+            onDrag={(item) => {
+              if (!item) endDrop();
+              setDropPlace(null);
+              setAssetDrag(item);
+            }}
+            page={page || meta.entry}
+            onBlock={(block, name) => design.onBlock(block, name)}
+            onSelectBlock={selectBlock}
             {...(design.edit.blocked ? { blocked: design.edit.blocked } : {})}
           />
         }
@@ -747,20 +842,34 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
           // The frame would swallow the drop: while an asset is dragged, this layer takes it.
           <div
             aria-hidden
-            className="absolute inset-0 border-2 border-dashed border-accent rounded-xl bg-[rgba(122,162,247,0.08)] flex items-center justify-center text-[12.5px] text-ink"
+            className="absolute inset-0 border-2 border-dashed border-accent rounded-xl bg-[rgba(122,162,247,0.04)] text-[12.5px] text-ink"
             onDragOver={(e) => {
               if (!e.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = 'copy';
+              // Ask the frame what is under the pointer (dragover repeats while it rests: only when it moved).
+              const pt = pagePoint(e.clientX, e.clientY);
+              const last = probeQueued.current;
+              if (!pt || (last && Math.abs(last.x - pt.x) < 2 && Math.abs(last.y - pt.y) < 2)) return;
+              probeQueued.current = pt;
+              post({ type: 'oide-drop-probe', x: pt.x, y: pt.y });
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              endDrop();
             }}
             onDrop={(e) => {
               e.preventDefault();
               const item = assetDrag;
+              const place = dropPlaceRef.current;
               setAssetDrag(null);
-              insertAsset(item);
+              endDrop();
+              insertAsset(item, place ? placeOf(place) : undefined);
             }}
           >
-            <span className="px-2 py-1 rounded-md bg-card border border-line-3">Drop to insert {'block' in assetDrag ? assetDrag.block.name : assetDrag.image} at the selection</span>
+            <span className="absolute left-1/2 bottom-3 -translate-x-1/2 max-w-[90%] truncate px-2 py-1 rounded-md bg-card border border-line-3 shadow-dialog">
+              Drop to insert {'block' in assetDrag ? assetDrag.block.name : assetDrag.image} {dropPlace ? placeWords(dropPlace) : 'here'}
+            </span>
           </div>
         )}
         {check && (
@@ -791,7 +900,9 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         )}
       </div>
       <span className="text-[11.5px] text-ink-3" aria-live="polite">
-        {commenting && pickable && repin
+        {placing && selecting
+          ? `Click where the new ${placing === 'frame' ? 'frame' : 'text'} goes: before or after an element, or inside a frame from its middle. Esc cancels.`
+          : commenting && pickable && repin
           ? `Click the element comment ${pins.find((x) => x.id === repin)?.n ?? ''} should point at now. Esc cancels.`
           : commenting && pickable
           ? 'Click a part of the page to comment on it. Esc stops.'
@@ -844,6 +955,18 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     )}
     </div>
   );
+}
+
+/** A frame's `oide-drop-place` as where an insert goes. */
+function placeOf(p: PreviewDropPlace): InsertAt {
+  return { zone: p.zone, selector: p.selector, page: p.page, ...(p.src ? { src: p.src } : {}), ...(p.instances ? { instances: p.instances } : {}) };
+}
+
+/** "before the h2 “Pricing”", for the drop label. */
+export function placeWords(p: Pick<PreviewDropPlace, 'zone' | 'tag' | 'label'>): string {
+  if (p.zone === 'end') return 'at the end of the page';
+  const name = p.label ? `the ${p.tag} “${p.label}”` : `the ${p.tag}`;
+  return p.zone === 'into' ? `inside ${name}, last` : `${p.zone} ${name}`;
 }
 
 /** Stands in for another page of the design where main serves no preview (the web mock). */

@@ -65,6 +65,13 @@ async function boot() {
         if (size === 'fit' || size === 'desktop' || size === 'tablet' || size === 'mobile') usePreviewSizes.getState().setSizing(artifactId, { size, landscape });
         else if (custom) usePreviewSizes.getState().setSizing(artifactId, { size: 'custom', custom, landscape });
       }
+      // `&draft=<text>` keeps unsaved edits of the artifact's entry (`&entry=<file>`, default index.html) to
+      // open on, as if typed before (dev screenshots of what unsaved edits change).
+      const draftText = q.get('draft');
+      if (draftText !== null) {
+        const { useArtifactDrafts } = await import('./screens/Artifacts/draftStore');
+        useArtifactDrafts.getState().set(artifactId, { baseVersion: 1, baseContent: '', baseline: '', entry: q.get('entry') ?? 'index.html', draft: draftText });
+      }
       // `&view=canvas` (preview, canvas, code) opens a design on that view.
       const view = q.get('view');
       if (view === 'preview' || view === 'canvas' || view === 'code') {
@@ -72,14 +79,25 @@ async function boot() {
         useArtifactFeedback.getState().setView(view);
       }
     }
-    // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
-    const click = q.get('click');
-    if (click) {
-      const started = Date.now();
+    // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog; several `&click`s run
+    // in order (a variation's Comment, then More actions), then `&menuitem=<label start>` picks that item
+    // of the open menu (dev screenshots).
+    const clicks = q.getAll('click');
+    const menuitem = q.get('menuitem');
+    if (clicks.length || menuitem) {
+      const steps: Array<() => HTMLElement | undefined> = [
+        ...clicks.map((label) => () => document.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(label)}"]:not(:disabled)`) ?? undefined),
+        ...(menuitem ? [() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.startsWith(menuitem))] : []),
+      ];
+      let started = Date.now();
       const tick = () => {
-        const el = document.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(click)}"]:not(:disabled)`);
-        if (el) el.click();
-        else if (Date.now() - started < 5000) setTimeout(tick, 100);
+        const el = steps[0]?.();
+        if (el) {
+          el.click();
+          steps.shift();
+          started = Date.now();
+        }
+        if (steps.length && Date.now() - started < 5000) setTimeout(tick, 100);
       };
       setTimeout(tick, 100);
     }

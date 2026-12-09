@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worktreeFingerprint } from '@oide/git';
+import { openStore } from '@oide/store';
 import type { AgentSummary, AgentVerification, ChecksRunCheck, LocalLandingStatus, Settings, UserMessage } from '@oide/protocol';
+import { saveProjectDesignRules } from './design-rules.js';
 import { GitService, LandingChanged } from './git.js';
 import { baseBranchOf, LocalLandingService, type LocalLandingOptions as LocalLandingServiceOptions, type LocalLandingOutcome } from './local-landing.js';
 import { VerificationService } from './verification.js';
@@ -68,6 +70,8 @@ interface Opts {
   gate?: boolean;
   /** `onConflicts` as core wires it (the gate's conflict round with Ask to resolve › keep-current); a function replaces it. */
   onConflicts?: 'gate' | ((id: string) => Promise<boolean>);
+  /** The base commit also has a committed `.oide/config.json` (`{ "version": 1 }`), as a real project does. */
+  oideConfig?: boolean;
 }
 
 async function setup(opts: Opts = {}) {
@@ -79,6 +83,10 @@ async function setup(opts: Opts = {}) {
   run(root, 'init', '-q', '-b', 'main', main);
   configure(main);
   writeFileSync(join(main, 'base.txt'), 'base\n');
+  if (opts.oideConfig) {
+    mkdirSync(join(main, '.oide'));
+    writeFileSync(join(main, '.oide', 'config.json'), '{\n  "version": 1\n}\n');
+  }
   run(main, 'add', '-A');
   run(main, 'commit', '-q', '-m', 'base');
   run(main, 'remote', 'add', 'origin', bare);
@@ -118,9 +126,11 @@ async function setup(opts: Opts = {}) {
   /** Per agent: whether each check run saw every earlier agent's file (the tree it ran on). */
   const checkedTrees: Array<{ agent: string; files: string[] }> = [];
 
+  // oIDE's own database for what it wrote to the project's .oide settings files (SettingsService, OideFilesWritten).
+  const store = openStore(':memory:');
   const git = new GitService({
     ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
-    store: { ui: { kv: kvApi }, agents: { archivedWorktrees: () => [] } } as never,
+    store: { ui: { kv: kvApi }, agents: { archivedWorktrees: () => [] }, oideWrites: store.oideWrites } as never,
     settings: { get: () => settings, onChange: () => () => {} } as never,
     worktrees: {} as never,
     projects: { get: () => project, require: () => project, list: () => [project] } as never,
@@ -233,6 +243,7 @@ async function setup(opts: Opts = {}) {
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
+      filesState: (projectId, files) => git.mainFilesState(projectId, files),
       mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
       mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
       push: (projectId) => git.pushMain(projectId),
@@ -272,9 +283,10 @@ async function setup(opts: Opts = {}) {
     await landing.dispose();
     verification.dispose();
     await git.dispose();
+    store.close();
   };
   disposers.push(dispose);
-  return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, held, logs, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, update, dispose };
+  return { root, main, bare, store, project, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, held, logs, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, update, dispose };
 }
 
 /** `id` also writes a1.txt, differently: merging main (once a1 landed) into it conflicts. Its Verified fingerprint follows. */
@@ -455,6 +467,120 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.landing.evaluate();
     expect(t.merged).toEqual([]);
     expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
+    await t.dispose();
+  });
+
+  /** Design rules › "use for the whole project": oIDE writes `designRules` into the main checkout's .oide/config.json. */
+  const saveDesignRules = (t: Awaited<ReturnType<typeof setup>>) =>
+    saveProjectDesignRules(
+      { metaOf: () => ({ kind: 'doc', location: 'repo', projectId: 'p1' }) as never, saveConfig: (path, patch) => t.store.settings.saveProjectConfig(path, patch) },
+      t.project,
+      { source: 'artifact', artifactId: '350d5333-0000-4000-8000-000000000000' },
+    );
+  const configJson = (t: Awaited<ReturnType<typeof setup>>) => readFileSync(join(t.main, '.oide', 'config.json'), 'utf8');
+
+  it('settings oIDE saved to .oide/config.json do not hold the queue and stay uncommitted; a person’s edit after that holds', async () => {
+    const t = await setup({ oideConfig: true });
+    await saveDesignRules(t);
+    expect(run(t.main, 'status', '--porcelain')).toBe(' M .oide/config.json\n');
+    const saved = configJson(t);
+    expect(saved).toContain('"designRules"');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a2']);
+    // oIDE's change is still there, uncommitted: never merged over, committed or reset by the queue.
+    expect(configJson(t)).toBe(saved);
+    expect(run(t.main, 'status', '--porcelain')).toBe(' M .oide/config.json\n');
+    expect(run(t.main, 'show', 'HEAD:.oide/config.json')).not.toContain('designRules');
+
+    // A person edits the file by hand: no longer what oIDE wrote, so the queue holds (fail closed).
+    writeFileSync(join(t.main, '.oide', 'config.json'), saved.replace('"version": 1', '"version": 1,\n  "presetId": "cheap"'));
+    const a3 = join(t.root, 'wt-a3');
+    run(t.main, 'worktree', 'add', '-q', '-b', 'oide/a3', a3, 'main');
+    writeFileSync(join(a3, 'a3.txt'), 'a3 work\n');
+    run(a3, 'add', '-A');
+    run(a3, 'commit', '-q', '-m', 'a3 work');
+    const fingerprint = (await worktreeFingerprint(a3)).slice(0, 100);
+    t.live.set('a3', { id: 'a3', projectId: 'p1', title: 'Agent a3', status: 'ready-for-review', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: 'oide/a3', baseRef: 'main', worktreePath: a3, verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint, startedAt: 1, finishedAt: 2 } } as AgentSummary);
+    await t.landing.evaluate();
+    expect(t.merged).toEqual(['a1', 'a2']);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a3'] });
+    await t.dispose();
+  });
+
+  it('a changed .oide/checks.json in the project folder holds the queue, whether oIDE wrote it or not', async () => {
+    const t = await setup({ oideConfig: true });
+    // oIDE writes checks.json (Accept checks) through the same helper: it is never recorded as oIDE's own.
+    await t.store.oideWrites.write(t.main, 'checks', { version: 1, checks: [{ id: 'test', name: 'Test', command: 'pnpm test' }] });
+    expect(t.store.oideWrites.records(t.main)).toEqual({});
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
+    writeFileSync(join(t.main, '.oide', 'checks.json'), '{ "version": 1, "checks": [] }\n');
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]?.holding).toBe('main_dirty');
+    await t.dispose();
+  });
+
+  it('a Verified branch that changes .oide/config.json while oIDE’s saved settings are uncommitted is skipped with one warning; the next one lands', async () => {
+    const t = await setup({ oideConfig: true });
+    // a1 (first in the queue) changes .oide/config.json on its own branch.
+    const wt = t.live.get('a1')!.worktreePath!;
+    writeFileSync(join(wt, '.oide', 'config.json'), '{\n  "version": 1,\n  "humanPaths": ["infra/**"]\n}\n');
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', 'a1 changes config');
+    const a = t.live.get('a1')!;
+    t.live.set('a1', { ...a, verification: { ...a.verification!, fingerprint: (await worktreeFingerprint(wt)).slice(0, 100) } } as AgentSummary);
+    await saveDesignRules(t);
+    const saved = configJson(t);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a2']);
+    const warnings = t.notices.filter((n) => n.level === 'warning');
+    expect(warnings).toEqual([
+      { level: 'warning', agentId: 'a1', message: 'Agent a1 changes .oide/config.json, which has settings oIDE saved and nobody committed yet. Commit them, then it lands.' },
+    ]);
+    // Nothing of a1 was merged, and oIDE's saved settings are untouched.
+    expect(existsSync(join(t.main, 'a1.txt'))).toBe(false);
+    expect(configJson(t)).toBe(saved);
+    expect(run(t.main, 'status', '--porcelain')).toBe(' M .oide/config.json\n');
+    // a2 landing moved main, but the blocking file is as it was: a1 is not tried (or warned about) again.
+    await t.landing.evaluate();
+    expect(t.notices.filter((n) => n.level === 'warning')).toHaveLength(1);
+    expect(t.tracked).toEqual(['blocked_uncommitted', 'merged']);
+
+    // The person does what the warning says: a1 is tried again at once. Its branch changes the same lines
+    // differently, so it reaches the conflict path (offered to resolve), never stuck in silence.
+    run(t.main, 'commit', '-q', '-am', 'settings');
+    await t.landing.evaluate();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged', 'conflicts']), WAIT);
+    expect(t.live.get('a1')?.baseConflict?.files).toEqual(['.oide/config.json']);
+    expect(t.notices.at(-1)).toMatchObject({ agentId: 'a1', message: expect.stringMatching(/conflicts with Agent a1's branch \(\.oide\/config\.json\)/) });
+    await t.dispose();
+  });
+
+  it('once the person commits the settings oIDE saved, a branch git refused over them is tried again and lands', async () => {
+    const t = await setup({ oideConfig: true });
+    await saveDesignRules(t);
+    const saved = configJson(t);
+    // a1 set the same design rules on its branch: refused while oIDE's copy is uncommitted, clean once committed.
+    const wt = t.live.get('a1')!.worktreePath!;
+    writeFileSync(join(wt, '.oide', 'config.json'), saved);
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', 'a1 sets the design rules');
+    const a = t.live.get('a1')!;
+    t.live.set('a1', { ...a, verification: { ...a.verification!, fingerprint: (await worktreeFingerprint(wt)).slice(0, 100) } } as AgentSummary);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a2']);
+    run(t.main, 'commit', '-q', '-am', 'design rules');
+    t.landing.poke();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['blocked_uncommitted', 'merged', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a2', 'a1']);
+    expect(existsSync(join(t.main, 'a1.txt'))).toBe(true);
+    expect(run(t.main, 'status', '--porcelain')).toBe('');
+    expect(t.notices.filter((n) => n.level === 'warning')).toHaveLength(1);
     await t.dispose();
   });
 
@@ -713,6 +839,7 @@ describe('LocalLandingService holds explain themselves', () => {
       git: {
         mainCheck: async () => check,
         branchHas: async () => true,
+        filesState: async () => '',
         mergeMainIn: async () => ({ ok: false, conflicts: [], merged: false }),
         mergeIntoMain: async () => ({ ok: false, conflicts: [] }),
         push: async () => {},

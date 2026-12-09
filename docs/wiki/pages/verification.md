@@ -1404,7 +1404,17 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      artifacts: the board Autopilot moves cards on, designs, docs) do not count as `main_dirty`: oIDE rewrites
      them as it works, so a repo board held the queue for good and Autopilot work sat in Ready for review
      (fixed 2026-12-06). They stay uncommitted (the person's to commit); a merge that would overwrite one is
-     refused by git and fails closed with a warning toast. A merge in progress or a conflicted file there still holds;
+     refused by git and fails closed with a warning toast. A merge in progress or a conflicted file there still holds.
+     Settings oIDE saved to the project's `.oide/config.json`, `permissions.json` or `techniques.json` (Design
+     rules for the whole project, Paths that always need a person, Permissions, Techniques) do not count either
+     while the file is exactly what oIDE wrote: `OideFilesWritten` records the sha-256 of every such write in
+     `ui_state`, and an unstaged change or new file that still hashes to it is oIDE's own (ADR 0038 amendment
+     2026-12-09; a design-rules click held 27 Verified cards before). A person's edit changes the hash and holds;
+     `.oide/checks.json` always holds. A branch that changes one of those files is refused by git (no auto-stash):
+     that agent alone is skipped with one warning ("<title> changes .oide/config.json, which has settings oIDE
+     saved and nobody committed yet. Commit them, then it lands.") and the queue moves on. It is tried again as soon
+     as its work or those files' local state changes (`mainFilesState`: committed, discarded or edited), not when
+     other work lands, so the warning is said once;
   3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
      tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
      also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate;

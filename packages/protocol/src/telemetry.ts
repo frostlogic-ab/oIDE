@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { LOCAL_LANDING_HOLDS } from './local-landing.js';
 import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from './artifacts.js';
-import { BoardPlanSource } from './board-plan.js';
+import { BoardPlanDesignSince, BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from './autopilot-pool.js';
 import { ScriptRunner } from './scripts.js';
@@ -266,6 +266,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.fetchIntervalMinutes',
   'agents.autoFixPrs',
   'agents.agentsCanStartAgents',
+  'agents.collaboration.overlapNotices',
   'agents.verification.checks',
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
@@ -720,7 +721,7 @@ export const TELEMETRY_EVENTS = {
     question:
       'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, and how often does the queue hold (why, and with how much Verified work waiting)?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted', 'held']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
       /** `held` only (once per hold, when it starts): why the project's queue holds. */
@@ -1119,6 +1120,15 @@ export const TELEMETRY_EVENTS = {
       note: z.boolean(),
     }),
   }),
+  overlap_notice_sent: def({
+    from: 'main',
+    question:
+      'How often does oIDE tell a working agent that another agent of its project started changing the same files (Settings › Agents › Tell agents when they change the same files), and how many files does a notice name? Never a path, a title or an id.',
+    props: z.object({
+      /** New overlapping files the notice is about (it names at most 10). */
+      files: CountBucket,
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
@@ -1127,8 +1137,14 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_exported: def({
     from: 'main',
-    question: 'Do designs leave oIDE, and how: a PNG (the preview size or the full page), a PDF, a copy on the clipboard, or their files saved to a folder?',
-    props: z.object({ format: z.enum(['png', 'png_full_page', 'pdf', 'clipboard', 'files']) }),
+    question:
+      'Do designs leave oIDE, and how: a PNG (the preview size or the full page, at 1× or 2×), a PDF, a copy on the clipboard, or their files saved to a folder; and of the entry page, a variation or another page?',
+    props: z.object({ format: z.enum(['png', 'png_full_page', 'pdf', 'clipboard', 'files']), scale: z.enum(['1x', '2x']), page: z.enum(['entry', 'variant', 'other']) }),
+  }),
+  artifact_export_revealed: def({
+    from: 'main',
+    question: "After an export, do people open the file's folder from the done toast (Show in folder)?",
+    props: z.object({}),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',
@@ -1234,14 +1250,17 @@ export const TELEMETRY_EVENTS = {
   design_layers_action: def({
     from: 'renderer',
     question:
-      "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename) and hide elements in the preview, and which actions do they use? Never the elements, their names or the design.",
-    props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide']) }),
+      "Do people restructure designs from the Layers panel (duplicate, delete, group, ungroup, reorder, drag, rename), hide elements in the preview (and show them all again), filter the list and select ranges of rows, and which actions do they use? Never the elements, their names, the filter text or the design.",
+    props: z.object({ action: z.enum(['duplicate', 'delete', 'group', 'ungroup', 'move_up', 'move_down', 'drag', 'rename', 'hide', 'show_all', 'filter', 'range_select']) }),
   }),
   design_insert: def({
     from: 'renderer',
     question:
-      "Do people add things to a design by hand (the Insert tools: a frame, text, an image, a button, a field, a divider; a reusable block from Assets) and replace images or make blocks, and which do they use? Never the content, file names, block names or the design.",
-    props: z.object({ what: z.enum(['frame', 'text', 'image', 'button', 'input', 'divider', 'block', 'replace_image', 'make_block']) }),
+      "Do people add things to a design by hand (the Insert tools: a frame, text, an image, a button, a field, a divider; a reusable block from Assets), and where (at the selection, where they drop or click, at the end of the page); and do they replace images and make, rename or unmark blocks? Never the content, file names, block names or the design.",
+    props: z.object({
+      what: z.enum(['frame', 'text', 'image', 'button', 'input', 'divider', 'block', 'replace_image', 'make_block', 'rename_block', 'unblock']),
+      place: z.enum(['selection', 'drop', 'click', 'end']).optional(),
+    }),
   }),
   design_canvas_action: def({
     from: 'renderer',
@@ -1297,8 +1316,15 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket, design_changes: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it)?",
+    props: z.object({
+      context: CountBucket,
+      source: BoardPlanSource,
+      images: CountBucket,
+      alongside: CountBucket,
+      design_changes: CountBucket,
+      design_since: z.union([BoardPlanDesignSince, z.literal('none')]),
+    }),
   }),
   card_proposed: def({
     from: 'main',
