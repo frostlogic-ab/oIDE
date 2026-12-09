@@ -131,7 +131,7 @@ describe('AgentMessageService (message_agent, ADR 0049 amendment 2026-12-09)', (
       agent('rev', { reviewOf: 'b' }),
       agent('plan', { boardPlan: true }),
       agent('art', { artifactId: 'design-1' }),
-      agent('gone', { archived: true } as Partial<AgentSummary>),
+      agent('gone', { archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } }),
     );
     const refuse = (agentId: string, text = 'Use the new name.') => h.svc.send('a', { agentId, text });
     expect(refuse('other')).toEqual({ ok: false, message: 'No agent with that id works in this project: send a note only to an agent id that peers lists.' });
