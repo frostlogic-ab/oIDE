@@ -390,6 +390,10 @@ interface EventDef<S extends z.ZodObject> {
   question: string;
   props: S;
 }
+/** Why `message_agent` refused a note (ADR 0049 amendment 2026-12-09): `agent_message_sent` sends it as an enum. */
+export const AgentMessageRefusal = z.enum(['not_available', 'empty', 'too_long', 'self', 'unknown', 'other_project', 'not_branch_agent', 'sender_cap', 'rate', 'failed']);
+export type AgentMessageRefusal = z.infer<typeof AgentMessageRefusal>;
+
 const def = <S extends z.ZodObject>(d: EventDef<S>): EventDef<S> => d;
 
 export const TELEMETRY_EVENTS = {
@@ -1127,6 +1131,17 @@ export const TELEMETRY_EVENTS = {
     props: z.object({
       /** New overlapping files the notice is about (it names at most 10). */
       files: CountBucket,
+    }),
+  }),
+  agent_message_sent: def({
+    from: 'main',
+    question:
+      'Do agents send each other short notes (mcp__oide__message_agent, ADR 0049 amendment 2026-12-09) to agree on a shared file or name, does a note reach a working peer at once or wait for an idle one, and how often, and why, is a note refused? Never the text, a title or an id.',
+    props: z.object({
+      /** `now`: delivered mid-turn; `held`: kept for an idle peer until its next message; `refused`: not sent. */
+      delivered: z.enum(['now', 'held', 'refused']),
+      /** Why a note was refused (only with `refused`). */
+      refused: AgentMessageRefusal.optional(),
     }),
   }),
   review_design_compare_opened: def({

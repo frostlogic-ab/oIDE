@@ -83,6 +83,8 @@ export const WORKTREE_GONE = 'Its worktree was deleted, so this session cannot b
 
 /** Statuses that hold a "running" slot. Idle agents (has-question, ready-for-review) do not. */
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+/** Peer notes held for one idle agent (sendOrHold); the oldest goes first when more arrive. */
+const RIDERS_MAX = 10;
 const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
 
 /**
@@ -132,6 +134,11 @@ interface AgentRecord {
   mcpConfigPath?: string;
   /** Messages held while paused or while the process is (re)starting. */
   held: UserMessage[];
+  /**
+   * Peer notes (`message_agent`) for an idle agent: they never wake it or take a Max running slot, and go
+   * out right after its next delivered message. In memory only (lost on quit).
+   */
+  riders: UserMessage[];
   pendingPermissions: Map<string, PermissionRequest>;
   /** Rules this agent's launch marked "always ask" (never answered by an "Always"). */
   askRules: string[];
@@ -396,6 +403,7 @@ export class Supervisor {
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
       held: [],
+      riders: [],
       pendingPermissions: new Map(),
       askRules: [],
       idleStatus: IDLE_AFTER_RESUME,
@@ -964,6 +972,32 @@ export class Supervisor {
   }
 
   /**
+   * A note that must never wake the agent (a peer's `message_agent`): delivered at once, mid-turn, to an agent
+   * that is working now; otherwise held, without waking it, a launch or a Max running slot, and delivered
+   * right after its next message. `now` or `held` says which.
+   */
+  sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held' {
+    const rec = this.require(agentId);
+    const status = rec.reducer.summary.status;
+    if (rec.handle?.alive && ACTIVE.has(status) && !rec.launching && !rec.waking) {
+      this.deliver(rec, msg);
+      return 'now';
+    }
+    if (rec.riders.length >= RIDERS_MAX) rec.riders.shift();
+    rec.riders.push(msg);
+    return 'held';
+  }
+
+  /**
+   * One small oIDE line in the agent's transcript (Focus shows `notice`, `text` behind a disclosure) that
+   * reaches no CLI: e.g. the note this agent sent a peer with `message_agent`.
+   */
+  recordNotice(agentId: string, notice: string, text: string): void {
+    const rec = this.require(agentId);
+    this.emitDraft(rec, { type: 'user-text', text, origin: 'oide', notice: notice.slice(0, 400) });
+  }
+
+  /**
    * Held messages for an idle, live process: deliver them now if its account has a free running slot
    * and no one on that account is waiting ahead, else queue the agent (its process stays up) until pump() frees a slot. Without this,
    * replying to idle agents would run more of them than Settings › Agents › Max running allows.
@@ -1014,7 +1048,8 @@ export class Supervisor {
     return true;
   }
 
-  private deliver(rec: AgentRecord, msg: UserMessage): void {
+  /** `ride`: the agent's held peer notes go out right after this message (flushHeld sends them after the last one). */
+  private deliver(rec: AgentRecord, msg: UserMessage, ride = true): void {
     const isCompact = msg.kind === 'command' && msg.command.trim() === '/compact';
     rec.handle!.send(msg);
     // The transcript shows oIDE's tool names as this agent's CLI got them (agy: `mcp_oide_submit_for_review`).
@@ -1049,6 +1084,13 @@ export class Supervisor {
       ...(msg.kind === 'oide-notice' ? { notice: oideNoticeSummary(msg) } : {}),
     });
     this.emitDraft(rec, { type: 'status', status: 'running', ...(isCompact ? { detail: 'compact' } : {}) });
+    if (ride) this.deliverRiders(rec);
+  }
+
+  /** The peer notes held for this agent, now that it got a message (sendOrHold). */
+  private deliverRiders(rec: AgentRecord): void {
+    if (!rec.riders.length || !rec.handle?.alive) return;
+    for (const m of rec.riders.splice(0)) this.deliver(rec, m, false);
   }
 
   /**
@@ -1072,11 +1114,12 @@ export class Supervisor {
 
   private flushHeld(rec: AgentRecord): void {
     const msgs = rec.held.splice(0);
-    for (const m of msgs) this.deliver(rec, m);
+    for (const m of msgs) this.deliver(rec, m, false);
     if (!msgs.length && rec.handle?.hasHeld?.()) {
       rec.handle.releaseHeld?.();
       this.emitDraft(rec, { type: 'status', status: 'running' });
     }
+    this.deliverRiders(rec);
   }
 
   private enqueueResume(rec: AgentRecord): void {
