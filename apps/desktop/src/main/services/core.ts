@@ -45,6 +45,7 @@ import { PageCaptureService } from './page-capture.js';
 import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
+import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -459,7 +460,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService } = {};
   // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
   // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
   const treeDeleter = new TreeDeleter({
@@ -730,6 +731,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       resume: (id, o) => agents.resume(id, o),
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
+    // Landed work reaches working agents: a moved base goes to the landed notice (created with the agents, below).
+    onBaseMoved: (move) => void late.landedNotices?.baseMoved(move),
     archiveMerged: async (id, o) => {
       const projectId = agents.supervisor.get(id)?.projectId;
       await agents.archiveAgent(id, { reason: 'merged', ...o });
@@ -900,6 +903,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     plan: {
       readBoard: (id) => artifacts.readBoard(id),
       projectPath: (id) => projects.get(id)?.path,
+      designCards: (id) => artifacts.cardsLinking(id),
       designs: {
         metaOf: (id) => artifacts.metaOf(id),
         versions: (id) => artifacts.versions(id),
@@ -1006,6 +1010,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
   overlapNotices.start();
+  // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
+  // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).
+  const landedNotices = new LandedNoticeService({
+    peers,
+    agent: (id) => agents.supervisor.get(id),
+    projectPath: (id) => projects.get(id)?.path,
+    trusted: (id) => projects.get(id)?.trusted === true,
+    enabled: () => settings.get().agents.collaboration.overlapNotices,
+    landsOn: (a) => git.landingRef(a),
+    send: (id, msg) => agents.supervisor.send(id, msg),
+    // Whether a conflict is predicted and the bucketed file count only: never a path, a title or an id.
+    track: (props) => void ctx.telemetry?.service.track('landed_overlap_notice', props),
+    log: (m, d) => ctx.log.debug('[landed]', m, d ?? ''),
+  });
+  late.landedNotices = landedNotices;
   // Cards follow their agents (kanban-boards.md): oIDE moves the card and comments as author `oide`.
   const boardFollow = new BoardFollowService({
     boards: () => artifacts.list({ kind: 'board' }),
@@ -1974,6 +1993,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       retrieval.dispose();
       reviewer.dispose();
       overlapNotices.dispose();
+      landedNotices.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);

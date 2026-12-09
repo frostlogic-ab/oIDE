@@ -3,6 +3,8 @@ import {
   artifactConversationCapMessage,
   BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
+  type BoardPlanCovered,
+  type BoardPlanCoveredCard,
   DesignPlanned,
   designPlannedKey,
   type BoardPlanDesignChanges,
@@ -74,6 +76,8 @@ export interface ArtifactAgentDeps {
   plan?: {
     readBoard(id: string): Promise<{ board: KanbanBoard }>;
     projectPath(projectId: string): string | undefined;
+    /** The cards that link a design (its "On cards"): Plan the build's "Plan only what's not covered". */
+    designCards?(id: string): Promise<{ cards: BoardPlanCoveredCard[]; total: number; done: number }>;
     /** Planning a design again: its kept versions, to list what changed since one (`designSince`). */
     designs?: DesignChangesStore;
     /** oIDE's own `ui_state`: the version each design was last planned from (`design-planned:<id>`). */
@@ -126,6 +130,8 @@ export interface PlanBoardInput {
   model?: ModelSlot;
   /** Where Plan with an agent… was opened (telemetry only); the board header when not given. */
   source?: BoardPlanSource;
+  /** A design already on cards: `missing` lists those cards in the brief (plan only what they don't cover); `all` plans it again. */
+  covered?: 'missing' | 'all';
   /** Planning a design again: per design in `context`, the version to list its changes from. */
   designSince?: { id: string; version: number }[];
   /** Plan the build…'s Changes since: the default kept or what was picked (telemetry only). */
@@ -265,6 +271,11 @@ export class ArtifactAgentService {
         if (a.kind === 'design' && !designs.some((d) => d.id === a.id)) designs.push({ id: a.id, title: a.title, version: a.version });
       } else throw new IpcError('Give files of the project or artifacts: the planning agent does not browse.', 'invalid_input');
     }
+    // "Plan only what's not covered": the cards that already link the designs go in the brief.
+    const covered: BoardPlanCovered[] = [];
+    if (input.covered === 'missing' && plan.designCards) {
+      for (const d of designs) covered.push({ designTitle: d.title, ...(await plan.designCards(d.id).catch(() => ({ cards: [], total: 0, done: 0 }))) });
+    }
     const { changes, files, changedFiles } = await this.designChangeLists(designs, sinces);
     const defaults = await this.d.defaults(projectId);
     // Never Bypass: the planning agent's writes are board cards, and Auto already adds them without asking.
@@ -284,6 +295,7 @@ export class ArtifactAgentService {
         projectPath,
         images,
         designs: designs.map(({ id, title }) => ({ id, title })),
+        covered,
         ...(changes.length ? { designChanges: changes } : {}),
       }),
       workIn: 'artifact-folder',
@@ -307,6 +319,7 @@ export class ArtifactAgentService {
       source: input.source ?? 'header',
       images: countBucket(images),
       alongside: countBucket(live.length),
+      covered: input.covered ?? 'none',
       design_changes: countBucket(changedFiles),
       design_since: input.designSinceChoice ?? 'none',
     });

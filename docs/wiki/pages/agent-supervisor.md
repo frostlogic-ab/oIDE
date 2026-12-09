@@ -267,6 +267,9 @@ real overlap. `OverlapNoticeService` (`apps/desktop/src/main/services/overlap-no
   `oideNoticeSummary`); Focus shows that line, not a bubble ([screen-focus](screen-focus.md#transcript-mapping)).
   The reducer neither shows "Resolving merge conflicts" for it nor clears an interrupted-permission note.
 - **Telemetry**: `overlap_notice_sent` with the bucketed count of new files ([telemetry](telemetry.md)).
+- **Landed notices**: the same `oide-notice` kind with `notice: 'landed'` tells a running agent to merge its
+  base now when work that touches its files has landed there (same setting; [git-worktrees › Landed work
+  reaches working agents](git-worktrees.md#landed-work-reaches-working-agents-landednoticeservice)).
 
 ## Peer notes (message_agent)
 

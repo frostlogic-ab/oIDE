@@ -113,6 +113,26 @@ export const PickedAttachments = z.object({
 });
 export type PickedAttachments = z.infer<typeof PickedAttachments>;
 
+/**
+ * A board card that links a design (`artifacts.designCards`): where it sits (`column`, the column's
+ * name) and whether that column closes it (`done`: one of the board's done columns).
+ */
+export const DesignCardLink = z.object({
+  boardId: Id,
+  boardTitle: z.string(),
+  cardId: z.string().max(64),
+  cardTitle: z.string(),
+  column: z.string(),
+  done: z.boolean(),
+});
+export type DesignCardLink = z.infer<typeof DesignCardLink>;
+/**
+ * A design's cards (`artifacts.designCards`): the first 50 that link it, and the counts over all of them
+ * (`total` cards, `done` of those in a done column), so progress stays right past the cap.
+ */
+export const DesignCardLinks = z.object({ cards: z.array(DesignCardLink).max(50), total: z.number().int().nonnegative(), done: z.number().int().nonnegative() });
+export type DesignCardLinks = z.infer<typeof DesignCardLinks>;
+
 export const Scope = z.union([z.literal('all'), Id]);
 export type Scope = z.infer<typeof Scope>;
 
@@ -1045,12 +1065,12 @@ export const Commands = {
    */
   /**
    * The cards that link a design or whiteboard (kanban-boards.md › Designs): the design's "On cards"
-   * back-links in its details and open view. At most 50.
+   * back-links in its details and open view, and Plan the build's "Already on N cards". Each with the
+   * name of the column it sits in and `done` when that column is one of the board's done columns
+   * (`resolveRoles`), so the design shows how much of it is built. At most 50 cards; `total` and
+   * `done` count every card that links it.
    */
-  'artifacts.designCards': cmd(
-    z.object({ id: Id }),
-    z.array(z.object({ boardId: Id, boardTitle: z.string(), cardId: z.string().max(64), cardTitle: z.string() })).max(50),
-  ),
+  'artifacts.designCards': cmd(z.object({ id: Id }), DesignCardLinks),
   'artifacts.thumbnail': cmd(
     z.object({ id: Id }),
     z.discriminatedUnion('type', [
@@ -1182,6 +1202,12 @@ export const Commands = {
         .default([]),
       /** Screenshots (and files) pasted, dropped or picked with the goal: they go with the planning agent's first message. */
       attachments: MessageAttachments.optional(),
+      /**
+       * A design's Plan the build… when the design is already on cards: `missing` puts the cards that
+       * link the context's designs in the brief so the planner plans only what they don't cover; `all`
+       * plans it again as asked. Absent: the design was on no card (or the dialog came from a board).
+       */
+      covered: z.enum(['missing', 'all']).optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
       /** Where the dialog was opened (telemetry only): the board header, or the Agent panel's empty state. */
