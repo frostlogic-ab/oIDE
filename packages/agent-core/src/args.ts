@@ -623,6 +623,14 @@ export function designCaptureContract(designs: readonly string[]): string {
   return `- This card links ${which}. Capture the pages that implement ${designs.length === 1 ? 'it' : 'them'} with mcp__oide__capture_page at the widths the design is laid out for (read it with mcp__oide__artifacts_read: its desktop width, and 390 when it has a phone layout), and caption each screenshot with the design page it matches (for example "Settings: matches pages/settings.html"), so Review can show it beside the design at the same width.`;
 }
 
+/**
+ * Agents see their peers (ADR 0049): worktree agents only. Short on purpose: it is paid on every turn of every agent.
+ */
+export const PEERS_CONTRACT = [
+  '- Once you know which files you will change, call mcp__oide__peers with a one-line `note` on what you are changing; call it again right before submit_for_review.',
+  '- Where a peer changes the same files, keep your edits there small and local, do not reformat or move code you do not need to, and mention the overlap in your summary.',
+] as const;
+
 export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[] }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
@@ -634,6 +642,7 @@ export function oideContract(opts: { agentName: string; agentId: string; cwd: st
     `- Commit your work as you go with clear messages. End every commit message with this trailer line: Oide-Agent: ${opts.agentName}`,
     '- oIDE artifacts (designs, docs, whiteboards, kanban boards) are available through mcp__oide__artifacts_list, mcp__oide__artifacts_read, mcp__oide__artifacts_write and mcp__oide__artifacts_create. Read a kanban board with mcp__oide__board_read and change its cards, columns and properties with mcp__oide__board_update.',
     ...syncContract(opts),
+    ...(opts.branch ? PEERS_CONTRACT : []),
     ...gateChecksContract(opts.gateChecks),
     ...prContract(opts),
     ...(opts.startAgents ? startAgentsContract() : []),
@@ -932,7 +941,7 @@ function uniq(xs: string[]): string[] {
  * `artifact_capture` renders only the agent's own design, with the design's own CSP, as the preview the
  * user is looking at already does (it is offered to nobody else); `capture_page` still asks (ADR 0041).
  */
-const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture'];
+const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture', 'mcp__oide__peers'];
 /**
  * oIDE tools that ask the user themselves, in every mode (ADR 0027: oIDE prompts before each agent it
  * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed.
