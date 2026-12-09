@@ -119,6 +119,30 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
 sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
 
+### Account pool (setting and picker; not wired yet)
+
+`agents.autopilot.pool` and `agents.autopilot.pick` (local settings only) store which agent CLIs and
+Claude Code accounts Autopilot may start on and how it chooses. Nothing reads them yet: separate cards wire
+them into `AutopilotService` and the readiness panel, so Autopilot still starts on Spawn's default above.
+
+- `pool`: optional list of `{ provider, account? }` (`account` only for Claude Code: `default` or `acc-…`;
+  Codex and Antigravity have one sign-in each), unique, at most `AUTOPILOT_POOL_MAX` (every Claude Code
+  account plus Codex and Antigravity). `pick`: `spawn_default` (default: the pool is ignored, today's
+  behaviour), `round_robin` or `least_usage`.
+- `packages/protocol/src/autopilot-pool.ts` is the pure picker. `poolMembers(settings, found)` is the
+  effective pool: members whose account was removed from `settings.accounts`, or whose CLI was not found,
+  are dropped; with none left (or no pool, or `spawn_default`) it is Spawn's default member
+  (`spawnDefaultMember`, the same rule as `AutopilotService.accountKey()`).
+- `chooseAccount({ members, pick, verdicts, usage, tokensToday, lastPicked })`, keyed by
+  `poolMemberKey` (`claude:default`, `claude:acc-…`, `codex`, `antigravity`; `poolMemberAccount` gives the
+  governor's `accountKeyOf` key). **Round robin**: the first member after `lastPicked`, in pool order and
+  wrapping, whose governor verdict does not hold. **Least usage**: of the members not held, the lowest
+  tightest-window share; a Claude Code account or Codex with no window counts as 0, Antigravity (never
+  reports usage) after every other member; ties go to fewer `tokensToday`, then pool order.
+- When every member holds it reports one hold for the pool, the first any member has of `no_slot`,
+  `rate_limited`, `usage_ceiling` (with the lowest usage of the members at the ceiling), `signed_out`,
+  and the earliest `retryAt` of any member.
+
 **Several boards** share the slots, the pace and Max running, and take turns (round robin): of the
 boards with a card that may start, the one start of an evaluation goes to a fixer of a failing main
 first, then to the board with the fewest live Autopilot agents (one with nothing running before one
@@ -586,6 +610,8 @@ card an agent moved or edited, a blocked card, restart), `test/integration/autop
 whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
+Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
+pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry).
 Fix main on its own: the `Fix main on its own` cases in `autopilot.test.ts` (one card at the top of the queue, started
 past the hold while the others wait, past the daily cap and review limit but not Pause, an edited or forged card,
 the setting off, a failing fixer and no second one, landing and the next card, waiting for a person, main passing
