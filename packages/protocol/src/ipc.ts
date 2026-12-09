@@ -5,6 +5,8 @@ import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, Arti
 import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
 import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_ASSET_LIMITS, DESIGN_EDIT_LIMITS } from './artifacts.js';
+// New artifact › Import from a Figma link: the connector check (ADR 0047). Its own line too.
+import { FigmaConnectorStatus } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -1098,6 +1100,13 @@ export const Commands = {
       }),
     ]),
   ),
+  /**
+   * New artifact › Import from a Figma link (ADR 0047): whether the user's `claude` CLI has a Figma MCP
+   * server, before Retrieve starts an agent. Main runs the CLI's own `claude mcp list` (no model call;
+   * oIDE reads no config or credential file) in the project's folder when it is trusted, else in the
+   * home folder, and keeps the answer for two minutes; `refresh` (Check again) asks the CLI again.
+   */
+  'artifacts.figmaConnector': cmd(z.object({ projectId: Id.optional(), refresh: z.boolean().optional() }), FigmaConnectorStatus),
   /**
    * New artifact from a claude.ai or Figma frame link (ADR 0014, ADR 0047). Main never downloads it: it creates the artifact at version 0
    * with `retrieval.status: 'retrieving'` and starts an agent in `projectId` (queued behind Max running)

@@ -189,6 +189,12 @@ export function trackDesignCanvasOpened(frames: number): void {
   send({ type: 'event', name: 'design_canvas_opened', props: { frames: countBucket(frames) } });
 }
 
+/** A change to the Canvas's frames (`design_canvas_frame`): size, full height, duplicate, remove, undo, reset. */
+export function trackDesignCanvasFrame(action: 'size' | 'drag_width' | 'full_height' | 'duplicate' | 'remove' | 'undo_remove' | 'reset_layout' | 'undo_reset'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_canvas_frame', props: { action } });
+}
+
 /**
  * Design variations: Explore variations… filled the composer (`requested`, count: the number the
  * template asks for), Use this one (`used`, count: the variations there were to choose from), Discard or
