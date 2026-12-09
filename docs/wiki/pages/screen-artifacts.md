@@ -727,7 +727,9 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   with the frame, and taking that measurement would feed back until the limit. A report from inside the
   tall frame that disagrees with the stored height (the page grew after its first measurement: a React
   render, an image, a font) puts the frame back at its device height to **measure again**
-  (`judgeHeight`); if that check gives the stored height again, the disagreement was viewport-sized
+  (`judgeHeight`), once the page has rested for 800 ms (`RECHECK_DELAY`): a report that agrees with the
+  stored height meanwhile calls it off, so a frame reopened on a React design does not drop to its
+  device height for the moment before the page renders; if that check gives the stored height again, the disagreement was viewport-sized
   content growing with the frame, and that height is **settled** for this page load. At most 5 rechecks
   per load, so a page whose height never rests cannot keep the frame flickering. It is kept with the frame
   (`pageHeight`, 200 to 20 000 px, and `pageVersion`, the saved version measured on: another version
@@ -1161,7 +1163,7 @@ page and width; a comment picked in a frame at 50% places its form on the elemen
 width; Undo on the removal toast; an empty canvas's Add all pages and Reset layout; the frame menu's
 sizes, Custom width and Duplicate, and the right edge's arrow keys; Full height from the page's reported
 height, a measurement made inside the tall frame settled after one recheck, a page that grows after its first
-measurement (a React render, an image) measured again, at most 5 rechecks a load, a new width measured again (menu and edge),
+measurement (a React render, an image) measured again, at most 5 rechecks a load, a reopened React design kept at its height while it renders, a new width measured again (menu and edge),
 a height of another version forgotten; Undo after Reset layout; each picker told `oide-canvas-frame` and the panel's note; Ctrl+= / -, a frame's `oide-wheel`,
 Shift+2 and the arrows; the unsaved edits named with Save). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
 

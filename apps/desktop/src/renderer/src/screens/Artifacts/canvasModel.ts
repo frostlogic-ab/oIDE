@@ -217,6 +217,12 @@ export interface HeightState {
   rechecks: number;
 }
 export const MAX_RECHECKS = 5;
+/**
+ * A disagreeing report waits this long (ms) before the frame measures again; a report that agrees with
+ * the stored height meanwhile calls it off. A page reports at once on load, before a React design has
+ * rendered or its images have come in: that passing height must not shrink a frame reopened at its full height.
+ */
+export const RECHECK_DELAY = 800;
 
 /**
  * A height report `{ h, vh }` from a frame's page: `store` it (measured at the device height), `ignore`

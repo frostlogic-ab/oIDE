@@ -22,3 +22,6 @@ Second review: a height measured before the page finished loading (a React rende
 and every later report, made inside the tall frame, dropped. Now a disagreeing report puts the frame back
 at its device height to measure again; a recheck that gives the same height settles it (100vh content),
 at most 5 per page load.
+
+Third review: a recheck now waits 800 ms for the page to rest and is called off by a report that agrees,
+so a Full height frame reopened on a React design no longer jumps to its device height and back.

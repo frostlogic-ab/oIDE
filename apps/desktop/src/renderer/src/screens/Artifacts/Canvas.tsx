@@ -67,6 +67,7 @@ import {
   zoomToFrame,
   type CanvasFrame,
   type CanvasView,
+  RECHECK_DELAY,
   type HeightState,
   type Point,
 } from './canvasModel';
@@ -324,6 +325,14 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   const framePage = useRef(new Map<string, string>());
   /** Each frame's Full height checks during its current page load (judgeHeight). */
   const heightStates = useRef(new Map<string, HeightState>());
+  /** A recheck waiting for the page to settle (RECHECK_DELAY), per frame. */
+  const rechecks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const cancelRecheck = useCallback((id: string) => {
+    const t = rechecks.current.get(id);
+    if (t !== undefined) clearTimeout(t);
+    rechecks.current.delete(id);
+  }, []);
+  useEffect(() => () => rechecks.current.forEach((t) => clearTimeout(t)), []);
   const pins = useMarkerPins(meta.id);
   const [sources, setSources] = useState<Record<string, DesignSource>>({});
   const pickable = Object.values(sources).includes('url');
@@ -356,6 +365,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
       if (m.type === 'oide-picker-ready') {
         framePage.current.set(id, m.page);
         heightStates.current.delete(id);
+        cancelRecheck(id);
         // Inspect only here, and the Canvas's wheel and keys (main serves every frame with the picker).
         post(id, { type: 'oide-canvas-frame', on: true });
         if (live.current.active === id) {
@@ -412,14 +422,31 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
         const f = framesRef.current.find((x) => x.id === id);
         if (!f) return;
         const { action, state } = judgeHeight(f, m.h, m.vh, heightStates.current.get(id) ?? { rechecks: 0 });
-        heightStates.current.set(id, state);
-        const next =
-          action === 'store'
-            ? withPageHeight(framesRef.current, id, m.h, m.vh, live.current.version)
-            : action === 'recheck'
-              ? framesRef.current.map((x) => (x.id === id ? withoutHeight(x) : x))
-              : framesRef.current;
-        if (next !== framesRef.current) saveRef.current(next);
+        if (action !== 'recheck') {
+          // Stored, or the page agrees with what is shown again (a React design rendered): no recheck.
+          cancelRecheck(id);
+          heightStates.current.set(id, state);
+          if (action === 'store') {
+            const next = withPageHeight(framesRef.current, id, m.h, m.vh, live.current.version);
+            if (next !== framesRef.current) saveRef.current(next);
+          }
+          return;
+        }
+        // Disagrees: measure again at the device height once the page has rested (RECHECK_DELAY), with
+        // the latest report, unless one that agrees comes first.
+        cancelRecheck(id);
+        rechecks.current.set(
+          id,
+          setTimeout(() => {
+            rechecks.current.delete(id);
+            const now = framesRef.current.find((x) => x.id === id);
+            if (!now) return;
+            const again = judgeHeight(now, m.h, m.vh, heightStates.current.get(id) ?? { rechecks: 0 });
+            if (again.action !== 'recheck') return;
+            heightStates.current.set(id, again.state);
+            saveRef.current(framesRef.current.map((x) => (x.id === id ? withoutHeight(x) : x)));
+          }, RECHECK_DELAY),
+        );
       } else if (m.type === 'oide-canvas-key') {
         const k = keys.current;
         if (m.key === 'zoom_in') k.step(1);
@@ -431,7 +458,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [post, pagePins, onTool, wheelAt]);
+  }, [post, pagePins, onTool, wheelAt, cancelRecheck]);
 
   useEffect(() => {
     for (const id of els.current.keys()) {
