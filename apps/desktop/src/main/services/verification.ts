@@ -18,6 +18,7 @@ import {
   type Settings,
   type UserMessage,
 } from '@oide/protocol';
+import type { BaseConflictPreflight } from './git.js';
 import { LineAlarms, type LineAlarm } from './line-alarm.js';
 import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
 
@@ -129,6 +130,8 @@ export const RECHECKED_STATES: ReadonlySet<AgentVerification['state']> = new Set
 export type ChecksMissing = NonNullable<AgentVerification['missing']>;
 /** The reason on a gate that sent the agent its conflicts with main (keep branches current). */
 export const CONFLICTS_NOTE = 'Main no longer merges cleanly into this branch, so oIDE asked the agent to resolve the conflicts.';
+/** What the gate's pre-flight found (telemetry `gate_preflight`). */
+export type PreflightOutcome = 'clean' | 'behind_clean' | 'conflicts_sent' | 'kept_both' | 'error';
 
 interface Gate {
   agentId: string;
@@ -333,6 +336,23 @@ export interface VerificationOptions {
     merge_only: boolean;
     missing?: 'not_accepted' | 'unreadable' | 'off' | 'not_run';
   }): void;
+  /**
+   * Pre-flight (verification.md): for work that lands on its own, before the checks run, whether the branch is
+   * behind what it lands on and would conflict with it. Conflicts go to the agent as this gate's round, and the
+   * checks and the reviewer run once, on the resolved branch. Not set: no pre-flight.
+   */
+  preflight?: {
+    /** GitService.landsOnItsOwn: the agent's work lands without a person. */
+    applies(agentId: string): boolean;
+    /** GitService.baseConflictPreflight (read-only). Throws when git cannot tell: the checks run as before. */
+    check(agentId: string): Promise<BaseConflictPreflight | undefined>;
+    /** GitService.preflightConflicts: keep both sides where that is all it takes, else set "Conflicts with main". */
+    resolve(agentId: string, pf: BaseConflictPreflight): Promise<'kept_both' | 'needs_agent'>;
+    /** Send "Conflicts with main" to the agent (GitService.askToResolve 'keep-current'). */
+    send(agentId: string): Promise<unknown>;
+    /** What the pre-flight found (telemetry `gate_preflight`; a card comment when the conflicts were sent). */
+    onOutcome?(agentId: string, outcome: PreflightOutcome): void;
+  };
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   /** Tests: the waits before a retry after a failure that looks like the machine (default ENV_RETRY_DELAYS_MS). */
@@ -1058,6 +1078,8 @@ export class VerificationService {
     delete g.lastSend;
     delete g.base;
     g.phase = 'checking';
+    // Pre-flight: work that lands on its own and conflicts with what it lands on goes back before any check runs.
+    if ((await this.preflight(g, token)) || token !== g.token) return;
     // The agent answered a check-failure round with no change: the same checks on the same worktree would
     // fail the same way. Not counted as a round; the base decides.
     if (v.checks && sentBackChecks) {
@@ -1441,7 +1463,7 @@ export class VerificationService {
   /**
    * Before a send-back: the bound, and plan limits (hard rule 6). True when the gate may send.
    */
-  private async mayAsk(g: Gate, what: 'checks' | 'review'): Promise<boolean> {
+  private async mayAsk(g: Gate, what: 'checks' | 'review' | 'conflicts'): Promise<boolean> {
     const a = this.o.agents.get(g.agentId);
     if (!a) {
       this.drop(g, 'cancelled');
@@ -1449,12 +1471,29 @@ export class VerificationService {
     }
     if (g.round >= g.maxRounds) {
       const rounds = `${g.maxRounds} ${g.maxRounds === 1 ? 'round' : 'rounds'}`;
-      const toast = what === 'checks' ? `${a.title} still fails its checks after ${rounds}. Over to you.` : `${a.title} still has review findings after ${rounds}. Over to you.`;
-      await this.fail(g, what === 'checks' ? `The checks still fail after ${rounds} of fixes.` : `The reviewer still finds problems after ${rounds} of fixes.`, 'bound reached', toast);
+      const toast =
+        what === 'checks'
+          ? `${a.title} still fails its checks after ${rounds}. Over to you.`
+          : what === 'review'
+            ? `${a.title} still has review findings after ${rounds}. Over to you.`
+            : `${a.title} still conflicts with main after ${rounds}. Over to you.`;
+      const reason =
+        what === 'checks'
+          ? `The checks still fail after ${rounds} of fixes.`
+          : what === 'review'
+            ? `The reviewer still finds problems after ${rounds} of fixes.`
+            : `The branch still conflicts with main after ${rounds} of fixes. Ask to resolve, or merge it yourself.`;
+      await this.fail(g, reason, 'bound reached', toast);
       return false;
     }
     if (a.status === 'rate-limited' || this.o.accountLimited?.(g.agentId)) {
-      await this.fail(g, 'Its account hit its plan limit, so oIDE did not send the failures back. Send them yourself once the limit resets.', 'rate-limited');
+      await this.fail(
+        g,
+        what === 'conflicts'
+          ? 'Its account hit its plan limit, so oIDE did not send the conflicts with main. Ask to resolve once the limit resets.'
+          : 'Its account hit its plan limit, so oIDE did not send the failures back. Send them yourself once the limit resets.',
+        'rate-limited',
+      );
       return false;
     }
     if (a.resumeBlocked) {
@@ -1462,6 +1501,84 @@ export class VerificationService {
       return false;
     }
     return true;
+  }
+
+  // ------------------------------------------------------------ pre-flight
+
+  /**
+   * Pre-flight, before the checks of a pass: for work that lands on its own (`preflight.applies`), is the
+   * branch behind what it lands on, and would merging that in conflict? Conflicts where every hunk only added
+   * lines on both sides (Resolve conflicts where both sides only added lines on) are kept both and the pass
+   * goes on to the checks. Other conflicts go to the agent as this gate's round (`fixing: 'conflicts'`, counted
+   * against `maxRounds`): no check and no reviewer runs on code that must change anyway. Behind but clean, or
+   * current: the pass goes on as before. A pre-flight that cannot tell never fails the gate: the checks run.
+   * True when the pass ends here (the conflicts were sent, the gate ended, or it moved on meanwhile).
+   */
+  private async preflight(g: Gate, token: number): Promise<boolean> {
+    const p = this.o.preflight;
+    const id = g.agentId;
+    if (!p) return false;
+    let applies = false;
+    try {
+      applies = p.applies(id);
+    } catch {}
+    if (!applies) return false;
+    const error = (step: string, err: unknown): false => {
+      this.o.log?.debug(`verification gate: pre-flight ${step} failed, running the checks`, { agent: id, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      this.preflightOutcome(id, 'error');
+      return false;
+    };
+    let pf: BaseConflictPreflight | undefined;
+    try {
+      pf = await p.check(id);
+    } catch (err) {
+      return token !== g.token || error('check', err);
+    }
+    if (token !== g.token) return true;
+    if (!pf) return false;
+    if (!pf.conflicts) {
+      this.preflightOutcome(id, pf.behind ? 'behind_clean' : 'clean');
+      return false;
+    }
+    let r: 'kept_both' | 'needs_agent';
+    try {
+      r = await p.resolve(id, pf);
+    } catch (err) {
+      return token !== g.token || error('resolve', err);
+    }
+    if (token !== g.token) return true;
+    if (r === 'kept_both') {
+      this.o.log?.debug('verification gate: pre-flight kept both sides of conflicts with main, running the checks', { agent: id, files: pf.files.length });
+      this.preflightOutcome(id, 'kept_both');
+      return false;
+    }
+    await this.sendConflicts(g, token, pf.files.length);
+    return true;
+  }
+
+  /** The pre-flight's conflicts with main go to the agent as this gate's round (Ask to resolve › keep-current). */
+  private async sendConflicts(g: Gate, token: number, files: number): Promise<void> {
+    if (!(await this.mayAsk(g, 'conflicts')) || token !== g.token) return;
+    g.phase = 'fixing';
+    g.fixing = 'conflicts';
+    g.reason = CONFLICTS_NOTE;
+    g.round += 1;
+    g.sawWorking = false;
+    this.publish(g, 'fixing');
+    try {
+      await this.o.preflight!.send(g.agentId);
+    } catch (err) {
+      await this.fail(g, 'oIDE could not send the conflicts with main to the agent. Ask to resolve, or merge it yourself.', err instanceof Error ? err.message : 'send failed');
+      return;
+    }
+    this.preflightOutcome(g.agentId, 'conflicts_sent');
+    this.o.log?.debug('verification gate: pre-flight sent the conflicts with main before the checks', { agent: g.agentId, round: g.round, files });
+  }
+
+  private preflightOutcome(agentId: string, outcome: PreflightOutcome): void {
+    try {
+      this.o.preflight?.onOutcome?.(agentId, outcome);
+    } catch {}
   }
 
   // ------------------------------------------------------------ not caused by this branch
