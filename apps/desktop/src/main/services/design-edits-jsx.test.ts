@@ -221,3 +221,118 @@ describe('applyJsxEdits', () => {
     expect(r.refused).toEqual([{ index: 0, reason: 'moved' }]);
   });
 });
+
+describe('React designs: Layers (structure)', () => {
+  const inline = (needle: string, nth = 0) => ref('Inline.jsx', needle, nth);
+
+  it('deletes an element with its line', () => {
+    const r = apply([{ kind: 'delete', src: inline('<button>') }]);
+    expect(r.applied).toEqual([0]);
+    expect(out(r, 'Inline.jsx')).toContain('      </div>\n    </div>\n  );');
+    expect(out(r, 'Inline.jsx')).not.toContain('Continue');
+  });
+
+  it('duplicates an element after itself, and edits its copy by the `+newId` reference', () => {
+    const h1 = inline('<h1');
+    const r = apply([
+      { kind: 'duplicate', src: h1, newId: 'n1' },
+      style(`${h1}+n1`, 'color', '#f00'),
+    ]);
+    expect(r.applied).toEqual([0, 1]);
+    const text = out(r, 'Inline.jsx');
+    expect(text.match(/<h1/g)).toHaveLength(2);
+    // The copy is on its own line, indented like the original, and only it got the colour.
+    expect(text).toContain("      >\n        Hello\n      </h1>\n      <h1\n        style={{\n          fontSize: 32,\n          color: '#f00',");
+    expect(text).toContain("color: 'white'");
+  });
+
+  it('moves an element before another and into one, as the last child', () => {
+    const before = apply([{ kind: 'move', src: inline('<button>'), beforeSrc: inline('<h1') }]);
+    expect(out(before, 'Inline.jsx')).toContain("background: '#0f172a' }}>\n      <button>Continue</button>\n      <h1\n");
+    const into = apply([{ kind: 'move', src: inline('<button>'), intoSrc: inline('<div style={styles.card}') }]);
+    expect(out(into, 'Inline.jsx')).toContain('<div style={styles.card}>\n        <p>Plain text card</p>\n        <button>Continue</button>\n      </div>\n    </div>');
+  });
+
+  it('groups siblings in a flex column div, re-indented, and names the group by its new reference', () => {
+    const r = apply([
+      { kind: 'wrap', srcs: [inline('<div style={styles.card}'), inline('<button>')], newId: 'n1' },
+      { kind: 'rename', src: 'Inline.jsx:n1', value: 'Actions' },
+    ]);
+    expect(r.applied).toEqual([0, 1]);
+    expect(out(r, 'Inline.jsx')).toContain(
+      `      <div data-name="Actions" style={{ display: 'flex', flexDirection: 'column' }}>\n        <div style={styles.card}>\n          <p>Plain text card</p>\n        </div>\n        <button>Continue</button>\n      </div>\n    </div>`,
+    );
+  });
+
+  it('ungroups an element: its children move out a level', () => {
+    const r = apply([{ kind: 'unwrap', src: inline('<div style={styles.card}') }]);
+    expect(r.applied).toEqual([0]);
+    expect(out(r, 'Inline.jsx')).toContain('      </h1>\n      <p>Plain text card</p>\n      <button>Continue</button>');
+  });
+
+  it('renames with data-name, and removes it with an empty name', () => {
+    const h1 = ref('App.jsx', '<h1');
+    const named = apply([{ kind: 'rename', src: h1, value: 'Hero  title' }]);
+    expect(out(named, 'App.jsx')).toContain('<h1 data-name="Hero title" className="text-4xl');
+    const twice = applyDesignEditsToFiles(
+      [
+        { kind: 'rename', src: 'X.jsx:1:22', value: '' },
+        { kind: 'rename', src: 'X.jsx:2:17', value: 'Card' },
+      ],
+      () => 'export default () => <p data-name="A">x</p>;\nconst B = () => <p data-name={n}>y</p>;',
+    );
+    expect(twice.files.get('X.jsx')).toBe('export default () => <p>x</p>;\nconst B = () => <p data-name={n}>y</p>;');
+    expect(twice.refused).toEqual([{ index: 1, reason: 'expression' }]);
+  });
+
+  it('refuses elements made in code, a component root, a component child and a list target (Ask the agent)', () => {
+    const r = apply([
+      { kind: 'delete', src: ref('App.jsx', '<div key={plan.name}') }, // in .map
+      { kind: 'duplicate', src: ref('App.jsx', '<div className="min-h-screen'), newId: 'n1' }, // the component's root
+      { kind: 'delete', src: ref('Dashboard.tsx', '<XAxis') }, // a child of a component
+      { kind: 'move', src: ref('App.jsx', '<h1'), intoSrc: ref('App.jsx', '<div className="grid') }, // children made by a .map
+      { kind: 'move', src: ref('App.jsx', '<h1'), beforeSrc: ref('App.jsx', '<li') }, // before an element in a .map
+      { kind: 'unwrap', src: ref('Dashboard.tsx', '<ResponsiveContainer') }, // a component: not a host element
+      { kind: 'wrap', srcs: [ref('App.jsx', '<h1'), ref('App.jsx', '<span className="text-xl')], newId: 'n2' }, // different parents
+      { kind: 'move', src: ref('App.jsx', '<section'), intoSrc: ref('App.jsx', '<h1') }, // into itself
+      { kind: 'image', src: ref('App.jsx', '<h1'), value: 'assets/a.png' },
+      { kind: 'wrap', srcs: [ref('App.jsx', '<h1'), 'index.html:10'], newId: 'n3' }, // two files
+    ]);
+    expect(r.refused).toEqual([
+      { index: 0, reason: 'expression' },
+      { index: 1, reason: 'expression' },
+      { index: 2, reason: 'expression' },
+      { index: 3, reason: 'expression' },
+      { index: 4, reason: 'expression' },
+      { index: 5, reason: 'unsupported' },
+      { index: 6, reason: 'unsupported' },
+      { index: 7, reason: 'unsupported' },
+      { index: 8, reason: 'unsupported' },
+      { index: 9, reason: 'unsupported' },
+    ]);
+    expect(r.files.size).toBe(0);
+  });
+
+  it('follows references through earlier edits and refuses one an earlier edit deleted', () => {
+    const r = apply([
+      { kind: 'delete', src: inline('<h1') },
+      style(inline('<button>'), 'color', '#fff'),
+      { kind: 'text', src: inline('<p>'), prop: 'text', value: 'Moved on' },
+      { kind: 'delete', src: inline('<h1') },
+    ]);
+    expect(r.applied).toEqual([0, 1, 2]);
+    expect(r.refused).toEqual([{ index: 3, reason: 'moved' }]);
+    expect(out(r, 'Inline.jsx')).toContain("<p>Moved on</p>\n      </div>\n      <button style={{ color: '#fff' }}>Continue</button>");
+  });
+
+  it('duplicates, deletes and ungroups every element of the fixtures and still compiles', () => {
+    for (const [file, text] of Object.entries(REACT_FIXTURES) as Array<[Fixture, string]>) {
+      for (const p of jsxElementPositions(text)) {
+        const src = `${file}:${p.line}:${p.column}`;
+        apply([{ kind: 'duplicate', src, newId: 'n1' }]);
+        apply([{ kind: 'delete', src }]);
+        apply([{ kind: 'unwrap', src }]);
+      }
+    }
+  });
+});
