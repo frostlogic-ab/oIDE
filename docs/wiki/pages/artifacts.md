@@ -902,9 +902,12 @@ The panel's switcher, a row under its header (`ConversationSwitcher` in `AgentPa
   readers). ← / → / Home / End move between tabs; **Ctrl/Cmd+Alt+← / →**
   (`artifacts.agentPrevConversation` / `artifacts.agentNextConversation`, named in each tab's tooltip)
   switch from anywhere in the open view, wrapping around (`adjacentConversation`);
-- the selected conversation's menu (⋯): **End conversation** (`endArtifactConversation`, stores/archive.ts):
-  archived, so it goes to History; one still on a turn asks "Stop it and end the conversation?" first.
-  Toast `Ended "<title>". It is in History` with Undo, which brings it back as a live tab;
+- **End conversation** the way a Files tab closes: the **×** on a live tab (`End <title>`; always shown on
+  the selected tab, on hover or keyboard focus on the others; it does not select the tab and is not in the
+  ← / → ring) or a **middle click** on the tab (mousedown cancelled, so no autoscroll). Both call
+  `endArtifactConversation` (stores/archive.ts): archived, so it goes to History; one still on a turn asks
+  "Stop it and end the conversation?" first. Toast `Ended "<title>". It is in History` with Undo, which
+  brings it back as a live tab. The draft "New conversation" tab has no ×;
 - **New conversation** (plus icon): a "New conversation" tab with the first-message composer, next to the
   live ones, which keep going. Disabled at the cap, its tooltip saying which one to end.
 
