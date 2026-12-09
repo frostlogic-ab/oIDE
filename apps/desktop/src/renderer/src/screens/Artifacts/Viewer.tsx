@@ -53,7 +53,7 @@ import { designExportItems, downloadExport, exportDoneMessage, previewExportSize
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
-import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
+import { assetsOf, refusedLabel, refusedToAsk, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
 import { keepDesignEdits } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
@@ -398,10 +398,12 @@ export function Viewer({
       const refused = new Set(r.refused.map((x) => x.index));
       keepDesignEdits(meta.id, (e) => !e.writable, r.meta?.version);
       trackDesignEdit('saved', sectionCounts(pairs.filter((_, i) => !refused.has(i)).map((p) => p[0])));
-      // Text or classes written as code (`{title}`, `className={cx(…)}`) stay as requests for the agent.
-      const toAsk = r.refused.filter((x) => x.reason === 'expression').map((x) => ({ ...pairs[x.index]![0], writable: false }));
+      // Text, classes or JSX written as code (`{title}`, `className={cx(…)}`, an element of a `.map`) stay as
+      // requests for the agent, with the edits that name the new elements those were to make.
+      const ask = refusedToAsk(pairs.map((p) => p[0]), r.refused);
+      const toAsk = r.refused.filter((x) => ask.has(x.index)).map((x) => ({ ...pairs[x.index]![0], writable: false }));
       if (toAsk.length) useArtifactDrafts.getState().pushDesign(meta.id, r.meta?.version ?? d.baseVersion, { edits: toAsk });
-      const dropped = r.refused.filter((x) => x.reason !== 'expression');
+      const dropped = r.refused.filter((x) => !ask.has(x.index));
       if (toAsk.length) toast(`${toAsk.length === 1 ? 'One change is' : `${toAsk.length} changes are`} written as code in the design: use Ask the agent to make ${toAsk.length === 1 ? 'it' : 'them'}.`, 'info');
       if (dropped.length) {
         const names = dropped.map((x) => refusedLabel(pairs[x.index]![0], x.reason));

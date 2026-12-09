@@ -152,7 +152,8 @@ export function isWritableSrc(src: string | undefined): src is string {
   return isReactStructureSrc(src) || isHtmlSrc(src);
 }
 /** The file a reference names (`index.html:120+n2` → `index.html`). */
-export const fileOfSrc = (src: string): string => HTML_REF.exec(src)?.[1] ?? src.replace(/:[^:]*$/, '');
+/** The file a reference names (`index.html:120+n2` → `index.html`, `App.jsx:12:5+n2` → `App.jsx`). */
+export const fileOfSrc = (src: string): string => REACT_STRUCTURE_REF.exec(src)?.[1] ?? HTML_REF.exec(src)?.[1] ?? src.replace(/:[^:]*$/, '');
 
 /** The next free new-element id over the edits (`n1` when there is none yet). */
 export function nextNewId(steps: readonly EditStep[]): string {
@@ -272,6 +273,49 @@ function structureEdit(src: string, s: StructureOp): DesignEdit {
 }
 
 /**
+ * Whether the frame shows this structural edit live: always on an HTML page; in a React design only
+ * a `rename` (React owns its DOM: moving or removing its nodes breaks its next render, so the others
+ * show once saved).
+ */
+export function isLiveStructure(edit: PendingEdit): boolean {
+  const s = edit.structure;
+  if (!s || s.op === 'insert' || s.op === 'rename') return true;
+  const refs = s.op === 'wrap' ? s.srcs : s.op === 'move' ? [edit.src, s.beforeSrc ?? s.intoSrc] : [edit.src];
+  return !refs.some((r) => isReactStructureSrc(r));
+}
+
+/** The references an edit names: its element, a move's target, a group's elements, an insert's place. */
+function refsNamed(e: PendingEdit): string[] {
+  const s = e.structure;
+  const out = [e.src];
+  if (s?.op === 'move') out.push(s.beforeSrc ?? s.intoSrc);
+  else if (s?.op === 'wrap') out.push(...s.srcs);
+  else if (s?.op === 'insert') out.push(s.intoSrc ?? s.afterSrc);
+  return out.filter((r): r is string => !!r);
+}
+/** The new-element ids a reference names (`App.jsx:12:5+n2` → n2, `App.jsx:n1` → n1). */
+const newIdsIn = (ref: string) => [...ref.matchAll(/[:+](n\d{1,6})(?=\+|$)/g)].map((m) => m[1]!);
+
+/**
+ * After Save: the refused edits (indexes into `edits`, as sent) that go to the agent as requests:
+ * those main refused as code (`expression`), and those that name a new element one of them was to
+ * make (refused `moved`: it was never made), so the agent hears the whole change.
+ */
+export function refusedToAsk(edits: readonly PendingEdit[], refused: ReadonlyArray<{ index: number; reason: DesignEditRefusal }>): Set<number> {
+  const ask = new Set<number>();
+  const unmade = new Set<string>();
+  for (const r of [...refused].sort((a, b) => a.index - b.index)) {
+    const e = edits[r.index];
+    if (!e) continue;
+    if (r.reason !== 'expression' && !(r.reason === 'moved' && refsNamed(e).some((ref) => newIdsIn(ref).some((id) => unmade.has(id))))) continue;
+    ask.add(r.index);
+    const s = e.structure;
+    if (s && (s.op === 'duplicate' || s.op === 'wrap' || s.op === 'insert')) unmade.add(s.newId);
+  }
+  return ask;
+}
+
+/**
  * The frame message that shows a structural edit live (`oide-structure`), or null when it has no
  * source. `live`: just made (a new Text starts in edit mode); not when the steps are played again.
  */
@@ -279,6 +323,9 @@ export function structureMessage(edit: PendingEdit, live = false): Record<string
   const s = edit.structure;
   if (s?.op === 'insert') return insertMessage(edit, s, live);
   if (!s || !edit.src) return null;
+  // React owns a React design's DOM: a node moved or removed under it breaks its next render. Only a
+  // name (an attribute) is shown live; the rest shows once saved (`isLiveStructure`).
+  if (!isLiveStructure(edit)) return null;
   switch (s.op) {
     case 'image':
       // The picked file as a data: URL, or the design's image relative to the page.

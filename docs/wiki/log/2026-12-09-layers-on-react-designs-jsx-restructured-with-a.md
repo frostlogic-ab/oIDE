@@ -8,5 +8,9 @@ with Sucrase's tokenizer (`readJsx(…).nodeAt`: the whole range and the static 
 request for the agent. The renderer sends an edit only when each element it names is the only one in
 the page made from its source (`isRestructurable`, counted in the Layers tree). HTML and JSX edits now
 share `design-edits-text.ts` (`TextDoc`: cuts, references followed through them, indentation).
+Review round 1: a React group's reference is `<file>:<newId>` in the renderer too (`fileOfSrc` read
+`App.jsx:12` from `App.jsx:12:5`); React structural edits are no longer applied live to the DOM React
+owns (only a rename is); and edits naming the new elements of an edit refused as code join the request
+instead of being dropped.
 Pages: [artifacts.md](../pages/artifacts.md#direct-edits),
 [screen-artifacts.md](../pages/screen-artifacts.md#layers-panel).

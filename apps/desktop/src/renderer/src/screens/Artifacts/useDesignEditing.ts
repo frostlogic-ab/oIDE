@@ -35,6 +35,7 @@ import {
   hasStructure,
   isAllowedStyle,
   isHtmlSrc,
+  isLiveStructure,
   isReactSrc,
   isRestructurable,
   isWritableSrc,
@@ -252,6 +253,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       };
       const m = edit.writable ? structureMessage(edit) : null;
       if (m) post(m);
+      else if (edit.writable && !isLiveStructure(edit)) toast('Pending: a React design shows this change once you save (Ctrl+S).', 'info');
       record([edit]);
       return edit;
     },

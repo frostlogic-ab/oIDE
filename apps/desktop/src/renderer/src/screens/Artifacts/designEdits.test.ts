@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, effectiveEdits, frameMessages, isRestructurable, isWritableSrc, nextNewId, replayMessages, sourceCounts, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
+import { askMessage, effectiveEdits, fileOfSrc, frameMessages, isLiveStructure, isRestructurable, refusedToAsk, isWritableSrc, nextNewId, replayMessages, sourceCounts, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
@@ -76,6 +76,52 @@ describe('design edits: structure (Layers panel)', () => {
     expect(isRestructurable(['App.jsx:12:5', undefined], 'move', true)).toBe(false);
     expect(isRestructurable(['App.jsx:12:5'], 'image', true)).toBe(false);
     expect(isRestructurable(['App.jsx:12:5'], 'block', true)).toBe(false);
+  });
+
+  it('names the file of a React reference, new elements included (the group a wrap makes)', () => {
+    expect(fileOfSrc('App.jsx:12:5')).toBe('App.jsx');
+    expect(fileOfSrc('src/Card.tsx:3:7+n2')).toBe('src/Card.tsx');
+    expect(fileOfSrc('App.jsx:n1')).toBe('App.jsx');
+    expect(fileOfSrc('pages/a.html:120+n2')).toBe('pages/a.html');
+    // The group's reference is the one main gives it, and a React one: later edits of it are writable.
+    const wrap = struct({ op: 'wrap', srcs: ['App.jsx:12:5'], newId: 'n1' }, { src: 'App.jsx:12:5' });
+    const ref = `${fileOfSrc(wrap.src!)}:n1`;
+    expect(ref).toBe('App.jsx:n1');
+    expect(isWritableSrc(ref)).toBe(true);
+    expect(isRestructurable([ref], 'rename', true)).toBe(true);
+  });
+
+  it('shows React structural edits live only as a rename (React owns its DOM)', () => {
+    const wrap = struct({ op: 'wrap', srcs: ['App.jsx:12:5'], newId: 'n1' }, { src: 'App.jsx:12:5' });
+    const del = struct({ op: 'delete' }, { src: 'App.jsx:12:5' });
+    const move = struct({ op: 'move', beforeSrc: 'App.jsx:9:3' }, { src: 'App.jsx:12:5' });
+    const rename = struct({ op: 'rename', name: 'Hero' }, { src: 'App.jsx:12:5' });
+    for (const e of [wrap, del, move]) {
+      expect(isLiveStructure(e)).toBe(false);
+      expect(structureMessage(e)).toBeNull();
+    }
+    expect(replayMessages([del])).toEqual([]);
+    expect(structureMessage(rename)).toEqual({ type: 'oide-structure', op: 'rename', src: 'App.jsx:12:5', name: 'Hero' });
+    expect(isLiveStructure(struct({ op: 'delete' }, { src: 'index.html:6' }))).toBe(true);
+  });
+
+  it('after Save, sends code refusals and the edits naming their new elements to the agent', () => {
+    const dup = struct({ op: 'duplicate', newId: 'n1' }, { src: 'App.jsx:3:5' });
+    const styleCopy = edit('color', 'red', { src: 'App.jsx:3:5+n1' });
+    const moveCopy = struct({ op: 'move', beforeSrc: 'App.jsx:3:5+n1' }, { src: 'App.jsx:9:5' });
+    const other = edit('color', 'red', { src: 'App.jsx:7:5' });
+    const ask = refusedToAsk(
+      [dup, styleCopy, moveCopy, other],
+      [
+        { index: 0, reason: 'expression' },
+        { index: 1, reason: 'moved' },
+        { index: 2, reason: 'moved' },
+        { index: 3, reason: 'moved' },
+      ],
+    );
+    expect([...ask].sort()).toEqual([0, 1, 2]);
+    // `n10` is not `n1`.
+    expect(refusedToAsk([dup, edit('color', 'red', { src: 'App.jsx:3:5+n10' })], [{ index: 0, reason: 'expression' }, { index: 1, reason: 'moved' }])).toEqual(new Set([0]));
   });
 
   it('counts the tree elements made from each reference', () => {

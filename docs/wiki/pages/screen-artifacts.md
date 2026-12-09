@@ -517,7 +517,11 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   every reference counted once in the tree, which must not be truncated) and is written as a child of
   a host element or fragment of its file (main's check). An element of a list or of a component used
   twice is a request at once ("is made more than once from its source"); one main finds made in code
-  (inside `{…}`, a component's root or child) is refused `expression` on Save and stays as a request.
+  (inside `{…}`, a component's root or child) is refused `expression` on Save and stays as a request,
+  with the pending edits that name the new elements it was to make (`refusedToAsk`; they would be
+  refused `moved`). React owns the page's DOM, so a React structural edit is **not shown live**
+  (`isLiveStructure`: only a rename is): a toast says it shows once saved, and its new elements (a
+  copy, a group: `<file>:<newId>`, `fileOfSrc` reading the React file) can be named by later edits.
   The panel's note says so.
 - **Ask the agent**: elements main cannot write (an element a script made, a page over 2 MB, React
   elements as above) get the same actions as requests (a note says so; nothing changes live), sent
@@ -1148,7 +1152,8 @@ another file). `design-edits-jsx.test.ts` › "React designs: Layers (structure)
 fixtures, the copy's `+newId` and the group's `<file>:<newId>` named by later edits, rename and its
 removal, refusals as `expression` for a `.map`, a component's root and child and a list target, every
 fixture element duplicated, deleted and ungrouped still compiling). `designEdits.test.ts` ›
-`isRestructurable`, `sourceCounts`. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
+`isRestructurable`, `sourceCounts`, `fileOfSrc` of React references, React edits not shown live but a
+rename, `refusedToAsk`. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
 `oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
 up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
