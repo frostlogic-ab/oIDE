@@ -1646,7 +1646,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     isChanged: (err) => err instanceof LandingChanged,
     emit: (status) => void ctx.emit('landing.changed', status),
     notify: (n) => void ctx.emit('notify', n),
-    track: (outcome, extra) => void ctx.telemetry?.service.track('local_landing', { outcome, ...extra }),
+    track: (outcome, extra) =>
+      void ctx.telemetry?.service.track('local_landing', {
+        outcome,
+        ...(extra?.gated !== undefined ? { gated: extra.gated } : {}),
+        ...(extra?.reason ? { reason: extra.reason } : {}),
+        ...(extra?.queued !== undefined ? { queued: countBucket(extra.queued) } : {}),
+      }),
     log: ctx.log,
   });
   late.localLanding = localLanding;

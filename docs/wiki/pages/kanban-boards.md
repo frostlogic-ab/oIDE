@@ -719,7 +719,10 @@ wraps and nothing moves when a status comes or goes:
   Delete).
 - **Row 2, the status strip**: the Autopilot switch, its state line, its fix (Trust this project…, Set a
   Queue column…, Check main again) and Ready: x of y on the left; the GitHub sync line, Sync now and the
-  flow line on the right. The right side gives way first on a narrow header (flow line, then sync line).
+  flow line on the right. When the project's local merge queue holds (How work lands › Merge into main), an amber
+  line after Autopilot's says why, naming the files and how much waits ("Landing holds: main has local changes in
+  .oide/config.json · 27 waiting"), with **Show changes** (Source control on the project); nothing while it moves
+  or is paused (`LandingHoldBar.tsx`, [verification](verification.md#local-landing-a-merge-queue-for-verified-work)). The right side gives way first on a narrow header (flow line, then sync line).
   A board with no project, no source and no shipped cards shows row 1 only.
 
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
