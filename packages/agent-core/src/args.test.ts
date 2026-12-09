@@ -137,6 +137,23 @@ describe('buildLaunch', () => {
     expect(buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx({ capturePages: true })).appendSystemPrompt).not.toMatch(/capture_page/);
   });
 
+  it('tells worktree agents to call mcp__oide__peers, and pre-allows it; never reviewers, planners or artifact agents (ADR 0049)', () => {
+    const worktree = buildLaunch(spec(), ctx());
+    expect(worktree.appendSystemPrompt).toMatch(/Once you know which files you will change, call mcp__oide__peers with a one-line `note`.*right before submit_for_review/);
+    expect(worktree.appendSystemPrompt).toMatch(/Where a peer changes the same files, keep your edits there small and local/);
+    expect(flagValue(worktree.args, '--allowedTools')!.split(',')).toContain('mcp__oide__peers');
+    // Not in its own worktree (the project folder, no branch): no peers to keep clear of.
+    expect(buildLaunch(spec(), ctx({ branch: undefined, baseRef: undefined })).appendSystemPrompt).not.toMatch(/mcp__oide__peers/);
+    const reviewer = buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx());
+    expect(reviewer.appendSystemPrompt).not.toMatch(/mcp__oide__peers/);
+    expect(flagValue(reviewer.args, '--allowedTools')!.split(',')).not.toContain('mcp__oide__peers');
+    const planner = buildLaunch(spec({ workIn: 'artifact-folder', artifactId: 'board-1', boardPlan: true, mode: 'default' }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'Backlog', kind: 'board' }) }));
+    expect(planner.appendSystemPrompt).not.toMatch(/mcp__oide__peers/);
+    expect(flagValue(planner.args, '--allowedTools')!.split(',')).not.toContain('mcp__oide__peers');
+    const artifact = buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'Login', kind: 'design' }) }));
+    expect(artifact.appendSystemPrompt).not.toMatch(/mcp__oide__peers/);
+  });
+
   it("asks for screenshots at the design's widths, captioned with the design page, only when the card links designs (ADR 0041 amendment)", () => {
     const LINE = /This card links the design art-d1\. Capture the pages that implement it with mcp__oide__capture_page at the widths the design is laid out for .*caption each screenshot with the design page it matches/;
     const linked = buildLaunch(spec(), ctx({ capturePages: true, linkedDesigns: ['art-d1'] })).appendSystemPrompt;

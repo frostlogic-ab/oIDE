@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { acceptanceCriteria, sha256Hex, type AgentCardChange, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type KanbanBoard } from '@oide/protocol';
 import { boardVisibleTo } from './board-follow.js';
+import { lineDiff } from './line-diff.js';
+
+export { lineDiff };
 
 /**
  * Board changes reach the running agent (kanban-boards.md › Board changes reach the agent).
@@ -38,9 +41,6 @@ const USER_KEY = (boardId: string) => `carduser:${boardId}`;
 
 /** The longest change message main sends (the full new description is cut beyond it). */
 export const CARD_CHANGE_MESSAGE_MAX = 40_000;
-/** Lines × lines above which the description is not diffed (the new one is sent whole). */
-const DIFF_CELLS_MAX = 1_000_000;
-
 /** Statuses of an agent that is working or will work again on its own: a closed card offers to stop it. */
 const WORKING: ReadonlySet<AgentSummary['status']> = new Set(['queued', 'starting', 'running', 'needs-permission', 'has-question', 'paused', 'rate-limited']);
 
@@ -67,51 +67,6 @@ export function changedParts(was: { title: string; body: string }, now: { title:
   if (was.body !== now.body) parts.push('body');
   if (!sameList(acceptanceCriteria(was.body), acceptanceCriteria(now.body))) parts.push('criteria');
   return parts;
-}
-
-/**
- * A line diff (longest common subsequence) of two texts, as `- ` / `+ ` lines with one line of context
- * around each change and `…` for what is left out. Undefined when the texts are too long to diff.
- */
-export function lineDiff(before: string, after: string): string | undefined {
-  const a = before.split('\n');
-  const b = after.split('\n');
-  if (a.length * b.length > DIFF_CELLS_MAX) return undefined;
-  const n = a.length;
-  const m = b.length;
-  // lcs[i][j]: the longest common subsequence of a[i..] and b[j..], one flat array.
-  const lcs = new Uint32Array((n + 1) * (m + 1));
-  const at = (i: number, j: number) => i * (m + 1) + j;
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) lcs[at(i, j)] = a[i] === b[j] ? lcs[at(i + 1, j + 1)]! + 1 : Math.max(lcs[at(i + 1, j)]!, lcs[at(i, j + 1)]!);
-  }
-  const rows: Array<{ t: ' ' | '-' | '+'; line: string }> = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      rows.push({ t: ' ', line: a[i]! });
-      i++;
-      j++;
-    } else if (lcs[at(i + 1, j)]! >= lcs[at(i, j + 1)]!) rows.push({ t: '-', line: a[i++]! });
-    else rows.push({ t: '+', line: b[j++]! });
-  }
-  while (i < n) rows.push({ t: '-', line: a[i++]! });
-  while (j < m) rows.push({ t: '+', line: b[j++]! });
-  const near = (k: number) => rows[k]?.t !== ' ' || rows[k - 1]?.t === '-' || rows[k - 1]?.t === '+' || rows[k + 1]?.t === '-' || rows[k + 1]?.t === '+';
-  const out: string[] = [];
-  let skipped = false;
-  rows.forEach((r, k) => {
-    if (!near(k)) {
-      skipped = true;
-      return;
-    }
-    if (skipped) out.push('  …');
-    skipped = false;
-    out.push(`${r.t} ${r.line}`);
-  });
-  if (skipped && out.length) out.push('  …');
-  return out.join('\n');
 }
 
 /**

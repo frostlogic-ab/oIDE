@@ -18,6 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { looksLikeReact, PreviewPickerMessage, type ArtifactKind } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { copySwatchOnClick } from '../../lib/colourSwatches';
 import { headingId, renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
@@ -47,6 +48,8 @@ export function MarkdownView({
       className={cn('oide-md', className)}
       onClickCapture={onClickCapture}
       onClick={(e) => {
+        // A colour swatch copies its value.
+        if (copySwatchOnClick(e.target)) return;
         // Links never navigate the app window: https links open in the system browser.
         const a = (e.target as HTMLElement).closest('a');
         if (!a) return;

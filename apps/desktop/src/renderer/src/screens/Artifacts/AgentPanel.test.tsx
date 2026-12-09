@@ -64,6 +64,8 @@ let designRules: unknown;
 let designRefusals: Array<{ index: number; reason: string }>;
 /** `artifacts.designAssets`: the design's blocks and images. */
 let designAssetsList: { blocks: unknown[]; images: Array<{ path: string; size: number }> };
+/** `agents.deletePermanently`'s answer: false when the person cancels main's native confirm. */
+let deleteConfirmed: boolean;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -135,7 +137,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'agents.getArchived':
       return archivedList.find((a) => a.id === i.agentId);
     case 'agents.deletePermanently':
-      return { deleted: true };
+      return { deleted: deleteConfirmed };
     case 'artifacts.previewUrl':
       return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${String(i.version)}/index.html` : `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
@@ -176,6 +178,7 @@ beforeEach(() => {
   designRules = undefined;
   designRefusals = [];
   designAssetsList = { blocks: [], images: [] };
+  deleteConfirmed = true;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -276,6 +279,39 @@ describe('Starting the artifact agent', () => {
     // The returned summary is the agent: the panel switches to it.
     expect(await within(panel()).findByRole('region', { name: 'Agent transcript' })).toBeTruthy();
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_agent_message', props: { kind: 'doc', feedback: 0, has_text: true } });
+  });
+
+  it('keeps a typed first message and its attachments when the user leaves and comes back (per artifact)', async () => {
+    const m = arts['a-doc']!.meta;
+    const first = render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    fireEvent.change(within(panel()).getByLabelText('Message a new agent for this artifact'), { target: { value: 'A long brief about retries' } });
+    // An image pasted into the composer (read in the renderer, no main call).
+    const file = new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47])], 'sketch.png', { type: 'image/png' });
+    fireEvent.paste(within(panel()).getByLabelText('Message a new agent for this artifact'), { clipboardData: { files: [file] } });
+    await waitFor(() => expect(within(panel()).getAllByRole('button', { name: 'Remove sketch.png' }).length).toBeGreaterThan(0));
+    first.unmount();
+
+    // Another artifact starts empty.
+    const other = render(<AgentPanel meta={arts['a-site']!.meta} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('');
+    other.unmount();
+
+    render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('A long brief about retries');
+    expect(within(panel()).getAllByRole('button', { name: 'Remove sketch.png' }).length).toBeGreaterThan(0);
+
+    // Sent: text and attachments are gone, also after coming back.
+    startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Start the agent' }));
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-doc', text: 'A long brief about retries' });
+    expect((calls('artifacts.startAgent')[0]!.attachments as unknown[]).length).toBe(1);
+    await within(panel()).findByRole('region', { name: 'Agent transcript' });
+    cleanup();
+    useAgents.setState({ byId: {}, order: [] });
+    render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('');
+    expect(within(panel()).queryAllByRole('button', { name: 'Remove sketch.png' })).toHaveLength(0);
   });
 
   it('asks which project to run under when main answers needs_project, then starts with it', async () => {
@@ -564,7 +600,10 @@ describe('Several conversations at once (the switcher)', () => {
     expect(calls('agents.stop')).toEqual([]);
     expect(calls('agents.archive')).toEqual([]);
     expect(tab(/^New conversation$/).getAttribute('aria-selected')).toBe('true');
-    const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    // The draft tab has no ×; the live ones keep theirs.
+    expect(within(panel()).queryByRole('button', { name: 'End New conversation' })).toBeNull();
+    expect(within(panel()).getAllByRole('button', { name: /^End / })).toHaveLength(2);
+    const box =within(panel()).getByLabelText('Message a new agent for this artifact');
     fireEvent.change(box, { target: { value: 'Add a FAQ' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
@@ -579,14 +618,15 @@ describe('Several conversations at once (the switcher)', () => {
     );
   });
 
-  it("End conversation (the tab's menu) moves it to History without Archived; Undo brings it back as a live tab", async () => {
+  it("a tab's × ends it (to History without Archived) without selecting it first; Undo brings it back as a live tab", async () => {
     two();
     await open(/Pricing page/);
-    fireEvent.click(tab(/Make the prices bigger/));
-    fireEvent.click(
-      within(panel()).getByRole('button', { name: 'Conversation menu: Make the prices bigger' }),
-    );
-    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    // No ⋯ menu box next to the tabs any more: only the tabs and New conversation.
+    expect(within(panel()).queryByRole('button', { name: /Conversation menu/ })).toBeNull();
+    expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+    const close = within(panel()).getByRole('button', { name: 'End Make the prices bigger' });
+    expect(close.title).toBe('End conversation: it goes to History; you can continue it later.');
+    fireEvent.click(close);
     await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'chat' }]));
     expect(calls('agents.stop')).toEqual([]);
     await waitFor(() => expect(tabs().map((t) => t.textContent)).toEqual(['Rework the hero, Running']));
@@ -616,8 +656,9 @@ describe('Several conversations at once (the switcher)', () => {
   it('End conversation on one that works asks to stop it first, then stops and ends it', async () => {
     two();
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation menu: Rework the hero' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    const close = within(panel()).getByRole('button', { name: 'End Rework the hero' });
+    expect(close.title).toMatch(/^End conversation: stops its turn first\./);
+    fireEvent.click(close);
     const dialog = await screen.findByRole('dialog', { name: 'Stop it and end the conversation?' });
     expect(calls('agents.stop')).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and end the conversation' }));
@@ -627,11 +668,38 @@ describe('Several conversations at once (the switcher)', () => {
     ).toEqual(['agents.stop', 'agents.archive']);
   });
 
+  it('a middle click on a tab ends it like its × (no autoscroll): at once when idle, Stop first while it works', async () => {
+    two();
+    await open(/Pricing page/);
+    const middle = (el: HTMLElement) => {
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 });
+      fireEvent(el, down);
+      expect(down.defaultPrevented).toBe(true);
+      fireEvent.mouseUp(el, { button: 1 });
+      fireEvent(el, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+    };
+    // A right click (button 2) on a tab ends nothing.
+    fireEvent(tab(/Make the prices bigger/), new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 2 }));
+    expect(calls('agents.archive')).toEqual([]);
+    // Working: Stop first.
+    middle(tab(/Rework the hero/));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop it and end the conversation?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Stop it and end the conversation?' })).toBeNull());
+    expect(calls('agents.stop')).toEqual([]);
+    expect(calls('agents.archive')).toEqual([]);
+    // Idle: it ends at once, and the selection does not move to it.
+    middle(tab(/Make the prices bigger/));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'chat' }]));
+    expect(calls('agents.stop')).toEqual([]);
+    await waitFor(() => expect(tabs().map((t) => t.textContent)).toEqual(['Rework the hero, Running']));
+    expect(tab(/Rework the hero/).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('the last conversation ended: the panel is ready for a new one', async () => {
     withAgent({ status: 'done' });
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation menu: Edit Pricing page' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /End conversation/ }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'End Edit Pricing page' }));
     await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
     expect(await within(panel()).findByLabelText('Message a new agent for this artifact')).toBeTruthy();
     expect(within(panel()).queryByRole('tablist')).toBeNull();
@@ -858,14 +926,28 @@ describe('History (the artifact\'s conversations)', () => {
     await waitFor(() => expect(within(within(viewer).getByRole('radiogroup', { name: 'Compare as' })).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true'));
   });
 
-  it('Delete on an ended row deletes it permanently (main asks natively)', async () => {
+  it('Delete on an ended row deletes it permanently once main confirms, and says so', async () => {
     setup();
     await open(/Retry design/);
     fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
     await rowsOf();
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary' }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary permanently…' }));
     await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
     await waitFor(async () => expect(await rowsOf()).toHaveLength(2));
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Deleted the conversation "Add a summary".');
+    expect(document.activeElement).toBe(within(panel()).getByRole('region', { name: 'Conversation history' }));
+  });
+
+  it('Delete keeps the conversation when the confirm is cancelled (one click never deletes)', async () => {
+    setup();
+    deleteConfirmed = false;
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const before = (await rowsOf()).length;
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary permanently…' }));
+    await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
+    expect(await rowsOf()).toHaveLength(before);
+    expect(useUi.getState().toasts).toEqual([]);
   });
 });
 
@@ -1375,6 +1457,39 @@ describe('Select and Design panel', () => {
     }
   });
 
+  it('Esc with a selection clears it and keeps Select on (the panel shows Styles); Esc again turns Select off', async () => {
+    const { viewer, frame, toFrame } = await selectOnDesign();
+    const detach = keymap.attach(window);
+    try {
+      const selectBtn = within(viewer).getByRole('button', { name: 'Select' });
+      const header = () => within(designPanel()!).queryByRole('group', { name: /^Selected:/ });
+      // Esc with focus outside the frame: the frame is told to clear its selection, Select stays on.
+      post(selected(), frame.contentWindow);
+      expect(header()).toBeTruthy();
+      expect(within(designPanel()!).getByText(/Escape clears the selection; Escape again stops selecting\./)).toBeTruthy();
+      toFrame.mockClear();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-clear' }, '*');
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(header()).toBeNull();
+      expect(within(designPanel()!).getByText(/Esc or a click on the empty page clears it\./)).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+
+      // Esc inside the frame: the frame clears its selection and says so; its next Esc leaves Select.
+      fireEvent.click(selectBtn);
+      post(selected(), frame.contentWindow);
+      expect(header()).toBeTruthy();
+      post({ type: 'oide-deselected' }, frame.contentWindow);
+      expect(header()).toBeNull();
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      post({ type: 'oide-pick-cancel' }, frame.contentWindow);
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      detach();
+    }
+  });
+
   it('is offered for designs only', async () => {
     const viewer = await open(/Retry design/);
     expect(within(viewer).getByRole('button', { name: 'Comment' })).toBeTruthy();
@@ -1429,7 +1544,7 @@ describe('Direct edits (Design panel)', () => {
     type('Font size', '32');
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '32px' }] }, '*');
     expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
-    expect(within(designPanel()).getByText('1 change not saved')).toBeTruthy();
+    expect(within(designPanel()).getByText('1 to save')).toBeTruthy();
 
     toFrame.mockClear();
     fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
@@ -1448,7 +1563,7 @@ describe('Direct edits (Design panel)', () => {
     type('Font size', '32');
     type('Text colour: hex', '#1E2430');
     post({ type: 'oide-text-edited', selector: 'main > h2', page: 'index.html', src: 'index.html:6', text: 'Prices that scale' }, frame.contentWindow);
-    expect(within(designPanel()).getByText('3 changes not saved')).toBeTruthy();
+    expect(within(designPanel()).getByText('3 to save')).toBeTruthy();
     fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
     await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
     expect(calls('artifacts.applyDesignEdits')[0]).toEqual({
@@ -1468,14 +1583,23 @@ describe('Direct edits (Design panel)', () => {
     expect(calls('artifacts.applyDesignEdits')).toHaveLength(1);
   });
 
-  it('a refused edit is named and dropped', async () => {
+  it('a refused edit is never dropped: it stays as a request for the agent, named and listed with why', async () => {
     designRefusals = [{ index: 1, reason: 'moved' }];
     const { viewer } = await editDesign();
     type('Font size', '32');
     type('Line height', '40');
     fireEvent.click(within(designPanel()).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(useUi.getState().toasts.some((x) => x.message === 'One change was not saved and dropped: line-height on h2 (the page changed there since you selected it)')).toBe(true));
+    await waitFor(() =>
+      expect(useUi.getState().toasts.map((x) => x.message)).toContain(
+        "One change couldn't be saved: line-height on h2 (the page changed there since you selected it). It stays in the Design panel as a request for the agent.",
+      ),
+    );
     await waitFor(() => expect(within(viewer).queryByText('Unsaved changes')).toBeNull());
+    expect(calls('telemetry.track')).toContainEqual(expect.objectContaining({ name: 'design_edit', props: expect.objectContaining({ outcome: 'refused', count: '1' }) }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: '1 for the agent' }));
+    const list = within(designPanel()).getByRole('list', { name: 'Pending changes' });
+    expect(within(list).getByText('Not saved: the page changed there since you selected it')).toBeTruthy();
+    expect(within(designPanel()).getByRole('button', { name: 'Ask the agent (1)' })).toBeTruthy();
   });
 
   it('auto layout controls show only for flex containers, and write flex-direction, gap, align-items and justify-content', async () => {
@@ -1504,11 +1628,133 @@ describe('Direct edits (Design panel)', () => {
     // Shown live by selector; not something Save writes.
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', selector: 'main > h2', styles: [{ prop: 'font-size', value: '32px' }] }, '*');
     expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+    expect(within(designPanel()).getByRole('button', { name: '2 for the agent' })).toBeTruthy();
+    // The request is shown first, editable, with where it goes; nothing is sent yet.
     fireEvent.click(within(designPanel()).getByRole('button', { name: 'Ask the agent (2)' }));
+    const form = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    expect((within(form).getByLabelText('Request for the agent') as HTMLTextAreaElement).value).toBe('On index.html › `main > h2`: set font-size 32px, color #1E2430');
+    expect(within(form).getByText(/Send goes to Edit Pricing page/)).toBeTruthy();
+    expect(calls('agents.send')).toEqual([]);
+    fireEvent.click(within(form).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
     expect(calls('agents.send')[0]).toEqual({ agentId: 'ag-art', message: { kind: 'text', text: 'On index.html › `main > h2`: set font-size 32px, color #1E2430' } });
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_edit', props: { section: 'text', outcome: 'via_agent', count: '2-5' } });
     await waitFor(() => expect(within(designPanel()).queryByRole('button', { name: /Ask the agent/ })).toBeNull());
+  });
+
+  it('the summary names both kinds; the list groups the changes by element, selects one and takes one back', async () => {
+    const { frame, toFrame } = await editDesign();
+    type('Font size', '32');
+    type('Text colour: hex', '#1E2430');
+    // Text of an element the source map cannot edit: a request for the agent.
+    post({ type: 'oide-text-edited', selector: 'main > p', page: 'index.html', text: 'Fine print' }, frame.contentWindow);
+    const summary = within(designPanel()).getByRole('button', { name: '2 to save · 1 for the agent' });
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(summary);
+    const list = within(designPanel()).getByRole('list', { name: 'Pending changes' });
+    expect(within(list).getByRole('button', { name: 'index.html › main > h2' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'index.html › main > p' })).toBeTruthy();
+    expect(within(list).getByText('font-size 32px')).toBeTruthy();
+    expect(within(list).getByText('set the text to "Fine print"')).toBeTruthy();
+
+    toFrame.mockClear();
+    fireEvent.click(within(list).getByRole('button', { name: 'index.html › main > h2' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-node', index: -1, src: 'index.html:6' }, '*');
+    fireEvent.click(within(list).getByRole('button', { name: 'index.html › main > p' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: 'main > p' }, '*');
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Undo this change: font-size 32px' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: null }] }, '*');
+    expect(within(designPanel()).getByRole('button', { name: '1 to save · 1 for the agent' })).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_edit', props: { section: 'text', outcome: 'reverted', count: '1' } });
+  });
+
+  it('Discard puts the frame back and offers Undo discard, which brings every change back', async () => {
+    const { viewer, toFrame } = await editDesign();
+    type('Font size', '32');
+    type('Line height', '40');
+    toFrame.mockClear();
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Discard' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: null }, { prop: 'line-height', value: null }] }, '*');
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+    const t = useUi.getState().toasts.find((x) => x.message === 'Discarded 2 changes.');
+    expect(t?.action?.label).toBe('Undo discard');
+    const before = viewer.querySelector('iframe');
+    act(() => t!.action!.run());
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    // The page loads again, and plays the changes brought back.
+    const reloaded = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f || f === before) throw new Error('not reloaded yet');
+      return f;
+    });
+    const again = vi.spyOn(reloaded.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, reloaded.contentWindow);
+    expect(again).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '32px' }, { prop: 'line-height', value: '40' }] }, '*');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_edit', props: { section: 'text', outcome: 'restored', count: '2-5' } });
+  });
+
+  it('Ask the agent can add the edited request to Feedback instead of sending it', async () => {
+    withAgent();
+    await editDesign(selected({ src: undefined }));
+    type('Font size', '32');
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Ask the agent (1)' }));
+    const form = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    fireEvent.change(within(form).getByLabelText('Request for the agent'), { target: { value: 'Make the heading 32px on every page' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add to Feedback' }));
+    expect(calls('agents.send')).toEqual([]);
+    expect(useArtifactFeedback.getState().pins['a-site']?.map((p) => p.comment)).toEqual(['Make the heading 32px on every page']);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_edit', props: { section: 'text', outcome: 'queued', count: '1' } });
+    await waitFor(() => expect(within(designPanel()).queryByRole('button', { name: /Ask the agent/ })).toBeNull());
+  });
+
+  it('Ask the agent sends only the requests in the form; one made while it is open stays, and the form says so', async () => {
+    withAgent();
+    await editDesign(selected({ src: undefined }));
+    type('Font size', '32');
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Ask the agent (1)' }));
+    // The fields stay usable: a colour change while the form is open is not in its message.
+    type('Text colour: hex', '#000000');
+    const form = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    expect(within(form).getByRole('note').textContent).toBe('One more request was made since this opened: it is not in this message and stays in the list.');
+    fireEvent.click(within(form).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect(calls('agents.send')[0]).toMatchObject({ message: { kind: 'text', text: 'On index.html › `main > h2`: set font-size 32px' } });
+    await waitFor(() => expect(useUi.getState().toasts.map((x) => x.message)).toContain('Asked the agent to make the change.'));
+    expect(within(designPanel()).getByRole('button', { name: '1 for the agent' })).toBeTruthy();
+    fireEvent.click(within(designPanel()).getByRole('button', { name: '1 for the agent' }));
+    expect(within(within(designPanel()).getByRole('list', { name: 'Pending changes' })).getByText('color #000000')).toBeTruthy();
+  });
+
+  it('a request undone while the Ask form is open makes the message wait until it is rebuilt', async () => {
+    withAgent();
+    await editDesign(selected({ src: undefined }));
+    type('Font size', '32');
+    type('Text colour: hex', '#000000');
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Ask the agent (2)' }));
+    fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
+    const form = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    expect(within(form).getByRole('note').textContent).toMatch(/^One request in this message was undone or taken back since it opened/);
+    expect((within(form).getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(form).getByRole('button', { name: 'Add to Feedback' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(form).getByRole('button', { name: 'Rebuild the message' }));
+    const again = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    expect((within(again).getByLabelText('Request for the agent') as HTMLTextAreaElement).value).toBe('On index.html › `main > h2`: set font-size 32px');
+    fireEvent.click(within(again).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect(calls('agents.send')[0]).toMatchObject({ message: { kind: 'text', text: 'On index.html › `main > h2`: set font-size 32px' } });
+  });
+
+  it('switching to Code keeps the field edits; its notice saves them', async () => {
+    const { viewer } = await editDesign();
+    type('Font size', '32');
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    const note = within(viewer).getByRole('note', { name: 'Design panel edits' });
+    expect(useArtifactDrafts.getState().design['a-site']?.steps).toHaveLength(1);
+    fireEvent.click(within(note).getByRole('button', { name: 'Save the Design panel edits' }));
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toMatchObject({ edits: [{ kind: 'style', src: 'index.html:6', prop: 'font-size', value: '32px' }] });
+    await waitFor(() => expect(within(viewer).queryByRole('note', { name: 'Design panel edits' })).toBeNull());
   });
 
   it('is read-only while Code has unsaved edits', async () => {
@@ -1533,6 +1779,8 @@ describe('Direct edits (Design panel)', () => {
 describe('Styles (Design panel with nothing selected)', () => {
   const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
   const CSS = ':root {\n  --accent: #7AA2F7;\n}\nh2 { color: var(--accent); }\n.btn { background: #0E1013; padding: 8px; }\n';
+
+  const designPanel = () => screen.getByRole('complementary', { name: 'Design' });
 
   async function openStyles() {
     const viewer = await open(/Pricing page/);
@@ -1569,7 +1817,7 @@ describe('Styles (Design panel with nothing selected)', () => {
     toFrame.mockClear();
     fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: 'red; x' } });
     expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
-    expect((within(styles).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(designPanel()).getByRole('button', { name: 'Save variable changes' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
     // Another page loads in the frame: the edit is sent again.
     toFrame.mockClear();
@@ -1577,7 +1825,7 @@ describe('Styles (Design panel with nothing selected)', () => {
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }] }, '*');
 
     const urls = calls('artifacts.previewUrl').length;
-    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Save variable changes' }));
     await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
     expect(calls('artifacts.writeFiles')[0]).toEqual({ id: 'a-site', files: [{ path: 'styles.css', encoding: 'utf8', data: CSS.replace('#7AA2F7', '#FF0000') }], note: 'Changed --accent', baseVersion: 3 });
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_styles_action', props: { action: 'edit_var' } });
@@ -1585,18 +1833,24 @@ describe('Styles (Design panel with nothing selected)', () => {
     await waitFor(() => expect(calls('artifacts.previewUrl').length).toBe(urls + 1));
     const after = await screen.findByRole('region', { name: 'Styles' });
     await waitFor(() => expect((within(after).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#FF0000'));
-    expect(within(after).queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(within(designPanel()).queryByRole('button', { name: 'Save variable changes' })).toBeNull();
     expect(screen.queryByText(/Updated by/)).toBeNull();
   });
 
-  it('Discard sends the saved value back to the frame and writes nothing', async () => {
+  it('Discard sends the saved value back to the frame and writes nothing; Undo discard brings the edit back', async () => {
     const { toFrame, styles } = await openStyles();
     fireEvent.change(within(styles).getByLabelText('Pick --accent'), { target: { value: '#00ff00' } });
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#00FF00' }] }, '*');
-    fireEvent.click(within(styles).getByRole('button', { name: 'Discard' }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Discard variable changes' }));
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
     expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
     expect(calls('artifacts.writeFiles')).toEqual([]);
+    const t = useUi.getState().toasts.find((x) => x.message === 'Discarded 1 variable change.');
+    expect(t?.action?.label).toBe('Undo discard');
+    toFrame.mockClear();
+    act(() => t!.action!.run());
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#00FF00' }] }, '*');
+    expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#00FF00');
   });
 
   it('saves a variable declared in @layer, and leaves a dark-theme override alone (the row says so)', async () => {
@@ -1606,27 +1860,185 @@ describe('Styles (Design panel with nothing selected)', () => {
     expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
     expect(within(styles).getByText('Also overridden inside @media or @supports; Save leaves that override as it is.')).toBeTruthy();
     fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
-    fireEvent.click(within(styles).getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Save variable changes' }));
     await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
     expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: css.replace('#7AA2F7', '#FF0000') }] });
   });
 
-  it('turning Select off drops the unsaved edits, in the frame too', async () => {
+  it('turning Select off keeps the unsaved edits: live in the frame, Unsaved in the header, back in Styles', async () => {
     const { viewer, frame, toFrame, styles } = await openStyles();
     fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
     toFrame.mockClear();
     fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
     expect(screen.queryByRole('region', { name: 'Styles' })).toBeNull();
-    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
-    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Discarded the unsaved variable changes.');
-    // Another page: nothing is sent again.
-    toFrame.mockClear();
+    expect(toFrame).not.toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: null }] }, '*');
+    expect(useUi.getState().toasts.map((t) => t.message).filter((m) => /Discarded/.test(m))).toEqual([]);
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    // Another page: still shown there.
     post({ type: 'oide-picker-ready', page: 'about.html' }, frame.contentWindow);
-    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-set-vars' }), '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-set-vars', vars: [{ name: '--accent', value: '#FF0000' }] }, '*');
     fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
     const again = await screen.findByRole('region', { name: 'Styles' });
-    expect((await within(again).findByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F7');
+    expect(((await within(again).findByRole('textbox', { name: 'Value of --accent' })) as HTMLInputElement).value).toBe('#FF0000');
+    expect(within(designPanel()).getByText('1 variable change')).toBeTruthy();
     expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('keeps Save and Discard for variable edits in the footer while an element is selected', async () => {
+    const { frame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    post(
+      {
+        type: 'oide-selected',
+        selector: 'main > h2',
+        tag: 'h2',
+        text: 'Pricing that scales',
+        page: 'index.html',
+        rect: { x: 0, y: 0, w: 320, h: 48 },
+        viewport: { w: 1000, h: 700 },
+        box: { margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+        style: { fontSize: '24px' },
+        path: [],
+        nav: { parent: true, child: false, prev: false, next: false },
+      },
+      frame.contentWindow,
+    );
+    expect(screen.queryByRole('region', { name: 'Styles' })).toBeNull();
+    const strip = within(designPanel()).getByRole('group', { name: 'Variable changes' });
+    expect(within(strip).getByText('1 variable change')).toBeTruthy();
+    fireEvent.click(within(strip).getByRole('button', { name: 'Save variable changes' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ note: 'Changed --accent', baseVersion: 3 });
+    await waitFor(() => expect(within(designPanel()).queryByRole('group', { name: 'Variable changes' })).toBeNull());
+  });
+
+  it('closing the view with variable edits asks first, and Keep as draft keeps them', async () => {
+    const { viewer, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Artifacts' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Discard your changes?' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep as draft' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
+    expect(useArtifactDrafts.getState().designVars['a-site']?.edits).toEqual({ '--accent': '#FF0000' });
+    expect(await screen.findByText('Unsaved')).toBeTruthy();
+  });
+
+  it('Code is read-only with variable edits pending; its notice saves, discards (with Undo) or shows the Design panel', async () => {
+    const { viewer, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    const note = within(viewer).getByRole('note', { name: 'Design panel edits' });
+    expect(note.textContent).toMatch(/read-only while the Design panel has unsaved edits/);
+    fireEvent.click(within(note).getByRole('button', { name: 'Discard the Design panel edits' }));
+    expect(useArtifactDrafts.getState().designVars['a-site']).toBeUndefined();
+    expect(within(viewer).queryByRole('note', { name: 'Design panel edits' })).toBeNull();
+    act(() => useUi.getState().toasts.find((x) => x.message === 'Discarded 1 variable change.')!.action!.run());
+    const back = within(viewer).getByRole('note', { name: 'Design panel edits' });
+    fireEvent.click(within(back).getByRole('button', { name: 'Show in Design panel' }));
+    expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(within(viewer).getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true'));
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    fireEvent.click(within(within(viewer).getByRole('note', { name: 'Design panel edits' })).getByRole('button', { name: 'Save the Design panel edits' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: CSS.replace('#7AA2F7', '#FF0000') }], note: 'Changed --accent' });
+    await waitFor(() => expect(within(viewer).queryByRole('note', { name: 'Design panel edits' })).toBeNull());
+  });
+
+  /** Select the heading (with its source, on a page with the map) and set its font size: a field edit to save. */
+  function editHeading(frame: HTMLIFrameElement) {
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    post(
+      {
+        type: 'oide-selected',
+        selector: 'main > h2',
+        tag: 'h2',
+        text: 'Pricing that scales',
+        page: 'index.html',
+        rect: { x: 0, y: 0, w: 320, h: 48 },
+        viewport: { w: 1000, h: 700 },
+        box: { margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+        style: { display: 'block', fontSize: '24px' },
+        path: [],
+        nav: { parent: true, child: false, prev: false, next: false },
+        src: 'index.html:6',
+        textOnly: true,
+      },
+      frame.contentWindow,
+    );
+    const size = within(designPanel()).getByLabelText('Font size', { selector: 'input, select' });
+    fireEvent.change(size, { target: { value: '32' } });
+    fireEvent.keyDown(size, { key: 'Enter' });
+  }
+
+  it("the strip's Save says when it saves the other changes too, and saves them first", async () => {
+    const { frame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    expect(within(designPanel()).getByRole('button', { name: 'Save variable changes' })).toBeTruthy();
+    editHeading(frame);
+    const strip = within(designPanel()).getByRole('group', { name: 'Variable changes' });
+    expect(within(strip).queryByRole('button', { name: 'Save variable changes' })).toBeNull();
+    expect(within(strip).getByText('Save all also saves the 1 other change below, first.')).toBeTruthy();
+    fireEvent.click(within(strip).getByRole('button', { name: 'Save all Design panel changes' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')).toHaveLength(1);
+    const order = invoke.mock.calls.map((c) => c[0]).filter((c) => c === 'artifacts.applyDesignEdits' || c === 'artifacts.writeFiles');
+    expect(order).toEqual(['artifacts.applyDesignEdits', 'artifacts.writeFiles']);
+  });
+
+  it('Undo discard after the design was saved meanwhile brings the edits back behind the conflict banner', async () => {
+    const { viewer, frame, styles } = await openStyles();
+    fireEvent.change(within(styles).getByRole('textbox', { name: 'Value of --accent' }), { target: { value: '#FF0000' } });
+    editHeading(frame);
+    // Discard the field edit (the variable edit stays), then save the variable: v4.
+    fireEvent.click(within(within(designPanel()).getByRole('group', { name: 'Design panel edits' })).getByRole('button', { name: 'Discard' }));
+    const undo = useUi.getState().toasts.find((x) => x.message === 'Discarded 1 change.')!;
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Save variable changes' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    await waitFor(() => expect(within(designPanel()).queryByRole('group', { name: 'Variable changes' })).toBeNull());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(within(viewer).queryByRole('button', { name: 'Keep mine' })).toBeNull();
+    act(() => undo.action!.run());
+    expect(useArtifactDrafts.getState().design['a-site']).toMatchObject({ baseVersion: 3 });
+    expect(await within(viewer).findByRole('button', { name: 'Keep mine' })).toBeTruthy();
+  });
+
+  it('a variable the newer version no longer declares is never dropped: Save writes the others and keeps it, with Ask the agent', async () => {
+    withAgent();
+    const { styles } = await openStyles();
+    // Typed on an older version that still declared --brand.
+    act(() => useArtifactDrafts.getState().setDesignVars('a-site', { baseVersion: 2, edits: { '--accent': '#FF0000', '--brand': '#0000FF' } }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Save variable changes' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: CSS.replace('#7AA2F7', '#FF0000') }], note: 'Changed --accent' });
+    await waitFor(() => expect(useArtifactDrafts.getState().designVars['a-site']?.edits).toEqual({ '--brand': '#0000FF' }));
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain(
+      "Couldn't write --brand: no file of v3 declares it where Save can write. It stays in the Styles tab (the Design panel with nothing selected), where Ask the agent can make it.",
+    );
+    const row = await within(await screen.findByRole('region', { name: 'Styles' })).findByRole('group', { name: '--brand, not saved' });
+    expect(styles).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: 'Ask the agent to set --brand' }));
+    const form = within(row).getByRole('group', { name: 'Ask the agent' });
+    expect((within(form).getByLabelText('Request for the agent') as HTMLTextAreaElement).value).toMatch(/^Set the CSS variable --brand to #0000FF on :root/);
+    fireEvent.click(within(form).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    await waitFor(() => expect(useArtifactDrafts.getState().designVars['a-site']).toBeUndefined());
+  });
+
+  it('Use theirs drops the field edits (with Undo discard) and keeps the variable edits, which Save writes on the newest version', async () => {
+    act(() => {
+      useArtifactDrafts.getState().setDesign('a-site', { baseVersion: 2, steps: [{ edits: [{ src: 'index.html:6', writable: true, selector: 'h2', page: 'index.html', kind: 'style', prop: 'color', value: 'red', section: 'fill' }] }], redo: [] });
+      useArtifactDrafts.getState().setDesignVars('a-site', { baseVersion: 2, edits: { '--accent': '#FF0000' } });
+    });
+    const viewer = await open(/Pricing page/);
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Use theirs' }));
+    expect(useArtifactDrafts.getState().design['a-site']).toBeUndefined();
+    expect(useArtifactDrafts.getState().designVars['a-site']?.edits).toEqual({ '--accent': '#FF0000' });
+    expect(within(viewer).queryByRole('button', { name: 'Keep mine' })).toBeNull();
+    act(() => useUi.getState().toasts.find((t) => t.message === 'Discarded 1 change.')!.action!.run());
+    expect(await within(viewer).findByRole('button', { name: 'Keep mine' })).toBeTruthy();
   });
 
   it('Make a variable previews the uses and files, then writes the declaration and the replacements as one version', async () => {
@@ -1659,7 +2071,7 @@ describe('Styles (Design panel with nothing selected)', () => {
     expect(within(styles).getByText(/Design rules: #7AA2F8/)).toBeTruthy();
     fireEvent.click(within(styles).getByRole('button', { name: 'Use it' }));
     expect((within(styles).getByRole('textbox', { name: 'Value of --accent' }) as HTMLInputElement).value).toBe('#7AA2F8');
-    fireEvent.click(within(styles).getByRole('button', { name: 'Discard' }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Discard variable changes' }));
 
     // A selection whose colour is a variable's value: Fill and Text show var(--accent) before the hex.
     post(
@@ -1694,10 +2106,16 @@ describe('Styles (Design panel with nothing selected)', () => {
     fireEvent.change(within(styles).getByRole('textbox', { name: 'Variable name' }), { target: { value: 'brand' } });
     expect(within(styles).queryByRole('button', { name: 'Make variable' })).toBeNull();
     fireEvent.click(within(styles).getByRole('button', { name: 'Ask the agent' }));
+    // The same Ask the agent as the Design panel's requests: the request first, then Send or Add to Feedback.
+    const form = within(styles).getByRole('group', { name: 'Ask the agent' });
+    expect((within(form).getByLabelText('Request for the agent') as HTMLTextAreaElement).value).toMatch(/^Make a CSS variable --brand with the value #7AA2F7/);
+    expect(useArtifactFeedback.getState().pins['a-site'] ?? []).toEqual([]);
+    fireEvent.click(within(form).getByRole('button', { name: 'Add to Feedback' }));
     const pins = useArtifactFeedback.getState().pins['a-site']!;
     expect(pins).toHaveLength(1);
     expect(pins[0]!.comment).toMatch(/^Make a CSS variable --brand with the value #7AA2F7 and use it wherever that colour is used/);
     expect(calls('artifacts.writeFiles')).toEqual([]);
+    expect(calls('agents.send')).toEqual([]);
   });
 });
 
@@ -1992,6 +2410,101 @@ describe('Layers panel (designs)', () => {
       detach();
     }
   });
+  it('with three selected, Ctrl+D, Ctrl+G and Del from the frame act on all three as one step each; what is not supported says why', async () => {
+    const { viewer, frame, toFrame } = await openLayers();
+    const item = (node: number) => ({ selector: `s${node}`, tag: TREE.nodes[node]!.tag, src: TREE.nodes[node]!.src, node, rect: { x: 0, y: node * 10, w: 10, h: 10 }, position: 'static', left: 0, top: 0 });
+    const multi = (...nodes: number[]) => post({ type: 'oide-multi-selected', page: 'index.html', items: nodes.map(item), parent: { selector: 'body', tag: 'body', display: 'block', flexDirection: 'row', flexWrap: 'nowrap' } }, frame.contentWindow);
+    const steps = () => useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    const toasts = () => useUi.getState().toasts.map((t) => t.message);
+    fireEvent.click(row(/^pricing, frame/));
+    post(selected(4), frame.contentWindow);
+    multi(0, 2, 4);
+    expect(['top', 'hero', 'pricing'].map((n) => row(new RegExp(`^${n}, frame`)).getAttribute('aria-selected'))).toEqual(['true', 'true', 'true']);
+
+    post({ type: 'oide-layers-key', action: 'duplicate' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:10', newId: 'n1' }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:60', newId: 'n2' }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:160', newId: 'n3' }, '*');
+    expect(steps()).toHaveLength(1);
+    expect(steps()[0]!.edits).toHaveLength(3);
+
+    post({ type: 'oide-layers-key', action: 'group' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:10', 'index.html:60', 'index.html:160'], ref: 'index.html:n4' }, '*');
+    expect(steps()).toHaveLength(2);
+
+    // Moving several up or down is not supported yet: nothing changes, a toast says so.
+    post({ type: 'oide-layers-key', action: 'move_up' }, frame.contentWindow);
+    expect(steps()).toHaveLength(2);
+    expect(toasts()).toContain('Moving several layers up or down isn’t supported yet. Select one, or drag them in Layers.');
+
+    post({ type: 'oide-layers-key', action: 'delete' }, frame.contentWindow);
+    for (const src of ['index.html:10', 'index.html:60', 'index.html:160']) expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'delete', src }, '*');
+    expect(steps()).toHaveLength(3);
+    expect(steps()[2]!.edits).toHaveLength(3);
+    // The deleted selection is gone from the panel.
+    expect(row(/^pricing, frame/).getAttribute('aria-selected')).toBe('false');
+    expect(row(/^top, frame/).getAttribute('aria-selected')).toBe('false');
+
+    // Layers in different frames: Group says why instead of wrapping one of them.
+    toFrame.mockClear();
+    post(selected(3, { tag: 'h2' }), frame.contentWindow);
+    multi(1, 3);
+    post({ type: 'oide-layers-key', action: 'group' }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure' }), '*');
+    expect(toasts()).toContain('Grouping several layers isn’t supported yet when they sit in different frames.');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+  });
+
+  it('with three rows selected, the Layers panel’s own keys and row menu act on all three; on a row outside the selection, on that row only', async () => {
+    const { frame, toFrame } = await openLayers();
+    const item = (node: number) => ({ selector: `s${node}`, tag: TREE.nodes[node]!.tag, src: TREE.nodes[node]!.src, node, rect: { x: 0, y: node * 10, w: 10, h: 10 }, position: 'static', left: 0, top: 0 });
+    const steps = () => useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    const toasts = () => useUi.getState().toasts.map((t) => t.message);
+    const structures = () => toFrame.mock.calls.map((c) => c[0] as { type: string; op?: string; src?: string }).filter((m) => m.type === 'oide-structure');
+    fireEvent.click(row(/^top, frame/));
+    post(selected(0), frame.contentWindow);
+    fireEvent.click(row(/^hero, frame/), { shiftKey: true });
+    fireEvent.click(row(/^pricing, frame/), { shiftKey: true });
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [0, 2, 4].map(item) }, frame.contentWindow);
+    toFrame.mockClear();
+
+    // Ctrl+D in the tree: all three, one step.
+    fireEvent.keyDown(row(/^pricing, frame/), { key: 'd', ctrlKey: true });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([
+      ['duplicate', 'index.html:10'],
+      ['duplicate', 'index.html:60'],
+      ['duplicate', 'index.html:160'],
+    ]);
+    expect(steps()).toHaveLength(1);
+    // Ctrl+[ in the tree: not supported for several, and it says so.
+    fireEvent.keyDown(row(/^hero, frame/), { key: '[', ctrlKey: true });
+    expect(steps()).toHaveLength(1);
+    expect(toasts()).toContain('Moving several layers up or down isn’t supported yet. Select one, or drag them in Layers.');
+    // Group from the row menu of one of them: one frame around all three.
+    toFrame.mockClear();
+    fireEvent.contextMenu(row(/^hero, frame/));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Group into a frame/ }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:10', 'index.html:60', 'index.html:160'], ref: 'index.html:n4' }, '*');
+    expect(steps()).toHaveLength(2);
+    // Del in the tree: all three.
+    toFrame.mockClear();
+    fireEvent.keyDown(row(/^top, frame/), { key: 'Delete' });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([
+      ['delete', 'index.html:10'],
+      ['delete', 'index.html:60'],
+      ['delete', 'index.html:160'],
+    ]);
+    expect(steps()).toHaveLength(3);
+
+    // A row outside the selection acts on itself alone.
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [2, 4].map(item) }, frame.contentWindow);
+    toFrame.mockClear();
+    fireEvent.keyDown(row(/^Hero, text/), { key: 'd', ctrlKey: true });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([['duplicate', 'index.html:90']]);
+  });
+
   it('Shift+click adds a row to the selection, and every selected row shows as selected', async () => {
     const { frame, toFrame } = await openLayers();
     fireEvent.click(row(/^hero, frame/));
@@ -2045,6 +2558,38 @@ describe('Move and resize on the canvas (designs)', () => {
     post(sel, frame.contentWindow);
     return { viewer, frame, toFrame };
   }
+
+  it('an arrow nudge of three selected elements is one pending step for all three; one Ctrl+Z puts all back', async () => {
+    const { viewer, frame, toFrame } = await onCanvas();
+    const margin = [{ prop: 'margin-left', value: '10px' }];
+    post(
+      {
+        type: 'oide-canvas-edit',
+        action: 'nudge',
+        selector: '.row > p:nth-of-type(3)',
+        page: 'index.html',
+        src: 'index.html:300',
+        styles: margin,
+        also: [
+          { selector: '.row > p:nth-of-type(1)', src: 'index.html:100', styles: margin },
+          { selector: '.row > p:nth-of-type(2)', src: 'index.html:200', styles: margin },
+        ],
+      },
+      frame.contentWindow,
+    );
+    const steps = useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.edits.map((e) => [e.src, e.prop, e.value])).toEqual([
+      ['index.html:100', 'margin-left', '10px'],
+      ['index.html:200', 'margin-left', '10px'],
+      ['index.html:300', 'margin-left', '10px'],
+    ]);
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    toFrame.mockClear();
+    fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
+    for (const src of ['index.html:100', 'index.html:200', 'index.html:300']) expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src, styles: [{ prop: 'margin-left', value: null }] }, '*');
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+  });
 
   it('a resize from the frame is a pending edit; Ctrl+Z reverts it, Ctrl+S saves it', async () => {
     const { viewer, frame, toFrame } = await onCanvas();

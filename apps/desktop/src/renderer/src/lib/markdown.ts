@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { Marked, Parser, Renderer, type MarkedExtension, type Token, type Tokens } from 'marked';
 import { isCardImagePath } from '@oide/protocol';
+import { addColourSwatches } from './colourSwatches';
 
 /** Removes a leading `---` front-matter block (and a BOM) from Markdown. */
 export function stripFrontMatter(md: string): string {
@@ -46,8 +47,11 @@ export interface DocHeading {
  * Inline code with break points (`<wbr>`) after `/` and `_` and before `.`, so a path like
  * `packages/ui/src/tokens.css` wraps between its parts instead of widening a table cell. `-` is one
  * already. The text is escaped first; copying it gives the same text (a `<wbr>` adds nothing).
+ * Code with an `rgb()` / `hsl()` value gets none: a `<wbr>` would split the value's text and lose
+ * its colour swatch (colourSwatches.ts reads whole text nodes).
  */
 export function codeWithBreaks(text: string): string {
+  if (/(?:rgb|hsl)a?\(/i.test(text)) return escapeAttr(text);
   return escapeAttr(text).replace(/([/_])(?=.)/g, '$1<wbr>').replace(/(?<=.)\./g, '<wbr>.');
 }
 
@@ -119,12 +123,14 @@ function cardImageMarked(images: Readonly<Record<string, string>>): Marked {
 /**
  * Markdown documents (doc artifacts, Markdown files in the Files editor): GFM without front matter,
  * sanitised with DOMPurify. The result is safe for `innerHTML`; the CSP still blocks remote content.
- * Headings carry ids (`docHeadings`), tables sit in a scrolling box. `images`: a card description's
+ * Headings carry ids (`docHeadings`), tables sit in a scrolling box. Colour values then get a swatch
+ * beside them (colourSwatches.ts; its only style is a parsed hex). `images`: a card description's
  * images by path (data: URLs), see `cardImageMarked`.
  */
 export function renderMarkdown(source: string, opts: { images?: Readonly<Record<string, string>> } = {}): string {
   const parser = opts.images ? cardImageMarked(opts.images) : md;
   const html = parser.parse(stripFrontMatter(source), { async: false }) as string;
   // DOMPurify keeps data: URLs on <img> (a card image) and nowhere else.
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] });
+  const clean = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] });
+  return addColourSwatches(clean);
 }
