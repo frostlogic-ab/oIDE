@@ -3,6 +3,7 @@ import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, Permissio
 import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
+import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from './autopilot-pool.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
@@ -978,11 +979,13 @@ export const TELEMETRY_EVENTS = {
   autopilot_start: def({
     from: 'main',
     question:
-      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)?',
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)? Do people let Autopilot pick from a pool of CLIs and accounts (`pick`), how big is it (`pool`: 1, 2, 3+), and how often does the whole pool hold? Never which accounts.',
     props: z.object({
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
       reordered: z.boolean().optional(),
+      pick: z.enum(AUTOPILOT_PICKS).optional(),
+      pool: z.enum(AUTOPILOT_POOL_BUCKETS).optional(),
     }),
   }),
   autopilot_main_hold: def({

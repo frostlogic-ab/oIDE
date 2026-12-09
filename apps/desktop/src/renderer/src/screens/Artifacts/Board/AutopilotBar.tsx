@@ -3,7 +3,9 @@
  * (ArtifactHeader.tsx), where the line takes the room there is and is cut short when it must (its full
  * text then shows in its tooltip). On or off is kept by main on this machine only; the first switch-on asks in a native dialog (main's), so a click here can be declined
  * there. The line says what Autopilot does next: "Next: <card> · waiting for a free slot",
- * "Holding: plan usage above 80%", "3 cards are not approved by a person".
+ * "Holding: plan usage above 80%", "3 cards are not approved by a person". With an account pool it names the
+ * account the next start would use ("Next: <card> · starting on Work (Claude Code)"), and an account hold says
+ * it is the whole pool ("Holding: every account Autopilot may use is at the usage ceiling (80%)").
  *
  * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
  * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
@@ -12,7 +14,7 @@
  * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { autopilotAccountText, autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS } from '../../../lib/badgeTips';
@@ -79,9 +81,10 @@ function autopilotLineFrom(status: AutopilotBoardStatus, { nextTitle, queueName 
   if (reason === 'paused') return nextTitle !== undefined ? `Paused · next: ${nextTitle}` : 'Paused';
   if (reason === 'untrusted') return 'Holding: the project is not trusted';
   if (nextTitle === undefined || reason === 'nothing_eligible') return nothingEligibleFrom(status, queueName);
-  if (!reason) return `Next: ${nextTitle} · starting`;
-  if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot')}`;
-  return `Holding: ${autopilotHoldText(reason, { ...opts, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}) })}`;
+  const pool = status.poolSize !== undefined ? { pool: status.poolSize } : {};
+  if (!reason) return `Next: ${nextTitle} · starting${status.nextAccount ? ` on ${autopilotAccountText(status.nextAccount)}` : ''}`;
+  if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot', pool)}`;
+  return `Holding: ${autopilotHoldText(reason, { ...opts, ...pool, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}) })}`;
 }
 
 /** What keeps the switch from going on, and the action that fixes it. Undefined when it can go on. */
@@ -111,8 +114,13 @@ export function autopilotLineTip(
   const reason = opts.paused ? 'paused' : status.holding;
   if (!reason) return [];
   const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
-  return AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing, mainUnknown: status.mainUnknown });
+  // A hold of the whole account pool: say so first (the reason is the first one any member has).
+  const pool = (status.poolSize ?? 0) > 1 && POOL_HOLDS.has(reason) ? [`None of the ${status.poolSize} CLIs and accounts Autopilot may use can start now (Settings › Agents › Autopilot).`] : [];
+  return [...pool, ...AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing, mainUnknown: status.mainUnknown })];
 }
+
+/** The holds that come from the account lines, which apply to each pool member. */
+const POOL_HOLDS: ReadonlySet<string> = new Set(['no_slot', 'rate_limited', 'usage_ceiling', 'signed_out']);
 
 /**
  * The state line gives a reason Autopilot is holding back (a slot, the plan, the day's starts, the review

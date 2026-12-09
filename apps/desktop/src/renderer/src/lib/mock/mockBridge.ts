@@ -89,16 +89,19 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const fixer = fx.agents[0];
   const autopilot = { paused: false, boards: new Set<string>(mainDemo ? ['art-backlog'] : []), mainFailing: mainDemo };
   // `?autopilot=boards`: Autopilot on for three boards in two projects, nothing holds; `?autopilot=projects`: two
-  // projects' mains fail, one of them with two boards (the status bar's popover).
-  const multi = apParam === 'boards' || apParam === 'projects' ? apParam : undefined;
+  // projects' mains fail, one of them with two boards (the status bar's popover); `?autopilot=pool`: as `boards`,
+  // with two Claude Code accounts in the pool (the next start's account, and a whole-pool usage hold).
+  const multi = apParam === 'boards' || apParam === 'projects' || apParam === 'pool' ? apParam : undefined;
   const base = { waiting: 0, unapproved: 0, startsToday: 0, enabled: true };
   const multiBoards = () => {
     const held = multi === 'projects' && !autopilot.paused;
     const hold = (check: string) => (held ? { holding: 'main_failing' as const, mainFailing: check } : {});
+    const pool = multi === 'pool' ? { poolSize: 2 } : {};
+    const next = multi === 'pool' ? { nextAccount: { provider: 'claude' as const, label: 'Work' } } : {};
     return [
-      { ...base, boardId: 'art-backlog', title: 'Product Backlog', projectId: 'oide', running: 1, eligible: 2, next: 'c1', nextTitle: 'Split the status bar line by project', queueName: 'Approved', ...hold('Build'), ...(held && fixer ? { mainFix: { state: 'fixing' as const, cardId: 'card-fix-main', agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } } : {}) },
+      { ...base, boardId: 'art-backlog', title: 'Product Backlog', projectId: 'oide', running: 1, eligible: 2, next: 'c1', nextTitle: 'Split the status bar line by project', queueName: 'Approved', ...pool, ...next, ...hold('Build'), ...(held && fixer ? { mainFix: { state: 'fixing' as const, cardId: 'card-fix-main', agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } } : {}) },
       { ...base, boardId: 'art-mock-bugs', title: 'Bugs', projectId: 'oide', running: 0, eligible: 0, unapproved: 2, waiting: 2, queueName: 'Queue', ...(held ? hold('Build') : { holding: 'nothing_eligible' as const }) },
-      { ...base, boardId: 'art-mock-billing', title: 'Billing roadmap', projectId: 'billing-api', running: 1, eligible: 3, next: 'c9', nextTitle: 'Retry failed webhooks', queueName: 'Ready', ...(held ? hold('Test') : { holding: 'usage_ceiling' as const, usage: 0.84 }) },
+      { ...base, boardId: 'art-mock-billing', title: 'Billing roadmap', projectId: 'billing-api', running: 1, eligible: 3, next: 'c9', nextTitle: 'Retry failed webhooks', queueName: 'Ready', ...pool, ...(held ? hold('Test') : { holding: 'usage_ceiling' as const, usage: 0.84 }) },
     ];
   };
   const issuesError = typeof location !== 'undefined' && new URLSearchParams(location.search).get('issues') === 'error';
