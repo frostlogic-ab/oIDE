@@ -349,6 +349,9 @@ props, row / column gap, font family / size / weight, line height, letter spacin
 `backgroundColor`, `backgroundImage` only when it is a gradient with no `url(`, border style / colour,
 border radius, box shadow, opacity: strings of at most 300 characters), `path` (up to 12 ancestors from
 `body`, tag and `#id` / `.class`), `nav` (whether parent, first child, previous and next sibling exist) }.
+With a selection, Esc clears it and posts `oide-deselected` (Select stays on), as do a click on the empty
+page (the body itself, or below it) and the parent's `{ type: 'oide-select-clear' }`; Esc with nothing
+selected posts `oide-pick-cancel`.
 `{ type: 'oide-select-nav', to: 'parent' | 'child' | 'next' | 'prev' | 'up', levels? }` moves the
 selection (Enter, Shift+Enter, Tab, Shift+Tab do the same inside the frame). With a selection, Alt over
 another element draws redlines and posts `oide-measure` { tag, distances { top?, right?, bottom?, left? } }
@@ -785,7 +788,7 @@ once, per design or per project, never repeated in every message.
   it when a design's rules are set (`invalid_input` otherwise), `settings.saveProjectDesignRules` when the
   default is saved, and main again at every launch, since `artifact.json` and `.oide/config.json` come from
   the repo. A source that no longer resolves (a deleted doc, a moved file) gives the agent no rules line and
-  the chip says why.
+  the panel says why in visible text, with Choose other rules…; a readable one's chip opens it.
 - **The contract.** At each launch of an artifact agent the supervisor asks `SettingsProvider.designRules`
   (main's `designRulesRef`, `services/design-rules.ts`) and passes it as `LaunchContext.designRules`;
   `artifactContract` then adds one line (`designRulesLine`): "Design rules: this design follows the project
@@ -855,12 +858,15 @@ linearly. The convention is only files; nothing new is stored.
   shared `style.css`, a `pages/about.html`; compared without case, like the store) is written beside it under
   a free name, `<variant>-<name>` (then `<variant>-<stem>-2<ext>`…), and the links follow it; the toast names
   the renamed files (`PromotePlan.renamed`). Comments pinned on the variant's page move to the entry.
-  **Discard** deletes a variant's files (`Discarded variant <name>`) and the comments pinned on its page; every
-  write is a version, so History restores the files.
+  **Discard** deletes a variant's files (`Discarded variant <name>`) and the comments pinned on its page, after a
+  confirm when there are any. Every write is a version, so History restores the files; pins live outside versions
+  (`feedbackStore.ts`), so the toasts of Use this one and Discard carry **Undo**, which restores the version before
+  (`artifacts.restore` on top of the version it made, so anything saved since wins) and puts the comments back
+  (`putBack`: moved pins return to the variant's page, removed ones come back with their numbers).
 - **UI**: the Agent panel's **Explore variations…** and the Viewer's **Variations** view
   ([screen-artifacts](screen-artifacts.md#variations)).
-- **Telemetry**: `artifact_variants` (`action` requested / used / discarded, `count` bucket), never names,
-  pages or the design.
+- **Telemetry**: `artifact_variants` (`action` requested / opened / compared / used / discarded / undone,
+  `count` bucket), never names, pages or the design.
 
 Tests: `apps/desktop/src/renderer/src/screens/Artifacts/model.test.ts` (`variantsOf`, `promotePlan`,
 `rebaseRefs`, `variationsPrompt`), `Editors.test.tsx` and `AgentPanel.test.tsx` (the view and the quick action),
@@ -912,9 +918,12 @@ The panel's switcher, a row under its header (`ConversationSwitcher` in `AgentPa
   readers). ← / → / Home / End move between tabs; **Ctrl/Cmd+Alt+← / →**
   (`artifacts.agentPrevConversation` / `artifacts.agentNextConversation`, named in each tab's tooltip)
   switch from anywhere in the open view, wrapping around (`adjacentConversation`);
-- the selected conversation's menu (⋯): **End conversation** (`endArtifactConversation`, stores/archive.ts):
-  archived, so it goes to History; one still on a turn asks "Stop it and end the conversation?" first.
-  Toast `Ended "<title>". It is in History` with Undo, which brings it back as a live tab;
+- **End conversation** the way a Files tab closes: the **×** on a live tab (`End <title>`; always shown on
+  the selected tab, on hover or keyboard focus on the others; it does not select the tab and is not in the
+  ← / → ring) or a **middle click** on the tab (mousedown cancelled, so no autoscroll). Both call
+  `endArtifactConversation` (stores/archive.ts): archived, so it goes to History; one still on a turn asks
+  "Stop it and end the conversation?" first. Toast `Ended "<title>". It is in History` with Undo, which
+  brings it back as a live tab. The draft "New conversation" tab has no ×;
 - **New conversation** (plus icon): a "New conversation" tab with the first-message composer, next to the
   live ones, which keep going. Disabled at the cap, its tooltip saying which one to end.
 
@@ -943,7 +952,10 @@ Archived list or count), live ones at the top, each group newest first (`artifac
   `conversationVersions`), with **Compare** where the view has one (docs, designs, whiteboards; not boards):
   the open view's Compare from the version before its first write to its last (`conversationCompare`;
   a conversation that wrote v1 compares from v1);
-- **Delete** on an ended one: `agents.deletePermanently` (main asks natively).
+- **Delete** on an ended one ("Delete <title> permanently…"): `agents.deletePermanently`, which asks first
+  in a native dialog ("Delete this conversation permanently?": its transcript leaves oIDE and History, the
+  versions it wrote stay); a click never deletes on its own. Once deleted, a toast says so and focus stays
+  in the list.
 
 Keyboard: Up / Down / Home / End move between rows (the conversation shown has focus first), Enter opens
 one, Esc closes and returns focus to the button.

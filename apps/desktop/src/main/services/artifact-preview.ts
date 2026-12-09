@@ -117,7 +117,10 @@ export const NET_SOURCE = String.raw`(function () {
  *   Shift+Enter select the first child / the parent, Tab / Shift+Tab the next / previous sibling (also
  *   from the parent: `{ type: 'oide-select-nav', to }`). With a selection, holding Alt over another
  *   element draws red distance lines and posts `oide-measure` (the distances); `oide-measure-end` when
- *   Alt is released. Esc posts `oide-pick-cancel`; V / C post `oide-tool` to switch tools.
+ *   Alt is released. Esc with a selection clears it (one element or several) and posts
+ *   `oide-deselected`, as does a click on the empty page (the body itself, or below it) and
+ *   `{ type: 'oide-select-clear' }`; Esc with nothing selected posts `oide-pick-cancel` (the tool
+ *   goes off). V / C post `oide-tool` to switch tools.
  * - `{ type: 'oide-set-vars', vars: [{ name, value }] }` (Design panel › Styles): sets custom properties
  *   (`--name` only, at most 200, values up to 200 characters without `; { } < >`) on the page's root
  *   element as a live preview of an edit; `value: null` removes one again. Nothing else is touched.
@@ -151,7 +154,10 @@ export const NET_SOURCE = String.raw`(function () {
  *   and move snap within 4px to the siblings' and the parent's edges and centres, with guides and
  *   distances. A positioned element moves through the sides that hold it (left / top, right / bottom,
  *   or both). Arrow keys nudge (margin in the flow, unless that margin is auto: then
- *   `oide-canvas-refused` says why; the sides that hold it when positioned). Shift+click (or
+ *   `oide-canvas-refused` says why; the sides that hold it when positioned); with several selected,
+ *   all of them move (the outermost ones), in one `oide-canvas-edit` whose `also` lists the others,
+ *   or none does. A duplicate keeps the multiple selection on the copies; a delete drops the
+ *   deleted ones from it. Shift+click (or
  *   `oide-select-node` with `add: true`) adds to or takes from a multiple selection, posted as
  *   `oide-multi-selected` (each one's box, position, left / top, and the shared parent's layout).
  * - Canvas frame (`{ type: 'oide-canvas-frame', on: true }`, the design Canvas): Select inspects only:
@@ -317,6 +323,14 @@ export const PICKER_SOURCE = String.raw`(function () {
   function onClick(e) {
     if (!on && !selOn) return;
     if (dragged) { dragged = false; e.preventDefault(); e.stopPropagation(); return; }
+    // Select: a click on the empty page (the body itself, or below it) clears the selection.
+    if (selOn && !e.shiftKey && (e.target === document.body || e.target === document.documentElement)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (editing) commitText();
+      if (selected) clearSelection();
+      return;
+    }
     var el = target(e);
     if (!el || inEditing(e)) return;
     if (editing) commitText();
@@ -380,9 +394,10 @@ export const PICKER_SOURCE = String.raw`(function () {
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') { e.preventDefault(); post({ type: 'oide-pick-cancel' }); return; }
+    // Esc with a selection clears it (Select stays on); Esc again leaves the tool.
+    if (e.key === 'Escape') { e.preventDefault(); if (selOn && selected) clearSelection(); else post({ type: 'oide-pick-cancel' }); return; }
     if (editable(e.target)) return;
-    if (selOn && !canvasFrame && selected && !extras.length && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
+    if (selOn && !canvasFrame && selected && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
     var k = String(e.key || '').toLowerCase();
     if (!e.shiftKey && (k === 'v' || k === 'c')) { e.preventDefault(); post({ type: 'oide-tool', tool: k === 'v' ? 'select' : 'comment' }); return; }
     if (selOn && !canvasFrame && !e.shiftKey && (k === 'f' || k === 't')) { e.preventDefault(); post({ type: 'oide-insert-key', what: k === 'f' ? 'frame' : 'text' }); return; }
@@ -475,6 +490,18 @@ export const PICKER_SOURCE = String.raw`(function () {
     var ni = treeOn ? treeEls.indexOf(el) : -1;
     if (ni >= 0) info.node = ni;
     return info;
+  }
+  // Nothing selected any more, Select still on (Esc, a click on the empty page, the parent's
+  // oide-select-clear): the outlines go and the parent hears oide-deselected.
+  function clearSelection() {
+    if (editing) cancelText();
+    cancelDrag();
+    extras = [];
+    selected = null;
+    endMeasure();
+    if (selHover) selHover.style.display = 'none';
+    drawSelection();
+    post({ type: 'oide-deselected' });
   }
   function selectEl(el, keep) {
     if (!usable(el)) return;
@@ -992,10 +1019,17 @@ export const PICKER_SOURCE = String.raw`(function () {
       var gap = el.nextSibling && el.nextSibling.nodeType === 3 && !String(el.nextSibling.nodeValue).trim();
       el.parentNode.insertBefore(copy, el.nextSibling);
       if (gap) el.parentNode.insertBefore(document.createTextNode(' '), copy);
-      if (selected === el) selectEl(copy);
+      // A multiple selection moves to the copies, as one does in a design tool.
+      var xi = extras.indexOf(el);
+      if (xi !== -1) { extras[xi] = copy; drawSelection(); postMulti(); }
+      else if (selected === el) { selectEl(copy, true); if (extras.length) postMulti(); }
     } else if (op === 'delete') {
       el.parentNode.removeChild(el);
-      if (selected && !selected.isConnected) { selected = null; drawSelection(); }
+      var had = extras.length;
+      extras = extras.filter(function (x) { return x.isConnected; });
+      if (selected && !selected.isConnected) { selected = extras.pop() || null; if (selected) post(infoOf(selected)); }
+      drawSelection();
+      if (had && extras.length !== had) postMulti();
     } else if (op === 'move') {
       var t = byRef(typeof d.beforeSrc === 'string' ? d.beforeSrc : d.intoSrc);
       if (!t || el.contains(t)) return;
@@ -1670,27 +1704,48 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   function onUp(e) { if (drag) finishDrag(e); }
   // Arrow keys: 1px (Shift: 10) by margin in the flow, by left / top when positioned.
+  // A multiple selection moves together (one oide-canvas-edit, the others in also), or not at all.
+  function nudgeStyles(el, dx, dy) {
+    var cs = window.getComputedStyle(el);
+    if (positioned(cs)) return shiftStyles(offsetOf(el, cs), dx, dy, false);
+    var side = dx ? 'left' : 'top';
+    // An auto margin (centred with margin: 0 auto, pushed with margin-left: auto) would become a
+    // fixed px value that holds at this width only: say so instead.
+    var inline = el.style.getPropertyValue('margin-' + side);
+    if (inline === 'auto' || (pxv(cs['margin' + cap(side)]) > 0 && probeSame(el, 'margin-' + side, 'auto'))) return null;
+    return [{ prop: 'margin-' + side, value: fmt(pxv(cs['margin' + cap(side)]) + (dx || dy)) }];
+  }
   function nudge(key, step) {
-    var cs = window.getComputedStyle(selected);
     var dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
     var dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
-    var styles;
-    if (positioned(cs)) styles = shiftStyles(offsetOf(selected, cs), dx, dy, false);
-    else {
-      var side = dx ? 'left' : 'top';
-      // An auto margin (centred with margin: 0 auto, pushed with margin-left: auto) would become a
-      // fixed px value that holds at this width only: say so instead.
-      var inline = selected.style.getPropertyValue('margin-' + side);
-      if (inline === 'auto' || (pxv(cs['margin' + cap(side)]) > 0 && probeSame(selected, 'margin-' + side, 'auto'))) {
-        post({ type: 'oide-canvas-refused', reason: 'auto-margin' });
-        return;
-      }
-      styles = [{ prop: 'margin-' + side, value: fmt(pxv(cs['margin' + cap(side)]) + (dx || dy)) }];
+    // Outermost only: an element inside another selected one moves with it.
+    var els = extras.concat([selected]).filter(function (x, i, all) {
+      return x.isConnected && !all.some(function (y) { return y !== x && y.contains(x); });
+    });
+    var plans = [];
+    for (var i = 0; i < els.length; i++) {
+      var styles = nudgeStyles(els[i], dx, dy);
+      if (!styles) { post({ type: 'oide-canvas-refused', reason: 'auto-margin' }); return; }
+      if (styles.length) plans.push({ el: els[i], styles: styles });
     }
-    setLive(selected, styles);
+    if (!plans.length) return;
+    plans.forEach(function (p) { setLive(p.el, p.styles); });
     drawSelection();
-    postEdit('nudge', styles);
-    post(infoOf(selected));
+    var main = plans[plans.length - 1];
+    var m = { type: 'oide-canvas-edit', action: 'nudge', selector: selectorOf(main.el), page: page(), styles: main.styles };
+    var s = map === 'on' ? srcOf(main.el) : null;
+    if (s) m.src = s.src;
+    if (plans.length > 1) {
+      m.also = plans.slice(0, -1).map(function (p) {
+        var o = { selector: selectorOf(p.el), styles: p.styles };
+        var ps = map === 'on' ? srcOf(p.el) : null;
+        if (ps) o.src = ps.src;
+        return o;
+      });
+    }
+    post(m);
+    if (selected && selected.isConnected) post(infoOf(selected));
+    if (extras.length) postMulti();
   }
 
   // ---- multiple selection (Shift+click, Shift+click in Layers)
@@ -1750,6 +1805,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (d.type === 'oide-pick-mode') setOn(d.on);
     else if (d.type === 'oide-select-mode') setSel(d.on);
     else if (d.type === 'oide-canvas-frame') { canvasFrame = d.on === true; if (canvasFrame) { cancelDrag(); lastHeight = ''; postHeight(); heightSoon(); } drawSelection(); }
+    else if (d.type === 'oide-select-clear') { if (selOn && selected) clearSelection(); }
     else if (d.type === 'oide-select-nav' && typeof d.to === 'string') go(d.to, typeof d.levels === 'number' && isFinite(d.levels) ? Math.max(0, Math.min(50, Math.floor(d.levels))) : 0);
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
       pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number'; }).slice(0, 100);

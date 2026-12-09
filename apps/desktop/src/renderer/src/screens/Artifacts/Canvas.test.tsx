@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ArtifactMeta, OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { keymap } from '../../lib/keymap';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { useUi } from '../../stores/ui';
 import { CANVAS_LAYOUT_KEY, MAX_RECHECKS, RECHECK_DELAY, useCanvasLayouts, type CanvasLayout } from './canvasModel';
@@ -387,6 +388,49 @@ describe('design Canvas', () => {
     expect(screen.getByRole('status').textContent).toContain("Showing saved v3. 2 unsaved edits, 1 request for the agent and your unsaved code changes aren't shown here.");
     fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalled();
+  });
+
+  it('Select: Esc (or a click on the empty canvas) clears the selection and keeps Select on; Esc again turns it off', async () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'm', page: 'about.html', width: 390, x: 100, y: 100 }], view: { zoom: 0.5, x: 0, y: 0 } });
+    const onTool = vi.fn();
+    renderCanvas({ tool: 'select', onTool });
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    await act(async () => {});
+    const win = document.querySelector('iframe')!.contentWindow!;
+    const toFrame = vi.spyOn(win, 'postMessage');
+    const send = (data: unknown) => act(() => void window.dispatchEvent(new MessageEvent('message', { source: win, data })));
+    const NO_BOX = { top: 0, right: 0, bottom: 0, left: 0 };
+    const select = () =>
+      send({ type: 'oide-selected', selector: '#buy', tag: 'button', text: 'Buy now', page: 'about.html', rect: { x: 40, y: 120, w: 200, h: 48 }, viewport: { w: 390, h: 844 }, box: { margin: NO_BOX, padding: NO_BOX, border: NO_BOX }, style: {}, path: [], nav: { parent: true, child: false, prev: false, next: false } });
+    const header = () => screen.queryByRole('group', { name: /^Selected:/ });
+    const detach = keymap.attach(window);
+    try {
+      await waitFor(() => expect(screen.getByRole('complementary', { name: 'Design' })).toBeTruthy());
+      select();
+      expect(header()).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-clear' }, '*');
+      expect(header()).toBeNull();
+      expect(onTool).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(onTool).toHaveBeenCalledWith(null);
+      onTool.mockClear();
+      // A click on the empty canvas clears it too.
+      select();
+      toFrame.mockClear();
+      fireEvent.pointerDown(screen.getByTestId('design-canvas'), { button: 0, clientX: 5, clientY: 5 });
+      expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-clear' }, '*');
+      expect(header()).toBeNull();
+      // Esc inside the frame: the frame clears it (oide-deselected); its next Esc leaves Select.
+      select();
+      send({ type: 'oide-deselected' });
+      expect(header()).toBeNull();
+      expect(onTool).not.toHaveBeenCalled();
+      send({ type: 'oide-pick-cancel' });
+      expect(onTool).toHaveBeenCalledWith(null);
+    } finally {
+      detach();
+    }
   });
 
   it('lists the pages for the canvas: the entry first, a React design only its entry', () => {

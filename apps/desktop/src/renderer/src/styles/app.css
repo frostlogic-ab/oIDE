@@ -14,3 +14,26 @@ html.oide-resizing * {
 html.oide-resizing iframe {
   pointer-events: none;
 }
+
+/* Colour swatches in rendered Markdown (lib/colourSwatches.ts). The border is the text colour at
+   reduced strength, so white, black and the page colour all show in any theme; colours with alpha
+   sit over a checkerboard. Clicking one copies its value. */
+.oide-md-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  background: var(--oide-swatch);
+  background-clip: padding-box;
+  cursor: copy;
+  user-select: none;
+}
+.oide-md-swatch-alpha {
+  background:
+    linear-gradient(var(--oide-swatch), var(--oide-swatch)),
+    repeating-conic-gradient(#c4c7cc 0 25%, #ffffff 0 50%) 0 0 / 6px 6px;
+  background-clip: padding-box;
+}

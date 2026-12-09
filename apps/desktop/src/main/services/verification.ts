@@ -9,6 +9,7 @@ import {
   type AgentSummary,
   type AgentProvider,
   type AgentVerification,
+  type BaseConflictHeldReason,
   type CheckFailureMessage,
   type GateProducedBy,
   type ChecksRun,
@@ -838,12 +839,27 @@ export class VerificationService {
    * offered to a person (Ask to resolve). A failed send leaves the earlier state as it was.
    */
   async conflictRound(agentId: string, send: () => Promise<unknown>): Promise<boolean> {
-    if (this.closed || this.gates.has(agentId) || !this.applies(agentId)) return false;
+    return (await this.conflictRoundWhy(agentId, send)) === true;
+  }
+
+  /**
+   * `conflictRound`, saying why the conflicts were not sent: `off` when the gate does not apply (a person asks,
+   * by design), else the reason the send is held (ADR 0038 amendment 2026-12-09). GitService tries a reason that
+   * clears again on its next round (`BASE_CONFLICT_RETRIED`), within `maxRounds` per commit of main.
+   */
+  async conflictRoundWhy(agentId: string, send: () => Promise<unknown>): Promise<true | 'off' | BaseConflictHeldReason> {
+    if (this.closed || !this.applies(agentId)) return 'off';
+    if (this.gates.has(agentId)) return 'gate';
     const a = this.o.agents.get(agentId);
-    if (!a || a.archived || !SETTLED.has(a.status) || a.mergeConflict || a.prFix || a.resumeBlocked) return false;
+    if (!a || a.archived) return 'off';
+    if (a.resumeBlocked) return 'resume_blocked';
     // Over its card's budget: held for the person (Continue); nothing of oIDE's runs on it.
-    if (budgetHeld(a)) return false;
-    if (this.o.accountLimited?.(agentId)) return false;
+    if (budgetHeld(a)) return 'budget';
+    // Hard rule 6: under a plan limit nothing is sent; the next round (the fetch cadence) tries again.
+    if (a.status === 'rate-limited' || this.o.accountLimited?.(agentId)) return 'rate_limit';
+    if (!SETTLED.has(a.status)) return 'status';
+    if (a.mergeConflict) return 'conflict_mark';
+    if (a.prFix) return 'busy';
     const s = this.settings;
     const prev = a.verification;
     const since = this.verifiedSince(agentId, prev);
@@ -860,7 +876,7 @@ export class VerificationService {
         this.o.agents.setVerification(agentId, prev);
       }
       this.o.log?.debug('verification gate: could not send the conflicts with main', { agent: agentId, error: err instanceof Error ? err.message : 'error' });
-      return false;
+      return 'send_failed';
     }
     this.o.log?.debug('verification gate: conflicts with main sent as a round', { agent: agentId, maxRounds: g.maxRounds });
     return true;
