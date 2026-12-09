@@ -187,7 +187,10 @@ holders ([reliability](reliability.md#windows)).
   used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#how-work-lands-one-choice-per-project)):
   `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
   local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
-  behind, nothing unpushed) or names the hold. oIDE's own files may be uncommitted: anything under
+  behind, nothing unpushed) or names the hold. `main_behind` with nothing else holding (not ahead: not diverged)
+  carries `ff: { sha, upstream }`, the upstream's sha as last fetched; `fastForwardMain(projectId, base, sha)` then
+  checks again under the project's push lock and runs `git merge --ff-only <sha>` in the main checkout (Sync ›
+  Pull's `--ff-only` without a fetch), and `mainHead(projectId)` reads its HEAD (2026-12-09). oIDE's own files may be uncommitted: anything under
   `.oide/artifacts/`, and `.oide/config.json`, `permissions.json` or `techniques.json` as an unstaged change or a
   new file whose content still hashes to what oIDE last wrote there (`store.oideWrites.ownNow`, recorded by
   `OideFilesWritten.write` on every settings save; ADR 0038 amendment 2026-12-09). `.oide/checks.json` never is.
