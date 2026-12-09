@@ -91,6 +91,9 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
 
 - The user picks the account. oIDE never moves an agent to another account, never picks the
   least-used account by itself, and never retries a rate-limited agent elsewhere ([constraints](constraints.md), rule 6).
+  Autopilot picks among accounts only from the pool the person chose, in the way they chose (round robin or least
+  usage), and only for a new start: [autopilot › Which account a start uses](autopilot.md#which-account-a-start-uses).
+  Each account in the pool keeps its own governor lines and Max running.
 - "Max running" applies per account ([ADR 0024](../../adr/0024-max-running-per-account.md)): two accounts with
   Max running 3 run up to 6 agents, 3 on each. A full account never holds back agents on another.
   Antigravity agents ([antigravity](antigravity.md)) are not on a Claude Code account: they share one more pool,

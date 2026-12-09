@@ -436,6 +436,16 @@ from Layers) adds or removes an element of a multiple selection: the frame outli
 on each change (no items once it ends; `parent`, with its display, direction and wrap, when they share
 one), and again after an `oide-apply-style` moves them.
 
+A **Canvas frame** (the design Canvas sends `{ type: 'oide-canvas-frame', on: true }` on each page load)
+inspects only: none of the above gestures, handles, in-place text edits or edit keys (Ctrl/Cmd+Z / S,
+the Layers keys, F / T, nudges, Alt+1), since the Canvas shows the saved version and keeps no edits
+([screen-artifacts](screen-artifacts.md#canvas)). Instead Ctrl/Cmd+wheel posts
+`oide-wheel { x, y, deltaX, deltaY, deltaMode }` (page coordinates; the page does not zoom), Ctrl/Cmd+= / -,
+Shift+1, Shift+0 and Shift+2 post `oide-canvas-key { key: zoom_in | zoom_out | fit | actual | frame }`, and
+the page posts `oide-page-height { h, vh }` (the body's height, and the viewport height it was measured at)
+now, after the page or the frame changes size (only when either changed), and again on each
+`oide-canvas-frame`. The Canvas keeps only a measurement made at the frame's device height.
+
 ### Direct edits
 
 `artifacts.applyDesignEdits { id, baseVersion, edits: [{ src, kind: 'style' | 'text' | 'attr' | 'class', prop, value }], over? }`
@@ -499,8 +509,31 @@ property edits between two structural ones are cut from the same text as before.
 (the reference lands on no start tag, or names an element an earlier edit removed, or a new id not
 made), `unsupported` (the page's `html`, `head` or `body`; an element without its end tag; a move into
 itself or into an element that holds no children; a wrap of elements that are not siblings; references
-in two files; a React reference). Only the changed text moves: the rest of the file stays
-byte-identical, CRLF files stay CRLF.
+in two files). Only the changed text moves: the rest of the file stays byte-identical, CRLF files stay
+CRLF.
+
+**Structural edits of React designs** (`design-edits-jsx.ts` `applyJsxFile`; references
+`<file>:<line>:<column>`, and this call's new elements `<file>:<newId>` and `…+<newId>`, all in one
+`.jsx` / `.tsx` file): `duplicate`, `delete`, `move`, `wrap`, `unwrap` and `rename` work as above on
+the JSX source, in order, through a `JsxDoc` that follows every element's reference (the shared
+`TextDoc` in `design-edits-text.ts`). `readJsx(…).nodeAt` gives an element's whole range (start tag to
+matching end tag) and its **static parent**: the element it is written in as a direct child, not inside
+`{…}`. Only an element whose static parent is a host element (`div`, `section`, `my-el`) or a fragment
+(`<>`) of the same file is restructured (and a `move`'s `beforeSrc` likewise); one made in code (inside
+`{items.map(…)}` or `{cond && …}`, an attribute's `{<Icon />}`), a component's root, or the child of a
+component (`<LineChart><XAxis/></LineChart>`) is refused `expression`, which Save turns into a request
+for the agent. A `move` stays inside the element's own static JSX tree (`JsxDoc.rootOf`: the same
+outermost element, so the same function scope): into another component of the file, or out of a
+`.map` callback, the names it uses (`{title}`, `{item.name}`) would not resolve, so it is refused
+`expression`. A `move` into an element needs a host element or fragment with an end tag
+(`unsupported`) whose children hold no code (`expression`: a `.map` there would put it in every item
+or drop it). `wrap` writes `<div data-name="Frame" style={{ display: 'flex', flexDirection: 'column' }}>`;
+lines holding a template literal, `<pre>` or `<textarea>` are never re-indented. `rename` sets
+`data-name` (refused `expression` when it is code). An edit whose result would not parse is undone and
+refused `unsupported`. Main cannot see how many times an element renders: the renderer sends an edit
+only when each element it names is the only one in the page made from its source (Layers counts the
+tree; a canvas reorder uses the selection's `instances`), else it is a request at once. `image`,
+`block` and an `insert` after an element are refused `unsupported` in JSX.
 
 Inserts, images and blocks (the [Insert tools and Assets](screen-artifacts.md#insert-and-assets)):
 `{ kind: 'insert', html | block, intoSrc | afterSrc | page, newId }` writes a new element last inside
