@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, effectiveEdits, fileOfSrc, frameMessages, isLiveStructure, isRestructurable, refusedToAsk, isWritableSrc, nextNewId, replayMessages, sourceCounts, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
+import { askMessage, effectiveEdits, fileOfSrc, frameMessages, hasUnshownStructure, isLiveStructure, isRestructurable, refusedToAsk, isWritableSrc, nextNewId, replayMessages, sourceCounts, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
@@ -103,6 +103,14 @@ describe('design edits: structure (Layers panel)', () => {
     expect(replayMessages([del])).toEqual([]);
     expect(structureMessage(rename)).toEqual({ type: 'oide-structure', op: 'rename', src: 'App.jsx:12:5', name: 'Hero' });
     expect(isLiveStructure(struct({ op: 'delete' }, { src: 'index.html:6' }))).toBe(true);
+  });
+
+  it('knows when a React structural edit is pending unshown (Layers then waits for Save)', () => {
+    const del = struct({ op: 'delete' }, { src: 'App.jsx:12:5' });
+    expect(hasUnshownStructure([{ edits: [del] }])).toBe(true);
+    expect(hasUnshownStructure([{ edits: [{ ...del, writable: false }] }])).toBe(false); // a request: nothing to show
+    expect(hasUnshownStructure([{ edits: [struct({ op: 'rename', name: 'A' }, { src: 'App.jsx:12:5' })] }])).toBe(false);
+    expect(hasUnshownStructure([{ edits: [struct({ op: 'delete' }, { src: 'index.html:6' })] }])).toBe(false);
   });
 
   it('after Save, sends code refusals and the edits naming their new elements to the agent', () => {

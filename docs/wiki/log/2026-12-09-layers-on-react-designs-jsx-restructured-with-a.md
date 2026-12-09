@@ -12,5 +12,8 @@ Review round 1: a React group's reference is `<file>:<newId>` in the renderer to
 `App.jsx:12` from `App.jsx:12:5`); React structural edits are no longer applied live to the DOM React
 owns (only a rename is); and edits naming the new elements of an edit refused as code join the request
 instead of being dropped.
+Review round 2: a JSX move stays inside the element's own static tree (into another component or
+out of a `.map` callback its names would not resolve), and Layers takes no further structural change
+of a React design while one is pending unshown (the tree is stale until Save).
 Pages: [artifacts.md](../pages/artifacts.md#direct-edits),
 [screen-artifacts.md](../pages/screen-artifacts.md#layers-panel).

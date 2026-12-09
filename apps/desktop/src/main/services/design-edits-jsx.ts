@@ -307,6 +307,21 @@ class JsxDoc extends TextDoc {
   parentOf(n: JsxNode): JsxNode | null {
     return n.parent === null ? null : (this.jsx()?.nodeAt(n.parent) ?? null);
   }
+  /**
+   * The outermost element of `n`'s static tree (followed through parents up to one written in `{…}`,
+   * a `return`, an attribute): every element of that tree is in the same function scope, so JSX can
+   * move inside it and keep the names it uses (`{title}`, `{item.name}`).
+   */
+  rootOf(n: JsxNode): number {
+    const jsx = this.jsx();
+    let at = n;
+    for (let p = at.parent; p !== null && jsx; p = at.parent) {
+      const up = jsx.nodeAt(p);
+      if (!up) break;
+      at = up;
+    }
+    return at.start;
+  }
   /** Whether `n` is written as a child of a host element or fragment of this file: what Layers may restructure. */
   staticChild(n: JsxNode): boolean {
     const p = this.parentOf(n);
@@ -405,6 +420,8 @@ function structural(doc: JsxDoc, edit: JsxStructuralEdit): DesignEditRefusal | n
   const target = doc.node((edit.beforeSrc ?? edit.intoSrc)!);
   if (!target) return 'moved';
   if (target.start >= el.start && target.start < el.end) return 'unsupported';
+  // Out of its own JSX tree (into another component, out of a `.map` callback) its names would not resolve.
+  if (doc.rootOf(target) !== doc.rootOf(el)) return 'expression';
   let at: number;
   let pre = '';
   let post = '';

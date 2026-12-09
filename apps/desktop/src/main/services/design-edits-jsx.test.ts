@@ -313,6 +313,44 @@ describe('React designs: Layers (structure)', () => {
     expect(r.files.size).toBe(0);
   });
 
+  it('refuses a move out of its own JSX tree: into another component, or out of a .map callback', () => {
+    const text = [
+      'function Card({ title }) {',
+      '  return (<div className="card"><h2>{title}</h2></div>);',
+      '}',
+      'export default function App({ items }) {',
+      '  return (',
+      '    <main>',
+      '      <section>Intro</section>',
+      '      <Card title="Hi" />',
+      '      <ul>{items.map((item) => <li key={item.id}><span>{item.name}</span></li>)}</ul>',
+      '    </main>',
+      '  );',
+      '}',
+      '',
+    ].join('\n');
+    const at = (needle: string) => {
+      const o = text.indexOf(needle);
+      return `X.jsx:${text.slice(0, o).split('\n').length}:${o - text.lastIndexOf('\n', o - 1)}`;
+    };
+    const r = applyDesignEditsToFiles(
+      [
+        { kind: 'move', src: at('<h2'), beforeSrc: at('<section') }, // Card's h2 into App: `title` is Card's
+        { kind: 'move', src: at('<section'), intoSrc: at('<div className="card"') }, // App's section into Card
+        { kind: 'move', src: at('<span'), beforeSrc: at('<section') }, // out of the .map callback: `item`
+        { kind: 'move', src: at('<section'), beforeSrc: at('<ul') }, // within App's own tree: fine
+      ],
+      (p) => (p === 'X.jsx' ? text : undefined),
+    );
+    expect(r.refused).toEqual([
+      { index: 0, reason: 'expression' },
+      { index: 1, reason: 'expression' },
+      { index: 2, reason: 'expression' },
+    ]);
+    expect(r.applied).toEqual([3]);
+    expect(r.files.get('X.jsx')).toContain(['    <main>', '      <Card title="Hi" />', '      <section>Intro</section>', '      <ul>'].join('\n'));
+  });
+
   it('follows references through earlier edits and refuses one an earlier edit deleted', () => {
     const r = apply([
       { kind: 'delete', src: inline('<h1') },

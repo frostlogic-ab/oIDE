@@ -35,8 +35,10 @@ import {
   hasStructure,
   isAllowedStyle,
   isHtmlSrc,
+  hasUnshownStructure,
   isLiveStructure,
   isReactSrc,
+  isReactStructureSrc,
   isRestructurable,
   isWritableSrc,
   nextNewId,
@@ -238,6 +240,13 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
         return null;
       }
       const structure = make(newId());
+      // A React structural edit is not shown live: the tree is stale until Save, so take no other
+      // structural change of a React element on top of it (it would be planned against the old tree).
+      const steps = useArtifactDrafts.getState().design[meta.id]?.steps ?? [];
+      if (refs.some((r) => isReactStructureSrc(r)) && hasUnshownStructure(steps)) {
+        toast('Save first (Ctrl+S): a Layers change of this React design is pending and not shown yet, so the layers here are as they were before it.', 'info');
+        return null;
+      }
       const edit: PendingEdit = {
         ...(target.src ? { src: target.src } : {}),
         // Main restructures HTML pages, and React elements made once from their source (`isRestructurable`).
@@ -253,11 +262,12 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       };
       const m = edit.writable ? structureMessage(edit) : null;
       if (m) post(m);
-      else if (edit.writable && !isLiveStructure(edit)) toast('Pending: a React design shows this change once you save (Ctrl+S).', 'info');
+      else if (edit.writable && !isLiveStructure(edit))
+        toast('Pending until you save (Ctrl+S): a React design shows Layers changes once saved, and Layers takes no other change of it until then.', 'info');
       record([edit]);
       return edit;
     },
-    [newId, post, record],
+    [newId, post, record, meta.id],
   );
 
   /**

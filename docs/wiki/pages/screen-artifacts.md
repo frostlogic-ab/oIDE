@@ -520,7 +520,9 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   (inside `{…}`, a component's root or child) is refused `expression` on Save and stays as a request,
   with the pending edits that name the new elements it was to make (`refusedToAsk`; they would be
   refused `moved`). React owns the page's DOM, so a React structural edit is **not shown live**
-  (`isLiveStructure`: only a rename is): a toast says it shows once saved, and its new elements (a
+  (`isLiveStructure`: only a rename is): a toast says it shows once saved, and until then Layers takes
+  no other structural change of the React design (`hasUnshownStructure`: the tree is stale, so a second
+  Move up would repeat the first; "Save first"). Its new elements (a
   copy, a group: `<file>:<newId>`, `fileOfSrc` reading the React file) can be named by later edits.
   The panel's note says so.
 - **Ask the agent**: elements main cannot write (an element a script made, a page over 2 MB, React
@@ -1153,7 +1155,8 @@ fixtures, the copy's `+newId` and the group's `<file>:<newId>` named by later ed
 removal, refusals as `expression` for a `.map`, a component's root and child and a list target, every
 fixture element duplicated, deleted and ungrouped still compiling). `designEdits.test.ts` ›
 `isRestructurable`, `sourceCounts`, `fileOfSrc` of React references, React edits not shown live but a
-rename, `refusedToAsk`. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
+rename, `refusedToAsk`, `hasUnshownStructure`; `design-edits-jsx.test.ts` refuses a move into another
+component or out of a `.map` callback. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
 `oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
 up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,

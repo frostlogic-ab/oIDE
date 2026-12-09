@@ -284,6 +284,11 @@ export function isLiveStructure(edit: PendingEdit): boolean {
   return !refs.some((r) => isReactStructureSrc(r));
 }
 
+/** A structural edit the frame does not show yet is pending (a React design's): the tree is as it was before it. */
+export function hasUnshownStructure(steps: readonly EditStep[]): boolean {
+  return steps.some((s) => s.edits.some((e) => e.kind === 'structure' && e.writable && !isLiveStructure(e)));
+}
+
 /** The references an edit names: its element, a move's target, a group's elements, an insert's place. */
 function refsNamed(e: PendingEdit): string[] {
   const s = e.structure;

@@ -509,7 +509,10 @@ matching end tag) and its **static parent**: the element it is written in as a d
 (`<>`) of the same file is restructured (and a `move`'s `beforeSrc` likewise); one made in code (inside
 `{items.map(…)}` or `{cond && …}`, an attribute's `{<Icon />}`), a component's root, or the child of a
 component (`<LineChart><XAxis/></LineChart>`) is refused `expression`, which Save turns into a request
-for the agent. A `move` into an element needs a host element or fragment with an end tag
+for the agent. A `move` stays inside the element's own static JSX tree (`JsxDoc.rootOf`: the same
+outermost element, so the same function scope): into another component of the file, or out of a
+`.map` callback, the names it uses (`{title}`, `{item.name}`) would not resolve, so it is refused
+`expression`. A `move` into an element needs a host element or fragment with an end tag
 (`unsupported`) whose children hold no code (`expression`: a `.map` there would put it in every item
 or drop it). `wrap` writes `<div data-name="Frame" style={{ display: 'flex', flexDirection: 'column' }}>`;
 lines holding a template literal, `<pre>` or `<textarea>` are never re-indented. `rename` sets
