@@ -1,7 +1,7 @@
 import { PreviewPickerMessage } from '@oide/protocol';
 // @ts-expect-error jsdom ships no types (Vitest's DOM environment); `Dom` names what this test uses.
 import { JSDOM } from 'jsdom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PICKER_SOURCE } from './artifact-preview.js';
 
 type El = { setAttribute(k: string, v: string): void; dispatchEvent(e: unknown): boolean };
@@ -45,6 +45,13 @@ function startPicker(body: string, map: string) {
   return {
     document,
     posted,
+    /** The window the picker sees (its viewport size can be changed). */
+    frame: win,
+    /** Fire an event on the page's window (resize, load). */
+    fire: (type: string) => {
+      const w = window as unknown as { Event: new (t: string) => unknown; dispatchEvent(e: unknown): boolean };
+      w.dispatchEvent(new w.Event(type));
+    },
     send: (data: unknown) => onMessage!({ source: host, data }),
     pick(el: El) {
       el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -525,6 +532,99 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     expect(p.q('[data-oide-handle="se"]').style.getPropertyValue('display')).toBe('none');
     p.pick(p.q('.a'));
     expect(multi()?.items).toEqual([]);
+  });
+
+  it('a Canvas frame (oide-canvas-frame) inspects only: no handles, gestures, in-place text or edit keys; wheel, zoom keys and height go to the Canvas', () => {
+    const p = start(CARD, CARD_BOXES);
+    place(p.document.querySelector('body')!, 0, 0, 1000, 1800);
+    p.send({ type: 'oide-canvas-frame', on: true });
+    const parsed = () => p.posted.map((m) => PreviewPickerMessage.safeParse(m)).flatMap((r) => (r.success ? [r.data] : []));
+    expect(parsed().filter((m) => m.type === 'oide-page-height')).toEqual([{ type: 'oide-page-height', h: 1800, vh: 800 }]);
+
+    const card = p.q('.card');
+    p.pick(card);
+    expect(parsed().filter((m) => m.type === 'oide-selected')).toHaveLength(1);
+    const handles = Array.from(p.document.querySelectorAll('[data-oide-handle]')) as unknown as Array<{ style: { display: string } }>;
+    expect(handles.every((h) => h.style.display === 'none')).toBe(true);
+    // Dragging the selection moves nothing, and nothing is posted as an edit.
+    p.drag(card, 150, 150, 40, 0);
+    expect(p.edits()).toEqual([]);
+    expect(card.style.getPropertyValue('left')).toBe('');
+    // No text editing in place.
+    card.dispatchEvent(new p.win.MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    expect(card.getAttribute('contenteditable')).toBeNull();
+    // None of the edit keys.
+    const key = (init: object) => {
+      const ev = new p.win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }) as { defaultPrevented: boolean };
+      p.document.querySelector('body')!.dispatchEvent(ev);
+      return ev;
+    };
+    key({ key: 'Delete' });
+    key({ key: 'd', ctrlKey: true });
+    key({ key: 'z', ctrlKey: true });
+    key({ key: 's', ctrlKey: true });
+    key({ key: 'ArrowRight' });
+    key({ key: 'f' });
+    key({ key: '1', code: 'Digit1', altKey: true });
+    const types = () => parsed().map((m) => m.type);
+    for (const t of ['oide-layers-key', 'oide-history', 'oide-save', 'oide-insert-key', 'oide-canvas-edit', 'oide-canvas-refused', 'oide-layers-toggle']) expect(types()).not.toContain(t);
+    // The Canvas's zoom keys are passed on.
+    expect(key({ key: '=', code: 'Equal', ctrlKey: true }).defaultPrevented).toBe(true);
+    key({ key: '-', code: 'Minus', ctrlKey: true });
+    key({ key: '@', code: 'Digit2', shiftKey: true });
+    expect(parsed().filter((m) => m.type === 'oide-canvas-key')).toEqual([
+      { type: 'oide-canvas-key', key: 'zoom_in' },
+      { type: 'oide-canvas-key', key: 'zoom_out' },
+      { type: 'oide-canvas-key', key: 'frame' },
+    ]);
+    // Ctrl+wheel zooms the Canvas, not the page; a plain wheel scrolls the page as usual.
+    const W = (p.document as unknown as { defaultView: { WheelEvent: new (t: string, i: object) => { defaultPrevented: boolean } } }).defaultView.WheelEvent;
+    const wheel = (init: object) => {
+      const ev = new W('wheel', { bubbles: true, cancelable: true, clientX: 120, clientY: 130, deltaY: -40, ...init });
+      card.dispatchEvent(ev);
+      return ev;
+    };
+    expect(wheel({ ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(wheel({}).defaultPrevented).toBe(false);
+    expect(parsed().filter((m) => m.type === 'oide-wheel')).toEqual([{ type: 'oide-wheel', x: 120, y: 130, deltaX: 0, deltaY: -40, deltaMode: 0 }]);
+  });
+
+  it('a Canvas frame measures again when it is resized (posting the viewport height too) and when the Canvas asks, even at the same height', () => {
+    vi.useFakeTimers();
+    try {
+      const p = start(CARD, CARD_BOXES);
+      place(p.document.querySelector('body')!, 0, 0, 1000, 1800);
+      p.send({ type: 'oide-canvas-frame', on: true });
+      const heights = () => p.posted.filter((m) => (m as { type: string }).type === 'oide-page-height');
+      vi.advanceTimersByTime(300);
+      expect(heights()).toEqual([{ type: 'oide-page-height', h: 1800, vh: 800 }]);
+      // The frame grows to the page: same page height, a new viewport: posted, so the Canvas can tell.
+      p.frame.innerHeight = 1800;
+      p.fire('resize');
+      vi.advanceTimersByTime(300);
+      expect(heights().at(-1)).toEqual({ type: 'oide-page-height', h: 1800, vh: 1800 });
+      // Nothing changed: nothing posted, until the Canvas asks again (after a new width).
+      p.fire('resize');
+      vi.advanceTimersByTime(300);
+      expect(heights()).toHaveLength(2);
+      p.send({ type: 'oide-canvas-frame', on: true });
+      vi.advanceTimersByTime(300);
+      expect(heights()).toHaveLength(3);
+      expect(PreviewPickerMessage.safeParse(heights().at(-1)).success).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('without oide-canvas-frame (Preview) nothing is passed on: Ctrl+wheel and the zoom keys stay the page’s', () => {
+    const p = start(CARD, CARD_BOXES);
+    const W = (p.document as unknown as { defaultView: { WheelEvent: new (t: string, i: object) => { defaultPrevented: boolean } } }).defaultView.WheelEvent;
+    const ev = new W('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -40 });
+    p.q('.card').dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    const types = p.posted.map((m) => (m as { type: string }).type);
+    expect(types).not.toContain('oide-wheel');
+    expect(types).not.toContain('oide-page-height');
   });
 
   const THREE =

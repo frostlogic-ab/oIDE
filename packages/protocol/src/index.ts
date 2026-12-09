@@ -16,6 +16,7 @@ export * from './board-images.js';
 export * from './issue-sync.js';
 export * from './main-ci.js';
 export * from './autopilot.js';
+export * from './autopilot-pool.js';
 export * from './local-landing.js';
 export * from './schedules.js';
 export * from './sha256.js';

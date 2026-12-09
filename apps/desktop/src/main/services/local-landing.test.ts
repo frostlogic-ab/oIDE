@@ -8,7 +8,7 @@ import { openStore } from '@oide/store';
 import type { AgentSummary, AgentVerification, ChecksRunCheck, LocalLandingStatus, Settings, UserMessage } from '@oide/protocol';
 import { saveProjectDesignRules } from './design-rules.js';
 import { GitService, LandingChanged } from './git.js';
-import { baseBranchOf, LocalLandingService, type LocalLandingOutcome } from './local-landing.js';
+import { baseBranchOf, LocalLandingService, type LocalLandingOptions as LocalLandingServiceOptions, type LocalLandingOutcome } from './local-landing.js';
 import { VerificationService } from './verification.js';
 
 /**
@@ -220,6 +220,8 @@ async function setup(opts: Opts = {}) {
   };
   const statuses: LocalLandingStatus[] = [];
   const mergedHook: string[] = [];
+  const held: Array<{ reason?: string; queued?: number }> = [];
+  const logs: Array<{ msg: string; data: unknown }> = [];
   const landing: LocalLandingService = new LocalLandingService({
     settings: () => settings,
     kv: kvApi,
@@ -256,9 +258,12 @@ async function setup(opts: Opts = {}) {
     emit: (s) => void statuses.push(s),
     notify: (n) => void notices.push(n),
     track: (o, extra) => {
+      // Holds are counted on their own (`held`): the outcomes below are what the queue did with work.
+      if (o === 'held') return void held.push({ reason: extra?.reason, queued: extra?.queued });
       tracked.push(o);
       trackedGated.push(extra?.gated);
     },
+    log: { debug: () => {}, info: (msg: unknown, data: unknown) => void logs.push({ msg: String(msg), data }), warn: () => {} },
     tickMs: 0,
   });
 
@@ -281,7 +286,7 @@ async function setup(opts: Opts = {}) {
     store.close();
   };
   disposers.push(dispose);
-  return { root, main, bare, store, project, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, update, dispose };
+  return { root, main, bare, store, project, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, held, logs, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, update, dispose };
 }
 
 /** `id` also writes a1.txt, differently: merging main (once a1 landed) into it conflicts. Its Verified fingerprint follows. */
@@ -400,6 +405,35 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     t.landing.setPaused(false);
     await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'merged']), WAIT);
     expect(t.merged).toEqual(['a1', 'a2']);
+    await t.dispose();
+  });
+
+  it('a hold on local changes names the files (untracked and modified) and since when, logs once and is counted once', async () => {
+    const t = await setup();
+    writeFileSync(join(t.main, 'README.md'), 'readme\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'readme');
+    // Main moved: the agents' branches must take it in first, but the hold comes before that.
+    writeFileSync(join(t.main, 'README.md'), 'readme, edited\n');
+    writeFileSync(join(t.main, 'notes.txt'), 'notes\n');
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    const p = t.landing.status().projects[0]!;
+    expect(p).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
+    expect(p.holdingDetail?.files).toEqual(expect.arrayContaining(['README.md', 'notes.txt']));
+    expect(p.holdingDetail?.more).toBeUndefined();
+    expect(p.holdingSince).toEqual(expect.any(Number));
+    expect(t.logs).toEqual([{ msg: 'Landing hold started: main has local changes', data: { project: 'p1', reason: 'main_dirty', files: expect.arrayContaining(['README.md', 'notes.txt']), queued: 2 } }]);
+    expect(t.held).toEqual([{ reason: 'main_dirty', queued: 2 }]);
+    await t.dispose();
+  });
+
+  it('a hold on another branch names it', async () => {
+    const t = await setup();
+    run(t.main, 'checkout', '-q', '-b', 'feature/x');
+    await t.landing.evaluate();
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_not_base', holdingDetail: { branch: 'feature/x' } });
     await t.dispose();
   });
 
@@ -765,5 +799,152 @@ describe('baseBranchOf', () => {
     expect(baseBranchOf({ baseRef: 'refs/heads/dev' })).toBe('dev');
     expect(baseBranchOf({ baseRef: '0123456789abcdef0123456789abcdef01234567' })).toBeUndefined();
     expect(baseBranchOf({})).toBeUndefined();
+  });
+});
+
+/**
+ * The hold's own lines, telemetry and warning, without git: `mainCheck` says what holds, the clock is fake, and
+ * no work is ever merged (`verified` never matches, so an open queue just ends the hold).
+ */
+describe('LocalLandingService holds explain themselves', () => {
+  function stub() {
+    let now = 1_000_000;
+    let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } };
+    let agents: AgentSummary[] = [
+      {
+        id: 'a1',
+        projectId: 'p1',
+        title: 'Agent a1',
+        status: 'ready-for-review',
+        branch: 'oide/a1',
+        baseRef: 'main',
+        worktreePath: '/wt/a1',
+        verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: 2 },
+      } as AgentSummary,
+    ];
+    const settings = { agents: { landing: { mode: { p1: 'merge_main' }, localMerge: { p1: { push: false } } } } } as unknown as Settings;
+    const logs: Array<{ msg: string; data: Record<string, unknown> }> = [];
+    const notices: Array<{ level: string; message: string; showChanges?: { projectId: string } }> = [];
+    const held: Array<{ reason?: string; queued?: number }> = [];
+    const landing = new LocalLandingService({
+      settings: () => settings,
+      kv: { get: () => undefined, set: () => {} },
+      project: (id) => (id === 'p1' ? { path: '/p1', trusted: true, name: 'Proj' } : undefined),
+      agents: () => agents,
+      agent: (id) => agents.find((a) => a.id === id),
+      verified: async () => undefined,
+      needsPerson: async () => false,
+      cardClosed: async () => false,
+      hasChecks: async () => true,
+      git: {
+        mainCheck: async () => check,
+        branchHas: async () => true,
+        filesState: async () => '',
+        mergeMainIn: async () => ({ ok: false, conflicts: [], merged: false }),
+        mergeIntoMain: async () => ({ ok: false, conflicts: [] }),
+        push: async () => {},
+        revert: async () => ({ sha: '', pushed: false }),
+      },
+      reverify: async () => false,
+      gateActive: () => false,
+      isChanged: () => false,
+      emit: () => {},
+      notify: (n) => void notices.push(n),
+      track: (o, extra) => {
+        if (o === 'held') held.push({ reason: extra?.reason, queued: extra?.queued });
+      },
+      log: { debug: () => {}, info: (msg: unknown, data: unknown) => void logs.push({ msg: String(msg), data: data as Record<string, unknown> }), warn: () => {} },
+      now: () => now,
+      tickMs: 0,
+    });
+    return {
+      landing,
+      logs,
+      notices,
+      held,
+      advance: (ms: number) => void (now += ms),
+      setCheck: (c: typeof check) => void (check = c),
+      setAgents: (list: AgentSummary[]) => void (agents = list),
+    };
+  }
+
+  it('logs one "started" and one "ended" line across five evaluations, and again when the reason changes', async () => {
+    const s = stub();
+    for (let i = 0; i < 5; i++) {
+      await s.landing.evaluate();
+      s.advance(60_000);
+    }
+    expect(s.logs).toEqual([{ msg: 'Landing hold started: main has local changes', data: { project: 'p1', reason: 'main_dirty', files: ['.oide/config.json'], queued: 1 } }]);
+    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', holdingSince: 1_000_000, holdingDetail: { files: ['.oide/config.json'] } });
+    // A change of reason is said (the same hold goes on, since when it began).
+    s.setCheck({ ok: false, hold: 'main_not_base', detail: { branch: 'feature/x' } });
+    await s.landing.evaluate();
+    await s.landing.evaluate();
+    expect(s.logs.slice(1)).toEqual([{ msg: 'Landing hold goes on: the project folder is not on the base branch', data: { project: 'p1', reason: 'main_not_base', branch: 'feature/x', queued: 1, was: 'main_dirty' } }]);
+    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'main_not_base', holdingSince: 1_000_000, holdingDetail: { branch: 'feature/x' } });
+    // Other files are said too.
+    s.setCheck({ ok: false, hold: 'main_dirty', detail: { files: ['a.ts', 'b.ts'] } });
+    await s.landing.evaluate();
+    expect(s.logs).toHaveLength(3);
+    s.setCheck({ ok: true, head: 'h'.repeat(40) });
+    for (let i = 0; i < 3; i++) await s.landing.evaluate();
+    expect(s.logs.slice(3)).toEqual([{ msg: 'Landing hold ended', data: { project: 'p1', reason: 'main_dirty', after_ms: 300_000 } }]);
+    expect(s.landing.status().projects[0]?.holding).toBeUndefined();
+    expect(s.landing.status().projects[0]?.holdingSince).toBeUndefined();
+    // Counted once per hold, with its reason and how many wait.
+    expect(s.held).toEqual([{ reason: 'main_dirty', queued: 1 }]);
+  });
+
+  it('warns once after ten minutes with work waiting, and again only for a new hold', async () => {
+    const s = stub();
+    await s.landing.evaluate();
+    s.advance(9 * 60_000);
+    await s.landing.evaluate();
+    expect(s.notices).toEqual([]);
+    s.advance(60_000);
+    await s.landing.evaluate();
+    expect(s.notices).toEqual([
+      {
+        level: 'warning',
+        message: 'Landing holds in Proj: main has local changes in .oide/config.json. 1 Verified agent waits. Commit, stash or discard them, and the queue goes on.',
+        showChanges: { projectId: 'p1' },
+      },
+    ]);
+    for (let i = 0; i < 5; i++) {
+      s.advance(10 * 60_000);
+      await s.landing.evaluate();
+    }
+    expect(s.notices).toHaveLength(1);
+    // The hold ends, then starts anew: a new hold, told again after its own ten minutes.
+    s.setCheck({ ok: true, head: 'h'.repeat(40) });
+    await s.landing.evaluate();
+    s.setCheck({ ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } });
+    await s.landing.evaluate();
+    expect(s.notices).toHaveLength(1);
+    s.advance(10 * 60_000);
+    await s.landing.evaluate();
+    expect(s.notices).toHaveLength(2);
+    expect(s.held).toHaveLength(2);
+  });
+
+  it('says nothing while Paused, and no warning without work waiting', async () => {
+    const s = stub();
+    s.landing.setPaused(true);
+    await s.landing.evaluate();
+    expect(s.logs).toEqual([]);
+    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'paused' });
+    expect(s.landing.status().projects[0]?.holdingSince).toBeUndefined();
+    s.landing.setPaused(false);
+    await s.landing.evaluate();
+    expect(s.logs).toHaveLength(1);
+    // Nothing Verified waits any more: the hold ends (nothing to hold back), and nothing is told.
+    s.setAgents([]);
+    s.advance(20 * 60_000);
+    // Resume poked an evaluation of its own: this one may find it still running, and runs again after it.
+    await vi.waitFor(async () => {
+      await s.landing.evaluate();
+      expect(s.logs.at(-1)?.msg).toBe('Landing hold ended');
+    });
+    expect(s.notices).toEqual([]);
   });
 });

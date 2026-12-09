@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FAKE_CLAUDE, FAKE_CLAUDE_CMD, fixture, tempDir } from '../test/helpers.js';
-import { cmdShimTarget, compareVersions, detectCli, findOnPath, firstExecutable, inTestedRange, knownCliPaths, parseHelpFeatures, resolveSpawn } from './cli.js';
+import { cmdShimTarget, compareVersions, detectCli, figmaConnectorFrom, findOnPath, firstExecutable, inTestedRange, isFigmaServer, knownCliPaths, parseHelpFeatures, parseMcpList, resolveSpawn } from './cli.js';
 
 describe('CLI detection', () => {
   it('parses the real 2.1.325 help into features', () => {
@@ -117,5 +117,33 @@ describe('resolveSpawn with .cmd shims and multi-line arguments', () => {
   it('keeps cmd.exe quoting for single-line arguments', () => {
     const t = resolveSpawn(FAKE_CLAUDE_CMD, ['--version'], 'win32');
     expect(t.windowsVerbatimArguments).toBe(true);
+  });
+});
+
+describe('claude mcp list (the Figma connector check, ADR 0047)', () => {
+  // A real 2.1.333 `claude mcp list`, trimmed: personal servers left out, a local server's path replaced.
+  const listed = parseMcpList(fixture('mcp-list-2.1.333.txt'));
+
+  it('parses each server line: name (colons and spaces kept), target without its transport, and health', () => {
+    expect(listed).toHaveLength(8);
+    expect(listed[0]).toEqual({ name: 'claude.ai Claude Docs', target: 'https://api.anthropic.com/v1/pages/mcp', health: 'connected' });
+    expect(listed.find((s) => s.name === 'plugin:product-management:figma')).toEqual({ name: 'plugin:product-management:figma', target: 'https://mcp.figma.com/mcp', health: 'needs-auth' });
+    expect(listed.find((s) => s.name === 'plugin:operations:gmail')).toEqual({ name: 'plugin:operations:gmail', target: '', health: 'not-configured' });
+    expect(listed.find((s) => s.name === 'local-tools')).toEqual({ name: 'local-tools', target: 'C:/tools/run-mcp.cmd', health: 'failed' });
+  });
+
+  it('finds a Figma server by its name, Figma’s remote host or the desktop app’s local port, never a look-alike', () => {
+    expect(isFigmaServer({ name: 'design', target: 'https://mcp.figma.com/mcp' })).toBe(true);
+    expect(isFigmaServer({ name: 'local', target: 'http://127.0.0.1:3845/mcp' })).toBe(true);
+    expect(isFigmaServer({ name: 'claude.ai Figma', target: '' })).toBe(true);
+    expect(isFigmaServer({ name: 'evil', target: 'https://figma.com.evil.io/mcp' })).toBe(false);
+    expect(isFigmaServer({ name: 'notion', target: 'https://mcp.notion.com/mcp' })).toBe(false);
+  });
+
+  it('reports the best Figma server: connected over waiting for sign-in over failing, else missing', () => {
+    expect(figmaConnectorFrom(listed)).toEqual({ state: 'needs-auth', server: 'plugin:product-management:figma' });
+    expect(figmaConnectorFrom([...listed, { name: 'claude.ai Figma', target: 'https://mcp.figma.com/mcp', health: 'connected' }])).toEqual({ state: 'connected', server: 'claude.ai Figma' });
+    expect(figmaConnectorFrom(listed.filter((s) => !/figma/.test(s.name)))).toEqual({ state: 'missing' });
+    expect(figmaConnectorFrom(parseMcpList('No MCP servers configured. Use `claude mcp add` to add a server.\n'))).toEqual({ state: 'missing' });
   });
 });
