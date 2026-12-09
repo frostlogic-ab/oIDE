@@ -346,6 +346,16 @@ describe('commands', () => {
     ]);
     expect(JSON.stringify(events)).not.toMatch(/jane|claude\.exe|5|6|7/);
   });
+
+  it('pool_saved: the strategy and a size bucket when the account pool is saved, never which accounts', () => {
+    const { o, events } = make();
+    const pool = [{ provider: 'claude', account: 'acc-work' }, { provider: 'claude', account: 'default' }, { provider: 'codex' }];
+    o.command('settings.update', { patch: { agents: { autopilot: { pool, pick: 'least_usage' } } } }, { agents: { autopilot: { pool, pick: 'least_usage' } }, accounts: { defaultLabel: 'Jane personal', list: [{ id: 'acc-work', label: 'ACME work' }] } });
+    o.command('settings.update', { patch: { agents: { maxRunning: 4 } } }, { agents: { autopilot: { pool, pick: 'least_usage' } } });
+    const saved = events.filter((e) => e.name === 'pool_saved');
+    expect(saved.map((e) => e.props)).toEqual([{ pick: 'least_usage', size: '2-5' }]);
+    expect(JSON.stringify(saved)).not.toMatch(/acc-work|ACME|Jane|codex|claude/);
+  });
 });
 
 describe('archived agents and the PR lifecycle', () => {

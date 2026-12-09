@@ -1009,13 +1009,19 @@ export const TELEMETRY_EVENTS = {
   autopilot_readiness_opened: def({
     from: 'renderer',
     question:
-      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its ten stations are ready when they do?',
-    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(10) }),
+      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its eleven stations are ready when they do?',
+    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(11) }),
   }),
   autopilot_readiness_action: def({
     from: 'renderer',
-    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, limits)?',
-    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'limits']) }),
+    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, the accounts Autopilot uses, limits)?',
+    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'accounts', 'limits']) }),
+  }),
+  pool_saved: def({
+    from: 'main',
+    question:
+      "Do people with several sign-ins choose how Autopilot spreads its starts (autopilot.md › Account pool: Spawn's default, round robin or least usage), and over how many CLIs and accounts? Sent when the pool or the strategy is saved (the readiness panel's Accounts station or Settings › Agents › Autopilot); never which CLIs or accounts, nor their labels or ids.",
+    props: z.object({ pick: z.enum(['spawn_default', 'round_robin', 'least_usage']), size: CountBucket }),
   }),
   schedule_saved: def({
     from: 'main',

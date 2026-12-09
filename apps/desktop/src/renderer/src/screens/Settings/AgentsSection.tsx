@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, reviewerOrder, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
 import { Button, IconButton, Toggle, cn } from '@oide/ui';
+import { AutopilotPoolPicker } from '../../components/AutopilotPoolPicker';
+import { usePoolInfo } from '../../lib/autopilotPool';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
@@ -44,6 +46,22 @@ function FixMainSetting({ settings }: { settings: Settings }) {
  * A number field that saves on every valid change and shows why an invalid value is not saved.
  * `validate` returns an error message or undefined.
  */
+/**
+ * Settings › Agents › Autopilot › Accounts Autopilot uses: the account pool and how Autopilot picks from it,
+ * the same picker as the readiness panel's Accounts station (wiki autopilot.md › Account pool).
+ */
+function PoolSetting({ settings }: { settings: Settings }) {
+  const info = usePoolInfo();
+  return (
+    <Row
+      title="Accounts Autopilot uses"
+      desc="Which Claude Code accounts and other agent CLIs Autopilot starts agents on, and how it picks one for each start. Only CLIs oIDE found are listed. The board's Autopilot readiness shows the same choice."
+    >
+      {({ titleId }) => <AutopilotPoolPicker settings={settings} info={info} labelledBy={titleId} />}
+    </Row>
+  );
+}
+
 function NumberSetting({
   title,
   desc,
@@ -427,6 +445,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         With Autopilot on for a board (its switch in the board's header, on this computer only), oIDE starts an agent for each card you
         approve into the board's queue column, one at a time, within Max running. These limits hold it back. Trusted projects only.
       </Rd>
+      <PoolSetting settings={settings} />
       <NumberSetting
         title="Hold starts at plan usage"
         desc="No Autopilot or scheduled start while the plan's tightest usage window is at or above this: your Claude Code plan, or Codex's when agents start on Codex. Antigravity reports no plan usage, so only the other limits apply to it."

@@ -10,6 +10,9 @@ import { resetTips } from '../../../stores/tips';
 import { useAgents } from '../../../stores/agents';
 import { useUi } from '../../../stores/ui';
 import { useAutopilot } from '../../../stores/autopilot';
+import { useAccounts } from '../../../stores/accounts';
+import { useAgy } from '../../../stores/agy';
+import { useCodex } from '../../../stores/codex';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
@@ -47,6 +50,8 @@ const acceptCalls: unknown[] = [];
 /** What main says the next apply closed while a linked agent is live (`closed` in the boardApply answer). */
 let closedNext: CommandOutput<'artifacts.boardApply'>['closed'] | undefined;
 const stopCalls: unknown[] = [];
+/** Patches sent with `settings.update`. */
+const settingsPatches: unknown[] = [];
 /** rtifacts.planBoard calls (Plan with an agent…). */
 const planCalls: unknown[] = [];
 /** The artifacts main lists (`artifacts.list`): the designs a card may link (kanban-boards.md › Designs). */
@@ -123,7 +128,9 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
   if (command === 'settings.update') {
     const cur = useSettings.getState().settings!;
-    return { ...cur, ui: { ...cur.ui, ...(input as { patch: { ui: Partial<Settings['ui']> } }).patch.ui } };
+    const patch = (input as { patch: { ui?: Partial<Settings['ui']>; agents?: { autopilot?: Partial<Settings['agents']['autopilot']> } } }).patch;
+    settingsPatches.push(patch);
+    return { ...cur, ui: { ...cur.ui, ...patch.ui }, agents: { ...cur.agents, autopilot: { ...cur.agents.autopilot, ...patch.agents?.autopilot } } };
   }
   throw new Error(`[not_implemented] ${command}`);
 });
@@ -164,6 +171,11 @@ beforeEach(() => {
   useReadinessPanel.setState({ boardId: null });
   closedNext = undefined;
   stopCalls.length = 0;
+  settingsPatches.length = 0;
+  // Main answered: no Codex, no Antigravity, no usage yet (the Accounts station reads one sign-in).
+  useCodex.setState({ info: null, detected: true });
+  useAgy.setState({ info: null, detected: true });
+  useAccounts.setState({ usage: [] });
   planCalls.length = 0;
   artifactList = [];
   invoke.mockClear();
@@ -1174,26 +1186,30 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
   const trusted = () => useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }], loaded: true });
   const station = (id: string) => document.querySelector(`[data-station="${id}"]`) as HTMLElement;
 
-  it('a trusted project with a default board: "Ready: n of 10" opens the panel, which names what is missing', async () => {
+  it('a trusted project with a default board: "Ready: n of 11" opens the panel, which names what is missing', async () => {
     useSettings.setState({ settings: Settings.parse(fxSettings) });
     trusted();
     checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'a'.repeat(64), exists: true, errors: [] };
     render(<Harness />);
     // Missing: the two queued cards have no acceptance criteria, and the checks are not accepted.
     const link = await screen.findByTestId('readiness-link');
-    await waitFor(() => expect(link.textContent).toBe('Ready: 8 of 10'));
+    await waitFor(() => expect(link.textContent).toBe('Ready: 9 of 11'));
     fireEvent.click(link);
     const panel = await screen.findByTestId('readiness-panel');
-    expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'limits']);
+    expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'accounts', 'limits']);
     expect(station('cards').getAttribute('data-state')).toBe('missing');
     expect(station('landing').textContent).toContain('Manual: you open pull requests or merge by hand');
     expect(station('human-paths').textContent).toContain('2 built in · 0 for every project · 1 in this project');
+    // One sign-in only: ready, nothing to choose.
+    expect(station('accounts').getAttribute('data-state')).toBe('ready');
+    expect(station('accounts').textContent).toContain('Claude Code · Default: the only sign-in');
+    expect(within(station('accounts')).queryByRole('button')).toBeNull();
 
     // Accept: main is asked (it confirms natively), and the panel reads the checks again without reopening.
     fireEvent.click(within(station('checks')).getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
     expect(acceptCalls).toEqual([{ projectId: 'oide', hash: 'a'.repeat(64) }]);
-    expect(within(panel).getByRole('status').textContent).toContain('Ready: 9 of 10');
+    expect(within(panel).getByRole('status').textContent).toContain('Ready: 10 of 11');
     expect(station('main-ci').textContent).toContain('main is green: a failing run becomes a card');
 
     // A setting changed elsewhere shows at once.
@@ -1201,13 +1217,69 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     s.agents.verification.checks = false;
     act(() => useSettings.setState({ settings: s }));
     expect(station('gate').getAttribute('data-state')).toBe('missing');
-    expect(screen.getByTestId('readiness-link').textContent).toBe('Ready: 8 of 10');
+    expect(screen.getByTestId('readiness-link').textContent).toBe('Ready: 9 of 11');
 
     // Open the first one: the first queued card without criteria opens next to the panel.
     fireEvent.click(within(station('cards')).getByRole('button', { name: 'Open the first one' }));
     expect(await screen.findByRole('textbox', { name: 'Title' })).toBeTruthy();
     expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Fix login');
     expect(screen.getByTestId('readiness-panel')).toBeTruthy();
+  });
+
+  it('Accounts: Choose… opens the pool picker inline; two accounts and Least usage save the pool, and the last member stays', async () => {
+    const s = Settings.parse({ ...fxSettings, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }, { id: 'acc-home01', label: 'Personal' }], spawnDefault: 'acc-work01' } });
+    useSettings.setState({ settings: s });
+    useAccounts.setState({ usage: [{ accountId: 'acc-home01', label: 'Personal', signedIn: 'yes', windows: [{ window: 'five_hour', status: 'allowed', utilization: 0.3, seenAt: now }], tokensToday: 0 }] });
+    trusted();
+    act(() => useReadinessPanel.getState().open('art-b'));
+    render(<Harness />);
+    await waitFor(() => expect(station('accounts').textContent).toContain("Spawn's default: Work (Claude Code). 3 sign-ins available"));
+    const choose = within(station('accounts')).getByRole('button', { name: 'Choose…' });
+    fireEvent.click(choose);
+    expect(choose.getAttribute('aria-expanded')).toBe('true');
+    // Inline, not in Settings.
+    expect(useRouter.getState().route.screen).toBe('artifacts');
+    const box = (name: RegExp) => within(station('accounts')).getByRole('checkbox', { name }) as HTMLInputElement;
+    const radio = (name: RegExp) => within(station('accounts')).getByRole('radio', { name }) as HTMLInputElement;
+    expect(box(/^Work/).checked).toBe(true);
+    expect(box(/^Personal/).checked).toBe(false);
+    expect(station('accounts').textContent).toContain('30% used');
+    // One member: Round robin and Least usage wait for a second, and the only member can't be unchecked.
+    expect(radio(/^Least usage/).disabled).toBe(true);
+    expect(radio(/^Round robin/).disabled).toBe(true);
+    expect(box(/^Work/).disabled).toBe(true);
+
+    fireEvent.click(box(/^Personal/));
+    await waitFor(() => expect(radio(/^Least usage/).disabled).toBe(false));
+    fireEvent.click(radio(/^Least usage/));
+    await waitFor(() => expect(station('accounts').textContent).toContain('Least usage over Work, Personal (Claude Code)'));
+    expect(settingsPatches.at(-1)).toEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'acc-work01' }, { provider: 'claude', account: 'acc-home01' }], pick: 'least_usage' } } });
+    expect(useSettings.getState().settings!.agents.autopilot).toMatchObject({ pick: 'least_usage', pool: [{ provider: 'claude', account: 'acc-work01' }, { provider: 'claude', account: 'acc-home01' }] });
+    expect(station('accounts').textContent).toContain('Usage: Personal 30%');
+
+    // Unchecking down to one goes back to Spawn's default; the last one is refused.
+    fireEvent.click(box(/^Work/));
+    await waitFor(() => expect(box(/^Work/).checked).toBe(false));
+    expect(settingsPatches.at(-1)).toEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'acc-home01' }], pick: 'spawn_default' } } });
+    const before = settingsPatches.length;
+    expect(box(/^Personal/).disabled).toBe(true);
+    fireEvent.click(box(/^Personal/));
+    expect(settingsPatches.length).toBe(before);
+    expect(box(/^Personal/).checked).toBe(true);
+
+    // Edit in Settings opens Settings › Agents › Autopilot.
+    fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Edit in Settings' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot' } });
+  });
+
+  it('Accounts: a pool whose accounts were removed reads Missing and says why', async () => {
+    const s = Settings.parse({ ...fxSettings, agents: { ...fxSettings.agents, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-gone01' }, { provider: 'codex' }] } } });
+    useSettings.setState({ settings: s });
+    trusted();
+    act(() => useReadinessPanel.getState().open('art-b'));
+    render(<Harness />);
+    await waitFor(() => expect(station('accounts').getAttribute('data-state')).toBe('missing'));
+    expect(station('accounts').textContent).toContain('Round robin has no member left: the account you chose was removed in Settings › Claude Code › Accounts and Codex is no longer found.');
   });
 
   it('checks accepted but no setup and no lockfile: the Checks station is missing and says why', async () => {

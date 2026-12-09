@@ -7,10 +7,11 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, fixMainOn, landingModeOf, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, resolveRoles, reviewerCandidates, spawnDefaultMember, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural } from '../../../lib/format';
+import { PICK_LABELS, candidateName, describeMembers, listing, pct, poolCandidates, poolFound, type PoolCandidate, type PoolInfo } from '../../../lib/autopilotPool';
 
-export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits';
+export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits';
 /**
  * `ready`: set; `off`: an optional station the person left off (counts as ready); `missing`: needs the
  * person; `waiting`: depends on an earlier station that is missing; `loading`: main has not answered yet.
@@ -28,6 +29,8 @@ export type ReadinessAction =
   | { kind: 'human-paths' }
   | { kind: 'landing' }
   | { kind: 'merge' }
+  /** Opens the pool picker inline on the Accounts station (the one exception to "opens the place"). */
+  | { kind: 'accounts' }
   | { kind: 'limits' };
 
 export interface Station {
@@ -62,6 +65,8 @@ export interface ReadinessInput {
   guard: AutoMergeGuard | null | undefined;
   /** Main stays green: the project's main CI as main last saw it (`git.mainCi`). */
   mainCi: MainCiInfo | null | undefined;
+  /** Accounts: the Claude Code accounts' usage and which other CLIs were found (`undefined` while detecting). */
+  pool?: PoolInfo | undefined;
 }
 
 /**
@@ -181,6 +186,9 @@ export function readinessStations(input: ReadinessInput): Station[] {
   if (!projectReady) out.push(afterProject('main-ci', 'Main CI'));
   else out.push(mainCiStation(board, mainCi, merge?.on === true && mode !== 'merge_main' && merge.holdWhileMainRed !== false));
 
+  // Accounts: which CLIs and Claude Code accounts Autopilot starts on (the account pool).
+  out.push(settings && input.pool ? accountsStation(settings, input.pool) : loading('accounts', 'Accounts'));
+
   // Limits
   const l = settings?.agents.autopilot;
   if (!l) out.push(loading('limits', 'Limits'));
@@ -196,6 +204,70 @@ export function readinessStations(input: ReadinessInput): Station[] {
     });
 
   return out;
+}
+
+/**
+ * Accounts: which agent CLIs and Claude Code accounts Autopilot starts on, and how it picks (the account
+ * pool, `agents.autopilot.pool` / `pick`). One sign-in only reads ready with nothing to choose; with more
+ * the action opens the picker inline. A saved pool reads missing when it fell back to Spawn's default
+ * (its accounts were removed, its CLIs are no longer found) or when every member is signed out.
+ */
+export function accountsStation(settings: Settings, info: PoolInfo): Station {
+  const base = { id: 'accounts', name: 'Accounts' } as const;
+  if (info.codex === undefined || info.antigravity === undefined) return loading('accounts', 'Accounts');
+  const found = poolFound(info);
+  const candidates = poolCandidates(settings, info);
+  const byKey = new Map(candidates.map((c) => [c.key, c] as const));
+  const choose = { label: 'Choose…', do: { kind: 'accounts' } } as const;
+  const { pool, pick } = settings.agents.autopilot;
+  const spawnDefault = byKey.get(poolMemberKey(spawnDefaultMember(settings, found)));
+
+  if (pick !== 'spawn_default' && pool?.length) {
+    const members = poolMembers(settings, found);
+    const kept = new Set(members.map(poolMemberKey));
+    const known = new Set<string>(accountKeys(settings.accounts));
+    const removed = pool.filter((m) => m.provider === 'claude' && !known.has(m.account ?? DEFAULT_ACCOUNT)).length;
+    const lostClis = [...new Set(pool.filter((m) => m.provider !== 'claude' && !found[m.provider]).map((m) => AGENT_PROVIDER_LABELS[m.provider]))];
+    const fellBack = !pool.some((m) => kept.has(poolMemberKey(m)));
+    if (fellBack) {
+      const why = [
+        ...(removed ? [`${removed === 1 ? 'the account you chose was' : `the ${removed} accounts you chose were`} removed in Settings › Claude Code › Accounts`] : []),
+        ...(lostClis.length ? [`${listing(lostClis)} ${lostClis.length === 1 ? 'is' : 'are'} no longer found`] : []),
+      ];
+      return {
+        ...base,
+        state: 'missing',
+        text: `${PICK_LABELS[pick]} has no member left: ${listing(why)}.`,
+        detail: `Autopilot falls back to Spawn's default${spawnDefault ? `: ${candidateName(spawnDefault)}` : ''}. Choose again.`,
+        action: choose,
+      };
+    }
+    const shown = members.map((m) => byKey.get(poolMemberKey(m))).filter((c): c is PoolCandidate => !!c);
+    if (shown.length && shown.every((c) => c.signedIn === 'no')) {
+      return {
+        ...base,
+        state: 'missing',
+        text: `Every member is signed out: ${describeMembers(shown)}.`,
+        detail: 'Sign in again (Settings › Claude Code › Accounts, or in the CLI), or choose other sign-ins.',
+        action: choose,
+      };
+    }
+    const usage = shown.filter((c) => c.usage !== undefined).map((c) => `${c.label} ${pct(c.usage!)}`);
+    const dropped = removed + lostClis.length;
+    const detail = [...(usage.length ? [`Usage: ${usage.join(' · ')}`] : []), ...(dropped ? [`${plural(dropped, 'chosen sign-in')} no longer available, skipped`] : [])].join('. ');
+    return { ...base, state: 'ready', text: `${PICK_LABELS[pick]} over ${describeMembers(shown)}`, ...(detail ? { detail } : {}), action: choose };
+  }
+
+  if (candidates.length <= 1) {
+    const only = candidates[0];
+    return { ...base, state: 'ready', text: only ? `${only.cli} · ${only.label}: the only sign-in` : 'The only sign-in' };
+  }
+  return {
+    ...base,
+    state: 'ready',
+    text: `Spawn's default: ${spawnDefault ? candidateName(spawnDefault) : AGENT_PROVIDER_LABELS.claude}. ${candidates.length} sign-ins available`,
+    action: choose,
+  };
 }
 
 /** Longer `.oide/setup` lines are cut here (the panel is narrow); the whole line is in `.oide/config.json`. */

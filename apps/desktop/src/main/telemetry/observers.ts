@@ -471,6 +471,12 @@ export class TelemetryObservers {
           this.lastSetting.set(key, this.now);
           this.sink.track('setting_changed', { key });
         }
+        // The account pool or its strategy saved (autopilot.md › Account pool): the strategy and how many members, never which.
+        const ap = ((input as { patch?: { agents?: { autopilot?: { pool?: unknown; pick?: unknown } } } }).patch?.agents?.autopilot ?? {}) as { pool?: unknown; pick?: unknown };
+        const saved = (output as { agents?: { autopilot?: { pool?: unknown[]; pick?: string } } } | undefined)?.agents?.autopilot;
+        if ((ap.pool !== undefined || ap.pick !== undefined) && (saved?.pick === 'spawn_default' || saved?.pick === 'round_robin' || saved?.pick === 'least_usage')) {
+          this.sink.track('pool_saved', { pick: saved.pick, size: countBucket(Array.isArray(saved.pool) ? saved.pool.length : 0) });
+        }
         return;
       }
       default:
