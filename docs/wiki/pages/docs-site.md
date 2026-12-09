@@ -78,12 +78,19 @@ itself). Keep new copy in that frame.
   agent drafts the Invite teammates wireframe (scene A), the design becomes six stories on a board,
   and Autopilot takes each card through its agent, the checks, a reviewer agent, a PR and a merge
   (scene B). The four `ol.chap` chapters fill their bars and the clock counts in step; hovering the
-  stage pauses all of it (`animation-play-state`). Everything inside the stage is sized in
+  stage pauses all of it (`animation-play-state`). A Pause/Play `<button>` (`.hx-pp`, `aria-pressed`,
+  inline stroke icon) under the clock's "10-second tour" caption does the same for keyboard and touch
+  (WCAG 2.2.2); it is not in the design, which only had "hover to pause". The film also pauses
+  (`.hx-stage.is-paused`) while an `IntersectionObserver` sees the stage out of view or
+  `document.hidden` is true, and resumes on its own unless the visitor pressed Pause. The pause rule
+  is `!important` because the keyframe rules' `animation` shorthands reset the play state, which had
+  left hover pausing only the clock and a few spinners. Hover pauses only under `(hover: hover)`:
+  a tap leaves `:hover` stuck on touch screens, which kept the film paused after Play. Everything inside the stage is sized in
   `--u` = 1/1120 of the stage width (`cqw`, `container-type: inline-size`), so it scales down to
   phone widths. The stage is a dark app window in both themes; the text around it uses the theme
   variables. Under `prefers-reduced-motion: reduce` every element rests on its static style, which
   is the film's last frame (the finished board with "Board complete · 6 of 6 stories shipped"), and
-  hero.css pins that frame and hides the "hover to pause" hint. The four numbered claims (`.moat`)
+  hero.css pins that frame and hides the caption and the Pause button. The four numbered claims (`.moat`)
   and the wall screenshot with pins (`.hero-shot`) are gone, with their rules; `public/shots/wall.jpg`
   stays in the folder of design screenshots. The `.stg` mono font names the self-hosted
   "JetBrains Mono Variable" first.
@@ -138,6 +145,7 @@ itself). Keep new copy in that frame.
   | `section` | `place` (nav, cowork, plan, footer), `section` (plan, direct, review, autopilot, extend, team, how, compare, download) | in-page anchors |
   | `copy-command` | `place` (team, card, download), `command` (docker, checksum), `os` | Copy buttons |
   | `theme-toggle` | `to` (dark, light) | the theme switch |
+  | `hero-film` | `action` (pause, play) | the hero film's Pause/Play button (not hover, scrolling or a hidden tab) |
 
   In Umami: Events shows the counts; open an event to break it down by a property (for example
   `download` by `os`, or by `place` to see which button converts). Docs pages (the default VitePress
