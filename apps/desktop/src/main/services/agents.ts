@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
@@ -285,6 +285,19 @@ export class AgentsService {
   private artifactAgentFolder(agentId: string): string {
     const safe = agentId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100) || 'agent';
     return join(this.artifactAgentsRoot, safe);
+  }
+
+  /**
+   * Write a file into an artifact agent's scratch folder (a planning agent's design change list, too
+   * long for its brief). `name` is a plain file name; the folder is made if the agent has not launched yet.
+   */
+  async writeArtifactAgentFile(agentId: string, name: string, text: string): Promise<void> {
+    const s = this.supervisor.get(agentId);
+    if (!s || s.workIn !== 'artifact-folder') throw new IpcError('Only an artifact agent has a scratch folder.', 'invalid_input');
+    if (!/^[A-Za-z0-9_.-]+$/.test(name) || name.startsWith('.')) throw new IpcError('Give a plain file name.', 'invalid_input');
+    const dir = this.artifactAgentFolder(agentId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, name), text, 'utf8');
   }
 
   private worktreeProvider(): WorktreeProvider {

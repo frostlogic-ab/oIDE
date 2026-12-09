@@ -19,8 +19,9 @@ import {
   type DesignEditsResult,
   type DesignSourceInfo,
 } from '@oide/protocol';
-import { applyJsxEdits, jsxSourceInfo, type JsxEdit } from './design-edits-jsx.js';
+import { applyJsxFile, jsxSourceInfo, type JsxFileEdit } from './design-edits-jsx.js';
 import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-map.js';
+import { lineStarts, TextDoc, type Cut } from './design-edits-text.js';
 
 /**
  * Direct edits from the Design panel and the Layers panel (`artifacts.applyDesignEdits`,
@@ -55,7 +56,9 @@ import { offsetOf, parseSourceRef, SOURCE_MAP_MAX_BYTES } from './design-source-
  * text for an element with children, a `class` edit (React only), and a structural change the file
  * cannot take (the page's `html`, `head` or `body`, an element without its end tag, a move into
  * itself). A React design's reference (`App.jsx:12:5`) goes to design-edits-jsx.ts, which writes
- * Tailwind classes or the `style={{ … }}` object; structural edits of JSX are refused (`unsupported`).
+ * Tailwind classes or the `style={{ … }}` object, and restructures elements written as children of
+ * a host element of the file (else `expression`: Ask the agent); images and blocks are not written
+ * into JSX (`unsupported`).
  * Values were checked by the IPC schema (allow-listed property, bounded value).
  */
 
@@ -210,12 +213,14 @@ const NOT_TEXT = /^(script|style|template|textarea|title|svg|math|iframe|noscrip
 /** The wrapper Group writes around sibling elements. */
 export const GROUP_OPEN_TAG = '<div data-name="Frame" style="display: flex; flex-direction: column;">';
 
-/** A React reference (`App.jsx:12:5`): not written here (its own card). */
-const SCRIPT_REF = /\.(?:jsx|tsx):\d{1,7}:\d{1,7}$/i;
+/** A React reference: `App.jsx:12:5`, `App.jsx:<newId>`, either with `+<newId>` copies (design-edits-jsx.ts). */
+const JSX_REF = /^(.+\.(?:jsx|tsx)):(?:\d{1,7}:\d{1,7}|n\d{1,6})(?:\+n\d{1,6})*$/i;
+/** The React file a reference names, or undefined when it is not a React reference. */
+const jsxFileOfRef = (src: string): string | undefined => JSX_REF.exec(src)?.[1];
 /** `<path>:<offset>`, `<path>:<newId>`, either with `+<newId>` copies: the file it names. */
 const REF = /^(.+):((?:\d{1,9}|n\d{1,6})(?:\+n\d{1,6})*)$/;
 function fileOfRef(src: string): string | undefined {
-  if (SCRIPT_REF.test(src)) return undefined;
+  if (JSX_REF.test(src)) return undefined;
   const m = REF.exec(src);
   return m && !/\.(?:jsx|tsx)(?::|$)/i.test(m[1]!) ? m[1] : undefined;
 }
@@ -242,29 +247,17 @@ export interface DesignEditContext {
 }
 const NO_CONTEXT: DesignEditContext = { image: () => undefined, block: () => undefined };
 
-/** One replacement in a file's text (`start` to `end`, exclusive, becomes `text`). */
-interface Cut {
-  start: number;
-  end: number;
-  text: string;
-}
-
-/**
- * A file being edited: its text, and where each element reference's start tag is now. Every change
- * goes through `splice`, which moves the references along (and forgets those it cut out).
- */
-class FileDoc {
-  readonly refs = new Map<string, number>();
+/** An HTML page being edited (design-edits-text.ts `TextDoc`), its elements read again after each change. */
+class FileDoc extends TextDoc {
   /** The images (paths from the design's root) the applied edits point at. */
   readonly images = new Set<string>();
   private els: Map<number, Located> | null = null;
-  readonly nl: string;
-  constructor(
-    readonly file: string,
-    public text: string,
-  ) {
+  constructor(file: string, text: string) {
+    super(file, text);
     for (const o of this.elements().keys()) this.refs.set(`${file}:${o}`, o);
-    this.nl = text.includes('\r\n') ? '\r\n' : '\n';
+  }
+  protected override changed(): void {
+    this.els = null;
   }
   elements(): Map<number, Located> {
     this.els ??= elementsOf(this.text);
@@ -274,66 +267,10 @@ class FileDoc {
     const o = this.refs.get(src);
     return o === undefined ? undefined : this.elements().get(o);
   }
-  /** Apply non-overlapping cuts (positions in the current text). */
-  splice(cuts: readonly Cut[]): void {
-    const sorted = [...cuts].sort((a, b) => b.start - a.start || b.end - a.end);
-    let out = this.text;
-    for (const c of sorted) out = out.slice(0, c.start) + c.text + out.slice(c.end);
-    const asc = [...cuts].sort((a, b) => a.start - b.start || a.end - b.end);
-    for (const [ref, o] of [...this.refs]) {
-      const at = mapOffset(o, asc);
-      if (at === null) this.refs.delete(ref);
-      else this.refs.set(ref, at);
-    }
-    this.text = out;
-    this.els = null;
-  }
-  /** The whitespace before `at` on its line, when only whitespace is there; else null. */
-  indentAt(at: number): string | null {
-    const ls = this.text.lastIndexOf('\n', at - 1) + 1;
-    const before = this.text.slice(ls, at);
-    return /^[ \t]*$/.test(before) ? before : null;
-  }
-  /** `start`..`end` widened to whole lines when nothing else is on them (so removing it leaves no blank line). */
-  lineSpan(start: number, end: number): { start: number; end: number } {
-    const ls = this.text.lastIndexOf('\n', start - 1) + 1;
-    const nl = this.text.indexOf('\n', end);
-    const le = nl === -1 ? this.text.length : nl + 1;
-    if (/^[ \t]*$/.test(this.text.slice(ls, start)) && /^[ \t\r]*\n?$/.test(this.text.slice(end, le)) && (nl !== -1 || ls > 0)) {
-      // The last line of the file has no newline of its own: take the one before it instead.
-      return nl === -1 ? { start: ls - 1 - (this.text[ls - 2] === '\r' ? 1 : 0), end: le } : { start: ls, end: le };
-    }
-    return { start, end };
-  }
-}
-
-/** Where an offset goes after the cuts (ascending), or null when a cut removed it. Inserting at an offset moves it along. */
-function mapOffset(o: number, cuts: readonly Cut[]): number | null {
-  let delta = 0;
-  for (const c of cuts) {
-    if (c.start === c.end) {
-      if (o >= c.start) delta += c.text.length;
-      continue;
-    }
-    if (o >= c.end) delta += c.text.length - (c.end - c.start);
-    else if (o >= c.start) return null;
-  }
-  return o + delta;
 }
 
 /** The references inside an element (itself included), with their distance from its start. */
-function inside(doc: FileDoc, el: Located): Array<{ ref: string; rel: number }> {
-  const out: Array<{ ref: string; rel: number }> = [];
-  for (const [ref, o] of doc.refs) if (o >= el.start && o < el.end) out.push({ ref, rel: o - el.start });
-  return out;
-}
-
-/** Line starts strictly between `from` and `to` (positions just after a newline). */
-function lineStarts(text: string, from: number, to: number): number[] {
-  const out: number[] = [];
-  for (let i = text.indexOf('\n', from); i !== -1 && i + 1 < to; i = text.indexOf('\n', i + 1)) out.push(i + 1);
-  return out;
-}
+const inside = (doc: FileDoc, el: Located) => doc.inside(el.start, el.end);
 
 type Refusal = DesignEditRefusal;
 
@@ -616,19 +553,21 @@ export interface DesignEditsApplied {
 export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (path: string) => string | undefined, ctx: DesignEditContext = NO_CONTEXT): DesignEditsApplied {
   const refused: DesignEditsApplied['refused'] = [];
   const byFile = new Map<string, Array<{ index: number; edit: DesignEdit }>>();
-  const jsxByFile = new Map<string, Array<{ index: number; line: number; column: number; edit: JsxEdit['edit'] }>>();
+  const jsxByFile = new Map<string, Array<{ index: number; edit: JsxFileEdit }>>();
   const images = new Set<string>();
   edits.forEach((edit, index) => {
-    const anchor = edit.kind === 'wrap' ? undefined : edit.kind === 'insert' ? (edit.intoSrc ?? edit.afterSrc) : edit.src;
-    const ref = anchor === undefined ? undefined : parseSourceRef(anchor);
-    // A React reference (`App.jsx:12:5`): property edits, and a template inserted into an element, in design-edits-jsx.ts.
-    if (ref && 'line' in ref) {
-      if (!isSafeArtifactPath(ref.file)) return refused.push({ index, reason: 'missing' });
+    // React references (`App.jsx:12:5`): property edits, a template inserted into an element, and the
+    // Layers' structural edits, all in one file, in design-edits-jsx.ts.
+    const jsxFiles = refsOf(edit).map(jsxFileOfRef);
+    if (jsxFiles.some((f) => f !== undefined)) {
+      const file = jsxFiles[0];
+      if (!file || jsxFiles.some((f) => f !== file)) return refused.push({ index, reason: 'unsupported' });
+      if (!isSafeArtifactPath(file)) return refused.push({ index, reason: 'missing' });
       const jsxInsert = edit.kind === 'insert' && edit.intoSrc !== undefined && edit.html !== undefined;
-      if (edit.kind !== 'style' && edit.kind !== 'text' && edit.kind !== 'attr' && edit.kind !== 'class' && !jsxInsert) return refused.push({ index, reason: 'unsupported' });
-      const list = jsxByFile.get(ref.file) ?? [];
-      list.push({ index, line: ref.line, column: ref.column, edit: edit as JsxEdit['edit'] });
-      return jsxByFile.set(ref.file, list);
+      if (edit.kind === 'image' || edit.kind === 'block' || (edit.kind === 'insert' && !jsxInsert)) return refused.push({ index, reason: 'unsupported' });
+      const list = jsxByFile.get(file) ?? [];
+      list.push({ index, edit: edit as JsxFileEdit });
+      return jsxByFile.set(file, list);
     }
     if (edit.kind === 'class') return refused.push({ index, reason: 'unsupported' });
     if (edit.kind === 'insert' && edit.page !== undefined && /\.(?:jsx|tsx|js|ts)$/i.test(edit.page)) return refused.push({ index, reason: 'unsupported' });
@@ -653,13 +592,7 @@ export function applyDesignEditsToFiles(edits: readonly DesignEdit[], read: (pat
   for (const [file, list] of jsxByFile) {
     const text = textOf(file, list);
     if (text === undefined) continue;
-    const located: JsxEdit[] = [];
-    for (const e of list) {
-      const offset = offsetOf(text, e.line, e.column);
-      if (offset === -1 || text[offset] !== '<') refused.push({ index: e.index, reason: 'moved' });
-      else located.push({ index: e.index, offset, edit: e.edit });
-    }
-    const r = applyJsxEdits(text, located);
+    const r = applyJsxFile(file, text, list);
     applied.push(...r.applied);
     refused.push(...r.refused);
     if (r.applied.length) files.set(file, r.text);
@@ -843,10 +776,7 @@ export async function runDesignEdits(store: DesignEditStore, input: { id: string
   const marked = new Map<string, string>();
   const add = (file: string | undefined) => file && isSafeArtifactPath(file) && wanted.add(file);
   for (const e of input.edits) {
-    for (const src of refsOf(e)) {
-      const ref = parseSourceRef(src);
-      add(ref && 'line' in ref ? ref.file : fileOfRef(src));
-    }
+    for (const src of refsOf(e)) add(jsxFileOfRef(src) ?? fileOfRef(src));
     if (e.kind === 'insert') {
       add(e.page);
       if (e.block !== undefined) add(BLOCK_REF.exec(e.block)?.[1]);

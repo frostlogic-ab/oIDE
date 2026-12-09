@@ -22,6 +22,7 @@ import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
 import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
 import { AutopilotBar } from './AutopilotBar';
+import { LandingHoldBar } from './LandingHoldBar';
 import { approvalsAfterUserMove, filterCards, type CardApproval } from './boardModel';
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
@@ -312,6 +313,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           showStrip && (
             <ArtifactHeaderStrip label="Board status">
               {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} />}
+              {meta.projectId && <LandingHoldBar projectId={meta.projectId} />}
               {/* The Autopilot side keeps its width; this side takes what is left (basis 0), so its lines give way
                   first: the flow line, then the sync line. Sync now (and the flow icon) always keep their room. */}
               <div className={`flex-1 basis-0 flex items-center justify-end gap-2 ${hasSync ? (flowLine ? 'min-w-[128px]' : 'min-w-[96px]') : 'min-w-6'}`}>

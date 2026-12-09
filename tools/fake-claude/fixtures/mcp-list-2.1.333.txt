@@ -1,0 +1,10 @@
+Checking MCP server health…
+
+claude.ai Claude Docs: https://api.anthropic.com/v1/pages/mcp - ✔ Connected
+claude.ai Context7: https://mcp.context7.com/mcp - ✔ Connected
+plugin:context7:context7: https://mcp.context7.com/mcp?client=claude-code-plugin (HTTP) - ! Needs authentication
+plugin:Notion:notion: https://mcp.notion.com/mcp (HTTP) - ✔ Connected
+plugin:operations:gmail:  (HTTP) - - Not configured
+plugin:product-management:figma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication
+plugin:product-management:intercom: https://mcp.intercom.com/mcp (HTTP) - ! Needs authentication
+local-tools: C:/tools/run-mcp.cmd  - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
