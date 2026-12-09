@@ -228,6 +228,13 @@ const CONFLICT_SETTLE_MS = 2 * 60_000;
 const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
 export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
+/**
+ * Local landing: whether the main checkout may take Verified work (`localMainCheck`). `ff` on `main_behind`
+ * only: nothing else holds (clean, on the base branch, not ahead), so a fast-forward to `sha` is safe.
+ */
+export type LocalMainCheck =
+  | { ok: true; head: string }
+  | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail; ff?: { sha: string; upstream: string } };
 /** Landing: the worktree is no longer the verified one (or the agent went back to work) right before the commit. */
 export class LandingChanged extends Error {
   constructor() {
@@ -2410,8 +2417,11 @@ export class GitService {
    * Local landing: is the main checkout safe to merge Verified work into (and, with `push`, to push)? It
    * must be on `base`, with no local changes (tracked or untracked) and no merge, revert or cherry-pick in
    * progress. With push: an upstream, not behind it, and nothing unpushed (never a person's commits).
+   *
+   * `main_behind` with nothing else in the way (clean, on `base`, no merge in progress, not ahead: not diverged)
+   * names the upstream and its sha (`ff`): a fast-forward to it is safe (`fastForwardMain`).
    */
-  async localMainCheck(projectId: string, base: string, push: boolean): Promise<{ ok: true; head: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail }> {
+  async localMainCheck(projectId: string, base: string, push: boolean): Promise<LocalMainCheck> {
     const p = this.project(projectId);
     const git = new Git({ cwd: p.path });
     const env = { GIT_OPTIONAL_LOCKS: '0' };
@@ -2444,7 +2454,11 @@ export class GitService {
     if (dirty.length) return { ok: false, hold: 'main_dirty', detail: dirtyDetail() };
     if (push) {
       if (!st.upstream) return { ok: false, hold: 'no_upstream' };
-      if (st.behind > 0) return { ok: false, hold: 'main_behind' };
+      if (st.behind > 0) {
+        if (st.ahead > 0) return { ok: false, hold: 'main_behind' };
+        const sha = (await git.out(['rev-parse', '--verify', '--quiet', '@{upstream}^{commit}'], { env }).catch(() => '')).trim();
+        return { ok: false, hold: 'main_behind', ...(sha && /^[0-9a-f]{40,64}$/.test(sha) ? { ff: { sha, upstream: st.upstream.slice(0, 250) } } : {}) };
+      }
       if (st.ahead > 0) return { ok: false, hold: 'main_ahead' };
     }
     const head = await git.revParse('HEAD');
@@ -2511,6 +2525,32 @@ export class GitService {
       this.changed(a.projectId);
       return r;
     });
+  }
+
+  /**
+   * Local landing: fast-forward the main checkout to `sha`, its upstream as `localMainCheck` named it (`ff`), the
+   * way Sync › Pull does with `--ff-only` but without a fetch (exactly the commit that was looked at). Checked
+   * again first, one at a time with the queue's push: still clean, on `base`, no merge in progress, only behind,
+   * and the upstream still at `sha`. False (nothing done) when anything changed; throws when git refused.
+   */
+  fastForwardMain(projectId: string, base: string, sha: string): Promise<boolean> {
+    const p = this.project(projectId);
+    return this.serialPush(`main:${projectId}`, async () => {
+      const now = await this.localMainCheck(projectId, base, true);
+      if (now.ok || now.hold !== 'main_behind' || now.ff?.sha !== sha) return false;
+      try {
+        await new Git({ cwd: p.path }).run(['merge', '--ff-only', '--quiet', '--end-of-options', sha]);
+      } finally {
+        this.changed(projectId);
+      }
+      return true;
+    });
+  }
+
+  /** Local landing: the main checkout's HEAD (undefined when it cannot tell). */
+  async mainHead(projectId: string): Promise<string | undefined> {
+    const p = this.o.projects.get(projectId);
+    return p ? new Git({ cwd: p.path }).revParse('HEAD') : undefined;
   }
 
   /** Local landing: push the main checkout's branch to its upstream (never forced), one at a time per project. */

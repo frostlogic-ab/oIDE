@@ -448,3 +448,34 @@ exempting `.oide/artifacts/`), with a settings file.
   commit (the queue never commits, stashes or resets it).
 - Telemetry: `local_landing { outcome: blocked_uncommitted }` counts merges git refused over files oIDE left
   uncommitted; never file names.
+
+## Amendment (2026-12-09): holds oIDE can clear safely, it clears
+
+### Context
+Two reasons work stopped landing needed nobody's judgement, yet waited for a click or a restart. With "And push
+main", CI or a release PR pushed to `origin/main`: the main checkout was clean and only behind, step 1 said
+`main_behind`, and the queue held until a person ran Sync › Pull (a `pull --ff-only`). And an agent skipped after a
+merge git refused for a reason that clears (an `index.lock`, a Windows `EBUSY`) or a gate that did not start again
+with main merged in stayed skipped until its verified fingerprint changed, which nothing changed: the card waited
+for an app restart.
+
+### Decision
+- **Fast-forward a main that is only behind.** When step 1 would say `main_behind` and nothing else holds (clean by
+  the same rule, oIDE's own files included; on the base branch; no merge in progress; not ahead, so not diverged),
+  the queue fast-forwards the main checkout to the upstream sha it looked at (`git merge --ff-only <sha>`, checked
+  again under the project's push lock; no fetch), then looks again. At most once per upstream sha, never in a loop.
+  Info toast: "Pulled origin/main into main (fast-forward) so Verified work can land." Diverged, dirty or mid-merge
+  keeps holding as before; with push off `main_behind` never holds.
+- **Retry work skipped for a reason that clears.** A merge of main into the branch that failed with an error rather
+  than conflicts, a merge into main git refused without conflicts, or a gate that did not start (or stepped aside)
+  with main merged in is tried again once main's HEAD moves or after 15 minutes, at most 3 tries per (agent,
+  fingerprint), the first included. Failed tries are logged, not told; the last is told once: "oIDE tried 3 times to
+  land <title> and stopped: <last error>. Merge it from Review." Conflicts keep the 2026-12-09 rule above; Needs a
+  person and Won't do stay skipped until the work changes.
+
+### Consequences
+- A release PR or a lock file no longer stops the factory until someone notices. A fast-forward never makes a
+  commit and never touches a checkout with anything of a person's in it.
+- The person hears about a transient failure later (after the third try, up to about 30 minutes) instead of at once.
+- The retry count lives in memory: a restart starts it again (as the skip list always did).
+- Telemetry: `local_landing { outcome: fast_forwarded | retried }`.
