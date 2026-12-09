@@ -813,7 +813,10 @@ Telling the branch's failures from the base's is the gate's job, not the builder
 - **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
   the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
   old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a
-  release or stacked branch) records nothing. **The tip** is the newer of the local branch and
+  release or stacked branch) records nothing. When the base **is** the tip, its answer is recorded before
+  `compare` returns, so the hold exists by the time the gate publishes `base-failing` (Autopilot, turned on at
+  that moment, never starts a card in between); an older base asks the tip in the background, not awaited by
+  the gate, since that may run the checks again. **The tip** is the newer of the local branch and
   `origin/<branch>` when one contains the other (`tipOf`): a fix merged on GitHub counts once fetched,
   although the local `main` stays behind until someone pulls; a fix committed locally counts before it is
   pushed; when the two went apart, the record's own ref is the tip. After each background fetch round, and
