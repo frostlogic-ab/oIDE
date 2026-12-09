@@ -123,7 +123,9 @@ below; the board is the queue: Autopilot never adds a second queue in the superv
 <a id="account-pool-setting-and-picker-not-wired-yet"></a>
 
 `agents.autopilot.pool` and `agents.autopilot.pick` (local settings only) say which agent CLIs and Claude Code
-accounts Autopilot may start on and how it chooses one for each start (ADR 0039 amendment 2026-12-09).
+accounts Autopilot may start on and how it chooses one for each start (ADR 0039 amendment 2026-12-09). A person
+sets them in the readiness panel's **Accounts** station ([Setup](#setup-readiness)) or in Settings › Agents ›
+Autopilot › Accounts Autopilot uses (one shared picker).
 
 - `pool`: optional list of `{ provider, account? }` (`account` only for Claude Code: `default` or `acc-…`;
   Codex and Antigravity have one sign-in each), unique, at most `AUTOPILOT_POOL_MAX` (every Claude Code
@@ -432,13 +434,14 @@ in order, each with its state and the one action that fixes it:
 | Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
 | Landing | the project's How work lands (`landingModeOf`): Manual is `off` ("Manual: you open pull requests or merge by hand"); Pull request needs the gate not all off and `git.prAvailable` (gh and a remote); Merge into main needs the gate and declared checks, and says whether it pushes | Choose… (Settings › Projects › How work lands, on the project) / Declare checks… |
 | Merge | Merge into main: ready ("oIDE merges itself, no pull request to merge"). Else `agents.landing.autoMerge[project].on`, How work lands on Pull request, `git.autoMergeGuard` reports every base protected (or the person allowed merging without required checks) | Turn on… / Choose Pull request… (Settings › Projects › How work lands) |
+| Accounts | which CLIs and Claude Code accounts Autopilot starts on (`accountsStation`, from the settings, `useAccounts` usage and which of Codex and Antigravity main found). One sign-in only (the default Claude Code account, no Codex or Antigravity found): "Claude Code · Default: the only sign-in", no action. Several, on Spawn's default: "Spawn's default: Work (Claude Code). 3 sign-ins available". A pool: "Round robin over Work, Personal (Claude Code) and Codex" (or Least usage), a second line with each member's tightest usage % when known (and how many chosen sign-ins were skipped). `missing` when every member is signed out, or when the pool fell back to Spawn's default because its accounts were removed (Settings › Claude Code › Accounts) or its CLIs are no longer found; the line says which | Choose… opens the picker **inline** on the station (the one station that does not send the person elsewhere), with Edit in Settings |
 | Main CI | `git.mainCi`: watched (trusted, background fetch on, online, gh signed in) and green, or no run seen yet; `missing` when not watched (says why) or red (names the workflows; a second line says whether auto-merge waits); `off` without a git remote or with the background fetch off | Open the card (the main-is-failing card, when it is on this board) |
 | Limits | always: ceiling, starts per day, review limit | Edit… (Settings › Agents › Autopilot) |
 
 States: `ready`, `off` (an optional station the person left off: the reviewer, Landing, Merge; "Off: you
 merge by hand", counted as ready, never an error), `missing`, `waiting` (after an earlier station: an
 untrusted project's checks, cards without a queue) and `loading`. `readyCount` gives the header's
-**"Ready: 8 of 10"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
+**"Ready: 9 of 11"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
 project with a default board misses only its checks (and queued cards without criteria).
 
 The board shows the same gap where it is: a queued card without criteria carries a quiet **No criteria**
@@ -453,7 +456,18 @@ first-time dialog, whatever the answer; that dialog's text points at "Ready"); C
 (footer, "Autopilot readiness…"); the board's More actions menu. Open or closed is per screen
 (`useReadinessPanel`, a renderer store), so a trip to Settings keeps it.
 
-**Reads only.** No new switch: settings, trust and the board are live stores; checks, human
+**The Accounts picker** (`components/AutopilotPoolPicker.tsx`, also in Settings › Agents › Autopilot): a checkbox
+per Claude Code account (label, then "Claude Code · 42% used" or "signed out"), Codex and Antigravity (only those
+found), and a radio group How Autopilot picks: Spawn's default, Round robin, Least usage. With fewer than two
+checked the last two are disabled (unchecking down to one goes back to Spawn's default), and the last
+checked member is disabled ("At least one stays checked."). It shows the saved strategy as it is, like the
+station: when a pool lost members on its own (accounts removed, CLIs no longer found) down to one, Round robin
+or Least usage stays selected but disabled, with **Use Spawn's default**, which saves the one left and
+Spawn's default. So a Missing pool that fell back can always be cleared from the station or from Settings. Each change saves `{ agents: { autopilot: { pool, pick } } }`
+at once (local settings, so it survives a restart); the pool is in candidate order, the order round robin walks.
+Both places read the live settings store, so a change in one shows in the other without reopening.
+
+**Reads only**, but for the Accounts picker. No other switch: settings, trust and the board are live stores; checks, human
 paths, `git.prAvailable`, `git.autoMergeGuard` (only while auto-merge is on, as Settings reads it) and
 `git.mainCi` (what main's last look at the default branch's CI found; no `gh run` call) are read again
 when those change and on window focus. Nothing in the panel comes from an agent or a repository
@@ -560,7 +574,9 @@ jobs that produced no result are simply not reported as failures.
 per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
 files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
-`autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
+`autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` (`accounts` for the
+Accounts station's Choose…); from main `pool_saved { pick, size }` when the account pool or its strategy is
+saved (a count bucket, never which accounts or CLIs) ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.
 
 ## Flow numbers
@@ -635,6 +651,10 @@ pool, round robin and its wrap-around, least usage and its tie-breaks, the pool'
 accounts with Max running 1 (A then B, `accountId` absent for `default`), alternating with the pace, the cursor
 after a restart, least usage, a rate-limited and a signed-out member skipped, the whole pool holding (reason in
 the picker's order), a Codex member, `nextAccount`, the switch-on dialog; `Board.test.tsx` the lines.
+The Accounts station's states in `readiness.test.ts`; the inline picker in `Board.test.tsx` (two accounts and
+Least usage save the pool, the last member can't be unchecked, a removed account reads Missing and Use Spawn's
+default clears it) and in `Settings.test.tsx` (the same picker, a change from elsewhere showing at once, a pool
+reduced to one showing its saved strategy); `pool_saved` in `observers.test.ts`.
 Fix main on its own: the `Fix main on its own` cases in `autopilot.test.ts` (one card at the top of the queue, started
 past the hold while the others wait, past the daily cap and review limit but not Pause, an edited or forged card,
 the setting off, a failing fixer and no second one, landing and the next card, waiting for a person, main passing

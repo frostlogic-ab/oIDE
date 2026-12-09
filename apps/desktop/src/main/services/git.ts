@@ -225,6 +225,13 @@ const CONFLICT_SETTLE_MS = 2 * 60_000;
 const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
 export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
+/**
+ * Local landing: whether the main checkout may take Verified work (`localMainCheck`). `ff` on `main_behind`
+ * only: nothing else holds (clean, on the base branch, not ahead), so a fast-forward to `sha` is safe.
+ */
+export type LocalMainCheck =
+  | { ok: true; head: string }
+  | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail; ff?: { sha: string; upstream: string } };
 /** Landing: the worktree is no longer the verified one (or the agent went back to work) right before the commit. */
 export class LandingChanged extends Error {
   constructor() {
@@ -282,6 +289,21 @@ export type KeepCurrentOutcome = 'merged' | 'conflicts' | 'current' | 'behind' |
 
 /** What `onBaseConflict` answers: sent (true), for a person by design (false, `off`), or held for this reason. */
 export type BaseConflictSend = boolean | 'off' | BaseConflictHeldReason;
+
+/**
+ * The gate's pre-flight (`baseConflictPreflight`): whether HEAD is behind what the branch lands on, and whether
+ * merging that in would conflict (`git merge-tree`, nothing touched). `files` are the conflicted paths.
+ */
+export interface BaseConflictPreflight {
+  behind: boolean;
+  conflicts: boolean;
+  files: string[];
+  binary: string[];
+  submodules: string[];
+  /** What the branch lands on and the HEAD the prediction was made on (empty when not behind). */
+  target?: { ref: string; sha: string };
+  head?: string;
+}
 
 /**
  * Work that lands on its own (ADR 0038 amendment 2026-12-09): its project lands Verified work without a person
@@ -1446,11 +1468,12 @@ export class GitService {
     worktree: string,
     head: string,
     target: { ref: string; sha: string },
-    hooks: { still(): boolean },
+    hooks: { still(): boolean; ready?(now: AgentSummary): boolean },
   ): Promise<KeepCurrentOutcome | 'needs_agent'> {
     return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome | 'needs_agent'> => {
       const now = this.o.agents.get(a.id);
-      if (this.closed || !now || !this.waitingToLand(now) || !hooks.still() || !this.keepBothOn(now.projectId)) return 'skipped';
+      // The gate's pre-flight holds the agent itself (its own `ready`); keep-current wants it waiting to land.
+      if (this.closed || !now || !(hooks.ready ?? ((x: AgentSummary) => this.waitingToLand(x)))(now) || !hooks.still() || !this.keepBothOn(now.projectId)) return 'skipped';
       if ((await new Git({ cwd: worktree }).revParse('HEAD')) !== head || (await this.hasLocalChanges(worktree))) return 'skipped';
       const r = await this.mergeKeepingBoth(now, worktree, target.sha, target.ref);
       if (r.outcome === 'needs_agent') return 'needs_agent';
@@ -1463,6 +1486,55 @@ export class GitService {
       } catch {}
       return 'merged';
     });
+  }
+
+  // ---------------------------------------------------------------- gate pre-flight
+
+  /**
+   * The verification gate's pre-flight (verification.md, "Pre-flight"), read-only: is the agent's HEAD behind
+   * what its branch lands on (`landsOn`), and would merging that in conflict (`git merge-tree`, no checkout
+   * touched)? Undefined when there is nothing to look at (not a branch agent in a worktree of its own, an
+   * untrusted project, nothing it lands on). Throws when git cannot tell (an unknown ref, git older than 2.38):
+   * the gate then runs its checks as before.
+   */
+  async baseConflictPreflight(agentId: string): Promise<BaseConflictPreflight | undefined> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.branch || !a.worktreePath || !a.baseRef) return undefined;
+    const p = this.o.projects.get(a.projectId);
+    if (!p?.trusted || samePath(a.worktreePath, p.path) || !existsSync(a.worktreePath)) return undefined;
+    const target = await this.landsOn(a, p);
+    if (!target) return undefined;
+    const git = new Git({ cwd: a.worktreePath });
+    const head = await git.revParse('HEAD');
+    if (!head) throw new Error('HEAD could not be read');
+    const none = { conflicts: false, files: [], binary: [], submodules: [] };
+    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return { behind: false, ...none };
+    const f = await this.mergeTree(git, head, target.sha);
+    if (!f) throw new Error('git merge-tree could not predict the merge');
+    return { behind: true, ...f, files: f.files.slice(0, 1000), target: { ref: target.ref, sha: target.sha }, head };
+  }
+
+  /**
+   * The pre-flight predicted conflicts (`pf`): where every conflicted hunk only added lines on both sides and
+   * Resolve conflicts where both sides only added lines is on, keep both now (`keepBothInBranch`, in the agent's
+   * push queue, HEAD unchanged and nothing uncommitted): `kept_both`, and the gate runs its checks on the merged
+   * tree. Otherwise "Conflicts with main" (`baseConflict`) is set for the gate to send (`askToResolve`
+   * 'keep-current'): `needs_agent`. Nothing is sent here.
+   */
+  async preflightConflicts(agentId: string, pf: BaseConflictPreflight): Promise<'kept_both' | 'needs_agent'> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !pf.target || !pf.head) throw new Error('nothing to resolve');
+    const target = pf.target;
+    if (this.keepBothOn(a.projectId)) {
+      if (pf.binary.length || pf.submodules.length) this.trackKeepBoth('needs_agent', 0);
+      else {
+        const r = await this.keepBothInBranch(a, a.worktreePath, pf.head, target, { still: () => !this.closed, ready: (now) => !now.archived && KEEP_CURRENT_FROM.has(now.status) });
+        if (r === 'merged') return 'kept_both';
+      }
+    }
+    this.o.agents.setBaseConflict?.(agentId, { target: target.ref, targetSha: target.sha, files: pf.files.slice(0, 1000), binary: pf.binary, submodules: pf.submodules, at: Date.now() });
+    this.noteConflicts(a.projectId, pf.files, false);
+    return 'needs_agent';
   }
 
   /**
@@ -2364,8 +2436,11 @@ export class GitService {
    * Local landing: is the main checkout safe to merge Verified work into (and, with `push`, to push)? It
    * must be on `base`, with no local changes (tracked or untracked) and no merge, revert or cherry-pick in
    * progress. With push: an upstream, not behind it, and nothing unpushed (never a person's commits).
+   *
+   * `main_behind` with nothing else in the way (clean, on `base`, no merge in progress, not ahead: not diverged)
+   * names the upstream and its sha (`ff`): a fast-forward to it is safe (`fastForwardMain`).
    */
-  async localMainCheck(projectId: string, base: string, push: boolean): Promise<{ ok: true; head: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail }> {
+  async localMainCheck(projectId: string, base: string, push: boolean): Promise<LocalMainCheck> {
     const p = this.project(projectId);
     const git = new Git({ cwd: p.path });
     const env = { GIT_OPTIONAL_LOCKS: '0' };
@@ -2398,7 +2473,11 @@ export class GitService {
     if (dirty.length) return { ok: false, hold: 'main_dirty', detail: dirtyDetail() };
     if (push) {
       if (!st.upstream) return { ok: false, hold: 'no_upstream' };
-      if (st.behind > 0) return { ok: false, hold: 'main_behind' };
+      if (st.behind > 0) {
+        if (st.ahead > 0) return { ok: false, hold: 'main_behind' };
+        const sha = (await git.out(['rev-parse', '--verify', '--quiet', '@{upstream}^{commit}'], { env }).catch(() => '')).trim();
+        return { ok: false, hold: 'main_behind', ...(sha && /^[0-9a-f]{40,64}$/.test(sha) ? { ff: { sha, upstream: st.upstream.slice(0, 250) } } : {}) };
+      }
       if (st.ahead > 0) return { ok: false, hold: 'main_ahead' };
     }
     const head = await git.revParse('HEAD');
@@ -2465,6 +2544,32 @@ export class GitService {
       this.changed(a.projectId);
       return r;
     });
+  }
+
+  /**
+   * Local landing: fast-forward the main checkout to `sha`, its upstream as `localMainCheck` named it (`ff`), the
+   * way Sync › Pull does with `--ff-only` but without a fetch (exactly the commit that was looked at). Checked
+   * again first, one at a time with the queue's push: still clean, on `base`, no merge in progress, only behind,
+   * and the upstream still at `sha`. False (nothing done) when anything changed; throws when git refused.
+   */
+  fastForwardMain(projectId: string, base: string, sha: string): Promise<boolean> {
+    const p = this.project(projectId);
+    return this.serialPush(`main:${projectId}`, async () => {
+      const now = await this.localMainCheck(projectId, base, true);
+      if (now.ok || now.hold !== 'main_behind' || now.ff?.sha !== sha) return false;
+      try {
+        await new Git({ cwd: p.path }).run(['merge', '--ff-only', '--quiet', '--end-of-options', sha]);
+      } finally {
+        this.changed(projectId);
+      }
+      return true;
+    });
+  }
+
+  /** Local landing: the main checkout's HEAD (undefined when it cannot tell). */
+  async mainHead(projectId: string): Promise<string | undefined> {
+    const p = this.o.projects.get(projectId);
+    return p ? new Git({ cwd: p.path }).revParse('HEAD') : undefined;
   }
 
   /** Local landing: push the main checkout's branch to its upstream (never forced), one at a time per project. */

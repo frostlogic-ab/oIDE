@@ -1,12 +1,15 @@
 /**
  * Autopilot readiness (wiki autopilot.md › Setup): one panel per board listing the stations of the line
- * (Project, Board, Cards, Checks, Gate, Human paths, Landing, Merge, Main CI, Limits), each with its state and the
- * one action that fixes it. Opened from the header's "Ready: 7 of 9", from the Autopilot switch (when
+ * (Project, Board, Cards, Checks, Gate, Human paths, Landing, Merge, Main CI, Accounts, Limits), each with its state
+ * and the one action that fixes it. Opened from the header's "Ready: 7 of 9", from the Autopilot switch (when
  * something is missing), and from Columns and properties.
  *
  * It reads existing IPC only and adds no switch: every action opens the place a person already changes it
- * (Settings, Columns and properties, the card), except Accept for the project's checks, which asks main
- * (main confirms in a native dialog). Nothing here is read from a repository file or an agent: the panel
+ * (Settings, Columns and properties, the card), with two exceptions. Accept for the project's checks asks
+ * main (main confirms in a native dialog). Accounts' Choose… opens the account pool picker inline (which
+ * CLIs and Claude Code accounts Autopilot starts on, Spawn's default, round robin or least usage), the same
+ * component as Settings › Agents › Autopilot, saving to the same local settings, so the choice is made where
+ * the person checks readiness. Nothing here is read from a repository file or an agent: the panel
  * is open or closed on this screen only, and its states come from the person's local settings, trust and
  * the checks they accepted.
  *
@@ -16,9 +19,11 @@
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { landingModeOf, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { AutopilotPoolPicker } from '../../../components/AutopilotPoolPicker';
 import { Icon, IconButton, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
+import { usePoolInfo } from '../../../lib/autopilotPool';
 import { PANELS } from '../../../lib/panels';
 import { trackReadinessAction } from '../../../lib/telemetry';
 import { useProjects } from '../../../stores/projects';
@@ -54,6 +59,7 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   const landingOn = !!projectId && !!settings && landingModeOf(settings, projectId) === 'pull_request';
   const mergeOn = !!projectId && settings?.agents.landing.autoMerge[projectId]?.on === true;
   const globalPaths = settings?.permissions.humanPaths;
+  const { usage, codex, antigravity, now } = usePoolInfo();
 
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((n) => n + 1), []);
@@ -101,8 +107,8 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   }, [projectId, trusted, tick]);
 
   const stations = useMemo(
-    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi }) : []),
-    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi],
+    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool: { usage, codex, antigravity, now } }) : []),
+    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, usage, codex, antigravity, now],
   );
   return { stations, refresh };
 }
@@ -158,6 +164,7 @@ const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; a
   gate: { section: 'agents', anchor: 'verify' },
   landing: { section: 'projects', anchor: 'landing', withProject: true },
   limits: { section: 'agents', anchor: 'autopilot' },
+  accounts: { section: 'agents', anchor: 'autopilot' },
   'human-paths': { section: 'perms', anchor: 'human-paths', withProject: true },
 };
 
@@ -193,11 +200,16 @@ export function ReadinessPanel({
 }) {
   const headingId = useId();
   const [busy, setBusy] = useState(false);
+  // Accounts' Choose… opens the pool picker on the station itself, not in Settings.
+  const [poolOpen, setPoolOpen] = useState(false);
+  const settings = useSettings((s) => s.settings);
+  const poolInfo = usePoolInfo();
   const { ready, total } = readyCount(stations);
   const run = async (station: Station, a: ReadinessAction) => {
     trackReadinessAction(station.id);
     if (a.kind === 'roles') return onOpenRoles();
     if (a.kind === 'card') return onOpenCard(a.cardId);
+    if (a.kind === 'accounts') return setPoolOpen((o) => !o);
     if (a.kind === 'accept-checks') {
       if (!meta.projectId) return;
       setBusy(true);
@@ -254,10 +266,23 @@ export function ReadinessPanel({
                       type="button"
                       disabled={busy && s.action.do.kind === 'accept-checks'}
                       onClick={() => void run(s, s.action!.do)}
+                      {...(s.action.do.kind === 'accounts' ? { 'aria-expanded': poolOpen, 'aria-controls': `${headingId}-pool` } : {})}
                       className="self-start mt-0.5 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] disabled:opacity-50"
                     >
-                      {s.action.label}
+                      {s.action.do.kind === 'accounts' && poolOpen ? 'Done' : s.action.label}
                     </button>
+                  )}
+                  {s.action?.do.kind === 'accounts' && poolOpen && settings && (
+                    <div id={`${headingId}-pool`} className="mt-1.5 p-3 rounded-lg border border-line bg-card flex flex-col gap-3">
+                      <AutopilotPoolPicker settings={settings} info={poolInfo} />
+                      <button
+                        type="button"
+                        onClick={() => openSettingsFor(meta.id, meta.projectId, 'accounts')}
+                        className="self-start bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px]"
+                      >
+                        Edit in Settings
+                      </button>
+                    </div>
                   )}
                 </div>
               </li>

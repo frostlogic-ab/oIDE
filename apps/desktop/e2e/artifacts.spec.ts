@@ -369,7 +369,20 @@ test('point and comment: pick an element in the design preview and queue the com
   await viewer.getByRole('button', { name: 'Comment' }).click();
   await expect(viewer.getByRole('button', { name: 'Comment' })).toHaveAttribute('aria-pressed', 'true');
   // The served picker (oide-artifact://…/__oide/picker.js) reports the clicked element to the screen.
-  await frame.getByRole('heading', { name: 'Pricing that scales' }).click();
+  // Its two steps are waited for apart, so a failure says which one broke. 1: the frame's page is in
+  // pick mode (the picker shows a crosshair).
+  const heading = frame.getByRole('heading', { name: 'Pricing that scales' });
+  await expect(frame.locator('html')).toHaveCSS('cursor', 'crosshair');
+  // 2: the pointer reaches that page: hovering the heading draws the picker's outline. On the ubuntu
+  // and windows runners, a pointer sent into a design frame just opened after the earlier tests
+  // sometimes never reached its page (no outline, so no pick); the retry, in a fresh app, passed. So
+  // the hover is tried again until the outline shows. The click then has to pick.
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await heading.hover();
+    await expect(frame.locator('[data-oide-picker]').first()).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  await heading.click();
   const box = page.getByLabel('What should change here?');
   await expect(box).toBeVisible();
   await expect(page.getByText('Pricing that scales', { exact: false }).first()).toBeVisible();
@@ -486,8 +499,10 @@ test('Styles: changing --accent recolours every page of a multi-page design afte
   // Live in the frame before anything is saved.
   await expect.poll(() => colour('Home page')).toBe('rgb(242, 192, 120)');
   await page.screenshot({ path: join(shots, 'artifact-styles-edit.png') });
-  await styles.getByRole('button', { name: 'Save' }).click();
-  await expect(styles.getByRole('button', { name: 'Save' })).toBeHidden();
+  // The variable changes' strip (Discard / Save) sits at the foot of the Design panel, whatever is selected.
+  const saveVars = page.getByRole('complementary', { name: 'Design' }).getByRole('button', { name: 'Save variable changes' });
+  await saveVars.click();
+  await expect(saveVars).toBeHidden();
   await expect(page.getByText(/Saved E2E styled site as v3/)).toBeVisible();
 
   // After Save the frame reloads from the saved files: both pages read the new value.
@@ -561,7 +576,7 @@ test("Design panel: a heading's size and colour, changed by hand and saved with 
   await expect(viewer.getByRole('combobox', { name: 'To' })).toContainText('edited in the Design panel: 2 changes');
   // The changed line, on the modified side (Monaco writes spaces as U+00A0 and adds a colour swatch: whitespace normalised).
   await expect
-    .poll(async () => ((await viewer.locator('.editor.modified .view-lines').first().textContent()) ?? '').replace(/\s+/g, ' '), { timeout: 20_000 })
+    .poll(async () => ((await viewer.locator('.editor.modified .view-lines:not(.line-delete)').first().textContent()) ?? '').replace(/\s+/g, ' '), { timeout: 20_000 })
     .toContain('<h1 style="margin: 0; font-size: 40px; color: #1E2430;">');
   await page.screenshot({ path: join(shots, 'artifact-design-direct-edits-compare.png') });
 });
