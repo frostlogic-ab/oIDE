@@ -317,14 +317,17 @@ interface PageEvent {
 interface PageElement {
   getAttribute(name: string): string | null;
   dispatchEvent(e: PageEvent): boolean;
+  addEventListener(type: string, fn: () => void): void;
+  appendChild(el: PageElement): PageElement;
   textContent: string | null;
+  id: string;
 }
 /** The slice of a jsdom window these tests use (main's tsconfig has no DOM lib, and jsdom no types). */
 interface PageWindow {
   eval(src: string): void;
   dispatchEvent(e: PageEvent): boolean;
-  document: { querySelector(s: string): PageElement | null; querySelectorAll(s: string): ArrayLike<PageElement>; body: PageElement };
-  HTMLElement: { prototype: { getBoundingClientRect: (this: PageElement) => object } };
+  document: { querySelector(s: string): PageElement | null; querySelectorAll(s: string): ArrayLike<PageElement>; createElement(tag: string): PageElement; body: PageElement };
+  HTMLElement: { prototype: { getBoundingClientRect: (this: PageElement) => object; scrollIntoView?: () => void } };
   Event: new (type: string) => PageEvent;
   MouseEvent: new (type: string, init: object) => PageEvent;
   KeyboardEvent: new (type: string, init: object) => PageEvent;
@@ -944,5 +947,58 @@ describe('preview drafts (live preview of unsaved edits)', () => {
   it('builds the draft preview URL under the prefix', () => {
     expect(previewUrlOf(metas.r1!, { draft: true })).toBe(`oide-artifact://r1/${DRAFT_PREFIX}index.html`);
     expect(previewUrlOf(metas.h1!)).toBe('oide-artifact://h1/index.html');
+  });
+});
+
+describe('picker: comment markers link both ways, lost pins reported', () => {
+  it('reports the pins it could not place only once the page settled, and a click on a marker posts its number', () => {
+    vi.useFakeTimers();
+    try {
+      const p = pickerPage(PAGE);
+      p.send({ type: 'oide-pins', pins: [{ n: 1, selector: 'main > h2' }, { n: 2, selector: '#gone' }, { n: 1.5, selector: 'p' }, { n: 3, selector: 7 }] });
+      // Still loading (a React design may not have rendered yet): nothing is called lost.
+      expect(p.of('oide-pins-placed')).toEqual([]);
+      p.win.dispatchEvent(new p.win.Event('load'));
+      vi.advanceTimersByTime(300);
+      const placed = p.last('oide-pins-placed');
+      expect(placed).toMatchObject({ type: 'oide-pins-placed', missing: [2] });
+      expect(PreviewPickerMessage.safeParse(placed).success).toBe(true);
+      // Drawn again after it settled (new pins): reported at once.
+      p.send({ type: 'oide-pins', pins: [{ n: 1, selector: 'main > h2' }] });
+      expect(p.last('oide-pins-placed')).toMatchObject({ missing: [] });
+
+      // The marker's number takes the click (and keeps it from the page); no tool needs to be on.
+      const badge = Array.from(p.doc.querySelectorAll('[data-oide-picker]')).find((el) => el.textContent === '1')!;
+      expect(badge).toBeTruthy();
+      const pageClick = vi.fn();
+      p.doc.body.addEventListener('click', pageClick);
+      badge.dispatchEvent(new p.win.MouseEvent('click', { bubbles: true, cancelable: true }));
+      const clicked = p.last('oide-pin-clicked');
+      expect(clicked).toMatchObject({ type: 'oide-pin-clicked', n: 1 });
+      expect(PreviewPickerMessage.safeParse(clicked).success).toBe(true);
+      expect(pageClick).not.toHaveBeenCalled();
+      expect(p.of('oide-picked')).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('outlines an element asked for before the page settled once it is there', () => {
+    vi.useFakeTimers();
+    try {
+      const p = pickerPage(PAGE);
+      const scrolled = vi.fn();
+      p.win.HTMLElement.prototype.scrollIntoView = scrolled;
+      p.send({ type: 'oide-highlight', selector: '#later' });
+      expect(scrolled).not.toHaveBeenCalled();
+      const later = p.doc.createElement('section');
+      later.id = 'later';
+      p.doc.body.appendChild(later);
+      p.win.dispatchEvent(new p.win.Event('load'));
+      vi.advanceTimersByTime(300);
+      expect(scrolled).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

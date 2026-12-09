@@ -1,7 +1,9 @@
 /**
  * A design's Plan the build… (screen-artifacts.md › Plan the build): one click from a design to the
  * Plan with an agent dialog of a board of the design's project, with the design as an Artifact context
- * chip and a goal to build it filled in (both editable). The planning agent's brief asks it to link the
+ * chip and a goal to build it filled in (both editable). Changes since (Board/designSince.ts) starts at
+ * the version the design was last planned from, so planning it again plans only what changed; the goal
+ * then reads "Update the build of the design … to its v<to>" until the person edits it. The planning agent's brief asks it to link the
  * design on every card that builds part of it (`boardPlanBrief`), so the builders get it as context.
  *
  * In the open view's header (and its More actions) and in the details pane. A board select when the
@@ -19,10 +21,19 @@ import { toast } from '../../stores/ui';
 import { PlanDialog } from './Board/PlanDialog';
 import { useArtifactFeedback } from './feedbackStore';
 
-/** The goal Plan the build… opens with. */
-export function planBuildGoal(title: string): string {
+/**
+ * The goal Plan the build… opens with: build the whole design, or (with a Changes since version, from
+ * < to) update the build to the design's current version.
+ */
+export function planBuildGoal(title: string, since?: { from: number; to: number }): string {
+  if (since && since.from < since.to)
+    return `Update the build of the design ${title} to its v${since.to}: plan every change since v${since.from} into cards, each linking the design.`;
   return `Build the design ${title} in this project: split it into cards a builder can finish, each linking the design.`;
 }
+
+/** The dialog's goal for a design's Changes since (`PlanDialog.designGoal`). */
+const designGoal = (d: { title: string; version: number; since: number | null }) =>
+  planBuildGoal(d.title, d.since === null ? undefined : { from: d.since, to: d.version });
 
 /** The title of the board New board creates. */
 export const PLAN_BUILD_NEW_BOARD = 'Backlog';
@@ -116,6 +127,7 @@ function PlanBuildDialog({ design, boards, initialBoardId, onClose }: { design: 
   const [boardId, setBoardId] = useState(initialBoardId);
   const [loaded, setLoaded] = useState<{ meta: ArtifactMeta; board: KanbanBoard } | null>(null);
   const [goal] = useState(() => planBuildGoal(design.title));
+  // The goal follows Changes since (the default: the version the design was last planned from) until edited.
   const [context] = useState<ContextChip[]>(() => [{ kind: 'artifact', id: design.id, title: design.title }]);
   const close = useRef(onClose);
   close.current = onClose;
@@ -174,6 +186,7 @@ function PlanBuildDialog({ design, boards, initialBoardId, onClose }: { design: 
       board={loaded.board}
       source="design"
       initialGoal={goal}
+      designGoal={designGoal}
       initialContext={context}
       boardField={boardField}
       onClose={onClose}

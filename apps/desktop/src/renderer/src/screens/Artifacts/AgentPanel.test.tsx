@@ -3024,3 +3024,164 @@ describe('Insert tools and Assets (designs)', () => {
     expect(calls('artifacts.applyDesignEdits')[0]).toEqual({ id: 'a-site', baseVersion: 3, edits: [{ kind: 'insert', newId: 'n1', html: '<img src="img/My logo.png" alt="">', page: 'index.html' }] });
   });
 });
+
+describe('Pins linked both ways (tray and preview)', () => {
+  const pin = (extra: Partial<ArtifactPin> = {}): ArtifactPin => ({ id: 'p1', n: 1, page: 'index.html', selector: 'main > h2', tag: 'h2', text: 'Pricing that scales', comment: 'Tighter spacing.', checked: true, ...extra });
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  /** The preview's frame, ready (its picker said so), with a spy on what goes to it. */
+  async function readyFrame(viewer: HTMLElement) {
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    post({ type: 'oide-picker-ready', page: 'index.html' }, frame.contentWindow);
+    return { frame, toFrame };
+  }
+
+  it('a tray row outlines and scrolls to its element (from Code too); a marker clicked opens its comment in the tray', async () => {
+    withAgent();
+    storedPins['a-site'] = [pin(), pin({ id: 'p2', n: 2, selector: 'main > p', comment: 'Darker footer.', checked: false, sent: { version: 3, agentId: 'ag-art', at: now } })];
+    const viewer = await open(/Pricing page/);
+    const tray = await within(panel()).findByRole('region', { name: 'Feedback' });
+    const { frame, toFrame } = await readyFrame(viewer);
+    fireEvent.click(within(tray).getByRole('button', { name: /^Show comment 1 in the preview/ }));
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: 'main > h2' }, '*'));
+
+    // A marker in the frame: its row opens (its Sent group expands) and takes focus.
+    const sentGroup = within(tray).getByRole('button', { name: /Sent · v3/ });
+    expect(sentGroup.getAttribute('aria-expanded')).toBe('false');
+    post({ type: 'oide-pin-clicked', n: 2, page: 'index.html' }, window);
+    expect(sentGroup.getAttribute('aria-expanded')).toBe('false');
+    post({ type: 'oide-pin-clicked', n: 2, page: 'index.html' }, frame.contentWindow);
+    await waitFor(() => expect(sentGroup.getAttribute('aria-expanded')).toBe('true'));
+    const row = within(tray).getByText('Darker footer.').closest('li')!;
+    await waitFor(() => expect(document.activeElement).toBe(row));
+
+    // From Code: the row brings the Preview back and outlines the element once the page is ready.
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+    fireEvent.click(within(tray).getByRole('button', { name: /^Show comment 1 in the preview/ }));
+    await waitFor(() => expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true'));
+    const again = await readyFrame(viewer);
+    await waitFor(() => expect(again.toFrame).toHaveBeenCalledWith({ type: 'oide-highlight', selector: 'main > h2' }, '*'));
+  });
+
+  it('flags a pin whose element is gone on this version; Re-pin moves it to the next element picked', async () => {
+    storedPins['a-site'] = [pin(), pin({ id: 'p2', n: 2, selector: 'main > p', comment: 'Darker footer.' })];
+    const viewer = await open(/Pricing page/);
+    const tray = await within(panel()).findByRole('region', { name: 'Feedback' });
+    const { frame, toFrame } = await readyFrame(viewer);
+    post({ type: 'oide-pins-placed', page: 'index.html', missing: [1] }, window);
+    expect(within(tray).queryByText('Element not found on this version.')).toBeNull();
+    post({ type: 'oide-pins-placed', page: 'index.html', missing: [1] }, frame.contentWindow);
+    expect(within(tray).getAllByText('Element not found on this version.')).toHaveLength(1);
+    expect(within(tray).getByRole('button', { name: 'Remove comment 1 (element not found)' })).toBeTruthy();
+
+    fireEvent.click(within(tray).getByRole('button', { name: 'Re-pin comment 1' }));
+    const comment = within(viewer).getByRole('button', { name: 'Comment' });
+    await waitFor(() => expect(comment.getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-pick-mode', on: true }, '*'));
+    expect(within(viewer).getByText('Click the element comment 1 should point at now. Esc cancels.')).toBeTruthy();
+    post({ type: 'oide-picked', selector: 'main > h3.title', tag: 'h3', text: 'Plans', page: 'index.html', rect: { x: 0, y: 0, w: 10, h: 10 }, viewport: { w: 1000, h: 700 } }, frame.contentWindow);
+    // No form: the pin moved, kept its number and comment, and is no longer flagged.
+    expect(within(viewer).queryByRole('dialog', { name: 'Comment on the preview' })).toBeNull();
+    expect(comment.getAttribute('aria-pressed')).toBe('false');
+    expect(useArtifactFeedback.getState().pins['a-site']?.[0]).toMatchObject({ id: 'p1', n: 1, selector: 'main > h3.title', tag: 'h3', text: 'Plans', comment: 'Tighter spacing.' });
+    expect(within(tray).queryByText('Element not found on this version.')).toBeNull();
+    await waitFor(() => expect(storedPins['a-site']?.[0]?.selector).toBe('main > h3.title'));
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_pin_review', props: { kind: 'design', action: 'repin' } });
+  });
+
+  it('an addressed pin opens the before/after Compare (Visual on a design), and Resolve all resolves the group', async () => {
+    withAgent();
+    arts['a-site']!.meta = meta('a-site', 'Pricing page', 'design', { version: 4 });
+    versions = [
+      { version: 4, ts: now, author: 'agent:ag-art' },
+      { version: 3, ts: now - 60_000, author: 'user' },
+    ];
+    const sent = { version: 3, agentId: 'ag-art', at: now - 30_000 };
+    storedPins['a-site'] = [pin({ checked: false, sent }), pin({ id: 'p2', n: 2, comment: 'Darker footer.', checked: false, sent })];
+    const viewer = await open(/Pricing page/);
+    const tray = await within(panel()).findByRole('region', { name: 'Feedback' });
+    fireEvent.click(within(tray).getByRole('button', { name: 'See what changed for comment 1: v3 to v4' }));
+    const as = await within(viewer).findByRole('radiogroup', { name: 'Compare as' }, { timeout: 5000 });
+    expect(within(as).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(within(viewer).getByTitle('Preview of Pricing page, v3').getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/3/index.html'));
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_pin_review', props: { kind: 'design', action: 'compare' } });
+
+    fireEvent.click(within(tray).getByRole('button', { name: 'Resolve all' }));
+    expect(within(tray).queryByText(/Addressed in/)).toBeNull();
+    expect(within(tray).getByRole('button', { name: 'Show 2 resolved' })).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_pin_review', props: { kind: 'design', action: 'resolve_all' } });
+  });
+});
+
+describe('Design check list: Esc and Check again', () => {
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const result = (id: number) => ({ type: 'oide-check-result', id, page: 'index.html', findings: [{ rule: 'alt', selector: 'img', tag: 'img', text: '' }], truncated: false, viewport: { w: 1024, h: 700 } });
+  async function startCheck() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const button = within(viewer).getByRole('button', { name: 'Check' }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-check', id: 1 }, '*'));
+    return { viewer, frame, toFrame };
+  }
+
+  it('Esc closes the list and never leaves the artifact', async () => {
+    const { viewer, frame } = await startCheck();
+    const detach = keymap.attach(window);
+    try {
+      post(result(1), frame.contentWindow);
+      expect(within(viewer).getByRole('region', { name: 'Design check' })).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(within(viewer).queryByRole('region', { name: 'Design check' })).toBeNull();
+      expect(screen.getByRole('region', { name: /\(open\)/ })).toBe(viewer);
+    } finally {
+      detach();
+    }
+  });
+
+  it('Check again runs the checks once more with a new id; an answer to the old one is ignored', async () => {
+    const { viewer, frame, toFrame } = await startCheck();
+    post(result(1), frame.contentWindow);
+    const list = within(viewer).getByRole('region', { name: 'Design check' });
+    fireEvent.click(within(list).getByRole('button', { name: 'Check again' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-check', id: 2 }, '*');
+    expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+    post(result(1), frame.contentWindow);
+    expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+    post(result(2), frame.contentWindow);
+    expect(within(list).getByText('1 problem found at 1024 px.')).toBeTruthy();
+  });
+
+  it('after a timeout, Reload and check again loads the preview again and checks once its picker is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { viewer, toFrame } = await startCheck();
+      act(() => void vi.advanceTimersByTime(5000));
+      const list = within(viewer).getByRole('region', { name: 'Design check' });
+      expect(within(list).getByText('The preview did not answer.')).toBeTruthy();
+      toFrame.mockClear();
+      fireEvent.click(within(list).getByRole('button', { name: 'Reload and check again' }));
+      expect(within(list).getByText('Checking the preview…')).toBeTruthy();
+      // Nothing is asked of the old page: the check goes once the reloaded page's picker is ready.
+      expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-check' }), '*');
+      const reloaded = viewer.querySelector('iframe')!;
+      const toReloaded = vi.spyOn(reloaded.contentWindow!, 'postMessage');
+      post({ type: 'oide-picker-ready', page: 'index.html' }, reloaded.contentWindow);
+      expect(toReloaded).toHaveBeenCalledWith({ type: 'oide-check', id: 2 }, '*');
+      post(result(2), reloaded.contentWindow);
+      expect(within(list).getByText('1 problem found at 1024 px.')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

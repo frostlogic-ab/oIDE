@@ -1115,6 +1115,17 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewCheckResult,
   /** Esc pressed inside the frame while picking, or while selecting with nothing selected: the tool goes off. */
   z.object({ type: z.literal('oide-pick-cancel') }),
+  /** A comment marker's number clicked in the frame: open that comment in the Feedback tray. */
+  z.object({ type: z.literal('oide-pin-clicked'), n: z.number().int().min(1).max(1_000_000), page: z.string().max(500).default('') }),
+  /**
+   * The pins drawn once the page settled: `missing` are the numbers whose selector found no element
+   * on this page (the tray flags them "element not found on this version").
+   */
+  z.object({
+    type: z.literal('oide-pins-placed'),
+    page: z.string().max(500).default(''),
+    missing: z.array(z.number().int().min(1).max(1_000_000)).max(100),
+  }),
   /**
    * Select: the selection (one element or several) was cleared and the tool stays on: Esc with a
    * selection, a click on the empty page, or the parent's `{ type: 'oide-select-clear' }`.

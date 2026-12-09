@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type OideBridge } from '@oide/protocol';
+import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignPlanned, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -41,6 +41,9 @@ const list = [
 
 /** A kanban board's content (the default board when unset). */
 let boardContent: string | null = null;
+/** Plan the build's Changes since: the design's current version and kept versions, and its last plan (per test). */
+let designHistory: { version: number; versions: ArtifactVersion[] } | null = null;
+let designPlanned: DesignPlanned | null = null;
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   switch (command) {
@@ -50,6 +53,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return { 'a-design': [ArtifactUse.parse({ artifactId: 'a-design', agentId: 'ag1', op: 'read', ts: now }), ArtifactUse.parse({ artifactId: 'a-design', agentId: 'ag2', op: 'read', ts: now })] };
     case 'artifacts.get': {
       const m = list.find((a) => a.id === (input as { id: string }).id)!;
+      if (m.id === 'a-design' && designHistory) return { meta: { ...m, version: designHistory.version }, content: '<p>hi</p>', uses: [], versions: designHistory.versions };
       const content = m.kind === 'doc' ? '# Retry\n\n<script>alert(1)</script>Backoff' : m.kind === 'whiteboard' ? '{"elements":[]}' : m.kind === 'board' ? (boardContent ?? serializeBoard(defaultBoard())) : '<p>hi</p>';
       return { meta: m, content, uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
     }
@@ -61,6 +65,12 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       const m = meta('b-created', i.title, i.kind, i.projectId, { entry: 'board.json' });
       list.push(m);
       return m;
+    }
+    case 'artifacts.designPlanned':
+      return designPlanned;
+    case 'artifacts.designChanges': {
+      const { from, to } = input as { from: number; to: number };
+      return { from, to, versions: to - from, files: from === 3 ? 4 : 2, added: 10, removed: 2, text: '', cut: false };
     }
     case 'artifacts.planBoard':
       return agent('planner', 'running', { title: 'Plan: Build the design', artifactId: (input as { id: string }).id, boardPlan: true, workIn: 'artifact-folder' });
@@ -349,6 +359,127 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
   const goal = 'Build the design Main window v2 in this project: split it into cards a builder can finish, each linking the design.';
   afterEach(() => {
     list.splice(3);
+    designHistory = null;
+    designPlanned = null;
+    boardContent = null;
+  });
+  const hour = 3_600_000;
+  /** v1..v9, v<n> saved (10 - n) hours ago; v3 and v7 with a note. */
+  const nine = () => ({
+    version: 9,
+    versions: Array.from({ length: 9 }, (_, i) => ({ version: i + 1, ts: now - (9 - i) * hour, author: 'user', ...(i + 1 === 3 ? { note: 'Header and sidebar' } : i + 1 === 7 ? { note: 'Dark footer' } : {}) })).reverse(),
+  });
+  const update = (from: number) => `Update the build of the design Main window v2 to its v9: plan every change since v${from} into cards, each linking the design.`;
+  async function openPlan() {
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const plan = await screen.findByRole('button', { name: 'Plan the build…' });
+    await waitFor(() => expect((plan as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(plan);
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    const since = (await within(dialog).findByLabelText('Changes since')) as HTMLSelectElement;
+    const goalOf = () => (within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value;
+    return { dialog, since, goalOf };
+  }
+
+  it('Changes since starts at the version the design was last planned from, with the counts; another version updates both and Start sends it', async () => {
+    list.push(boards[1]!);
+    designHistory = nine();
+    designPlanned = { version: 3, boardId: 'b-new', at: now - 7 * hour };
+    const { dialog, since, goalOf } = await openPlan();
+    await waitFor(() => expect(since.value).toBe('3'));
+    // Nothing, then every earlier version newest first; the default says why.
+    const labels = [...since.options].map((o) => o.textContent);
+    expect(labels).toHaveLength(9);
+    expect(labels[0]).toBe('Nothing: plan the whole design');
+    expect(labels[1]).toMatch(/^v8 · /);
+    expect(labels[2]).toMatch(/^v7 · Dark footer · /);
+    expect(labels[7]).toMatch(/^v2 · /);
+    expect(since.selectedOptions[0]!.textContent).toMatch(/^v3 · Header and sidebar · .+ \(last planned .+\)$/);
+    expect(await within(dialog).findByText('6 versions, 4 files changed')).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('artifacts.designChanges', { id: 'a-design', from: 3, to: 9 });
+    expect(goalOf()).toBe(update(3));
+
+    fireEvent.change(since, { target: { value: '7' } });
+    expect(await within(dialog).findByText('2 versions, 2 files changed')).toBeTruthy();
+    expect(goalOf()).toBe(update(7));
+    fireEvent.change(since, { target: { value: 'nothing' } });
+    expect(within(dialog).getByText('The planner gets the whole design (v9).')).toBeTruthy();
+    expect(goalOf()).toBe(goal);
+    fireEvent.change(since, { target: { value: '5' } });
+    await within(dialog).findByText('4 versions, 2 files changed');
+    expect(goalOf()).toBe(update(5));
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
+        id: 'b-new',
+        goal: update(5),
+        context: [{ kind: 'artifact', id: 'a-design', title: 'Main window v2' }],
+        source: 'design',
+        designSince: [{ id: 'a-design', version: 5 }],
+        designSinceChoice: 'picked_version',
+      }),
+    );
+  });
+
+  it("leaves a goal the person edited alone, and sends no designSince for Nothing", async () => {
+    list.push(boards[1]!);
+    designHistory = nine();
+    designPlanned = { version: 3, boardId: 'b-new', at: now - 7 * hour };
+    const { dialog, since, goalOf } = await openPlan();
+    await waitFor(() => expect(goalOf()).toBe(update(3)));
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Only the footer.' } });
+    fireEvent.change(since, { target: { value: 'nothing' } });
+    expect(goalOf()).toBe('Only the footer.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
+        id: 'b-new',
+        goal: 'Only the footer.',
+        context: [{ kind: 'artifact', id: 'a-design', title: 'Main window v2' }],
+        source: 'design',
+        designSinceChoice: 'picked_whole',
+      }),
+    );
+  });
+
+  it("without a recorded plan, starts at the design's version when the board's newest card linking it was made", async () => {
+    list.push(boards[1]!);
+    designHistory = nine();
+    const added = applyBoardOps(
+      defaultBoard(),
+      [
+        { op: 'add_card', title: 'Header', designs: ['a-design'] },
+        { op: 'add_card', title: 'Footer', designs: ['a-design'] },
+        { op: 'add_card', title: 'Unrelated' },
+      ],
+      { author: 'user' },
+    ).board;
+    // Header made 8.5 hours ago (v1 current), Footer 5.5 hours ago (v4 current), Unrelated just now.
+    const at = [now - 8.5 * hour, now - 5.5 * hour, now];
+    boardContent = serializeBoard({ ...added, cards: added.cards.map((c, i) => ({ ...c, createdAt: at[i]! })) });
+    const { dialog, since, goalOf } = await openPlan();
+    await waitFor(() => expect(since.value).toBe('4'));
+    expect(since.selectedOptions[0]!.textContent).toMatch(/^v4 · .+ \(when the cards were planned\)$/);
+    expect(await within(dialog).findByText('5 versions, 2 files changed')).toBeTruthy();
+    expect(goalOf()).toBe(update(4));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ designSince: [{ id: 'a-design', version: 4 }], designSinceChoice: 'cards' })),
+    );
+  });
+
+  it('says No changes since the version last planned when the design is unchanged, and Start stays available', async () => {
+    list.push(boards[1]!);
+    designHistory = nine();
+    designPlanned = { version: 9, boardId: 'b-new', at: now - hour };
+    const { dialog, since, goalOf } = await openPlan();
+    await waitFor(() => expect(since.value).toBe('9'));
+    expect(within(dialog).getByText('No changes since v9')).toBeTruthy();
+    expect(goalOf()).toBe(goal);
+    expect((within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith('artifacts.designChanges', expect.anything());
   });
 
   it("opens the board's Plan with an agent dialog with the design chip and the goal, then the board with the planner", async () => {
@@ -368,6 +499,11 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect([...select.options].map((o) => o.textContent)).toEqual(['Sprint board', 'Old backlog']);
     fireEvent.change(select, { target: { value: 'b-old' } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.get', { id: 'b-old' }));
+    // Never planned and no card links it: a first build, the whole design.
+    const since = within(dialog).getByLabelText('Changes since') as HTMLSelectElement;
+    expect(since.value).toBe('nothing');
+    expect([...since.options].map((o) => o.textContent)).toEqual(['Nothing: plan the whole design', expect.stringMatching(/^v1 · /)]);
+    expect(within(dialog).getByText('The planner gets the whole design (v2).')).toBeTruthy();
     // The goal stays editable.
     fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: `${goal} Start with the header.` } });
 
@@ -378,6 +514,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
         goal: `${goal} Start with the header.`,
         context: [{ kind: 'artifact', id: 'a-design', title: 'Main window v2' }],
         source: 'design',
+        designSinceChoice: 'first_build',
       }),
     );
     // The board opens with its Agent panel on the planning agent.

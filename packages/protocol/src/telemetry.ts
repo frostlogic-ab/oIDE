@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { LOCAL_LANDING_HOLDS } from './local-landing.js';
 import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from './artifacts.js';
-import { BoardPlanSource } from './board-plan.js';
+import { BoardPlanDesignSince, BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
+import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from './autopilot-pool.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
@@ -719,7 +720,7 @@ export const TELEMETRY_EVENTS = {
     question:
       'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, and how often does the queue hold (why, and with how much Verified work waiting)?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted', 'held']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
       /** `held` only (once per hold, when it starts): why the project's queue holds. */
@@ -989,11 +990,13 @@ export const TELEMETRY_EVENTS = {
   autopilot_start: def({
     from: 'main',
     question:
-      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)?',
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)? Do people let Autopilot pick from a pool of CLIs and accounts (`pick`), how big is it (`pool`: 1, 2, 3+), and how often does the whole pool hold? Never which accounts.',
     props: z.object({
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
       reordered: z.boolean().optional(),
+      pick: z.enum(AUTOPILOT_PICKS).optional(),
+      pool: z.enum(AUTOPILOT_POOL_BUCKETS).optional(),
     }),
   }),
   autopilot_main_hold: def({
@@ -1291,8 +1294,15 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket, design_changes: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it)?",
+    props: z.object({
+      context: CountBucket,
+      source: BoardPlanSource,
+      images: CountBucket,
+      alongside: CountBucket,
+      design_changes: CountBucket,
+      design_since: z.union([BoardPlanDesignSince, z.literal('none')]),
+    }),
   }),
   card_proposed: def({
     from: 'main',
@@ -1330,8 +1340,8 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_pin_review: def({
     from: 'renderer',
-    question: "Once an artifact agent saves its next version, do people check the comments they sent against it (Resolve) or send them again (Reopen)?",
-    props: z.object({ kind: ArtifactKind, action: z.enum(['resolve', 'reopen']) }),
+    question: "Once an artifact agent saves its next version, do people check the comments they sent against it (Resolve, Resolve all), look at what changed first (Compare) or send them again (Reopen)? And do they move a comment whose element is gone to another one (Re-pin)?",
+    props: z.object({ kind: ArtifactKind, action: z.enum(['resolve', 'reopen', 'resolve_all', 'compare', 'repin']) }),
   }),
   agent_model_changed: def({
     from: 'main',

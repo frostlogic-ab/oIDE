@@ -57,7 +57,7 @@ const MERGES_MAX = 20;
 /** Agents looked at in one evaluation of a project before it yields (each may be skipped). */
 const STEPS_MAX = 20;
 
-export type LocalLandingOutcome = 'merged' | 'pushed' | 'push_failed' | 'checks_failed' | 'conflicts' | 'failed' | 'reverted' | 'held';
+export type LocalLandingOutcome = 'merged' | 'pushed' | 'push_failed' | 'checks_failed' | 'conflicts' | 'blocked_uncommitted' | 'failed' | 'reverted' | 'held';
 
 /** A hold that has lasted this long with Verified work waiting is said once, as a warning (with Show changes). */
 export const HOLD_NOTIFY_MS = 10 * 60_000;
@@ -146,9 +146,13 @@ export interface LocalLandingOptions {
   git: {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
+    /** A signature of the main checkout's local state of `files` (GitService.mainFilesState). */
+    filesState(projectId: string, files: string[]): Promise<string>;
     mergeMainIn(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }>;
-    /** GitService.mergeLocal without auto-stash; `beforeMerge` false throws (see `isChanged`). */
-    mergeIntoMain(agentId: string, beforeMerge: () => Promise<boolean>): Promise<{ ok: boolean; conflicts: string[]; sha?: string }>;
+    /**
+     * GitService.mergeLocal without auto-stash; `beforeMerge` false throws (see `isChanged`). `blockedBy`: git
+     * refused, the merge would overwrite these uncommitted files in the main checkout (nothing merged). */
+    mergeIntoMain(agentId: string, beforeMerge: () => Promise<boolean>): Promise<{ ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] }>;
     push(projectId: string): Promise<void>;
     revert(projectId: string, sha: string, push: boolean): Promise<{ sha: string; pushed: boolean }>;
   };
@@ -177,7 +181,18 @@ export function baseBranchOf(a: Pick<AgentSummary, 'baseRef'>): string | undefin
 }
 
 const errText = (err: unknown) => ((err as Error)?.message || 'git gave no reason.').slice(0, 300);
+/** Settings files oIDE saves to the main checkout (OideFilesWritten): uncommitted, they let the queue run. */
+const OWN_SETTINGS_FILE = /(^|\/)\.oide\/(config|permissions|techniques)\.json$/;
+
 const fileList = (files: string[]) => files.slice(0, 5).join(', ') + (files.length > 5 ? `, and ${files.length - 5} more` : '');
+
+/** The warning when git refuses to merge a branch over files oIDE left uncommitted in the main checkout. */
+export function blockedMessage(title: string, files: string[]): string {
+  const has = files.length > 1 ? 'have' : 'has';
+  return files.length > 0 && files.every((f) => OWN_SETTINGS_FILE.test(f))
+    ? `${title} changes ${fileList(files)}, which ${has} settings oIDE saved and nobody committed yet. Commit them, then it lands.`
+    : `${title} changes ${fileList(files)}, which ${has} changes in the project folder that nobody committed yet, so oIDE did not merge it. Commit them, then it lands.`;
+}
 
 export class LocalLandingService {
   private paused: boolean;
@@ -193,6 +208,13 @@ export class LocalLandingService {
   private readonly firstSeen = new Map<string, number>();
   /** Per agent: the verified fingerprint the queue gave up on (conflicts, a failed merge); tried again once it changes. */
   private readonly skipped = new Map<string, string>();
+  /**
+   * Per agent: git refused to merge its verified work over files oIDE left uncommitted in the main checkout
+   * (blocked_uncommitted): those files and their local state then (`git.filesState`). Tried again once the work
+   * or that state changes (a person committed, discarded or edited them, as the warning asks), which the agent's
+   * own fingerprint never shows; other work landing changes neither, so the warning is said once.
+   */
+  private readonly blocked = new Map<string, { fp: string; files: string[]; state: string }>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private pokeQueued = false;
   private lastEmitted = '';
@@ -243,6 +265,7 @@ export class LocalLandingService {
     const live = new Set(this.o.agents().map((a) => a.id));
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
     for (const id of [...this.skipped.keys()]) if (!live.has(id)) this.skipped.delete(id);
+    for (const id of [...this.blocked.keys()]) if (!live.has(id)) this.blocked.delete(id);
     await Promise.all([...on].map((id) => this.run(id)));
     this.emitIfChanged();
   }
@@ -377,6 +400,13 @@ export class LocalLandingService {
       // Main is safe again (a person pushed it, or turned "and push" off): the refused push is behind us.
       this.pushRefused.delete(projectId);
       this.unhold(projectId);
+      // Refused over oIDE's uncommitted files, still as they were, for this same work: said once already, next one.
+      const b = this.blocked.get(a.id);
+      if (b && b.fp === a.verification?.fingerprint && (await this.o.git.filesState(projectId, b.files).catch(() => b.state)) === b.state) {
+        passed.add(a.id);
+        continue;
+      }
+      this.blocked.delete(a.id);
       const done = await this.land(projectId, a, base, main.head, push, passed);
       if (done === 'wait') return;
     }
@@ -491,7 +521,7 @@ export class LocalLandingService {
   private async mergeIntoMain(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next'> {
     this.current.set(projectId, { agentId: a.id, step: 'merging' });
     this.emitIfChanged();
-    let res: { ok: boolean; conflicts: string[]; sha?: string };
+    let res: { ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] };
     try {
       res = await this.o.git.mergeIntoMain(a.id, async () => {
         // Right before the merge: still exactly the work the gate verified on main as it is now.
@@ -514,6 +544,16 @@ export class LocalLandingService {
     }
     if (!res.ok || !res.sha) {
       this.current.delete(projectId);
+      if (!res.conflicts.length && res.blockedBy?.length) {
+        // The branch changes a file oIDE left uncommitted in the main checkout (settings it saved, an artifact):
+        // git refused, nothing was merged. Only this agent waits, until its work or those files change (a person
+        // committed them, as the warning asks); the queue moves on.
+        this.blocked.set(a.id, { fp, files: res.blockedBy, state: await this.o.git.filesState(projectId, res.blockedBy).catch(() => '') });
+        passed.add(a.id);
+        this.o.track('blocked_uncommitted');
+        this.o.notify({ level: 'warning', message: blockedMessage(a.title, res.blockedBy), agentId: a.id });
+        return 'next';
+      }
       this.skipped.set(a.id, fp);
       if (res.conflicts.length && (await this.sendConflicts(a, `${a.title} conflicts with ${base} (${fileList(res.conflicts)})`))) return 'next';
       this.o.track(res.conflicts.length ? 'conflicts' : 'failed', res.conflicts.length ? { gated: false } : undefined);
