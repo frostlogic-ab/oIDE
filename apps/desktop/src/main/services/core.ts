@@ -699,6 +699,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setPrFix: (id, f) => agents.supervisor.setPrFix(id, f),
       // PR auto-fix could not send an Autopilot agent its PR's conflicts: why (Review).
       setPrFixHeld: (id, h) => agents.supervisor.setPrFixHeld(id, h),
+      // It pushed its work to another branch's pull request (Review offers View pull request).
+      setPushedTo: (id, p) => agents.supervisor.setPushedTo(id, p),
       archived: (id) => {
         try {
           return agents.getArchived(id);
@@ -1669,6 +1671,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     verified: (id) => git.landing!.verified(id),
     needsPerson: (id) => git.landing!.needsPerson(id),
     cardClosed: (id) => git.landing!.cardClosed!(id),
+    // Work it pushed to a PR opened before it lands through that PR, never into main from here.
+    pushedElsewhere: async (id) => Boolean(await git.notePushedTo(id)),
     // A fixer of a failing main merges first; any merge has main looked at again at once (the hold may end).
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),

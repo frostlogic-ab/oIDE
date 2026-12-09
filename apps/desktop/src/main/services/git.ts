@@ -32,6 +32,7 @@ import {
   predictMerge as gitPredictMerge,
   pushState,
   prHoldsBranch,
+  pushedElsewhere,
   AGENT_TRAILER,
   isSafeRef,
   isInside,
@@ -111,6 +112,8 @@ export interface AgentLookup {
   setPrFix?(agentId: string, fix: AgentSummary['prFix']): void;
   /** Review's "PR #12 conflicts with main, but …" (PR auto-fix could not send an Autopilot agent the conflicts). */
   setPrFixHeld?(agentId: string, held: AgentSummary['prFixHeld']): void;
+  /** It pushed its work to another branch's pull request (AgentPushedTo): set by `notePushedTo`. */
+  setPushedTo?(agentId: string, info: AgentSummary['pushedTo']): void;
   /** An archived agent's summary (Archived view), or undefined. */
   archived?(agentId: string): AgentSummary | undefined;
   /** Back to the Wall (resumable when its session and worktree exist). */
@@ -745,6 +748,8 @@ export class GitService {
         // The same lookup puts the PR on the agent (tile "View PR #12"), also for PRs opened outside oIDE.
         const agentPr = toAgentPr(pr, Date.now());
         if (agentPr && agentPr.state !== 'merged') this.o.agents.setPr?.(a.id, agentPr);
+        // No open PR of its own: it may have pushed its work to a PR opened before it (asked to fix that one).
+        if (!info.orphaned && (!agentPr || (agentPr.state !== 'open' && agentPr.state !== 'draft'))) await this.notePushedTo(a.id).catch(() => undefined);
         return pr ? { ...info, pr: { state: pr.state, ...(pr.number !== undefined ? { number: pr.number } : {}), ...(pr.url ? { url: pr.url } : {}) } } : info;
       }),
     );
@@ -766,6 +771,41 @@ export class GitService {
     const pr = await this.gh.prView(cwd, branch).catch(() => undefined);
     this.prCache.set(key, { at: Date.now(), pr });
     return pr;
+  }
+
+  /**
+   * Did the agent push its work to another branch, the head of a pull request opened before it (AgentPushedTo)?
+   * An agent asked to fix such a PR checks it out and pushes there itself, so its own branch never gets a PR:
+   * Review must offer that PR, not Open pull request or Merge into main. Seen without network: the worktree's
+   * HEAD is the tip of `<remote>/<branch>` (`pushedElsewhere`); that branch's PR comes from gh, cached like the
+   * agent's own (an open one wins over a finished one, any PR over none). Not for an agent with an open PR of
+   * its own, nor in untrusted projects. Once seen it stays (commits made after the push are still that PR's
+   * work); a later look only refreshes it, also when the PR's branch is gone after a merge.
+   */
+  async notePushedTo(agentId: string): Promise<AgentSummary['pushedTo']> {
+    const a = this.o.agents.get(agentId);
+    const p = a ? this.o.projects.get(a.projectId) : undefined;
+    if (this.closed || !a || !p?.trusted || !a.worktreePath || !a.branch || samePath(a.worktreePath, p.path) || !existsSync(a.worktreePath)) return a?.pushedTo;
+    if (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) return a.pushedTo;
+    const found = await pushedElsewhere(a.worktreePath, { own: a.branch, ...(a.baseRef ? { base: a.baseRef } : {}) }).catch(() => []);
+    const candidates = found.length ? found.slice(0, 3) : a.pushedTo ? [{ remote: a.pushedTo.remote, branch: a.pushedTo.branch }] : [];
+    if (!candidates.length) return undefined;
+    const prOk = (await this.hasRemote(a.projectId)) && (await this.gh.available().catch(() => false));
+    const live = (pr?: { state: string }) => pr?.state === 'open' || pr?.state === 'draft';
+    let pick: NonNullable<AgentSummary['pushedTo']> | undefined;
+    for (const c of candidates) {
+      const info = prOk ? toAgentPr(await this.prFor(a.projectId, a.worktreePath, c.branch), Date.now()) : undefined;
+      const next = { remote: c.remote, branch: c.branch, ...(info ? { pr: { number: info.number, url: info.url, state: info.state } } : {}), at: Date.now() };
+      if (!pick || (next.pr && !pick.pr) || (live(next.pr) && !live(pick.pr))) pick = next;
+    }
+    // Still the same agent after the awaits, and still without an open PR of its own.
+    const now = this.o.agents.get(agentId);
+    if (!pick || this.closed || !now || (now.pr && live(now.pr))) return now?.pushedTo;
+    if (now.pushedTo?.branch === pick.branch && now.pushedTo.remote === pick.remote && now.pushedTo.pr?.state === pick.pr?.state && now.pushedTo.pr?.number === pick.pr?.number) return now.pushedTo;
+    this.o.agents.setPushedTo?.(agentId, pick);
+    this.o.ctx.log.debug('the agent pushed its work to another branch', { agent: agentId, pr: pick.pr?.number, state: pick.pr?.state });
+    this.changed(a.projectId);
+    return pick;
   }
 
   /** A pull request needs a remote to push to and the GitHub CLI (m6: a repo without a remote can only fail). */
@@ -1132,6 +1172,8 @@ export class GitService {
   /** The agent waits on a person or on landing: its turn is over, and nothing of oIDE's works on its branch. */
   private waitingToLand(a: AgentSummary): boolean {
     if (a.archived || !KEEP_CURRENT_FROM.has(a.status)) return false;
+    // Its work went to a PR opened before it: that PR's branch is not this one, nothing here lands.
+    if (a.pushedTo) return false;
     if (a.mergeConflict || a.prFix || this.autoFixBusy.has(a.id) || this.landingBusy.has(a.id) || this.autoMergeBusy.has(a.id)) return false;
     const v = a.verification?.state;
     if (v === 'checking' || v === 'reviewing' || v === 'fixing') return false;
@@ -2252,6 +2294,8 @@ export class GitService {
     if (WORKING.has(cur.status) || cur.status === 'paused' || cur.mergeConflict || cur.verification?.state !== 'verified') return 'skipped';
     // A PR fix that passed the gate is PR auto-fix's to push (noteSummary), not a new landing.
     if (cur.prFix || this.autoFixBusy.has(a.id)) return 'skipped';
+    // It pushed its work to a PR opened before it (asked to fix that one): that PR is where it lands, not a new one.
+    if (cur.pushedTo) return 'skipped';
     // A person closed the branch's PR (or it is merged): not reopened behind their back.
     if (cur.pr && (cur.pr.state === 'closed' || cur.pr.state === 'merged')) return 'skipped';
     // One at a time per agent; a Verified that arrives meanwhile is looked at once this one is over.
@@ -2261,6 +2305,8 @@ export class GitService {
     }
     this.landingBusy.add(a.id);
     try {
+      // Looked at again here: the summary hook may not have seen the push yet.
+      if (await this.notePushedTo(a.id).catch(() => undefined)) return 'skipped';
       if (await this.landing.needsPerson(a.id).catch(() => true)) return 'skipped';
       // The person closed the card (Won't do): the work is not wanted, nothing is published.
       if (await this.cardClosed(a.id)) {

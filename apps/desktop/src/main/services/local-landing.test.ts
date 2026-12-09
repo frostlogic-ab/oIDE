@@ -235,6 +235,8 @@ async function setup(opts: Opts = {}) {
     fixesMain: (id) => (opts.fixers ?? []).includes(id),
     onMerged: (_projectId, agentId) => void mergedHook.push(agentId),
     landsOnItsOwn: (a) => git.landsOnItsOwn(a),
+    // As core wires it: the worktree's HEAD is the tip of another remote branch (a PR opened before the agent).
+    pushedElsewhere: async (id) => Boolean(await git.notePushedTo(id)),
     ...(opts.onConflicts === 'gate'
       ? { onConflicts: (id: string) => verification.conflictRound(id, () => git.askToResolve(id, live.get(id)?.baseConflict ? 'keep-current' : 'merge')) }
       : opts.onConflicts
@@ -343,6 +345,19 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(t.notices.find((n) => n.agentId === 'a2')?.message).toMatch(/did not pass its checks with main merged in.*sent back/);
     // a3's checks ran on main with a1 in it, not a2.
     expect(t.checkedTrees.find((c) => c.agent === 'a3')?.files).toEqual(['a1', 'a3']);
+    await t.dispose();
+  });
+
+  it('work an agent pushed to a pull request opened before it is never merged into main; the others land', async () => {
+    const t = await setup();
+    // a1 was asked to fix PR #150's conflicts: it pushed its HEAD to that PR's branch, not to oide/a1.
+    run(t.live.get('a1')!.worktreePath!, 'push', '-q', 'origin', 'HEAD:feat/roles');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a2']), WAIT);
+    await t.landing.evaluate();
+    expect(t.merged).toEqual(['a2']);
+    expect(existsSync(join(t.main, 'a1.txt'))).toBe(false);
+    expect(t.landing.status().projects[0]!.queued).not.toContain('a1');
     await t.dispose();
   });
 

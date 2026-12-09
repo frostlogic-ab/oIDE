@@ -1386,6 +1386,10 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
           else delete agent.baseConflict;
         },
         setKeptBoth: () => {},
+        setPushedTo: (_id, p) => {
+          if (p) agent.pushedTo = p;
+          else delete agent.pushedTo;
+        },
       },
       archiveMerged,
       removeWorktreeOf,
@@ -1489,6 +1493,42 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     const head = run(t.wt, 'rev-parse', 'HEAD').trim();
     await expect(t.svc.pushToPr('a1')).rejects.toThrow(/still working, so oIDE did not merge them/);
     expect(run(t.wt, 'rev-parse', 'HEAD').trim()).toBe(head);
+    await t.svc.dispose();
+  });
+
+  it('an agent that pushed its work to a PR opened before it gets that PR (pushedTo), with no network', async () => {
+    const t = setup({ pushed: false });
+    const looked: string[] = [];
+    (t.svc.gh as unknown as { prView: (cwd: string, b: string) => Promise<unknown> }).prView = async (_cwd, b) => {
+      looked.push(b);
+      return b === 'feat/roles' ? { state: 'open', number: 150, url: 'https://github.com/o/r/pull/150' } : undefined;
+    };
+    writeFileSync(join(t.wt, 'fix.txt'), 'resolved\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'resolve the PR conflicts');
+    // Not pushed anywhere yet: nothing to say.
+    expect(await t.svc.notePushedTo('a1')).toBeUndefined();
+    expect(looked).toEqual([]);
+    // The agent pushes its HEAD to the PR's branch (git moves origin/feat/roles with it).
+    run(t.wt, 'push', '-q', 'origin', 'HEAD:feat/roles');
+    expect(await t.svc.notePushedTo('a1')).toMatchObject({ remote: 'origin', branch: 'feat/roles', pr: { number: 150, state: 'open' } });
+    expect(t.agent.pushedTo?.pr?.url).toBe('https://github.com/o/r/pull/150');
+    // A commit after the push keeps it: the work is still that PR's.
+    writeFileSync(join(t.wt, 'more.txt'), 'more\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'more');
+    expect(await t.svc.notePushedTo('a1')).toMatchObject({ branch: 'feat/roles', pr: { number: 150 } });
+    await t.svc.dispose();
+  });
+
+  it('an agent with an open PR of its own is never marked as pushed elsewhere', async () => {
+    const t = setup({ pr: true });
+    writeFileSync(join(t.wt, 'x.txt'), 'x\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'x');
+    run(t.wt, 'push', '-q', 'origin', 'HEAD:other');
+    expect(await t.svc.notePushedTo('a1')).toBeUndefined();
+    expect(t.agent.pushedTo).toBeUndefined();
     await t.svc.dispose();
   });
 
