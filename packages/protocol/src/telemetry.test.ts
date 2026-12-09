@@ -71,26 +71,30 @@ describe('telemetry catalogue', () => {
   });
 
   it('board_plan_started says where Plan with an agent was opened (header or the Agent panel), how many screenshots came and how many conversations it started alongside, from main only', () => {
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', design_changes: '0', design_since: 'none', goal: 'Add SSO' })).toEqual({
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none', goal: 'Add SSO' })).toEqual({
       name: 'board_plan_started',
-      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0', design_changes: '0', design_since: 'none' },
+      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' },
     });
-    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5', design_changes: '0', design_since: 'none' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5', design_changes: '0', design_since: 'none', covered: 'none' })).not.toBeNull();
     // A design's Plan the build… (screen-artifacts.md › Plan the build), planned again: how many files changed since.
-    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '6-20', design_since: 'none' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '6-20', design_since: 'none', covered: 'none' })).not.toBeNull();
     // Changes since: the default kept (and which rule gave it) or what the person picked instead; never anything else.
     for (const design_since of ['last_planned', 'cards', 'first_build', 'picked_version', 'picked_whole'])
-      expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', design_since })).not.toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', design_since: 'v3' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: 7 })).toBeNull();
+      expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', design_since, covered: 'none' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', design_since: 'v3', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: 7, design_since: 'none', covered: 'none' })).toBeNull();
     expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0', design_changes: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0', design_changes: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0', design_changes: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3, alongside: '0', design_changes: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: 2, design_changes: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', design_changes: '0' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3, alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: 2, design_changes: '0', design_since: 'none', covered: 'none' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', design_changes: '0', design_since: 'none', covered: 'none' }, 'renderer')).toBeNull();
+    // Planned again while already on cards: plan only what's not covered, or all of it.
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'missing' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'some' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none' })).toBeNull();
   });
 
   it('artifact_agent_started says how many live conversations of the artifact it started alongside', () => {

@@ -1036,6 +1036,11 @@ export function resolveRoles(b: KanbanBoard): ResolvedBoardRoles {
   return { ...(queue ? { queue } : {}), ...(inProgress ? { inProgress } : {}), ...(inReview ? { inReview } : {}), done };
 }
 
+/** Where a card sits: its column's name, and `done` when that column is one of the done columns. */
+export function cardColumnState(b: KanbanBoard, card: Pick<BoardCard, 'column'>): { column: string; done: boolean } {
+  return { column: b.columns.find((c) => c.id === card.column)?.name ?? '', done: resolveRoles(b).done.includes(card.column) };
+}
+
 /** The cards `card` waits for that are on the board (in `blockedBy` order). */
 export function blockersOf(b: KanbanBoard, card: BoardCard): BoardCard[] {
   return (card.blockedBy ?? []).map((id) => b.cards.find((c) => c.id === id)).filter((c): c is BoardCard => !!c);

@@ -1625,10 +1625,11 @@ export const OVERLAP_NOTICE_LIMITS = { files: 10, text: 600 } as const;
 /**
  * A short heads-up oIDE writes itself, delivered mid-turn only to a running agent (never wakes an idle one).
  * `overlap`: another live agent of the same project started changing files this agent changes too (Settings ›
- * Agents › Tell agents when they change the same files). Built in main only: `agents.send` refuses it.
+ * Agents › Tell agents when they change the same files). `landed` (below): another agent's work landed on the
+ * branch this one lands on and touches its files. Built in main only: `agents.send` refuses it.
  * Titles and paths come from agents and repositories: data only.
  */
-export const OideNoticeMessage = z.object({
+export const OverlapNoticeMessage = z.object({
   kind: z.literal('oide-notice'),
   notice: z.literal('overlap'),
   /** The other agent: its title and its card's title, when it has one. */
@@ -1640,6 +1641,38 @@ export const OideNoticeMessage = z.object({
   /** The branch this agent's work lands on (e.g. `main`), to merge early once the other's work lands. */
   base: z.string().min(1).max(255).optional(),
 });
+export type OverlapNoticeMessage = z.infer<typeof OverlapNoticeMessage>;
+
+/** Bounds of a landed notice: files it names, and the length of the text the agent reads (more steps to say). */
+export const LANDED_NOTICE_LIMITS = { files: 10, text: 900 } as const;
+
+/**
+ * `landed`: the branch this running agent lands on moved (a local merge, or a fetch that found `origin/<base>`
+ * moved after a merged PR) and the move changed files the agent changes too. The agent is told to merge it
+ * in at its next natural stopping point (wiki git-worktrees.md › Landed work reaches working agents).
+ */
+export const LandedNoticeMessage = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('landed'),
+  /** What landed: the agent and its card's title when oIDE knows them, else only the commit it moved to. */
+  landed: z.object({
+    title: z.string().min(1).max(500).optional(),
+    cardTitle: z.string().min(1).max(500).optional(),
+    sha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  }),
+  /** The overlapping files (at most LANDED_NOTICE_LIMITS.files are named). */
+  files: z.array(z.string().min(1).max(4096)).min(1).max(LANDED_NOTICE_LIMITS.files),
+  /** How many overlapping files in all. */
+  total: z.number().int().positive().max(1_000_000),
+  /** The ref to merge: `main`, or `origin/main` when the base is remote (`remote`: fetch first). */
+  base: z.string().min(1).max(255),
+  remote: z.boolean(),
+  /** `git merge-tree` of the agent's committed work and the new base: true conflicts, false clean, absent unknown. */
+  conflicts: z.boolean().optional(),
+});
+export type LandedNoticeMessage = z.infer<typeof LandedNoticeMessage>;
+
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** User → agent messages, delivered as stream-json user messages. */

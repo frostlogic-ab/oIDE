@@ -503,7 +503,10 @@ export class LocalLandingService {
         });
         return 'next';
       }
-      if (r.merged) {
+      // Main brought only what the branch already had (the same edit on both sides): the merge commit left the
+      // worktree's tree as it was, so the tree the gate verified is the merged tree. Nothing new to check; merge it.
+      // (The gate would see the same fingerprint, publish nothing new, and the queue could not tell it ran.)
+      if (r.merged && (await this.o.verified(a.id).catch(() => undefined)) !== fp) {
         this.current.set(projectId, { agentId: a.id, step: 'checking', fromFp: fp });
         this.emitIfChanged();
         if (await this.o.reverify(a.id).catch(() => false)) return 'wait';
@@ -513,7 +516,7 @@ export class LocalLandingService {
         this.o.notify({ level: 'warning', message: `oIDE could not check ${a.title} again with ${base} merged in, so it did not merge it. Merge it yourself from Review.`, agentId: a.id });
         return 'next';
       }
-      // Main was already in the branch after all: merge it.
+      // Main was already in the branch after all, or merging it changed nothing: merge it.
     }
     return this.mergeIntoMain(projectId, a, base, head, push, fp, passed);
   }

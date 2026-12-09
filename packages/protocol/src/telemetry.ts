@@ -1142,6 +1142,17 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  landed_overlap_notice: def({
+    from: 'main',
+    question:
+      'How often does work that lands (a local merge, or a merged PR found by a fetch) touch files a still-running agent changes, so oIDE tells it to merge the base now, and how often is a conflict predicted? Never a path, a title or an id.',
+    props: z.object({
+      /** `git merge-tree` predicted a conflict with the agent's committed work (false when clean or unknown). */
+      conflicts: z.boolean(),
+      /** Overlapping files the notice is about (it names at most 10). */
+      files: CountBucket,
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
@@ -1187,8 +1198,17 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_preview_size: def({
     from: 'renderer',
-    question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
-    props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
+    question:
+      'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390, a Custom width), in landscape, from Preview or Compare, by click or shortcut?',
+    props: z.object({
+      size: z.enum(['fit', 'desktop', 'tablet', 'mobile', 'custom']),
+      /** Landscape on (absent before it existed). */
+      landscape: z.boolean().optional(),
+      /** Where it was changed (absent before Compare had the switch: Preview, or a Canvas frame opened in Preview). */
+      where: z.enum(['preview', 'compare', 'canvas']).optional(),
+      /** A click on the switch or its keyboard shortcut (absent before shortcuts existed). */
+      via: z.enum(['click', 'key']).optional(),
+    }),
   }),
   doc_outline_jump: def({
     from: 'renderer',
@@ -1250,6 +1270,12 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['saved', 'discarded', 'via_agent', 'queued', 'restored', 'reverted', 'refused']),
       count: CountBucket,
     }),
+  }),
+  design_field_action: def({
+    from: 'renderer',
+    question:
+      "Do the Design panel's fields work for people: do they reset one changed field to the page's value, how often is a typed value refused, do they jump from the selection to its source with Show in Code, edit text from the keyboard (Edit text, F2), and pick the design's colour variables? Never the values, properties, variables, elements or the design.",
+    props: z.object({ action: z.enum(['reset', 'refused', 'show_in_code', 'edit_text', 'use_variable']) }),
   }),
   design_layers_action: def({
     from: 'renderer',
@@ -1320,7 +1346,7 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it)?",
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it), and how often is a design planned again while it is already on cards, and do people then plan only what's not covered (`covered`: none, missing or all)?",
     props: z.object({
       context: CountBucket,
       source: BoardPlanSource,
@@ -1328,6 +1354,7 @@ export const TELEMETRY_EVENTS = {
       alongside: CountBucket,
       design_changes: CountBucket,
       design_since: z.union([BoardPlanDesignSince, z.literal('none')]),
+      covered: z.enum(['none', 'missing', 'all']),
     }),
   }),
   card_proposed: def({

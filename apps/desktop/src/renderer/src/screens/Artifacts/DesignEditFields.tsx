@@ -7,7 +7,8 @@
  * - AlignGrid: auto layout's align and justify as a 3×3 grid.
  * - SpacingBox: margin and padding per side, as a box; Alt while applying sets all four sides.
  * Every field shows a value the frame reported (a string) and hands back a CSS value; the caller
- * checks it against main's rules before it goes anywhere.
+ * checks it against main's rules before it goes anywhere. When the caller refuses it (`onCommit`
+ * returns why), the field puts its last good value back and says why under it (FieldError).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { cn } from '@oide/ui';
@@ -21,6 +22,19 @@ export function splitNumber(v: string | undefined): { n: number; unit: string } 
   return m ? { n: Number(m[1]), unit: m[2]!.toLowerCase() } : null;
 }
 const round = (n: number) => Math.round(n * 100) / 100;
+
+/** What `onCommit` returns: why the value was refused (the field shows it), or nothing when it was taken. */
+export type CommitResult = string | null | undefined | void;
+
+/** Why a typed value was refused, under its field (it does not move the fields around it). */
+function FieldError({ id, message }: { id: string; message: string | null }) {
+  if (!message) return null;
+  return (
+    <span id={id} role="alert" className="absolute left-0 top-full z-10 mt-1 w-max max-w-[240px] rounded-md border border-bad-line bg-card px-2 py-1 text-[11px] leading-[1.4] text-bad font-sans shadow-md">
+      {message}
+    </span>
+  );
+}
 
 export interface NumberFieldProps {
   /** Short visible label (W, Gap, Size); the drag handle. */
@@ -40,15 +54,17 @@ export interface NumberFieldProps {
   disabled?: boolean;
   className?: string;
   inputClassName?: string;
-  /** Apply a value (an edit). `alt`: Alt was held (Spacing: every side). */
-  onCommit: (value: string, opts: { alt: boolean }) => void;
+  /** Apply a value (an edit). `alt`: Alt was held (Spacing: every side). Returns why it was refused, if it was. */
+  onCommit: (value: string, opts: { alt: boolean }) => CommitResult;
   /** While dragging the label: show this value, not an edit yet. */
   onPreview?: (value: string) => void;
 }
 
 export function NumberField({ label, hideLabel, name, value, unit = 'px', min, max, step = 1, disabled, className, inputClassName, onCommit, onPreview }: NumberFieldProps) {
   const id = useId();
+  const errId = useId();
   const [text, setText] = useState(value);
+  const [error, setError] = useState<string | null>(null);
   const editing = useRef(false);
   const alt = useRef(false);
   /** The last value handed out, so Enter and then leaving the field make one edit, not two. */
@@ -60,7 +76,14 @@ export function NumberField({ label, hideLabel, name, value, unit = 'px', min, m
   const send = (v: string, a: boolean) => {
     if (v === sent.current) return;
     sent.current = v;
-    onCommit(v, { alt: a });
+    const why = onCommit(v, { alt: a });
+    if (typeof why === 'string' && why) {
+      // Refused: the last good value again, and why on the field; the same text can be tried again.
+      sent.current = null;
+      editing.current = false;
+      setText(value);
+      setError(why);
+    } else setError(null);
   };
   const parsed = splitNumber(value);
   const clamp = (n: number) => round(Math.max(min ?? -Infinity, Math.min(max ?? Infinity, n)));
@@ -127,7 +150,7 @@ export function NumberField({ label, hideLabel, name, value, unit = 'px', min, m
   };
 
   return (
-    <div className={cn('flex items-center gap-1 min-w-0', className)}>
+    <div className={cn('relative flex items-center gap-1 min-w-0', className)}>
       <label
         htmlFor={id}
         title={parsed && !disabled ? `${name}: drag to change` : name}
@@ -144,26 +167,32 @@ export function NumberField({ label, hideLabel, name, value, unit = 'px', min, m
         type="text"
         inputMode="decimal"
         aria-label={name}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errId : undefined}
         spellCheck={false}
         autoComplete="off"
         disabled={disabled}
         value={text}
         onChange={(e) => {
           editing.current = true;
+          setError(null);
           setText(e.target.value);
         }}
         onKeyDown={onKeyDown}
         onKeyUp={(e) => (alt.current = e.altKey)}
         onBlur={commit}
-        className={cn(INPUT, 'w-full', inputClassName)}
+        className={cn(INPUT, 'w-full', error && '!border-bad', inputClassName)}
       />
+      <FieldError id={errId} message={error} />
     </div>
   );
 }
 
-/** A text field that applies on Enter or when left (Esc puts the value back). */
-export function TextValueField({ name, value, disabled, list, placeholder, onCommit, className }: { name: string; value: string; disabled?: boolean; list?: string; placeholder?: string; onCommit: (value: string) => void; className?: string }) {
+/** A text field that applies on Enter or when left (Esc puts the value back; a refused value too, saying why). */
+export function TextValueField({ name, value, disabled, list, placeholder, onCommit, className }: { name: string; value: string; disabled?: boolean; list?: string; placeholder?: string; onCommit: (value: string) => CommitResult; className?: string }) {
+  const errId = useId();
   const [text, setText] = useState(value);
+  const [error, setError] = useState<string | null>(null);
   const editing = useRef(false);
   const sent = useRef<string | null>(null);
   useEffect(() => {
@@ -175,12 +204,20 @@ export function TextValueField({ name, value, disabled, list, placeholder, onCom
     const t = text.trim();
     if (t === value.trim() || t === sent.current) return;
     sent.current = t;
-    onCommit(t);
+    const why = onCommit(t);
+    if (typeof why === 'string' && why) {
+      sent.current = null;
+      setText(value);
+      setError(why);
+    } else setError(null);
   };
   return (
+    <span className="relative flex min-w-0 flex-1 w-full">
     <input
       type="text"
       aria-label={name}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error ? errId : undefined}
       spellCheck={false}
       autoComplete="off"
       list={list}
@@ -189,6 +226,7 @@ export function TextValueField({ name, value, disabled, list, placeholder, onCom
       value={text}
       onChange={(e) => {
         editing.current = true;
+        setError(null);
         setText(e.target.value);
       }}
       onKeyDown={(e) => {
@@ -199,12 +237,15 @@ export function TextValueField({ name, value, disabled, list, placeholder, onCom
           e.preventDefault();
           e.stopPropagation();
           editing.current = false;
+          setError(null);
           setText(value);
         }
       }}
       onBlur={commit}
-      className={cn(INPUT, 'w-full', className)}
+      className={cn(INPUT, 'w-full', error && '!border-bad', className)}
     />
+    <FieldError id={errId} message={error} />
+    </span>
   );
 }
 
@@ -263,12 +304,24 @@ export interface ColourFieldProps {
   swatches?: readonly string[];
   /** The design's variables that hold this colour (Styles), named first. */
   vars?: readonly string[];
+  /** The design's colour variables, offered as swatches that write `var(--name)`. */
+  colourVars?: ReadonlyArray<{ name: string; hex: string }>;
   disabled?: boolean;
-  onCommit: (hex: string) => void;
+  /** A colour (`#RRGGBB[AA]`, or `var(--name)` from a variable's swatch); returns why it was refused, if it was. */
+  onCommit: (colour: string) => CommitResult;
   onPreview?: (hex: string) => void;
+  /** A variable's swatch was used (telemetry). */
+  onVariable?: () => void;
 }
 
-export function ColourField({ name, value, alpha, swatches = [], vars = [], disabled, onCommit, onPreview }: ColourFieldProps) {
+export function ColourField({ name, value, alpha, swatches = [], vars = [], colourVars = [], disabled, onCommit, onPreview, onVariable }: ColourFieldProps) {
+  const [swatchError, setSwatchError] = useState<string | null>(null);
+  const swatchErrId = useId();
+  const pick = (v: string) => {
+    const why = onCommit(v);
+    setSwatchError(typeof why === 'string' && why ? why : null);
+    return why;
+  };
   const hex = cssHex(value);
   const rgb = hex ? hexPart(hex) : '#000000';
   const pct = alphaOf(hex);
@@ -317,8 +370,10 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], disa
           placeholder="None"
           disabled={disabled}
           onCommit={(t) => {
+            if (!t) return 'Use a hex colour like #1E2430.';
             const h = cssHex(t.startsWith('#') ? t : `#${t}`);
-            if (h) onCommit(withAlpha(hexPart(h), h.length === 9 ? alphaOf(h) : pct));
+            if (!h) return 'Use a hex colour like #1E2430 (or #1E2430CC with opacity).';
+            return onCommit(withAlpha(hexPart(h), h.length === 9 ? alphaOf(h) : pct));
           }}
         />
         {alpha && (
@@ -333,11 +388,36 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], disa
             disabled={disabled}
             onCommit={(v) => {
               const n = splitNumber(v);
-              if (n) onCommit(withAlpha(rgb, n.n));
+              if (!n || (n.unit && n.unit !== '%')) return 'Use a percentage from 0 to 100.';
+              return onCommit(withAlpha(rgb, n.n));
             }}
           />
         )}
       </div>
+      {colourVars.length > 0 && (
+        <div role="group" aria-label={`${name}: the design's colour variables`} className="flex flex-wrap gap-1">
+          {colourVars.slice(0, 16).map((v) => {
+            const on = vars.includes(v.name);
+            return (
+              <button
+                key={v.name}
+                type="button"
+                aria-label={`Use var(${v.name}), ${v.hex}`}
+                aria-pressed={on}
+                title={`var(${v.name}): ${v.hex}`}
+                disabled={disabled}
+                onClick={() => {
+                  if (!pick(`var(${v.name})`)) onVariable?.();
+                }}
+                className={cn('h-[18px] pl-0.5 pr-1 rounded-[4px] border border-line-3 bg-card inline-flex items-center gap-1 font-mono text-[10.5px] text-link max-w-[120px] disabled:opacity-60 hover:bg-raised', on && 'ring-2 ring-accent')}
+              >
+                <span aria-hidden className="w-3 h-3 shrink-0 rounded-[3px] border border-line-3" style={{ background: v.hex }} />
+                <span className="truncate">{v.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {swatches.length > 0 && (
         <div role="group" aria-label={`${name}: the page's colours`} className="flex flex-wrap gap-1">
           {swatches.slice(0, 16).map((s) => (
@@ -347,12 +427,17 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], disa
               aria-label={`Use ${s}`}
               title={s}
               disabled={disabled}
-              onClick={() => onCommit(s)}
+              onClick={() => pick(s)}
               className={cn('w-[18px] h-[18px] rounded-[4px] border border-line-3 disabled:opacity-60', hex && hexPart(hex) === hexPart(s) && 'ring-2 ring-accent')}
               style={{ background: s }}
             />
           ))}
         </div>
+      )}
+      {swatchError && (
+        <span id={swatchErrId} role="alert" className="text-[11px] leading-[1.4] text-bad">
+          {swatchError}
+        </span>
       )}
     </div>
   );
@@ -411,7 +496,22 @@ export type Side = 'top' | 'right' | 'bottom' | 'left';
  * Margin › padding › content as a box, each side a small field. Alt held while applying a side sets
  * all four (`onCommit` gets `side: 'all'`).
  */
-export function SpacingBox({ margin, padding, content, disabled, onCommit }: { margin: Sides; padding: Sides; content: string; disabled?: boolean; onCommit: (box: 'margin' | 'padding', side: Side | 'all', value: string) => void }) {
+export function SpacingBox({
+  margin,
+  padding,
+  content,
+  disabled,
+  onCommit,
+  changed,
+}: {
+  margin: Sides;
+  padding: Sides;
+  content: string;
+  disabled?: boolean;
+  onCommit: (box: 'margin' | 'padding', side: Side | 'all', value: string) => CommitResult;
+  /** Whether a side has a pending edit (its field is marked). */
+  changed?: (box: 'margin' | 'padding', side: Side) => boolean;
+}) {
   const field = (box: 'margin' | 'padding', s: Sides, side: Side) => (
     <NumberField
       label={`${box} ${side}`}
@@ -420,7 +520,7 @@ export function SpacingBox({ margin, padding, content, disabled, onCommit }: { m
       value={String(round(s[side]))}
       disabled={disabled}
       className="w-[38px] gap-0"
-      inputClassName="h-6 text-center px-0 text-[11px]"
+      inputClassName={cn('h-6 text-center px-0 text-[11px]', changed?.(box, side) && 'border-accent text-accent')}
       onCommit={(v, { alt }) => onCommit(box, alt ? 'all' : side, v)}
     />
   );
