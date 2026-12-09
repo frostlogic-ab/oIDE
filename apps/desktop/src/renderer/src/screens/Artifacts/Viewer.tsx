@@ -54,7 +54,7 @@ import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
 import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
-import { keepDesignEdits } from './useDesignEditing';
+import { keepDesignEdits, type SourceAt } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
 import { DesignCanvas, canvasPages } from './Canvas';
@@ -185,9 +185,12 @@ export function Viewer({
   const [fit, setFit] = useState<FrameFit | null>(null);
   /** Preview on another page than the entry (a Canvas frame opened in Preview); null is the entry. */
   const [previewPage, setPreviewPage] = useState<string | null>(null);
+  /** Where Show in Code put the cursor (the file, and its place); cleared once you go elsewhere. */
+  const [reveal, setReveal] = useState<{ path: string; at: { line: number; column: number } | { offset: number } } | null>(null);
   const setMode = (m: ViewerMode) => {
     setModeState(m);
     setPreviewPage(null);
+    if (m !== 'edit') setReveal(null);
     // Preview and Canvas each have their own frames: a tool does not carry from one to the other.
     if (m !== mode) setTool(null);
     if (kind !== 'whiteboard' && m !== 'compare' && m !== 'variants') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
@@ -525,6 +528,14 @@ export function Viewer({
     setError(null);
   };
 
+  /** Design panel › Show in Code: Code on the element's file, the cursor at its place. */
+  const showInCode = (at: SourceAt) => {
+    const path = multi ? at.file : meta.entry;
+    setMode('edit');
+    select(path);
+    setReveal({ path, at: 'line' in at ? { line: at.line, column: at.column } : { offset: at.offset } });
+  };
+
   /** "Open on this page": a new version whose entry is `path` (no file changes). */
   const openOn = async (path: string) => {
     if (saving) return;
@@ -839,13 +850,24 @@ export function Viewer({
           <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
         )}
       <main aria-label={`${meta.title} content`} className="flex-1 min-w-[360px] min-h-0 flex gap-4 p-4">
-        {multi && <FilesPanel files={files} entry={meta.entry} selected={otherPath} onSelect={select} />}
+        {multi && (
+          <FilesPanel
+            files={files}
+            entry={meta.entry}
+            selected={otherPath}
+            onSelect={(p) => {
+              setReveal(null);
+              select(p);
+            }}
+          />
+        )}
         {fileMode ? (
           <OtherFile
             meta={meta}
             path={otherPath}
             info={otherInfo}
             file={file}
+            reveal={reveal?.path === otherPath ? reveal.at : null}
             busy={saving}
             entryDirty={dirty}
             onOpenOn={(p) => void openOn(p)}
@@ -933,6 +955,7 @@ export function Viewer({
               )}
               <SourceEditor
                 value={draft}
+                reveal={reveal?.path === meta.entry ? reveal.at : null}
                 readOnly={designDirty}
                 language={sourceLanguage(kind, meta.entry)}
                 label={`Source of ${meta.title}`}
@@ -951,7 +974,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} insertRequest={insertRequest} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} insertRequest={insertRequest} onShowInCode={showInCode} />
             ))}
           {view === 'canvas' &&
             (multi && !files ? (
@@ -1116,11 +1139,13 @@ function OtherFile({
   entryDirty,
   onOpenOn,
   preview,
+  reveal,
 }: {
   meta: ArtifactMeta;
   path: string;
   info: ArtifactFile | undefined;
   file: ArtifactFileState;
+  reveal?: { line: number; column: number } | { offset: number } | null;
   busy: boolean;
   entryDirty: boolean;
   onOpenOn: (path: string) => void;
@@ -1155,7 +1180,7 @@ function OtherFile({
         <div className="flex-1 min-h-0 flex flex-col">
           {file.base ? (
             <Suspense fallback={<Loading />}>
-              <SourceEditor key={path} value={file.draft} language={languageForPath(path)} label={`Source of ${path}`} onChange={file.setDraft} onSave={() => void file.save()} />
+              <SourceEditor key={path} value={file.draft} reveal={reveal ?? null} language={languageForPath(path)} label={`Source of ${path}`} onChange={file.setDraft} onSave={() => void file.save()} />
             </Suspense>
           ) : file.error ? null : (
             <Loading />
@@ -1263,6 +1288,7 @@ function PreviewPane({
   layersOpen,
   onLayersOpen,
   insertRequest,
+  onShowInCode,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -1289,9 +1315,11 @@ function PreviewPane({
   onLayersOpen?: (open: boolean) => void;
   /** Design: the Insert group's last request. */
   insertRequest?: { n: number; what: InsertWhat; file?: File };
+  /** Design panel › Show in Code. */
+  onShowInCode?: (at: SourceAt) => void;
 }) {
   if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
-  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} layersOpen={layersOpen} onLayersOpen={onLayersOpen} insertRequest={insertRequest} />;
+  return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} layersOpen={layersOpen} onLayersOpen={onLayersOpen} insertRequest={insertRequest} onShowInCode={onShowInCode} />;
 }
 
 /**

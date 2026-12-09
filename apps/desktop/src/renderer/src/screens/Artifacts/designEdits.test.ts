@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
+import {
+  askMessage,
+  changedProps,
+  effectiveEdits,
+  frameMessages,
+  isWritableSrc,
+  nextNewId,
+  refusedValue,
+  replayMessages,
+  sourceLabel,
+  sourceLocation,
+  splitEdits,
+  structureMessage,
+  toDesignEdits,
+  undoMessages,
+  valueBefore,
+  type EditStep,
+  type PendingEdit,
+} from './designEdits';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
@@ -50,6 +68,60 @@ describe('design edits (Design panel)', () => {
     expect(askMessage([edit('font-size', '32px'), edit('color', '#1E2430'), edit('text', 'Hi', { kind: 'text', selector: 'p', page: '' })], 'index.html')).toBe(
       'On index.html › `main > h2`: set font-size 32px, color #1E2430\nOn index.html › `p`: set the text to "Hi"',
     );
+  });
+});
+
+describe('design edits: changed fields, refused values, source', () => {
+  const target = { src: 'index.html:6', selector: 'main > h2', page: 'index.html' };
+
+  it('marks the properties with pending edits, and a reset drops them (before a structural edit too)', () => {
+    const dup: PendingEdit = edit('duplicate', '', { kind: 'structure', section: 'layers', structure: { op: 'duplicate', newId: 'n1' } });
+    const steps: EditStep[] = [
+      { edits: [edit('font-size', '20px'), edit('text', 'Hi', { kind: 'text' })] },
+      { edits: [dup] },
+      { edits: [edit('color', '#000')] },
+    ];
+    expect([...changedProps(steps, target).keys()]).toEqual(['font-size', 'text', 'color']);
+    expect(changedProps(steps, { ...target, src: 'index.html:9' }).size).toBe(0);
+    const reset: EditStep = { edits: [edit('font-size', '', { reset: true })] };
+    const after = [...steps, reset];
+    expect([...changedProps(after, target).keys()]).toEqual(['text', 'color']);
+    expect(effectiveEdits(after).map((e) => e.prop)).toEqual(['text', 'duplicate', 'color']);
+    // Undo of the reset: the value before it again; undo past a reset: the page's.
+    expect(undoMessages(after.slice(0, -1), reset)).toEqual([{ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '20px' }] }]);
+    expect(valueBefore(after, edit('font-size', '30px'))).toBeNull();
+    // Redo of a reset (and of a reset text) shows the page's own value.
+    expect(replayMessages([edit('font-size', '', { reset: true }), edit('text', '', { kind: 'text', reset: true })])).toEqual([
+      { type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: null }], text: null },
+    ]);
+  });
+
+  it('says why a value is refused, naming the rule', () => {
+    expect(refusedValue('width', '24px')).toBeNull();
+    expect(refusedValue('width', '')).toBeNull();
+    expect(refusedValue('width', 'calc(1px;')).toMatch(/Use a length like 24px/);
+    expect(refusedValue('color', 'url(x)')).toMatch(/^No url\(\).*Use a colour like/);
+    expect(refusedValue('color', 'red !important')).toMatch(/^No !important/);
+    expect(refusedValue('position', 'absolute')).toBe('This property cannot be edited here.');
+    // What the browser would not take (CSS.supports in the app).
+    const supports = (p: string, v: string) => !(p === 'width' && v === 'wide');
+    expect(refusedValue('width', 'wide', supports)).toBe('Use a length like 24px, 1.5rem or 50%.');
+    expect(refusedValue('line-height', 'x', () => false)).toBe('Use a number like 1.5, or a length like 24px.');
+    expect(refusedValue('width', '50%', supports)).toBeNull();
+  });
+
+  it('reads where an element is written, with its line when the page text is known', () => {
+    expect(sourceLocation('App.jsx:12:5')).toEqual({ file: 'App.jsx', line: 12, column: 5 });
+    expect(sourceLocation('pages/a.html:42')).toEqual({ file: 'pages/a.html', offset: 42 });
+    expect(sourceLocation('index.html:n1')).toBeNull();
+    expect(sourceLocation('index.html:120+n2')).toBeNull();
+    expect(sourceLocation('app.js:3')).toBeNull();
+    expect(sourceLocation(undefined)).toBeNull();
+    const text = '<html>\n<body>\n  <h1>Hi</h1>';
+    expect(sourceLabel({ file: 'index.html', offset: text.indexOf('<h1>') }, text)).toBe('index.html:3');
+    expect(sourceLabel({ file: 'index.html', offset: 0 }, text)).toBe('index.html:1');
+    expect(sourceLabel({ file: 'about.html', offset: 9 })).toBe('about.html');
+    expect(sourceLabel({ file: 'App.jsx', line: 12, column: 5 })).toBe('App.jsx:12:5');
   });
 });
 

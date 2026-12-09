@@ -21,15 +21,17 @@
  * Make a block (`block`), are pending edits like the rest.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { classesOf, classesReplacedBy, designImageHtml, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignBlock, type DesignInsertTemplate, type DesignSourceInfo, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
+import { classesOf, classesReplacedBy, designImageHtml, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignBlock, type DesignInsertTemplate, type DesignSourceInfo, type PreviewMultiSelected, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
 import { oide, ipcErrorMessage } from '../../lib/bridge';
-import { trackDesignEdit, trackDesignInsert } from '../../lib/telemetry';
+import { trackDesignEdit, trackDesignField, trackDesignInsert } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import type { DesignPanelEdit } from './DesignPanel';
 import { SYSTEM_FONTS, type StyleChange } from './DesignEditor';
 import {
   askMessage,
+  changedProps,
+  cssSupports,
   effectiveEdits,
   frameMessages,
   hasStructure,
@@ -38,8 +40,11 @@ import {
   isReactSrc,
   isWritableSrc,
   nextNewId,
+  refusedValue,
   replayMessages,
   sectionCounts,
+  sourceLabel,
+  sourceLocation,
   splitEdits,
   structureMessage,
   undoMessages,
@@ -53,7 +58,7 @@ import {
 import { templateOf } from './designInsert';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
-import { artifactAgentOf, type DesignStyles } from './model';
+import { artifactAgentOf, colourKey, type DesignStyles } from './model';
 
 export interface DesignEditingOptions {
   meta: ArtifactMeta;
@@ -75,7 +80,18 @@ export interface DesignEditingOptions {
   reload?: () => void;
   /** Read an image picked from disk as a pending asset (null: it could not be, and the user was told). */
   readImage?: (file: File) => Promise<PendingAsset | null>;
+  /** The Shift+click selection (useCanvas.ts, set after this hook runs): field edits change every element of it. */
+  multi?: { readonly current: PreviewMultiSelected | null };
+  /** The saved entry page's text, to name the line of an HTML element (`index.html:14`). */
+  entryText?: string;
+  /** Show in Code: open Code on the element's file at its place. */
+  onShowInCode?: (at: SourceAt) => void;
+  /** Give the frame the keyboard focus (Edit text: the frame's text editing takes it from there). */
+  focusFrame?: () => void;
 }
+
+/** Where Show in Code goes: a file and a start-tag offset (HTML), or a 1-based line and column (React). */
+export type SourceAt = NonNullable<ReturnType<typeof sourceLocation>>;
 
 /** What an insert adds besides a fixed template: an image (picked, or one of the design's) or a block. */
 export interface InsertOptions {
@@ -111,7 +127,7 @@ export function keepDesignEdits(artifactId: string, keep: (e: PendingEdit) => bo
   store.setDesign(artifactId, { baseVersion: baseVersion ?? cur.baseVersion, steps: prune(cur.steps), redo: prune(cur.redo) });
 }
 
-export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage }: DesignEditingOptions) {
+export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage, multi, entryText, onShowInCode, focusFrame }: DesignEditingOptions) {
   const draft = useArtifactDrafts((s) => s.design[meta.id]);
   const steps = draft?.steps;
   const split = useMemo(() => (steps ? splitEdits(steps) : { save: EMPTY, ask: EMPTY }), [steps]);
@@ -137,8 +153,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   }, [meta.id, savedVersion, reactSrc, sourceKey]);
   const info = source?.key === sourceKey ? source.info : null;
 
-  const live = useRef({ selection, page, map, blocked, savedVersion, info, reload, readImage });
-  live.current = { selection, page, map, blocked, savedVersion, info, reload, readImage };
+  const live = useRef({ selection, page, map, blocked, savedVersion, info, reload, readImage, multi, focusFrame });
+  live.current = { selection, page, map, blocked, savedVersion, info, reload, readImage, multi, focusFrame };
   /** The image just inserted: its alt field takes the focus when the frame selects it. */
   const [altFor, setAltFor] = useState<string | null>(null);
 
@@ -157,10 +173,10 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
    * Style changes of any elements (the selection's fields, a canvas handle, Align on a flex container
    * or on several positioned elements) as one step, shown in the frame at once. `shown`: the frame
    * already shows them (a canvas gesture), so when nothing can be edited now it is put back instead.
-   * Returns whether the step was made.
+   * `quiet`: a refused value is told on the field, not in a toast. Returns whether the step was made.
    */
   const onTargets = useCallback(
-    (list: ReadonlyArray<{ target: StyleTarget; section: DesignEditSection; changes: StyleChange[] }>, opts?: { preview?: boolean; shown?: boolean }): boolean => {
+    (list: ReadonlyArray<{ target: StyleTarget; section: DesignEditSection; changes: StyleChange[] }>, opts?: { preview?: boolean; shown?: boolean; quiet?: boolean }): boolean => {
       const edits: PendingEdit[] = list.flatMap(({ target, section, changes }) =>
         changes.map(([prop, value]): PendingEdit => ({
           ...(target.src ? { src: target.src } : {}),
@@ -178,7 +194,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       const ok = edits.every((e) => isAllowedStyle(e.prop, e.value));
       if (blockedNow || !ok) {
         if (opts?.shown) for (const m of undoMessages(useArtifactDrafts.getState().design[meta.id]?.steps ?? [], { edits })) post(m);
-        if (!opts?.preview) toast(blockedNow ?? 'That value cannot be used here.', blockedNow ? 'info' : 'warning');
+        if (!opts?.preview && !(opts?.quiet && !blockedNow)) toast(blockedNow ?? 'That value cannot be used here.', blockedNow ? 'info' : 'warning');
         return false;
       }
       for (const m of frameMessages(edits.map((edit) => ({ edit, value: edit.value })))) post(m);
@@ -188,14 +204,70 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [meta.id, post, record],
   );
 
+  /** The elements the fields edit: every element of a multiple selection (the selection among them), else the selection. */
+  const fieldTargets = useCallback((): StyleTarget[] => {
+    const sel = live.current.selection;
+    if (!sel) return [];
+    const one: StyleTarget = { ...(sel.src ? { src: sel.src } : {}), selector: sel.selector, page: sel.page };
+    const m = live.current.multi?.current;
+    if (!m || m.items.length < 2) return [one];
+    return m.items.map((i) => ({ ...(i.src ? { src: i.src } : {}), selector: i.selector, page: m.page || sel.page }));
+  }, []);
+
+  /**
+   * A field's change, for the selection (every selected element with Shift+click). Returns why the
+   * value was refused (the field shows it and puts its last good value back), else null.
+   */
   const onStyle = useCallback(
-    (section: DesignEditSection, changes: StyleChange[], opts?: { preview?: boolean }) => {
-      const sel = live.current.selection;
-      if (!sel || live.current.blocked) return;
-      onTargets([{ target: { ...(sel.src ? { src: sel.src } : {}), selector: sel.selector, page: sel.page }, section, changes }], opts);
+    (section: DesignEditSection, changes: StyleChange[], opts?: { preview?: boolean }): string | null => {
+      if (!live.current.selection || live.current.blocked) return null;
+      const supports = cssSupports();
+      for (const [prop, value] of changes) {
+        const why = refusedValue(prop, value, supports);
+        if (why) {
+          if (!opts?.preview) trackDesignField('refused');
+          return why;
+        }
+      }
+      const targets = fieldTargets();
+      onTargets(
+        targets.map((target) => ({ target, section, changes })),
+        { ...opts, quiet: true },
+      );
+      return null;
     },
-    [onTargets],
+    [fieldTargets, onTargets],
   );
+
+  /** Reset to page value: the fields' properties (`text`: the text) of the selection (every selected element) as the page has them. */
+  const onReset = useCallback(
+    (props: readonly string[]) => {
+      if (live.current.blocked) return toast(live.current.blocked, 'info');
+      const steps = useArtifactDrafts.getState().design[meta.id]?.steps ?? [];
+      const edits: PendingEdit[] = [];
+      for (const target of fieldTargets()) {
+        const changed = changedProps(steps, target);
+        for (const p of props) {
+          const was = changed.get(p);
+          if (was) edits.push({ ...was, ...(target.src ? { src: target.src } : {}), selector: target.selector, page: target.page, value: '', reset: true });
+        }
+      }
+      if (!edits.length) return;
+      for (const m of frameMessages(edits.map((edit) => ({ edit, value: null })))) post(m);
+      record(edits);
+      trackDesignField('reset');
+    },
+    [meta.id, fieldTargets, post, record],
+  );
+
+  /** Edit text (F2): the frame edits the selection's text in place, as a double-click does. */
+  const onEditText = useCallback(() => {
+    const sel = live.current.selection;
+    if (!sel?.textOnly || live.current.blocked) return;
+    live.current.focusFrame?.();
+    post({ type: 'oide-edit-text' });
+    trackDesignField('edit_text');
+  }, [post]);
 
   /** The frame's text edited in place: a step, or (blocked) put back. */
   const onTextEdited = useCallback(
@@ -465,6 +537,27 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   // The page's fonts first, then system stacks; its colours (opaque ones, most used first) as swatches.
   const fonts = useMemo(() => [...new Set([...(styles?.textStyles ?? []).map((t) => t.family).filter((f): f is string => !!f), ...SYSTEM_FONTS])].slice(0, 30), [styles]);
   const swatches = useMemo(() => (styles?.colours ?? []).map((c) => c.key).filter((k) => k.length === 7).slice(0, 16), [styles]);
+  // The design's colour variables, as swatches that write `var(--name)`.
+  const colourVars = useMemo(() => colourVariables(styles), [styles]);
+
+  // The selection's properties with pending edits (the fields mark them; Reset puts one back).
+  const changed = useMemo(() => (selection ? new Set(changedProps(steps ?? [], { ...(selection.src ? { src: selection.src } : {}), selector: selection.selector, page: selection.page }).keys()) : new Set<string>()), [selection, steps]);
+
+  // Where the selection is written: its file and line, and Show in Code.
+  const at = sourceLocation(selection?.src);
+  const sourceRef = at
+    ? {
+        label: sourceLabel(at, at.file === meta.entry ? entryText : undefined),
+        ...(onShowInCode
+          ? {
+              onShow: () => {
+                onShowInCode(at);
+                trackDesignField('show_in_code');
+              },
+            }
+          : {}),
+      }
+    : undefined;
 
   const askReason = !selection
     ? undefined
@@ -518,8 +611,13 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     ...(img ? { image: { alt, onAlt, onReplace: (file: File) => void replaceWith(file), autoFocus: !!img.src && img.src === altFor } } : {}),
     ...(selection?.src && isHtmlSrc(selection.src) && map === 'on' ? { block: { name: selection.block ?? '', onMake: onMakeBlock } } : {}),
     onStyle,
+    onReset,
+    changed,
+    ...(selection?.textOnly ? { onEditText } : {}),
+    ...(sourceRef ? { source: sourceRef } : {}),
     fonts,
     swatches,
+    colourVars,
     pending: { save: split.save.length, ask: split.ask.length, canUndo: !!draft?.steps.length, canRedo: !!draft?.redo.length, saving, asking },
     onUndo: undo,
     onRedo: redo,
@@ -528,6 +626,16 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onAsk: () => void ask(),
   };
   return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onTargets, onInsert, onReplaceImage, onMakeBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+}
+
+/** The design's variables that hold a colour (`--accent: #7AA2F7`), with that colour as a hex for the swatch. */
+export function colourVariables(styles: DesignStyles | null): Array<{ name: string; hex: string }> {
+  const out: Array<{ name: string; hex: string }> = [];
+  for (const v of styles?.vars ?? []) {
+    const hex = colourKey(v.value);
+    if (hex && /^--[\w-]{1,100}$/.test(v.name)) out.push({ name: v.name, hex });
+  }
+  return out.slice(0, 24);
 }
 
 /** The file an insert goes into (its page, or its anchor's file). */

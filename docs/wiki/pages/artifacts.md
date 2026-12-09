@@ -391,7 +391,8 @@ that `data-oide-src` (else the one the selector finds): lowercase property names
 characters without `; { } < >`; `value: null` puts back what the page had (remembered per element the
 first time), as does `text: null` for the text of an element without child elements. With Select on, a
 double-click on a text-only element makes it `contenteditable` (Enter or a click away posts
-`oide-text-edited { selector, page, src?, text }`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
+`oide-text-edited { selector, page, src?, text }`, Esc puts it back), as do F2 and
+`{ type: 'oide-edit-text' }` (Design panel › Edit text) for the selection; Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
 `oide-history { redo }`, Ctrl/Cmd+S `oide-save`. `oide-selected` also carries the parent's display and
 direction, the element's inline width / height / flex, and `textOnly`.
 

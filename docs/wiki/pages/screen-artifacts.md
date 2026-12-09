@@ -421,11 +421,29 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   Alt held while applying sets all four (the `margin` / `padding` shorthand). **Text** (font family with
   the page's fonts and system stacks in a datalist, size, weight, line height, letter spacing, align,
   colour; double-click the text in the preview to edit it in place: Enter or a click away commits, Esc
-  cancels). **Fill** (system colour picker, hex, opacity %, the page's colours as swatches, Remove),
-  **Stroke** (width, style, colour), **Radius** (one value, or per corner with the link toggle),
-  **Effects** (box shadow), **Opacity** (%). Colour fields name the variables that hold their colour.
+  cancels; for a text-only element **Edit text** or **F2**, in the panel or the preview, does the same
+  from the keyboard: the panel posts `oide-edit-text` and focuses the frame). **Fill** (system colour
+  picker, hex, opacity %, the page's colours as swatches, Remove), **Stroke** (width, style, colour),
+  **Radius** (one value, or per corner with the link toggle), **Effects** (box shadow), **Opacity**
+  (%). Colour fields (Text, Fill and Stroke) name the variables that hold their colour and offer the
+  design's colour variables (from Styles) as swatches that write `var(--name)`.
   Number fields: arrow keys step 1 (Shift: 10), Enter or leaving applies, Esc puts the value back, and
   dragging on the label scrubs (a live preview while dragging, one edit on release).
+- **Changed fields**: a field whose property has a pending edit on the selection gets an accent dot
+  before it (Spacing: the side's field is outlined and a "Changed:" row lists the sides). The dot is a
+  button, "Font size: changed. Reset to the page's value": it puts that field alone back (a step with a
+  `reset` edit: the property is the page's own again and Save drops every edit of it; Undo brings the
+  value back), without undoing the edits made after it.
+- **Refused values**: a typed value main would refuse (`; { } < >`, `url(`, `!important`) or the
+  browser cannot use for that property (`CSS.supports`: `wide` as a width) is not applied; the field
+  shows its last good value again and says why under it, naming the rule ("Use a length like 24px,
+  1.5rem or 50%."). Typing the same text again is checked again.
+- **Several selected** (Shift+click): the Align and distribute section says **Fields edit all N**, and
+  a field change (or a reset) is made on every selected element in one step; the fields show the
+  values of the last one selected.
+- **Source**: under the selector, where the element is written: `App.jsx:12:5`, or `index.html:14` (the
+  line counted in the saved entry page; another page shows its file only). **Show in Code** opens Code
+  on that file with the cursor at the element (an HTML start-tag offset, or the JSX line and column).
 - **Live**: each change is a step of pending edits (`designEdits.ts`, kept per artifact in
   `draftStore.ts` `design` with the version it was made on) and an `oide-apply-style` to the frame (by
   the element's `data-oide-src`, else its selector), which sets inline styles and reports the
@@ -465,7 +483,8 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   conversation (or starts one) as one line per element: "On index.html › `main > h2`: set font-size
   32px, color #1E2430" (class chips: "add the class `md:text-xl`").
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
-  via_agent, `count` bucket; no values; [telemetry.md](telemetry.md)).
+  via_agent, `count` bucket; no values) and `design_field_action` (`reset`, `refused`, `show_in_code`,
+  `edit_text`, `use_variable`; [telemetry.md](telemetry.md)).
 
 ### Layers panel
 

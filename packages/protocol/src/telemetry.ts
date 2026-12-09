@@ -1164,6 +1164,12 @@ export const TELEMETRY_EVENTS = {
       count: CountBucket,
     }),
   }),
+  design_field_action: def({
+    from: 'renderer',
+    question:
+      "Do the Design panel's fields work for people: do they reset one changed field to the page's value, how often is a typed value refused, do they jump from the selection to its source with Show in Code, edit text from the keyboard (Edit text, F2), and pick the design's colour variables? Never the values, properties, variables, elements or the design.",
+    props: z.object({ action: z.enum(['reset', 'refused', 'show_in_code', 'edit_text', 'use_variable']) }),
+  }),
   design_layers_action: def({
     from: 'renderer',
     question:

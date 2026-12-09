@@ -1448,6 +1448,73 @@ describe('Direct edits (Design panel)', () => {
     await waitFor(() => expect(within(designPanel()).queryByRole('button', { name: /Ask the agent/ })).toBeNull());
   });
 
+  it('marks a changed field, and its dot puts that field alone back to the page value (Undo brings it again)', async () => {
+    const { toFrame } = await editDesign();
+    expect(within(designPanel()).queryByRole('button', { name: /changed\. Reset/ })).toBeNull();
+    type('Font size', '32');
+    type('Line height', '40');
+    expect(within(designPanel()).getByText('2 changes not saved')).toBeTruthy();
+    toFrame.mockClear();
+    fireEvent.click(within(designPanel()).getByRole('button', { name: "Font size: changed. Reset to the page's value" }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: null }] }, '*');
+    expect(within(designPanel()).getByText('1 change not saved')).toBeTruthy();
+    expect(within(designPanel()).queryByRole('button', { name: "Font size: changed. Reset to the page's value" })).toBeNull();
+    expect(within(designPanel()).getByRole('button', { name: "Line height: changed. Reset to the page's value" })).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_field_action', props: { action: 'reset' } });
+    fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
+    expect(toFrame).toHaveBeenLastCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '32px' }] }, '*');
+    expect(within(designPanel()).getByText('2 changes not saved')).toBeTruthy();
+  });
+
+  it('a refused value says why on the field and the field shows the last good value again', async () => {
+    const { toFrame } = await editDesign();
+    toFrame.mockClear();
+    type('Font size', '2{px');
+    const alert = within(designPanel()).getByRole('alert');
+    expect(alert.textContent).toMatch(/Use a length like 24px, 1\.5rem or 50%\./);
+    expect(field('Font size').value).toBe('24px');
+    expect(field('Font size').getAttribute('aria-invalid')).toBe('true');
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-apply-style' }), '*');
+    expect(useUi.getState().toasts.some((x) => x.message === 'That value cannot be used here.')).toBe(false);
+    // The same text again is checked again (not swallowed), and a good value clears the message.
+    type('Font size', '2{px');
+    expect(within(designPanel()).getByRole('alert').textContent).toMatch(/Use a length/);
+    type('Font size', '30');
+    expect(field('Font size').getAttribute('aria-invalid')).toBeNull();
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '30px' }] }, '*');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_field_action', props: { action: 'refused' } });
+  });
+
+  it('Edit text and F2 start editing the text in place in the frame', async () => {
+    const { toFrame } = await editDesign();
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Edit the text in the preview (F2)' }));
+    expect(toFrame).toHaveBeenLastCalledWith({ type: 'oide-edit-text' }, '*');
+    toFrame.mockClear();
+    fireEvent.keyDown(within(designPanel()).getByRole('group', { name: /^Selected: h2/ }), { key: 'F2' });
+    expect(toFrame).toHaveBeenLastCalledWith({ type: 'oide-edit-text' }, '*');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_field_action', props: { action: 'edit_text' } });
+  });
+
+  it('shows where the selection is written, and Show in Code opens Code', async () => {
+    const { viewer } = await editDesign();
+    expect(within(designPanel()).getByText(/^index\.html(:\d+)?$/)).toBeTruthy();
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Show in Code' }));
+    await waitFor(() => expect(within(viewer).getByRole('radio', { name: 'Code' }).getAttribute('aria-checked')).toBe('true'));
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_field_action', props: { action: 'show_in_code' } });
+  });
+
+  it('with several elements selected, a field change edits all of them and the panel says so', async () => {
+    const { frame, toFrame } = await editDesign();
+    const item = (src: string, selector: string) => ({ selector, tag: 'h2', src, rect: { x: 0, y: 0, w: 100, h: 40 }, position: 'static', left: 0, top: 0 });
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [item('index.html:40', 'main > h2:nth-of-type(2)'), item('index.html:6', 'main > h2')] }, frame.contentWindow);
+    expect(within(designPanel()).getByText('Fields edit all 2')).toBeTruthy();
+    toFrame.mockClear();
+    type('Font size', '32');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:40', styles: [{ prop: 'font-size', value: '32px' }] }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '32px' }] }, '*');
+    expect(within(designPanel()).getByText('2 changes not saved')).toBeTruthy();
+  });
+
   it('is read-only while Code has unsaved edits', async () => {
     const viewer = await open(/Pricing page/);
     fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
