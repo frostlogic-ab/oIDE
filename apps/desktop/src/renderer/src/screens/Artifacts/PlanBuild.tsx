@@ -1,7 +1,9 @@
 /**
  * A design's Plan the build… (screen-artifacts.md › Plan the build): one click from a design to the
  * Plan with an agent dialog of a board of the design's project, with the design as an Artifact context
- * chip and a goal to build it filled in (both editable). The planning agent's brief asks it to link the
+ * chip and a goal to build it filled in (both editable). Changes since (Board/designSince.ts) starts at
+ * the version the design was last planned from, so planning it again plans only what changed; the goal
+ * then reads "Update the build of the design … to its v<to>" until the person edits it. The planning agent's brief asks it to link the
  * design on every card that builds part of it (`boardPlanBrief`), so the builders get it as context.
  *
  * In the open view's header (and its More actions) and in the details pane. A board select when the
@@ -28,8 +30,13 @@ import { designCardsProgress, useDesignCardList } from './DesignCards';
 import { hasDesignEdits, useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 
-/** The goal Plan the build… opens with. */
-export function planBuildGoal(title: string): string {
+/**
+ * The goal Plan the build… opens with: build the whole design, or (with a Changes since version, from
+ * < to) update the build to the design's current version.
+ */
+export function planBuildGoal(title: string, since?: { from: number; to: number }): string {
+  if (since && since.from < since.to)
+    return `Update the build of the design ${title} to its v${since.to}: plan every change since v${since.from} into cards, each linking the design.`;
   return `Build the design ${title} in this project: split it into cards a builder can finish, each linking the design.`;
 }
 
@@ -51,6 +58,10 @@ export interface PlanBuildEdits {
   /** Save them (the open view's Save). */
   save: () => Promise<void>;
 }
+
+/** The dialog's goal for a design's Changes since (`PlanDialog.designGoal`), before Already on cards. */
+const sinceGoal = (d: { title: string; version: number; since: number | null }) =>
+  planBuildGoal(d.title, d.since === null ? undefined : { from: d.since, to: d.version });
 
 /** The title of the board New board creates. */
 export const PLAN_BUILD_NEW_BOARD = 'Backlog';
@@ -234,7 +245,12 @@ function PlanBuildDialog({
   const [loaded, setLoaded] = useState<{ meta: ArtifactMeta; board: KanbanBoard } | null>(null);
   const onCards = links.total > 0;
   const [covered, setCovered] = useState<Covered | undefined>(() => (onCards ? 'missing' : undefined));
-  const [goal] = useState(() => (onCards ? planMissingGoal(design.title, links.total) : planBuildGoal(design.title)));
+  // Without a design in the context (its chip removed), the goal follows the Already on cards choice alone.
+  const goal = covered === 'missing' ? planMissingGoal(design.title, links.total) : planBuildGoal(design.title);
+  // The goal follows Changes since (the default: the version the design was last planned from) until
+  // edited: an earlier version plans the changes since it; otherwise, already on cards, only what's missing.
+  const designGoal = (d: { title: string; version: number; since: number | null }) =>
+    d.since !== null && d.since < d.version ? sinceGoal(d) : covered === 'missing' ? planMissingGoal(d.title, links.total) : planBuildGoal(d.title);
   const [context] = useState<ContextChip[]>(() => [{ kind: 'artifact', id: design.id, title: design.title }]);
   const close = useRef(onClose);
   close.current = onClose;
@@ -287,14 +303,15 @@ function PlanBuildDialog({
       </p>
     );
 
-  const notice = (setGoal: (goal: string) => void) =>
+  const notice = (followGoal: () => void) =>
     covered && (
       <AlreadyOnCards
         links={links}
         covered={covered}
         onCovered={(c) => {
           setCovered(c);
-          setGoal(c === 'missing' ? planMissingGoal(design.title, links.total) : planBuildGoal(design.title));
+          // The goal follows the choice (designGoal), as it follows Changes since.
+          followGoal();
         }}
         onOpenBoard={(id) => {
           onClose();
@@ -309,6 +326,7 @@ function PlanBuildDialog({
       board={loaded.board}
       source="design"
       initialGoal={goal}
+      designGoal={designGoal}
       initialContext={context}
       boardField={boardField}
       notice={notice}

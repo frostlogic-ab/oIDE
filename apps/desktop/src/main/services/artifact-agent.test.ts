@@ -172,7 +172,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '0', design_changes: '0', covered: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' });
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
@@ -189,7 +189,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     // Only the design, under its current title; the doc is context but not a design to link.
     expect(spec.goal).toContain(`The goal's context has a design: "Checkout" (artifact id design-1). Set designs on every card`);
     expect(spec.goal).not.toContain('doc-1');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' });
   });
 
   it("Plan only what's not covered: the brief lists the cards that already link the design", async () => {
@@ -200,7 +200,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     expect(spec.goal).toContain('The design "Checkout" is already on this card (1 of 1 done):');
     expect(spec.goal).toContain('- "Build the cart" (card id c_cart on the board "Backlog", board id board-1; in Shipped, done)');
     expect(spec.goal).toContain('Plan only what these cards do not cover');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'missing' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'missing' });
   });
 
   it("Plan only what's not covered past the 50-card list: the brief gives the real count and says where the rest are", async () => {
@@ -215,7 +215,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     const { svc, spawn, track } = planner();
     await svc.plan({ id: 'board-1', goal: 'Build the design Checkout', source: 'design', covered: 'all', context: [{ kind: 'artifact', id: 'design-1', title: 'Checkout' }] });
     expect(spawn.mock.calls[0]![0].goal).not.toContain('Already on cards');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'all' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none', covered: 'all' });
   });
 
   describe('planning a design again (designSince)', () => {
@@ -224,7 +224,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     it('puts the change list since that version in the brief and records the version planned', async () => {
       const { svc, spawn, track, kv, writeScratch } = planner();
       const before = Date.now();
-      await svc.plan({ id: 'board-1', goal: 'Build the design Checkout', source: 'design', context: designCtx, designSince: [{ id: 'design-1', version: 1 }] });
+      await svc.plan({ id: 'board-1', goal: 'Build the design Checkout', source: 'design', context: designCtx, designSince: [{ id: 'design-1', version: 1 }], designSinceChoice: 'last_planned' });
       const goal = spawn.mock.calls[0]![0].goal;
       expect(goal).toContain('## What changed in the design');
       expect(goal).toContain('The design "Checkout" changed from v1 to v3 since it was last planned. Every change below must end up in a card');
@@ -235,7 +235,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       expect(goal).toContain('+ <p>Total due</p>');
       expect(goal).toContain('Then a "Design changes" list');
       expect(writeScratch).not.toHaveBeenCalled();
-      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', covered: 'none' });
+      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', design_since: 'last_planned', covered: 'none' });
       const rec = kv.get(designPlannedKey('design-1')) as { version: number; boardId: string; at: number };
       expect(rec).toMatchObject({ version: 3, boardId: 'board-1' });
       expect(rec.at).toBeGreaterThanOrEqual(before);
@@ -271,7 +271,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       expect(goal).toContain('`index.html`: changed');
       expect(goal).not.toContain('row-1999');
       expect(goal.length).toBeLessThan(BOARD_PLAN_DESIGN_CHANGES_INLINE);
-      expect(track).toHaveBeenCalledWith('board_plan_started', expect.objectContaining({ design_changes: '1' }));
+      expect(track).toHaveBeenCalledWith('board_plan_started', expect.objectContaining({ design_changes: '1', design_since: 'none' }));
     });
 
     it('refuses a design that is not in the context, or an unknown version, before starting anything', async () => {
@@ -289,7 +289,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       const { svc, spawn, track } = planner();
       await svc.plan({ id: 'board-1', goal: 'x', context: designCtx, designSince: [{ id: 'design-1', version: 3 }] });
       expect(spawn.mock.calls[0]![0].goal).not.toContain('What changed in the design');
-      expect(track).toHaveBeenCalledWith('board_plan_started', expect.objectContaining({ design_changes: '0' }));
+      expect(track).toHaveBeenCalledWith('board_plan_started', expect.objectContaining({ design_changes: '0', design_since: 'none' }));
     });
   });
 
@@ -300,7 +300,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     const spec = spawn.mock.calls[0]![0];
     expect(spec.attachments).toEqual([image, { ...image, name: 'error.png' }]);
     expect(spec.goal).toContain('The person attached 2 screenshots with the goal');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', alongside: '0', design_changes: '0', covered: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', alongside: '0', design_changes: '0', design_since: 'none', covered: 'none' });
   });
 
   it('refuses files outside the project, a board with no plan column and other kinds', async () => {
@@ -323,7 +323,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       expect(out.id).toBe('planner');
       expect(spawn).toHaveBeenCalledTimes(1);
       expect(order).toEqual(['spawn']);
-      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', design_changes: '0', covered: 'none' });
+      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', design_changes: '0', design_since: 'none', covered: 'none' });
     }
   });
 

@@ -11,6 +11,7 @@ import {
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
   countBucket,
+  type BoardPlanDesignSince,
   type BoardPlanSource,
   type ContextChip,
   type KanbanBoard,
@@ -133,6 +134,8 @@ export interface PlanBoardInput {
   covered?: 'missing' | 'all';
   /** Planning a design again: per design in `context`, the version to list its changes from. */
   designSince?: { id: string; version: number }[];
+  /** Plan the build…'s Changes since: the default kept or what was picked (telemetry only). */
+  designSinceChoice?: BoardPlanDesignSince;
 }
 
 /** The longest change list written to a planning agent's folder (the full list, diffs included). */
@@ -318,6 +321,7 @@ export class ArtifactAgentService {
       alongside: countBucket(live.length),
       covered: input.covered ?? 'none',
       design_changes: countBucket(changedFiles),
+      design_since: input.designSinceChoice ?? 'none',
     });
     return agent;
   }

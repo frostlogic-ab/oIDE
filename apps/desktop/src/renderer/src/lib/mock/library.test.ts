@@ -27,12 +27,17 @@ describe('mock artifacts: retrieval and files', () => {
   afterEach(() => vi.useRealTimers());
 
   it("planning from a design (Plan the build…) adds cards whose Designs row shows that design", async () => {
+    expect(await call('artifacts.designPlanned', { id: 'art-main-v2' })).toBeNull();
     const planner = await call('artifacts.planBoard', { id: 'art-backlog', goal: 'Build the design Main window v2', context: [{ kind: 'artifact', id: 'art-main-v2', title: 'Main window v2' }], source: 'design' });
     await vi.advanceTimersByTimeAsync(2000);
     const added = parseBoard((await call('artifacts.get', { id: 'art-backlog' })).content).cards.filter((c) => c.createdBy === `agent:${planner.id}`);
     expect(added.length).toBe(2);
     for (const c of added) expect(c.designs).toEqual(['art-main-v2']);
     expect((await call('artifacts.designCards', { id: 'art-main-v2' })).cards.map((c) => c.cardTitle)).toEqual(expect.arrayContaining(added.map((c) => c.title)));
+    // As main: the plan records the design's version (Changes since starts there next time), and what changed since an earlier one counts.
+    const { meta } = await call('artifacts.get', { id: 'art-main-v2' });
+    expect(await call('artifacts.designPlanned', { id: 'art-main-v2' })).toMatchObject({ version: meta.version, boardId: 'art-backlog' });
+    expect(await call('artifacts.designChanges', { id: 'art-main-v2', from: meta.version - 2 })).toMatchObject({ from: meta.version - 2, to: meta.version, versions: 2 });
   });
 
   it('fails an /artifact/ link after a short while, with the reason and the agent', async () => {

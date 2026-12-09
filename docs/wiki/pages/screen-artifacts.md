@@ -1015,12 +1015,37 @@ part of the design, so the cards it adds show it in their **Designs** row and th
 lists them. On success the board opens (`navigate('artifacts', { artifactId, open: true })`) with its
 Agent panel on the planning agent, and a toast says the cards link the design.
 
+**Changes since** (`Board/DesignSinceField.tsx`, model in `Board/designSince.ts`): planning a design again,
+the person should not have to remember which version the last build came from. For each design chip in
+the context, a select labelled **Changes since** (with several designs, "Changes since in <title>") sits
+under the Context row: "Nothing: plan the whole design" and every earlier kept version, newest first, as
+`v<n> · <note> · <date>` (`artifacts.get`'s `versions`). Its default, in this order:
+
+1. the version recorded by the design's last plan (`artifacts.designPlanned`), the option ending
+   "(last planned <date>)";
+2. else the design's version that was current when the newest card on this board linking the design was
+   created (cards' `designs` and `createdAt`, versions' `ts`), "(when the cards were planned)";
+3. else Nothing (a first build).
+
+A guessed version that is no longer kept is skipped for the next rule; the current version is offered
+only when it is the default (the design is unchanged). The default follows the board when the person picks
+another one, until they pick a version themselves. Under the select: the counts from
+`artifacts.designChanges` ("6 versions, 4 files changed"), "No changes since v<n>" when the design is
+unchanged (no call; Start stays available), or "The planner gets the whole design (v<n>)." for Nothing.
+While the person has not edited the goal it follows the first design's choice (`PlanDialog`'s
+`designGoal`, `planBuildGoal(title, { from, to })`): "Update the build of the design <title> to its v<to>:
+plan every change since v<from> into cards, each linking the design.", back to the build goal for Nothing
+or an unchanged design. Start waits until the context's artifacts are read and sends
+`designSince: [{ id, version }]` for every design with a version (none for Nothing), so the planner's
+first message lists what changed ([kanban-boards › Plan with an agent](kanban-boards.md#plan-with-an-agent)).
+
 Disabled, with the reason as its `title` (and, in the details pane, as a line under it), when the design
 has no project ("This design belongs to no project, so there is no code to build it in.") or the project
 has no board ("<project> has no kanban board to plan on. Create one with New board."). Then **New board**
 (details pane, and More actions) creates a board titled "Backlog" in the project's repo
 (`artifacts.create { kind: 'board', location: 'repo' }`, the default columns) and opens the dialog on it.
-Telemetry: `board_plan_started` with `source: 'design'`.
+Telemetry: `board_plan_started` with `source: 'design'` and `design_since` (the default kept and the rule
+that gave it, or what the person picked instead).
 
 **Save first.** The planner reads the saved version, so unsaved edits (the entry, another open file, the
 Design panel's edits) come first. In the open view the button (and its More actions item) becomes
@@ -1046,7 +1071,10 @@ that board and closes the dialog):
   repeats one".
 - **Plan the whole design again**: the usual goal, `covered: 'all'`.
 
-Picking a radio rewrites the goal. The counts are over every card that links the design, also past the 50
+Picking a radio rewrites the goal (it drops the person's edits so the goal follows the choices again).
+With **Changes since** set to an earlier version, the goal stays "Update the build … plan every change
+since vN" and `covered` still lists the existing cards in the brief; with Changes since on Nothing (or
+the current version), Plan only what's not covered gives the "still needs" goal. The counts are over every card that links the design, also past the 50
 the list holds (`total`, `done`); the brief then lists the first 50 and says how many more there are.
 `covered` goes with the plan only while the design is still in the context (main lists cards only for
 the designs there): removing the design chip with Plan only what's not covered turns **Start planning**

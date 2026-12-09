@@ -48,6 +48,15 @@ export type BoardPlanRefusal = z.infer<typeof BoardPlanRefusal>;
 export const BoardPlanSource = z.enum(['header', 'agent_panel', 'design']);
 export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
 
+/**
+ * Plan the build…'s Changes since (screen-artifacts.md › Plan the build), for telemetry
+ * (`board_plan_started.design_since`): the default the person kept and the rule that gave it (the
+ * version of the design's last plan, the version when the board's cards linking it were made, or the
+ * whole design for a first build), or what they picked instead (another version, or the whole design).
+ */
+export const BoardPlanDesignSince = z.enum(['last_planned', 'cards', 'first_build', 'picked_version', 'picked_whole']);
+export type BoardPlanDesignSince = z.infer<typeof BoardPlanDesignSince>;
+
 /** A planning agent's batch that oIDE refuses; `reason` says which rule it broke. */
 export class BoardPlanError extends BoardOpError {
   // A plain field, not a constructor parameter property: `gen:schemas` loads this file with Node's
