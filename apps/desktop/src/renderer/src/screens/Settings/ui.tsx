@@ -219,3 +219,14 @@ export function Pills<T extends string>({
     </div>
   );
 }
+
+/** Under a control that saves to the project's `.oide/<file>` in the project folder: committing it is the team's call. */
+export const savedToProjectText = (file: string) => `Saved to .oide/${file} in the project folder. Commit it to share it with the team.`;
+
+export function SavedToProject({ file, className }: { file: string; className?: string }) {
+  return (
+    <Rd className={cn('block', className)}>
+      Saved to <span className="font-mono">.oide/{file}</span> in the project folder. Commit it to share it with the team.
+    </Rd>
+  );
+}

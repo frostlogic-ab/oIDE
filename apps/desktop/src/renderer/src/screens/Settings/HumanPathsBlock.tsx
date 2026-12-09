@@ -4,7 +4,7 @@ import { IconButton, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
-import { Rd, Sec, inpInvalid, inpSm, savePatch } from './ui';
+import { Rd, Sec, inpInvalid, inpSm, savePatch, savedToProjectText } from './ui';
 
 type ProjectLists = { project: string[]; trusted: boolean; error?: string };
 
@@ -80,8 +80,8 @@ export function HumanPathsBlock({ settings, project }: { settings: Settings; pro
                 title={`In ${project.name}`}
                 patterns={lists.project}
                 onChange={lists.trusted ? (next) => void saveProject(next) : undefined}
-                emptyText={`No paths of its own yet. Stored in the project's .oide/config.json.`}
-                note={lists.trusted ? undefined : 'Trust this project to change its list here (Settings › Projects). Its patterns apply either way: a list can only add paths.'}
+                emptyText="No paths of its own yet."
+                note={lists.trusted ? savedToProjectText('config.json') : 'Trust this project to change its list here (Settings › Projects). Its patterns apply either way: a list can only add paths.'}
               />
             </>
           )}

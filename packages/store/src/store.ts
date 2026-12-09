@@ -1,6 +1,7 @@
 import { ArtifactPinsRepo } from './artifact-pins.js';
 import { BoardApprovals } from './board-approvals.js';
 import { openDatabase, type Database, type OpenDatabaseOptions } from './db.js';
+import { OideFilesWritten } from './oide-files-written.js';
 import { AgentsRepo, SubagentsRepo } from './repos/agents.js';
 import { EventsRepo } from './repos/events.js';
 import { FlowRepo } from './repos/flow.js';
@@ -30,11 +31,14 @@ export interface Store {
   /** Saved Spawns with a time rule (ADR 0039, Schedules): local to this machine. */
   schedules: SchedulesRepo;
   settings: SettingsService;
+  /** What oIDE wrote to projects' `.oide` settings files (local landing lets those be uncommitted), in `ui_state`. */
+  oideWrites: OideFilesWritten;
   close(): void;
 }
 
 export function createStore(database: Database): Store {
   const ui = new UiStateRepo(database);
+  const oideWrites = new OideFilesWritten(ui.kv);
   return {
     database,
     projects: new ProjectsRepo(database),
@@ -50,7 +54,8 @@ export function createStore(database: Database): Store {
     extensions: new ExtensionsRepo(database),
     customServers: new CustomServersRepo(database),
     schedules: new SchedulesRepo(database),
-    settings: new SettingsService({ db: database }),
+    settings: new SettingsService({ db: database, written: oideWrites }),
+    oideWrites,
     close: () => database.close(),
   };
 }
