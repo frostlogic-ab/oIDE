@@ -538,8 +538,10 @@ tree; a canvas reorder uses the selection's `instances`), else it is a request a
 `block` and an `insert` after an element are refused `unsupported` in JSX.
 
 Inserts, images and blocks (the [Insert tools and Assets](screen-artifacts.md#insert-and-assets)):
-`{ kind: 'insert', html | block, intoSrc | afterSrc | page, newId }` writes a new element last inside
-`intoSrc` (on a line of its own, indented like the last child), right after `afterSrc`, or last in
+`{ kind: 'insert', html | block, intoSrc | afterSrc | beforeSrc | page, newId }` writes a new element last inside
+`intoSrc` (on a line of its own, indented like the last child), right after `afterSrc`, right before
+`beforeSrc` (an Assets drop or a placing click; on the element's line, which moves down; not before
+`html`, `head` or `body`), or last in
 `page`'s `body` (a page with no `</body>` written gets it at its end, before `</html>` when that is
 written); its element is `<path>:<newId>`, so a later edit of the call (the new Text's text) names it.
 `html` must be one of the **fixed templates** (`@oide/protocol` `DESIGN_INSERT_TEMPLATES`: Frame
