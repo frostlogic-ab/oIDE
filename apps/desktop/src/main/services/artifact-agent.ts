@@ -1,8 +1,12 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   artifactConversationCapMessage,
+  BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
   type BoardPlanCoveredCard,
+  DesignPlanned,
+  designPlannedKey,
+  type BoardPlanDesignChanges,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
   countBucket,
@@ -25,6 +29,7 @@ import {
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import { assertInside } from '../security/paths.js';
+import { designChanges, designChangesOutline, formatDesignChanges, type DesignChangesStore } from './design-changes.js';
 
 /**
  * The artifact agent (Artifacts › open view): an ordinary oIDE agent (the user's own `claude` CLI,
@@ -71,6 +76,12 @@ export interface ArtifactAgentDeps {
     projectPath(projectId: string): string | undefined;
     /** The cards that link a design (its "On cards"): Plan the build's "Plan only what's not covered". */
     designCards?(id: string): Promise<BoardPlanCoveredCard[]>;
+    /** Planning a design again: its kept versions, to list what changed since one (`designSince`). */
+    designs?: DesignChangesStore;
+    /** oIDE's own `ui_state`: the version each design was last planned from (`design-planned:<id>`). */
+    kv?: { get(key: string): unknown; set(key: string, value: unknown): void };
+    /** Write `name` into an agent's scratch folder (the planning agent's working folder). */
+    writeScratch?(agentId: string, name: string, text: string): Promise<void>;
   };
   /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
   repo?: {
@@ -119,6 +130,18 @@ export interface PlanBoardInput {
   source?: BoardPlanSource;
   /** A design already on cards: `missing` lists those cards in the brief (plan only what they don't cover); `all` plans it again. */
   covered?: 'missing' | 'all';
+  /** Planning a design again: per design in `context`, the version to list its changes from. */
+  designSince?: { id: string; version: number }[];
+}
+
+/** The longest change list written to a planning agent's folder (the full list, diffs included). */
+export const DESIGN_CHANGES_FILE_MAX = 2_000_000;
+/** The longest outline (summary, notes, file list) that stands in the brief for a list written to a file. */
+const DESIGN_CHANGES_OUTLINE_MAX = 6_000;
+
+/** The file a design's change list is written to, in the planning agent's folder. */
+export function designChangesFileName(designId: string): string {
+  return `design-changes-${designId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100)}.md`;
 }
 
 /** A planning agent's title: "Plan: " and the start of the goal. */
@@ -206,6 +229,8 @@ export class ArtifactAgentService {
    * keep their transcripts and turns); refused with `busy` at `MAX_LIVE_ARTIFACT_CONVERSATIONS`.
    */
   async plan(input: PlanBoardInput): Promise<AgentSummary> {
+    const sinces = input.designSince ?? [];
+    if (new Set(sinces.map((d) => d.id)).size !== sinces.length) throw new IpcError('Give at most one version per design.', 'invalid_input');
     const meta = this.meta(input.id);
     if (meta.kind !== 'board') throw new IpcError(`${meta.title} is a ${meta.kind}, not a kanban board.`, 'invalid_input');
     const plan = this.d.plan;
@@ -223,7 +248,7 @@ export class ArtifactAgentService {
     }
     if (!boardPlanColumn(board)) throw new IpcError('This board has no column for proposed cards (every column is the queue or done). Add one, then plan.', 'conflict');
     const context: ContextChip[] = [];
-    const designs: { id: string; title: string }[] = [];
+    const designs: { id: string; title: string; version: number }[] = [];
     for (const c of input.context ?? []) {
       if (c.kind === 'file') {
         // Relative to the project and inside it (links followed): the agent reads it with Read.
@@ -239,7 +264,7 @@ export class ArtifactAgentService {
         const a = this.meta(c.id);
         context.push({ kind: 'artifact', id: a.id, title: a.title });
         // A design in the context: the brief asks the planner to link it on the cards that build it.
-        if (a.kind === 'design') designs.push({ id: a.id, title: a.title });
+        if (a.kind === 'design' && !designs.some((d) => d.id === a.id)) designs.push({ id: a.id, title: a.title, version: a.version });
       } else throw new IpcError('Give files of the project or artifacts: the planning agent does not browse.', 'invalid_input');
     }
     // "Plan only what's not covered": the cards that already link the designs go in the brief.
@@ -247,6 +272,7 @@ export class ArtifactAgentService {
     if (input.covered === 'missing' && plan.designCards) {
       for (const d of designs) covered.push({ designTitle: d.title, cards: await plan.designCards(d.id).catch(() => []) });
     }
+    const { changes, files, changedFiles } = await this.designChangeLists(designs, sinces);
     const defaults = await this.d.defaults(projectId);
     // Never Bypass: the planning agent's writes are board cards, and Auto already adds them without asking.
     const wanted = input.mode ?? defaults.mode;
@@ -257,7 +283,17 @@ export class ArtifactAgentService {
     const [agent] = await this.d.spawn({
       projectId,
       title: boardPlanTitle(input.goal),
-      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath, images, designs, covered }),
+      goal: boardPlanBrief({
+        board,
+        boardId: meta.id,
+        boardTitle: meta.title,
+        goal: input.goal,
+        projectPath,
+        images,
+        designs: designs.map(({ id, title }) => ({ id, title })),
+        covered,
+        ...(changes.length ? { designChanges: changes } : {}),
+      }),
       workIn: 'artifact-folder',
       artifactId: meta.id,
       boardPlan: true,
@@ -269,14 +305,66 @@ export class ArtifactAgentService {
       ...(attachments.length ? { attachments } : {}),
     });
     if (!agent) throw new IpcError('The planning agent could not be started.', 'internal');
+    // The lists too long for the brief, in its working folder (it reads them on its first turn, well after this).
+    for (const f of files) await plan.writeScratch!(agent.id, f.name, f.text);
+    // Where the next plan of each design starts: the version it has now.
+    const at = Date.now();
+    for (const d of designs) plan.kv?.set(designPlannedKey(d.id), { version: d.version, boardId: meta.id, at } satisfies DesignPlanned);
     this.d.track?.('board_plan_started', {
       context: countBucket(context.length),
       source: input.source ?? 'header',
       images: countBucket(images),
       alongside: countBucket(live.length),
       covered: input.covered ?? 'none',
+      design_changes: countBucket(changedFiles),
     });
     return agent;
+  }
+
+  /** The plan a design was last planned in (`artifacts.designPlanned`); null when never. */
+  designPlanned(id: string): DesignPlanned | null {
+    const meta = this.meta(id);
+    if (meta.kind !== 'design') throw new IpcError(`${meta.title} is not a design.`, 'invalid_input');
+    const p = DesignPlanned.safeParse(this.d.plan?.kv?.get(designPlannedKey(meta.id)));
+    return p.success ? p.data : null;
+  }
+
+  /**
+   * What changed in each design of `designSince` from that version to its current one. Up to
+   * `BOARD_PLAN_DESIGN_CHANGES_INLINE` characters in total the lists go inline in the brief; a list that
+   * does not fit is written to a file in the planning agent's folder and the brief gives its outline.
+   * A design that is not in the context is refused; one already at that version has nothing to list.
+   */
+  private async designChangeLists(
+    designs: readonly { id: string; title: string; version: number }[],
+    sinces: readonly { id: string; version: number }[],
+  ): Promise<{ changes: BoardPlanDesignChanges[]; files: { name: string; text: string }[]; changedFiles: number }> {
+    const changes: BoardPlanDesignChanges[] = [];
+    const files: { name: string; text: string }[] = [];
+    if (!sinces.length) return { changes, files, changedFiles: 0 };
+    const store = this.d.plan?.designs;
+    if (!store || !this.d.plan?.writeScratch) throw new IpcError('Listing what changed in a design is not available here.', 'unavailable');
+    let inline = 0;
+    let changedFiles = 0;
+    for (const since of sinces) {
+      const design = designs.find((d) => d.id === since.id);
+      if (!design) throw new IpcError('Add the design to the context to list what changed in it since a version.', 'invalid_input');
+      if (since.version === design.version) continue;
+      const c = await designChanges(store, design.id, since.version, design.version);
+      changedFiles += c.files.length;
+      const full = formatDesignChanges(c, { max: DESIGN_CHANGES_FILE_MAX }).text;
+      const base = { id: design.id, title: design.title, from: c.from, to: c.to };
+      if (inline + full.length <= BOARD_PLAN_DESIGN_CHANGES_INLINE) {
+        inline += full.length;
+        changes.push({ ...base, text: full });
+        continue;
+      }
+      const name = designChangesFileName(design.id);
+      const outline = designChangesOutline(c);
+      files.push({ name, text: full });
+      changes.push({ ...base, file: name, text: outline.length > DESIGN_CHANGES_OUTLINE_MAX ? `${outline.slice(0, DESIGN_CHANGES_OUTLINE_MAX - 1)}…` : outline });
+    }
+    return { changes, files, changedFiles };
   }
 
   /** The project an artifact agent runs under: the artifact's own, else `fallback` (`needs_project` when neither is open). */

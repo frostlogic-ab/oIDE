@@ -157,6 +157,12 @@ export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'm
   send({ type: 'event', name: 'artifact_preview_size', props: { size } });
 }
 
+/** A heading picked in a doc Preview's Outline: how many headings the doc has. Never the heading or the doc. */
+export function trackDocOutlineJump(headings: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'doc_outline_jump', props: { headings: countBucket(headings) } });
+}
+
 /** An artifact's Compare opened, or its Visual | Code switch changed: which view, and the artifact's kind. Never the artifact or its versions. */
 export function trackArtifactCompareOpened(view: 'visual' | 'code', kind: ArtifactKind): void {
   if (!usageOn()) return;

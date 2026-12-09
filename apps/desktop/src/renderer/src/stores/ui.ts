@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { oide } from '../lib/bridge';
+import { showMainChanges } from '../lib/showChanges';
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
@@ -182,7 +183,7 @@ export function connectNotifications(
   reviewOnScreen: (agentId: string) => boolean = () => false,
   openFor: (agentId: string) => (() => void) | undefined = () => undefined,
 ): () => void {
-  return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert }) => {
+  return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert, showChanges }) => {
     if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
     if ((kind === 'ready-for-review' || kind === 'has-question') && agentId && reviewOnScreen(agentId)) return;
     const open = kind && agentId ? openFor(agentId) : undefined;
@@ -197,6 +198,8 @@ export function connectNotifications(
       ...(url ? { action: { label: 'View', run: () => void oide.invoke('shell.openExternal', { url }).catch(() => undefined) } } : {}),
       // A merge the local merge queue made (ADR 0038): undone with a revert commit, never a reset.
       ...(revert ? { action: { label: 'Revert this merge', run: () => void revertLocalMerge(revert.mergeId) }, duration: 15000 } : {}),
+      // A landing hold on the main checkout (said once a hold): Show changes opens Source control on the project.
+      ...(showChanges ? { action: { label: 'Show changes', run: () => showMainChanges(showChanges.projectId) }, duration: 30000, key: `landing-hold:${showChanges.projectId}` } : {}),
       ...(kind && agentId ? { key: `${kind}:${agentId}` } : {}),
     });
   });

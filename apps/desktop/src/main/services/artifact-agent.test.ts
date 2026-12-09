@@ -2,8 +2,9 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultBoard, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { BOARD_PLAN_DESIGN_CHANGES_INLINE, defaultBoard, designPlannedKey, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
+import type { DesignChangesStore } from './design-changes.js';
 
 const PROJECT = join('/work', 'site');
 const meta = (over: Partial<ArtifactMeta> = {}): ArtifactMeta =>
@@ -113,7 +114,16 @@ describe('ArtifactAgentService repo state and commit', () => {
 
 describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
-  function planner(opts: { agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions' } = {}) {
+  /** The design Checkout (design-1): `index.html` per version, v1 to `pages.length` (the current one). */
+  const designStore = (pages: string[]): DesignChangesStore => ({
+    metaOf: (id) => meta({ id, title: 'Checkout', kind: 'design', version: pages.length }),
+    versions: async () => pages.map((_, i) => ({ version: i + 1, ts: Date.UTC(2026, 11, 1 + i), author: 'user', note: `Edit ${i + 1}` })),
+    files: async (_id, v) => [{ path: 'index.html', size: pages[(v ?? pages.length) - 1]!.length, text: true }],
+    readFile: async (_id, _path, v) => ({ encoding: 'utf8', data: pages[(v ?? pages.length) - 1]! }),
+  });
+  const PAGES = ['<button>Pay</button>\n<p>Total</p>\n', '<button>Pay now</button>\n<p>Total</p>\n', '<button>Pay now</button>\n<p>Total due</p>\n'];
+
+  function planner(opts: { agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions'; pages?: string[] } = {}) {
     const project = mkdtempSync(join(tmpdir(), 'oide-plan-svc-'));
     const order: string[] = [];
     const spawn = vi.fn(async (spec: AgentSpecInput) => {
@@ -121,8 +131,12 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       return [agent({ id: 'planner', title: spec.title, artifactId: 'board-1', boardPlan: true })];
     });
     const track = vi.fn();
+    const kv = new Map<string, unknown>();
+    const writeScratch = vi.fn(async (_agentId: string, _name: string, _text: string) => void order.push('write'));
+    const pages = opts.pages ?? PAGES;
     const svc = new ArtifactAgentService({
-      metaOf: (id) => (id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : id === 'design-1' ? meta({ id: 'design-1', title: 'Checkout', kind: 'design' }) : boardMeta),
+      metaOf: (id) =>
+        id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : id === 'design-1' ? meta({ id: 'design-1', title: 'Checkout', kind: 'design', version: pages.length }) : boardMeta,
       agents: () => opts.agents ?? [],
       spawn,
       hasProject: (id) => id === 'p1',
@@ -132,9 +146,12 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
         readBoard: async () => ({ board: opts.board ?? defaultBoard() }),
         projectPath: () => project,
         designCards: async (id) => (id === 'design-1' ? [{ boardId: 'board-1', boardTitle: 'Backlog', cardId: 'c_cart', cardTitle: 'Build the cart', column: 'Shipped', done: true }] : []),
+        designs: designStore(pages),
+        kv: { get: (k) => kv.get(k), set: (k, v) => void kv.set(k, v) },
+        writeScratch,
       },
     });
-    return { svc, spawn, order, track, project };
+    return { svc, spawn, order, track, project, kv, writeScratch };
   }
 
   it('starts the board agent in planning mode with the brief, the context inside the project, never in Bypass', async () => {
@@ -152,7 +169,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '0', covered: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '0', design_changes: '0', covered: 'none' });
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
@@ -169,7 +186,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     // Only the design, under its current title; the doc is context but not a design to link.
     expect(spec.goal).toContain(`The goal's context has a design: "Checkout" (artifact id design-1). Set designs on every card`);
     expect(spec.goal).not.toContain('doc-1');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'design', images: '0', alongside: '0', covered: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'none' });
   });
 
   it("Plan only what's not covered: the brief lists the cards that already link the design", async () => {
@@ -180,14 +197,89 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     expect(spec.goal).toContain('The design "Checkout" is already on this card (1 of 1 done):');
     expect(spec.goal).toContain('- "Build the cart" (card id c_cart on the board "Backlog", board id board-1; in Shipped, done)');
     expect(spec.goal).toContain('Plan only what these cards do not cover');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', covered: 'missing' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'missing' });
   });
 
   it('Plan the whole design again: no Already on cards section', async () => {
     const { svc, spawn, track } = planner();
     await svc.plan({ id: 'board-1', goal: 'Build the design Checkout', source: 'design', covered: 'all', context: [{ kind: 'artifact', id: 'design-1', title: 'Checkout' }] });
     expect(spawn.mock.calls[0]![0].goal).not.toContain('Already on cards');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', covered: 'all' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'all' });
+  });
+
+  describe('planning a design again (designSince)', () => {
+    const designCtx = [{ kind: 'artifact' as const, id: 'design-1', title: 'Checkout' }];
+
+    it('puts the change list since that version in the brief and records the version planned', async () => {
+      const { svc, spawn, track, kv, writeScratch } = planner();
+      const before = Date.now();
+      await svc.plan({ id: 'board-1', goal: 'Build the design Checkout', source: 'design', context: designCtx, designSince: [{ id: 'design-1', version: 1 }] });
+      const goal = spawn.mock.calls[0]![0].goal;
+      expect(goal).toContain('## What changed in the design');
+      expect(goal).toContain('The design "Checkout" changed from v1 to v3 since it was last planned. Every change below must end up in a card');
+      // The list itself: the summary, the notes and the line diff.
+      expect(goal).toContain('v1 → v3: 2 versions, 1 file changed');
+      expect(goal).toContain('Edit 2');
+      expect(goal).toContain('+ <button>Pay now</button>');
+      expect(goal).toContain('+ <p>Total due</p>');
+      expect(goal).toContain('Then a "Design changes" list');
+      expect(writeScratch).not.toHaveBeenCalled();
+      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '1', covered: 'none' });
+      const rec = kv.get(designPlannedKey('design-1')) as { version: number; boardId: string; at: number };
+      expect(rec).toMatchObject({ version: 3, boardId: 'board-1' });
+      expect(rec.at).toBeGreaterThanOrEqual(before);
+      expect(svc.designPlanned('design-1')).toEqual(rec);
+    });
+
+    it('records the version planned whenever a design is in the context, and none before', async () => {
+      const { svc, kv } = planner();
+      expect(svc.designPlanned('design-1')).toBeNull();
+      await svc.plan({ id: 'board-1', goal: 'Build it', context: designCtx });
+      expect(kv.get(designPlannedKey('design-1'))).toMatchObject({ version: 3, boardId: 'board-1' });
+      // A plan without a design records nothing.
+      const other = planner();
+      await other.svc.plan({ id: 'board-1', goal: 'Add SSO' });
+      expect(other.kv.size).toBe(0);
+    });
+
+    it('writes the full list to the planning agent folder over the cap, and gives only its outline inline', async () => {
+      const long = Array.from({ length: 2000 }, (_, i) => `<li class="row-${i}">Item ${i} of the long list</li>`).join('\n');
+      const { svc, spawn, writeScratch, order, track } = planner({ pages: ['<ul></ul>\n', `<ul>\n${long}\n</ul>\n`] });
+      await svc.plan({ id: 'board-1', goal: 'Build it', context: designCtx, designSince: [{ id: 'design-1', version: 1 }] });
+      const goal = spawn.mock.calls[0]![0].goal;
+      expect(writeScratch).toHaveBeenCalledTimes(1);
+      const [agentId, name, text] = writeScratch.mock.calls[0]!;
+      expect(agentId).toBe('planner');
+      expect(name).toBe('design-changes-design-1.md');
+      expect(text.length).toBeGreaterThan(BOARD_PLAN_DESIGN_CHANGES_INLINE);
+      expect(text).toContain('+ <li class="row-1999">Item 1999 of the long list</li>');
+      // Written once the agent exists (its folder is named after it), before plan() returns.
+      expect(order).toEqual(['spawn', 'write']);
+      expect(goal).toContain('oIDE wrote it to `design-changes-design-1.md` in your working folder');
+      expect(goal).toContain('v1 → v2: 1 version, 1 file changed');
+      expect(goal).toContain('`index.html`: changed');
+      expect(goal).not.toContain('row-1999');
+      expect(goal.length).toBeLessThan(BOARD_PLAN_DESIGN_CHANGES_INLINE);
+      expect(track).toHaveBeenCalledWith('board_plan_started', expect.objectContaining({ design_changes: '1' }));
+    });
+
+    it('refuses a design that is not in the context, or an unknown version, before starting anything', async () => {
+      const { svc, spawn, kv } = planner();
+      await expect(code(svc.plan({ id: 'board-1', goal: 'x', designSince: [{ id: 'design-1', version: 1 }] }))).resolves.toBe('invalid_input');
+      await expect(code(svc.plan({ id: 'board-1', goal: 'x', context: designCtx, designSince: [{ id: 'design-1', version: 9 }] }))).resolves.toBe('invalid_input');
+      await expect(
+        code(svc.plan({ id: 'board-1', goal: 'x', context: designCtx, designSince: [{ id: 'design-1', version: 1 }, { id: 'design-1', version: 2 }] })),
+      ).resolves.toBe('invalid_input');
+      expect(spawn).not.toHaveBeenCalled();
+      expect(kv.size).toBe(0);
+    });
+
+    it('lists nothing for a design already at that version', async () => {
+      const { svc, spawn, track } = planner();
+      await svc.plan({ id: 'board-1', goal: 'x', context: designCtx, designSince: [{ id: 'design-1', version: 3 }] });
+      expect(spawn.mock.calls[0]![0].goal).not.toContain('What changed in the design');
+      expect(track).toHaveBeenCalledWith('board_plan_started', expect.objectContaining({ design_changes: '0' }));
+    });
   });
 
   it('sends screenshots attached to the goal with the first message, and tells the planner to use them', async () => {
@@ -197,7 +289,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     const spec = spawn.mock.calls[0]![0];
     expect(spec.attachments).toEqual([image, { ...image, name: 'error.png' }]);
     expect(spec.goal).toContain('The person attached 2 screenshots with the goal');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', alongside: '0', covered: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', alongside: '0', design_changes: '0', covered: 'none' });
   });
 
   it('refuses files outside the project, a board with no plan column and other kinds', async () => {
@@ -220,7 +312,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       expect(out.id).toBe('planner');
       expect(spawn).toHaveBeenCalledTimes(1);
       expect(order).toEqual(['spawn']);
-      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', covered: 'none' });
+      expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', design_changes: '0', covered: 'none' });
     }
   });
 

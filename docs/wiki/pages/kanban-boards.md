@@ -290,6 +290,24 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   builder can finish, each linking the design." filled in; both stay editable, and the goal and context
   survive picking another board (`PlanDialog`'s `initialGoal`, `initialContext`, `boardField`;
   `source: 'design'`). On success the board opens with its Agent panel on the planning agent.
+  - **Planning it again** (`artifacts.planBoard { designSince: [{ id, version }] }`): per design in the
+    context (at most one entry each; a design not in `context`, or a version that is not kept, is refused
+    with `invalid_input` before anything starts), main builds what changed from that version to the
+    current one with `designChanges` / `formatDesignChanges` ([screen-artifacts › History › What changed](screen-artifacts.md)).
+    The brief gets a `## What changed in the design` section after the designs line: "The design "<title>"
+    changed from v<from> to v<to> since it was last planned. Every change below must end up in a card, or
+    be named as already done in the code (check it). Small changes (a colour, a label, a spacing value)
+    count as much as big ones.", then the list; and step 6 asks the planner to end with a **Design
+    changes** list mapping each change to the card that covers it, or "already in the code: <file>".
+    Up to `BOARD_PLAN_DESIGN_CHANGES_INLINE` (30,000 characters over every design) the lists go inline;
+    a list that does not fit is written in full (diffs included) to `design-changes-<design id>.md` in the
+    planning agent's scratch folder (`AgentsService.writeArtifactAgentFile`, once the agent exists, before
+    `planBoard` returns), and the brief gives its summary, version notes and file list and names the file
+    in its working folder. A design already at that version lists nothing.
+  - **Where the next plan starts**: whenever `planBoard` starts with a design in its context, main records
+    `ui_state` `design-planned:<design id>` = `{ version, boardId, at }` (the design's version then; oIDE's
+    own database, never the repo). `artifacts.designPlanned { id }` returns it (null when never planned),
+    for the dialog's "Changes since" choice.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
@@ -723,7 +741,10 @@ wraps and nothing moves when a status comes or goes:
   Delete).
 - **Row 2, the status strip**: the Autopilot switch, its state line, its fix (Trust this project…, Set a
   Queue column…, Check main again) and Ready: x of y on the left; the GitHub sync line, Sync now and the
-  flow line on the right. The right side gives way first on a narrow header (flow line, then sync line).
+  flow line on the right. When the project's local merge queue holds (How work lands › Merge into main), an amber
+  line after Autopilot's says why, naming the files and how much waits ("Landing holds: main has local changes in
+  .oide/config.json · 27 waiting"), with **Show changes** (Source control on the project); nothing while it moves
+  or is paused (`LandingHoldBar.tsx`, [verification](verification.md#local-landing-a-merge-queue-for-verified-work)). The right side gives way first on a narrow header (flow line, then sync line).
   A board with no project, no source and no shipped cards shows row 1 only.
 
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
