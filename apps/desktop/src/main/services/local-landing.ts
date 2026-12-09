@@ -36,8 +36,10 @@ import {
  * merge `onMerged` lets main's state be looked at again at once.
  *
  * Conflicts (main into the branch, or rarely the branch into main) go to the agent on their own as a gated
- * round (`onConflicts`) when it is under Autopilot or Keep branches current is on; the queue moves on, and the
- * resolved, Verified-again work is a new fingerprint the queue lands on a later pass. Else a person asks.
+ * round (`onConflicts`) when its work lands on its own (`landsOnItsOwn`: under Autopilot, or linked to a card on
+ * a board with Autopilot on) or Keep branches current is on; the queue moves on, and the resolved, Verified-again
+ * work is a new fingerprint the queue lands on a later pass. Else a person asks. A send held for a reason that
+ * clears (a rate limit, the gate busy) is tried again by GitService's next keep-current round.
  */
 
 /** The agent's turn ended and nothing waits on the user. */
@@ -95,9 +97,12 @@ export interface LocalLandingOptions {
    * Main and the agent's branch conflict: send the conflicts to the agent as a gated round
    * (VerificationService.conflictRound with Ask to resolve › keep-current). True when sent; false when the
    * gate is off, the account is rate-limited, the agent is not settled or is over its budget (a person then
-   * asks it from Review). Asked only for agents under Autopilot or with Keep branches current on.
+   * asks it from Review). Asked only for work that lands on its own (`landsOnItsOwn`), agents under Autopilot,
+   * or with Keep branches current on.
    */
   onConflicts?(agentId: string): Promise<boolean>;
+  /** GitService.landsOnItsOwn: an Autopilot agent, or one linked to a card on a board with Autopilot on. */
+  landsOnItsOwn?(a: AgentSummary): boolean;
   git: {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
@@ -512,13 +517,13 @@ export class LocalLandingService {
   }
 
   /**
-   * Conflicts the agent may resolve on its own (Autopilot, or Keep branches current on): sent as a gated
-   * round. True when sent (said and counted here); false leaves the person's Ask to resolve.
+   * Conflicts the agent may resolve on its own (its work lands on its own, Autopilot, or Keep branches current
+   * on): sent as a gated round. True when sent (said and counted here); false leaves the person's Ask to resolve.
    */
   private async sendConflicts(a: AgentSummary, what: string): Promise<boolean> {
     if (!this.o.onConflicts || this.closed) return false;
     const now = this.o.agent(a.id) ?? a;
-    if (!now.autopilot && this.o.settings().agents.landing.keepCurrent !== true) return false;
+    if (!now.autopilot && this.o.settings().agents.landing.keepCurrent !== true && !this.o.landsOnItsOwn?.(now)) return false;
     if (!SETTLED.has(now.status)) return false;
     if (!(await this.o.onConflicts(a.id).catch(() => false))) return false;
     this.o.track('conflicts', { gated: true });

@@ -287,7 +287,7 @@ commands reject with `[not_implemented]` exactly like main.
 
 | Store | State | Actions / helpers |
 | --- | --- | --- |
-| `useRouter` | `route: { screen, params }`, `back`, `forward` | `navigate(screen, params)`, `replace`, `goBack`, `goForward` |
+| `useRouter` | `route: { screen, params }`, `back`, `forward` | `navigate(screen, params)`, `replace`, `goBack`, `goForward`; an open artifact (`artifacts` with `open`) gets its grid as the step before (`historyStepsFor`), `closeArtifactViewer` ([screen-artifacts](screen-artifacts.md)) |
 | `useAgents` | `byId`, `order`, `events[agentId]` (live tail ≤ 2000), `loaded` | `load`, `applySummary`, `applyBatch`, `remove`, `prependHistory`; hooks `useAgent`, `useAgentEvents`, `useAgentsInScope(scope)`, `useAgentCounts`, `useNeedsYou`, `useAgentHistory(agentId)`; pure `agentsInScope`, `countAgents`, `nextNeedsYou`, `stepAgent`, `isNeedsYou`; `loadOlderEvents` |
 | `useProjects` | `list`, `loaded` | `load`, `open(path?)`, `remove`; `projectName(list, id)` |
 | `useScope` | `scope` (`'all'` or project id) | `load`, `setScope` (saves via `scope.set`; per window, not broadcast; back to `all` when the project is removed) |

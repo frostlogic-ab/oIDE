@@ -4,7 +4,7 @@
  * reopening the design and restarting oIDE; agents and versions never see them.
  * - `byArtifact`: per artifact id, the Size (Fit, Desktop, Tablet, Mobile, Custom), the Custom
  *   width (and height) and Landscape. Fit at first.
- * - `compareLayout`: Side by side or Overlay, one choice for every design.
+ * - `compareLayout`: Side by side, Overlay, Opacity or Difference, one choice for every design.
  */
 import { create } from 'zustand';
 import { FIT_SIZING, parsePreviewSizing, type PreviewSizing } from './model';
@@ -14,7 +14,8 @@ export const COMPARE_LAYOUT_KEY = 'oide.design.compareLayout';
 /** Designs remembered at most (the one changed longest ago goes first). */
 const MAX_SIZES = 200;
 
-export type CompareLayout = 'side' | 'overlay';
+export type CompareLayout = 'side' | 'overlay' | 'opacity' | 'difference';
+const COMPARE_LAYOUTS: readonly unknown[] = ['side', 'overlay', 'opacity', 'difference'];
 
 function readJson(key: string): unknown {
   try {
@@ -44,7 +45,8 @@ export function readPreviewSizes(): Record<string, PreviewSizing> {
 }
 
 export function readCompareLayout(): CompareLayout {
-  return readJson(COMPARE_LAYOUT_KEY) === 'overlay' ? 'overlay' : 'side';
+  const v = readJson(COMPARE_LAYOUT_KEY);
+  return COMPARE_LAYOUTS.includes(v) ? (v as CompareLayout) : 'side';
 }
 
 const same = (a: PreviewSizing | undefined, b: PreviewSizing) =>

@@ -49,6 +49,12 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   'artifacts.sizeMobile': ['3'],
   'artifacts.sizeCustom': ['4'],
   'artifacts.sizeLandscape': ['Shift+R'],
+  // An artifact's History and Compare: step to the older / newer version (Compare moves both sides),
+  // swap Compare's From and To, and hold to show only the From version in a stacked Visual compare.
+  'artifacts.olderVersion': [','],
+  'artifacts.newerVersion': ['.'],
+  'artifacts.compareSwap': ['X'],
+  'artifacts.compareFlip': ['H'],
   // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
   // An open board: focus Search cards (the Wall's "/" is the same key on another screen).

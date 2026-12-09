@@ -99,6 +99,8 @@ function harness(o: Opts = {}) {
   };
   const usage: AccountUsage[] = [{ accountId: 'acc-second', label: 'Second', signedIn: 'yes', windows: [], tokensToday: 0 }];
   const limits = new Map<string, number>();
+  /** agent id → the files it changed in its worktree. */
+  const changed = new Map<string, string[]>();
   const main: { failing: string | undefined; unknown?: 'setup' } = { failing: o.mainFailing, ...(o.mainUnknown ? { unknown: o.mainUnknown } : {}) };
   let n = 0;
   const deps: AutopilotDeps = {
@@ -145,6 +147,7 @@ function harness(o: Opts = {}) {
     mainFailing: () => (main.failing ? { check: main.failing, ...(main.unknown ? { unknown: main.unknown } : {}) } : undefined),
     defaults: async () => ({ mode: o.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
     defaultTechniques: async () => ['review'],
+    changedFiles: async (a) => changed.get(a.id) ?? [],
     spawn: async (spec) => {
       if (o.spawnFails) throw new Error('The MCP server is down.');
       spawned.push(spec);
@@ -198,6 +201,7 @@ function harness(o: Opts = {}) {
     settings,
     usage,
     limits,
+    changed,
     main,
     kvStore,
     card,
@@ -273,7 +277,7 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(h.board.columns.find((x) => x.id === c.column)!.name).toBe('In progress');
     expect(h.approvals.has(c.id)).toBe(false);
     expect(h.events).toContainEqual({ name: 'autopilot_toggled', props: { enabled: true } });
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started' } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false } });
     // Flow (Usage › Flow): the card and the time the person approved it, reported once.
     expect(h.started).toEqual([{ agentId: 'agt-1', boardId: 'board-1', cardId: c.id, approvedAt: 1 }]);
   });
@@ -298,6 +302,65 @@ describe('AutopilotService (ADR 0039)', () => {
       { author: 'user', newId },
     ).board;
     expect(orderQueue(withP, withP.cards).map((c) => c.title)).toEqual(['B', 'D', 'C', 'A']);
+  });
+
+  describe('cards that touch different files first (autopilot.md)', () => {
+    /** Give cards a priority and a body, then approve them all (the approval covers the body). */
+    async function queue(h: ReturnType<typeof harness>, cards: Array<[title: string, priority: string, body: string]>) {
+      for (const [t, p, body] of cards) h.edit([{ op: 'update_card', cardId: h.cardOf(t), props: { Priority: p }, body }]);
+      await ready(h, ...cards.map(([t]) => t));
+    }
+    const next = async (h: ReturnType<typeof harness>) => {
+      h.clock.now += 61_000;
+      await h.svc.evaluate();
+    };
+
+    it('two P1 cards name `src/x.ts` and a third `src/y.ts`: with the first running, the `src/y.ts` card starts next', async () => {
+      const h = harness({ titles: ['X one', 'X two', 'Y'] });
+      await queue(h, [
+        ['X one', 'P1', 'Change `src/x.ts`.'],
+        ['X two', 'P1', 'Also change `src/x.ts` and run `pnpm test`.'],
+        ['Y', 'P1', 'Change `src/y.ts`.'],
+      ]);
+      expect(h.spawned.map((s) => s.title)).toEqual(['X one']);
+      await next(h);
+      expect(h.spawned.map((s) => s.title)).toEqual(['X one', 'Y']);
+      expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: true } });
+      // Every card left overlaps: the first in order starts, as before.
+      await next(h);
+      expect(h.spawned.map((s) => s.title)).toEqual(['X one', 'Y', 'X two']);
+    });
+
+    it("a P0 card that overlaps still starts before a P1 card that does not; the status keeps naming the first card", async () => {
+      const h = harness({ titles: ['Running', 'P0 overlaps', 'P1 clear'] });
+      await queue(h, [['Running', 'P0', 'Edit `packages/git/src/overlaps.ts`.']]);
+      expect(h.spawned.map((s) => s.title)).toEqual(['Running']);
+      h.edit([{ op: 'update_card', cardId: h.cardOf('P0 overlaps'), props: { Priority: 'P0' }, body: 'Touch `overlaps.ts` too.' }]);
+      h.edit([{ op: 'update_card', cardId: h.cardOf('P1 clear'), props: { Priority: 'P1' }, body: 'Only `docs/wiki/pages/autopilot.md`.' }]);
+      h.approve(h.cardOf('P0 overlaps'));
+      h.approve(h.cardOf('P1 clear'));
+      expect((await h.status()).nextTitle).toBe('P0 overlaps');
+      await next(h);
+      expect(h.spawned.map((s) => s.title)).toEqual(['Running', 'P0 overlaps']);
+    });
+
+    it("a running agent's changed files count too, and a card that names no files never overlaps", async () => {
+      const h = harness({ titles: ['Running', 'Names z', 'Names nothing'] });
+      await queue(h, [['Running', 'P2', 'No files named here.']]);
+      // The running agent changed a file its card never named.
+      h.changed.set('agt-1', ['SRC/Z.ts']);
+      h.edit([{ op: 'update_card', cardId: h.cardOf('Names z'), props: { Priority: 'P2' }, body: 'Fix `src/z.ts`.' }]);
+      h.edit([{ op: 'update_card', cardId: h.cardOf('Names nothing'), props: { Priority: 'P2' }, body: 'Write the docs.' }]);
+      h.approve(h.cardOf('Names z'));
+      h.approve(h.cardOf('Names nothing'));
+      const debug: unknown[] = [];
+      h.deps.debug = (_m, d) => void debug.push(d);
+      await next(h);
+      // Case-folded on Windows and macOS (like intersectChangedFiles); exact elsewhere.
+      const folds = process.platform === 'win32' || process.platform === 'darwin';
+      expect(h.spawned.map((s) => s.title)).toEqual(['Running', folds ? 'Names nothing' : 'Names z']);
+      if (folds) expect(debug).toEqual([{ board: 'board-1', started: h.cardOf('Names nothing'), passed: [{ card: h.cardOf('Names z'), files: ['src/z.ts'] }] }]);
+    });
   });
 
   it('is not eligible: not approved, changed since, blocked, a live agent, outside the queue', async () => {

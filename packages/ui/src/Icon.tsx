@@ -258,6 +258,13 @@ const P = {
       <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
     </>
   ),
+  /** Extra: Swap (Compare's From and To): two opposed arrows. */
+  swap: (
+    <>
+      <path d="M4 8h15M15 4l4 4-4 4" />
+      <path d="M20 16H5M9 12l-4 4 4 4" />
+    </>
+  ),
   /** Extra: Rename. */
   pencil: (
     <>
