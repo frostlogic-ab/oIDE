@@ -485,10 +485,17 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   `input`, `vector` icons), and a name: `data-name`, else the id, else the first class, else the
   start of the text, else the tag. The first level starts open (`layersModel.ts`); a row's ancestors
   open when it is selected. `role="tree"` with `treeitem` rows (`aria-level`, `aria-expanded`,
-  `aria-selected`, roving tab stop).
+  `aria-selected`, roving tab stop). **Alt+click on a chevron** (or Alt+Right / Alt+Left on a row)
+  opens or closes every branch at once.
+- **Filter** (a search field under the header, "Filter layers"): rows whose name, tag or kind holds
+  the text (any case), with their frames for context (dimmed, shown open); "No layers match …" when
+  none; Esc clears it, Down goes to the first row (`layersModel.ts` `filterRows`).
 - **Selection syncs both ways** with the Select tool: a row clicked (or reached with the arrows) sends
   `oide-select-node { index, src }`, turning Select on; a click in the preview marks its row (the
-  frame adds `node`, the row's index, to `oide-selected` while the tree is watched).
+  frame adds `node`, the row's index, to `oide-selected` while the tree is watched). **Shift+click**
+  selects the shown rows from the last row clicked to this one (at most 50; this one last, so it is
+  the Design panel's selection: `rangeRows`), **Ctrl/Cmd+click** adds a row to the selection or takes
+  it out (`add: true`, as Shift+click in the preview).
 - **Keys** (in the tree): Up / Down move, Left closes a frame or goes to the parent, Right opens it or
   goes to its first child, Home / End, **F2** renames (also a double-click on the name): the name goes
   into `data-name` (empty removes it). **Ctrl/Cmd+D** duplicate, **Del** (or Backspace) delete,
@@ -501,7 +508,10 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   frame's accent outline) shows the drop point; a drop into itself or one that changes nothing is
   refused.
 - **Hide in preview** (the eye, or the row menu): `oide-hide` sets `display: none` on that element in
-  the frame only. Never an edit, never saved; a reload of the page shows it again.
+  the frame only. Never an edit, never saved. The app keeps the hidden rows per page (`useLayers.ts`,
+  by source, else by row) and hides them again after each load (an Undo of a structural edit reloads
+  the page), until shown again: the header then says **"N hidden in the preview · Show all"**, and Show
+  all shows every one.
 - **Edits**: every action is a structural direct edit (`designEdits.ts` `kind: 'structure'`), pending,
   undoable and saved like the Design panel's ([Direct edits](#direct-edits-design-panel)): shown live
   with `oide-structure`, counted in Unsaved changes, written by Save / Ctrl+S through
@@ -517,7 +527,7 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   agent like the Design panel's: "On index.html › `section "hero"`: move it before the section
   "pricing"". JSX elements are not restructured by main yet (see Gaps).
 - Telemetry: `design_layers_action` (`action`: duplicate, delete, group, ungroup, move_up, move_down,
-  drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
+  drag, rename, hide, show_all, filter (once per panel), range_select); the edits themselves count in `design_edit` as section `layers`
   ([telemetry.md](telemetry.md)).
 
 ### Insert and Assets
@@ -534,21 +544,39 @@ or a copy of a reusable block, without a prompt.
   actions (`artifacts.insertFrame`, `artifacts.insertText`, rebindable, not while typing) and work
   inside the frame with Select on (`oide-insert-key`). A tool turns Select on and inserts at the
   selection: **inside it, last**, when it can hold elements (the frame's `container`: not an `img`,
-  `input`, `hr`, `svg`, media, …), else **right after it**; with nothing selected, at the end of the
-  page's `body`. The frame selects the new element. Not on a variation's page.
+  `input`, `hr`, `svg`, media, …), else **right after it**. With nothing selected, **Frame and Text
+  are placed with a click** (`oide-place-mode`): the frame draws the insertion line under the
+  pointer (as for an Assets drop, below), the status line says "Click where the new frame goes…", a
+  click inserts there (`oide-drop-place` with `final`) and Esc cancels (`oide-place-cancel`); the
+  other tools go at the end of the page's `body`. The frame selects the new element. Not on a
+  variation's page.
 - **Design panel › Image** (an `img` selected, `DesignPanel.tsx`): **Alt text** (Enter or leaving the
   field applies it: an `attr` edit) and **Replace…** (a file picker, the same `assets/` copy; the frame
   shows the picked file at once, the alt stays).
 - **Make a block** (Design panel › Block, an HTML page's element): name it (Enter) and it gets
-  `data-oide-block="<name>"`; a block says so, with **Stop being a block**.
+  `data-oide-block="<name>"`; a toast says **Added “Card” to Assets** with **Show** (opens Layers ›
+  Assets). A name another block has (any case) is refused: the field warns as it is typed ("… is
+  already a block (on about.html)") and Enter does nothing. A block says so, with **Stop being a
+  block**.
 - **Assets** (the Layers panel's second tab, `AssetsPanel.tsx`; `role="tab"`, Left / Right switch):
   **Blocks**: every block on any HTML page of the design (`artifacts.designAssets` for the saved
   version, plus the pending Make a block edits: a new one is listed at once), each with a thumbnail
   (its page served showing only that block, scaled down in a sandboxed frame; a pending one shows an
-  icon) and its page. **Images**: the design's image files at any path (`img/logo.png` too) with their
-  size. Enter or a click inserts a
-  copy at the selection (as the tools do); dragging one shows a drop layer over the preview, and the
-  drop inserts it there (at the selection). A block of the same page is cloned in the frame; one of
+  icon) and its page, under a note: "Inserting a block adds a copy: later changes to the block do not
+  change its copies." Each block's menu (…): **Rename** (in place; a taken name is refused as above),
+  **Stop being a block** (both pending `block` edits of its element, on whichever page it is, saved by
+  its source) and **Select original** (on the page shown; another page's block says where it is).
+  **Images**: the design's image files at any path (`img/logo.png` too) with a thumbnail of the image
+  itself (`oide-artifact://<id>/<path>` in a sandboxed frame without scripts: the app's CSP keeps `img`
+  to its own files) and their size. Enter or a click inserts a copy at the selection (as the tools do).
+  **Dragging one** shows a drop layer over the preview: as the pointer moves, the screen sends the
+  point (in the page's CSS pixels, from the frame's fit and scale) as `oide-drop-probe`; the frame
+  finds the element under it (one with a source when the page carries the map) and answers
+  `oide-drop-place`: before or after it along its parent's flow (a flex row or a grid: left / right;
+  else above / below), or last inside a frame when the point is in the frame's middle half, or the
+  end of the page; it draws the insertion line (and the frame's outline for inside), and the drop
+  layer says "Drop to insert Card before the p “intro”". The drop inserts there (`intoSrc`,
+  `afterSrc`, `beforeSrc` or the page). A block of the same page is cloned in the frame; one of
   another page shows the copy main will write (`html`). A block inside a block is a plain element in
   the copy (only the original stays listed), and a copy going to a page in another folder has its
   relative URLs rebased (`src`, `href`, `srcset`, `poster`, inline `url()`).
@@ -1139,18 +1167,23 @@ wrap with re-indented lines, unwrap, rename and back; references followed throug
 CRLF kept; refusals for a stale source, the page's `body`, a move into itself, an unknown new element,
 a React reference, another file). `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
-`oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
-up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
+`oide-structure` op; the shortcuts and Alt+1); › "insert where dropped or clicked, hidden rows after a
+reload" (`oide-drop-probe` before / after / into / end, the line drawn and cleared; placing posts the
+click's place instead of selecting, Esc cancels; `oide-hide` by source before the tree is watched).
+`layersModel.test.ts` (tree shape, visible rows, move up / down, drop zones and refusals; the filter,
+Shift+click ranges, branches; the hidden list; block names). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
 the request's wording). `AgentPanel.test.tsx` › "Layers panel (designs)": the tree renders from an
 `oide-tree` message, selection syncs both ways, keyboard navigation and F2 rename saved as `rename`,
 drag and drop sends the move and Ctrl+S saves it, a drop into itself is refused, Hide is not saved,
+hidden rows are hidden again after a reload until Show all, the filter, a Shift+click range, Ctrl+click
+and Alt+click on a chevron,
 Ctrl+Z undoes a structural edit before Save (the frame reloads and replays the rest), Alt+1. E2E
 (`artifacts.spec.ts`): dragging a section above another in Layers and pressing Ctrl+S reorders it in
 `index.html`.
 
 Insert and Assets: `design-edits-insert.test.ts` (a Frame into a selected container is its last child,
 after an element, at the end of `body` or of a fragment; the new element's text in the same call;
-HTML that is not a fixed template refused; an image copied to `assets/` with a free name and referenced
+HTML that is not a fixed template refused; before an element, refused before `body`; an image copied to `assets/` with a free name and referenced
 relative to its page, none written when its insert is refused; a block of another page inserted as a
 copy of its own source without its mark or `data-oide-src`; a block marked in the same save; Replace
 image drops `srcset` and keeps `alt`; Make a block and back; JSX into a static parent, refused into a
@@ -1158,8 +1191,11 @@ image drops `srcset` and keeps `alt`; Make a block and back; JSX into a static p
 `artifact-picker.test.ts` › "Insert tools and Assets" (a template inserted last with its reference,
 selected and in edit mode; no script; a block cloned without its mark; Replace image live, a
 `javascript:` picture ignored; `block`, `alt`, `container` on `oide-selected`; F and T).
-`AgentPanel.test.tsx` › "Insert tools and Assets (designs)": T inserts a text in edit mode (Select on)
-and Save writes the insert and its text; Frame into a container, Divider after a leaf; Replace image
+`AgentPanel.test.tsx` › "Insert tools and Assets (designs)": T with nothing selected places a text with
+a click (before the element clicked) in edit mode (Select on) and Save writes the insert and its text;
+Esc while placing places nothing; a block dragged from Assets lands where the frame says (the label
+names the place); Make a block's toast and Show, a taken name refused; a block's menu renames it,
+stops it being a block (on another page) and selects the original; image thumbnails; Frame into a container, Divider after a leaf; Replace image
 shows the file and saves `image` with the asset under a free name, alt kept; Make a block lists it in
 Assets and Enter inserts a copy; another page's block and an image from Assets. E2E
 (`artifacts.spec.ts`): a block of `about.html` inserted from Assets and a Text typed in place, saved,
@@ -1331,7 +1367,7 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   the agent, even an element with a single source and a static parent. Group takes one layer (no
   multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
   inside the page starts over).
-- Insert: a drop from Assets inserts at the selection, not at the point dropped on. Blocks come from
+- Insert: Blocks come from
   HTML pages only; a block's URLs in `<style>` elements or stylesheets are not rebased (its own
   attributes and inline `url()` are), and the live copy of another page's block is written for a page
   at the design's root (the saved copy is right for its page). An inserted element's own

@@ -451,6 +451,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const [dropPlace, setDropPlace] = useState<PreviewDropPlace | null>(null);
   const dropPlaceRef = useRef(dropPlace);
   dropPlaceRef.current = dropPlace;
+  /** The last point asked about (a resting pointer is not asked again). */
   const probeQueued = useRef<{ x: number; y: number } | null>(null);
   const insertAsset = useCallback(
     (item: { block: DesignBlock } | { image: string }, at?: InsertAt) => {
@@ -467,7 +468,9 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       if (!r) return null;
       const f = fit?.w ? fit : { scale: 1, left: 0 };
       const scale = f.scale > 0 ? f.scale : 1;
-      return { x: (clientX - r.left - f.left) / scale, y: (clientY - r.top) / scale };
+      const x = (clientX - r.left - f.left) / scale;
+      const y = (clientY - r.top) / scale;
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
     },
     [fit],
   );
@@ -721,17 +724,12 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
               if (!e.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = 'copy';
-              // Ask the frame what is under the pointer, once per animation frame.
+              // Ask the frame what is under the pointer (dragover repeats while it rests: only when it moved).
               const pt = pagePoint(e.clientX, e.clientY);
-              if (!pt) return;
-              const queued = probeQueued.current;
+              const last = probeQueued.current;
+              if (!pt || (last && Math.abs(last.x - pt.x) < 2 && Math.abs(last.y - pt.y) < 2)) return;
               probeQueued.current = pt;
-              if (queued) return;
-              requestAnimationFrame(() => {
-                const at = probeQueued.current;
-                probeQueued.current = null;
-                if (at) post({ type: 'oide-drop-probe', x: at.x, y: at.y });
-              });
+              post({ type: 'oide-drop-probe', x: pt.x, y: pt.y });
             }}
             onDragLeave={(e) => {
               if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;

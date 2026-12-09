@@ -325,6 +325,81 @@ describe('picker: Insert tools and Assets', () => {
   });
 });
 
+describe('picker: insert where dropped or clicked, hidden rows after a reload', () => {
+  type Box = { getAttribute(k: string): string | null; style: { display: string; getPropertyValue(p: string): string }; getBoundingClientRect: () => unknown; dispatchEvent(e: unknown): boolean };
+  const start = () => {
+    const p = startPicker(
+      '<header data-oide-src="index.html:10"><h1 data-oide-src="index.html:30">Brand</h1></header>' +
+        '<section data-oide-src="index.html:60" id="hero"><h2 data-oide-src="index.html:90">Hero</h2></section>' +
+        '<section data-oide-src="index.html:160" id="pricing"><p data-oide-src="index.html:190">From $5</p></section>',
+      'on',
+    );
+    p.send({ type: 'oide-pick-mode', on: false });
+    p.send({ type: 'oide-select-mode', on: true });
+    const doc = p.document as unknown as { querySelector(s: string): Box; elementFromPoint?: (x: number, y: number) => unknown; defaultView: { MouseEvent: new (t: string, i: object) => unknown; KeyboardEvent: new (t: string, i: object) => unknown } };
+    const box = (sel: string, l: number, t: number, w: number, h: number) => {
+      const el = doc.querySelector(sel);
+      el.getBoundingClientRect = () => ({ left: l, top: t, width: w, height: h, right: l + w, bottom: t + h, x: l, y: t });
+      return el;
+    };
+    const h2 = box('h2', 0, 100, 400, 40);
+    const pricing = box('#pricing', 0, 200, 400, 100);
+    box('#pricing > p', 0, 210, 400, 20);
+    let under: unknown = h2;
+    doc.elementFromPoint = () => under;
+    return { ...p, doc, h2, pricing, point: (el: unknown) => (under = el), line: () => doc.querySelector('[data-oide-place-line]') };
+  };
+  const places = (posted: unknown[]) => posted.map((m) => PreviewPickerMessage.safeParse(m)).flatMap((r) => (r.success && r.data.type === 'oide-drop-place' ? [r.data] : []));
+
+  it('a drop probe names the place by the element under the point: before or after it, inside a frame from its middle', () => {
+    const p = start();
+    p.send({ type: 'oide-drop-probe', x: 10, y: 104 });
+    expect(places(p.posted).at(-1)).toMatchObject({ zone: 'before', tag: 'h2', label: 'Hero', src: 'index.html:90', final: false });
+    expect(p.line().style.display).toBe('block');
+    p.send({ type: 'oide-drop-probe', x: 10, y: 136 });
+    expect(places(p.posted).at(-1)).toMatchObject({ zone: 'after', src: 'index.html:90' });
+    // Resting on the same place posts nothing new.
+    const n = places(p.posted).length;
+    p.send({ type: 'oide-drop-probe', x: 12, y: 137 });
+    expect(places(p.posted)).toHaveLength(n);
+    p.point(p.pricing);
+    p.send({ type: 'oide-drop-probe', x: 10, y: 250 });
+    expect(places(p.posted).at(-1)).toMatchObject({ zone: 'into', tag: 'section', src: 'index.html:160' });
+    p.send({ type: 'oide-drop-probe', x: 10, y: 205 });
+    expect(places(p.posted).at(-1)).toMatchObject({ zone: 'before', src: 'index.html:160' });
+    p.point(p.document.querySelector('body'));
+    p.send({ type: 'oide-drop-probe', x: 10, y: 700 });
+    expect(places(p.posted).at(-1)).toMatchObject({ zone: 'end', selector: 'body' });
+    p.send({ type: 'oide-drop-probe', clear: true });
+    expect(p.line().style.display).toBe('none');
+  });
+
+  it('placing: a click posts the place (final) instead of selecting, and Esc cancels', () => {
+    const p = start();
+    p.send({ type: 'oide-place-mode', on: true });
+    const before = p.posted.length;
+    p.h2.dispatchEvent(new p.doc.defaultView.MouseEvent('click', { bubbles: true, cancelable: true, clientX: 10, clientY: 130 }));
+    const got = p.posted.slice(before).map((m) => PreviewPickerMessage.parse(m));
+    expect(got).toEqual([expect.objectContaining({ type: 'oide-drop-place', zone: 'after', src: 'index.html:90', final: true })]);
+    // One click only: the next one selects again.
+    p.h2.dispatchEvent(new p.doc.defaultView.MouseEvent('click', { bubbles: true, cancelable: true, clientX: 10, clientY: 130 }));
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ type: 'oide-selected', tag: 'h2' });
+    p.send({ type: 'oide-place-mode', on: true });
+    p.h2.dispatchEvent(new p.doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(p.posted.at(-1)).toEqual({ type: 'oide-place-cancel' });
+  });
+
+  it('hides a row by its source on a new page before anything watches the tree (the list sent again after a reload)', () => {
+    const p = start();
+    const hero = p.document.querySelector('#hero') as unknown as Box;
+    p.send({ type: 'oide-hide', index: 2, src: 'index.html:60', hidden: true });
+    expect(hero.style.getPropertyValue('display')).toBe('none');
+    p.send({ type: 'oide-tree-watch', on: true });
+    const tree = PreviewPickerMessage.parse(p.posted.filter((m) => (m as { type?: string }).type === 'oide-tree').at(-1));
+    expect(tree.type === 'oide-tree' && tree.nodes[2]).toMatchObject({ src: 'index.html:60', hidden: true });
+  });
+});
+
 describe('picker: canvas handles, guides, reorder and multiple selection', () => {
   type Box = El & {
     getBoundingClientRect: () => unknown;

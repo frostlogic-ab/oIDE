@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PreviewTree } from '@oide/protocol';
-import { dropZoneAt, planAction, planDrop, treeShape, visibleRows } from './layersModel';
+import { branchRows, dropZoneAt, filterRows, planAction, planDrop, rangeRows, treeShape, visibleRows } from './layersModel';
+import { withHidden } from './useLayers';
+import { blockNameTaken, cleanBlockName } from './useDesignEditing';
 
 const tree: PreviewTree = {
   type: 'oide-tree',
@@ -67,5 +69,47 @@ describe('planDrop', () => {
     const text = tree.nodes[1]!;
     expect([0.1, 0.5, 0.9].map((r) => dropZoneAt(r, frame))).toEqual(['before', 'into', 'after']);
     expect([0.1, 0.5, 0.9].map((r) => dropZoneAt(r, text))).toEqual(['before', 'after', 'after']);
+  });
+});
+
+describe('filterRows, rangeRows, branchRows', () => {
+  const shape = treeShape(tree.nodes);
+  it('finds rows by name, tag or kind (any case), with their frames, in document order', () => {
+    expect(filterRows(tree.nodes, shape, 'BRAND')).toEqual({ rows: [0, 1], match: new Set([1]) });
+    expect(filterRows(tree.nodes, shape, 'h1').rows).toEqual([0, 1]);
+    expect(filterRows(tree.nodes, shape, '  ').rows).toEqual([]);
+    expect(filterRows(tree.nodes, shape, 'no such layer').rows).toEqual([]);
+  });
+
+  it('a Shift+click range runs from the anchor to the row clicked (that one last), either way', () => {
+    const rows = [0, 1, 2, 3, 4];
+    expect(rangeRows(rows, 1, 3)).toEqual([1, 2, 3]);
+    expect(rangeRows(rows, 3, 1)).toEqual([3, 2, 1]);
+    expect(rangeRows(rows, null, 2)).toEqual([2]);
+    expect(rangeRows(rows, 9, 2)).toEqual([2]);
+  });
+
+  it('lists the rows that hold others', () => {
+    expect(branchRows(shape)).toEqual(tree.nodes.flatMap((_, i) => (shape.children[i]!.length ? [i] : [])));
+    expect(branchRows(shape).length).toBeGreaterThan(0);
+  });
+});
+
+describe('the hidden list and block names', () => {
+  it('keeps hidden rows by source (else by place), once each, and drops them when shown', () => {
+    let list = withHidden([], { src: 'index.html:60' }, 2, true);
+    list = withHidden(list, { src: 'index.html:60' }, 4, true);
+    list = withHidden(list, {}, 7, true);
+    expect(list).toEqual([{ src: 'index.html:60', index: 4 }, { index: 7 }]);
+    expect(withHidden(list, { src: 'index.html:60' }, 0, false)).toEqual([{ index: 7 }]);
+    expect(withHidden(list, {}, 7, false)).toEqual([{ src: 'index.html:60', index: 4 }]);
+  });
+
+  it('a block name is one clean line; another block with it (any case) is found', () => {
+    expect(cleanBlockName('  Pricing <card>\n ')).toBe('Pricing  card');
+    const blocks = [{ name: 'Card', file: 'a.html', src: 'a.html:1', tag: 'div' }];
+    expect(blockNameTaken(blocks, 'card', 'b.html:2')?.file).toBe('a.html');
+    expect(blockNameTaken(blocks, 'Card', 'a.html:1')).toBeUndefined();
+    expect(blockNameTaken(null, 'Card', 'b.html:2')).toBeUndefined();
   });
 });
