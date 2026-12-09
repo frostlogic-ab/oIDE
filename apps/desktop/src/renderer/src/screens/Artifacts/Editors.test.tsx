@@ -1070,6 +1070,38 @@ describe('Compare: swap, step, restore, and the code diff', () => {
     expect(within(viewer).getByRole('button', { name: 'Restore v2' })).toBeTruthy();
   });
 
+  it('with several files, an unchanged entry is not called identical: the note is about the entry file', async () => {
+    agentWritesFiles('a-site', { 'site.css': 'h1{color:blue}' });
+    serveUrls = true;
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Docs site/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    const as = await within(viewer).findByRole('radiogroup', { name: 'Compare as' });
+    fireEvent.click(within(as).getByRole('radio', { name: 'Code' }));
+    const note = await within(viewer).findByText(/is the same in v1 and v2/);
+    expect(note.textContent).toMatch(/index\.html is the same in v1 and v2\. Code compares only this file; the artifact's other files may still differ/);
+    expect(within(viewer).queryByText(/These versions are identical/)).toBeNull();
+    expect(within(viewer).getByRole('button', { name: 'Restore v1' })).toBeTruthy();
+    // Visual is one click away and shows the versions rendered.
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Compare as Visual' }));
+    expect(within(as).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    await within(viewer).findByTestId('compare-to');
+  });
+
+  it("moving to other sides drops the last pair's change position", async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    agentWrites('a-doc', '# Retry\n\nv3 text');
+    const viewer = await openDocCompare();
+    await within(viewer).findByText('2 changes');
+    fireEvent.keyDown(window, { key: ']' });
+    expect(within(viewer).getByText('Change 1 of 2')).toBeTruthy();
+    fireEvent.keyDown(window, { key: ',' });
+    expect(sidesOf(viewer)).toEqual(['1', '2']);
+    await within(viewer).findByText('2 changes');
+    expect(within(viewer).queryByText('Change 1 of 2')).toBeNull();
+  });
+
   it('the code diff: Side by side / Inline, and Previous / Next change with [ / ]', async () => {
     agentWrites('a-doc', '# Retry\n\nv2 text');
     const viewer = await openDocCompare();

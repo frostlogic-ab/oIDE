@@ -9,7 +9,8 @@
  * - whiteboard: the embedded Excalidraw editor.
  * History (HistoryView.tsx) shows any saved version full size, with Compare with current and Restore.
  * Compare diffs any two versions, or a version and your unsaved edits (side by side or inline, with
- * Previous / Next change on [ / ], and "These versions are identical" when nothing changed); a design's
+ * Previous / Next change on [ / ], and "These versions are identical" when nothing changed, or for an
+ * artifact of several files "<entry> is the same in both versions", as only the entry is diffed); a design's
  * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side, as a
  * wipe overlay, faded or as a difference), with a Visual | Code switch (Visual compares saved versions:
  * your unsaved edits are only offered in Code). Its From / To can be swapped (X), stepped together one
@@ -1495,7 +1496,19 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, cod
   const same = sidesShown.from === sidesShown.to;
   const original = a === undefined ? undefined : contentForDiff(meta.kind, a);
   const modified = b === undefined ? undefined : contentForDiff(meta.kind, b);
+  // Code diffs the entry file only (`artifacts.readVersion`): with several files, an equal entry says
+  // nothing about the others, so the note is about the entry, not the versions.
   const identical = !same && original !== undefined && original === modified;
+  const severalFiles = (meta.fileCount ?? 1) > 1;
+  // Other sides: the last pair's counts and position no longer apply (reset during render, so the
+  // new diff's first report is not wiped by an effect running after it).
+  const pairKey = `${String(sidesShown.from)}|${String(sidesShown.to)}|${shown}`;
+  const [pair, setPair] = useState(pairKey);
+  if (pair !== pairKey) {
+    setPair(pairKey);
+    setStats(null);
+    setChange(null);
+  }
   const showDiff = !isVisual && !same && !identical && !failed && original !== undefined && modified !== undefined;
   const stepChange = (dir: 1 | -1) => {
     if (showDiff && stats?.changes) diff.current?.step(dir);
@@ -1640,6 +1653,18 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, cod
         </div>
       ) : original === undefined || modified === undefined ? (
         <Loading />
+      ) : identical && severalFiles ? (
+        <Notice>
+          <span className="font-mono">{meta.entry}</span> is the same in {name(sidesShown.from)} and {name(sidesShown.to)}. Code compares only this file; the
+          artifact&apos;s other files may still differ{canVisual ? ' (Visual shows the versions rendered)' : ''}.
+          {canVisual && (
+            <span className="block mt-3">
+              <Button size={28} onClick={() => setView('visual')}>
+                Compare as Visual
+              </Button>
+            </span>
+          )}
+        </Notice>
       ) : identical ? (
         <Notice>These versions are identical: {name(sidesShown.from)} and {name(sidesShown.to)} have the same text.</Notice>
       ) : (

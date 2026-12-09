@@ -363,7 +363,11 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     saved version (From first, `restorableSide`), the same restore as History's, after which Compare
     shows what it changed (the replaced version → the new one).
   - The same version on both sides says "Same version on both sides" (no two identical frames or an
-    empty diff); two versions with the same text say "These versions are identical".
+    empty diff); two versions with the same text say "These versions are identical". Code diffs only
+    the entry file (`readVersion`), so for an artifact of several files an unchanged entry says
+    "`index.html` is the same in v1 and v2. Code compares only this file; the artifact's other files
+    may still differ" instead, with **Compare as Visual** for a design. The change count and position
+    reset whenever the sides change.
   - The code diff has a **Diff layout** switch, **Side by side | Inline** (inline by default while the
     Agent panel is open, where room is short; kept while the artifact is open), **Previous change** /
     **Next change** (`[` / `]`, the Review keys `review.prevHunk` / `review.nextHunk`; they wrap and
