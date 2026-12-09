@@ -39,7 +39,7 @@ export interface VersionDiffHandle {
 }
 
 /** Counts from Monaco's line changes (a pure insertion has no original lines, a pure deletion no modified ones). */
-export function diffStats(changes: readonly LineChange[]): VersionDiffStats {
+export function diffStats(changes: readonly Pick<LineChange, 'originalStartLineNumber' | 'originalEndLineNumber' | 'modifiedStartLineNumber' | 'modifiedEndLineNumber'>[]): VersionDiffStats {
   let additions = 0;
   let deletions = 0;
   for (const c of changes) {
