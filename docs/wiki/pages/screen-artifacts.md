@@ -367,7 +367,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     the entry file (`readVersion`), so for an artifact of several files an unchanged entry says
     "`index.html` is the same in v1 and v2. Code compares only this file; the artifact's other files
     may still differ" instead, with **Compare as Visual** for a design. The change count and position
-    reset whenever the sides change.
+    reset whenever the sides change, and each pair gets its own diff editor (Monaco reports a diff only
+    when its texts change, and a new pair can have the same texts as the last, after a Restore say).
   - The code diff has a **Diff layout** switch, **Side by side | Inline** (inline by default while the
     Agent panel is open, where room is short; kept while the artifact is open), **Previous change** /
     **Next change** (`[` / `]`, the Review keys `review.prevHunk` / `review.nextHunk`; they wrap and

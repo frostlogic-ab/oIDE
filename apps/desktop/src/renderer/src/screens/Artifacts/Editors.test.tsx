@@ -996,6 +996,32 @@ describe('History in the open view', () => {
     expect(((await within(viewer).findByLabelText('Source of Webhook retry design')) as HTMLTextAreaElement).value).toBe('# Retry\n\nBackoff');
   });
 
+  it("a design's past version renders full size from its read-only snapshot at the Preview's Size, and Restore brings back every file", async () => {
+    agentWritesFiles('a-site', { 'site.css': 'h1{color:blue}', 'index.html': '<h1>Home v2</h1>' });
+    serveUrls = true;
+    useArtifactFeedback.getState().setSize('a-site', 'mobile');
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    const frameOf = (version: number) =>
+      waitFor(() => {
+        const f = within(within(viewer).getByTestId('history-version')).getByTitle(`Preview of Docs site, v${version}`) as HTMLIFrameElement;
+        if (!f.getAttribute('src')) throw new Error('no URL yet');
+        return f;
+      });
+    const past = await frameOf(1);
+    expect(past.getAttribute('src')).toBe('oide-artifact://a-site/__oide/v/1/index.html');
+    expect(calls('artifacts.previewUrl')).toContainEqual({ id: 'a-site', version: 1 });
+    // Laid out at the Preview's Size (Mobile 390), like the Preview.
+    expect(past.style.width).toBe('390px');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-site', version: 1, baseVersion: 2 }]));
+    // The whole snapshot came back (site.css too), not only the entry's text.
+    expect(arts['a-site']!.files![3]).toEqual(SITE);
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+    // The new current version is shown from the live URL.
+    expect((await frameOf(3)).getAttribute('src')).toBe('oide-artifact://a-site/index.html');
+  });
+
   it('Compare with current opens Compare on that version; Restore waits for unsaved edits', async () => {
     agentWrites('a-doc', '# Retry\n\nv2 text');
     const viewer = await openArtifact(/Webhook retry design/);
@@ -1100,6 +1126,22 @@ describe('Compare: swap, step, restore, and the code diff', () => {
     expect(sidesOf(viewer)).toEqual(['1', '2']);
     await within(viewer).findByText('2 changes');
     expect(within(viewer).queryByText('Change 1 of 2')).toBeNull();
+  });
+
+  it('a new pair with the same texts as the last one keeps its count and Previous / Next (after a Restore)', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openDocCompare();
+    await within(viewer).findByText('2 changes');
+    // Restore v1 makes v3 = v1's text and Compare shows v2 → v3.
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(sidesOf(viewer)).toEqual(['2', '3']));
+    await within(viewer).findByText('2 changes');
+    // v2 → v1 has the very same texts as v2 → v3.
+    fireEvent.change(within(viewer).getByLabelText('To'), { target: { value: '1' } });
+    await within(viewer).findByText('2 changes');
+    expect((within(viewer).getByRole('button', { name: /Next change/ }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(window, { key: ']' });
+    expect(within(viewer).getByText('Change 1 of 2')).toBeTruthy();
   });
 
   it('the code diff: Side by side / Inline, and Previous / Next change with [ / ]', async () => {

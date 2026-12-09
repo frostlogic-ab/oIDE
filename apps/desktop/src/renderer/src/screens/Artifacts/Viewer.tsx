@@ -1669,6 +1669,9 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, cod
         <Notice>These versions are identical: {name(sidesShown.from)} and {name(sidesShown.to)} have the same text.</Notice>
       ) : (
         <VersionDiff
+          // One diff per pair: Monaco reports a diff only when its texts change, and a new pair can have
+          // the same texts as the last one (after a Restore, say), which would leave it without a count.
+          key={pairKey}
           ref={diff}
           original={original}
           modified={modified}
