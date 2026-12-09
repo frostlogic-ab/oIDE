@@ -51,8 +51,10 @@ export function discardDesignDrafts(id: string, what: { design?: boolean; vars?:
         const now = useArtifactDrafts.getState();
         if (design && edits.length) {
           const cur = now.design[id];
+          // Edits made since on another version cannot be put after them. (Brought back on a version
+          // saved over since, they wait on the Viewer's conflict banner: Keep mine or Use theirs.)
           if (cur && cur.steps.length && cur.baseVersion !== design.baseVersion) {
-            toast("Couldn't bring the changes back: the design was saved since they were made.", 'warning');
+            toast("Couldn't bring the changes back: you made other changes on a newer version since. Save or discard those first.", 'warning');
             return;
           }
           // Edits made since come after the ones brought back.

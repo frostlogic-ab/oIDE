@@ -48,6 +48,7 @@ import {
   structureMessage,
   undoMessages,
   withoutEdit,
+  withoutSent,
   type DesignEditSection,
   type EditGroup,
   type InsertOp,
@@ -469,19 +470,28 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [meta.entry, post],
   );
 
+  /** Take the requests that went to the agent out of the pending list (only those: later ones stay). */
+  const dropSent = useCallback(
+    (sent: readonly PendingEdit[]) => {
+      const store = useArtifactDrafts.getState();
+      const d = store.design[meta.id];
+      if (d) store.setDesign(meta.id, { baseVersion: d.baseVersion, steps: withoutSent(d.steps, sent), redo: withoutSent(d.redo, sent) });
+    },
+    [meta.id],
+  );
+
   /**
-   * Ask the agent, with the request the person read (and may have edited): sent to the artifact's
-   * agent (a new one when it has none), or added to the Feedback tray. Either way the requests leave
-   * the pending list. Returns whether it went.
+   * Ask the agent, with the request the person read (and may have edited), about `edits`: the
+   * requests pending when the form opened. Sent to the artifact's agent (a new one when it has none),
+   * or added to the Feedback tray; either way those requests leave the pending list, and any made
+   * since stay. Returns whether it went.
    */
   const ask = useCallback(
-    async (text: string, how: 'send' | 'queue'): Promise<boolean> => {
-      const d = useArtifactDrafts.getState().design[meta.id];
-      const edits = d ? splitEdits(d.steps).ask : [];
+    async (text: string, how: 'send' | 'queue', edits: readonly PendingEdit[]): Promise<boolean> => {
       if (!edits.length || asking || !text.trim()) return false;
       if (how === 'queue') {
         if (!queueForAgent(meta.id, meta.entry, text)) return false;
-        keepDesignEdits(meta.id, (e) => e.writable);
+        dropSent(edits);
         trackDesignEdit('queued', sectionCounts(edits));
         toast('Added to the feedback for the agent: send it from the Agent panel.', 'success');
         return true;
@@ -489,7 +499,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       setAsking(true);
       try {
         await sendToArtifactAgent(meta.id, text);
-        keepDesignEdits(meta.id, (e) => e.writable);
+        dropSent(edits);
         trackDesignEdit('via_agent', sectionCounts(edits));
         toast(edits.length === 1 ? 'Asked the agent to make the change.' : `Asked the agent to make ${edits.length} changes.`, 'success');
         return true;
@@ -500,7 +510,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
         setAsking(false);
       }
     },
-    [meta.id, meta.entry, asking],
+    [meta.id, meta.entry, asking, dropSent],
   );
 
   /** Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z in the preview and the panel (not in a multi-line field). */
@@ -566,6 +576,7 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   const all = useMemo(() => (steps ? effectiveEdits(steps) : EMPTY), [steps]);
   const groups = useMemo(() => editGroups(all, meta.entry), [all, meta.entry]);
   const askText = useMemo(() => askMessage(split.ask, meta.entry), [split.ask, meta.entry]);
+  const stepEdits = useMemo(() => new Set((steps ?? []).flatMap((st) => st.edits)), [steps]);
 
   const edit: DesignPanelEdit = {
     ...(blocked ? { blocked } : {}),
@@ -586,6 +597,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     artifactId: meta.id,
     groups,
     askText,
+    askEdits: split.ask,
+    stepEdits,
     onAsk: ask,
     onRevert: revert,
     onPick: pick,

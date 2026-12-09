@@ -712,6 +712,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
                 count: varCount,
                 invalid: varInvalid,
                 saving: savingEdits ?? false,
+                alsoSaves: design.edit.pending.save,
                 ...(dirty ? { blocked: 'Save or discard your changes in Code first.' } : {}),
                 onSave: () => onSaveEdits?.(),
                 onDiscard: () => discardDesignDrafts(meta.id, { vars: true }),

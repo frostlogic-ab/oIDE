@@ -455,6 +455,7 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   one reloads the page). **Discard** puts the frame back and drops every pending change, requests
   included, with a toast whose **Undo discard** brings them back (`designDrafts.ts`
   `discardDesignDrafts`: the page loads again and plays them; edits made since stay after them).
+  Brought back on a version saved over since, they wait on the conflict banner (Keep mine / Use theirs).
 - **React designs** (references `App.jsx:12:5`, the JSX element's `<`): main writes Tailwind classes
   when the element's `className` is a string (or it has none in a design that writes Tailwind classes)
   and the value has a utility: the unprefixed class of that group is replaced (`md:text-xl`,
@@ -478,7 +479,9 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   (`AskAgentForm.tsx`), editable, one line per element: "On index.html › `main > h2`: set font-size
   32px, color #1E2430" (class chips: "add the class `md:text-xl`"), and says where it goes; **Send**
   sends it to the selected conversation (or starts one), **Add to Feedback** puts it in the Agent
-  panel's Feedback tray to send with the comments. Either way the requests leave the pending list.
+  panel's Feedback tray to send with the comments. Either way the requests in the form leave the
+  pending list (`withoutSent`); one made while the form is open is not in its message, so it stays
+  (the form says so).
   The Styles tab's Ask the agent (Make a variable in a Tailwind design) is the same form.
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
   restored (Undo discard), reverted (the list's ×), refused (Save could not write it), via_agent,
@@ -666,7 +669,9 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   [direct edits](#direct-edits-design-panel): they count as unsaved (Unsaved changes, the close dialog's
   Keep as draft, the grid's Unsaved badge, Code read-only) and stay live when Select goes off, an element
   is selected or the view closes. The Design panel's footer strip says how many changed, whatever is
-  selected: **Save** (also the header's Save and Ctrl/Cmd+S, after the direct edits) reads the current
+  selected: **Save** (also the header's Save and Ctrl/Cmd+S, after the direct edits; with direct edits
+  to save the strip's button reads **Save all** and says it saves those first, since variables saved
+  alone would leave them on an older version) reads the current
   version's files again and writes every unconditional
   declaration as one version (`designDrafts.ts` `saveVariableEdits`: `artifacts.writeFiles` with that version as `baseVersion`, note
   "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)

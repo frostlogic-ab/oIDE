@@ -426,6 +426,29 @@ export function askMessage(edits: readonly PendingEdit[], entry: string): string
 }
 
 /**
+ * The steps without the requests that were sent (Ask the agent): each one, and the earlier values of
+ * its element's property; a value set after it (once the request was shown) stays, as does every
+ * other edit.
+ */
+export function withoutSent(steps: readonly EditStep[], sent: readonly PendingEdit[]): EditStep[] {
+  const sentSet = new Set(sent);
+  // Per property key: the sent value not reached yet (edits of that key up to it go).
+  const waiting = new Map<string, PendingEdit>();
+  for (const e of sent) if (e.kind !== 'structure') waiting.set(editKey(e), e);
+  return steps
+    .map((st) => ({
+      edits: st.edits.filter((e) => {
+        if (sentSet.has(e)) {
+          if (e.kind !== 'structure') waiting.delete(editKey(e));
+          return false;
+        }
+        return !(e.kind !== 'structure' && !e.writable && waiting.has(editKey(e)));
+      }),
+    }))
+    .filter((st) => st.edits.length);
+}
+
+/**
  * The steps without `edit` (the pending list's ×): a property edit goes with every earlier value of
  * that property of that element; a structural one with the edits of the elements it made. Returns the
  * edits taken out, for the frame.

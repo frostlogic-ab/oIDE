@@ -249,16 +249,18 @@ export function Viewer({
     if (dirty && baseline !== null) drafts.set(meta.id, { baseVersion: base.version, baseContent: base.content, baseline, entry: draftEntry.current, draft });
     else drafts.clear(meta.id);
   }, [dirty, baseline, draft, base, meta.id]);
-  // Design panel edits kept from an earlier visit, made on a version the artifact has moved on from:
-  // the conflict banner asks Keep mine or Use theirs (the frame shows the current version meanwhile).
+  // Design panel edits kept from an earlier visit, or brought back by Undo discard, made on a version
+  // the artifact has moved on from: the conflict banner asks Keep mine or Use theirs (the frame shows
+  // the current version meanwhile).
+  const restores = useArtifactDrafts((s) => s.restores[meta.id] ?? 0);
   useEffect(() => {
     const d = useArtifactDrafts.getState().design[meta.id];
-    if (d && hasDesignEdits(useArtifactDrafts.getState(), meta.id) && d.baseVersion < meta.version) {
-      setConflict({ version: meta.version, content: detail.content, author: authorOf(meta.version) });
+    if (d && d.steps.some((st) => st.edits.some((e) => e.writable)) && d.baseVersion < meta.version) {
+      setConflict((c) => c ?? { version: meta.version, content: detail.content, author: authorOf(meta.version) });
     }
-    // On open only.
+    // On open, and after each Undo discard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [restores]);
   const retrieval = useRetrieval(meta, onMeta);
   // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
   const planBuild = usePlanBuild(meta);

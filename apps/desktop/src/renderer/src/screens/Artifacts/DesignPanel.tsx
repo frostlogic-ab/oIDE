@@ -65,6 +65,11 @@ export interface VariablesBarProps {
   saving: boolean;
   /** Why Save cannot write now. */
   blocked?: string;
+  /**
+   * The other Design panel changes Save writes too (field, Layers and Insert edits, first, as their
+   * own version: variable edits saved alone would leave them on an older version). 0: only the variables.
+   */
+  alsoSaves: number;
   onSave: () => void;
   onDiscard: () => void;
 }
@@ -95,8 +100,12 @@ export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fo
   groups: EditGroup[];
   /** The request Ask the agent starts from. */
   askText: string;
-  /** Send the request (as edited) to the agent, or add it to Feedback; resolves whether it went. */
-  onAsk: (text: string, how: 'send' | 'queue') => Promise<boolean>;
+  /** The requests it is about (the ones pending now). */
+  askEdits: PendingEdit[];
+  /** Every edit in the pending steps (whether a request shown in the form is still pending). */
+  stepEdits: ReadonlySet<PendingEdit>;
+  /** Send the request (as edited) about `edits` to the agent, or add it to Feedback; resolves whether it went. */
+  onAsk: (text: string, how: 'send' | 'queue', edits: readonly PendingEdit[]) => Promise<boolean>;
   /** Take one change back (the list's ×). */
   onRevert: (edit: PendingEdit) => void;
   /** Select a group's element in the preview. */
@@ -157,13 +166,18 @@ function PendingList({ edit }: { edit: DesignPanelEdit }) {
 function PendingBar({ edit }: { edit: DesignPanelEdit }) {
   const p = edit.pending;
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState(false);
+  /** The form's request and the requests it is about, as they were when it opened. */
+  const [asking, setAsking] = useState<{ text: string; edits: PendingEdit[] } | null>(null);
   const listId = useId();
   const any = p.save + p.ask > 0;
+  // What is still pending of the requests in the form, and the requests made since (not in its text).
+  const inForm = asking ? asking.edits.filter((e) => edit.stepEdits.has(e)) : [];
+  const since = asking ? edit.askEdits.filter((e) => !asking.edits.includes(e)).length : 0;
   // Nothing left to ask about (sent, discarded, undone): the form goes.
+  const gone = !!asking && !inForm.length;
   useEffect(() => {
-    if (!p.ask) setAsking(false);
-  }, [p.ask]);
+    if (gone) setAsking(null);
+  }, [gone]);
   if (!any && !p.canUndo && !p.canRedo) return null;
   return (
     <div role="group" aria-label="Design panel edits" className="shrink-0 px-3 py-2 border-t border-line flex flex-col gap-2 bg-card">
@@ -199,19 +213,20 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
           <PendingList edit={edit} />
         </div>
       )}
-      {asking && p.ask > 0 && (
+      {asking && inForm.length > 0 && (
         <AskAgentForm
           artifactId={edit.artifactId}
-          initial={edit.askText}
+          initial={asking.text}
           busy={p.asking}
-          onCancel={() => setAsking(false)}
-          onSend={(text) => void edit.onAsk(text, 'send').then((ok) => ok && setAsking(false))}
-          onQueue={(text) => void edit.onAsk(text, 'queue').then((ok) => ok && setAsking(false))}
+          {...(since ? { note: `${since === 1 ? 'One more request was' : `${since} more requests were`} made since this opened: ${since === 1 ? 'it is' : 'they are'} not in this message and ${since === 1 ? 'stays' : 'stay'} in the list.` } : {})}
+          onCancel={() => setAsking(null)}
+          onSend={(text) => void edit.onAsk(text, 'send', inForm).then((ok) => ok && setAsking(null))}
+          onQueue={(text) => void edit.onAsk(text, 'queue', inForm).then((ok) => ok && setAsking(null))}
         />
       )}
       <div className="flex items-center gap-1.5 flex-wrap justify-end">
         {p.ask > 0 && !asking && (
-          <Button size={28} disabled={p.asking} onClick={() => setAsking(true)} title="Read the request for the agent, then send it or add it to Feedback">
+          <Button size={28} disabled={p.asking} onClick={() => setAsking({ text: edit.askText, edits: edit.askEdits })} title="Read the request for the agent, then send it or add it to Feedback">
             {p.asking ? 'Asking…' : `Ask the agent (${p.ask})`}
           </Button>
         )}
@@ -227,7 +242,8 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
 }
 
 /** The variable edits' strip: how many, Discard and Save, whatever is selected. */
-function VariablesBar({ count, invalid, saving, blocked, onSave, onDiscard }: VariablesBarProps) {
+function VariablesBar({ count, invalid, saving, blocked, alsoSaves, onSave, onDiscard }: VariablesBarProps) {
+  const all = alsoSaves > 0;
   return (
     <div role="group" aria-label="Variable changes" className="shrink-0 px-3 py-2 border-t border-line flex flex-col gap-1.5 bg-card">
       <div className="flex items-center gap-1.5 flex-wrap">
@@ -238,10 +254,18 @@ function VariablesBar({ count, invalid, saving, blocked, onSave, onDiscard }: Va
         <Button size={28} variant="ghost" disabled={saving} onClick={onDiscard} aria-label="Discard variable changes">
           Discard
         </Button>
-        <Button size={28} variant="primary" disabled={saving || invalid > 0 || !!blocked} onClick={onSave} aria-label="Save variable changes" title={blocked ?? 'Save writes every file that declares them, as one version'}>
-          {saving ? 'Saving…' : 'Save'}
+        <Button
+          size={28}
+          variant="primary"
+          disabled={saving || invalid > 0 || !!blocked}
+          onClick={onSave}
+          aria-label={all ? 'Save all Design panel changes' : 'Save variable changes'}
+          title={blocked ?? (all ? `Saves the ${plural(alsoSaves, 'other change')} below as one version, then the variable changes as another` : 'Save writes every file that declares them, as one version')}
+        >
+          {saving ? 'Saving…' : all ? 'Save all' : 'Save'}
         </Button>
       </div>
+      {all && !blocked && <span className="text-[11.5px] text-ink-3">Save all also saves the {plural(alsoSaves, 'other change')} below, first.</span>}
       {blocked && <span className="text-[11.5px] text-ink-3">{blocked}</span>}
     </div>
   );

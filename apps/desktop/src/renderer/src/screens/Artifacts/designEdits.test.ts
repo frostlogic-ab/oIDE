@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, editGroups, editWords, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, withoutEdit, type EditStep, type PendingEdit } from './designEdits';
+import { askMessage, editGroups, editWords, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, withoutEdit, withoutSent, type EditStep, type PendingEdit } from './designEdits';
 import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
@@ -135,5 +135,18 @@ describe('draft store: variable edits', () => {
     store.setDesignVars('b', { baseVersion: 1, edits: { '--x': '1px' } });
     store.prune(new Set(['a']));
     expect(useArtifactDrafts.getState().designVars).toEqual({});
+  });
+});
+
+describe('design edits: Ask the agent', () => {
+  it('takes out only the requests sent, with their earlier values; one set after them stays', () => {
+    const req = (prop: string, value: string) => edit(prop, value, { src: undefined, writable: false });
+    const early = req('font-size', '20px');
+    const sent = req('font-size', '32px');
+    const later = req('font-size', '40px');
+    const other = req('color', '#000');
+    const save = edit('line-height', '1.5');
+    const left = withoutSent([{ edits: [early, save] }, { edits: [sent] }, { edits: [other, later] }], [sent]);
+    expect(left).toEqual([{ edits: [save] }, { edits: [other, later] }]);
   });
 });
