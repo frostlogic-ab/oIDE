@@ -26,6 +26,7 @@ import { useScope } from '../../stores/scope';
 import { useUi } from '../../stores/ui';
 import { PREVIEW_DRAFT_DEBOUNCE_MS, useArtifactDrafts, usePreviewDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
+import { COMPARE_LAYOUT_KEY, PREVIEW_SIZE_KEY, readCompareLayout, usePreviewSizes } from './previewSizeStore';
 import ArtifactsScreen from './index';
 
 vi.mock('./SourceEditor', () => ({
@@ -363,6 +364,9 @@ beforeEach(() => {
   usePreviewDrafts.getState().reset();
   // These tests edit the source: the content pane remembers Code (a fresh session opens on Preview).
   useArtifactFeedback.getState().reset();
+  localStorage.removeItem(PREVIEW_SIZE_KEY);
+  localStorage.removeItem(COMPARE_LAYOUT_KEY);
+  usePreviewSizes.setState({ byArtifact: {}, compareLayout: 'side' });
   useArtifactFeedback.setState({ view: 'code' });
   const slot = document.createElement('div');
   document.body.appendChild(slot);
@@ -985,6 +989,39 @@ describe('Compare: Visual for designs', () => {
     expect(calls('artifacts.previewUrl').filter((c) => c.version !== undefined)).toHaveLength(2);
   });
 
+  it('has the Size switch in its toolbar: a size changes both frames without leaving Compare', async () => {
+    twoVersions();
+    const viewer = await openCompare();
+    const a = await frameOf(viewer, 1);
+    const b = await frameOf(viewer, 2);
+    const sizes = within(viewer).getByRole('radiogroup', { name: 'Size' });
+    expect(within(sizes).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Mobile 390' }));
+    expect(a.style.width).toBe('390px');
+    expect(b.style.width).toBe('390px');
+    expect(within(viewer).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Landscape' }));
+    expect(a.style.width).toBe('844px');
+    expect(usePreviewSizes.getState().byArtifact['a-site']).toEqual({ size: 'mobile', landscape: true });
+    // Code has no frames: no Size.
+    fireEvent.click(within(within(viewer).getByRole('radiogroup', { name: 'Compare as' })).getByRole('radio', { name: 'Code' }));
+    expect(within(viewer).queryByRole('radiogroup', { name: 'Size' })).toBeNull();
+  });
+
+  it('remembers Side by side or Overlay, across reopening and a restart', async () => {
+    twoVersions();
+    const viewer = await openCompare();
+    await frameOf(viewer, 1);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Overlay' }));
+    expect(localStorage.getItem(COMPARE_LAYOUT_KEY)).toBe('"overlay"');
+    expect(readCompareLayout()).toBe('overlay');
+    const as = within(viewer).getByRole('radiogroup', { name: 'Compare as' });
+    fireEvent.click(within(as).getByRole('radio', { name: 'Code' }));
+    fireEvent.click(within(as).getByRole('radio', { name: 'Visual' }));
+    expect(within(viewer).getByRole('radio', { name: 'Overlay' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(viewer).getByRole('slider', { name: 'Overlay divider' })).toBeTruthy();
+  });
+
   it('syncs scroll: a frame that scrolls moves the other one; a frame that loads joins at that offset', async () => {
     twoVersions();
     const viewer = await openCompare();
@@ -1087,7 +1124,7 @@ describe('History in the open view', () => {
   it("a design's past version renders full size from its read-only snapshot at the Preview's Size, and Restore brings back every file", async () => {
     agentWritesFiles('a-site', { 'site.css': 'h1{color:blue}', 'index.html': '<h1>Home v2</h1>' });
     serveUrls = true;
-    useArtifactFeedback.getState().setSize('a-site', 'mobile');
+    usePreviewSizes.getState().setSizing('a-site', { size: 'mobile' });
     const viewer = await openArtifact(/Docs site/);
     fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
     const frameOf = (version: number) =>

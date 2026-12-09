@@ -76,7 +76,9 @@ export interface VariablesBarProps {
   onDiscard: () => void;
 }
 
-export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fonts' | 'swatches'> {
+export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fonts' | 'swatches' | 'changed' | 'onReset' | 'onEditText' | 'colourVars'> {
+  /** Where the selection is written (`App.jsx:12:5`, `index.html:14`) and Show in Code, when it is known. */
+  source?: { label: string; onShow?: () => void; off?: string };
   /** Why nothing can be changed now (Code has unsaved edits, the edits wait on a conflict). */
   blocked?: string;
   /** Why the selection's changes go to the agent as a request instead of the file, when they do. */
@@ -306,7 +308,7 @@ const ARRANGE_ICON: Record<ArrangeOp, IconName> = {
  * Align and Distribute for a multiple selection. An op that does not apply stays focusable with
  * `aria-disabled` and its reason (title, and pressing it says it); one reason for all is shown.
  */
-function ArrangeSection({ arrange, blocked }: { arrange: ArrangeProps; blocked?: string }) {
+function ArrangeSection({ arrange, blocked, editing }: { arrange: ArrangeProps; blocked?: string; editing?: string }) {
   const reasons = [...new Set(ARRANGE_OPS.map((op) => arrange.off[op]).filter((r): r is string => !!r))];
   const allOff = ARRANGE_OPS.every((op) => arrange.off[op]);
   return (
@@ -332,6 +334,11 @@ function ArrangeSection({ arrange, blocked }: { arrange: ArrangeProps; blocked?:
       </div>
       {(blocked || allOff || reasons.length > 0) && (
         <p className="m-0 text-[11.5px] leading-[1.45] text-ink-3">{blocked ?? (allOff ? reasons[0] : reasons.join(' '))}</p>
+      )}
+      {editing && (
+        <p role="note" className="m-0 text-[11.5px] leading-[1.45] text-ink-2">
+          <strong className="font-semibold text-ink">Fields edit all {arrange.count}</strong>: a change in Layout, Spacing, Text, Fill, Stroke, Radius, Effects or Opacity, or its Reset, applies to every selected element. The fields and their changed marks show <span className="font-mono text-ink">{editing}</span>, the last one selected; Edit text, classes, the image and Make a block change it only.
+        </p>
       )}
     </section>
   );
@@ -592,7 +599,18 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
   const textStyle = sel?.text && s ? textStyleFor(styles, s) : undefined;
 
   return (
-    <ResizableAside panel={PANELS.artifactsDesign} aria-labelledby={headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden">
+    <ResizableAside
+      panel={PANELS.artifactsDesign}
+      aria-labelledby={headingId}
+      className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden"
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+        // F2: edit the selection's text in place, from anywhere in the panel but a field being typed in.
+        if (e.key !== 'F2' || !edit?.onEditText || edit.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
+        if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
+        e.preventDefault();
+        edit.onEditText();
+      }}
+    >
       <div className="h-10 shrink-0 px-3 flex items-center border-b border-line">
         <h2 id={headingId} className="m-0 text-[12.5px] font-semibold text-ink">
           Design
@@ -616,7 +634,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-auto">
-          {arrange && <ArrangeSection arrange={arrange} {...(edit?.blocked ? { blocked: edit.blocked } : {})} />}
+          {arrange && <ArrangeSection arrange={arrange} {...(edit?.blocked ? { blocked: edit.blocked } : {})} {...(edit ? { editing: sel.tag } : {})} />}
           {sel.path.length > 0 && (
             <nav aria-label="Ancestors" className="px-3 pt-2.5">
               <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11.5px] font-mono">
@@ -649,6 +667,24 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
               {sel.selector}
             </span>
             {sel.text && <span className="text-[12px] text-ink-2 truncate">&ldquo;{sel.text}&rdquo;</span>}
+            {edit?.source && (
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="font-mono text-[11px] text-ink-3 truncate min-w-0" title={`Written in ${edit.source.label}`}>
+                  {edit.source.label}
+                </span>
+                {edit.source.onShow && (
+                  <button
+                    type="button"
+                    onClick={edit.source.onShow}
+                    disabled={!!edit.source.off}
+                    className="shrink-0 text-[11.5px] text-link hover:underline disabled:text-ink-3 disabled:no-underline rounded-[4px] px-0.5"
+                    title={edit.source.off ?? `Open Code at ${edit.source.label}`}
+                  >
+                    Show in Code
+                  </button>
+                )}
+              </span>
+            )}
             <span id={hintId} className="sr-only">
               Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape clears the selection; Escape again stops selecting.
             </span>
@@ -680,7 +716,18 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
           {edit?.image && <ImageSection key={`image|${sel.page}|${sel.src ?? sel.selector}`} {...edit.image} disabled={!!edit.blocked} />}
           {edit?.block && <BlockSection key={`block|${sel.page}|${sel.src ?? sel.selector}`} {...edit.block} suggestion={sel.tag} disabled={!!edit.blocked} />}
           {edit ? (
-            <DesignEditor sel={sel} blocked={edit.blocked} onStyle={edit.onStyle} fonts={edit.fonts} swatches={edit.swatches} styles={styles} />
+            <DesignEditor
+              sel={sel}
+              blocked={edit.blocked}
+              onStyle={edit.onStyle}
+              fonts={edit.fonts}
+              swatches={edit.swatches}
+              styles={styles}
+              {...(edit.changed ? { changed: edit.changed } : {})}
+              {...(edit.onReset ? { onReset: edit.onReset } : {})}
+              {...(edit.onEditText ? { onEditText: edit.onEditText } : {})}
+              {...(edit.colourVars ? { colourVars: edit.colourVars } : {})}
+            />
           ) : (
           <>
           <Section title="Layout">

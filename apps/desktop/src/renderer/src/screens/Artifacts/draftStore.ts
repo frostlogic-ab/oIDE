@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { oide } from '../../lib/bridge';
-import type { DesignEditDraft, EditStep } from './designEdits';
+import { effectiveEdits, type DesignEditDraft, type EditStep } from './designEdits';
 
 /**
  * Unsaved edits to an artifact's entry (docs, designs, whiteboards), kept outside the Viewer so
@@ -76,7 +76,9 @@ export const useArtifactDrafts = create<DraftState>((set, get) => ({
   lastOpenId: null,
   pushDesign: (id, baseVersion, step) =>
     set((s) => {
-      const cur = s.design[id];
+      // Steps of an older version that leave nothing to save (every field reset) start over on this one.
+      const was = s.design[id];
+      const cur = was && was.baseVersion !== baseVersion && !effectiveEdits(was.steps).length ? undefined : was;
       const base = cur && cur.steps.length + cur.redo.length > 0 ? cur.baseVersion : baseVersion;
       return { design: { ...s.design, [id]: { baseVersion: base, steps: [...(cur?.steps ?? []), step], redo: [] } } };
     }),
@@ -136,8 +138,16 @@ export const useArtifactDrafts = create<DraftState>((set, get) => ({
 /** Whether an artifact has variable edits (Styles) not saved yet. */
 export const hasVariableEdits = (s: Pick<DraftState, 'designVars'>, id: string): boolean => Object.keys(s.designVars[id]?.edits ?? {}).length > 0;
 
-/** Whether an artifact has Design panel edits that Save would write (not only requests for the agent): field edits or variable edits. */
-export const hasDesignEdits = (s: Pick<DraftState, 'design' | 'designVars'>, id: string): boolean => (s.design[id]?.steps ?? []).some((st) => st.edits.some((e) => e.writable)) || hasVariableEdits(s, id);
+/**
+ * Whether an artifact has Design panel edits that Save would write (not only requests for the agent):
+ * field edits or variable edits. Field edits count as Save would write them (the effective ones), so a
+ * field reset to the page's value (a `reset` edit) leaves nothing to save.
+ */
+export const hasDesignEdits = (s: Pick<DraftState, 'design' | 'designVars'>, id: string): boolean => {
+  const steps = s.design[id]?.steps;
+  const fields = !!steps?.some((st) => st.edits.some((e) => e.writable)) && effectiveEdits(steps).some((e) => e.writable);
+  return fields || hasVariableEdits(s, id);
+};
 
 /** The ids that have a draft or Design panel edits to save, sorted: a stable string to subscribe to (no re-render per keystroke). */
 export const draftIdsKey = (s: DraftState): string => [...new Set([...Object.keys(s.drafts), ...[...Object.keys(s.design), ...Object.keys(s.designVars)].filter((id) => hasDesignEdits(s, id))])].sort().join(',');

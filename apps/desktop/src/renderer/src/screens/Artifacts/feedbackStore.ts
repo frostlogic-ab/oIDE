@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { ARTIFACT_PIN_LIMITS } from '@oide/protocol';
 import { isNotImplemented, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
-import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
+import { nextPinNumber, type FeedbackPin } from './model';
 
 /**
  * The open view's working state that outlives one Viewer (draftStore.ts keeps drafts the same way):
@@ -15,12 +15,12 @@ import { nextPinNumber, type FeedbackPin, type PreviewSize } from './model';
  * - `view`: Preview, Canvas (designs) or Code, the content pane's last choice for docs and designs.
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
  *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
- * - `size`: per artifact id, the design Preview's Size (Fit, Desktop, Tablet, Mobile); Fit at first.
  * - Pins linked both ways (not kept): `focus` is the last pin asked to be shown, from the tray (the
  *   preview outlines and scrolls to its element) or from a marker clicked in the preview (the tray
  *   opens and highlights its row); `lost` is, per artifact, the pins the preview could not place on
  *   the page it shows (their element is gone from this version); `repin` is the pin the next Comment
  *   pick moves to another element (Re-pin).
+ * The design Preview's Size is kept across restarts in `previewSizeStore.ts`.
  */
 export type ContentView = 'preview' | 'canvas' | 'code';
 
@@ -43,8 +43,6 @@ interface FeedbackState {
   panelOpen: boolean;
   view: ContentView;
   conversation: Record<string, string>;
-  size: Record<string, PreviewSize>;
-  setSize: (artifactId: string, size: PreviewSize) => void;
   /** Whether a design's Preview shows the Layers panel (the last choice, while the app runs). */
   layersOpen: boolean;
   setLayersOpen: (open: boolean) => void;
@@ -188,10 +186,8 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     panelOpen: true,
     view: 'preview',
     conversation: {},
-    size: {},
     layersOpen: false,
     setLayersOpen: (layersOpen) => set({ layersOpen }),
-    setSize: (artifactId, size) => set((s) => (s.size[artifactId] === size ? s : { size: { ...s.size, [artifactId]: size } })),
     selectConversation: (artifactId, agentId) =>
       set((s) =>
         s.conversation[artifactId] === agentId
@@ -296,15 +292,10 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     reset: () => {
       reading.clear();
       writing.clear();
-      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, size: {}, layersOpen: false, focus: null, lost: {}, repin: null });
+      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, layersOpen: false, focus: null, lost: {}, repin: null });
     },
   };
 });
-
-/** An artifact's design Preview size (Fit until chosen). */
-export function usePreviewSize(artifactId: string): PreviewSize {
-  return useArtifactFeedback((s) => s.size[artifactId] ?? 'fit');
-}
 
 /** An artifact's pins (a stable empty list when there are none). */
 export function usePins(artifactId: string): FeedbackPin[] {
