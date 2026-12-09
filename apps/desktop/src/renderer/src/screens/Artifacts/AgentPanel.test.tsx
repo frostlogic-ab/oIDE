@@ -64,6 +64,8 @@ let designRules: unknown;
 let designRefusals: Array<{ index: number; reason: string }>;
 /** `artifacts.designAssets`: the design's blocks and images. */
 let designAssetsList: { blocks: unknown[]; images: Array<{ path: string; size: number }> };
+/** `agents.deletePermanently`'s answer: false when the person cancels main's native confirm. */
+let deleteConfirmed: boolean;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -135,7 +137,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'agents.getArchived':
       return archivedList.find((a) => a.id === i.agentId);
     case 'agents.deletePermanently':
-      return { deleted: true };
+      return { deleted: deleteConfirmed };
     case 'artifacts.previewUrl':
       return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${String(i.version)}/index.html` : `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
@@ -176,6 +178,7 @@ beforeEach(() => {
   designRules = undefined;
   designRefusals = [];
   designAssetsList = { blocks: [], images: [] };
+  deleteConfirmed = true;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -276,6 +279,39 @@ describe('Starting the artifact agent', () => {
     // The returned summary is the agent: the panel switches to it.
     expect(await within(panel()).findByRole('region', { name: 'Agent transcript' })).toBeTruthy();
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_agent_message', props: { kind: 'doc', feedback: 0, has_text: true } });
+  });
+
+  it('keeps a typed first message and its attachments when the user leaves and comes back (per artifact)', async () => {
+    const m = arts['a-doc']!.meta;
+    const first = render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    fireEvent.change(within(panel()).getByLabelText('Message a new agent for this artifact'), { target: { value: 'A long brief about retries' } });
+    // An image pasted into the composer (read in the renderer, no main call).
+    const file = new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47])], 'sketch.png', { type: 'image/png' });
+    fireEvent.paste(within(panel()).getByLabelText('Message a new agent for this artifact'), { clipboardData: { files: [file] } });
+    await waitFor(() => expect(within(panel()).getAllByRole('button', { name: 'Remove sketch.png' }).length).toBeGreaterThan(0));
+    first.unmount();
+
+    // Another artifact starts empty.
+    const other = render(<AgentPanel meta={arts['a-site']!.meta} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('');
+    other.unmount();
+
+    render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('A long brief about retries');
+    expect(within(panel()).getAllByRole('button', { name: 'Remove sketch.png' }).length).toBeGreaterThan(0);
+
+    // Sent: text and attachments are gone, also after coming back.
+    startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Start the agent' }));
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-doc', text: 'A long brief about retries' });
+    expect((calls('artifacts.startAgent')[0]!.attachments as unknown[]).length).toBe(1);
+    await within(panel()).findByRole('region', { name: 'Agent transcript' });
+    cleanup();
+    useAgents.setState({ byId: {}, order: [] });
+    render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('');
+    expect(within(panel()).queryAllByRole('button', { name: 'Remove sketch.png' })).toHaveLength(0);
   });
 
   it('asks which project to run under when main answers needs_project, then starts with it', async () => {
@@ -890,14 +926,28 @@ describe('History (the artifact\'s conversations)', () => {
     await waitFor(() => expect(within(within(viewer).getByRole('radiogroup', { name: 'Compare as' })).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true'));
   });
 
-  it('Delete on an ended row deletes it permanently (main asks natively)', async () => {
+  it('Delete on an ended row deletes it permanently once main confirms, and says so', async () => {
     setup();
     await open(/Retry design/);
     fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
     await rowsOf();
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary' }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary permanently…' }));
     await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
     await waitFor(async () => expect(await rowsOf()).toHaveLength(2));
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Deleted the conversation "Add a summary".');
+    expect(document.activeElement).toBe(within(panel()).getByRole('region', { name: 'Conversation history' }));
+  });
+
+  it('Delete keeps the conversation when the confirm is cancelled (one click never deletes)', async () => {
+    setup();
+    deleteConfirmed = false;
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const before = (await rowsOf()).length;
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary permanently…' }));
+    await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
+    expect(await rowsOf()).toHaveLength(before);
+    expect(useUi.getState().toasts).toEqual([]);
   });
 });
 
@@ -1339,6 +1389,39 @@ describe('Select and Design panel', () => {
       // Off: a selection from the frame shows nothing.
       post(selected(), frame.contentWindow);
       expect(designPanel()).toBeNull();
+    } finally {
+      detach();
+    }
+  });
+
+  it('Esc with a selection clears it and keeps Select on (the panel shows Styles); Esc again turns Select off', async () => {
+    const { viewer, frame, toFrame } = await selectOnDesign();
+    const detach = keymap.attach(window);
+    try {
+      const selectBtn = within(viewer).getByRole('button', { name: 'Select' });
+      const header = () => within(designPanel()!).queryByRole('group', { name: /^Selected:/ });
+      // Esc with focus outside the frame: the frame is told to clear its selection, Select stays on.
+      post(selected(), frame.contentWindow);
+      expect(header()).toBeTruthy();
+      expect(within(designPanel()!).getByText(/Escape clears the selection; Escape again stops selecting\./)).toBeTruthy();
+      toFrame.mockClear();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-clear' }, '*');
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(header()).toBeNull();
+      expect(within(designPanel()!).getByText(/Esc or a click on the empty page clears it\./)).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+
+      // Esc inside the frame: the frame clears its selection and says so; its next Esc leaves Select.
+      fireEvent.click(selectBtn);
+      post(selected(), frame.contentWindow);
+      expect(header()).toBeTruthy();
+      post({ type: 'oide-deselected' }, frame.contentWindow);
+      expect(header()).toBeNull();
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      post({ type: 'oide-pick-cancel' }, frame.contentWindow);
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
     } finally {
       detach();
     }
@@ -2264,6 +2347,101 @@ describe('Layers panel (designs)', () => {
       detach();
     }
   });
+  it('with three selected, Ctrl+D, Ctrl+G and Del from the frame act on all three as one step each; what is not supported says why', async () => {
+    const { viewer, frame, toFrame } = await openLayers();
+    const item = (node: number) => ({ selector: `s${node}`, tag: TREE.nodes[node]!.tag, src: TREE.nodes[node]!.src, node, rect: { x: 0, y: node * 10, w: 10, h: 10 }, position: 'static', left: 0, top: 0 });
+    const multi = (...nodes: number[]) => post({ type: 'oide-multi-selected', page: 'index.html', items: nodes.map(item), parent: { selector: 'body', tag: 'body', display: 'block', flexDirection: 'row', flexWrap: 'nowrap' } }, frame.contentWindow);
+    const steps = () => useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    const toasts = () => useUi.getState().toasts.map((t) => t.message);
+    fireEvent.click(row(/^pricing, frame/));
+    post(selected(4), frame.contentWindow);
+    multi(0, 2, 4);
+    expect(['top', 'hero', 'pricing'].map((n) => row(new RegExp(`^${n}, frame`)).getAttribute('aria-selected'))).toEqual(['true', 'true', 'true']);
+
+    post({ type: 'oide-layers-key', action: 'duplicate' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:10', newId: 'n1' }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:60', newId: 'n2' }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'duplicate', src: 'index.html:160', newId: 'n3' }, '*');
+    expect(steps()).toHaveLength(1);
+    expect(steps()[0]!.edits).toHaveLength(3);
+
+    post({ type: 'oide-layers-key', action: 'group' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:10', 'index.html:60', 'index.html:160'], ref: 'index.html:n4' }, '*');
+    expect(steps()).toHaveLength(2);
+
+    // Moving several up or down is not supported yet: nothing changes, a toast says so.
+    post({ type: 'oide-layers-key', action: 'move_up' }, frame.contentWindow);
+    expect(steps()).toHaveLength(2);
+    expect(toasts()).toContain('Moving several layers up or down isn’t supported yet. Select one, or drag them in Layers.');
+
+    post({ type: 'oide-layers-key', action: 'delete' }, frame.contentWindow);
+    for (const src of ['index.html:10', 'index.html:60', 'index.html:160']) expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'delete', src }, '*');
+    expect(steps()).toHaveLength(3);
+    expect(steps()[2]!.edits).toHaveLength(3);
+    // The deleted selection is gone from the panel.
+    expect(row(/^pricing, frame/).getAttribute('aria-selected')).toBe('false');
+    expect(row(/^top, frame/).getAttribute('aria-selected')).toBe('false');
+
+    // Layers in different frames: Group says why instead of wrapping one of them.
+    toFrame.mockClear();
+    post(selected(3, { tag: 'h2' }), frame.contentWindow);
+    multi(1, 3);
+    post({ type: 'oide-layers-key', action: 'group' }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure' }), '*');
+    expect(toasts()).toContain('Grouping several layers isn’t supported yet when they sit in different frames.');
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+  });
+
+  it('with three rows selected, the Layers panel’s own keys and row menu act on all three; on a row outside the selection, on that row only', async () => {
+    const { frame, toFrame } = await openLayers();
+    const item = (node: number) => ({ selector: `s${node}`, tag: TREE.nodes[node]!.tag, src: TREE.nodes[node]!.src, node, rect: { x: 0, y: node * 10, w: 10, h: 10 }, position: 'static', left: 0, top: 0 });
+    const steps = () => useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    const toasts = () => useUi.getState().toasts.map((t) => t.message);
+    const structures = () => toFrame.mock.calls.map((c) => c[0] as { type: string; op?: string; src?: string }).filter((m) => m.type === 'oide-structure');
+    fireEvent.click(row(/^top, frame/));
+    post(selected(0), frame.contentWindow);
+    fireEvent.click(row(/^hero, frame/), { shiftKey: true });
+    fireEvent.click(row(/^pricing, frame/), { shiftKey: true });
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [0, 2, 4].map(item) }, frame.contentWindow);
+    toFrame.mockClear();
+
+    // Ctrl+D in the tree: all three, one step.
+    fireEvent.keyDown(row(/^pricing, frame/), { key: 'd', ctrlKey: true });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([
+      ['duplicate', 'index.html:10'],
+      ['duplicate', 'index.html:60'],
+      ['duplicate', 'index.html:160'],
+    ]);
+    expect(steps()).toHaveLength(1);
+    // Ctrl+[ in the tree: not supported for several, and it says so.
+    fireEvent.keyDown(row(/^hero, frame/), { key: '[', ctrlKey: true });
+    expect(steps()).toHaveLength(1);
+    expect(toasts()).toContain('Moving several layers up or down isn’t supported yet. Select one, or drag them in Layers.');
+    // Group from the row menu of one of them: one frame around all three.
+    toFrame.mockClear();
+    fireEvent.contextMenu(row(/^hero, frame/));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Group into a frame/ }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'wrap', srcs: ['index.html:10', 'index.html:60', 'index.html:160'], ref: 'index.html:n4' }, '*');
+    expect(steps()).toHaveLength(2);
+    // Del in the tree: all three.
+    toFrame.mockClear();
+    fireEvent.keyDown(row(/^top, frame/), { key: 'Delete' });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([
+      ['delete', 'index.html:10'],
+      ['delete', 'index.html:60'],
+      ['delete', 'index.html:160'],
+    ]);
+    expect(steps()).toHaveLength(3);
+
+    // A row outside the selection acts on itself alone.
+    post(selected(4), frame.contentWindow);
+    post({ type: 'oide-multi-selected', page: 'index.html', items: [2, 4].map(item) }, frame.contentWindow);
+    toFrame.mockClear();
+    fireEvent.keyDown(row(/^Hero, text/), { key: 'd', ctrlKey: true });
+    expect(structures().map((m) => [m.op, m.src])).toEqual([['duplicate', 'index.html:90']]);
+  });
+
   it('Shift+click adds a row to the selection, and every selected row shows as selected', async () => {
     const { frame, toFrame } = await openLayers();
     fireEvent.click(row(/^hero, frame/));
@@ -2317,6 +2495,38 @@ describe('Move and resize on the canvas (designs)', () => {
     post(sel, frame.contentWindow);
     return { viewer, frame, toFrame };
   }
+
+  it('an arrow nudge of three selected elements is one pending step for all three; one Ctrl+Z puts all back', async () => {
+    const { viewer, frame, toFrame } = await onCanvas();
+    const margin = [{ prop: 'margin-left', value: '10px' }];
+    post(
+      {
+        type: 'oide-canvas-edit',
+        action: 'nudge',
+        selector: '.row > p:nth-of-type(3)',
+        page: 'index.html',
+        src: 'index.html:300',
+        styles: margin,
+        also: [
+          { selector: '.row > p:nth-of-type(1)', src: 'index.html:100', styles: margin },
+          { selector: '.row > p:nth-of-type(2)', src: 'index.html:200', styles: margin },
+        ],
+      },
+      frame.contentWindow,
+    );
+    const steps = useArtifactDrafts.getState().design['a-site']?.steps ?? [];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!.edits.map((e) => [e.src, e.prop, e.value])).toEqual([
+      ['index.html:100', 'margin-left', '10px'],
+      ['index.html:200', 'margin-left', '10px'],
+      ['index.html:300', 'margin-left', '10px'],
+    ]);
+    expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
+    toFrame.mockClear();
+    fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
+    for (const src of ['index.html:100', 'index.html:200', 'index.html:300']) expect(toFrame).toHaveBeenCalledWith({ type: 'oide-apply-style', src, styles: [{ prop: 'margin-left', value: null }] }, '*');
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
+  });
 
   it('a resize from the frame is a pending edit; Ctrl+Z reverts it, Ctrl+S saves it', async () => {
     const { viewer, frame, toFrame } = await onCanvas();

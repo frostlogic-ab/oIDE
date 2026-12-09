@@ -163,6 +163,20 @@ export function trackArtifactCompareOpened(view: 'visual' | 'code', kind: Artifa
   send({ type: 'event', name: 'artifact_compare_opened', props: { view, kind } });
 }
 
+export type CompareLayoutEvent = 'side_by_side' | 'overlay' | 'opacity' | 'difference' | 'code_side_by_side' | 'code_inline';
+
+/** A Compare layout chosen (Visual's Side by side / Overlay / Opacity / Difference, Code's Side by side / Inline). Never the artifact or its versions. */
+export function trackArtifactCompareLayout(layout: CompareLayoutEvent): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_compare_layout', props: { layout } });
+}
+
+/** A past version restored, and from where (the grid's detail pane, the open view's History or Compare). Never the artifact or the version. */
+export function trackArtifactVersionRestored(from: 'grid' | 'history' | 'compare', kind: ArtifactKind): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_version_restored', props: { from, kind } });
+}
+
 /** A design's Canvas view opened: how many frames it shows (bucketed). Never the artifact, its pages or sizes. */
 export function trackDesignCanvasOpened(frames: number): void {
   if (!usageOn()) return;
@@ -172,9 +186,11 @@ export function trackDesignCanvasOpened(frames: number): void {
 /**
  * Design variations: Explore variations… filled the composer (`requested`, count: the number the
  * template asks for), Use this one (`used`, count: the variations there were to choose from), Discard or
- * Discard the others (`discarded`, count: how many went). Never names, pages or the design.
+ * Discard the others (`discarded`, count: how many went), Open on a variant (`opened`) and Compare with
+ * current (`compared`, count: the variations there are), Undo on the Use or Discard toast (`undone`,
+ * count: the variations it brings back). Never names, pages or the design.
  */
-export function trackArtifactVariants(action: 'requested' | 'used' | 'discarded', count: number): void {
+export function trackArtifactVariants(action: 'requested' | 'opened' | 'compared' | 'used' | 'discarded' | 'undone', count: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_variants', props: { action, count: countBucket(count) } });
 }

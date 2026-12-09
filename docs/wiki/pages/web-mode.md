@@ -70,6 +70,16 @@ a design never reaches the server's ports or network. Copy as image and Save fil
 desktop-only. Without Chromium the Export items are hidden. Details:
 [artifacts › Export](artifacts.md#export).
 
+**Chromium's sandbox on Linux.** Chromium sandboxes itself with unprivileged user namespaces. Ubuntu
+23.10 and later (24.04 included) restrict those with AppArmor, Docker's default seccomp profile refuses
+them, and Chromium will not sandbox as root. There it exits at start ("No usable sandbox!") and Export
+says so: *the server's Chromium could not start its sandbox… Set `OIDE_WEB_CHROMIUM_SANDBOX=off`*,
+with a warning in the server log (`design-render.ts` reads Chromium's stderr for that line; any
+other failure keeps the general message, and Chromium's stderr stays at debug level). Fix it on the
+server: set `OIDE_WEB_CHROMIUM_SANDBOX=off` (the Docker image's default; the design page is still
+locked down by its CSP, the dead proxy and the request rules above), or allow user namespaces for that
+Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` set-uid helper).
+
 ## How it works
 
 - `apps/desktop/src/server/index.ts`: opens the store, builds `MainContext`, creates the core services

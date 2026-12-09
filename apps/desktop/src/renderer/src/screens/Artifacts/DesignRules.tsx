@@ -8,6 +8,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ArtifactMeta, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource } from '@oide/protocol';
 import { Button, Dialog, Icon, TextField, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { useProjects } from '../../stores/projects';
+import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { openArtifactAgent } from './openArtifactAgent';
 
@@ -45,6 +47,8 @@ export function DesignRulesBar({ meta }: { meta: ArtifactMeta }) {
   const { info, reload } = useDesignRules(meta);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const problemId = useId();
+  const projectPath = useProjects((s) => s.list.find((p) => p.id === meta.projectId)?.path);
   if (meta.kind !== 'design' || !info) return null;
   const set = async (rules: DesignRules | null) => {
     setBusy(true);
@@ -59,34 +63,62 @@ export function DesignRulesBar({ meta }: { meta: ArtifactMeta }) {
   const problem = eff?.problem;
   const offNone = info.own?.source !== 'none' && (!!eff || !!info.projectDefault);
   const summary = designRulesSummary(info);
-  const tip = problem ?? (eff ? `${eff.projectDefault ? "The project's default (Settings › Projects). " : ''}The agent reads ${eff.label} before its first change and follows it.` : summary.tag ? "The project's default is off for this design." : undefined);
+  const tip = eff && !problem ? `${eff.projectDefault ? "The project's default (Settings › Projects). " : ''}The agent reads ${eff.label} before its first change and follows it.` : summary.tag ? "The project's default is off for this design." : undefined;
+  const openRules = eff && !problem ? designRulesOpener(eff.rules, projectPath) : undefined;
+  const chipClass = cn(
+    'inline-flex items-center gap-1 h-[22px] px-2 rounded-[11px] border min-w-0',
+    problem ? 'border-warn-line bg-warn-bg-2 text-warn' : eff ? 'border-line-3 bg-card text-ink-2' : 'border-line-3 bg-panel text-ink-3',
+  );
+  const chipBody = (
+    <>
+      {problem ? <Icon name="warning" size={12} className="shrink-0" /> : eff ? <Icon name={eff.rules.source === 'artifact' ? 'artifacts' : 'file'} size={12} className="shrink-0" /> : null}
+      <span className="truncate">{problem ? `Can't read ${eff!.label}` : summary.text}</span>
+      {!problem && summary.tag && <span className="shrink-0 text-ink-3 text-[11px]">· {summary.tag}</span>}
+    </>
+  );
   return (
-    <div role="group" aria-label="Design rules" className="flex items-center gap-1.5 px-3 h-9 border-b border-line shrink-0 min-w-0 text-[12px]">
-      <span
-        title={tip}
-        className={cn(
-          'inline-flex items-center gap-1 h-[22px] px-2 rounded-[11px] border min-w-0',
-          problem ? 'border-warn-line bg-warn-bg-2 text-warn' : eff ? 'border-line-3 bg-card text-ink-2' : 'border-line-3 bg-panel text-ink-3',
+    <div role="group" aria-label="Design rules" className="flex flex-col border-b border-line shrink-0 min-w-0 text-[12px]">
+      <div className="flex items-center gap-1.5 px-3 h-9 min-w-0">
+        {openRules ? (
+          // Opens the rules: the doc in Artifacts, or the project file in Files.
+          <button
+            type="button"
+            title={`Open ${eff!.label}. ${tip ?? ''}`.trim()}
+            aria-label={`${summary.text}${summary.tag ? ` (${summary.tag})` : ''}: open ${eff!.label}`}
+            onClick={openRules}
+            className={cn(chipClass, 'cursor-pointer hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent')}
+          >
+            {chipBody}
+          </button>
+        ) : (
+          <span title={tip} aria-describedby={problem ? problemId : undefined} className={chipClass}>
+            {chipBody}
+          </span>
         )}
-      >
-        {problem ? <Icon name="warning" size={12} className="shrink-0" /> : eff ? <Icon name={eff.rules.source === 'artifact' ? 'artifacts' : 'file'} size={12} className="shrink-0" /> : null}
-        <span className="truncate">{problem ? `Can't read ${eff!.label}` : summary.text}</span>
-        {!problem && summary.tag && <span className="shrink-0 text-ink-3 text-[11px]">· {summary.tag}</span>}
-      </span>
-      <span className="flex-1" />
-      <button type="button" aria-label="Change design rules" disabled={busy} onClick={() => setPicking(true)} className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[12px] shrink-0 hover:bg-raised disabled:opacity-60">
-        Change…
-      </button>
-      {offNone && (
-        <button
-          type="button"
-          disabled={busy}
-          aria-label="No design rules for this design"
-          onClick={() => void set({ source: 'none' }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'))}
-          className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[12px] shrink-0 hover:bg-raised disabled:opacity-60"
-        >
-          None
+        <span className="flex-1" />
+        <button type="button" aria-label="Change design rules" disabled={busy} onClick={() => setPicking(true)} className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[12px] shrink-0 hover:bg-raised disabled:opacity-60">
+          Change…
         </button>
+        {offNone && (
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="No design rules for this design"
+            onClick={() => void set({ source: 'none' }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'))}
+            className="h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[12px] shrink-0 hover:bg-raised disabled:opacity-60"
+          >
+            None
+          </button>
+        )}
+      </div>
+      {problem && (
+        // The reason, as text (not only a tooltip): keyboard and screen-reader users read it too.
+        <p id={problemId} className="m-0 px-3 pb-2 -mt-1 text-[12px] leading-[1.45] text-warn">
+          {problem}{' '}
+          <button type="button" disabled={busy} onClick={() => setPicking(true)} className="p-0 border-0 bg-transparent text-link text-[12px] underline underline-offset-2 hover:text-link-hover disabled:opacity-60">
+            Choose other rules…
+          </button>
+        </p>
       )}
       <DesignRulesPicker
         open={picking}
@@ -115,6 +147,16 @@ export function DesignRulesBar({ meta }: { meta: ArtifactMeta }) {
       />
     </div>
   );
+}
+
+/**
+ * What clicking the rules chip does: open the doc in Artifacts, or the project file in Files (from the
+ * project's folder). Undefined when there is nothing to open (a project file of a design with no project).
+ */
+export function designRulesOpener(rules: DesignRulesSource, projectPath: string | undefined): (() => void) | undefined {
+  if (rules.source === 'artifact') return () => navigate('artifacts', { artifactId: rules.artifactId, open: true });
+  if (!projectPath) return undefined;
+  return () => navigate('files', { root: projectPath, path: rules.path });
 }
 
 const sameRules = (a: DesignRulesSource | undefined, b: DesignRulesSource) =>

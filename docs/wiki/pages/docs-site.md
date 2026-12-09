@@ -67,7 +67,8 @@ itself). Keep new copy in that frame.
   the CLIs (`codex`, "Anthropic, OpenAI or Google", Codex 0.172 or later in "You also need",
   OpenAI in the legal line); presets stay Claude Code only. Two compare rows (three CLIs side by
   side; a board that starts agents and verifies their work) and two Autopilot FAQ entries were added.
-  The hero and Download labels say 1.0; Boards lost its "new" marker. Extend is now plain and Teams
+  Boards lost its "new" marker. Since artifact version 36 the Autopilot and Download section labels
+  read just "Autopilot" and "Download" (no "1.0"); the hero label is handled with the film hero. Extend is now plain and Teams
   `alt`. The Teams compare row keeps the site's "each teammate's Claude plan" wording.
 - **The film hero** (artifact versions 33 to 36). The hero is `<section class="hero hx">`: the label
   "Developer Cowork · open source" (no "1.0" since v36), the headline "Plan it with an agent. Watch

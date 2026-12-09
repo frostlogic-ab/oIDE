@@ -190,6 +190,8 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   const onViewportDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     // The empty canvas (or the Space / pan overlay) pans with the left button; anything pans with the middle one.
     const onEmpty = e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasPan !== undefined;
+    // A click on the empty canvas (not Space+drag) clears the selection; Select stays on.
+    if (e.button === 0 && onEmpty && !space && hasSelection.current) clearSelection();
     if (e.button === 1 || (e.button === 0 && (space || onEmpty))) {
       startPan(e);
       // Keys (Space, Shift+1, Shift+0) now belong to the canvas, not to the control focused before.
@@ -255,7 +257,17 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   const live = useRef({ tool, pins, active });
   live.current = { tool, pins, active };
   const telemetry = useRef({ select: false, measure: false });
-  useKeymapScope('artifact-commenting', { 'view.back': () => onTool(null) }, { enabled: tool !== null });
+  /** Clear the selection and keep Select on (Esc with a selection, a click on the empty canvas). */
+  const clearSelection = useCallback(() => {
+    const id = live.current.active;
+    if (id) els.current.get(id)?.contentWindow?.postMessage({ type: 'oide-select-clear' }, '*');
+    setSelection(null);
+    setMeasure(null);
+  }, []);
+  const hasSelection = useRef(false);
+  hasSelection.current = selecting && !!selection;
+  // Esc outside the frames: with a selection, the first clears it; then the tool goes off.
+  useKeymapScope('artifact-commenting', { 'view.back': () => (hasSelection.current ? clearSelection() : onTool(null)) }, { enabled: tool !== null });
 
   const post = useCallback((id: string, msg: unknown) => els.current.get(id)?.contentWindow?.postMessage(msg, '*'), []);
   const pagePins = useCallback(
@@ -284,6 +296,11 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
+      } else if (m.type === 'oide-deselected') {
+        // Esc with a selection, or a click on the frame's empty page: Select stays on.
+        if (live.current.active !== id) return;
+        setSelection(null);
+        setMeasure(null);
       } else if (m.type === 'oide-tool') {
         if (now) onTool(m.tool);
       } else if (m.type === 'oide-selected') {
@@ -500,7 +517,9 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
           {tool === 'comment' && pickable
             ? 'Click a part of any frame to comment on it. Space+drag pans. Esc stops.'
             : selecting
-              ? 'Click an element in any frame to inspect it; hold Alt over another to measure. Space+drag pans. Esc stops.'
+              ? selection
+                ? 'Esc or a click on the empty canvas clears the selection; Esc again stops selecting. Hold Alt over another element to measure.'
+                : 'Click an element in any frame to inspect it; hold Alt over another to measure. Space+drag pans. Esc stops.'
               : `v${saved.version}. Drag or scroll to pan, Ctrl+scroll or pinch to zoom, Shift+1 fits, Shift+0 is 100%.`}
         </span>
       </div>
