@@ -732,9 +732,9 @@ export const TELEMETRY_EVENTS = {
   local_landing: def({
     from: 'main',
     question:
-      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, and how often does the queue hold (why, and with how much Verified work waiting)?',
+      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, how often does the queue hold (why, and with how much Verified work waiting), and how often does it clear a hold on its own (a fast-forward of a main that is only behind, a retry of work skipped for a reason that clears)?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held', 'fast_forwarded', 'retried']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
       /** `held` only (once per hold, when it starts): why the project's queue holds. */
@@ -1037,13 +1037,19 @@ export const TELEMETRY_EVENTS = {
   autopilot_readiness_opened: def({
     from: 'renderer',
     question:
-      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its ten stations are ready when they do?',
-    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(10) }),
+      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its eleven stations are ready when they do?',
+    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(11) }),
   }),
   autopilot_readiness_action: def({
     from: 'renderer',
-    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, limits)?',
-    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'limits']) }),
+    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, the accounts Autopilot uses, limits)?',
+    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'accounts', 'limits']) }),
+  }),
+  pool_saved: def({
+    from: 'main',
+    question:
+      "Do people with several sign-ins choose how Autopilot spreads its starts (autopilot.md › Account pool: Spawn's default, round robin or least usage), and over how many CLIs and accounts? Sent when the pool or the strategy is saved (the readiness panel's Accounts station or Settings › Agents › Autopilot); never which CLIs or accounts, nor their labels or ids.",
+    props: z.object({ pick: z.enum(['spawn_default', 'round_robin', 'least_usage']), size: CountBucket }),
   }),
   schedule_saved: def({
     from: 'main',

@@ -352,6 +352,15 @@ describe('BaseChecksService: what main fails (Autopilot holds on it)', () => {
     expect(h.onMainChanged).toHaveBeenCalledTimes(1);
   });
 
+  it('a base that is main’s tip is recorded before compare answers: the gate never says base-failing while main has no hold', async () => {
+    const h = harness();
+    await h.compareAs('/wt/a1');
+    // No `settled()`: Autopilot may evaluate the moment the gate publishes `base-failing`.
+    expect(h.svc.mainHold('p1')).toEqual({ check: 'Test' });
+    expect(h.onMainChanged).toHaveBeenCalledTimes(1);
+    expect(h.svc.runs).toBe(1);
+  });
+
   it('a type error from dependencies that are not installed records no main failure', async () => {
     const output =
       "apps/functions build: error TS2688: Cannot find type definition file for 'deno'.\n WARN  Local package.json exists, but node_modules missing, did you mean to install?";

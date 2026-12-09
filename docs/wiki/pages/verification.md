@@ -845,7 +845,10 @@ Telling the branch's failures from the base's is the gate's job, not the builder
 - **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
   the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
   old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a
-  release or stacked branch) records nothing. **The tip** is the newer of the local branch and
+  release or stacked branch) records nothing. When the base **is** the tip, its answer is recorded before
+  `compare` returns, so the hold exists by the time the gate publishes `base-failing` (Autopilot, turned on at
+  that moment, never starts a card in between); an older base asks the tip in the background, not awaited by
+  the gate, since that may run the checks again. **The tip** is the newer of the local branch and
   `origin/<branch>` when one contains the other (`tipOf`): a fix merged on GitHub counts once fetched,
   although the local `main` stays behind until someone pulls; a fix committed locally counts before it is
   pushed; when the two went apart, the record's own ref is the tip. After each background fetch round, and
@@ -1462,8 +1465,28 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   to the agent (state `fixing`), one info toast says so, and the queue moves on; the agent comes back once it is
   Verified again. A conflict merging main in aborts that merge (the worktree as it was), sets "Conflicts with
   main" (`baseConflict`, target the local base branch at main's HEAD, as keep-current does) and skips the agent
-  until its verified fingerprint changes. A gate that does not run again, or a merge git refuses, is one warning
-  toast.
+  until its verified fingerprint changes. A gate that does not run again, or a merge git refuses without
+  conflicts, is tried again (below).
+- **Holds oIDE clears on its own** (2026-12-09, ADR 0038 amendment). Two reasons work stopped landing needed nobody's
+  judgement, yet waited for a click (Sync › Pull) or an app restart:
+  - **Main only behind its upstream** (with "And push main"): CI or a release PR pushed to `origin/main`. When
+    `localMainCheck` says `main_behind` and nothing else holds (clean by the same rule, oIDE's own files included;
+    on the base branch; no merge in progress; not ahead, so not diverged) it names the upstream and its sha (`ff`).
+    The queue then calls `GitService.fastForwardMain(projectId, base, sha)`, which checks again under the project's
+    push lock and runs `git merge --ff-only <sha>` in the main checkout (the commit that was looked at, no fetch),
+    then looks again at once. At most once per upstream sha (`ffTried`), never in a loop. Info toast: "Pulled
+    origin/main into main (fast-forward) so Verified work can land." Diverged, dirty or mid-merge holds as before.
+  - **Work skipped for a reason that clears**: git refused to merge main into the branch with an error rather than
+    conflicts, git refused the merge into main without conflicts (an `index.lock`, a Windows `EBUSY`), or the gate
+    did not start (or stepped aside) with main merged in. The skip (`SkipRecord`) counts tries per (agent,
+    fingerprint) and notes main's HEAD; it is due again once main's HEAD moves (`mainHead`, looked at while such a
+    skip waits) or after `RETRY_BACKOFF_MS` (15 minutes; the 60 s tick notices), at most `RETRY_MAX` (3) tries, the
+    first included. A try that fails is only logged ("Landing will try again"); the third is said once: "oIDE tried
+    3 times to land <title> and stopped: <last error>. Merge it from Review." A retry after the gate did not start
+    merges main as it is now into the branch when it moved since (else main is already there) and asks the gate
+    again; it never merges into main a tree the gate has not seen, and every way it ends counts a try or waits for
+    the gate. Conflicts keep their own rule (above), Needs a person and
+    Won't do stay skipped until the work changes. In memory: a restart starts the count again.
 - **A hold says why** (2026-12-09). Verified work sat in In review for hours with nothing but a short status-bar
   phrase to say why. Now `localMainCheck` names the cause: with `main_dirty` the first 5 offending paths
   (`LOCAL_LANDING_HOLD_FILES`) and how many more, with `main_not_base` the branch the checkout is on.
@@ -1503,14 +1526,18 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed |
-  reverted, gated? }` (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
+  reverted | held | fast_forwarded | retried, gated? }` (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
 - **Relation to "Keep waiting branches current with main"** (`agents.landing.keepCurrent`). That setting keeps
   every waiting branch current after each fetch round and after each local merge, the queue's included. The queue
   does not depend on it: it merges main into the one agent at its head itself (`mergeMainIntoBranch`), right before
   checking it, so the tree it merges is checked on main as it is then. Both take the agent's push queue
   (`serialPush`), so they never merge into one worktree at once; a branch keep-current already brought up to date is
   simply re-verified and then merged by the queue without a second merge of main.
-- **Tests.** `services/local-landing.test.ts` (real repositories, the real GitService and verification gate,
+- **Tests.** `services/local-landing.test.ts` (real repositories and a bare origin another clone pushes to: a main
+  only behind is fast-forwarded, then the work merges and pushes with no click; diverged or an untracked file holds
+  with no fast-forward; with a fake git: an `index.lock` merge is tried again after the backoff or once main moves,
+  three failures stop with one toast, conflicts are not retried, a gate that did not start again is asked again
+  with main as it is now merged in first and stops after three tries, a fast-forward once per upstream sha; real repositories, the real GitService and verification gate,
   checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
   failing check is a gate round and the queue moves on; nothing for another mode, needs-person, Won't do or
   changed work; holds, a repo board's own changes that do not hold, no checks; a refused push stops the queue; a pinned commit; Revert; conflicts sent to an Autopilot agent once per fingerprint while the queue moves on, the old toast when the hook says no or neither Autopilot nor Keep branches current, nothing sent with the gate off, and the full loop: the round is sent, the agent resolves and submits, the gate verifies it and the queue merges it with no click), `git.test.ts` (`mergeMainIntoBranch` sets `baseConflict` on a real conflict with the worktree unchanged; an add/add conflict kept both sets none), `settings.test.ts`,
