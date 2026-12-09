@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LayersAction, PreviewMultiSelected, PreviewSelected, PreviewSourceMap, PreviewTool, PreviewTree } from '@oide/protocol';
 import { trackDesignLayersAction, type DesignLayersAction } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
-import { isReactSrc, type StructureOp } from './designEdits';
+import { isReactSrc, isReactStructureSrc, sourceCounts, type StructureOp } from './designEdits';
 import { opRefs, planAction, planDrop, planMulti, rowLabel, type DropZone, type LayersPlan } from './layersModel';
 import type { LayersPanelProps } from './LayersPanel';
 import type { StructureTarget, useDesignEditing } from './useDesignEditing';
@@ -148,15 +148,23 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
       const n = t?.nodes[plan.row];
       if (!n) return;
       const sel = live.current.selection;
+      const refs = opRefs(plan.src, plan.op);
+      // React: each element named must be the only one made from its source (a whole tree to count in).
+      const counts = t && !t.truncated ? sourceCounts(t.nodes, refs) : [];
+      const single = counts.length > 0 && counts.every((c) => c === 1);
       const target: StructureTarget = {
         ...(plan.src ? { src: plan.src } : {}),
+        single,
         selector: sel && sel.node === plan.row ? sel.selector : `${n.tag}${n.name ? ` "${n.name}"` : ''}`,
         page: live.current.page,
       };
-      const edit = design.onStructure(target, (id) => withId(plan.op, id), opRefs(plan.src, plan.op), plan.detail);
+      const edit = design.onStructure(target, (id) => withId(plan.op, id), refs, plan.detail);
       if (!edit) return;
       trackDesignLayersAction(track);
-      if (!edit.writable) toast(`Added as a request for the agent: ${rowLabel(n)} is not written in the page's HTML here. Send it with Ask the agent.`, 'info');
+      if (!edit.writable) {
+        const why = refs.some((r) => isReactStructureSrc(r)) && !single ? 'is made more than once from its source (a list, or a component used twice)' : "is not written in the page's HTML here";
+        toast(`Added as a request for the agent: ${rowLabel(n)} ${why}. Send it with Ask the agent.`, 'info');
+      }
       else if (plan.op.op === 'delete' && sel?.node === plan.row) onDeselect();
     },
     [design, onDeselect],
@@ -187,8 +195,10 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
       const edits = design.onStructures(
         plan.plans.map((p) => {
           const n = t.nodes[p.row]!;
+          const counts = t.truncated ? [] : sourceCounts(t.nodes, opRefs(p.src, p.op));
+          const single = counts.length > 0 && counts.every((c) => c === 1);
           return {
-            target: { ...(p.src ? { src: p.src } : {}), selector: selectors.get(p.row) ?? `${n.tag}${n.name ? ` "${n.name}"` : ''}`, page: live.current.page },
+            target: { ...(p.src ? { src: p.src } : {}), single, selector: selectors.get(p.row) ?? `${n.tag}${n.name ? ` "${n.name}"` : ''}`, page: live.current.page },
             make: (id: string) => withId(p.op, id),
             refs: opRefs(p.src, p.op),
             ...(p.detail ? { detail: p.detail } : {}),
@@ -197,7 +207,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
       );
       if (!edits) return;
       trackDesignLayersAction(action);
-      if (edits.some((e) => !e.writable)) toast('Added as a request for the agent: some of these layers are not written in the page’s HTML here. Send it with Ask the agent.', 'info');
+      if (edits.some((e) => !e.writable)) toast('Added as a request for the agent: some of these layers are not written in the page’s HTML here, or are made more than once from their source. Send it with Ask the agent.', 'info');
       else if (action === 'delete') onDeselect();
     },
     [apply, design, onDeselect],
@@ -287,7 +297,7 @@ export function useLayers({ open, onOpen, pickable, post, selection, multi = nul
     map === 'too-large'
       ? 'This page is too large for direct edits (over 2 MB), so changes here go to the agent as a request.'
       : react
-        ? 'React designs are restructured by their agent: changes here go to it as a request.'
+        ? 'React design: elements written in its JSX are restructured here; ones made in code (a list, a condition, a component) become requests for the agent.'
         : map === 'off'
           ? 'This page is shown without its source map, so changes here go to the agent as a request.'
           : undefined;
