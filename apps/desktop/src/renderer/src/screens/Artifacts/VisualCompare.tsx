@@ -10,6 +10,9 @@
  * parse as `PreviewPickerMessage` are used, and only for the scroll offset.
  *
  * The page is laid out at the Preview's Size (Fit, Desktop, Tablet, Mobile), as in Preview.
+ *
+ * Variations › Compare with current uses it too, on two pages of the current version (`VisualSide.current`):
+ * the entry and a variant's page.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { PreviewPickerMessage } from '@oide/protocol';
@@ -24,6 +27,11 @@ export interface VisualSide {
   label: string;
   /** The version's entry text (only used when main serves no preview URL). */
   html: string;
+  /**
+   * A page of the current version instead of a past version's entry (Variations › Compare with current:
+   * the entry, `page` undefined, beside a variant's page). Served as the Preview serves it, not as a snapshot.
+   */
+  current?: { page?: string };
 }
 
 export interface VisualCompareProps {
@@ -36,6 +44,8 @@ export interface VisualCompareProps {
 }
 
 const STEP = 5;
+/** How the divider names a side: its version, or (a page of the current version) its label. */
+const sideName = (s: VisualSide) => (s.current ? s.label : `v${s.version}`);
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
 export function VisualCompare({ artifactId, title, from, to, width }: VisualCompareProps) {
@@ -127,9 +137,9 @@ export function VisualCompare({ artifactId, title, from, to, width }: VisualComp
       <div className={cn('relative flex-1 min-h-0 bg-raised overflow-hidden', !overlay && 'rounded-xl border border-line-2', dragging && '[&_iframe]:pointer-events-none')}>
         <DesignFrame
           artifactId={artifactId}
-          title={`${title}, v${s.version}`}
+          title={s.current ? `${title}, ${s.label}` : `${title}, v${s.version}`}
           html={s.html}
-          pastVersion={s.version}
+          {...(s.current ? (s.current.page ? { page: s.current.page } : {}) : { pastVersion: s.version })}
           version={s.version}
           className="w-full h-full"
           frameRef={frameRefs[which]}
@@ -177,7 +187,7 @@ export function VisualCompare({ artifactId, title, from, to, width }: VisualComp
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={split}
-              aria-valuetext={`${split}% v${from.version}, ${100 - split}% v${to.version}`}
+              aria-valuetext={`${split}% ${sideName(from)}, ${100 - split}% ${sideName(to)}`}
               data-testid="compare-divider"
               onKeyDown={onKey}
               onPointerDown={onPointerDown}

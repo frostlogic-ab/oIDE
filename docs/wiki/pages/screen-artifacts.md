@@ -777,7 +777,9 @@ Comparing a few directions of a design side by side ([artifacts.md](artifacts.md
   Keep <entry> as it is." (`variationsPrompt`; after what is typed there already), focuses it and selects
   `<what to explore>` so typing replaces it. Nothing is sent until the person sends it.
 - **Variations** (the View switch's last choice, Preview | Canvas | Code | Compare | Variations, shown only while the
-  design's current version has variations, `variantsOf` over the Files list): a grid of cards
+  design's current version has variations, `variantsOf` over the Files list): on the left the **Current** card
+  (a `section` "Current page", 280px, accent border, sticky: the entry page scaled, the baseline to judge the
+  variations by, with **Open**, which shows it in Preview), and beside it a grid of cards
   (`Variations.tsx`, `ul` "Variations", auto-fill at 280px), each a scaled live preview (`DesignFrame` with
   `scaled`, `noScroll` and `page`: the variant's page through `artifacts.previewUrl { page }`; where main serves no
   preview, the page's own HTML in srcdoc), the variant's name, the agent's one-liner from its `README.md` (`variantBlurb`), and:
@@ -788,10 +790,24 @@ Comparing a few directions of a design side by side ([artifacts.md](artifacts.md
     variant had the name of one of the design's (its own `style.css`), the toast says which files it kept under
     a new name ("…so the variant's are bold-style.css"); the design's own file is untouched. Pins on the
     variant's page move to the entry.
-  - **Comment**: Preview on the variant's page with the Comment tool on; the toolbar then says "Variant <name>"
-    with **Show <entry>** (the Canvas's page chip). Pins record the variant's page.
-  - **Discard** (ghost): deletes its files as a new version ("Discarded variant <name>"; History restores it),
-    and the comments pinned on its page ("…and the comment on it").
+  - **Open**: Preview full size on the variant's page with no tool on (the thumbnails are cut and do not
+    scroll); the toolbar then says "Variant <name>" with **Show <entry>** (the Canvas's page chip) and **Back to
+    variations**.
+  - **Compare with current**: the entry and the variant's page in Visual compare (`VisualCompare` with
+    `VisualSide.current`: two pages of the current version, served as Preview serves them, not as snapshots),
+    Side by side or Overlay with synced scroll, at the Preview's Size, inside the Variations view, headed
+    "Variant <name> beside the current page, <entry>" with **Back to variations**, **Open** and **Use this one**.
+  - **Comment** (ghost): Preview on the variant's page with the Comment tool on, the same toolbar chip. Pins
+    record the variant's page.
+  - **Discard** (ghost): deletes its files as a new version ("Discarded variant <name>"), and the comments
+    pinned on its page ("…and the comment on it"). When comments would go, a dialog asks first ("Discard
+    variant <name>?" / "Discard N variations?", saying how many comments are pinned there; **Keep** or
+    **Discard with the comment(s)**, danger); Discard the others asks the same way.
+  - **Undo** on the toasts of Use this one and Discard (shown 15 s): restores the version before as a new one
+    (`artifacts.restore` with `baseVersion` the version it made; "Couldn't undo…: a newer version … was saved
+    since. History still has vN." otherwise) and puts the comments back (moved ones on the variant's page,
+    removed ones with their numbers; `feedbackStore` `putBack`). It waits while the entry has unsaved edits
+    ("Save or discard your changes … first, then undo … from History.").
   When none are left, the view goes back to Preview and the switch drops Variations.
 - Conflicts (someone saved meanwhile) show the Viewer's error line ("Someone saved a newer version meanwhile.
   Try again."); nothing is written.
@@ -1254,7 +1270,7 @@ Variations: `Editors.test.tsx` › "Variations" (the view only for a design with
 variant with its README's one-liner; Use this one sends `artifacts.writeFiles` with the variant's page over
 `index.html` (links rebased), its files deleted, the note and `baseVersion`, then Discard the others deletes
 the rest and the view returns to Preview with the variant's text in Code; Discard one; Comment opens Preview on
-the variant's page, the toolbar saying Variant <name> with Show index.html; pins on a used variant's page move to the entry and Discard the others removes theirs; Use waits on unsaved edits). `e2e/artifacts.spec.ts` › Variations runs it in the built app (three frames served by main, Use this one, Preview on the chosen page). `AgentPanel.test.tsx` › "Explore
+the variant's page, the toolbar saying Variant <name> with Show index.html; pins on a used variant's page move to the entry and Discard the others removes theirs, after asking; Keep leaves a commented variant, an uncommented one goes at once; Undo on the Use and Discard toasts restores the version before and puts the pins back; the Current card, Open with no tool on and Back to variations, Compare with current's two frames; Use waits on unsaved edits). `e2e/artifacts.spec.ts` › Variations runs it in the built app (three frames served by main, Use this one, Preview on the chosen page). `AgentPanel.test.tsx` › "Explore
 variations…" (fills the first-message composer with the template, `<what to explore>` selected, reports
 `artifact_variants` requested, sends only when the person does; after the text typed in a running agent's
 composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `rebaseRefs`, `variationsPrompt`.

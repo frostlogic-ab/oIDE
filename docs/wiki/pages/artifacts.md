@@ -845,12 +845,15 @@ linearly. The convention is only files; nothing new is stored.
   shared `style.css`, a `pages/about.html`; compared without case, like the store) is written beside it under
   a free name, `<variant>-<name>` (then `<variant>-<stem>-2<ext>`…), and the links follow it; the toast names
   the renamed files (`PromotePlan.renamed`). Comments pinned on the variant's page move to the entry.
-  **Discard** deletes a variant's files (`Discarded variant <name>`) and the comments pinned on its page; every
-  write is a version, so History restores the files.
+  **Discard** deletes a variant's files (`Discarded variant <name>`) and the comments pinned on its page, after a
+  confirm when there are any. Every write is a version, so History restores the files; pins live outside versions
+  (`feedbackStore.ts`), so the toasts of Use this one and Discard carry **Undo**, which restores the version before
+  (`artifacts.restore` on top of the version it made, so anything saved since wins) and puts the comments back
+  (`putBack`: moved pins return to the variant's page, removed ones come back with their numbers).
 - **UI**: the Agent panel's **Explore variations…** and the Viewer's **Variations** view
   ([screen-artifacts](screen-artifacts.md#variations)).
-- **Telemetry**: `artifact_variants` (`action` requested / used / discarded, `count` bucket), never names,
-  pages or the design.
+- **Telemetry**: `artifact_variants` (`action` requested / opened / compared / used / discarded / undone,
+  `count` bucket), never names, pages or the design.
 
 Tests: `apps/desktop/src/renderer/src/screens/Artifacts/model.test.ts` (`variantsOf`, `promotePlan`,
 `rebaseRefs`, `variationsPrompt`), `Editors.test.tsx` and `AgentPanel.test.tsx` (the view and the quick action),
