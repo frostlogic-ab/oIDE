@@ -12,8 +12,12 @@
  *   pins of its page (`oide-pick-mode`, `oide-pins`); the frame answers with `oide-picked` (selector,
  *   tag, text, page, rect), `oide-pick-cancel` (Esc with nothing selected), `oide-deselected` (Esc
  *   with a selection, a click on the empty page, or the screen's `oide-select-clear`) and
- *   `oide-picker-ready` (each load, so mode and
- *   pins are sent again). Select sends `oide-select-mode` and `oide-select-nav` (breadcrumb, keys); the
+ *   `oide-picker-ready` (each load, so mode and pins are sent again). The markers link both ways: a
+ *   click on one (`oide-pin-clicked`) opens its comment in the Feedback tray, and a tray row asks this
+ *   preview to outline and scroll to its element (`oide-highlight`, through feedbackStore `focus`).
+ *   Once the page settles the frame reports the pins it could not place (`oide-pins-placed`), which
+ *   the tray flags; Re-pin turns Comment on and the next pick moves that pin instead of adding one.
+ *   Select sends `oide-select-mode` and `oide-select-nav` (breadcrumb, keys); the
  *   frame answers with `oide-selected`, `oide-measure` / `oide-measure-end` (Alt) and `oide-tool` (V, C
  *   pressed in the frame). A message counts only when it comes from that frame's window and parses
  *   with `PreviewPickerMessage`; its text only ever fills a note the user writes and chooses to send,
@@ -43,7 +47,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewDropPlace, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
-import { trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
+import { trackArtifactPinReview, trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { toast } from '../../stores/ui';
 import { DesignPanel, type SelectNav } from './DesignPanel';
@@ -276,6 +280,8 @@ function useDesignAssetList(id: string, version: number, on: boolean): DesignAss
   return got?.key === key ? got.assets : null;
 }
 
+/** How long a tray row's outline stays on its element. */
+const PIN_OUTLINE_MS = 2500;
 const NO_VARS: VariableEdits = {};
 
 /** How long the frame has to answer a check before the list says it did not. */
@@ -349,8 +355,12 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const running = check?.status === 'running';
   useEffect(() => onChecking?.(running), [running, onChecking]);
 
-  const live = useRef({ tool, pins, page, check, drafting });
-  live.current = { tool, pins, page, check, drafting };
+  const live = useRef({ tool, pins, page, check, drafting, width });
+  live.current = { tool, pins, page, check, drafting, width };
+  /** Re-pin (the tray's Re-pin on a lost pin): the next Comment pick moves this pin. */
+  const repin = useArtifactFeedback((s) => (s.repin?.artifactId === meta.id ? s.repin.id : null));
+  const repinRef = useRef(repin);
+  repinRef.current = repin;
   /** Telemetry: the first select and the first measure of each time Select is on. */
   const tracked = useRef({ select: false, measure: false });
 
@@ -552,6 +562,12 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
         post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+        setReady((n) => n + 1);
+        if (recheckOnReady.current) {
+          recheckOnReady.current = false;
+          const c = live.current.check;
+          if (c?.status === 'running') post({ type: 'oide-check', id: c.id });
+        }
         const vars = Object.entries(liveVars.current);
         if (vars.length) post({ type: 'oide-set-vars', vars: vars.map(([name, value]) => ({ name, value })) });
       } else if (m.type === 'oide-check-result') {
@@ -561,6 +577,18 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         setCheck({ id: c.id, status: 'done', result: m });
         setAdded(new Set());
         trackDesignCheck(findingCounts(m.findings), m.truncated, live.current.drafting);
+      } else if (m.type === 'oide-pin-clicked') {
+        // A marker clicked: its comment opens in the tray (the Agent panel opens if it was collapsed).
+        const pin = live.current.pins.find((x) => x.n === m.n && (x.page ?? '') === m.page);
+        if (!pin) return;
+        const store = useArtifactFeedback.getState();
+        store.setPanelOpen(true);
+        store.focusPin(meta.id, pin.id, 'marker');
+      } else if (m.type === 'oide-pins-placed') {
+        if (live.current.drafting) return;
+        const onPage = live.current.pins.filter((x) => x.selector && (x.page ?? '') === m.page);
+        const missing = new Set(m.missing);
+        useArtifactFeedback.getState().setLost(meta.id, m.page, onPage.filter((x) => missing.has(x.n)).map((x) => x.id));
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
@@ -628,12 +656,26 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         if (now === 'select') canvasRef.current.onRefused(m);
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setPage(m.page);
+        const moving = repinRef.current;
+        if (moving) {
+          // Re-pin: the lost pin now points at the element picked; its comment and state stay.
+          const store = useArtifactFeedback.getState();
+          const pin = (store.pins[meta.id] ?? []).find((x) => x.id === moving);
+          store.setRepin(null);
+          if (pin) {
+            store.repinTo(meta.id, moving, { page: m.page || meta.entry, selector: m.selector, tag: m.tag, text: snippet(m.text, 300), ...(live.current.width ? { width: live.current.width } : {}) });
+            trackArtifactPinReview(meta.kind, 'repin');
+            toast(`Comment ${pin.n} now points at ${pinWhere({ page: m.page || meta.entry, selector: m.selector, tag: m.tag })}.`, 'success');
+          }
+          onTool(null);
+          return;
+        }
         setPicked(m);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [post, pagePins, onTool]);
+  }, [post, pagePins, onTool, meta.id, meta.entry, meta.kind]);
 
   useEffect(() => {
     if (!pickable) return;
@@ -651,6 +693,13 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       tracked.current = { select: false, measure: false };
     }
   }, [tool, pickable, post]);
+  // Re-pin ends when Comment goes off (Esc, the toggle, Select) without a pick.
+  const wasTool = useRef(tool);
+  useEffect(() => {
+    const was = wasTool.current;
+    wasTool.current = tool;
+    if (was === 'comment' && tool !== 'comment' && repinRef.current) useArtifactFeedback.getState().setRepin(null);
+  }, [tool]);
   const nav = useCallback((to: SelectNav, levels?: number) => post({ type: 'oide-select-nav', to, ...(levels !== undefined ? { levels } : {}) }), [post]);
   useEffect(() => {
     if (pickable) post({ type: 'oide-pins', pins: pagePins(pins, page) });
@@ -659,12 +708,33 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   // Preview › Check: ask the frame, at its current width, and give it a few seconds to answer.
   // Only a number this preview has not seen: coming back from Code does not run the last check again.
   const handledCheck = useRef(checkRequest);
+  /** The last check id used: Check again takes the next one, so a late answer to an earlier check never counts. */
+  const lastCheckId = useRef(checkRequest);
+  const checkId = (want: number) => (lastCheckId.current = want > lastCheckId.current ? want : lastCheckId.current + 1);
   useEffect(() => {
     if (!pickable || checkRequest === handledCheck.current) return;
     handledCheck.current = checkRequest;
-    setCheck({ id: checkRequest, status: 'running' });
-    post({ type: 'oide-check', id: checkRequest });
+    const id = checkId(checkRequest);
+    setCheck({ id, status: 'running' });
+    post({ type: 'oide-check', id });
   }, [checkRequest, pickable, post]);
+  /** The frame loaded again (`oide-picker-ready`), for the work that waits on it. */
+  const [ready, setReady] = useState(0);
+  /** Check again after a timeout reloads the page first, then checks once its picker is ready. */
+  const recheckOnReady = useRef(false);
+  const recheck = () => {
+    if (!pickable) return;
+    const id = checkId(lastCheckId.current + 1);
+    const reload = check?.status === 'timeout';
+    setCheck({ id, status: 'running' });
+    setAdded(new Set());
+    highlight(null);
+    if (reload) {
+      // The frame did not answer: load it again, and check once its picker says it is ready.
+      recheckOnReady.current = true;
+      setReloads((n) => n + 1);
+    } else post({ type: 'oide-check', id });
+  };
   useEffect(() => {
     if (check?.status !== 'running') return;
     const id = check.id;
@@ -689,6 +759,29 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const varCount = Object.keys(edits).length;
   const varInvalid = Object.values(edits).filter((v) => validVariableValue(v) !== null).length;
   const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
+  // A tray row asked to show its pin: outline and scroll to its element once this page is the pin's
+  // (the Viewer switches to it), then let the outline go after a moment.
+  const focus = useArtifactFeedback((s) => (s.focus?.artifactId === meta.id && s.focus.from === 'tray' ? s.focus : null));
+  const shownFocus = useRef(0);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(focusTimer.current), []);
+  useEffect(() => {
+    if (!focus || focus.seq === shownFocus.current || !pickable || !ready) return;
+    const pin = pins.find((x) => x.id === focus.id);
+    if (!pin?.selector) {
+      shownFocus.current = focus.seq;
+      useArtifactFeedback.getState().clearFocus(focus.seq);
+      return;
+    }
+    if ((pin.page ?? '') !== page) return;
+    const seq = (shownFocus.current = focus.seq);
+    useArtifactFeedback.getState().clearFocus(seq);
+    highlight(pin.selector);
+    clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
+      if (shownFocus.current === seq && !live.current.check) highlight(null);
+    }, PIN_OUTLINE_MS);
+  }, [focus, pins, page, pickable, ready, highlight]);
   const addFindings = (indexes: readonly number[]) => {
     if (check?.status !== 'done') return;
     const store = useArtifactFeedback.getState();
@@ -785,6 +878,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
             added={added}
             onHighlight={highlight}
             onAdd={addFindings}
+            onRecheck={recheck}
             onClose={() => {
               setCheck(null);
               highlight(null);
@@ -808,6 +902,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       <span className="text-[11.5px] text-ink-3" aria-live="polite">
         {placing && selecting
           ? `Click where the new ${placing === 'frame' ? 'frame' : 'text'} goes: before or after an element, or inside a frame from its middle. Esc cancels.`
+          : commenting && pickable && repin
+          ? `Click the element comment ${pins.find((x) => x.id === repin)?.n ?? ''} should point at now. Esc cancels.`
           : commenting && pickable
           ? 'Click a part of the page to comment on it. Esc stops.'
           : selecting
@@ -944,6 +1040,25 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting, jump
   const pins = useMarkerPins(meta.id);
   const [pick, setPick] = useState<DocPick | null>(null);
   useStopOnEscape(commenting, () => onCommenting(false));
+  // A tray row asked to show its pin: scroll its block into view and outline it a moment.
+  const focus = useArtifactFeedback((s) => (s.focus?.artifactId === meta.id && s.focus.from === 'tray' ? s.focus : null));
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+  useEffect(() => {
+    const root = view.current;
+    if (!focus || !root) return;
+    const pin = pins.find((x) => x.id === focus.id);
+    useArtifactFeedback.getState().clearFocus(focus.seq);
+    if (pin?.blockIndex === undefined) return;
+    // A table's outline goes on its outer box, as its pin does (the scrolling box would clip it).
+    const el = pinTarget(root.querySelectorAll<HTMLElement>(BLOCKS)[pin.blockIndex]);
+    if (!el) return;
+    for (const was of Array.from(root.querySelectorAll('[data-oide-flash]'))) was.removeAttribute('data-oide-flash');
+    el.scrollIntoView?.({ block: 'center' });
+    el.setAttribute('data-oide-flash', '');
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => el.removeAttribute('data-oide-flash'), PIN_OUTLINE_MS);
+  }, [focus, pins]);
   useEffect(() => {
     if (!commenting) setPick(null);
   }, [commenting]);
