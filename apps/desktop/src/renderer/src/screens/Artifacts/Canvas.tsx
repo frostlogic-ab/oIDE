@@ -48,6 +48,7 @@ import {
   frameBoxHeight,
   frameLabel,
   frameOnScreen,
+  judgeHeight,
   frameRectToScreen,
   nextZoomStep,
   reconcileFrames,
@@ -66,6 +67,7 @@ import {
   zoomToFrame,
   type CanvasFrame,
   type CanvasView,
+  type HeightState,
   type Point,
 } from './canvasModel';
 
@@ -320,6 +322,8 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   /* ---------------------------------------------------------------- Select and Comment in frames */
   const els = useRef(new Map<string, HTMLIFrameElement>());
   const framePage = useRef(new Map<string, string>());
+  /** Each frame's Full height checks during its current page load (judgeHeight). */
+  const heightStates = useRef(new Map<string, HeightState>());
   const pins = useMarkerPins(meta.id);
   const [sources, setSources] = useState<Record<string, DesignSource>>({});
   const pickable = Object.values(sources).includes('url');
@@ -351,6 +355,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
       const now = live.current.tool;
       if (m.type === 'oide-picker-ready') {
         framePage.current.set(id, m.page);
+        heightStates.current.delete(id);
         // Inspect only here, and the Canvas's wheel and keys (main serves every frame with the picker).
         post(id, { type: 'oide-canvas-frame', on: true });
         if (live.current.active === id) {
@@ -400,10 +405,20 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
         wheelAt({ x: r.x, y: r.y }, { deltaX: m.deltaX, deltaY: m.deltaY, deltaMode: m.deltaMode, zoom: true, shift: false });
       } else if (m.type === 'oide-page-height') {
         // Not while its edge is dragged (the width it was measured at is not kept yet); after the drag
-        // the frame is asked again. Kept only when measured at the device height (withPageHeight).
+        // the frame is asked again. Kept when measured at the device height; a Full height frame whose
+        // page now measures otherwise is measured again there (judgeHeight).
         const d = drag.current;
         if (d?.kind === 'width' && d.id === id) return;
-        const next = withPageHeight(framesRef.current, id, m.h, m.vh, live.current.version);
+        const f = framesRef.current.find((x) => x.id === id);
+        if (!f) return;
+        const { action, state } = judgeHeight(f, m.h, m.vh, heightStates.current.get(id) ?? { rechecks: 0 });
+        heightStates.current.set(id, state);
+        const next =
+          action === 'store'
+            ? withPageHeight(framesRef.current, id, m.h, m.vh, live.current.version)
+            : action === 'recheck'
+              ? framesRef.current.map((x) => (x.id === id ? withoutHeight(x) : x))
+              : framesRef.current;
         if (next !== framesRef.current) saveRef.current(next);
       } else if (m.type === 'oide-canvas-key') {
         const k = keys.current;

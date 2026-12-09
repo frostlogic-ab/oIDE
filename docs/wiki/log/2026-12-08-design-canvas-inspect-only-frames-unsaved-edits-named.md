@@ -17,3 +17,8 @@ heights are tied to the saved version; Reset layout has Undo.
 
 Pages: [screen-artifacts](../pages/screen-artifacts.md#canvas), [artifacts](../pages/artifacts.md),
 [telemetry](../pages/telemetry.md).
+
+Second review: a height measured before the page finished loading (a React render, an image) was kept
+and every later report, made inside the tall frame, dropped. Now a disagreeing report puts the frame back
+at its device height to measure again; a recheck that gives the same height settles it (100vh content),
+at most 5 per page load.

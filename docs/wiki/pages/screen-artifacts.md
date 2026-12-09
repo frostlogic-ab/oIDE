@@ -724,7 +724,12 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   height, so a frame can shrink again; again whenever the page or the frame changes size). The Canvas
   keeps only a measurement made while the frame was at its **device height** (`withPageHeight`): inside
   a Full height frame, content sized by the viewport (a 100vh hero, `body { min-height: 100vh }`) grows
-  with the frame, and taking that measurement would feed back until the limit. It is kept with the frame
+  with the frame, and taking that measurement would feed back until the limit. A report from inside the
+  tall frame that disagrees with the stored height (the page grew after its first measurement: a React
+  render, an image, a font) puts the frame back at its device height to **measure again**
+  (`judgeHeight`); if that check gives the stored height again, the disagreement was viewport-sized
+  content growing with the frame, and that height is **settled** for this page load. At most 5 rechecks
+  per load, so a page whose height never rests cannot keep the frame flickering. It is kept with the frame
   (`pageHeight`, 200 to 20 000 px, and `pageVersion`, the saved version measured on: another version
   forgets it); off for a srcdoc frame, which has no picker. A frame's **right edge** drags to any width
   (240-2560 px; a separator, so Left / Right change it by 10 px, Shift 100 px). A new width forgets the
@@ -1144,7 +1149,8 @@ every frame inside the viewport with the padding, never above 100%; only frames 
 margin are mounted; a pick in a frame at 50% zoom lands on the clicked element, `screenToFrame` /
 `frameRectToScreen`; zoom around the pointer; stored layouts parsed field by field, Full height and the
 page height too; Full height within bounds; only a height measured at the device height is kept (a
-100vh page cannot run away); heights of another version forgotten; resize forgets the old height; duplicate right of its row;
+100vh page cannot run away); `judgeHeight` rechecks a disagreeing report, settles a confirmed one and
+stops after 5; heights of another version forgotten; resize forgets the old height; duplicate right of its row;
 a removed frame back in place; the wheel pans and zooms; zoom to frame). `artifact-picker.test.ts`: a
 Canvas frame inspects only (no handles, drags, in-place text or edit keys) and passes Ctrl+wheel, the
 zoom keys and its height on; it measures again on resize (with the new `vh`) and when asked; without the
@@ -1154,7 +1160,8 @@ the layout survives unmount and a fresh store read from localStorage; double-cli
 page and width; a comment picked in a frame at 50% places its form on the element and pins the page and
 width; Undo on the removal toast; an empty canvas's Add all pages and Reset layout; the frame menu's
 sizes, Custom width and Duplicate, and the right edge's arrow keys; Full height from the page's reported
-height, a measurement made inside the tall frame ignored, a new width measured again (menu and edge),
+height, a measurement made inside the tall frame settled after one recheck, a page that grows after its first
+measurement (a React render, an image) measured again, at most 5 rechecks a load, a new width measured again (menu and edge),
 a height of another version forgotten; Undo after Reset layout; each picker told `oide-canvas-frame` and the panel's note; Ctrl+= / -, a frame's `oide-wheel`,
 Shift+2 and the arrows; the unsaved edits named with Save). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
 

@@ -5,7 +5,7 @@ import type { ArtifactMeta, OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { useUi } from '../../stores/ui';
-import { CANVAS_LAYOUT_KEY, useCanvasLayouts, type CanvasLayout } from './canvasModel';
+import { CANVAS_LAYOUT_KEY, MAX_RECHECKS, useCanvasLayouts, type CanvasLayout } from './canvasModel';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { isPagePath } from './model';
@@ -223,11 +223,60 @@ describe('design Canvas', () => {
     // <header style="height:100vh"> + <main style="height:1200px"> at the Mobile height: 2044.
     height(2044, 844);
     expect(box()).toBe('2044px');
-    // Inside the 2044 px frame the header is 2044 tall: 3244, then 4444… none of it is kept.
+    // Inside the 2044 px frame the header is 2044 tall: 3244. The frame checks once at its device height…
+    height(3244, 2044);
+    expect(box()).toBe('844px');
+    // …where the page is 2044 again: that was the frame's own height, so 2044 stays, and the next report
+    // from inside the tall frame is not acted on.
+    height(2044, 844);
+    expect(box()).toBe('2044px');
     height(3244, 2044);
     height(4444, 3244);
     expect(box()).toBe('2044px');
     expect(useCanvasLayouts.getState().byArtifact.d1!.frames[0]!.pageHeight).toBe(2044);
+  });
+
+  it('a Full height page that grows after its first measurement (a React render, an image) is measured again, not cut off', async () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true }], view: { zoom: 0.5, x: 0, y: 40 } });
+    renderCanvas();
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    const win = document.querySelector('iframe')!.contentWindow;
+    const height = (h: number, vh: number) => act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h, vh } })));
+    const box = () => (document.querySelector('[data-frame-id="a"]') as HTMLElement).style.height;
+    // A React design before it renders: an empty body with its margin, 16 px (shown at the 200 px minimum).
+    height(16, 844);
+    expect(box()).toBe('200px');
+    // It renders inside the 200 px frame: 2000 tall. Measured again at the device height, then kept.
+    height(2000, 200);
+    expect(box()).toBe('844px');
+    height(2000, 844);
+    expect(box()).toBe('2000px');
+    height(2000, 2000);
+    expect(box()).toBe('2000px');
+    // An image loads later and the page grows to 2600: measured again, kept.
+    height(2600, 2000);
+    expect(box()).toBe('844px');
+    height(2600, 844);
+    expect(box()).toBe('2600px');
+  });
+
+  it('a page whose height never rests makes a Full height frame measure again at most a few times per load', async () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true }], view: { zoom: 0.5, x: 0, y: 40 } });
+    renderCanvas();
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    const win = document.querySelector('iframe')!.contentWindow;
+    const height = (h: number, vh: number) => act(() => window.dispatchEvent(new MessageEvent('message', { source: win, data: { type: 'oide-page-height', h, vh } })));
+    const box = () => (document.querySelector('[data-frame-id="a"]') as HTMLElement).style.height;
+    let h = 1000;
+    height(h, 844);
+    for (let i = 0; i < MAX_RECHECKS; i++) {
+      height(h + 100, h);
+      expect(box()).toBe('844px');
+      h += 100;
+      height(h, 844);
+    }
+    height(h + 100, h);
+    expect(box()).toBe(`${h}px`);
   });
 
   it('a Full height frame given a new width is measured again, even when the page is just as tall there', async () => {

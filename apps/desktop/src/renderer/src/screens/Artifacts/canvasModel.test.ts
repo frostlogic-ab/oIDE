@@ -6,6 +6,8 @@ import {
   addFrame,
   duplicateFrame,
   forgetStaleHeights,
+  judgeHeight,
+  MAX_RECHECKS,
   frameBoxHeight,
   resizeFrame,
   restoreFrame,
@@ -235,5 +237,27 @@ describe('design canvas layout', () => {
     const r = frameOnScreen(f, view);
     expect(r.y).toBeCloseTo(FIT_PADDING);
     expect(r.x + r.w / 2).toBeCloseTo(600);
+  });
+
+  it('judges height reports: store at the device height, recheck a Full height frame that no longer fits, settle a confirmed one', () => {
+    const f: CanvasFrame = { id: 'a', page: 'index.html', width: 390, x: 0, y: 0, full: true, pageHeight: 2044, pageVersion: 1 };
+    const none = { rechecks: 0 };
+    expect(judgeHeight(f, 2044, 844, none).action).toBe('store');
+    // Agrees with what is shown: nothing to do.
+    expect(judgeHeight(f, 2045, 2044, none).action).toBe('ignore');
+    // Disagrees: measure again, remembering what was stored.
+    const r = judgeHeight(f, 3244, 2044, none);
+    expect(r).toEqual({ action: 'recheck', state: { recheck: 2044, rechecks: 1 } });
+    // The device-height check gives the same: settled; the same disagreement is then ignored.
+    const s1 = judgeHeight({ ...f, pageHeight: undefined }, 2044, 844, r.state);
+    expect(s1).toEqual({ action: 'store', state: { settled: 2044, rechecks: 1 } });
+    expect(judgeHeight(f, 3244, 2044, s1.state).action).toBe('ignore');
+    // A different device height (the page really changed) is not settled.
+    expect(judgeHeight({ ...f, pageHeight: undefined }, 2600, 844, r.state).state.settled).toBeUndefined();
+    // Not Full height, or nothing stored: nothing to check.
+    expect(judgeHeight({ ...f, full: undefined }, 3244, 2044, none).action).toBe('ignore');
+    expect(judgeHeight({ ...f, pageHeight: undefined }, 3244, 2044, none).action).toBe('ignore');
+    // At most MAX_RECHECKS per load.
+    expect(judgeHeight(f, 3244, 2044, { rechecks: MAX_RECHECKS }).action).toBe('ignore');
   });
 });

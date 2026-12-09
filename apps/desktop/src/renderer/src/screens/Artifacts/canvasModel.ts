@@ -201,6 +201,41 @@ export function withPageHeight(frames: CanvasFrame[], id: string, h: number, vh:
   return frames.map((x) => (x.id === id ? { ...x, pageHeight: v, pageVersion: version } : x));
 }
 
+/**
+ * What a Full height frame does with its page's height reports during one page load. Kept by the
+ * Canvas per frame; a new page load starts afresh.
+ * - `recheck`: the height stored when a report disagreed with it and the frame was put back at its
+ *   device height to measure again;
+ * - `settled`: a stored height the device-height check confirmed, so a disagreeing report made inside
+ *   the tall frame is the page's viewport-sized content (100vh) growing with the frame, not a change;
+ * - `rechecks`: how many times this load (at most `MAX_RECHECKS`, so a page whose height never rests
+ *   cannot keep the frame flickering).
+ */
+export interface HeightState {
+  recheck?: number;
+  settled?: number;
+  rechecks: number;
+}
+export const MAX_RECHECKS = 5;
+
+/**
+ * A height report `{ h, vh }` from a frame's page: `store` it (measured at the device height), `ignore`
+ * it, or `recheck` (the frame shows its page at full height and the page now measures otherwise, after
+ * an image, a font or a React render: drop the stored height, so the frame goes back to its device
+ * height and measures again). A first measurement made before the page finished loading is so
+ * corrected, and 100vh content cannot feed back: its disagreement is confirmed once and then settled.
+ */
+export function judgeHeight(f: CanvasFrame, h: number, vh: number, st: HeightState): { action: 'store' | 'ignore' | 'recheck'; state: HeightState } {
+  if (Math.abs(vh - frameHeight(f.width)) <= DEVICE_SLACK) {
+    const { recheck, ...rest } = st;
+    const confirmed = recheck !== undefined && Math.abs(recheck - h) <= DEVICE_SLACK;
+    return { action: 'store', state: confirmed ? { ...rest, settled: Math.round(h) } : rest };
+  }
+  if (!f.full || f.pageHeight === undefined || Math.abs(h - f.pageHeight) <= DEVICE_SLACK) return { action: 'ignore', state: st };
+  if (st.settled === f.pageHeight || st.rechecks >= MAX_RECHECKS) return { action: 'ignore', state: st };
+  return { action: 'recheck', state: { ...st, recheck: f.pageHeight, rechecks: st.rechecks + 1 } };
+}
+
 /** Forget the heights measured on another saved version than the one shown; the same array when none. */
 export function forgetStaleHeights(frames: CanvasFrame[], version: number): CanvasFrame[] {
   if (!frames.some((f) => f.pageHeight !== undefined && f.pageVersion !== version)) return frames;
