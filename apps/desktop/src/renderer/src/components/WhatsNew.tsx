@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { TelemetryStatus, WhatsNew as WhatsNewData, WhatsNewClose } from '@oide/protocol';
 import { Button, Dialog, Logo } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
+import { copySwatchOnClick } from '../lib/colourSwatches';
 import { renderMarkdown } from '../lib/markdown';
 import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
@@ -59,6 +60,7 @@ export function WhatsNew() {
   };
 
   const onClick = (e: MouseEvent<HTMLElement>) => {
+    if (copySwatchOnClick(e.target)) return;
     const a = (e.target as HTMLElement).closest('a');
     if (!a) return;
     e.preventDefault();
