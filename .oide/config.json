@@ -1,5 +1,9 @@
 {
   "$schema": "../packages/protocol/schemas/oide-config.schema.json",
   "version": 1,
-  "setup": "pnpm install --frozen-lockfile --prefer-offline"
+  "setup": "pnpm install --frozen-lockfile --prefer-offline",
+  "designRules": {
+    "source": "artifact",
+    "artifactId": "350d5333-ca85-4d39-b66a-5248014f15e5"
+  }
 }
