@@ -369,7 +369,20 @@ test('point and comment: pick an element in the design preview and queue the com
   await viewer.getByRole('button', { name: 'Comment' }).click();
   await expect(viewer.getByRole('button', { name: 'Comment' })).toHaveAttribute('aria-pressed', 'true');
   // The served picker (oide-artifact://…/__oide/picker.js) reports the clicked element to the screen.
-  await frame.getByRole('heading', { name: 'Pricing that scales' }).click();
+  // Its two steps are waited for apart, so a failure says which one broke. 1: the frame's page is in
+  // pick mode (the picker shows a crosshair).
+  const heading = frame.getByRole('heading', { name: 'Pricing that scales' });
+  await expect(frame.locator('html')).toHaveCSS('cursor', 'crosshair');
+  // 2: the pointer reaches that page: hovering the heading draws the picker's outline. On the ubuntu
+  // and windows runners, a pointer sent into a design frame just opened after the earlier tests
+  // sometimes never reached its page (no outline, so no pick); the retry, in a fresh app, passed. So
+  // the hover is tried again until the outline shows. The click then has to pick.
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await heading.hover();
+    await expect(frame.locator('[data-oide-picker]').first()).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  await heading.click();
   const box = page.getByLabel('What should change here?');
   await expect(box).toBeVisible();
   await expect(page.getByText('Pricing that scales', { exact: false }).first()).toBeVisible();
