@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html, version 29). Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the
+// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html, version 36; the hero film is in ./hero.css). Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the
 // default VitePress theme, restyled in ./custom.css.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useData, withBase } from 'vitepress';
@@ -401,18 +401,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
     </header>
 
     <main id="top">
-      <!-- HERO: the position, the moat, then proof -->
-      <section class="hero">
+      <!-- HERO: the whole flow, played in the app window (hero.css). The stage is a dark app window in both themes. -->
+      <section class="hero hx">
         <div class="wrap">
-          <span class="label go"><i></i>Developer Cowork · open source · 1.0</span>
-          <h1><span>Your agents</span> <span>work here.</span> <span class="punch">So do you.</span></h1>
+          <span class="label go"><i></i>Developer Cowork · open source</span>
+          <h1><span>Plan it with an agent.</span> <span class="punch">Watch the board ship it.</span></h1>
           <div class="hero-row">
-            <p class="lede">
-              oIDE is a Developer Cowork: one workspace for you and a team of coding agents. Plan on shared boards,
-              designs and docs, run many Claude Code, Codex and Antigravity sessions side by side across all your repos, and review
-              every change, <b>on the plans you already have</b>. Switch a board to Autopilot and it runs the line for you, from an
-              approved card to a verified pull request. Run it on your desktop, or in Docker on a server your team shares.
-            </p>
+            <p class="lede">Shape a design with an agent you can steer. Agents break it into stories with a spec and acceptance criteria for each, then Autopilot codes, checks, reviews and merges them card by card, <b>on the Claude Code, Codex or Antigravity plan you already have</b>.</p>
             <div class="cta">
               <div class="cta-btns">
                 <div class="dl">
@@ -436,24 +431,66 @@ const img = (name: string) => withBase(`/shots/${name}`);
               </div>
             </div>
           </div>
-
-          <ol class="moat">
-            <li><i class="pin" aria-hidden="true">1</i><b>Many sessions, one window</b><span>Agents from all your repos on one wall, each working in its own git worktree.</span></li>
-            <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Boards, designs, docs and whiteboards that you and your agents read and write.</span></li>
-            <li><i class="pin" aria-hidden="true">3</i><b>A marketplace of agent tools</b><span>Extensions give agents new abilities. Any MCP server works too, listed or not.</span></li>
-            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your own plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span>, <span class="mono">codex</span> or <span class="mono">agy</span> CLI and never sees your credentials. Pick the CLI and the plan per agent, on your desktop or a shared server.</span></li>
-          </ol>
         </div>
 
-        <div class="hero-shot">
-          <div class="window">
-            <img :src="img('wall.jpg')" width="2880" height="1928" fetchpriority="high" alt="The oIDE agent wall. Six agent tiles from three projects show live activity, subagents and context use. One tile asks permission to run npm install, one has a question, one is ready for review. A projects list is on the left, artifacts and the marketplace on the right, and plan usage in the status bar." />
-            <span class="needs-you" aria-hidden="true"></span>
-            <i class="pin" style="left: 11.2%; top: 7.6%" aria-hidden="true">1</i>
-            <i class="pin" style="left: 87.6%; top: 8%" aria-hidden="true">2</i>
-            <i class="pin" style="left: 97.1%; top: 82.7%" aria-hidden="true">3</i>
-            <i class="pin" style="left: 64.2%; top: 98.6%" aria-hidden="true">4</i>
+        <div class="hx-stage v-film">
+          <div class="stg" role="img" aria-label="A ten-second animation of oIDE. You ask a design agent for a team invites screen, it draws the wireframe, and you pin a comment that changes the role field to a select. The design moves to a board, where agents split it into six stories, each with a spec and four acceptance criteria. You approve them and switch on Autopilot. Each card gets its own agent, passes the checks and a reviewer agent, opens a pull request and is merged, until the board reads: Board complete, 6 of 6 stories shipped.">
+            <div class="win"><div class="scn">
+              <div class="hdr">
+                <img :src="withBase('/logo-mark.svg')" alt="" class="lg" /><b class="nm">oIDE</b>
+                <span class="crumb">billing-web</span>
+                <span class="ttl t-a">Design · <b>Invite teammates</b></span>
+                <span class="ttl t-b">Board · <b>Team invites</b></span>
+                <span class="appr">Approve 6</span>
+                <span class="apw"><span class="tg"><i></i></span><b>Autopilot</b></span>
+              </div>
+
+              <div class="scA">
+                <div class="agp">
+                  <div class="agh"><i></i><b>Design agent</b><span class="mdl">Opus</span></div>
+                  <div class="msg you m1">Plan team invites for billing-web: invite by email, pick a role, see who is pending.</div>
+                  <div class="aln m2"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Read 14 files in src/settings</div>
+                  <div class="tool m3"><span class="spin"></span><span class="ok"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>artifacts_write · Invite teammates</div>
+                  <div class="msg you m4">Make the role a select, not free text.</div>
+                  <div class="aln m5"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Updated the design to v2</div>
+                  <div class="aln m6"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Ready to break into stories</div>
+                  <div class="inp">Reply, or pin a comment on the design</div>
+                </div>
+                <div class="cvs">
+                  <span class="fl fl-v1">Invite teammates · v1</span><span class="fl fl-v2">Invite teammates · v2</span>
+                  <div class="wf"><div class="wf-title p-title">Invite teammates</div><div class="wf-sub p-sub">People you invite can open billing-web.</div><div class="wf-in p-email">name@company.com</div><div class="wf-in wf-role p-role"><span>Member</span><svg class="wf-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></div><div class="wf-btn p-send">Send invite</div><div class="wf-lab p-plabel">Pending · 3</div><div class="wf-row r1 p-r1"><i class="wf-av" style="background:#C4A7E7"></i><b>ana@northwind.io</b><small>Invited 2 days ago</small><em>Admin</em><span class="rv">Revoke</span></div><div class="wf-row r2 p-r2"><i class="wf-av" style="background:#7FC8A9"></i><b>li.wei@northwind.io</b><small>Invited yesterday</small><em>Member</em><span class="rv">Revoke</span></div><div class="wf-row r3 p-r3"><i class="wf-av" style="background:#EDA86A"></i><b>sam@northwind.io</b><small>Invited 3 hours ago</small><em>Viewer</em><span class="rv">Revoke</span></div><div class="wf-link p-link"><span>oide.app/i/7f3k-team</span><em>Copy link</em></div><span class="sel"></span></div>
+                  <div class="cmt"><b>You</b>Make this a select</div>
+                  <div class="cur cur-a"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1.5l11 6.2-4.9 1.2L6 13.6z"></path></svg><span>Design agent</span></div>
+                  <div class="cur cur-y"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1.5l11 6.2-4.9 1.2L6 13.6z"></path></svg><span>You</span></div>
+                </div>
+              </div>
+
+              <div class="scB">
+                <div class="src"><span class="thumb"><i></i><i></i><i></i></span>From design <b>Invite teammates v2</b><em>6 stories · 24 criteria</em></div>
+                <div class="kcol kcol0"><h5>Proposed</h5></div><div class="kcol kcol1"><h5>Queue</h5></div><div class="kcol kcol2"><h5>In progress</h5></div><div class="kcol kcol3"><h5>In review</h5></div><div class="kcol kcol4"><h5>Shipped</h5></div>
+                <div class="kd kc0"><span class="ring"></span><span class="focus"></span><b>Invite form and validation</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Claude Code</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #412</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc1"><span class="ring"></span><span class="focus"></span><b>Role select with defaults</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Codex</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #413</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc2"><span class="ring"></span><span class="focus"></span><b>Send the invite email</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Claude Code</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #414</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc3"><span class="ring"></span><span class="focus"></span><b>Pending invites list</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Codex</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #415</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc4"><span class="ring"></span><span class="focus"></span><b>Revoke a pending invite</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Claude Code</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #416</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc5"><span class="ring"></span><span class="focus"></span><b>Copy an invite link</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Codex</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #417</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div>
+                <div class="spec">
+                  <b>Invite form and validation</b>
+                  <span class="meta">Story 1 of 6 · from Invite teammates v2</span>
+                  <span class="lab">Acceptance criteria</span>
+                  <span class="ac ac0"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Rejects text that is not an email</span><span class="ac ac1"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Shows an error for a duplicate invite</span><span class="ac ac2"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Role defaults to Member</span><span class="ac ac3"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Submits with Enter, no mouse needed</span>
+                  <span class="sf sf1"><span>Files</span>InviteForm.tsx · invites.ts</span>
+                  <span class="sf"><span>Checks</span>typecheck · lint · test · build</span>
+                </div>
+                <div class="toast"><span class="tk"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><b>Board complete.</b> 6 of 6 stories shipped, 6 pull requests merged.</span></div>
+              </div>
+
+              <div class="sbar">
+                <span class="sbt sb0"><i class="vi"></i>Design agent · drafting</span>
+                <span class="sbt sb1"><i></i>6 stories · 24 criteria · waiting for your approval</span>
+                <span class="sbt sb2"><i class="go"></i>Autopilot · agents running · gate on</span>
+                <span class="sbt sb3"><i class="go"></i>Autopilot · board complete</span>
+                <span class="mt mt0">Claude Max<span class="mb"><i></i></span></span>
+                <span class="mt mt1">Codex<span class="mb"><i></i></span></span>
+              </div>
+            </div></div>
           </div>
+          <ol class="chap"><li class="ch0"><span class="cbar" aria-hidden="true"><i></i></span><b>01 · Plan</b><span>Shape the design with an agent. Steer it with comments.</span></li><li class="ch1"><span class="cbar" aria-hidden="true"><i></i></span><b>02 · Break down</b><span>Agents split it into stories, each with a spec and acceptance criteria.</span></li><li class="ch2"><span class="cbar" aria-hidden="true"><i></i></span><b>03 · Autopilot</b><span>Every card gets its own agent, your checks and a reviewer agent.</span></li><li class="ch3"><span class="cbar" aria-hidden="true"><i></i></span><b>04 · Ship</b><span>Verified work opens a pull request and merges, until the board is done.</span></li><li class="clock" aria-hidden="true"><span class="tmr"></span><small>10-second tour · hover to pause</small></li></ol>
         </div>
       </section>
 
@@ -678,7 +715,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <section class="sec alt factory" id="autopilot">
         <div class="wrap">
           <div class="sec-head">
-            <span class="label go"><i></i>Autopilot · new in 1.0</span>
+            <span class="label go"><i></i>Autopilot</span>
             <h2><span class="s">Approve the card.</span> <span class="s">The line does the rest.</span></h2>
             <p>Switch a board to Autopilot and oIDE runs it as a software factory, on your own plans. Every card you approve into the queue starts an agent. A verification gate checks the work until it is Verified, and verified work opens its own pull request. You decide what goes in, and nothing leaves the line that the gate did not pass.</p>
           </div>
@@ -928,7 +965,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <section class="sec" id="download">
         <div class="wrap">
           <div class="sec-head">
-            <span class="label go"><i></i>Download · 1.0</span>
+            <span class="label go"><i></i>Download</span>
             <h2>Get oIDE for your desktop or your server</h2>
             <p>The same app on all three platforms, plus a Docker Compose setup that serves it to a browser, for teams. The desktop app checks for updates and asks before it installs one.</p>
           </div>
@@ -1061,3 +1098,4 @@ const img = (name: string) => withBase(`/shots/${name}`);
 </template>
 
 <style scoped src="./site.css"></style>
+<style scoped src="./hero.css"></style>

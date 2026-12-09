@@ -13,6 +13,7 @@ import { Button, Dialog, IconButton, StatusDot, cn, modelFamily } from '@oide/ui
 import { useShortcutLabel } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { deleteAgentPermanently, useArchive } from '../../stores/archive';
+import { toast } from '../../stores/ui';
 import { artifactConversations, conversationCompare, conversationVersionsLabel, relativeTime, type ConversationRow } from './model';
 
 /** The History button's state, shared by the panel's three views (no agent, the live one, an ended one). */
@@ -98,6 +99,14 @@ export function HistoryList({ meta, id, versions, current, onOpen, onCompare, on
     rowRefs.current[i]?.focus();
   }, [rows, current, loaded]);
 
+  // Main asks "Delete this conversation permanently?" first (a native dialog); nothing is deleted on one click.
+  const deleteConversation = async (a: AgentSummary) => {
+    if (!(await deleteAgentPermanently(a.id))) return;
+    toast(`Deleted the conversation "${a.title}".`, 'info');
+    // Its row (and maybe the focused button) is gone: keep focus in the list.
+    listRef.current?.focus();
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -181,7 +190,14 @@ export function HistoryList({ meta, id, versions, current, onOpen, onCompare, on
                   </Button>
                 )}
                 {row.state === 'ended' && (
-                  <IconButton icon="trash" iconSize={14} className="mt-0.5" aria-label={`Delete ${a.title}`} title="Delete this conversation permanently" onClick={() => void deleteAgentPermanently(a.id)} />
+                  <IconButton
+                    icon="trash"
+                    iconSize={14}
+                    className="mt-0.5"
+                    aria-label={`Delete ${a.title} permanently…`}
+                    title="Delete this conversation permanently… (asks first)"
+                    onClick={() => void deleteConversation(a)}
+                  />
                 )}
               </li>
             );

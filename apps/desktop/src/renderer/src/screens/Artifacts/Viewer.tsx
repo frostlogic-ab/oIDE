@@ -7,16 +7,23 @@
  * - design: Preview is the sandboxed frame of the saved version (reloads when you save); Code is
  *   Monaco (HTML).
  * - whiteboard: the embedded Excalidraw editor.
- * Compare is a side-by-side diff of any two versions, or of a version and your unsaved edits; a design's
- * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side or
- * overlaid), with a Visual | Code switch (Visual compares saved versions: your unsaved edits are only offered in Code).
+ * History (HistoryView.tsx) shows any saved version full size, with Compare with current and Restore.
+ * Compare diffs any two versions, or a version and your unsaved edits (side by side or inline, with
+ * Previous / Next change on [ / ], and "These versions are identical" when nothing changed, or for an
+ * artifact of several files "<entry> is the same in both versions", as only the entry is diffed); a design's
+ * Compare opens on Visual instead (VisualCompare.tsx: the two versions rendered side by side, as a
+ * wipe overlay, faded or as a difference), with a Visual | Code switch (Visual compares saved versions:
+ * your unsaved edits are only offered in Code). Its From / To can be swapped (X), stepped together one
+ * version older or newer (, / .), and the past one restored.
  * Preview has a tool switch, Select (V, designs) | Comment (C) (Comments.tsx): Comment points at the
  * preview and pins a note for the agent; Select inspects an element in the Design panel
  * (DesignPanel.tsx) and measures between two with Alt; with nothing selected the panel shows the
  * design's Styles (DesignStyles.tsx), whose Save writes a version the editor takes as its own. Esc
  * leaves either. With Select, the Design panel's fields edit an HTML design directly
  * (useDesignEditing.ts): the edits are pending like Code's (Unsaved, Save / Ctrl+S, Keep as draft, the
- * conflict banner) and Save writes them through `artifacts.applyDesignEdits`; Code is read-only meanwhile.
+ * conflict banner) and Save writes them through `artifacts.applyDesignEdits`, then the Styles tab's
+ * variable edits (designDrafts.ts); Code is read-only meanwhile, its notice offering Save, Discard
+ * (with Undo discard) and Show in Design panel. An edit Save cannot write stays as a request for the agent.
  *
  * Save writes a new numbered version (`artifacts.save` with `baseVersion`; `artifacts.writeFiles`
  * for an artifact of several files). When an agent saves while the artifact is open
@@ -34,10 +41,10 @@
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
-import { Badge, Button, Dialog, DiffStat, Icon, Menu, SegmentedControl, Select, Spinner, cn } from '@oide/ui';
+import { Badge, Button, Dialog, DiffStat, Icon, IconButton, Kbd, Menu, SegmentedControl, Select, Spinner, cn } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
-import { trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackDesignEdit } from '../../lib/telemetry';
+import { trackArtifactCompareLayout, trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackArtifactVersionRestored, trackDesignEdit } from '../../lib/telemetry';
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
@@ -52,8 +59,9 @@ import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Co
 import { designExportItems, downloadExport, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
-import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
+import { hasDesignEdits, hasVariableEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
 import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
+import { discardDesignDrafts, saveVariableEdits } from './designDrafts';
 import { keepDesignEdits, type SourceAt } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
@@ -62,6 +70,8 @@ import { previewSizeOf } from './canvasModel';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
 import { VisualCompare } from './VisualCompare';
+import { HistoryView } from './HistoryView';
+import type { VersionDiffHandle, VersionDiffStats } from './VersionDiff';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import { startDesign } from './startDesign';
 import { Variations } from './Variations';
@@ -80,6 +90,8 @@ import {
   previewSizeWidth,
   promotePlan,
   promoteReads,
+  restorableSide,
+  stepCompareSides,
   variantPins,
   validateContent,
   variantsOf,
@@ -87,6 +99,7 @@ import {
   versionShortLabel,
   whiteboardBrief,
   type DesignVariant,
+  type FeedbackPin,
   type FrameFit,
   type PreviewSize,
 } from './model';
@@ -98,9 +111,10 @@ const WhiteboardEditor = lazy(() => import('./WhiteboardEditor'));
 type Detail = CommandOutput<'artifacts.get'>;
 /**
  * The content pane: `edit` is Code (whiteboards: the Board), `preview` the preview, `canvas` a design's Canvas,
- * `compare` the diff, `variants` a design's Variations (only while it has some).
+ * `history` every saved version full size (HistoryView.tsx), `compare` the diff, `variants` a design's
+ * Variations (only while it has some).
  */
-export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'compare' | 'variants';
+export type ViewerMode = 'edit' | 'preview' | 'canvas' | 'history' | 'compare' | 'variants';
 /** A side of the comparison: a version number or the unsaved draft. */
 export type CompareSide = number | 'draft';
 
@@ -193,7 +207,7 @@ export function Viewer({
     if (m !== 'edit') setReveal(null);
     // Preview and Canvas each have their own frames: a tool does not carry from one to the other.
     if (m !== mode) setTool(null);
-    if (kind !== 'whiteboard' && m !== 'compare' && m !== 'variants') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
+    if (kind !== 'whiteboard' && m !== 'compare' && m !== 'variants' && m !== 'history') useArtifactFeedback.getState().setView(m === 'edit' ? 'code' : m === 'canvas' ? 'canvas' : 'preview');
   };
   /** A Canvas frame's label, double-clicked: Preview on that page at that size. */
   const openInPreview = (page: string, width: number) => {
@@ -249,16 +263,18 @@ export function Viewer({
     if (dirty && baseline !== null) drafts.set(meta.id, { baseVersion: base.version, baseContent: base.content, baseline, entry: draftEntry.current, draft });
     else drafts.clear(meta.id);
   }, [dirty, baseline, draft, base, meta.id]);
-  // Design panel edits kept from an earlier visit, made on a version the artifact has moved on from:
-  // the conflict banner asks Keep mine or Use theirs (the frame shows the current version meanwhile).
+  // Design panel edits kept from an earlier visit, or brought back by Undo discard, made on a version
+  // the artifact has moved on from: the conflict banner asks Keep mine or Use theirs (the frame shows
+  // the current version meanwhile).
+  const restores = useArtifactDrafts((s) => s.restores[meta.id] ?? 0);
   useEffect(() => {
     const d = useArtifactDrafts.getState().design[meta.id];
-    if (d && hasDesignEdits(useArtifactDrafts.getState(), meta.id) && d.baseVersion < meta.version) {
-      setConflict({ version: meta.version, content: detail.content, author: authorOf(meta.version) });
+    if (d && d.steps.some((st) => st.edits.some((e) => e.writable)) && d.baseVersion < meta.version) {
+      setConflict((c) => c ?? { version: meta.version, content: detail.content, author: authorOf(meta.version) });
     }
-    // On open only.
+    // On open, and after each Undo discard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [restores]);
   const retrieval = useRetrieval(meta, onMeta);
   // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
   const planBuild = usePlanBuild(meta);
@@ -276,6 +292,8 @@ export function Viewer({
   const previewVariant = previewPage ? variants.find((v) => v.previewPath === previewPage) : undefined;
   /** The variant last used (Use this one), for Discard the others. */
   const [usedVariant, setUsedVariant] = useState<string | null>(null);
+  /** Variations › Discard of variants with comments on their pages: asked first (how many comments go). */
+  const [confirmDiscard, setConfirmDiscard] = useState<{ list: DesignVariant[]; comments: number } | null>(null);
   // The last variation used or discarded (or a version without them): back to the Preview, at once.
   const view: ViewerMode = mode === 'variants' && !variants.length ? 'preview' : mode;
   useEffect(() => {
@@ -379,20 +397,38 @@ export function Viewer({
   const savingNow = useRef(false);
   /**
    * Save the Design panel's edits: one version through `artifacts.applyDesignEdits` (on top of the
-   * conflict's version when one is open: Keep mine). Edits main refused (their element moved) are
-   * named and dropped; requests for the agent stay, and so do edits main refused as code
-   * (`expression`: a React text or className written as JavaScript), now as requests.
+   * conflict's version when one is open: Keep mine), then the variable edits as another. Edits main
+   * refused are never dropped: they stay as requests for the agent, with why (an element written as
+   * code, one that moved, …), named in a toast and listed in the Design panel.
    */
   const saveDesign = async () => {
-    const d = useArtifactDrafts.getState().design[meta.id];
-    if (!d || savingNow.current) return;
-    const pairs = splitEdits(d.steps)
-      .save.map((e) => [e, toDesignEdits([e])[0]] as const)
-      .filter((p): p is readonly [PendingEdit, NonNullable<(typeof p)[1]>] => !!p[1]);
-    if (!pairs.length) return;
+    if (savingNow.current) return;
     savingNow.current = true;
     setSavingDesign(true);
     setError(null);
+    try {
+      if (!(await writeDesignEdits())) return;
+      if (!hasVariableEdits(useArtifactDrafts.getState(), meta.id)) return;
+      const r = await saveVariableEdits(meta);
+      if (r.status === 'saved') {
+        stylesSaved(r.meta);
+        // Keep mine with only variable edits: they are on top now.
+        if (!hasDesignEdits(useArtifactDrafts.getState(), meta.id)) setConflict(null);
+      }
+      else if (r.status === 'error') setError(r.error);
+    } finally {
+      savingNow.current = false;
+      setSavingDesign(false);
+    }
+  };
+  /** The field, Layers and Insert edits as one version; false when it failed (a conflict, an error). */
+  const writeDesignEdits = async (): Promise<boolean> => {
+    const d = useArtifactDrafts.getState().design[meta.id];
+    if (!d) return true;
+    const pairs = splitEdits(d.steps)
+      .save.map((e) => [e, toDesignEdits([e])[0]] as const)
+      .filter((p): p is readonly [PendingEdit, NonNullable<(typeof p)[1]>] => !!p[1]);
+    if (!pairs.length) return true;
     const over = conflict;
     try {
       // New images (Insert › Image, Replace) go with the edits that name them.
@@ -401,14 +437,23 @@ export function Viewer({
       const refused = new Set(r.refused.map((x) => x.index));
       keepDesignEdits(meta.id, (e) => !e.writable, r.meta?.version);
       trackDesignEdit('saved', sectionCounts(pairs.filter((_, i) => !refused.has(i)).map((p) => p[0])));
-      // Text or classes written as code (`{title}`, `className={cx(…)}`) stay as requests for the agent.
-      const toAsk = r.refused.filter((x) => x.reason === 'expression').map((x) => ({ ...pairs[x.index]![0], writable: false }));
-      if (toAsk.length) useArtifactDrafts.getState().pushDesign(meta.id, r.meta?.version ?? d.baseVersion, { edits: toAsk });
-      const dropped = r.refused.filter((x) => x.reason !== 'expression');
-      if (toAsk.length) toast(`${toAsk.length === 1 ? 'One change is' : `${toAsk.length} changes are`} written as code in the design: use Ask the agent to make ${toAsk.length === 1 ? 'it' : 'them'}.`, 'info');
-      if (dropped.length) {
-        const names = dropped.map((x) => refusedLabel(pairs[x.index]![0], x.reason));
-        toast(`${names.length === 1 ? 'One change was' : `${names.length} changes were`} not saved and dropped: ${names.slice(0, 3).join('; ')}${names.length > 3 ? '…' : ''}`, 'warning');
+      // Never dropped: what main could not write stays as a request for the agent, with why. Text or
+      // classes written as code keep their source (the element is still there); the others go by
+      // their selector, since their source no longer points where it did.
+      const toAsk = r.refused.map((x): PendingEdit => {
+        const { src, ...rest } = pairs[x.index]![0];
+        return { ...rest, ...(x.reason === 'expression' && src ? { src } : {}), writable: false, refused: x.reason };
+      });
+      if (toAsk.length) {
+        useArtifactDrafts.getState().pushDesign(meta.id, r.meta?.version ?? d.baseVersion, { edits: toAsk });
+        trackDesignEdit('refused', sectionCounts(toAsk));
+      }
+      const code = r.refused.filter((x) => x.reason === 'expression');
+      const other = r.refused.filter((x) => x.reason !== 'expression');
+      if (code.length && !other.length) toast(`${code.length === 1 ? 'One change is' : `${code.length} changes are`} written as code in the design: use Ask the agent to make ${code.length === 1 ? 'it' : 'them'}.`, 'info');
+      else if (toAsk.length) {
+        const names = toAsk.map((e, i) => refusedLabel(e, r.refused[i]!.reason));
+        toast(`${names.length === 1 ? "One change couldn't" : `${names.length} changes couldn't`} be saved: ${names.slice(0, 3).join('; ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}. ${names.length === 1 ? 'It stays' : 'They stay'} in the Design panel as ${names.length === 1 ? 'a request' : 'requests'} for the agent.`, 'warning');
       }
       if (r.meta) {
         own.current.add(r.meta.version);
@@ -417,6 +462,7 @@ export function Viewer({
         onSaved(fresh.meta, fresh.content);
         toast(`Saved ${meta.title} as v${r.meta.version}`, 'success');
       }
+      return true;
     } catch (err) {
       if (ipcErrorCode(err) === 'conflict') {
         try {
@@ -426,18 +472,22 @@ export function Viewer({
           setError(ipcErrorMessage(err));
         }
       } else setError(ipcErrorMessage(err));
-    } finally {
-      savingNow.current = false;
-      setSavingDesign(false);
+      return false;
     }
   };
-  /** Use theirs / Discard: the Design panel's pending edits go (requests for the agent too). */
+  /** The close dialog's Discard: the Design panel's pending edits go (requests and variable edits too). */
   const dropDesign = () => {
     const d = useArtifactDrafts.getState().design[meta.id];
+    useArtifactDrafts.getState().setDesignVars(meta.id, null);
     if (!d) return;
     const { save: pending, ask } = splitEdits(d.steps);
     useArtifactDrafts.getState().setDesign(meta.id, null);
     trackDesignEdit('discarded', sectionCounts([...pending, ...ask]));
+  };
+  /** The read-only Code notice's Show in Design panel: the Preview with Select on. */
+  const showDesignPanel = () => {
+    setMode('preview');
+    setTool('select');
   };
   const save = async () => {
     if (!dirty && designDirty) return saveDesign();
@@ -488,12 +538,14 @@ export function Viewer({
     kind === 'whiteboard'
       ? [
           { value: 'edit', label: 'Board' },
+          { value: 'history', label: 'History' },
           { value: 'compare', label: 'Compare' },
         ]
       : [
           { value: 'preview', label: 'Preview' },
           ...(kind === 'design' && !extType ? [{ value: 'canvas' as const, label: 'Canvas' }] : []),
           { value: 'edit', label: 'Code' },
+          ...(!extType ? [{ value: 'history' as const, label: 'History' }] : []),
           { value: 'compare', label: 'Compare' },
           ...(variants.length ? [{ value: 'variants' as const, label: 'Variations' }] : []),
         ];
@@ -517,6 +569,37 @@ export function Viewer({
     setCompare(sides);
     setCompareKey((k) => k + 1);
     setMode('compare');
+  };
+
+  /** Compare's code diff: two columns or one (inline is the default beside the Agent panel, where room is short). */
+  const [codeLayout, setCodeLayout] = useState<CodeLayout>(() => (useArtifactFeedback.getState().panelOpen ? 'inline' : 'side'));
+
+  /**
+   * History's and Compare's Restore: the whole snapshot of `version` (every file, and its entry)
+   * becomes a new version (`artifacts.restore`), which the editors then start from. Resolves to it.
+   */
+  const [restoring, setRestoring] = useState(false);
+  const restoreBlocked = anyDirty ? 'Save or discard your changes first: Restore makes a new version from the past one.' : undefined;
+  const restoreVersion = async (version: number, from: 'history' | 'compare'): Promise<number | undefined> => {
+    if (restoring || restoreBlocked) return undefined;
+    setRestoring(true);
+    setError(null);
+    try {
+      // Its entry's text, for the editors (the restore brings back every file and the entry it had).
+      const { content } = await oide.invoke('artifacts.readVersion', { id: meta.id, version });
+      const next = await oide.invoke('artifacts.restore', { id: meta.id, version, baseVersion: base.version });
+      own.current.add(next.version);
+      loadOther({ version: next.version, content, author: 'user' }, false);
+      onSaved(next, content);
+      trackArtifactVersionRestored(from, kind);
+      toast(`Restored v${version} as v${next.version}`, 'success');
+      return next.version;
+    } catch (err) {
+      setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't restore v${version}: ${ipcErrorMessage(err)}`);
+      return undefined;
+    } finally {
+      setRestoring(false);
+    }
   };
 
   /** Files panel: open another file; unsaved edits to the one open (not the entry) need a confirm. */
@@ -554,11 +637,47 @@ export function Viewer({
     }
   };
 
+  /**
+   * The Undo on Use this one's and Discard's toasts: the version before comes back as a new one
+   * (`artifacts.restore`, only on top of the version it made: anything saved since wins) and so do the
+   * comments it moved or removed (pins live outside versions, so restoring files alone would lose them).
+   * Waits while there are unsaved edits, which the restored text would replace.
+   */
+  const undoVariants = async (o: { version: number; over: number; pins: readonly FeedbackPin[]; count: number; what: string }) => {
+    if (live.current.dirty || live.current.designDirty) {
+      toast(`Save or discard your changes to ${meta.title} first, then undo ${o.what} from History.`, 'warning');
+      return;
+    }
+    try {
+      const restored = await oide.invoke('artifacts.restore', { id: meta.id, version: o.version, baseVersion: o.over });
+      own.current.add(restored.version);
+      useArtifactFeedback.getState().putBack(meta.id, o.pins);
+      setUsedVariant(null);
+      trackArtifactVariants('undone', o.count);
+      const fresh = await oide.invoke('artifacts.get', { id: meta.id });
+      loadOther({ version: fresh.meta.version, content: fresh.content, author: 'user' }, false);
+      onSaved(fresh.meta, fresh.content);
+      const comments = o.pins.length ? (o.pins.length === 1 ? ' and its comment' : ` and its ${o.pins.length} comments`) : '';
+      toast(`Undid ${o.what}: ${meta.title} is back as v${o.version} was${comments}.`, 'success');
+    } catch (err) {
+      toast(
+        ipcErrorCode(err) === 'conflict'
+          ? `Couldn't undo ${o.what}: a newer version of ${meta.title} was saved since. History still has v${o.version}.`
+          : `Couldn't undo ${o.what}: ${ipcErrorMessage(err)}`,
+        'warning',
+      );
+    }
+  };
+  /** A toast's Undo (kept up longer than a plain success toast, so there is time to take it). */
+  const undoAction = (o: Parameters<typeof undoVariants>[0]) => ({ action: { label: 'Undo', run: () => void undoVariants(o) }, duration: 15000 });
+
   /** Variations › Use this one: the variant's page replaces the entry, as one new version (`promotePlan`). */
   const applyVariant = async (v: DesignVariant) => {
     if (saving || dirty) return;
     setSaving(true);
     setError(null);
+    const before = meta.version;
+    const count = variants.length;
     try {
       const [existing, reads] = await Promise.all([
         oide.invoke('artifacts.files', { id: meta.id, version: meta.version }),
@@ -575,13 +694,15 @@ export function Viewer({
       setUsedVariant(v.name);
       // Comments on the variant's page are on the entry now (same page, same elements).
       const fb = useArtifactFeedback.getState();
-      fb.movePins(meta.id, variantPins(fb.pins[meta.id] ?? [], v).map((p) => p.id), v.react ? HTML_DESIGN_ENTRY : next.entry);
-      trackArtifactVariants('used', variants.length);
+      const moved = variantPins(fb.pins[meta.id] ?? [], v);
+      fb.movePins(meta.id, moved.map((p) => p.id), v.react ? HTML_DESIGN_ENTRY : next.entry);
+      trackArtifactVariants('used', count);
       toast(
         plan.renamed
           ? `${meta.title} now opens on variant ${v.name}. The design already had files of the same name, so the variant's are ${plan.renamed.join(', ')}.`
           : `${meta.title} now opens on variant ${v.name}`,
         'success',
+        undoAction({ version: before, over: next.version, pins: moved, count, what: `using variant ${v.name}` }),
       );
     } catch (err) {
       setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't use variant ${v.name}: ${ipcErrorMessage(err)}`);
@@ -590,12 +711,25 @@ export function Viewer({
     }
   };
 
+  /**
+   * Variations › Discard and Discard the others: asked first when comments are pinned on those pages
+   * (they go with them; the toast's Undo brings both back), at once otherwise.
+   */
+  const requestDiscard = (list: readonly DesignVariant[]) => {
+    if (saving || !list.length) return;
+    const pins = useArtifactFeedback.getState().pins[meta.id] ?? [];
+    const comments = list.reduce((n, v) => n + variantPins(pins, v).length, 0);
+    if (comments) setConfirmDiscard({ list: [...list], comments });
+    else void discardVariants(list);
+  };
+
   /** Variations › Discard (one) and Discard the others (every one left): their files go, as one new version. */
   const discardVariants = async (list: readonly DesignVariant[]) => {
     if (saving || !list.length) return;
     setSaving(true);
     setError(null);
     const names = list.map((v) => v.name).join(', ');
+    const before = meta.version;
     try {
       const note = `Discarded ${list.length === 1 ? 'variant' : 'variants'} ${names}`.slice(0, 500);
       const next = await oide.invoke('artifacts.writeFiles', { id: meta.id, deletes: list.flatMap((v) => v.files), note, baseVersion: meta.version });
@@ -605,16 +739,28 @@ export function Viewer({
       if (previewVariant && list.includes(previewVariant)) setPreviewPage(null);
       // Their pages are gone, and the comments pinned on them with them.
       const fb = useArtifactFeedback.getState();
-      const gone = list.flatMap((v) => variantPins(fb.pins[meta.id] ?? [], v)).map((p) => p.id);
-      if (gone.length) fb.remove(meta.id, gone);
+      const gone = list.flatMap((v) => variantPins(fb.pins[meta.id] ?? [], v));
+      if (gone.length) fb.remove(meta.id, gone.map((p) => p.id));
       trackArtifactVariants('discarded', list.length);
       const comments = gone.length ? ` and ${gone.length === 1 ? 'the comment' : `the ${gone.length} comments`} on ${list.length === 1 ? 'it' : 'them'}` : '';
-      toast(list.length === 1 ? `Discarded variant ${names}${comments}` : `Discarded ${list.length} variations${comments}`, 'success');
+      toast(
+        list.length === 1 ? `Discarded variant ${names}${comments}` : `Discarded ${list.length} variations${comments}`,
+        'success',
+        undoAction({ version: before, over: next.version, pins: gone, count: list.length, what: list.length === 1 ? `discarding variant ${names}` : `discarding ${list.length} variations` }),
+      );
     } catch (err) {
       setError(ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try again.' : `Couldn't discard: ${ipcErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Variations › Open: Preview full size on the variant's page (null: the entry), no tool on. */
+  const openVariant = (v: DesignVariant | null) => {
+    setMode('preview');
+    setTool(null);
+    setPreviewPage(v ? v.previewPath : null);
+    if (v) trackArtifactVariants('opened', variants.length);
   };
 
   /** Variations › Comment: Preview on the variant's page with the Comment tool on. */
@@ -783,7 +929,9 @@ export function Viewer({
             size={28}
             variant="ghost"
             onClick={() => {
-              dropDesign();
+              // Field edits were made on the older version: they go, with Undo discard (which brings
+              // this banner back). Variable edits stay: Save writes them on whatever version is newest.
+              discardDesignDrafts(meta.id, { design: true });
               loadOther(conflict, false);
             }}
           >
@@ -900,6 +1048,11 @@ export function Viewer({
               <Button size={28} variant="ghost" onClick={() => setPreviewPage(null)}>
                 Show {meta.entry}
               </Button>
+              {previewVariant && (
+                <Button size={28} variant="ghost" onClick={() => setMode('variants')}>
+                  Back to variations
+                </Button>
+              )}
             </span>
           )}
           <span className="flex-1" />
@@ -949,9 +1102,18 @@ export function Viewer({
           {view === 'edit' && kind !== 'whiteboard' && (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
               {designDirty && (
-                <p role="note" className="m-0 mb-2 text-[12px] text-ink-3">
-                  The code is read-only while the Design panel has unsaved edits: save or discard them first.
-                </p>
+                <div role="note" aria-label="Design panel edits" className="mb-2 flex items-center gap-1.5 flex-wrap text-[12px] text-ink-3">
+                  <span className="flex-1 min-w-[200px]">The code is read-only while the Design panel has unsaved edits: save or discard them first.</span>
+                  <Button size={28} variant="ghost" onClick={showDesignPanel}>
+                    Show in Design panel
+                  </Button>
+                  <Button size={28} variant="ghost" disabled={savingDesign} onClick={() => discardDesignDrafts(meta.id, { design: true, vars: true })} aria-label="Discard the Design panel edits">
+                    Discard
+                  </Button>
+                  <Button size={28} variant="primary" disabled={savingDesign || !!conflict} onClick={() => void save()} aria-label="Save the Design panel edits" title={conflict ? 'Choose Keep mine or Use theirs above first.' : undefined}>
+                    {savingDesign ? 'Saving…' : 'Save'}
+                  </Button>
+                </div>
               )}
               <SourceEditor
                 value={draft}
@@ -994,13 +1156,29 @@ export function Viewer({
             <Variations
               meta={meta}
               variants={variants}
+              currentHtml={base.content}
+              width={sizeWidth}
               used={usedVariant}
               busy={saving}
               useBlocked={dirty ? 'Save or discard your changes to the entry first.' : undefined}
               onUse={(v) => void applyVariant(v)}
+              onOpen={openVariant}
               onComment={commentOnVariant}
-              onDiscard={(v) => void discardVariants([v])}
-              onDiscardOthers={() => void discardVariants(variants)}
+              onDiscard={(v) => requestDiscard([v])}
+              onDiscardOthers={() => requestDiscard(variants)}
+            />
+          )}
+          {view === 'history' && (
+            <HistoryView
+              meta={meta}
+              versions={detail.versions}
+              content={detail.content}
+              agentTitle={agentTitle}
+              width={kind === 'design' ? sizeWidth : undefined}
+              restoreBlocked={restoreBlocked}
+              restoring={restoring}
+              onRestore={(v) => restoreVersion(v, 'history')}
+              onCompare={(v) => openCompare({ from: v, to: meta.version })}
             />
           )}
           {view === 'compare' && (
@@ -1013,6 +1191,16 @@ export function Viewer({
               agentTitle={agentTitle}
               visual={kind === 'design' && !extType}
               width={sizeWidth}
+              codeLayout={codeLayout}
+              onCodeLayout={setCodeLayout}
+              restoreBlocked={restoreBlocked}
+              restoring={restoring}
+              onRestore={async (v) => {
+                const before = meta.version;
+                const next = await restoreVersion(v, 'compare');
+                // Show what the restore changed: the version it replaced → the new one.
+                if (next !== undefined) setCompare({ from: before, to: next });
+              }}
             />
           )}
         </Suspense>
@@ -1083,6 +1271,34 @@ export function Viewer({
               }}
             >
               Discard
+            </Button>
+          </>
+        }
+      />
+      <Dialog
+        open={confirmDiscard !== null}
+        onClose={() => setConfirmDiscard(null)}
+        title={confirmDiscard && confirmDiscard.list.length === 1 ? `Discard variant ${confirmDiscard.list[0]!.name}?` : `Discard ${confirmDiscard?.list.length ?? 0} variations?`}
+        description={
+          confirmDiscard
+            ? `${confirmDiscard.comments === 1 ? 'One comment is' : `${confirmDiscard.comments} comments are`} pinned on ${confirmDiscard.list.length === 1 ? 'its page' : 'their pages'}, and ${confirmDiscard.comments === 1 ? 'it goes' : 'they go'} with ${confirmDiscard.list.length === 1 ? 'it' : 'them'}. Undo on the notice that follows brings both back.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button size={32} onClick={() => setConfirmDiscard(null)}>
+              Keep
+            </Button>
+            <Button
+              size={32}
+              variant="danger"
+              onClick={() => {
+                const list = confirmDiscard?.list ?? [];
+                setConfirmDiscard(null);
+                void discardVariants(list);
+              }}
+            >
+              {confirmDiscard?.comments === 1 ? 'Discard with the comment' : 'Discard with the comments'}
             </Button>
           </>
         }
@@ -1368,9 +1584,17 @@ interface CompareProps {
   visual: boolean;
   /** The Preview's Size as a CSS width (undefined: Fit), for Visual's frames. */
   width: number | undefined;
+  /** The code diff's layout (kept by the Viewer while it is open). */
+  codeLayout: CodeLayout;
+  onCodeLayout: (l: CodeLayout) => void;
+  /** Why Restore is off (unsaved edits), if it is. */
+  restoreBlocked: string | undefined;
+  restoring: boolean;
+  onRestore: (version: number) => Promise<void>;
 }
 
 type CompareView = 'visual' | 'code';
+export type CodeLayout = 'side' | 'inline';
 
 /** Two saved versions to render (Visual compares saved versions): a draft side becomes the latest version. */
 function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number): { from: number; to: number } {
@@ -1381,9 +1605,10 @@ function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number):
 
 /**
  * Pick two versions (or a version and your draft) and diff them; a design shows them rendered first
- * (Visual), with a Visual | Code switch.
+ * (Visual), with a Visual | Code switch. ⇄ swaps From and To (X); ‹ › move both one version older or
+ * newer (, / .); Restore brings back the past side. The code diff steps through its changes ([ / ]).
  */
-function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: CompareProps) {
+function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, codeLayout, onCodeLayout, restoreBlocked, restoring, onRestore }: CompareProps) {
   const { meta, versions } = detail;
   const latest = meta.version;
   const fallback = useMemo<{ from: CompareSide; to: CompareSide }>(
@@ -1395,7 +1620,10 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
       ? sides
       : fallback;
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const [stats, setStats] = useState<{ additions: number; deletions: number } | null>(null);
+  const [stats, setStats] = useState<VersionDiffStats | null>(null);
+  /** The change the code diff last stepped to (0-based). */
+  const [change, setChange] = useState<number | null>(null);
+  const diff = useRef<VersionDiffHandle>(null);
   const [failed, setFailed] = useState<string | null>(null);
   // Visual needs two saved versions; it opens there unless asked to compare your unsaved changes.
   const canVisual = visual && versions.length >= 2;
@@ -1437,7 +1665,45 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidesShown.from, sidesShown.to, latest, meta.id]);
 
-  if (versions.length < 2 && draft === null) {
+  const many = versions.length >= 2 || draft !== null;
+  const swap = () => onSides({ from: sidesShown.to, to: sidesShown.from });
+  const older = stepCompareSides(sidesShown, versions, -1);
+  const newer = stepCompareSides(sidesShown, versions, 1);
+  const a = textOf(sidesShown.from);
+  const b = textOf(sidesShown.to);
+  const same = sidesShown.from === sidesShown.to;
+  const original = a === undefined ? undefined : contentForDiff(meta.kind, a);
+  const modified = b === undefined ? undefined : contentForDiff(meta.kind, b);
+  // Code diffs the entry file only (`artifacts.readVersion`): with several files, an equal entry says
+  // nothing about the others, so the note is about the entry, not the versions.
+  const identical = !same && original !== undefined && original === modified;
+  const severalFiles = (meta.fileCount ?? 1) > 1;
+  // Other sides: the last pair's counts and position no longer apply (reset during render, so the
+  // new diff's first report is not wiped by an effect running after it).
+  const pairKey = `${String(sidesShown.from)}|${String(sidesShown.to)}|${shown}`;
+  const [pair, setPair] = useState(pairKey);
+  if (pair !== pairKey) {
+    setPair(pairKey);
+    setStats(null);
+    setChange(null);
+  }
+  const showDiff = !isVisual && !same && !identical && !failed && original !== undefined && modified !== undefined;
+  const stepChange = (dir: 1 | -1) => {
+    if (showDiff && stats?.changes) diff.current?.step(dir);
+  };
+  useKeymapScope(
+    'artifact-compare',
+    {
+      'artifacts.compareSwap': swap,
+      'artifacts.olderVersion': () => void (older && onSides(older)),
+      'artifacts.newerVersion': () => void (newer && onSides(newer)),
+      'review.nextHunk': () => stepChange(1),
+      'review.prevHunk': () => stepChange(-1),
+    },
+    { enabled: many },
+  );
+
+  if (!many) {
     return (
       <div className="flex-1 flex items-center justify-center text-[12.5px] text-ink-3">
         Only one version so far. Save a change to compare versions.
@@ -1451,18 +1717,22 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
   ];
   const parse = (v: string): CompareSide => (v === 'draft' ? 'draft' : Number(v));
   const name = (s: CompareSide) => (s === 'draft' ? 'your changes' : `v${s}`);
-  const a = textOf(sidesShown.from);
-  const b = textOf(sidesShown.to);
   const short = (n: number) => {
     const v = versions.find((x) => x.version === n);
     return v ? versionShortLabel(v, agentTitle) : `v${n}`;
   };
+  const restorable = restorableSide(sidesShown, latest);
+  const setCodeLayout = (l: CodeLayout) => {
+    if (l === codeLayout) return;
+    onCodeLayout(l);
+    trackArtifactCompareLayout(l === 'inline' ? 'code_inline' : 'code_side_by_side');
+  };
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-      <div className="flex items-end gap-3 flex-wrap">
+      <div className="flex items-end gap-2 flex-wrap">
         {canVisual && (
-          <div className="pb-0.5">
+          <div className="pb-0.5 mr-1">
             <SegmentedControl
               label="Compare as"
               options={[
@@ -1480,28 +1750,74 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
           options={options}
           value={String(sidesShown.from)}
           onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
-          containerClassName="min-w-[240px]"
+          containerClassName="min-w-[220px]"
         />
+        <IconButton icon="swap" aria-label="Swap From and To" aria-keyshortcuts="X" title="Swap From and To (X)" onClick={swap} variant="outline" />
         <Select
           label="To"
           size={28}
           options={options}
           value={String(sidesShown.to)}
           onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
-          containerClassName="min-w-[240px]"
+          containerClassName="min-w-[220px]"
         />
-        <span className="text-[12.5px] text-ink-3 pb-2" aria-live="polite">
-          Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
-          {!isVisual && stats && (
+        <span className="flex items-center gap-1">
+          <IconButton icon="chevron-left" aria-label="Both one version older" aria-keyshortcuts="," title="Both one version older (,)" disabled={!older} onClick={() => older && onSides(older)} variant="outline" />
+          <IconButton icon="chevron-right" aria-label="Both one version newer" aria-keyshortcuts="." title="Both one version newer (.)" disabled={!newer} onClick={() => newer && onSides(newer)} variant="outline" />
+        </span>
+        {restorable !== undefined && (
+          <Button size={28} icon="undo" onClick={() => void onRestore(restorable)} disabled={restoring || restoreBlocked !== undefined} title={restoreBlocked ?? `Make v${restorable} the current version again (a new version: nothing is lost)`}>
+            {restoring ? 'Restoring…' : `Restore v${restorable}`}
+          </Button>
+        )}
+        <span className="text-[12.5px] text-ink-3 pb-1.5" aria-live="polite">
+          {same ? (
+            <span role="note">Same version on both sides</span>
+          ) : (
             <>
-              {' · '}
-              <DiffStat additions={stats.additions} deletions={stats.deletions} />
-              {' lines'}
+              Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+              {showDiff && stats && (
+                <>
+                  {' · '}
+                  <DiffStat additions={stats.additions} deletions={stats.deletions} />
+                  {' lines'}
+                </>
+              )}
             </>
           )}
         </span>
       </div>
-      {isVisual && sidesShown.from !== 'draft' && sidesShown.to !== 'draft' ? (
+      {!isVisual && !same && !identical && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <SegmentedControl
+            label="Diff layout"
+            options={[
+              { value: 'side', label: 'Side by side' },
+              { value: 'inline', label: 'Inline' },
+            ]}
+            value={codeLayout}
+            onChange={setCodeLayout}
+          />
+          <span className="flex items-center gap-1">
+            <Button size={28} variant="ghost" icon="arrow-up" kbd="[" aria-keyshortcuts="[" disabled={!stats?.changes} onClick={() => stepChange(-1)}>
+              Previous change
+            </Button>
+            <Button size={28} variant="ghost" icon="arrow-down" kbd="]" aria-keyshortcuts="]" disabled={!stats?.changes} onClick={() => stepChange(1)}>
+              Next change
+            </Button>
+          </span>
+          {stats && stats.changes > 0 && (
+            <span className="text-[12px] text-ink-3" aria-live="polite">
+              {change === null ? `${stats.changes} ${stats.changes === 1 ? 'change' : 'changes'}` : `Change ${change + 1} of ${stats.changes}`}
+            </span>
+          )}
+        </div>
+      )}
+      {same ? (
+        <Notice>
+          Same version on both sides. Pick another version, use ‹ › to step both, or <Kbd>X</Kbd> to swap.
+        </Notice>
+      ) : isVisual && sidesShown.from !== 'draft' && sidesShown.to !== 'draft' ? (
         <VisualCompare
           artifactId={meta.id}
           title={meta.title}
@@ -1513,17 +1829,46 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width }: C
         <div role="alert" className="text-[12.5px] text-bad">
           {failed}
         </div>
-      ) : a === undefined || b === undefined ? (
+      ) : original === undefined || modified === undefined ? (
         <Loading />
+      ) : identical && severalFiles ? (
+        <Notice>
+          <span className="font-mono">{meta.entry}</span> is the same in {name(sidesShown.from)} and {name(sidesShown.to)}. Code compares only this file; the
+          artifact&apos;s other files may still differ{canVisual ? ' (Visual shows the versions rendered)' : ''}.
+          {canVisual && (
+            <span className="block mt-3">
+              <Button size={28} onClick={() => setView('visual')}>
+                Compare as Visual
+              </Button>
+            </span>
+          )}
+        </Notice>
+      ) : identical ? (
+        <Notice>These versions are identical: {name(sidesShown.from)} and {name(sidesShown.to)} have the same text.</Notice>
       ) : (
         <VersionDiff
-          original={contentForDiff(meta.kind, a)}
-          modified={contentForDiff(meta.kind, b)}
+          // One diff per pair: Monaco reports a diff only when its texts change, and a new pair can have
+          // the same texts as the last one (after a Restore, say), which would leave it without a count.
+          key={pairKey}
+          ref={diff}
+          original={original}
+          modified={modified}
           language={sourceLanguage(meta.kind, meta.entry)}
           label={`Changes from ${name(sidesShown.from)} to ${name(sidesShown.to)}`}
+          inline={codeLayout === 'inline'}
           onStats={setStats}
+          onCurrent={setChange}
         />
       )}
+    </div>
+  );
+}
+
+/** A message in place of the comparison (the same version twice, or nothing changed). */
+function Notice({ children }: { children: ReactNode }) {
+  return (
+    <div role="status" className="flex-1 min-h-0 rounded-xl border border-line-2 bg-panel flex items-center justify-center p-6 text-center text-[13px] text-ink-2">
+      <p className="m-0 max-w-[420px]">{children}</p>
     </div>
   );
 }

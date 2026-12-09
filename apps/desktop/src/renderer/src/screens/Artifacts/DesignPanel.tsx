@@ -14,6 +14,10 @@
  * With `edit` (an HTML design's saved version; screen-artifacts.md › Design panel) the sections are
  * fields (DesignEditor.tsx): a change shows in the frame at once and becomes a pending edit; the
  * footer has Undo, Redo, Discard and Save, and "Ask the agent" for edits the source map cannot write.
+ * Its summary names both kinds ("3 to save · 2 for the agent") and opens the list of pending changes
+ * grouped by element (click one to select it, × to take it back); Ask the agent shows the request
+ * before it goes (AskAgentForm.tsx). Variable edits (Styles) have their own strip in the footer,
+ * shown whatever is selected.
  * A React element adds its Tailwind classes as chips (ClassChips.tsx) and, when it is made several
  * times from one JSX (`instances`), says "Edits all N" before anything changes.
  */
@@ -21,6 +25,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
 import { Button, cn, Icon, type IconName } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
+import { AskAgentForm } from './AskAgentForm';
 import { ClassChips, type ClassChipsProps } from './ClassChips';
 import { DesignEditor, type DesignEditorProps } from './DesignEditor';
 import { PANELS } from '../../lib/panels';
@@ -31,6 +36,7 @@ import { textStyleFor, textStyleLabel, variablesForColour, type DesignStyles } f
 import { IMAGE_ACCEPT } from './designInsert';
 import { ARRANGE_LABELS, ARRANGE_OPS, type ArrangeOp } from './arrangeModel';
 import type { ArrangeProps } from './useCanvas';
+import { editWords, refusalText, type EditGroup, type PendingEdit } from './designEdits';
 
 /** Where the Select tool can step from the selection (`up` takes `levels`, for the breadcrumb). */
 export type SelectNav = 'parent' | 'child' | 'next' | 'prev' | 'up';
@@ -47,6 +53,25 @@ export interface DesignPanelProps {
   edit?: DesignPanelEdit;
   /** Several elements selected (Shift+click): Align and Distribute. */
   arrange?: ArrangeProps;
+  /** Variable edits (Styles) not saved yet: their strip in the footer. */
+  vars?: VariablesBarProps;
+}
+
+/** The footer's strip for the Styles tab's variable edits (shown whatever is selected). */
+export interface VariablesBarProps {
+  count: number;
+  /** How many of them are not valid values (Save waits). */
+  invalid: number;
+  saving: boolean;
+  /** Why Save cannot write now. */
+  blocked?: string;
+  /**
+   * The other Design panel changes Save writes too (field, Layers and Insert edits, first, as their
+   * own version: variable edits saved alone would leave them on an older version). 0: only the variables.
+   */
+  alsoSaves: number;
+  onSave: () => void;
+  onDiscard: () => void;
 }
 
 export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fonts' | 'swatches' | 'changed' | 'onReset' | 'onEditText' | 'colourVars'> {
@@ -71,21 +96,121 @@ export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fo
   onRedo: () => void;
   onDiscard: () => void;
   onSave: () => void;
-  onAsk: () => void;
+  /** The artifact the edits are of (Ask the agent names its agent). */
+  artifactId: string;
+  /** Every pending edit (to save and for the agent), grouped by element. */
+  groups: EditGroup[];
+  /** The request Ask the agent starts from. */
+  askText: string;
+  /** The requests it is about (the ones pending now). */
+  askEdits: PendingEdit[];
+  /** Every edit in the pending steps (whether a request shown in the form is still pending). */
+  stepEdits: ReadonlySet<PendingEdit>;
+  /** Send the request (as edited) about `edits` to the agent, or add it to Feedback; resolves whether it went. */
+  onAsk: (text: string, how: 'send' | 'queue', edits: readonly PendingEdit[]) => Promise<boolean>;
+  /** Take one change back (the list's ×). */
+  onRevert: (edit: PendingEdit) => void;
+  /** Select a group's element in the preview. */
+  onPick: (group: EditGroup) => void;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** The pending edits' bar: Undo, Redo, Discard and Save; Ask the agent for the requests. */
+/** "3 to save · 2 for the agent". */
+export function pendingSummary(save: number, ask: number): string {
+  const parts = [save ? `${save} to save` : '', ask ? `${ask} for the agent` : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'No pending changes';
+}
+
+/** The pending changes, by element: click an element to select it, × takes one change back. */
+function PendingList({ edit }: { edit: DesignPanelEdit }) {
+  return (
+    <ul aria-label="Pending changes" className="m-0 p-0 list-none flex flex-col gap-1.5 max-h-[220px] overflow-auto">
+      {edit.groups.map((g) => (
+        <li key={g.key} className="flex flex-col gap-0.5 min-w-0">
+          <button type="button" onClick={() => edit.onPick(g)} title={`Select ${g.selector} on ${g.page}`} className="self-start max-w-full truncate text-left font-mono text-[11.5px] text-link hover:underline rounded-[4px]">
+            {g.page} › {g.selector}
+          </button>
+          <ul className="m-0 p-0 list-none flex flex-col">
+            {g.edits.map((e, i) => {
+              const words = editWords(e);
+              return (
+                <li key={i} className="flex items-start gap-1.5 min-w-0 text-[12px]">
+                  <span className="flex-1 min-w-0 break-words text-ink-2">
+                    {words}
+                    <span className={cn('ml-1.5 text-[11px]', e.writable ? 'text-ink-3' : 'text-warn')}>{e.writable ? 'to save' : 'for the agent'}</span>
+                    {e.refused && <span className="block text-[11px] text-ink-3">Not saved: {refusalText(e.refused)}</span>}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Undo this change: ${words}`}
+                    title="Take this change back"
+                    disabled={edit.pending.saving}
+                    onClick={() => edit.onRevert(e)}
+                    className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded-[4px] text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-50"
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The pending edits' bar: what Save writes and what goes to the agent (the list behind the summary),
+ * Undo, Redo, Discard and Save; Ask the agent shows the request before it goes.
+ */
 function PendingBar({ edit }: { edit: DesignPanelEdit }) {
   const p = edit.pending;
-  if (!p.save && !p.ask && !p.canUndo && !p.canRedo) return null;
+  const [open, setOpen] = useState(false);
+  /** The form's request and the requests it is about, as they were when it opened. */
+  const [asking, setAsking] = useState<{ text: string; edits: PendingEdit[]; n: number } | null>(null);
+  const openAsk = () => setAsking((a) => ({ text: edit.askText, edits: edit.askEdits, n: (a?.n ?? 0) + 1 }));
+  const listId = useId();
+  const any = p.save + p.ask > 0;
+  // What is still pending of the requests in the form, and the requests made since (not in its text).
+  const inForm = asking ? asking.edits.filter((e) => edit.stepEdits.has(e)) : [];
+  const since = asking ? edit.askEdits.filter((e) => !asking.edits.includes(e)).length : 0;
+  // Requests in its text undone or taken back since: the text says more than is pending, so it waits.
+  const withdrawn = asking ? asking.edits.length - inForm.length : 0;
+  const note = withdrawn
+    ? `${withdrawn === 1 ? 'One request in this message was' : `${withdrawn} requests in this message were`} undone or taken back since it opened, so the message no longer matches. Rebuild it to send.`
+    : since
+      ? `${since === 1 ? 'One more request was' : `${since} more requests were`} made since this opened: ${since === 1 ? 'it is' : 'they are'} not in this message and ${since === 1 ? 'stays' : 'stay'} in the list.`
+      : undefined;
+  // Nothing left to ask about (sent, discarded, undone): the form goes.
+  const gone = !!asking && !inForm.length;
+  useEffect(() => {
+    if (gone) setAsking(null);
+  }, [gone]);
+  if (!any && !p.canUndo && !p.canRedo) return null;
   return (
     <div role="group" aria-label="Design panel edits" className="shrink-0 px-3 py-2 border-t border-line flex flex-col gap-2 bg-card">
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="flex-1 min-w-0 text-[12px] text-ink-2" aria-live="polite">
-          {p.save ? `${plural(p.save, 'change')} not saved` : 'No changes to save'}
-        </span>
+        {any ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setOpen(!open)}
+            title={open ? 'Hide the pending changes' : 'Show the pending changes'}
+            className="flex-1 min-w-0 flex items-center gap-1 text-left text-[12px] text-ink-2 hover:text-ink rounded-[4px]"
+          >
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} />
+            <span aria-live="polite" className="truncate">
+              {pendingSummary(p.save, p.ask)}
+            </span>
+          </button>
+        ) : (
+          <span className="flex-1 min-w-0 text-[12px] text-ink-3" aria-live="polite">
+            No pending changes
+          </span>
+        )}
         <Button size={28} variant="ghost" disabled={!p.canUndo || p.saving} onClick={edit.onUndo} title="Undo (Ctrl+Z)">
           Undo
         </Button>
@@ -93,19 +218,67 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
           Redo
         </Button>
       </div>
+      {any && open && (
+        <div id={listId}>
+          <PendingList edit={edit} />
+        </div>
+      )}
+      {asking && inForm.length > 0 && (
+        <AskAgentForm
+          key={asking.n}
+          artifactId={edit.artifactId}
+          initial={asking.text}
+          busy={p.asking}
+          stale={withdrawn > 0}
+          {...(note ? { note, onRebuild: openAsk } : {})}
+          onCancel={() => setAsking(null)}
+          onSend={(text) => void edit.onAsk(text, 'send', inForm).then((ok) => ok && setAsking(null))}
+          onQueue={(text) => void edit.onAsk(text, 'queue', inForm).then((ok) => ok && setAsking(null))}
+        />
+      )}
       <div className="flex items-center gap-1.5 flex-wrap justify-end">
-        {p.ask > 0 && (
-          <Button size={28} disabled={p.asking} onClick={edit.onAsk} title="Send these changes to the agent as a request">
+        {p.ask > 0 && !asking && (
+          <Button size={28} disabled={p.asking} onClick={openAsk} title="Read the request for the agent, then send it or add it to Feedback">
             {p.asking ? 'Asking…' : `Ask the agent (${p.ask})`}
           </Button>
         )}
-        <Button size={28} variant="ghost" disabled={(!p.save && !p.ask) || p.saving} onClick={edit.onDiscard}>
+        <Button size={28} variant="ghost" disabled={!any || p.saving} onClick={edit.onDiscard} title="Discard every pending change (Undo discard in the message brings them back)">
           Discard
         </Button>
-        <Button size={28} variant="primary" disabled={!p.save || p.saving || !!edit.blocked} onClick={edit.onSave} title="Save (Ctrl+S)">
+        <Button size={28} variant="primary" disabled={!p.save || p.saving || !!edit.blocked} onClick={edit.onSave} title={p.save ? `Save ${p.save === 1 ? 'the change' : `the ${p.save} changes`} as one version (Ctrl+S)` : 'Nothing to save: the changes left go to the agent'}>
           {p.saving ? 'Saving…' : 'Save'}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** The variable edits' strip: how many, Discard and Save, whatever is selected. */
+function VariablesBar({ count, invalid, saving, blocked, alsoSaves, onSave, onDiscard }: VariablesBarProps) {
+  const all = alsoSaves > 0;
+  return (
+    <div role="group" aria-label="Variable changes" className="shrink-0 px-3 py-2 border-t border-line flex flex-col gap-1.5 bg-card">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <span className="flex-1 min-w-0 text-[12px] text-ink-2" aria-live="polite">
+          {plural(count, 'variable change')}
+          {invalid > 0 ? ` (${invalid} not valid yet)` : ''}
+        </span>
+        <Button size={28} variant="ghost" disabled={saving} onClick={onDiscard} aria-label="Discard variable changes">
+          Discard
+        </Button>
+        <Button
+          size={28}
+          variant="primary"
+          disabled={saving || invalid > 0 || !!blocked}
+          onClick={onSave}
+          aria-label={all ? 'Save all Design panel changes' : 'Save variable changes'}
+          title={blocked ?? (all ? `Saves the ${plural(alsoSaves, 'other change')} below as one version, then the variable changes as another` : 'Save writes every file that declares them, as one version')}
+        >
+          {saving ? 'Saving…' : all ? 'Save all' : 'Save'}
+        </Button>
+      </div>
+      {all && !blocked && <span className="text-[11.5px] text-ink-3">Save all also saves the {plural(alsoSaves, 'other change')} below, first.</span>}
+      {blocked && <span className="text-[11.5px] text-ink-3">{blocked}</span>}
     </div>
   );
 }
@@ -374,7 +547,7 @@ const MEASURE_SIDES = [
   ['left', 'Left'],
 ] as const;
 
-export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange }: DesignPanelProps) {
+export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange, vars }: DesignPanelProps) {
   const headingId = useId();
   const hintId = useId();
 
@@ -427,7 +600,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
       {!sel ? (
         <div className="flex-1 min-h-0 overflow-auto">
           <p className="m-0 px-3 pt-3 pb-2 text-[12.5px] text-ink-3 leading-[1.5] border-b border-line">
-            Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them.
+            Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them; Esc or a click on the empty page clears it.
           </p>
           {stylesTab && (
             <div role="region" aria-label="Styles">
@@ -483,7 +656,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
               </span>
             )}
             <span id={hintId} className="sr-only">
-              Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape stops selecting.
+              Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape clears the selection; Escape again stops selecting.
             </span>
           </div>
 
@@ -606,6 +779,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
 
         </div>
       )}
+      {vars && vars.count > 0 && <VariablesBar {...vars} />}
       {edit && <PendingBar edit={edit} />}
       <div className="shrink-0 p-3 border-t border-line flex flex-wrap gap-2">
         <Button size={28} icon="copy" disabled={!sel} onClick={() => void copy('css')}>

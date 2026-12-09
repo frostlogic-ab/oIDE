@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { Marked, type Tokens } from 'marked';
 import { isCardImagePath } from '@oide/protocol';
+import { addColourSwatches } from './colourSwatches';
 
 /** Removes a leading `---` front-matter block (and a BOM) from Markdown. */
 export function stripFrontMatter(md: string): string {
@@ -40,11 +41,13 @@ function cardImageMarked(images: Readonly<Record<string, string>>): Marked {
 /**
  * Markdown documents (doc artifacts, Markdown files in the Files editor): GFM without front matter,
  * sanitised with DOMPurify. The result is safe for `innerHTML`; the CSP still blocks remote content.
+ * Colour values then get a swatch beside them (colourSwatches.ts; its only style is a parsed hex).
  * `images`: a card description's images by path (data: URLs), see `cardImageMarked`.
  */
 export function renderMarkdown(source: string, opts: { images?: Readonly<Record<string, string>> } = {}): string {
   const parser = opts.images ? cardImageMarked(opts.images) : md;
   const html = parser.parse(stripFrontMatter(source), { async: false }) as string;
   // DOMPurify keeps data: URLs on <img> (a card image) and nowhere else.
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] });
+  const clean = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] });
+  return addColourSwatches(clean);
 }
