@@ -86,11 +86,6 @@ export function sizeLabel(width: number): string {
   return CANVAS_SIZES.find((s) => s.width === width)?.label ?? `${width} px`;
 }
 
-/** The Preview size a width matches (custom widths open at Fit). */
-export function previewSizeOf(width: number): 'desktop' | 'tablet' | 'mobile' | 'fit' {
-  return CANVAS_SIZES.find((s) => s.width === width)?.value ?? 'fit';
-}
-
 /** A frame's height: its device's, or for a custom width the nearest device class's. */
 export function frameHeight(width: number): number {
   const named = CANVAS_SIZES.find((s) => s.width === width);

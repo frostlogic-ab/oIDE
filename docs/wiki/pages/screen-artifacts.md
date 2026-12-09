@@ -191,13 +191,22 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   more have light zebra rows. Inline code outside tables wraps anywhere if it must; fenced code keeps
   its lines and scrolls (`artifacts.css`). On Preview of a
   design (not docs, whiteboards, boards or extension types) a **Size** switch, the same radio group:
-  **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, then the
-  width the page is laid out at ("390 px"; at Fit the pane's width). A fixed size renders the
+  **Fit** (the pane's width, as before), **Desktop 1440**, **Tablet 768**, **Mobile 390**, **Custom**
+  (a field: a width, "1440", or width × height, "375×667" or "375x667", each 240-2560 px; Enter or
+  leaving the field sets it, Esc puts it back, anything else is marked invalid and not used; 1280 until
+  typed), then **Landscape** (a toggle, `aria-pressed`, off at Fit: the device turned, the page laid
+  out at its height: Mobile 844, Tablet 1024, Desktop 900, Custom its height or, with none typed, the
+  nearest device class's as a Canvas frame's), then the width the page is laid out at ("390 px"; at
+  Fit the pane's width). **Shortcuts** (rebindable, not while typing): **0** Fit, **1** Desktop, **2**
+  Tablet, **3** Mobile, **4** Custom, **Shift+R** Landscape (`artifacts.sizeFit` … `artifacts.sizeLandscape`),
+  on a design's Preview and in Compare. A fixed size renders the
   `DesignFrame` (`Preview.tsx`) at that CSS width and the pane's height, centred; when the pane is
   narrower it is scaled down with a CSS transform (never wider than the pane, its CSS height grown
   so it still fills the pane) and a "Scaled to 62%" note shows (`frameFit` in `model.ts`). The
-  choice is remembered per artifact while oIDE runs (`feedbackStore.ts` `size`, Fit at first), so
-  it survives Code and back; each change reports `artifact_preview_size`. Code is the
+  choice (size, Custom width and height, Landscape) is kept per artifact on this computer like the
+  Canvas layout (`previewSizeStore.ts`, localStorage `oide.design.previewSize`, parsed field by field
+  on read, at most 200 designs; Fit at first), so it survives Code and back and a restart; each change
+  reports `artifact_preview_size`. Code is the
   Monaco editor as before (Save, Ctrl/Cmd+S, dirty tracking, conflict banners); Preview renders a
   doc's draft live, and a design's unsaved edits live too (below: a moment after typing stops, no Save). A doc or design opens on the last choice of
   Preview or Code (in memory, `feedbackStore.ts`, Preview at first), on Code when unsaved edits come
@@ -447,8 +456,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     (`artifacts.previewUrl { id, version }`, [ADR 0048](../../adr/0048-serve-past-artifact-versions-read-only.md)),
     so React and multi-file versions render as they looked. Labels say who wrote each ("From v3 · edited
     by you", "To v5 · Retry policy agent", `versionShortLabel`). The page is laid out at the Preview's
-    **Size** (the switch on the Preview toolbar; Fit by default); the frames never ask "Allow this site?" (the Preview does).
-    **Layout: Side by side | Overlay | Opacity | Difference.** Overlay stacks the two in one box, From left of a draggable
+    **Size**, and the same Size switch (with Custom, Landscape and the shortcuts) sits in Visual's
+    toolbar after Layout, so a size is picked without leaving Compare; the frames never ask "Allow this site?" (the Preview does).
+    **Layout: Side by side | Overlay | Opacity | Difference**, remembered for every design across restarts
+    (`previewSizeStore.ts`, localStorage `oide.design.compareLayout`). Overlay stacks the two in one box, From left of a draggable
     divider (`role="slider"`, "Overlay divider") and To right of it; with the divider focused ← / →
     move it by 5%, Home / End to the edges. **Opacity** (onion skin) draws To over From at the **To
     opacity** slider's value (50% at first). **Difference** draws To over From with
@@ -530,11 +541,37 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   Alt held while applying sets all four (the `margin` / `padding` shorthand). **Text** (font family with
   the page's fonts and system stacks in a datalist, size, weight, line height, letter spacing, align,
   colour; double-click the text in the preview to edit it in place: Enter or a click away commits, Esc
-  cancels). **Fill** (system colour picker, hex, opacity %, the page's colours as swatches, Remove),
-  **Stroke** (width, style, colour), **Radius** (one value, or per corner with the link toggle),
-  **Effects** (box shadow), **Opacity** (%). Colour fields name the variables that hold their colour.
+  cancels; for a text-only element **Edit text** or **F2**, in the panel or the preview, does the same
+  from the keyboard: the panel posts `oide-edit-text` and focuses the frame). **Fill** (system colour
+  picker, hex, opacity %, the page's colours as swatches, Remove), **Stroke** (width, style, colour),
+  **Radius** (one value, or per corner with the link toggle), **Effects** (box shadow), **Opacity**
+  (%). Colour fields (Text, Fill and Stroke) name the variables that hold their colour and offer the
+  design's colour variables (from Styles) as swatches that write `var(--name)`.
   Number fields: arrow keys step 1 (Shift: 10), Enter or leaving applies, Esc puts the value back, and
   dragging on the label scrubs (a live preview while dragging, one edit on release).
+- **Changed fields**: a field whose property has a pending edit on the selection gets an accent dot
+  before it (Spacing: the side's field is outlined and a "Changed:" row lists the sides). The dot is a
+  button, "Font size: changed. Reset to the page's value": it puts that field alone back (a step with a
+  `reset` edit: the property is the page's own again and Save drops every edit of it; Undo brings the
+  value back), without undoing the edits made after it. A style edit made before a **Duplicate** of
+  the element stays (the copy was made with it, as the preview shows) and Save then takes the
+  declaration off the original. Unsaved changes count only what Save would
+  write (`hasDesignEdits` reads the effective edits): resetting every changed field leaves the design
+  clean (Code editable, nothing to save), and Undo makes it unsaved again.
+- **Refused values**: a typed value main would refuse (`; { } < >`, `url(`, `!important`) or the
+  browser cannot use for that property (`CSS.supports`: `wide` as a width) is not applied; the field
+  shows its last good value again and says why under it, naming the rule ("Use a length like 24px,
+  1.5rem or 50%."). Typing the same text again is checked again.
+- **Several selected** (Shift+click): the Align and distribute section says **Fields edit all N**: a
+  change in the style fields (Layout to Opacity), or its Reset, is made on every selected element in
+  one step. The fields and their changed marks show the last one selected; Edit text, classes, the
+  image and Make a block change it only.
+- **Source**: under the selector, where the element is written: `App.jsx:12:5`, or `index.html:14` (the
+  line counted in the saved entry page; another page shows its file only). **Show in Code** opens Code
+  on that file with the cursor at the element (an HTML start-tag offset, or the JSX line and column);
+  it is off, with the reason, while Code has unsaved edits of that page (the line is the saved one).
+  **F2** from the panel (not while typing in a field) or the preview edits the text; a Canvas frame
+  never edits text in place.
 - **Live**: each change is a step of pending edits (`designEdits.ts`, kept per artifact in
   `draftStore.ts` `design` with the version it was made on) and an `oide-apply-style` to the frame (by
   the element's `data-oide-src`, else its selector), which sets inline styles and reports the
@@ -597,7 +634,8 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   The Styles tab's Ask the agent (Make a variable in a Tailwind design) is the same form.
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
   restored (Undo discard), reverted (the list's ×), refused (Save could not write it), via_agent,
-  queued (Add to Feedback); `count` bucket; no values; [telemetry.md](telemetry.md)).
+  queued (Add to Feedback); `count` bucket; no values) and `design_field_action` (`reset`, `refused`,
+  `show_in_code`, `edit_text`, `use_variable`; [telemetry.md](telemetry.md)).
 
 ### Layers panel
 
@@ -911,7 +949,7 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
 - **Add frame** (a dialog): Page (the design's pages) and Size (Desktop 1440, Tablet 768, Mobile 390,
   or Custom width, 240-2560 px); the frame goes right of the others, and the view zooms to fit when it
   lands off screen. Disabled at 12, with the reason. Each label's eye button (shown on hover or focus, with the ×; or a **double-click** on
-  the label) opens that page at that size in **Preview** (a custom width opens at Fit; the toolbar then
+  the label) opens that page at that size in **Preview** (a custom width opens at Custom with that width, portrait; the toolbar then
   shows the page and "Show index.html" to go back to the entry). Its **⋯ menu** sets the size
   (Desktop 1440, Tablet 768, Mobile 390, "Current" on the one it has, or **Custom width…**, a dialog),
   **Show full page height** / **Show device height**, **Duplicate frame** (a copy right of the frames on
@@ -1583,7 +1621,13 @@ composer; designs only). `model.test.ts` covers `variantsOf`, `promotePlan`, `re
 keys and Home (and is remembered), hide / show the panel; the Size switch (Mobile sets the frame to
 390px and reports `artifact_preview_size`, a narrow pane scales it and says so, the choice survives
 Code and back, the arrow keys move it, a pick in a scaled frame places the form on the element and
-the pin records 390; no Size for docs); History on a design: a conversation's Compare opens Visual
+the pin records 390; Custom 1440 then 375×667 and Landscape lay the page out at 667, an invalid
+size is marked and not used, the choice is in localStorage and a fresh store reads it back; the
+shortcuts 0-4 and Shift+R, not while typing; a 1000px Canvas frame opens in Preview at Custom 1000, a
+Mobile one at Mobile; no Size for docs). `Editors.test.tsx` › Compare: Visual: the Size switch in
+Compare's toolbar resizes both frames (and Landscape) without leaving Compare, none in Code; Overlay
+is remembered across Code and back and in localStorage. `model.test.ts`: `parsePreviewDims`,
+`previewSizeWidth` (landscape), `sizingForWidth`, `parsePreviewSizing`. History on a design: a conversation's Compare opens Visual
 on that conversation's versions (`__oide/v/3/…`, `__oide/v/4/…`), reports `artifact_compare_opened`
 (`visual`, then `code` on the switch), and another row's Compare opens Visual again; starting the agent (intro, mode and model
 picked, `artifacts.startAgent` with text, mode and model, the panel switching to the agent,

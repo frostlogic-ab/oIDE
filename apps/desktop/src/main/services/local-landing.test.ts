@@ -247,6 +247,8 @@ async function setup(opts: Opts = {}) {
       mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
       mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
       push: (projectId) => git.pushMain(projectId),
+      fastForward: (projectId, base, sha) => git.fastForwardMain(projectId, base, sha),
+      mainHead: (projectId) => git.mainHead(projectId),
       revert: (projectId, sha, push) => git.revertLocalMerge(projectId, sha, push),
     },
     reverify: async (id) => {
@@ -298,6 +300,22 @@ async function conflictOnA1(t: Awaited<ReturnType<typeof setup>>, id: string): P
   const a = t.live.get(id)!;
   t.live.set(id, { ...a, verification: { ...a.verification!, fingerprint: (await worktreeFingerprint(wt)).slice(0, 100) } } as AgentSummary);
   return wt;
+}
+
+/**
+ * Another clone pushes a commit to origin (CI, a release PR), and the main checkout's fetch sees it: main is
+ * behind its upstream. Returns the pushed commit.
+ */
+function pushFromElsewhere(t: Awaited<ReturnType<typeof setup>>): string {
+  const other = join(t.root, 'other');
+  run(t.root, 'clone', '-q', t.bare, other);
+  configure(other);
+  writeFileSync(join(other, 'release.txt'), 'released\n');
+  run(other, 'add', '-A');
+  run(other, 'commit', '-q', '-m', 'release');
+  run(other, 'push', '-q', 'origin', 'main');
+  run(t.main, 'fetch', '-q', 'origin');
+  return run(other, 'rev-parse', 'HEAD').trim();
 }
 
 describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, () => {
@@ -596,6 +614,55 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.dispose();
   });
 
+  it('acceptance: with push on, a main that is only behind its upstream is fast-forwarded, then the Verified work merges and is pushed, with no click', async () => {
+    const t = await setup({ push: true });
+    const release = pushFromElsewhere(t);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['fast_forwarded', 'pushed', 'pushed']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a2']);
+    expect(t.notices[0]).toEqual({ level: 'info', message: 'Pulled origin/main into main (fast-forward) so Verified work can land.' });
+    // Fast-forwarded (no merge commit of its own), and both agents' checks ran on a tree with the release in it.
+    expect(run(t.main, 'merge-base', '--is-ancestor', release, 'HEAD')).toBe('');
+    expect(t.mainLog()).not.toContain("Merge remote-tracking branch 'origin/main'");
+    expect(existsSync(join(t.main, 'release.txt'))).toBe(true);
+    expect(t.onOrigin('a1.txt')).toBe('a1 work\n');
+    expect(t.onOrigin('a2.txt')).toBe('a2 work\n');
+    expect(t.onOrigin('release.txt')).toBe('released\n');
+    expect(run(t.main, 'status', '--porcelain')).toBe('');
+    await t.dispose();
+  });
+
+  it('a main that is behind and ahead (diverged) is not fast-forwarded: the queue holds as before', async () => {
+    const t = await setup({ push: true });
+    writeFileSync(join(t.main, 'mine.txt'), 'mine\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'my own commit');
+    const head = run(t.main, 'rev-parse', 'HEAD');
+    pushFromElsewhere(t);
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.tracked).toEqual([]);
+    expect(['main_ahead', 'main_behind']).toContain(t.landing.status().projects[0]?.holding);
+    expect(run(t.main, 'rev-parse', 'HEAD')).toBe(head);
+    expect(existsSync(join(t.main, 'release.txt'))).toBe(false);
+    await t.dispose();
+  });
+
+  it('a main that is behind with an untracked file is not fast-forwarded: the hold is main_dirty', async () => {
+    const t = await setup({ push: true });
+    const head = run(t.main, 'rev-parse', 'HEAD');
+    pushFromElsewhere(t);
+    writeFileSync(join(t.main, 'scratch.txt'), 'mine\n');
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.tracked).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', holdingDetail: { files: ['scratch.txt'] } });
+    expect(run(t.main, 'rev-parse', 'HEAD')).toBe(head);
+    await t.dispose();
+  });
+
   it('a project without accepted checks holds: "checks pass" would mean nothing', async () => {
     const t = await setup({ hasChecks: false });
     const before = t.mainLog();
@@ -833,7 +900,9 @@ describe('baseBranchOf', () => {
  * no work is ever merged (`verified` never matches, so an open queue just ends the hold).
  */
 describe('LocalLandingService holds explain themselves', () => {
-  function stub() {
+  function stub(
+    over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean } = {},
+  ) {
     let now = 1_000_000;
     let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } };
     let agents: AgentSummary[] = [
@@ -848,17 +917,18 @@ describe('LocalLandingService holds explain themselves', () => {
         verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: 2 },
       } as AgentSummary,
     ];
-    const settings = { agents: { landing: { mode: { p1: 'merge_main' }, localMerge: { p1: { push: false } } } } } as unknown as Settings;
+    const settings = { agents: { landing: { mode: { p1: 'merge_main' }, localMerge: { p1: { push: over.push ?? false } } } } } as unknown as Settings;
     const logs: Array<{ msg: string; data: Record<string, unknown> }> = [];
     const notices: Array<{ level: string; message: string; showChanges?: { projectId: string } }> = [];
     const held: Array<{ reason?: string; queued?: number }> = [];
+    const tracked: LocalLandingOutcome[] = [];
     const landing = new LocalLandingService({
       settings: () => settings,
       kv: { get: () => undefined, set: () => {} },
       project: (id) => (id === 'p1' ? { path: '/p1', trusted: true, name: 'Proj' } : undefined),
       agents: () => agents,
       agent: (id) => agents.find((a) => a.id === id),
-      verified: async () => undefined,
+      verified: over.verified ?? (async () => undefined),
       needsPerson: async () => false,
       cardClosed: async () => false,
       hasChecks: async () => true,
@@ -870,14 +940,16 @@ describe('LocalLandingService holds explain themselves', () => {
         mergeIntoMain: async () => ({ ok: false, conflicts: [] }),
         push: async () => {},
         revert: async () => ({ sha: '', pushed: false }),
+        ...over.git,
       },
-      reverify: async () => false,
+      reverify: over.reverify ?? (async () => false),
       gateActive: () => false,
       isChanged: () => false,
       emit: () => {},
       notify: (n) => void notices.push(n),
       track: (o, extra) => {
         if (o === 'held') held.push({ reason: extra?.reason, queued: extra?.queued });
+        else tracked.push(o);
       },
       log: { debug: () => {}, info: (msg: unknown, data: unknown) => void logs.push({ msg: String(msg), data: data as Record<string, unknown> }), warn: () => {} },
       now: () => now,
@@ -888,6 +960,7 @@ describe('LocalLandingService holds explain themselves', () => {
       logs,
       notices,
       held,
+      tracked,
       advance: (ms: number) => void (now += ms),
       setCheck: (c: typeof check) => void (check = c),
       setAgents: (list: AgentSummary[]) => void (agents = list),
@@ -972,5 +1045,213 @@ describe('LocalLandingService holds explain themselves', () => {
       expect(s.logs.at(-1)?.msg).toBe('Landing hold ended');
     });
     expect(s.notices).toEqual([]);
+  });
+
+  // ------------------------------------------------------------ holds oIDE clears on its own (2026-12-09)
+
+  const H1 = '1'.repeat(40);
+  const H2 = '2'.repeat(40);
+  const M1 = 'a'.repeat(40);
+
+  /** a1 is the verified work (`fp`, the stub's own); main is clean at `head`; `mergeIntoMain` does what `merge` says. */
+  function retryStub(merge: () => Promise<{ ok: boolean; conflicts: string[]; sha?: string }>) {
+    let head = H1;
+    const calls = { merge: 0 };
+    const s = stub({
+      verified: async () => 'fp',
+      git: {
+        mainCheck: async () => ({ ok: true, head }),
+        mainHead: async () => head,
+        mergeIntoMain: async (_id, beforeMerge) => {
+          calls.merge++;
+          if (!(await beforeMerge())) throw new Error('changed');
+          const r = await merge();
+          if (r.ok) s.setAgents([]);
+          return r;
+        },
+      },
+    });
+    return { ...s, calls, moveMain: (h: string) => void (head = h) };
+  }
+
+  it('a merge git refused for a reason that clears (index.lock) is tried again after the backoff, with no change of fingerprint', async () => {
+    let fail = true;
+    const s = retryStub(async () => {
+      if (fail) {
+        fail = false;
+        throw new Error('fatal: Unable to create .git/index.lock: File exists.');
+      }
+      return { ok: true, conflicts: [], sha: M1 };
+    });
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(1);
+    // Not said (it will be tried again), only logged; nothing tried again at once.
+    expect(s.notices).toEqual([]);
+    expect(s.logs.map((l) => l.msg)).toContain('Landing will try again');
+    await s.landing.evaluate();
+    s.advance(10 * 60_000);
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(1);
+    s.advance(5 * 60_000);
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(2);
+    expect(s.tracked).toEqual(['retried', 'merged']);
+    expect(s.notices.map((n) => n.message)).toEqual(['Merged Agent a1 into main (verified).']);
+  });
+
+  it('work skipped for a reason that clears is tried again as soon as main’s HEAD moves', async () => {
+    let fail = true;
+    const s = retryStub(async () => {
+      if (fail) {
+        fail = false;
+        throw new Error('EBUSY: resource busy or locked');
+      }
+      return { ok: true, conflicts: [], sha: M1 };
+    });
+    await s.landing.evaluate();
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(1);
+    // A person pulled, or other work landed: main moved.
+    s.moveMain(H2);
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(2);
+    expect(s.tracked).toEqual(['retried', 'merged']);
+  });
+
+  it('after 3 tries it stops and says so once', async () => {
+    const s = retryStub(async () => {
+      throw new Error('fatal: Unable to create .git/index.lock: File exists.');
+    });
+    for (let i = 0; i < 6; i++) {
+      await s.landing.evaluate();
+      s.advance(16 * 60_000);
+    }
+    s.moveMain(H2);
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(3);
+    expect(s.tracked).toEqual(['retried', 'retried', 'failed']);
+    expect(s.notices).toEqual([
+      {
+        level: 'warning',
+        agentId: 'a1',
+        message: 'oIDE tried 3 times to land Agent a1 and stopped: git could not merge it into main: fatal: Unable to create .git/index.lock: File exists. Merge it from Review.',
+      },
+    ]);
+    // Not in the queue any more.
+    expect(s.landing.status().projects[0]?.queued).toEqual([]);
+  });
+
+  it('conflicts are not tried again: the agent stays skipped until its work changes', async () => {
+    const s = retryStub(async () => ({ ok: false, conflicts: ['a.ts'] }));
+    await s.landing.evaluate();
+    s.advance(60 * 60_000);
+    s.moveMain(H2);
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(1);
+    expect(s.tracked).toEqual(['conflicts']);
+  });
+
+  it('main only behind its upstream is fast-forwarded once per upstream sha, never in a loop', async () => {
+    let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_behind', ff: { sha: H1, upstream: 'origin/main' } };
+    const ff: string[] = [];
+    const s = stub({
+      push: true,
+      git: {
+        mainCheck: async () => check,
+        // Something changed between the look and the fast-forward: nothing done.
+        fastForward: async (_p, _b, sha) => {
+          ff.push(sha);
+          return false;
+        },
+      },
+    });
+    for (let i = 0; i < 3; i++) await s.landing.evaluate();
+    expect(ff).toEqual([H1]);
+    expect(s.landing.status().projects[0]?.holding).toBe('main_behind');
+    expect(s.tracked).toEqual([]);
+    // The upstream moved again: one more try, for that sha.
+    check = { ok: false, hold: 'main_behind', ff: { sha: H2, upstream: 'origin/main' } };
+    await s.landing.evaluate();
+    await s.landing.evaluate();
+    expect(ff).toEqual([H1, H2]);
+    // Diverged (no `ff`), or "and push" off: never.
+    check = { ok: false, hold: 'main_behind' };
+    await s.landing.evaluate();
+    expect(ff).toEqual([H1, H2]);
+  });
+
+  /**
+   * The gate does not start again with main merged in (`reverify` says no while `gate` is false). Main merged into
+   * the branch moves its fingerprint off the verified one, as a real merge commit does; `branchHas` is true for
+   * the last main merged in.
+   */
+  function gateStub() {
+    let head = H1;
+    let mergedIn: string | undefined;
+    let gate = false;
+    const calls = { mergeMainIn: [] as string[], reverify: 0, merge: 0 };
+    const s = stub({
+      verified: async () => (mergedIn ? undefined : 'fp'),
+      reverify: async () => {
+        calls.reverify++;
+        return gate;
+      },
+      git: {
+        mainCheck: async () => ({ ok: true, head }),
+        mainHead: async () => head,
+        branchHas: async (_id, sha) => sha === mergedIn,
+        mergeMainIn: async (_id, _base, sha) => {
+          calls.mergeMainIn.push(sha);
+          mergedIn = sha;
+          return { ok: true, conflicts: [], merged: true };
+        },
+        mergeIntoMain: async () => {
+          calls.merge++;
+          return { ok: false, conflicts: [] };
+        },
+      },
+    });
+    return { ...s, calls, moveMain: (h: string) => void (head = h), gateStarts: () => void (gate = true), status: () => s.landing.status().projects[0] };
+  }
+
+  it('a gate that did not start again is asked again once main moves: main as it is now is merged in first', async () => {
+    const s = gateStub();
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1], reverify: 1, merge: 0 });
+    expect(s.notices).toEqual([]);
+    await s.landing.evaluate();
+    expect(s.calls.reverify).toBe(1);
+    // Other work landed: main moved, so the branch (with H1 in it) no longer has main. Merged in again, gate asked.
+    s.moveMain(H2);
+    s.gateStarts();
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 2, merge: 0 });
+    expect(s.tracked).toEqual(['retried']);
+    expect(s.status()?.current).toEqual({ agentId: 'a1', step: 'checking' });
+    // Never merged into main on a tree the gate has not seen.
+    expect(s.calls.merge).toBe(0);
+  });
+
+  it('a gate that never starts again is tried 3 times (main moving or not), then said once', async () => {
+    const s = gateStub();
+    await s.landing.evaluate();
+    // Main moves: the second try merges it in and asks the gate.
+    s.moveMain(H2);
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 2, merge: 0 });
+    // The backoff: main as it was, already in the branch, so only the gate is asked.
+    s.advance(16 * 60_000);
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 3, merge: 0 });
+    expect(s.tracked).toEqual(['retried', 'retried', 'failed']);
+    expect(s.notices).toEqual([
+      { level: 'warning', agentId: 'a1', message: 'oIDE tried 3 times to land Agent a1 and stopped: its checks did not start again with main merged in. Merge it from Review.' },
+    ]);
+    // Stopped: neither time nor main moving tries it again.
+    s.advance(60 * 60_000);
+    s.moveMain('3'.repeat(40));
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 3, merge: 0 });
+    expect(s.notices).toHaveLength(1);
   });
 });

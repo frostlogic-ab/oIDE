@@ -34,6 +34,11 @@ export interface SourceEditorProps {
   onChange: (value: string) => void;
   onSave: () => void;
   readOnly?: boolean;
+  /**
+   * Put the cursor there, in view, and focus the editor (Design panel › Show in Code): a 1-based line
+   * and column, or a text offset. A new object each time asks again.
+   */
+  reveal?: { line: number; column: number } | { offset: number } | null;
 }
 
 export default function SourceEditor({
@@ -43,6 +48,7 @@ export default function SourceEditor({
   onChange,
   onSave,
   readOnly,
+  reveal,
 }: SourceEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -121,6 +127,17 @@ export default function SourceEditor({
       syncing.current = false;
     }
   }, [value, state]);
+
+  // Show in Code: once the editor is ready and has the text.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!reveal || !editor || !model) return;
+    const at = 'offset' in reveal ? model.getPositionAt(reveal.offset) : { lineNumber: Math.min(reveal.line, model.getLineCount()), column: reveal.column };
+    editor.setPosition(at);
+    editor.revealPositionInCenter(at);
+    editor.focus();
+  }, [reveal, state]);
 
   return (
     <div

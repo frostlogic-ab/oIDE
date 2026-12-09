@@ -55,6 +55,10 @@ import {
   nextPinNumber,
   pinWhere,
   previewSizeWidth,
+  parsePreviewDims,
+  parsePreviewSizing,
+  formatPreviewDims,
+  sizingForWidth,
   snippet,
   type FeedbackPin,
   authorLabel,
@@ -445,6 +449,39 @@ describe('point and comment', () => {
     const fit = buildFeedbackMessage({ title: 'T', version: 2, pins: [pin(1, at)] });
     expect(fit).toContain('1. index.html › `main > h2` ("Pricing"): Comment 1');
     expect(fit).not.toContain('(at ');
+  });
+
+  it('reads a Custom size: a width, or width × height, each 240 to 2560', () => {
+    expect(parsePreviewDims('1440')).toEqual({ w: 1440 });
+    expect(parsePreviewDims(' 375×667 ')).toEqual({ w: 375, h: 667 });
+    expect(parsePreviewDims('375x667')).toEqual({ w: 375, h: 667 });
+    expect(parsePreviewDims('375 X 667 px')).toEqual({ w: 375, h: 667 });
+    for (const bad of ['', 'wide', '100', '3000', '375×99999', '375×', '-375', '37.5']) expect(parsePreviewDims(bad)).toBeNull();
+    expect(formatPreviewDims({ w: 375, h: 667 })).toBe('375×667');
+    expect(formatPreviewDims({ w: 1440 })).toBe('1440');
+  });
+
+  it('lays a size out at its width, or in landscape at its height', () => {
+    expect(previewSizeWidth({ size: 'fit', landscape: true })).toBeUndefined();
+    expect(previewSizeWidth({ size: 'mobile' })).toBe(390);
+    expect(previewSizeWidth({ size: 'mobile', landscape: true })).toBe(844);
+    expect(previewSizeWidth({ size: 'desktop', landscape: true })).toBe(900);
+    expect(previewSizeWidth({ size: 'custom', custom: { w: 375, h: 667 }, landscape: true })).toBe(667);
+    // No height given: the nearest device class's (as a Canvas frame's).
+    expect(previewSizeWidth({ size: 'custom', custom: { w: 1440 }, landscape: true })).toBe(900);
+    expect(previewSizeWidth({ size: 'custom' })).toBe(1280);
+  });
+
+  it('opens a Canvas frame in Preview at its named size, else Custom at its width', () => {
+    expect(sizingForWidth(390)).toEqual({ size: 'mobile' });
+    expect(sizingForWidth(1000)).toEqual({ size: 'custom', custom: { w: 1000 } });
+  });
+
+  it('reads a stored size field by field', () => {
+    expect(parsePreviewSizing({ size: 'custom', custom: { w: 375, h: 667 }, landscape: true })).toEqual({ size: 'custom', custom: { w: 375, h: 667 }, landscape: true });
+    expect(parsePreviewSizing({ size: 'tablet', custom: { w: 9, h: 'x' }, landscape: 'yes' })).toEqual({ size: 'tablet' });
+    expect(parsePreviewSizing({ size: 'custom', custom: { w: 800, h: 5 } })).toEqual({ size: 'custom', custom: { w: 800 } });
+    for (const bad of [null, 'mobile', [], { size: 'watch' }]) expect(parsePreviewSizing(bad)).toBeUndefined();
   });
 
   it('fits a fixed preview size into the pane: centred, scaled down when narrower, never wider', () => {

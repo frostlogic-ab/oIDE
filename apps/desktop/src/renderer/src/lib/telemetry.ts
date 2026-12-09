@@ -151,10 +151,13 @@ export function trackDesignCheck(counts: Record<DesignCheckRule, number>, trunca
   });
 }
 
-/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile). Never the artifact. */
-export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'mobile'): void {
+/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile, Custom; Landscape), where and how. Never the artifact or the width. */
+export function trackArtifactPreviewSize(
+  size: 'fit' | 'desktop' | 'tablet' | 'mobile' | 'custom',
+  opts: { landscape: boolean; where: 'preview' | 'compare' | 'canvas'; via: 'click' | 'key' },
+): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'artifact_preview_size', props: { size } });
+  send({ type: 'event', name: 'artifact_preview_size', props: { size, landscape: opts.landscape, where: opts.where, via: opts.via } });
 }
 
 /** A heading picked in a doc Preview's Outline: how many headings the doc has. Never the heading or the doc. */
@@ -273,6 +276,15 @@ export function trackDesignEdit(outcome: DesignEditOutcome, sections: Partial<Re
   }
 }
 
+/**
+ * The Design panel's fields: a changed field reset to the page's value, a typed value refused, Show in
+ * Code, Edit text (F2) and a colour variable picked. Never the values, properties, variables or the design.
+ */
+export function trackDesignField(action: 'reset' | 'refused' | 'show_in_code' | 'edit_text' | 'use_variable'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_field_action', props: { action } });
+}
+
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */
 export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_review' | 'done' | 'none', cards: number): void {
   if (!usageOn()) return;
@@ -282,11 +294,11 @@ export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_re
 /** Autopilot readiness opened on a board: from where, and how many of its stations were ready. Never the board. */
 export function trackReadinessOpened(from: 'header' | 'switch' | 'board_settings' | 'menu', ready: number): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(10, Math.round(ready))) } });
+  send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(11, Math.round(ready))) } });
 }
 
 /** A station's action in Autopilot readiness: which station only. */
-export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits'): void {
+export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
 }

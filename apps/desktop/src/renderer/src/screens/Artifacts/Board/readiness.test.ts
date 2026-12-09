@@ -4,6 +4,7 @@ import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { readinessStations, readyCount, reviewingCli, type ReadinessInput, type Station } from './readiness';
 
 let n = 0;
+const NOW = 1_800_000_000_000;
 const newId = (p: string) => `${p}_${++n}`;
 
 function boardWith(cards: Array<{ title: string; column?: string; body?: string }> = []): KanbanBoard {
@@ -27,14 +28,15 @@ const input = (over: Partial<ReadinessInput> = {}): ReadinessInput => ({
   pr: undefined,
   guard: undefined,
   mainCi: { projectId: 'p1', branch: 'main', state: 'green', workflows: [{ name: 'CI', state: 'green' }], holding: false },
+  pool: { usage: [], codex: null, antigravity: null, now: NOW },
   ...over,
 });
 
 const byId = (stations: Station[], id: Station['id']) => stations.find((s) => s.id === id)!;
 
 describe('readinessStations (autopilot.md › Setup)', () => {
-  it('lists the ten stations in order', () => {
-    expect(readinessStations(input()).map((s) => s.name)).toEqual(['Project', 'Board', 'Cards', 'Checks', 'Gate', 'Human paths', 'Landing', 'Merge', 'Main CI', 'Limits']);
+  it('lists the eleven stations in order', () => {
+    expect(readinessStations(input()).map((s) => s.name)).toEqual(['Project', 'Board', 'Cards', 'Checks', 'Gate', 'Human paths', 'Landing', 'Merge', 'Main CI', 'Accounts', 'Limits']);
   });
 
   it('a new trusted project with a default board misses only its checks; landing and merge are off, not errors', () => {
@@ -45,7 +47,7 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(byId(s, 'merge')).toMatchObject({ state: 'off', text: 'Off: you merge by hand' });
     expect(byId(s, 'gate')).toMatchObject({ state: 'ready', detail: 'Reviewer off: you review the work yourself' });
     expect(byId(s, 'board').text).toBe("Queue: Approved · Done: Shipped, Won't do");
-    expect(readyCount(s)).toEqual({ ready: 9, total: 10 });
+    expect(readyCount(s)).toEqual({ ready: 10, total: 11 });
   });
 
   it('an untrusted project: Trust this project…, and the stations that need trust wait for it', () => {
@@ -216,5 +218,66 @@ describe('reviewingCli', () => {
   it('follows the preference order for Another CLI, skipping the builder', () => {
     expect(reviewingCli('other', 'claude', ['codex', 'claude', 'antigravity'])).toBe('codex');
     expect(reviewingCli('other', 'codex', ['codex', 'antigravity'])).toBe('antigravity');
+  });
+
+  describe('Accounts (the account pool)', () => {
+    const withPool = (over: { accounts?: Partial<Settings['accounts']>; autopilot?: Partial<Settings['agents']['autopilot']>; defaultProvider?: Settings['spawn']['defaultProvider'] } = {}): Settings => {
+      const st = fresh();
+      return {
+        ...st,
+        spawn: { ...st.spawn, ...(over.defaultProvider ? { defaultProvider: over.defaultProvider } : {}) },
+        accounts: { ...st.accounts, ...over.accounts },
+        agents: { ...st.agents, autopilot: { ...st.agents.autopilot, ...over.autopilot } },
+      };
+    };
+    const two = { list: [{ id: 'acc-work', label: 'Work' }, { id: 'acc-home', label: 'Personal' }], spawnDefault: 'acc-work' } as Partial<Settings['accounts']>;
+    const cli = (found: boolean, signedIn: 'yes' | 'no' | 'unknown' = 'yes', usage?: Array<{ usedPercent: number }>) => ({ found, signedIn, inTestedRange: true, features: {}, ...(usage ? { usage } : {}) });
+    const win = (utilization: number) => [{ window: 'five_hour', status: 'allowed', utilization, seenAt: NOW - 1000 }];
+    const usage = (accountId: string, signedIn: 'yes' | 'no' | 'unknown', u?: number) => ({ accountId, label: accountId, signedIn, windows: u === undefined ? [] : win(u), tokensToday: 0 });
+    const accounts = (settings: Settings, pool: Partial<NonNullable<ReadinessInput['pool']>> = {}) => byId(readinessStations(input({ settings, pool: { usage: [], codex: null, antigravity: null, now: NOW, ...pool } })), 'accounts');
+
+    it('one sign-in only: ready, nothing to choose', () => {
+      const s = accounts(fresh(), { codex: cli(false), antigravity: cli(false) });
+      expect(s).toMatchObject({ state: 'ready', text: 'Claude Code · Default: the only sign-in' });
+      expect(s.action).toBeUndefined();
+    });
+
+    it("several sign-ins on Spawn's default: ready, names the default and offers Choose…", () => {
+      expect(accounts(withPool({ accounts: two }))).toMatchObject({ state: 'ready', text: "Spawn's default: Work (Claude Code). 3 sign-ins available", action: { label: 'Choose…', do: { kind: 'accounts' } } });
+      // One account plus Codex is two sign-ins; Spawn's default CLI is Codex.
+      expect(accounts(withPool({ defaultProvider: 'codex' }), { codex: cli(true) })).toMatchObject({ state: 'ready', text: "Spawn's default: Codex. 2 sign-ins available" });
+    });
+
+    it('a pool: the strategy over its members, with each known usage', () => {
+      const settings = withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'claude', account: 'acc-home' }, { provider: 'codex' }] } });
+      const s = accounts(settings, { codex: cli(true, 'yes', [{ usedPercent: 12 }]), usage: [usage('acc-work', 'yes', 0.42), usage('acc-home', 'unknown')] });
+      expect(s).toMatchObject({ state: 'ready', text: 'Round robin over Work, Personal (Claude Code) and Codex', detail: 'Usage: Work 42% · Codex 12%', action: { do: { kind: 'accounts' } } });
+      expect(accounts({ ...settings, agents: { ...settings.agents, autopilot: { ...settings.agents.autopilot, pick: 'least_usage' } } }, { codex: cli(true) }).text).toBe('Least usage over Work, Personal (Claude Code) and Codex');
+    });
+
+    it('missing when every member is signed out', () => {
+      const settings = withPool({ accounts: two, autopilot: { pick: 'least_usage', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'codex' }] } });
+      const s = accounts(settings, { codex: cli(true, 'no'), usage: [usage('acc-work', 'no')] });
+      expect(s).toMatchObject({ state: 'missing', text: 'Every member is signed out: Work (Claude Code) and Codex.', action: { do: { kind: 'accounts' } } });
+      // One member still signed in: ready.
+      expect(accounts(settings, { codex: cli(true, 'yes'), usage: [usage('acc-work', 'no')] }).state).toBe('ready');
+    });
+
+    it('missing when the chosen accounts were removed or the CLIs are no longer found, saying which', () => {
+      const pool = [{ provider: 'claude' as const, account: 'acc-gone' }, { provider: 'claude' as const, account: 'acc-old' }];
+      const removed = accounts(withPool({ autopilot: { pick: 'round_robin', pool } }));
+      expect(removed).toMatchObject({ state: 'missing', text: 'Round robin has no member left: the 2 accounts you chose were removed in Settings › Claude Code › Accounts.' });
+      expect(removed.detail).toContain("falls back to Spawn's default: Default (Claude Code)");
+      const lost = accounts(withPool({ autopilot: { pick: 'least_usage', pool: [{ provider: 'codex' }, { provider: 'antigravity' }] } }), { codex: cli(false), antigravity: null });
+      expect(lost).toMatchObject({ state: 'missing', text: 'Least usage has no member left: Codex and Antigravity are no longer found.' });
+      // Some left: ready, the lost one noted.
+      const partly = accounts(withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'codex' }] } }));
+      expect(partly).toMatchObject({ state: 'ready', text: 'Round robin over Work (Claude Code)', detail: '1 chosen sign-in no longer available, skipped' });
+    });
+
+    it("reads while main hasn't said which CLIs it found", () => {
+      expect(accounts(fresh(), { codex: undefined }).state).toBe('loading');
+      expect(byId(readinessStations(input({ pool: undefined })), 'accounts').state).toBe('loading');
+    });
   });
 });

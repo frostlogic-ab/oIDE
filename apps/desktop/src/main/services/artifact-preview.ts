@@ -133,7 +133,8 @@ export const NET_SOURCE = String.raw`(function () {
  *   (`true`) or removes (`false`) a class, or puts back the page's own (`null`). Property names are lowercase CSS
  *   names, values at most 300 characters without `; { } < >`. The selection is reported again.
  *   With Select on, a double-click on a text-only element edits its text in place (Enter or a
- *   click away posts `oide-text-edited`, Esc puts it back); Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
+ *   click away posts `oide-text-edited`, Esc puts it back), as do F2 and `{ type: 'oide-edit-text' }`
+ *   (Design panel › Edit text) for the selection; Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z post
  *   `oide-history` so the panel's Undo / Redo work from inside the frame, and Ctrl/Cmd+S posts
  *   `oide-save`.
  * - Layers panel: `{ type: 'oide-tree-watch', on: true }` makes the frame post `oide-tree` (the
@@ -422,6 +423,8 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (e.key === 'Escape') { e.preventDefault(); if (selOn && selected) clearSelection(); else post({ type: 'oide-pick-cancel' }); return; }
     if (editable(e.target)) return;
     if (selOn && !canvasFrame && selected && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
+    // F2: edit the selection's text in place, as a double-click does (keyboard users).
+    if (selOn && !canvasFrame && selected && e.key === 'F2') { e.preventDefault(); startText(selected); return; }
     var k = String(e.key || '').toLowerCase();
     if (!e.shiftKey && (k === 'v' || k === 'c')) { e.preventDefault(); post({ type: 'oide-tool', tool: k === 'v' ? 'select' : 'comment' }); return; }
     if (selOn && !canvasFrame && !e.shiftKey && (k === 'f' || k === 't')) { e.preventDefault(); post({ type: 'oide-insert-key', what: k === 'f' ? 'frame' : 'text' }); return; }
@@ -1968,6 +1971,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     } else if (d.type === 'oide-highlight') highlight(d.selector);
     else if (d.type === 'oide-set-vars' && Array.isArray(d.vars)) setVars(d.vars);
     else if (d.type === 'oide-apply-style') applyStyle(d);
+    else if (d.type === 'oide-edit-text') { if (selOn && !canvasFrame && selected) startText(selected); }
     else if (d.type === 'oide-tree-watch') watchTree(d.on);
     else if (d.type === 'oide-select-node') selectRow(d);
     else if (d.type === 'oide-hide') { var hel = rowEl(d); if (hel) setHidden(hel, d.hidden === true); }

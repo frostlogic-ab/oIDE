@@ -35,7 +35,8 @@ import { defaultInstall, type DefaultInstall } from './default-setup.js';
  *
  * Main's state per project, for Autopilot's hold: a declared check failing on the tip of the project's
  * default branch. A failure on an agent's older merge-base is first checked on the tip; only the tip's
- * answer is recorded. "The tip" is the newer of the local branch and `origin/<branch>` when one contains the
+ * answer is recorded. A failure on the tip itself is recorded before `compare` returns (the gate's
+ * `base-failing` never comes before Autopilot's hold); an older base asks the tip in the background. "The tip" is the newer of the local branch and `origin/<branch>` when one contains the
  * other (`tipOf`): a fix merged on GitHub counts once fetched, a fix committed locally before it is pushed.
  * It is looked at again (`refresh`) after each fetch round, (`poke`, debounced) when the project folder
  * changes or Autopilot evaluates, and while a project holds, every `HOLD_LOOK_MS` after fetching only its
@@ -332,9 +333,16 @@ export class BaseChecksService {
     const wanted = list.checks.filter((c) => req.checkIds.includes(c.id));
     if (!wanted.length) return undefined;
     const { results } = await this.resultsAt(req.projectId, p.path, sha, list.hash, wanted);
-    // Main's state: only for the default branch, and only from its tip (not awaited by the gate).
+    // Main's state: only for the default branch, and only from its tip.
     const failing = wanted.filter((c) => results[c.id] === 'failing');
-    if (failing.length) this.mainWork = this.mainWork.then(() => this.checkMainTip(req.projectId, req.baseRef, sha, failing)).catch(() => undefined);
+    if (failing.length) {
+      const tip = await this.defaultTip(req.projectId, req.baseRef).catch(() => undefined);
+      // The base is main's tip: its answer is known already, so it is recorded before the gate says `base-failing`
+      // (Autopilot never sees that work while main has no hold yet). An older base asks the tip, which may run
+      // the checks: not awaited by the gate.
+      if (tip?.sha === sha) await this.recordTip(req.projectId, p.path, req.baseRef, tip, failing.map((c) => c.id)).catch(() => undefined);
+      else if (tip) this.mainWork = this.mainWork.then(() => this.checkMainTip(req.projectId, req.baseRef, sha, failing)).catch(() => undefined);
+    }
     return { sha, results };
   }
 
@@ -556,12 +564,9 @@ export class BaseChecksService {
    */
   private async checkMainTip(projectId: string, baseRef: string, baseSha: string, failing: ProjectCheck[]): Promise<void> {
     const p = this.o.project(projectId);
-    if (!p?.trusted || this.ctrl.signal.aborted) return;
-    const label = baseRef.replace(/^origin\//, '');
-    const def = await this.git.defaultBranch(p.path).catch(() => undefined);
-    // A stacked or release branch failing says nothing about main.
-    if (!def || def !== label) return;
-    const tip = await this.tipOf(p.path, baseRef);
+    if (!p) return;
+    // Asked again: main may have moved since `compare` looked.
+    const tip = await this.defaultTip(projectId, baseRef);
     if (!tip) return;
     const passing = await this.recordTip(projectId, p.path, baseRef, tip, failing.map((c) => c.id));
     // The base was an older commit, and main has fixed what failed there: its `base-failing` work can come back.
@@ -570,6 +575,18 @@ export class BaseChecksService {
         this.o.onTipPasses?.(projectId, baseSha, passing);
       } catch {}
     }
+  }
+
+  /**
+   * The tip main is judged by (`tipOf`) when `baseRef` is the project's default branch; undefined for a
+   * stacked or release branch (its failing says nothing about main), an untrusted project, or a quit.
+   */
+  private async defaultTip(projectId: string, baseRef: string): Promise<{ ref: string; sha: string } | undefined> {
+    const p = this.o.project(projectId);
+    if (!p?.trusted || this.ctrl.signal.aborted) return undefined;
+    const def = await this.git.defaultBranch(p.path).catch(() => undefined);
+    if (!def || def !== baseRef.replace(/^origin\//, '')) return undefined;
+    return this.tipOf(p.path, baseRef);
   }
 
   /**
