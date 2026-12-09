@@ -427,9 +427,16 @@ export class TelemetryObservers {
         // Never the design, its page, the path or the image: the format only, once something left oIDE.
         const status = (output as { status?: unknown } | undefined)?.status;
         if (status !== 'saved' && status !== 'copied' && status !== 'download') return;
-        const i = input as { format?: unknown; fullPage?: unknown };
+        const i = input as { format?: unknown; fullPage?: unknown; scale?: unknown; page?: unknown };
         if (i.format !== 'png' && i.format !== 'pdf' && i.format !== 'clipboard' && i.format !== 'files') return;
-        this.sink.track('artifact_exported', { format: i.format === 'png' && i.fullPage === true ? 'png_full_page' : i.format });
+        // The page only as entry / a variation / another page (never its path); a scale only for images.
+        const page = i.format === 'files' || typeof i.page !== 'string' ? 'entry' : i.page.startsWith('variants/') ? 'variant' : 'other';
+        const scale = i.scale === 2 && (i.format === 'png' || i.format === 'clipboard') ? '2x' : '1x';
+        this.sink.track('artifact_exported', { format: i.format === 'png' && i.fullPage === true ? 'png_full_page' : i.format, scale, page });
+        return;
+      }
+      case 'artifacts.revealExport': {
+        this.sink.track('artifact_export_revealed', {});
         return;
       }
       case 'artifacts.boardApprove': {

@@ -68,9 +68,15 @@ export const ARTIFACT_EXPORT_LIMITS = {
   fullPageHeight: 16_000,
   defaultWidth: 1280,
   defaultHeight: 800,
+  /** Pixels per CSS pixel a PNG may be rendered at (Export PNG › 1× / 2×): 2× doubles both sides, the layout stays the same. */
+  scales: [1, 2],
   /** Largest PNG or PDF web mode hands to the browser as a download (it travels base64 in the command's answer). */
   downloadBytes: 48 * 1024 * 1024,
 } as const;
+
+/** Pixels per CSS pixel of an exported PNG: 1× (the default) or 2× (sharp on a high-density screen). */
+export const ArtifactExportScale = z.union([z.literal(1), z.literal(2)]);
+export type ArtifactExportScale = z.infer<typeof ArtifactExportScale>;
 
 /** What a web-mode export download is. */
 export const ArtifactExportMime = z.enum(['image/png', 'application/pdf']);
@@ -1079,6 +1085,27 @@ export const PreviewMultiSelected = z.object({
 });
 export type PreviewMultiSelected = z.infer<typeof PreviewMultiSelected>;
 /**
+ * Where a new element would go at a point of the page: an Assets drag over the preview
+ * (`oide-drop-probe`) or a placing click (`oide-place-mode`, then `final: true`). `zone`: last inside
+ * the element, before or after it, or `end` (the end of the page: nothing usable under the point).
+ * `src` is the element's source reference when the page carries the map; `selector`, `tag` and
+ * `label` name it for a request and the status line.
+ */
+export const PreviewDropPlace = z.object({
+  type: z.literal('oide-drop-place'),
+  zone: z.enum(['into', 'before', 'after', 'end']),
+  selector: z.string().max(500).default('body'),
+  tag: z.string().max(40).default('body'),
+  label: z.string().max(80).default(''),
+  src: z.string().max(600).optional(),
+  /** How many elements share that source (a React element made in a loop). */
+  instances: z.number().int().positive().max(100_000).optional(),
+  page: z.string().max(500).default(''),
+  /** A placing click (the insert happens now), not a hover. */
+  final: z.boolean().default(false),
+});
+export type PreviewDropPlace = z.infer<typeof PreviewDropPlace>;
+/**
  * A Canvas frame (after `{ type: 'oide-canvas-frame', on: true }`): Ctrl/Cmd+wheel (and a trackpad
  * pinch) inside the page, passed on so the Canvas zooms instead of the page. `x` / `y` are the pointer
  * in the frame's page coordinates; `deltaMode` as the WheelEvent's.
@@ -1167,6 +1194,9 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-layers-toggle') }),
   /** Select: F (Frame) or T (Text) pressed inside the frame (the Insert tools). */
   z.object({ type: z.literal('oide-insert-key'), what: z.enum(['frame', 'text']) }),
+  PreviewDropPlace,
+  /** Placing (`oide-place-mode`): Esc pressed, nothing placed. */
+  z.object({ type: z.literal('oide-place-cancel') }),
   PreviewCanvasEdit,
   PreviewCanvasReorder,
   PreviewCanvasRefused,
@@ -1427,14 +1457,15 @@ export const DesignEdit = z.discriminatedUnion('kind', [
       html: z.string().max(DESIGN_INSERT_HTML_MAX).optional(),
       /** A block's reference (`<path>:<offset>`, an element with `data-oide-block`): main copies its own source. */
       block: DesignEditSrc.optional(),
-      /** Last child of this element, after this one, or at the end of this page's `body` (its root). */
+      /** Last child of this element, after this one, before this one, or at the end of this page's `body` (its root). */
       intoSrc: DesignEditSrc.optional(),
       afterSrc: DesignEditSrc.optional(),
+      beforeSrc: DesignEditSrc.optional(),
       page: ArtifactPath.optional(),
       newId: DesignEditNewId,
     })
     .refine((e) => (e.html === undefined) !== (e.block === undefined), 'Exactly one of html and block')
-    .refine((e) => [e.intoSrc, e.afterSrc, e.page].filter((x) => x !== undefined).length === 1, 'Exactly one of intoSrc, afterSrc and page'),
+    .refine((e) => [e.intoSrc, e.afterSrc, e.beforeSrc, e.page].filter((x) => x !== undefined).length === 1, 'Exactly one of intoSrc, afterSrc, beforeSrc and page'),
   z.object({ kind: z.literal('image'), src: DesignEditSrc, value: DesignImagePath }),
   z.object({ kind: z.literal('block'), src: DesignEditSrc, value: DesignEditName }),
 ]);

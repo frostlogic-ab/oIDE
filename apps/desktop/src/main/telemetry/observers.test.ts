@@ -697,7 +697,7 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/ACME|Secret|claude|Main/);
   });
 
-  it('artifact_exported: the format only, once something left oIDE (never the design, page or path)', () => {
+  it('artifact_exported: the format, scale and kind of page only, once something left oIDE (never the design, page or path); Show in folder', () => {
     const { o, events } = make();
     o.command('artifacts.export', { id: 'SecretId', format: 'png', width: 768, height: 900 }, { status: 'saved', name: 'Secret.png' });
     o.command('artifacts.export', { id: 'SecretId', format: 'png', fullPage: true, page: 'pages/Secret.html' }, { status: 'saved', name: 'Secret.png' });
@@ -708,13 +708,20 @@ describe('archived agents and the PR lifecycle', () => {
     o.command('artifacts.export', { id: 'SecretId', format: 'pdf' }, { status: 'download', name: 'Secret.pdf', mime: 'application/pdf', data: 'U2VjcmV0' });
     o.command('artifacts.export', { id: 'SecretId', format: 'png' }, { status: 'cancelled' });
     o.command('artifacts.export', { id: 'SecretId', format: 'bogus' }, { status: 'saved', name: 'x' });
+    // 2×, a variation, and a scale a PDF ignores.
+    o.command('artifacts.export', { id: 'SecretId', format: 'png', scale: 2, page: 'variants/Secret/index.html' }, { status: 'saved', name: 'Secret.png', path: '/Secret/Secret.png' });
+    o.command('artifacts.export', { id: 'SecretId', format: 'pdf', scale: 2 }, { status: 'saved', name: 'Secret.pdf', path: '/Secret/Secret.pdf' });
+    o.command('artifacts.revealExport', { path: '/Secret/Secret.png' }, { ok: true });
     expect(events).toEqual([
-      { name: 'artifact_exported', props: { format: 'png' } },
-      { name: 'artifact_exported', props: { format: 'png_full_page' } },
-      { name: 'artifact_exported', props: { format: 'pdf' } },
-      { name: 'artifact_exported', props: { format: 'clipboard' } },
-      { name: 'artifact_exported', props: { format: 'files' } },
-      { name: 'artifact_exported', props: { format: 'pdf' } },
+      { name: 'artifact_exported', props: { format: 'png', scale: '1x', page: 'entry' } },
+      { name: 'artifact_exported', props: { format: 'png_full_page', scale: '1x', page: 'other' } },
+      { name: 'artifact_exported', props: { format: 'pdf', scale: '1x', page: 'entry' } },
+      { name: 'artifact_exported', props: { format: 'clipboard', scale: '1x', page: 'entry' } },
+      { name: 'artifact_exported', props: { format: 'files', scale: '1x', page: 'entry' } },
+      { name: 'artifact_exported', props: { format: 'pdf', scale: '1x', page: 'entry' } },
+      { name: 'artifact_exported', props: { format: 'png', scale: '2x', page: 'variant' } },
+      { name: 'artifact_exported', props: { format: 'pdf', scale: '1x', page: 'entry' } },
+      { name: 'artifact_export_revealed', props: {} },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/Secret|U2VjcmV0/);
   });

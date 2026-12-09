@@ -56,6 +56,14 @@ export interface PlanDialogProps {
    * design), shown while the person has not edited the goal (a design's Plan the build…).
    */
   designGoal?: (design: { title: string; version: number; since: number | null }) => string;
+  /**
+   * Under the board: a design's "Already on N cards" choice. `followGoal` drops the person's edits to the
+   * goal so it follows `designGoal` again (the choice changes the goal). `covered.mode` goes to main with
+   * the plan (the brief lists the design's cards; telemetry) while the design is still in the context:
+   * main lists cards only for the designs there.
+   */
+  notice?: (followGoal: () => void) => ReactNode;
+  covered?: { mode: 'missing' | 'all'; design: { id: string; title: string } };
   onClose: () => void;
   /** The planning agent started (the board's Agent panel selects it); `alongside`: the live conversations that keep going. */
   onStarted: (agent: AgentSummary, alongside: readonly AgentSummary[]) => void;
@@ -63,7 +71,7 @@ export interface PlanDialogProps {
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
 
-export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, designGoal, onClose, onStarted }: PlanDialogProps) {
+export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, designGoal, notice, covered, onClose, onStarted }: PlanDialogProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const [context, setContext] = useState<ContextChip[]>(() => [...initialContext]);
   // Changes since: the person's pick per design (missing: the default, which follows the board).
@@ -84,7 +92,10 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
   const full = live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS;
   const column = boardPlanColumn(board);
   const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy && !sinceDesigns.loading;
+  const coveredInContext = !!covered && context.some((c) => c.kind === 'artifact' && c.id === covered.design.id);
+  // "Plan only what's not covered" without the design in the context: the brief would not list its cards.
+  const coveredLost = covered?.mode === 'missing' && !coveredInContext;
+  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy && !sinceDesigns.loading && !coveredLost;
 
   const start = async () => {
     if (!canStart) return;
@@ -96,6 +107,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         goal: goal.trim(),
         context: context.slice(0, BOARD_PLAN_LIMITS.context),
         source,
+        ...(covered && coveredInContext ? { covered: covered.mode } : {}),
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
         ...(designs.some((d) => d.since !== null) ? { designSince: designs.flatMap((d) => (d.since === null ? [] : [{ id: d.design.id, version: d.since }])) } : {}),
         ...(first ? { designSinceChoice: sinceChoice(first.def, first.since) } : {}),
@@ -145,6 +157,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         }}
       >
         {boardField}
+        {notice?.(() => setTyped(null))}
         <div className="flex flex-col gap-2" {...atts.dropProps}>
           <TextArea
             ref={goalRef}
@@ -191,6 +204,12 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             onChange={(v) => setPicked((p) => ({ ...p, [d.design.id]: v }))}
           />
         ))}
+        {coveredLost && (
+          <p role="alert" className="m-0 text-[12.5px] text-warn">
+            {covered.design.title} is no longer in the context, so the planner would not get the cards it is already on. Add it back, or choose Plan the whole design
+            again.
+          </p>
+        )}
         {!meta.projectId && (
           <p role="alert" className="m-0 text-[12.5px] text-warn">
             This board belongs to no project, so there is no code to read. Create the board in a project to plan with an agent.

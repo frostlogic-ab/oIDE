@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
@@ -112,6 +112,26 @@ export const PickedAttachments = z.object({
   rejected: z.array(z.object({ name: z.string(), reason: z.string() })).default([]),
 });
 export type PickedAttachments = z.infer<typeof PickedAttachments>;
+
+/**
+ * A board card that links a design (`artifacts.designCards`): where it sits (`column`, the column's
+ * name) and whether that column closes it (`done`: one of the board's done columns).
+ */
+export const DesignCardLink = z.object({
+  boardId: Id,
+  boardTitle: z.string(),
+  cardId: z.string().max(64),
+  cardTitle: z.string(),
+  column: z.string(),
+  done: z.boolean(),
+});
+export type DesignCardLink = z.infer<typeof DesignCardLink>;
+/**
+ * A design's cards (`artifacts.designCards`): the first 50 that link it, and the counts over all of them
+ * (`total` cards, `done` of those in a done column), so progress stays right past the cap.
+ */
+export const DesignCardLinks = z.object({ cards: z.array(DesignCardLink).max(50), total: z.number().int().nonnegative(), done: z.number().int().nonnegative() });
+export type DesignCardLinks = z.infer<typeof DesignCardLinks>;
 
 export const Scope = z.union([z.literal('all'), Id]);
 export type Scope = z.infer<typeof Scope>;
@@ -1045,12 +1065,12 @@ export const Commands = {
    */
   /**
    * The cards that link a design or whiteboard (kanban-boards.md › Designs): the design's "On cards"
-   * back-links in its details and open view. At most 50.
+   * back-links in its details and open view, and Plan the build's "Already on N cards". Each with the
+   * name of the column it sits in and `done` when that column is one of the board's done columns
+   * (`resolveRoles`), so the design shows how much of it is built. At most 50 cards; `total` and
+   * `done` count every card that links it.
    */
-  'artifacts.designCards': cmd(
-    z.object({ id: Id }),
-    z.array(z.object({ boardId: Id, boardTitle: z.string(), cardId: z.string().max(64), cardTitle: z.string() })).max(50),
-  ),
+  'artifacts.designCards': cmd(z.object({ id: Id }), DesignCardLinks),
   'artifacts.thumbnail': cmd(
     z.object({ id: Id }),
     z.discriminatedUnion('type', [
@@ -1063,11 +1083,13 @@ export const Commands = {
    * A design's More actions › Export (artifacts.md › Export). Main renders the page (the entry, or `page`:
    * an HTML or SVG file of the current version) in the hidden, sandboxed window the thumbnails use, with
    * the artifact's own CSP, at `width` x `height` CSS pixels (default 1280 x 800); `fullPage` grows it to
-   * the page's height. `png` and `pdf` are written where the user says in the native save dialog main
-   * shows; `clipboard` puts the PNG on the clipboard; `files` copies every file of the current version
-   * into a new folder inside the one the user picks in the native folder dialog (an existing name gets a
-   * suffix, nothing is overwritten). The renderer never gives a path: the input is strict, so one is
-   * refused. `cancelled`: the user closed the dialog.
+   * the page's height; `scale` 2 renders a PNG (or the clipboard's) at twice the pixels, same layout. `png`
+   * and `pdf` are written where the user says in the native save dialog main shows; `clipboard` puts the
+   * PNG on the clipboard; `files` copies every file of the current version into a new folder inside the
+   * one the user picks in the native folder dialog (an existing name gets a suffix, nothing is
+   * overwritten). The renderer never gives a path: the input is strict, so one is refused. `saved` names
+   * the file or folder and gives its full `path` back, for Show in folder (`artifacts.revealExport`).
+   * `cancelled`: the user closed the dialog.
    * Web mode (ADR 0025 amendment 2026-12-08): no save dialog or clipboard on a server, so `png` and `pdf`
    * answer `download` (the file's base name, its type and its bytes as base64, at most
    * ARTIFACT_EXPORT_LIMITS.downloadBytes) for the browser to download, when the server has a headless
@@ -1082,11 +1104,12 @@ export const Commands = {
         height: z.number().int().min(ARTIFACT_EXPORT_LIMITS.minHeight).max(ARTIFACT_EXPORT_LIMITS.maxHeight).optional(),
         fullPage: z.boolean().optional(),
         page: ArtifactPath.optional(),
+        scale: ArtifactExportScale.optional(),
       })
       .strict(),
     z.discriminatedUnion('status', [
-      /** `name`: the file or folder written (its base name only); `files`: how many files went into it. */
-      z.object({ status: z.literal('saved'), name: z.string().max(260), files: z.number().int().nonnegative().optional() }),
+      /** `name`: the file or folder written (its base name); `path`: its full path; `files`: how many files went into it. */
+      z.object({ status: z.literal('saved'), name: z.string().max(260), path: z.string().max(4096).optional(), files: z.number().int().nonnegative().optional() }),
       z.object({ status: z.literal('copied') }),
       z.object({ status: z.literal('cancelled') }),
       z.object({
@@ -1100,6 +1123,12 @@ export const Commands = {
       }),
     ]),
   ),
+  /**
+   * The done toast of an export › Show in folder: the file (or folder) in the system file manager. Main
+   * accepts only a `path` an `artifacts.export` of this session wrote; anything else is `forbidden_path`.
+   * `unavailable` in web mode (no file manager of this computer from a server).
+   */
+  'artifacts.revealExport': cmd(z.object({ path: z.string().min(1).max(4096) }).strict(), Ok),
   /**
    * New artifact › Import from a Figma link (ADR 0047): whether the user's `claude` CLI has a Figma MCP
    * server, before Retrieve starts an agent. Main runs the CLI's own `claude mcp list` (no model call;
@@ -1173,6 +1202,12 @@ export const Commands = {
         .default([]),
       /** Screenshots (and files) pasted, dropped or picked with the goal: they go with the planning agent's first message. */
       attachments: MessageAttachments.optional(),
+      /**
+       * A design's Plan the build… when the design is already on cards: `missing` puts the cards that
+       * link the context's designs in the brief so the planner plans only what they don't cover; `all`
+       * plans it again as asked. Absent: the design was on no card (or the dialog came from a board).
+       */
+      covered: z.enum(['missing', 'all']).optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
       /** Where the dialog was opened (telemetry only): the board header, or the Agent panel's empty state. */

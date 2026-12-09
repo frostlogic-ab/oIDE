@@ -53,11 +53,11 @@ export class PeersService {
 
   /**
    * Every live branch agent of a project with its changed files: one `git diff --name-only` per worktree,
-   * no `git merge-tree` (the overlap watcher, overlap-notice.ts). A worktree whose listing fails counts as
-   * changing nothing.
+   * no `git merge-tree` (the overlap watcher, overlap-notice.ts; the landed notice, landed-notice.ts, with
+   * `only` its running agents). A worktree whose listing fails counts as changing nothing.
    */
-  async changesIn(projectId: string): Promise<{ agent: AgentSummary; files: string[] }[]> {
-    const agents = this.deps.agents().filter((a): a is BranchAgent => a.projectId === projectId && this.branchAgent(a));
+  async changesIn(projectId: string, only?: (a: AgentSummary) => boolean): Promise<{ agent: AgentSummary; files: string[] }[]> {
+    const agents = this.deps.agents().filter((a): a is BranchAgent => a.projectId === projectId && this.branchAgent(a) && (!only || only(a)));
     const files = await Promise.all(agents.map((a) => this.filesOf(a)));
     return agents.map((agent, i) => ({ agent, files: files[i]! }));
   }

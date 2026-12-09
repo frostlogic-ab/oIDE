@@ -159,8 +159,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 - **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · vN" (plus
   "· 9 files" for several files, "no files yet" at version 0), Unsaved changes badge, Save, and a
   "More actions" menu (Rename, Delete; for a whiteboard, **Turn into a design…** first; a design first lists
-  **Export**: Export PNG at the Preview's size, Export full page PNG, Export PDF, Copy as image, Save files to a
-  folder…; in web mode, when the server has a headless Chromium, Download PNG, Download full page PNG and
+  **Export**: Export PNG at the Preview's size, Export PNG at 2×, Export full page PNG, Export PDF, Copy as image,
+  Save files to a folder…, of the page the Preview shows (named in the items: "Export bold PNG"); in web mode,
+  when the server has a headless Chromium, Download PNG, Download PNG at 2×, Download full page PNG and
   Download PDF; see Data flow).
 - **Turn into a design…** (whiteboards, More actions): a new design in the whiteboard's project and
   location, titled "<whiteboard> design" (`artifacts.create` with `from: 'whiteboard'`), its agent
@@ -616,10 +617,17 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   `input`, `vector` icons), and a name: `data-name`, else the id, else the first class, else the
   start of the text, else the tag. The first level starts open (`layersModel.ts`); a row's ancestors
   open when it is selected. `role="tree"` with `treeitem` rows (`aria-level`, `aria-expanded`,
-  `aria-selected`, roving tab stop).
+  `aria-selected`, roving tab stop). **Alt+click on a chevron** (or Alt+Right / Alt+Left on a row)
+  opens or closes every branch at once.
+- **Filter** (a search field under the header, "Filter layers"): rows whose name, tag or kind holds
+  the text (any case), with their frames for context (dimmed, shown open); "No layers match …" when
+  none; Esc clears it, Down goes to the first row (`layersModel.ts` `filterRows`).
 - **Selection syncs both ways** with the Select tool: a row clicked (or reached with the arrows) sends
   `oide-select-node { index, src }`, turning Select on; a click in the preview marks its row (the
-  frame adds `node`, the row's index, to `oide-selected` while the tree is watched).
+  frame adds `node`, the row's index, to `oide-selected` while the tree is watched). **Shift+click**
+  selects the shown rows from the last row clicked to this one (at most 50; this one last, so it is
+  the Design panel's selection: `rangeRows`), **Ctrl/Cmd+click** adds a row to the selection or takes
+  it out (`add: true`, as Shift+click in the preview).
 - **Keys** (in the tree): Up / Down move, Left closes a frame or goes to the parent, Right opens it or
   goes to its first child, Home / End, **F2** renames (also a double-click on the name): the name goes
   into `data-name` (empty removes it). **Ctrl/Cmd+D** duplicate, **Del** (or Backspace) delete,
@@ -632,7 +640,11 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   frame's accent outline) shows the drop point; a drop into itself or one that changes nothing is
   refused.
 - **Hide in preview** (the eye, or the row menu): `oide-hide` sets `display: none` on that element in
-  the frame only. Never an edit, never saved; a reload of the page shows it again.
+  the frame only. Never an edit, never saved. The app keeps the hidden rows per page (`useLayers.ts`,
+  by source; a row without one by its place with its tag and name, hidden again only while the element
+  there is still that one) and hides them again after each load (an Undo of a structural edit reloads
+  the page), until shown again: the header then says **"N hidden in the preview · Show all"**, and Show
+  all shows every one.
 - **Edits**: every action is a structural direct edit (`designEdits.ts` `kind: 'structure'`), pending,
   undoable and saved like the Design panel's ([Direct edits](#direct-edits-design-panel)): shown live
   with `oide-structure`, counted in Unsaved changes, written by Save / Ctrl+S through
@@ -660,7 +672,7 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   with Ask the agent like the Design panel's: "On index.html › `section "hero"`: move it before the
   section "pricing"".
 - Telemetry: `design_layers_action` (`action`: duplicate, delete, group, ungroup, move_up, move_down,
-  drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
+  drag, rename, hide, show_all, filter (once per panel), range_select); the edits themselves count in `design_edit` as section `layers`
   ([telemetry.md](telemetry.md)).
 
 ### Insert and Assets
@@ -677,21 +689,39 @@ or a copy of a reusable block, without a prompt.
   actions (`artifacts.insertFrame`, `artifacts.insertText`, rebindable, not while typing) and work
   inside the frame with Select on (`oide-insert-key`). A tool turns Select on and inserts at the
   selection: **inside it, last**, when it can hold elements (the frame's `container`: not an `img`,
-  `input`, `hr`, `svg`, media, …), else **right after it**; with nothing selected, at the end of the
-  page's `body`. The frame selects the new element. Not on a variation's page.
+  `input`, `hr`, `svg`, media, …), else **right after it**. With nothing selected, **Frame and Text
+  are placed with a click** (`oide-place-mode`): the frame draws the insertion line under the
+  pointer (as for an Assets drop, below), the status line says "Click where the new frame goes…", a
+  click inserts there (`oide-drop-place` with `final`) and Esc cancels (`oide-place-cancel`); the
+  other tools go at the end of the page's `body`. The frame selects the new element. Not on a
+  variation's page.
 - **Design panel › Image** (an `img` selected, `DesignPanel.tsx`): **Alt text** (Enter or leaving the
   field applies it: an `attr` edit) and **Replace…** (a file picker, the same `assets/` copy; the frame
   shows the picked file at once, the alt stays).
 - **Make a block** (Design panel › Block, an HTML page's element): name it (Enter) and it gets
-  `data-oide-block="<name>"`; a block says so, with **Stop being a block**.
+  `data-oide-block="<name>"`; a toast says **Added “Card” to Assets** with **Show** (opens Layers ›
+  Assets). A name another block has (any case) is refused: the field warns as it is typed ("… is
+  already a block (on about.html)") and Enter does nothing. A block says so, with **Stop being a
+  block**.
 - **Assets** (the Layers panel's second tab, `AssetsPanel.tsx`; `role="tab"`, Left / Right switch):
   **Blocks**: every block on any HTML page of the design (`artifacts.designAssets` for the saved
   version, plus the pending Make a block edits: a new one is listed at once), each with a thumbnail
   (its page served showing only that block, scaled down in a sandboxed frame; a pending one shows an
-  icon) and its page. **Images**: the design's image files at any path (`img/logo.png` too) with their
-  size. Enter or a click inserts a
-  copy at the selection (as the tools do); dragging one shows a drop layer over the preview, and the
-  drop inserts it there (at the selection). A block of the same page is cloned in the frame; one of
+  icon) and its page, under a note: "Inserting a block adds a copy: later changes to the block do not
+  change its copies." Each block's menu (…): **Rename** (in place; a taken name is refused as above),
+  **Stop being a block** (both pending `block` edits of its element, on whichever page it is, saved by
+  its source) and **Select original** (on the page shown; another page's block says where it is).
+  **Images**: the design's image files at any path (`img/logo.png` too) with a thumbnail of the image
+  itself (`oide-artifact://<id>/<path>` in a sandboxed frame without scripts: the app's CSP keeps `img`
+  to its own files) and their size. Enter or a click inserts a copy at the selection (as the tools do).
+  **Dragging one** shows a drop layer over the preview: as the pointer moves, the screen sends the
+  point (in the page's CSS pixels, from the frame's fit and scale) as `oide-drop-probe`; the frame
+  finds the element under it (one with a source when the page carries the map) and answers
+  `oide-drop-place`: before or after it along its parent's flow (a flex row or a grid: left / right;
+  else above / below), or last inside a frame when the point is in the frame's middle half, or the
+  end of the page; it draws the insertion line (and the frame's outline for inside), and the drop
+  layer says "Drop to insert Card before the p “intro”". The drop inserts there (`intoSrc`,
+  `afterSrc`, `beforeSrc` or the page). A block of the same page is cloned in the frame; one of
   another page shows the copy main will write (`html`). A block inside a block is a plain element in
   the copy (only the original stays listed), and a copy going to a page in another folder has its
   relative URLs rebased (`src`, `href`, `srcset`, `poster`, inline `url()`).
@@ -1047,6 +1077,41 @@ has no board ("<project> has no kanban board to plan on. Create one with New boa
 Telemetry: `board_plan_started` with `source: 'design'` and `design_since` (the default kept and the rule
 that gave it, or what the person picked instead).
 
+**Save first.** The planner reads the saved version, so unsaved edits (the entry, another open file, the
+Design panel's edits) come first. In the open view the button (and its More actions item) becomes
+**Save and plan…**, titled "Save the design first: the planner reads the saved version. Save and plan
+saves your edits, then opens the plan."; it runs the view's Save and opens the dialog once nothing is
+unsaved (a failed save shows its error and opens nothing). With a newer version to settle (the conflict
+banner) it is off: "… Settle the newer version first (Keep mine or Use theirs).". In the details pane a
+kept draft or Design panel edits turn it off: "… Open it to save or discard your edits." (`usePlanBuild(meta,
+edits?)`, `PlanBuildEdits`). **New board** (when the project has no board) follows the same rule, since it
+opens the plan too: in the open view it saves first, then creates the board and opens the dialog; in the
+details pane, or with a conflict to settle, it is off with the same reason (`createBlocked`, `createHint`).
+
+**Already on cards.** Plan the build reads the design's [On cards](kanban-boards.md#designs) before the
+dialog opens. When cards already link it, the dialog shows **Already on N cards** ("1 of 3 done, on
+<board>": the board most of them are on) under the board, with two radios and **Open the board** (opens
+that board and closes the dialog):
+
+- **Plan only what's not covered** (the default): the goal becomes "Build what the design <title> still
+  needs in this project. It is already on N cards (listed for you below): plan only what they don't
+  cover, each new card linking the design." and `artifacts.planBoard { covered: 'missing' }` makes main
+  list those cards (title, card and board id, column, done) in the brief's **Already on cards** section
+  (`boardPlanBrief({ covered })`, read with `ArtifactStore.cardsLinking`), with "never add a card that
+  repeats one".
+- **Plan the whole design again**: the usual goal, `covered: 'all'`.
+
+Picking a radio rewrites the goal (it drops the person's edits so the goal follows the choices again).
+With **Changes since** set to an earlier version, the goal stays "Update the build … plan every change
+since vN" and `covered` still lists the existing cards in the brief; with Changes since on Nothing (or
+the current version), Plan only what's not covered gives the "still needs" goal. The counts are over every card that links the design, also past the 50
+the list holds (`total`, `done`); the brief then lists the first 50 and says how many more there are.
+`covered` goes with the plan only while the design is still in the context (main lists cards only for
+the designs there): removing the design chip with Plan only what's not covered turns **Start planning**
+off with "<design> is no longer in the context, so the planner would not get the cards it is already
+on. Add it back, or choose Plan the whole design again." A failed read of the cards counts as none (the
+dialog opens as for a design on no card). Telemetry: `board_plan_started { covered: none | missing | all }`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
@@ -1172,7 +1237,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Agent writes while open | `artifacts.changed` reloads `artifacts.get`. A newer version the viewer did not save itself: with no unsaved edits it is loaded (Excalidraw remounts with it) and a blue status bar says "Updated by <agent> agent · v5" with See changes (v4 → v5) and Dismiss; with unsaved edits the edits stay and an amber alert says "<Agent> saved v5 while you were editing" with Compare (theirs vs yours), **Keep mine** (saves yours as v6 on top, `baseVersion: 5`, note "Edited by you over v5"; v5 stays in History) and **Use theirs**. A save refused with `conflict` (the event not seen yet) opens the same banner. Decision logic: `liveDecision` in `model.ts`. A newer version that left the entry unchanged (an agent wrote another file) is taken quietly: no reload, no conflict. A version whose entry moved to another file reloads the editor from the new entry |
 | Files panel | `artifacts.files({ id })` on open and on each new version; `artifacts.readFile({ id, path })` for the selected file. A text file saves with `artifacts.writeFiles({ id, files: [{ path, encoding: 'utf8', data }], note: 'Edited <path>', baseVersion })`. Same live rules as the entry (`useArtifactFile`): someone else's version that changed this file is loaded when there are no edits ("Updated by <agent> agent · v5", Dismiss) and becomes an amber "<Agent> saved v5 with changes to site.css while you were editing it" banner with **Keep mine** (`baseVersion: 5`, note "Edited site.css over v5") and **Use theirs** when there are; a version that didn't change it is taken quietly; a `conflict` refusal reads the latest and opens the banner. **Open on this page** → `artifacts.writeFiles({ id, entry: path, note: 'Opens on <path>', baseVersion })` (no file changes) |
 | Retrieval | The card line and the retrieval block read `meta.retrieval` (`activeRetrieval`, `retrievalLine` in `model.ts`) and the agent from the agents store (`retrieval.agentId`). Update and Retry → `artifacts.refresh({ id })`; `needs_project` → the inline project select, then `artifacts.refresh({ id, projectId })`; `busy` → "An agent is already retrieving it." Cancel → `artifacts.cancelRetrieval({ id })`. Open agent → `navigate('focus', { agentId })`. Main's answer updates the pane at once; `artifacts.changed` (change `retrieval`, or `saved` when the files land) reloads the grid and the detail like any change. A finished first retrieval in the open view replaces the block with the editors |
-| Export (design) | The viewer's More menu (`exportDesign.ts`), on the desktop, and in web mode only when the server has a headless Chromium (`webDesignExport()`, the marker's `data-export`; then just **Download PNG**, **Download full page PNG** and **Download PDF**, which come back as `download` and are saved by the browser through `downloadExport`, toast "Downloaded pricing.png"), for a design with files that is not an extension type and not being retrieved. Items: **Export PNG** with the size as its hint (`previewExportSize`: the Size's width, or Fit's, by the frame's CSS height; 1280 × 800 before the frame has laid out), **Export full page PNG**, **Export PDF** (the whole page as one PDF page), **Copy as image** (PNG at the Preview's size), **Save files to a folder…**. Each → `artifacts.export({ id, format, width?, height?, fullPage? })`; main shows the native save or folder dialog itself (the renderer never gives a path) and renders the saved version's entry. One at a time (the items are disabled while one runs). Done: toast "Saved pricing.png", "Copied <title> as an image" or "Saved 3 files of <title> to pricing (2)"; a cancelled dialog says nothing; a failure toasts "Couldn't export <title>: <reason>". See [artifacts](artifacts.md#export) |
+| Export (design) | The viewer's More menu (`exportDesign.ts`), on the desktop, and in web mode only when the server has a headless Chromium (`webDesignExport()`, the marker's `data-export`; then just **Download PNG**, **Download full page PNG** and **Download PDF**, which come back as `download` and are saved by the browser through `downloadExport`, toast "Downloaded pricing.png"), for a design with files that is not an extension type and not being retrieved. Items: **Export PNG** with the size as its hint (`previewExportSize`: the Size's width, or Fit's, by the frame's CSS height; 1280 × 800 before the frame has laid out), **Export PNG at 2×** (hint: twice the size; `scale: 2`), **Export full page PNG**, **Export PDF** (the whole page as one PDF page), **Copy as image** (PNG at the Preview's size), **Save files to a folder…**. While the Preview shows a variation or another page (`previewPage`), the image and PDF items export it (`page`) and name it ("Export bold PNG", `exportPageOf`). Each → `artifacts.export({ id, format, width?, height?, fullPage?, page?, scale? })`; main shows the native save or folder dialog itself (the renderer never gives a path) and renders the saved version. With unsaved edits each item's hint says "Exports v7, without your unsaved changes", and choosing one opens "Export without your unsaved changes?" (Cancel, **Export v7**, and **Save and export** when one Save covers every edit and no conflict is open). One at a time (the items are disabled while one runs). At once: a sticky "Exporting <title> as PNG…" toast and a spinner on More actions. Done: toast "Saved pricing.png" with **Show in folder** (`artifacts.revealExport` with the `path` main answered), "Copied <title> as an image" or "Saved 3 files of <title> to pricing (2)" (Show in folder too); a cancelled dialog says nothing; a failure toasts "Couldn't export <title>: <reason>". See [artifacts](artifacts.md#export) |
 | Rename | Detail pane or the viewer's More menu → dialog (title selected, 1 to 200 characters, `aria-invalid` on error) → `artifacts.rename`. Only the title changes |
 | Delete | Trash icon or More menu → "Delete <title>?" confirm (repo: "deletes its folder in .oide/artifacts/ and all N versions; copies you committed stay in git history"; personal: "can't be undone"; no files yet: "It has no files yet. This can't be undone.") → `artifacts.delete`, toast, next artifact selected. An `artifacts.changed` with `change: 'deleted'` for the open artifact closes it quietly |
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
@@ -1363,9 +1428,11 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 
 ## Tests
 
-Export: `Editors.test.tsx` › "a design exports from More actions" (the five items in order with the size
-hint, each sends `artifacts.export` with the Preview's size, `fullPage` for the PDF, the done and failure
-toasts) and "a doc offers no export". Main: `test/integration/artifact-export.test.ts`. In Electron:
+Export: `Editors.test.tsx` › "a design exports from More actions" (the six items in order with the size
+hint, each sends `artifacts.export` with the Preview's size, 2× with `scale`, `fullPage` for the PDF, the
+Exporting… toast at once, the done toast's Show in folder, the failure toast), "names unsaved edits before an
+export, and Save and export saves first", "Discard deletes one variant folder; Comment opens Preview on its
+page" (exports that variant, named in the item) and "a doc offers no export". Main: `test/integration/artifact-export.test.ts`. In Electron:
 `e2e/artifact-export.spec.ts` exports a React design at Tablet size and checks the PNG is the Preview's
 size with its colours, the full-page PNG and the PDF hold the whole page, and Save files leaves an
 existing folder alone.
@@ -1436,18 +1503,25 @@ fixture element duplicated, deleted and ungrouped still compiling). `designEdits
 rename, `hasUnshownStructure`; `design-edits-jsx.test.ts` refuses a move into another
 component or out of a `.map` callback. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
-`oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
-up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
+`oide-structure` op; the shortcuts and Alt+1); › "insert where dropped or clicked, hidden rows after a
+reload" (`oide-drop-probe` before / after / into / end, the line drawn and cleared; placing posts the
+click's place instead of selecting, Esc cancels; an insert `beforeSrc` lands right before its element
+live, never before `body`; `oide-hide` by source before the tree is watched, by place only while the
+tag and name still match).
+`layersModel.test.ts` (tree shape, visible rows, move up / down, drop zones and refusals; the filter,
+Shift+click ranges, branches; the hidden list; block names). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
 the request's wording). `AgentPanel.test.tsx` › "Layers panel (designs)": the tree renders from an
 `oide-tree` message, selection syncs both ways, keyboard navigation and F2 rename saved as `rename`,
 drag and drop sends the move and Ctrl+S saves it, a drop into itself is refused, Hide is not saved,
+hidden rows are hidden again after a reload until Show all, the filter, a Shift+click range, Ctrl+click
+and Alt+click on a chevron,
 Ctrl+Z undoes a structural edit before Save (the frame reloads and replays the rest), Alt+1. E2E
 (`artifacts.spec.ts`): dragging a section above another in Layers and pressing Ctrl+S reorders it in
 `index.html`.
 
 Insert and Assets: `design-edits-insert.test.ts` (a Frame into a selected container is its last child,
 after an element, at the end of `body` or of a fragment; the new element's text in the same call;
-HTML that is not a fixed template refused; an image copied to `assets/` with a free name and referenced
+HTML that is not a fixed template refused; before an element, refused before `body`; an image copied to `assets/` with a free name and referenced
 relative to its page, none written when its insert is refused; a block of another page inserted as a
 copy of its own source without its mark or `data-oide-src`; a block marked in the same save; Replace
 image drops `srcset` and keeps `alt`; Make a block and back; JSX into a static parent, refused into a
@@ -1455,8 +1529,11 @@ image drops `srcset` and keeps `alt`; Make a block and back; JSX into a static p
 `artifact-picker.test.ts` › "Insert tools and Assets" (a template inserted last with its reference,
 selected and in edit mode; no script; a block cloned without its mark; Replace image live, a
 `javascript:` picture ignored; `block`, `alt`, `container` on `oide-selected`; F and T).
-`AgentPanel.test.tsx` › "Insert tools and Assets (designs)": T inserts a text in edit mode (Select on)
-and Save writes the insert and its text; Frame into a container, Divider after a leaf; Replace image
+`AgentPanel.test.tsx` › "Insert tools and Assets (designs)": T with nothing selected places a text with
+a click (before the element clicked) in edit mode (Select on) and Save writes the insert and its text;
+Esc while placing places nothing; a block dragged from Assets lands where the frame says (the label
+names the place); Make a block's toast and Show, a taken name refused; a block's menu renames it,
+stops it being a block (on another page) and selects the original; image thumbnails; Frame into a container, Divider after a leaf; Replace image
 shows the file and saves `image` with the asset under a free name, alt kept; Make a block lists it in
 Assets and Enter inserts a copy; another page's block and an image from Assets. E2E
 (`artifacts.spec.ts`): a block of `about.html` inserted from Assets and a Text typed in place, saved,
@@ -1630,7 +1707,7 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
   Layers actions on it are requests), and an element made once from a source the tree does not show
   whole (over 2000 elements) is a request. Group takes one layer (no multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
   inside the page starts over).
-- Insert: a drop from Assets inserts at the selection, not at the point dropped on. Blocks come from
+- Insert: Blocks come from
   HTML pages only; a block's URLs in `<style>` elements or stylesheets are not rebased (its own
   attributes and inline `url()` are), and the live copy of another page's block is written for a page
   at the design's root (the saved copy is right for its page). An inserted element's own

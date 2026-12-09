@@ -29,6 +29,8 @@ import {
   checkPlanningOps,
   cardApprovalContent,
   cardContentHash,
+  cardColumnState,
+  type DesignCardLink,
   resolveRoles,
   BoardOpError,
   classifyDesignLink,
@@ -1084,23 +1086,38 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
-    // No hidden window or native dialogs in the browser mock: export is a desktop feature.
-    'artifacts.export': ({ id }) => {
-      getArt(id);
-      return fail('unavailable', 'Exporting a design needs the desktop app.');
+    // No hidden window or native dialogs in the browser mock: a design export takes a moment and answers
+    // as if the user had picked the Downloads folder, so the progress and done toasts can be seen
+    // (`?exportDelay=<ms>`, default 1200, for dev screenshots of either).
+    'artifacts.export': async ({ id, format, page, scale }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'design') return fail('invalid_input', 'Only designs can be exported.');
+      const delay = Number(typeof location !== 'undefined' ? (new URLSearchParams(location.search).get('exportDelay') ?? 1200) : 0);
+      await new Promise((r) => setTimeout(r, Number.isFinite(delay) ? Math.min(delay, 30_000) : 1200));
+      if (format === 'clipboard') return { status: 'copied' as const };
+      const variant = page ? /^variants\/([^/]+)\//.exec(page)?.[1] ?? page.split('/').pop()!.replace(/\.[^.]+$/, '') : '';
+      const base = `${a.meta.slug}${variant ? `-${variant}` : ''}`;
+      if (format === 'files') return { status: 'saved' as const, name: a.meta.slug, path: `/Users/you/Downloads/${a.meta.slug}`, files: a.meta.fileCount ?? 1 };
+      const name = `${base}${scale === 2 ? '@2x' : ''}.${format}`;
+      return { status: 'saved' as const, name, path: `/Users/you/Downloads/${name}` };
+    },
+    'artifacts.revealExport': ({ path }) => {
+      ctx.emit('notify', { level: 'info', message: `Would show ${path} in its folder.` });
+      return { ok: true as const };
     },
     'artifacts.designCards': ({ id }) => {
       getArt(id);
-      const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+      const out: DesignCardLink[] = [];
       for (const a of artifacts.values()) {
         if (a.meta.kind !== 'board' || a.meta.version === 0) continue;
         try {
-          for (const c of parseBoard(a.content).cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title });
+          const board = parseBoard(a.content);
+          for (const c of board.cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title, ...cardColumnState(board, c) });
         } catch {
           // not a board that reads
         }
       }
-      return out.slice(0, 50);
+      return { cards: out.slice(0, 50), total: out.length, done: out.filter((c) => c.done).length };
     },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {

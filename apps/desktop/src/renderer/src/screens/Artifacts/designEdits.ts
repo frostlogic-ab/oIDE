@@ -60,7 +60,7 @@ export interface PendingAsset {
   type: string;
 }
 
-/** An Insert tool's or Assets' new element: last inside `intoSrc`, after `afterSrc`, or at the end of `page`. */
+/** An Insert tool's or Assets' new element: last inside `intoSrc`, after `afterSrc`, before `beforeSrc`, or at the end of `page`. */
 export interface InsertOp {
   op: 'insert';
   newId: string;
@@ -71,6 +71,7 @@ export interface InsertOp {
   block?: { src: string; name: string; file: string; html?: string };
   intoSrc?: string;
   afterSrc?: string;
+  beforeSrc?: string;
   page?: string;
   /** Image: the file picked (a new asset); else `html` names an image of the design. */
   asset?: PendingAsset;
@@ -237,7 +238,7 @@ export function toDesignEdits(edits: readonly PendingEdit[]): DesignEdit[] {
 }
 
 function insertEdit(s: InsertOp): DesignEdit {
-  const place = s.intoSrc !== undefined ? { intoSrc: s.intoSrc } : s.afterSrc !== undefined ? { afterSrc: s.afterSrc } : { page: s.page! };
+  const place = insertPlace(s) ?? { page: s.page! };
   return { kind: 'insert', newId: s.newId, ...(s.block ? { block: s.block.src } : { html: s.html ?? '' }), ...place };
 }
 
@@ -326,11 +327,22 @@ export function structureMessage(edit: PendingEdit, live = false): Record<string
   }
 }
 
+/** Where an insert goes by an element (inside it, after or before it), or undefined at the end of its page. */
+export function insertPlace(s: Pick<InsertOp, 'intoSrc' | 'afterSrc' | 'beforeSrc'>): { intoSrc: string } | { afterSrc: string } | { beforeSrc: string } | undefined {
+  if (s.intoSrc !== undefined) return { intoSrc: s.intoSrc };
+  if (s.afterSrc !== undefined) return { afterSrc: s.afterSrc };
+  if (s.beforeSrc !== undefined) return { beforeSrc: s.beforeSrc };
+  return undefined;
+}
+
+/** The element an insert is placed by, if any. */
+export const insertAnchor = (s: Pick<InsertOp, 'intoSrc' | 'afterSrc' | 'beforeSrc'>): string | undefined => s.intoSrc ?? s.afterSrc ?? s.beforeSrc;
+
 function insertMessage(edit: PendingEdit, s: InsertOp, live: boolean): Record<string, unknown> | null {
-  const anchor = s.intoSrc ?? s.afterSrc;
+  const anchor = insertAnchor(s);
   const file = s.page ?? (anchor ? fileOfSrc(anchor) : undefined);
   const page = edit.page || file || '';
-  const m: Record<string, unknown> = { type: 'oide-structure', op: 'insert', ...(s.intoSrc !== undefined ? { intoSrc: s.intoSrc } : s.afterSrc !== undefined ? { afterSrc: s.afterSrc } : {}) };
+  const m: Record<string, unknown> = { type: 'oide-structure', op: 'insert', ...insertPlace(s) };
   if (s.block) {
     // A block of this page is cloned in the frame; one of another page shows its copy.
     if (s.block.file === page) m.cloneSrc = s.block.src;
@@ -540,7 +552,7 @@ function structureWords(e: PendingEdit): string {
     case 'rename':
       return s.name ? `name it ${quote(s.name, 100)} (its data-name)` : 'remove its data-name';
     case 'insert': {
-      const where = s.intoSrc !== undefined ? 'as its last child' : s.afterSrc !== undefined ? 'right after it' : 'at the end of the page';
+      const where = s.intoSrc !== undefined ? 'as its last child' : s.afterSrc !== undefined ? 'right after it' : s.beforeSrc !== undefined ? 'right before it' : 'at the end of the page';
       return `add ${INSERT_WORDS[s.what](s)} ${where}`;
     }
     case 'image':
