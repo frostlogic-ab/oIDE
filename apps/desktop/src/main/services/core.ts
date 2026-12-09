@@ -1516,7 +1516,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   git.prGate = (id, kind) => verification.prPush(id, kind);
   // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
-  git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
+  // A send the gate refuses says why (`conflictRoundWhy`), so a held one is tried again on the next round.
+  git.onBaseConflict = (id) => verification.conflictRoundWhy(id, () => git.askToResolve(id, 'keep-current'));
+  // Work that lands on its own (ADR 0038 amendment 2026-12-09): linked to a card on a board with Autopilot on.
+  git.onAutopilotBoard = (id) => {
+    const own = agents.supervisor.spec(id)?.autopilot;
+    return (own ? autopilot.watches(own.boardId) : false) || boardFollow.cardsOf(id).some((c) => autopilot.watches(c.boardId));
+  };
   git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
   // Gate failed work comes back when main moves (verification.md): the keep-current round asks the gate.
   git.gateRetry = {
@@ -1592,7 +1598,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
     // Conflicts with main go to the agent as a gated round, the way keep-current sends them ("Conflicts with
     // main", set by mergeMainIntoBranch); the rare conflict of the final merge goes as Merge's own conflicts.
-    onConflicts: (id) => verification.conflictRound(id, () => git.askToResolve(id, agents.supervisor.get(id)?.baseConflict ? 'keep-current' : 'merge')),
+    // "Conflicts with main" goes through GitService so a held send is kept and tried again on the next round.
+    onConflicts: (id) => (agents.supervisor.get(id)?.baseConflict ? git.sendBaseConflict(id, { isPr: false }) : verification.conflictRound(id, () => git.askToResolve(id, 'merge'))),
+    landsOnItsOwn: (a) => git.landsOnItsOwn(a),
     // "Checks pass" means the project's own checks, declared and accepted here, pass on the merged tree.
     hasChecks: async (projectId) => {
       const c = await checks.forProject(projectId);

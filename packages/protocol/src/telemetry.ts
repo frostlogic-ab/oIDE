@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
+import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
@@ -672,13 +672,19 @@ export const TELEMETRY_EVENTS = {
   branch_kept_current: def({
     from: 'main',
     question:
-      'With Settings › Agents › Keep branches current with main on, how often does oIDE merge main into a waiting branch cleanly, and how often does it find conflicts (offered to a person, or sent back as a gated round)?',
+      'With Settings › Agents › Keep branches current with main on (or for work that lands on its own), how often does oIDE merge main into a waiting branch cleanly, and how often does it find conflicts: offered to a person, sent back as a gated round, or held (and why) so the send waits for a later round?',
     props: z.object({
-      outcome: z.enum(['merged', 'conflicts']),
+      /**
+       * `merged`: main merged in cleanly. `conflicts`: conflicts offered to a person (Ask to resolve).
+       * `conflicts_sent`: sent to the agent as a gated round. `conflicts_held`: the send could not happen yet (`reason`).
+       */
+      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held']),
       /** The branch has an open pull request (merged with `origin/<base>`). */
       pr: z.boolean(),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean(),
+      /** `conflicts_held` only: why the send waits (`gave_up`: tried `maxRounds` times on one commit of main). */
+      reason: z.enum([...BaseConflictHeldReason.options, 'gave_up']).optional(),
     }),
   }),
   pr_auto_opened: def({

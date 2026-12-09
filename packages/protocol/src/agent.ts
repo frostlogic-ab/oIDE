@@ -889,6 +889,14 @@ export const AgentMergeConflict = z.object({
 export type AgentMergeConflict = z.infer<typeof AgentMergeConflict>;
 
 /**
+ * Why oIDE could not send "Conflicts with main" to an agent whose work lands on its own: its account is
+ * rate-limited, it is over its budget per card, the verification gate works on it, a PR fix is on its way, its
+ * status (not idle), conflicts it was sent earlier are still marked, it cannot be resumed, or the send failed.
+ */
+export const BaseConflictHeldReason = z.enum(['rate_limit', 'budget', 'gate', 'busy', 'status', 'conflict_mark', 'resume_blocked', 'send_failed']);
+export type BaseConflictHeldReason = z.infer<typeof BaseConflictHeldReason>;
+
+/**
  * Keep waiting branches current (ADR 0038): merging the branch the agent lands on (`main`, or
  * `origin/main` for a pull request) into its worktree would conflict, so oIDE merged nothing. The tile
  * says "Conflicts with main" and Review offers Ask to resolve. Cleared once the branch is current again.
@@ -902,8 +910,46 @@ export const AgentBaseConflict = z.object({
   binary: z.array(z.string()).max(1000).default([]),
   submodules: z.array(z.string()).max(1000).default([]),
   at: z.number(),
+  /**
+   * Work that lands on its own (ADR 0038 amendment 2026-12-09): oIDE tried to send these conflicts to the agent
+   * as a gated round and could not yet. Review and the Wall say why; a reason that clears is tried again on the
+   * next round, at most `maxRounds` times on this commit of what it lands on.
+   */
+  held: z
+    .object({
+      reason: BaseConflictHeldReason,
+      /** Sends tried on this commit and refused. */
+      tries: z.number().int().positive().max(100),
+      /** Tried `maxRounds` times on this commit: over to the person (Ask to resolve). */
+      gaveUp: z.literal(true).optional(),
+      since: z.number(),
+    })
+    .optional(),
 });
 export type AgentBaseConflict = z.infer<typeof AgentBaseConflict>;
+
+/** Reasons that clear on their own: the next round tries the send again (budget and resume_blocked need a person). */
+export const BASE_CONFLICT_RETRIED: ReadonlySet<BaseConflictHeldReason> = new Set(['rate_limit', 'gate', 'busy', 'status', 'conflict_mark', 'send_failed']);
+
+/** "Conflicts with main could not be sent to Agent A yet: …": Review and the Wall's tile say it while it lasts. */
+export function baseConflictHeldLine(bc: Pick<AgentBaseConflict, 'target' | 'held'>, a: Pick<AgentSummary, 'title'>): string | undefined {
+  const h = bc.held;
+  if (!h) return undefined;
+  const target = bc.target.replace(/^origin\//, '');
+  const why: Record<BaseConflictHeldReason, string> = {
+    rate_limit: 'its account is rate-limited',
+    budget: 'it is over its budget. Continue it to let it resolve them',
+    gate: 'the verification gate is still working on it',
+    busy: 'a pull request fix is on its way to it',
+    status: 'it is not idle',
+    conflict_mark: 'conflicts oIDE sent it earlier are still marked',
+    resume_blocked: 'it cannot be resumed. Resolve them by hand',
+    send_failed: 'the message could not be sent',
+  };
+  const head = `oIDE could not send ${a.title} its conflicts with ${target}: ${why[h.reason]}.`;
+  if (h.gaveUp) return `${head} It tried ${h.tries} ${h.tries === 1 ? 'time' : 'times'} on this commit; over to you (Ask to resolve).`;
+  return BASE_CONFLICT_RETRIED.has(h.reason) ? `${head} oIDE tries again on the next round.` : head;
+}
 
 /** One hunk oIDE resolved by keeping both sides: the lines the base branch added (kept first), then the branch's. */
 export const KeptBothHunk = z.object({
