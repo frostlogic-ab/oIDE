@@ -92,11 +92,15 @@ export async function readStyleFiles(id: string, entry: string, entryContent: st
   return [{ path: entry, text: entryContent }];
 }
 
-export type VariableSave = { status: 'none' } | { status: 'unchanged' } | { status: 'saved'; meta: ArtifactMeta } | { status: 'error'; error: string };
+export type VariableSave = { status: 'none' } | { status: 'unchanged' } | { status: 'saved'; meta: ArtifactMeta; notWritten: string[] } | { status: 'error'; error: string };
+
+const names_ = (list: readonly string[]) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? ''));
 
 /**
  * Save the variable edits of an artifact as one version on its current version (every file that
- * declares a variable changes). An edit that cannot be written stays, with why.
+ * declares a variable changes). Only the variables the files now hold with the typed value leave the
+ * pending edits: one that could not be written (a newer version no longer declares it) stays, and a
+ * toast says so; the Styles tab shows it with Ask the agent.
  */
 export async function saveVariableEdits(meta: Pick<ArtifactMeta, 'id' | 'title'>): Promise<VariableSave> {
   const d = useArtifactDrafts.getState().designVars[meta.id];
@@ -108,30 +112,38 @@ export async function saveVariableEdits(meta: Pick<ArtifactMeta, 'id' | 'title'>
   try {
     const detail = await oide.invoke('artifacts.get', { id: meta.id });
     const files = await readStyleFiles(meta.id, detail.meta.entry, detail.content);
+    const holds = (fs: readonly StyleFile[]) => {
+      const vars = scanDesignStyles(fs).vars;
+      return (n: string) => vars.find((v) => v.name === n)?.value === edits[n]!.trim();
+    };
+    // Already the value typed (nothing to write), written now, or not written (never dropped).
+    const already = names.filter(holds(files));
     const changed = applyVariableEdits(files, edits);
-    const clear = () => {
-      // Only the edits saved: a value typed meanwhile stays.
+    const after = holds(files.map((f) => changed.find((c) => c.path === f.path) ?? f));
+    const written = names.filter((n) => !already.includes(n) && after(n));
+    const notWritten = names.filter((n) => !already.includes(n) && !written.includes(n));
+    const clear = (done: readonly string[]) => {
+      // Only these: a value typed meanwhile, or one not written, stays.
       const cur = useArtifactDrafts.getState().designVars[meta.id];
       if (!cur) return;
-      const left = Object.fromEntries(Object.entries(cur.edits).filter(([n, v]) => edits[n] !== v));
+      const left = Object.fromEntries(Object.entries(cur.edits).filter(([n, v]) => !(done.includes(n) && edits[n] === v)));
       useArtifactDrafts.getState().setDesignVars(meta.id, { baseVersion: cur.baseVersion, edits: left });
     };
-    if (!changed.length) {
-      const vars = scanDesignStyles(files).vars;
-      // Every value typed is the saved one: nothing to write, nothing lost.
-      if (names.every((n) => vars.find((v) => v.name === n)?.value === edits[n]!.trim())) {
-        clear();
-        return { status: 'unchanged' };
-      }
-      // Never drop an edit silently: it stays in the field and the preview.
-      return { status: 'error', error: `Couldn't find where to write ${names.join(', ')} in the files, so nothing was saved. Your edit stays in the preview; ask the agent to make the change.` };
+    const stays = (list: readonly string[]) =>
+      `${list.length === 1 ? 'It stays' : 'They stay'} in the Styles tab (the Design panel with nothing selected), where Ask the agent can make ${list.length === 1 ? 'it' : 'them'}.`;
+    if (!written.length) {
+      clear(already);
+      if (!notWritten.length) return { status: 'unchanged' };
+      // Never drop an edit silently: it stays pending and in the preview.
+      return { status: 'error', error: `Couldn't find where to write ${names_(notWritten)} in the files of v${detail.meta.version}, so nothing was saved. ${stays(notWritten)}` };
     }
-    const note = names.length === 1 ? `Changed ${names[0]}` : `Changed ${names.length} variables`;
+    const note = written.length === 1 ? `Changed ${written[0]}` : `Changed ${written.length} variables`;
     const next = await oide.invoke('artifacts.writeFiles', { id: meta.id, files: changed.map((f) => ({ path: f.path, encoding: 'utf8' as const, data: f.text })), note, baseVersion: detail.meta.version });
-    clear();
+    clear([...already, ...written]);
     trackDesignStyles('edit_var');
     toast(`Saved ${meta.title} as v${next.version}`, 'success');
-    return { status: 'saved', meta: next };
+    if (notWritten.length) toast(`Couldn't write ${names_(notWritten)}: no file of v${detail.meta.version} declares ${notWritten.length === 1 ? 'it' : 'them'} where Save can write. ${stays(notWritten)}`, 'warning');
+    return { status: 'saved', meta: next, notWritten };
   } catch (err) {
     return { status: 'error', error: ipcErrorCode(err) === 'conflict' ? 'Someone saved a newer version meanwhile. Try once more.' : ipcErrorMessage(err) };
   }

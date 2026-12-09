@@ -1548,6 +1548,25 @@ describe('Direct edits (Design panel)', () => {
     expect(within(within(designPanel()).getByRole('list', { name: 'Pending changes' })).getByText('color #000000')).toBeTruthy();
   });
 
+  it('a request undone while the Ask form is open makes the message wait until it is rebuilt', async () => {
+    withAgent();
+    await editDesign(selected({ src: undefined }));
+    type('Font size', '32');
+    type('Text colour: hex', '#000000');
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Ask the agent (2)' }));
+    fireEvent.keyDown(designPanel(), { key: 'z', ctrlKey: true });
+    const form = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    expect(within(form).getByRole('note').textContent).toMatch(/^One request in this message was undone or taken back since it opened/);
+    expect((within(form).getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(form).getByRole('button', { name: 'Add to Feedback' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(form).getByRole('button', { name: 'Rebuild the message' }));
+    const again = within(designPanel()).getByRole('group', { name: 'Ask the agent' });
+    expect((within(again).getByLabelText('Request for the agent') as HTMLTextAreaElement).value).toBe('On index.html › `main > h2`: set font-size 32px');
+    fireEvent.click(within(again).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect(calls('agents.send')[0]).toMatchObject({ message: { kind: 'text', text: 'On index.html › `main > h2`: set font-size 32px' } });
+  });
+
   it('switching to Code keeps the field edits; its notice saves them', async () => {
     const { viewer } = await editDesign();
     type('Font size', '32');
@@ -1805,6 +1824,42 @@ describe('Styles (Design panel with nothing selected)', () => {
     expect(within(viewer).queryByRole('button', { name: 'Keep mine' })).toBeNull();
     act(() => undo.action!.run());
     expect(useArtifactDrafts.getState().design['a-site']).toMatchObject({ baseVersion: 3 });
+    expect(await within(viewer).findByRole('button', { name: 'Keep mine' })).toBeTruthy();
+  });
+
+  it('a variable the newer version no longer declares is never dropped: Save writes the others and keeps it, with Ask the agent', async () => {
+    withAgent();
+    const { styles } = await openStyles();
+    // Typed on an older version that still declared --brand.
+    act(() => useArtifactDrafts.getState().setDesignVars('a-site', { baseVersion: 2, edits: { '--accent': '#FF0000', '--brand': '#0000FF' } }));
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Save variable changes' }));
+    await waitFor(() => expect(calls('artifacts.writeFiles')).toHaveLength(1));
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'styles.css', encoding: 'utf8', data: CSS.replace('#7AA2F7', '#FF0000') }], note: 'Changed --accent' });
+    await waitFor(() => expect(useArtifactDrafts.getState().designVars['a-site']?.edits).toEqual({ '--brand': '#0000FF' }));
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain(
+      "Couldn't write --brand: no file of v3 declares it where Save can write. It stays in the Styles tab (the Design panel with nothing selected), where Ask the agent can make it.",
+    );
+    const row = await within(await screen.findByRole('region', { name: 'Styles' })).findByRole('group', { name: '--brand, not saved' });
+    expect(styles).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: 'Ask the agent to set --brand' }));
+    const form = within(row).getByRole('group', { name: 'Ask the agent' });
+    expect((within(form).getByLabelText('Request for the agent') as HTMLTextAreaElement).value).toMatch(/^Set the CSS variable --brand to #0000FF on :root/);
+    fireEvent.click(within(form).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    await waitFor(() => expect(useArtifactDrafts.getState().designVars['a-site']).toBeUndefined());
+  });
+
+  it('Use theirs drops the field edits (with Undo discard) and keeps the variable edits, which Save writes on the newest version', async () => {
+    act(() => {
+      useArtifactDrafts.getState().setDesign('a-site', { baseVersion: 2, steps: [{ edits: [{ src: 'index.html:6', writable: true, selector: 'h2', page: 'index.html', kind: 'style', prop: 'color', value: 'red', section: 'fill' }] }], redo: [] });
+      useArtifactDrafts.getState().setDesignVars('a-site', { baseVersion: 2, edits: { '--accent': '#FF0000' } });
+    });
+    const viewer = await open(/Pricing page/);
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Use theirs' }));
+    expect(useArtifactDrafts.getState().design['a-site']).toBeUndefined();
+    expect(useArtifactDrafts.getState().designVars['a-site']?.edits).toEqual({ '--accent': '#FF0000' });
+    expect(within(viewer).queryByRole('button', { name: 'Keep mine' })).toBeNull();
+    act(() => useUi.getState().toasts.find((t) => t.message === 'Discarded 1 change.')!.action!.run());
     expect(await within(viewer).findByRole('button', { name: 'Keep mine' })).toBeTruthy();
   });
 

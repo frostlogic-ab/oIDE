@@ -459,7 +459,7 @@ export function Viewer({
       return false;
     }
   };
-  /** Use theirs / Discard: the Design panel's pending edits go (requests for the agent too). */
+  /** The close dialog's Discard: the Design panel's pending edits go (requests and variable edits too). */
   const dropDesign = () => {
     const d = useArtifactDrafts.getState().design[meta.id];
     useArtifactDrafts.getState().setDesignVars(meta.id, null);
@@ -809,7 +809,9 @@ export function Viewer({
             size={28}
             variant="ghost"
             onClick={() => {
-              dropDesign();
+              // Field edits were made on the older version: they go, with Undo discard (which brings
+              // this banner back). Variable edits stay: Save writes them on whatever version is newest.
+              discardDesignDrafts(meta.id, { design: true });
               loadOther(conflict, false);
             }}
           >

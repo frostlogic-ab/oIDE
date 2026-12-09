@@ -15,8 +15,11 @@ export interface AskAgentFormProps {
   /** The generated request (the box starts with it). */
   initial: string;
   busy?: boolean;
-  /** Said under the box (requests made since it opened). */
+  /** Said under the box (the requests changed since it opened), with a way to write the message again. */
   note?: string;
+  onRebuild?: () => void;
+  /** Why it cannot be sent as it is (Send and Add to Feedback wait). */
+  stale?: boolean;
   onSend: (text: string) => void;
   onQueue: (text: string) => void;
   onCancel: () => void;
@@ -25,14 +28,14 @@ export interface AskAgentFormProps {
 /** At most this much text goes in one request. */
 const MAX_REQUEST = 8000;
 
-export function AskAgentForm({ artifactId, initial, busy = false, note, onSend, onQueue, onCancel }: AskAgentFormProps) {
+export function AskAgentForm({ artifactId, initial, busy = false, note, onRebuild, stale = false, onSend, onQueue, onCancel }: AskAgentFormProps) {
   const [text, setText] = useState(initial.slice(0, MAX_REQUEST));
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => box.current?.focus(), []);
   const byId = useAgents((s) => s.byId);
   const conversation = useArtifactFeedback((s) => s.conversation[artifactId]);
   const target = useMemo(() => artifactAgentOf(Object.values(byId), artifactId, conversation).selected, [byId, artifactId, conversation]);
-  const ready = text.trim().length > 0 && !busy;
+  const ready = text.trim().length > 0 && !busy && !stale;
   return (
     <div
       role="group"
@@ -63,9 +66,16 @@ export function AskAgentForm({ artifactId, initial, busy = false, note, onSend, 
         hint={target ? `Send goes to ${target.title}. Add to Feedback keeps it with your comments, to send later.` : 'Send starts a new agent for this design. Add to Feedback keeps it with your comments, to send later.'}
       />
       {note && (
-        <p role="note" className="m-0 text-[11.5px] leading-[1.45] text-warn">
-          {note}
-        </p>
+        <div className="flex items-start gap-1.5">
+          <p role="note" className="m-0 flex-1 text-[11.5px] leading-[1.45] text-warn">
+            {note}
+          </p>
+          {onRebuild && (
+            <Button size={28} variant="ghost" onClick={onRebuild}>
+              Rebuild the message
+            </Button>
+          )}
+        </div>
       )}
       <div className="flex items-center justify-end gap-1.5 flex-wrap">
         <Button size={28} variant="ghost" onClick={onCancel}>

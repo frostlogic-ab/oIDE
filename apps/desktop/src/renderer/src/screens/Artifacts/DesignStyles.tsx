@@ -267,6 +267,11 @@ export function StylesTab({ meta, files, version, styles, rules, edits, onEdits,
           ) : (
             <p className="m-0 text-[12px] text-ink-3">No variables on :root yet. Make one from a colour below.</p>
           )}
+          {Object.keys(edits)
+            .filter((n) => !styles.vars.some((v) => v.name === n))
+            .map((n) => (
+              <UnwrittenVariable key={n} meta={meta} name={n} value={edits[n]!} onDrop={() => onEdits(Object.fromEntries(Object.entries(edits).filter(([k]) => k !== n)))} />
+            ))}
         </Sub>
 
         <Sub title="In use">
@@ -365,6 +370,60 @@ function Values({ title, values, empty }: { title: string; values: DesignStyles[
         <p className="m-0 text-[12px] text-ink-3">{empty}</p>
       )}
     </Section>
+  );
+}
+
+/**
+ * A variable edit the design no longer declares (an agent removed or renamed it since it was typed):
+ * Save cannot write it, so it is never dropped silently; it waits here for Ask the agent or Discard.
+ */
+function UnwrittenVariable({ meta, name, value, onDrop }: { meta: ArtifactMeta; name: string; value: string; onDrop: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [sending, setSending] = useState(false);
+  const request = `Set the CSS variable ${name} to ${value.trim()} on :root (the design no longer declares it), so every var(${name}) takes that value.`;
+  const send = async (text: string) => {
+    setSending(true);
+    try {
+      await sendToArtifactAgent(meta.id, text);
+      toast(`Asked the agent to set ${name}.`, 'success');
+      onDrop();
+    } catch (err) {
+      toast(`Couldn't ask the agent: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div role="group" aria-label={`${name}, not saved`} className="flex flex-col gap-1 mt-1">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="font-mono text-[11.5px] text-ink truncate min-w-0 flex-1">{name}</span>
+        <span className="font-mono text-[11.5px] text-ink-2 truncate max-w-[108px]">{value}</span>
+      </div>
+      <span className="text-[11px] text-warn">Not declared in this version of the design, so Save cannot write it.</span>
+      {asking ? (
+        <AskAgentForm
+          artifactId={meta.id}
+          initial={request}
+          busy={sending}
+          onCancel={() => setAsking(false)}
+          onSend={(text) => void send(text)}
+          onQueue={(text) => {
+            if (!queueForAgent(meta.id, meta.entry, text)) return;
+            toast('Added to the feedback for the agent: send it from the Agent panel.', 'success');
+            onDrop();
+          }}
+        />
+      ) : (
+        <div className="flex justify-end gap-1.5">
+          <Button size={28} variant="ghost" onClick={onDrop} aria-label={`Discard the change to ${name}`}>
+            Discard
+          </Button>
+          <Button size={28} onClick={() => setAsking(true)} aria-label={`Ask the agent to set ${name}`}>
+            Ask the agent
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 

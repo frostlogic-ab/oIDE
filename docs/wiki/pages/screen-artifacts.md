@@ -456,6 +456,8 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   included, with a toast whose **Undo discard** brings them back (`designDrafts.ts`
   `discardDesignDrafts`: the page loads again and plays them; edits made since stay after them).
   Brought back on a version saved over since, they wait on the conflict banner (Keep mine / Use theirs).
+  The banner's **Use theirs** drops the field edits the same way (with Undo discard) and keeps the
+  variable edits, which Save writes on whatever version is newest.
 - **React designs** (references `App.jsx:12:5`, the JSX element's `<`): main writes Tailwind classes
   when the element's `className` is a string (or it has none in a design that writes Tailwind classes)
   and the value has a utility: the unprefixed class of that group is replaced (`md:text-xl`,
@@ -481,7 +483,8 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   sends it to the selected conversation (or starts one), **Add to Feedback** puts it in the Agent
   panel's Feedback tray to send with the comments. Either way the requests in the form leave the
   pending list (`withoutSent`); one made while the form is open is not in its message, so it stays
-  (the form says so).
+  (the form says so). A request in the message undone or taken back meanwhile makes it wait: Send
+  and Add to Feedback are off until **Rebuild the message** writes it again from what is pending.
   The Styles tab's Ask the agent (Make a variable in a Tailwind design) is the same form.
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
   restored (Undo discard), reverted (the list's ×), refused (Save could not write it), via_agent,
@@ -677,7 +680,11 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
   keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
   that declaration written (the row says so too). If nothing can be written, the view says so and the
-  edit stays: it is never dropped silently. **Discard** puts the saved values
+  edit stays: it is never dropped silently. Only the variables the files then hold with the typed
+  value leave the pending edits: one a newer version no longer declares (an agent removed or renamed
+  it since it was typed) stays, a toast says so, and the Styles tab shows it under Variables as "not
+  saved" with **Ask the agent** (the request form, "Set the CSS variable --brand to #0000FF on
+  :root …") and **Discard**. **Discard** puts the saved values
   back in the frame, with Undo discard. The
   Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
   while the Code view has unsaved edits (the strip says so). A value must be one CSS value that cannot

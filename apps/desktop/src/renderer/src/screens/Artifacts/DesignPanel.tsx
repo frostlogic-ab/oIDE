@@ -167,12 +167,20 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
   const p = edit.pending;
   const [open, setOpen] = useState(false);
   /** The form's request and the requests it is about, as they were when it opened. */
-  const [asking, setAsking] = useState<{ text: string; edits: PendingEdit[] } | null>(null);
+  const [asking, setAsking] = useState<{ text: string; edits: PendingEdit[]; n: number } | null>(null);
+  const openAsk = () => setAsking((a) => ({ text: edit.askText, edits: edit.askEdits, n: (a?.n ?? 0) + 1 }));
   const listId = useId();
   const any = p.save + p.ask > 0;
   // What is still pending of the requests in the form, and the requests made since (not in its text).
   const inForm = asking ? asking.edits.filter((e) => edit.stepEdits.has(e)) : [];
   const since = asking ? edit.askEdits.filter((e) => !asking.edits.includes(e)).length : 0;
+  // Requests in its text undone or taken back since: the text says more than is pending, so it waits.
+  const withdrawn = asking ? asking.edits.length - inForm.length : 0;
+  const note = withdrawn
+    ? `${withdrawn === 1 ? 'One request in this message was' : `${withdrawn} requests in this message were`} undone or taken back since it opened, so the message no longer matches. Rebuild it to send.`
+    : since
+      ? `${since === 1 ? 'One more request was' : `${since} more requests were`} made since this opened: ${since === 1 ? 'it is' : 'they are'} not in this message and ${since === 1 ? 'stays' : 'stay'} in the list.`
+      : undefined;
   // Nothing left to ask about (sent, discarded, undone): the form goes.
   const gone = !!asking && !inForm.length;
   useEffect(() => {
@@ -215,10 +223,12 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
       )}
       {asking && inForm.length > 0 && (
         <AskAgentForm
+          key={asking.n}
           artifactId={edit.artifactId}
           initial={asking.text}
           busy={p.asking}
-          {...(since ? { note: `${since === 1 ? 'One more request was' : `${since} more requests were`} made since this opened: ${since === 1 ? 'it is' : 'they are'} not in this message and ${since === 1 ? 'stays' : 'stay'} in the list.` } : {})}
+          stale={withdrawn > 0}
+          {...(note ? { note, onRebuild: openAsk } : {})}
           onCancel={() => setAsking(null)}
           onSend={(text) => void edit.onAsk(text, 'send', inForm).then((ok) => ok && setAsking(null))}
           onQueue={(text) => void edit.onAsk(text, 'queue', inForm).then((ok) => ok && setAsking(null))}
@@ -226,7 +236,7 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
       )}
       <div className="flex items-center gap-1.5 flex-wrap justify-end">
         {p.ask > 0 && !asking && (
-          <Button size={28} disabled={p.asking} onClick={() => setAsking({ text: edit.askText, edits: edit.askEdits })} title="Read the request for the agent, then send it or add it to Feedback">
+          <Button size={28} disabled={p.asking} onClick={openAsk} title="Read the request for the agent, then send it or add it to Feedback">
             {p.asking ? 'Asking…' : `Ask the agent (${p.ask})`}
           </Button>
         )}
