@@ -133,6 +133,18 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   is nothing to push against the base. While the agent still works (not `canArchive`) the button is
   disabled and the note says to archive once it stops. Archived sessions can be unarchived from
   Wall › Archived.
+- Work pushed to a pull request opened before the agent (`summary.pushedTo`, 2026-12-09): an agent asked to
+  fix an open PR (its conflicts, say) checks it out and pushes to that PR's branch itself, so its own
+  `oide/…` branch never gets a PR. Main notices without network: the worktree's HEAD is the tip of
+  `<remote>/<branch>` for a branch that is neither the agent's own nor its base (`pushedElsewhere` in
+  `@oide/git`), and gh names that branch's PR (`GitService.notePushedTo`, run when the agent's turn ends, on
+  each `git.worktrees` and before landing; an open PR of its own wins). Review then shows **View pull
+  request #n** and **Archive session** with "<title> pushed its work to <branch>, the branch of pull request
+  #n. It lands through that pull request: there is nothing to open a pull request for or merge from this
+  worktree." Open pull request, Merge locally, the merge forecast and the landing note are hidden; the tile
+  and Focus show View PR #n (tile: "Pushed to PR #n" instead of "Behind main by …"). Landing leaves it alone:
+  the local merge queue skips it, landing as a pull request opens none, and keep-current does not merge main
+  into the worktree. Once seen it stays (later commits are still that PR's work).
 
 ## Checks oIDE ran
 
