@@ -32,7 +32,7 @@ describe('mock artifacts: retrieval and files', () => {
     const added = parseBoard((await call('artifacts.get', { id: 'art-backlog' })).content).cards.filter((c) => c.createdBy === `agent:${planner.id}`);
     expect(added.length).toBe(2);
     for (const c of added) expect(c.designs).toEqual(['art-main-v2']);
-    expect((await call('artifacts.designCards', { id: 'art-main-v2' })).map((c) => c.cardTitle)).toEqual(expect.arrayContaining(added.map((c) => c.title)));
+    expect((await call('artifacts.designCards', { id: 'art-main-v2' })).cards.map((c) => c.cardTitle)).toEqual(expect.arrayContaining(added.map((c) => c.title)));
   });
 
   it('fails an /artifact/ link after a short while, with the reason and the agent', async () => {

@@ -898,7 +898,17 @@ export function Viewer({
                 ...(planBuild.available && !meta.brokenImport && !noFiles
                   ? [{ id: 'plan-build', label: planBuild.label, disabled: planBuild.blocked !== undefined, ...(planBuild.hint ? { title: planBuild.hint } : {}), onSelect: planBuild.open }]
                   : []),
-                ...(planBuild.canCreateBoard && !meta.brokenImport && !noFiles ? [{ id: 'new-board', label: 'New board', onSelect: planBuild.createBoard }] : []),
+                ...(planBuild.canCreateBoard && !meta.brokenImport && !noFiles
+                  ? [
+                      {
+                        id: 'new-board',
+                        label: 'New board',
+                        disabled: planBuild.creating || planBuild.createBlocked !== undefined,
+                        ...(planBuild.createHint ? { title: planBuild.createHint } : {}),
+                        onSelect: planBuild.createBoard,
+                      },
+                    ]
+                  : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },
                 { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
               ]}

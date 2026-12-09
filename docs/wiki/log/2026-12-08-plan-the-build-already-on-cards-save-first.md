@@ -14,3 +14,7 @@ showed no progress.
   `artifacts.designCards` returns each card's `column` and `done`; On cards shows "3 of 7 done" and each
   card's column, and the strip's "and N more" opens every linked card.
 - Telemetry ([telemetry.md](../pages/telemetry.md)): `board_plan_started` gains `covered` (none, missing, all).
+- Review round 1: New board (no board in the project) saves first too, or is off with the reason;
+  `artifacts.designCards` returns `{ cards, total, done }` so counts stay right past 50; `covered` goes
+  only while the design is in the context (Start is off if the chip goes with Plan only what's not
+  covered); a failed cards read no longer leaves Plan the build opening nothing.

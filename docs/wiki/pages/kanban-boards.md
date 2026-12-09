@@ -638,9 +638,11 @@ design, check the result against it).
   with Unlink. **Link a design…** searches the designs and whiteboards the board's project may see
   (`linkableTo`, the store's rule). Board cards show an image icon with the count ("N linked designs").
 - **Back-links**: a design's details pane has an **On cards** section and its open view a strip
-  "On cards: 3 of 7 done", from `artifacts.designCards { id }` (`ArtifactStore.cardsLinking`: the
-  boards of the design's project, at most 50 cards, each with `column` (the column's name) and `done`
-  (the column is one of the board's done columns, `resolveRoles`; `cardColumnState`)). Each card shows
+  "On cards: 3 of 7 done", from `artifacts.designCards { id }` → `{ cards, total, done }`
+  (`ArtifactStore.cardsLinking`: the boards of the design's project; at most 50 cards, each with `column`
+  (the column's name) and `done` (the column is one of the board's done columns, `resolveRoles`;
+  `cardColumnState`); `total` and `done` count every linking card, past the 50). Past the 50 the
+  section says "Showing the first 50 of N". Each card shows
   "<card> (<board>)" and its column ("Shipped (done)" in green). The strip shows three; its **and N
   more** button opens a dialog with every linked card. A link opens the board on that card (route
   `artifacts { artifactId, open, cardId }`). A design's Plan the build uses the same list to warn that

@@ -124,6 +124,12 @@ export const DesignCardLink = z.object({
   done: z.boolean(),
 });
 export type DesignCardLink = z.infer<typeof DesignCardLink>;
+/**
+ * A design's cards (`artifacts.designCards`): the first 50 that link it, and the counts over all of them
+ * (`total` cards, `done` of those in a done column), so progress stays right past the cap.
+ */
+export const DesignCardLinks = z.object({ cards: z.array(DesignCardLink).max(50), total: z.number().int().nonnegative(), done: z.number().int().nonnegative() });
+export type DesignCardLinks = z.infer<typeof DesignCardLinks>;
 
 export const Scope = z.union([z.literal('all'), Id]);
 export type Scope = z.infer<typeof Scope>;
@@ -1059,9 +1065,10 @@ export const Commands = {
    * The cards that link a design or whiteboard (kanban-boards.md › Designs): the design's "On cards"
    * back-links in its details and open view, and Plan the build's "Already on N cards". Each with the
    * name of the column it sits in and `done` when that column is one of the board's done columns
-   * (`resolveRoles`), so the design shows how much of it is built. At most 50.
+   * (`resolveRoles`), so the design shows how much of it is built. At most 50 cards; `total` and
+   * `done` count every card that links it.
    */
-  'artifacts.designCards': cmd(z.object({ id: Id }), z.array(DesignCardLink).max(50)),
+  'artifacts.designCards': cmd(z.object({ id: Id }), DesignCardLinks),
   'artifacts.thumbnail': cmd(
     z.object({ id: Id }),
     z.discriminatedUnion('type', [

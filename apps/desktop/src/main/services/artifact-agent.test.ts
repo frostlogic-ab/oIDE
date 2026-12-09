@@ -123,7 +123,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   });
   const PAGES = ['<button>Pay</button>\n<p>Total</p>\n', '<button>Pay now</button>\n<p>Total</p>\n', '<button>Pay now</button>\n<p>Total due</p>\n'];
 
-  function planner(opts: { agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions'; pages?: string[] } = {}) {
+  function planner(opts: { coveredTotal?: number; agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions'; pages?: string[] } = {}) {
     const project = mkdtempSync(join(tmpdir(), 'oide-plan-svc-'));
     const order: string[] = [];
     const spawn = vi.fn(async (spec: AgentSpecInput) => {
@@ -145,7 +145,10 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       plan: {
         readBoard: async () => ({ board: opts.board ?? defaultBoard() }),
         projectPath: () => project,
-        designCards: async (id) => (id === 'design-1' ? [{ boardId: 'board-1', boardTitle: 'Backlog', cardId: 'c_cart', cardTitle: 'Build the cart', column: 'Shipped', done: true }] : []),
+        designCards: async (id) =>
+          id === 'design-1'
+            ? { cards: [{ boardId: 'board-1', boardTitle: 'Backlog', cardId: 'c_cart', cardTitle: 'Build the cart', column: 'Shipped', done: true }], total: opts.coveredTotal ?? 1, done: 1 }
+            : { cards: [], total: 0, done: 0 },
         designs: designStore(pages),
         kv: { get: (k) => kv.get(k), set: (k, v) => void kv.set(k, v) },
         writeScratch,
@@ -198,6 +201,14 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     expect(spec.goal).toContain('- "Build the cart" (card id c_cart on the board "Backlog", board id board-1; in Shipped, done)');
     expect(spec.goal).toContain('Plan only what these cards do not cover');
     expect(track).toHaveBeenCalledWith('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', covered: 'missing' });
+  });
+
+  it("Plan only what's not covered past the 50-card list: the brief gives the real count and says where the rest are", async () => {
+    const { svc, spawn } = planner({ coveredTotal: 60 });
+    await svc.plan({ id: 'board-1', goal: 'Build what Checkout still needs', source: 'design', covered: 'missing', context: [{ kind: 'artifact', id: 'design-1', title: 'Checkout' }] });
+    const goal = spawn.mock.calls[0]![0].goal;
+    expect(goal).toContain('The design "Checkout" is already on 60 cards (1 of 60 done); the first 1:');
+    expect(goal).toContain('- and 59 more: find them with board_read');
   });
 
   it('Plan the whole design again: no Already on cards section', async () => {

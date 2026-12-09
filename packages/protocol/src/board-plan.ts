@@ -170,18 +170,28 @@ export interface BoardPlanCoveredCard {
   done: boolean;
 }
 
+/** The cards that already link one design of the goal's context; `total` and `done` count past the list's cap. */
+export interface BoardPlanCovered {
+  designTitle: string;
+  cards: readonly BoardPlanCoveredCard[];
+  total?: number;
+  done?: number;
+}
+
 /**
  * The brief's section when the person chose "Plan only what's not covered" in a design's Plan the build…
  * (screen-artifacts.md › Plan the build): the cards that already link each design, so the planner adds
  * only what they miss instead of planning the whole design again.
  */
-function coveredSection(covered: readonly { designTitle: string; cards: readonly BoardPlanCoveredCard[] }[]): string[] {
+function coveredSection(covered: readonly BoardPlanCovered[]): string[] {
   const out = ['## Already on cards', ''];
-  for (const { designTitle, cards } of covered) {
+  for (const { designTitle, cards, total: all, done: closed } of covered) {
     if (!cards.length) continue;
-    const done = cards.filter((c) => c.done).length;
-    out.push(`The design "${designTitle}" is already on ${cards.length === 1 ? 'this card' : `these ${cards.length} cards`} (${done} of ${cards.length} done):`, '');
+    const total = Math.max(all ?? cards.length, cards.length);
+    const done = closed ?? cards.filter((c) => c.done).length;
+    out.push(`The design "${designTitle}" is already on ${total === 1 ? 'this card' : `${total} cards`} (${done} of ${total} done)${total > cards.length ? `; the first ${cards.length}` : ''}:`, '');
     for (const c of cards) out.push(`- "${c.cardTitle}" (card id ${c.cardId} on the board "${c.boardTitle}", board id ${c.boardId}; ${c.column ? `in ${c.column}` : 'no column'}${c.done ? ', done' : ''})`);
+    if (total > cards.length) out.push(`- and ${total - cards.length} more: find them with board_read (cards whose designs include this design).`);
     out.push('');
   }
   out.push(
@@ -230,7 +240,7 @@ export function boardPlanBrief(input: {
   projectPath: string;
   images?: number;
   designs?: readonly { id: string; title: string }[];
-  covered?: readonly { designTitle: string; cards: readonly BoardPlanCoveredCard[] }[];
+  covered?: readonly BoardPlanCovered[];
   designChanges?: readonly BoardPlanDesignChanges[];
 }): string {
   const { board, boardId } = input;

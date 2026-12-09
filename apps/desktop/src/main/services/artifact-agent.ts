@@ -3,6 +3,7 @@ import {
   artifactConversationCapMessage,
   BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
+  type BoardPlanCovered,
   type BoardPlanCoveredCard,
   DesignPlanned,
   designPlannedKey,
@@ -75,7 +76,7 @@ export interface ArtifactAgentDeps {
     readBoard(id: string): Promise<{ board: KanbanBoard }>;
     projectPath(projectId: string): string | undefined;
     /** The cards that link a design (its "On cards"): Plan the build's "Plan only what's not covered". */
-    designCards?(id: string): Promise<BoardPlanCoveredCard[]>;
+    designCards?(id: string): Promise<{ cards: BoardPlanCoveredCard[]; total: number; done: number }>;
     /** Planning a design again: its kept versions, to list what changed since one (`designSince`). */
     designs?: DesignChangesStore;
     /** oIDE's own `ui_state`: the version each design was last planned from (`design-planned:<id>`). */
@@ -268,9 +269,9 @@ export class ArtifactAgentService {
       } else throw new IpcError('Give files of the project or artifacts: the planning agent does not browse.', 'invalid_input');
     }
     // "Plan only what's not covered": the cards that already link the designs go in the brief.
-    const covered: { designTitle: string; cards: BoardPlanCoveredCard[] }[] = [];
+    const covered: BoardPlanCovered[] = [];
     if (input.covered === 'missing' && plan.designCards) {
-      for (const d of designs) covered.push({ designTitle: d.title, cards: await plan.designCards(d.id).catch(() => []) });
+      for (const d of designs) covered.push({ designTitle: d.title, ...(await plan.designCards(d.id).catch(() => ({ cards: [], total: 0, done: 0 }))) });
     }
     const { changes, files, changedFiles } = await this.designChangeLists(designs, sinces);
     const defaults = await this.d.defaults(projectId);

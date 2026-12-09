@@ -46,10 +46,11 @@ export interface PlanDialogProps {
   boardField?: ReactNode;
   /**
    * Under the board: a design's "Already on N cards" choice, which may rewrite the goal (`setGoal`).
-   * `covered` goes to main with the plan (the brief lists the cards; telemetry).
+   * `covered.mode` goes to main with the plan (the brief lists the design's cards; telemetry) while the
+   * design is still in the context: main lists cards only for the designs there.
    */
   notice?: (setGoal: (goal: string) => void) => ReactNode;
-  covered?: 'missing' | 'all';
+  covered?: { mode: 'missing' | 'all'; design: { id: string; title: string } };
   onClose: () => void;
   /** The planning agent started (the board's Agent panel selects it); `alongside`: the live conversations that keep going. */
   onStarted: (agent: AgentSummary, alongside: readonly AgentSummary[]) => void;
@@ -69,7 +70,10 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
   const full = live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS;
   const column = boardPlanColumn(board);
   const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy;
+  const coveredInContext = !!covered && context.some((c) => c.kind === 'artifact' && c.id === covered.design.id);
+  // "Plan only what's not covered" without the design in the context: the brief would not list its cards.
+  const coveredLost = covered?.mode === 'missing' && !coveredInContext;
+  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy && !coveredLost;
 
   const start = async () => {
     if (!canStart) return;
@@ -81,7 +85,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         goal: goal.trim(),
         context: context.slice(0, BOARD_PLAN_LIMITS.context),
         source,
-        ...(covered ? { covered } : {}),
+        ...(covered && coveredInContext ? { covered: covered.mode } : {}),
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
       });
       onStarted(
@@ -164,6 +168,12 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
               </>
             }
           />
+        )}
+        {coveredLost && (
+          <p role="alert" className="m-0 text-[12.5px] text-warn">
+            {covered.design.title} is no longer in the context, so the planner would not get the cards it is already on. Add it back, or choose Plan the whole design
+            again.
+          </p>
         )}
         {!meta.projectId && (
           <p role="alert" className="m-0 text-[12.5px] text-warn">

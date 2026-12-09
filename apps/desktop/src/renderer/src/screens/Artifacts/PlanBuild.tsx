@@ -16,7 +16,7 @@
  * again, or Open the board, so a second run does not duplicate the cards.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { parseBoard, type AgentSummary, type ArtifactMeta, type ContextChip, type DesignCardLink, type KanbanBoard } from '@oide/protocol';
+import { parseBoard, type AgentSummary, type ArtifactMeta, type ContextChip, type DesignCardLink, type DesignCardLinks, type KanbanBoard } from '@oide/protocol';
 import { Button, Select } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
@@ -69,9 +69,13 @@ export interface PlanBuild {
   /** The project has no board: offer New board. */
   canCreateBoard: boolean;
   creating: boolean;
+  /** Why New board can't run now (unsaved edits it can't save from here), or undefined. */
+  createBlocked?: string;
+  /** New board's tooltip: why it can't run, or that it saves the edits first. */
+  createHint?: string;
   /** Open the dialog (on the most recently changed board); saves the open view's edits first. */
   open: () => void;
-  /** Create a board in the design's project and open the dialog on it. */
+  /** Create a board in the design's project and open the dialog on it; saves the open view's edits first. */
   createBoard: () => void;
   /** The dialog, when open: render it once. */
   dialog: ReactNode;
@@ -108,7 +112,8 @@ export function usePlanBuild(meta: ArtifactMeta, edits?: PlanBuildEdits): PlanBu
   const [openOn, setOpenOn] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [openAfterSave, setOpenAfterSave] = useState(false);
+  /** What to do once Save (Save and plan…, or New board with unsaved edits) has run. */
+  const [afterSave, setAfterSave] = useState<'open' | 'create' | null>(null);
   const kept = useArtifactDrafts((s) => !!s.drafts[meta.id] || hasDesignEdits(s, meta.id));
   const unsaved = available && (edits ? edits.unsaved : kept);
   const project = meta.projectId ? projectName(projects, meta.projectId) : '';
@@ -123,38 +128,38 @@ export function usePlanBuild(meta: ArtifactMeta, edits?: PlanBuildEdits): PlanBu
           ? `${project} has no kanban board to plan on. Create one with New board.`
           : undefined;
   // Unsaved edits: the open view saves them first; elsewhere (or with a conflict to settle) it waits.
-  const blocked =
-    reason ??
-    (!unsaved
-      ? undefined
-      : !edits
-        ? `${PLAN_BUILD_SAVE_FIRST} Open it to save or discard your edits.`
-        : !edits.canSave
-          ? `${PLAN_BUILD_SAVE_FIRST} Settle the newer version first (Keep mine or Use theirs).`
-          : saving
-            ? 'Saving the design…'
-            : undefined);
-  const saveFirst = !blocked && unsaved && !!edits;
+  // The same rule holds for New board, which opens the plan too.
+  const saveBlocked = !unsaved
+    ? undefined
+    : !edits
+      ? `${PLAN_BUILD_SAVE_FIRST} Open it to save or discard your edits.`
+      : !edits.canSave
+        ? `${PLAN_BUILD_SAVE_FIRST} Settle the newer version first (Keep mine or Use theirs).`
+        : saving
+          ? 'Saving the design…'
+          : undefined;
+  const blocked = reason ?? saveBlocked;
+  const saveFirst = !saveBlocked && unsaved && !!edits;
   const hint = blocked ?? (saveFirst ? `${PLAN_BUILD_SAVE_FIRST} Save and plan saves your edits, then opens the plan.` : undefined);
+  const createHint = saveBlocked ?? (saveFirst ? `${PLAN_BUILD_SAVE_FIRST} New board saves your edits, then creates the board and opens the plan.` : undefined);
 
-  const open = () => {
-    if (blocked || !boards?.[0]) return;
-    if (!saveFirst) return setOpenOn(boards[0].id);
+  /** Save the open view's edits, then `then` (run by the effect below once nothing is unsaved). */
+  const saveThen = (then: 'open' | 'create') => {
     setSaving(true);
     void edits!
       .save()
-      .then(() => setOpenAfterSave(true))
+      .then(() => setAfterSave(then))
       .finally(() => setSaving(false));
   };
-  // After Save and plan's save: open on the newest board once nothing is unsaved (a failed save shows its error).
-  useEffect(() => {
-    if (!openAfterSave) return;
-    setOpenAfterSave(false);
-    if (!unsaved && boards?.[0]) setOpenOn(boards[0].id);
-  }, [openAfterSave, unsaved, boards]);
 
-  const createBoard = () => {
-    if (!meta.projectId || creating) return;
+  const open = () => {
+    if (blocked || !boards?.[0]) return;
+    if (saveFirst) return saveThen('open');
+    setOpenOn(boards[0].id);
+  };
+
+  const create = () => {
+    if (!meta.projectId) return;
     setCreating(true);
     void oide
       .invoke('artifacts.create', { title: PLAN_BUILD_NEW_BOARD, kind: 'board', projectId: meta.projectId, location: 'repo' })
@@ -167,9 +172,26 @@ export function usePlanBuild(meta: ArtifactMeta, edits?: PlanBuildEdits): PlanBu
       .finally(() => setCreating(false));
   };
 
+  const createBoard = () => {
+    if (!meta.projectId || creating || saveBlocked) return;
+    if (saveFirst) return saveThen('create');
+    create();
+  };
+
+  // After the save: go on once nothing is unsaved (a failed save shows its error and goes nowhere).
+  useEffect(() => {
+    if (!afterSave) return;
+    setAfterSave(null);
+    if (unsaved) return;
+    if (afterSave === 'create') create();
+    else if (boards?.[0]) setOpenOn(boards[0].id);
+    // `create` is rebuilt every render; this runs once per save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [afterSave, unsaved, boards]);
+
   const dialog =
     available && openOn && boards && cards ? (
-      <PlanBuildDialog design={meta} boards={boards} cards={cards} initialBoardId={openOn} onClose={() => setOpenOn(null)} />
+      <PlanBuildDialog design={meta} boards={boards} links={cards} initialBoardId={openOn} onClose={() => setOpenOn(null)} />
     ) : null;
 
   return {
@@ -180,6 +202,8 @@ export function usePlanBuild(meta: ArtifactMeta, edits?: PlanBuildEdits): PlanBu
     loading: available && !!meta.projectId && boards === null,
     canCreateBoard: available && !!meta.projectId && boards?.length === 0,
     creating,
+    ...(saveBlocked ? { createBlocked: saveBlocked } : {}),
+    ...(createHint ? { createHint } : {}),
     open,
     createBoard,
     dialog,
@@ -191,25 +215,26 @@ type Covered = 'missing' | 'all';
 /**
  * The board's Plan with an agent dialog, opened from a design. Reads the chosen board (it may have
  * changed since the list came) and keeps the goal and context the person edited when they pick another.
- * `cards`: the cards that already link the design; with any, it opens on Plan only what's not covered.
+ * `links`: the cards that already link the design; with any, it opens on Plan only what's not covered.
  */
 function PlanBuildDialog({
   design,
   boards,
-  cards,
+  links,
   initialBoardId,
   onClose,
 }: {
   design: ArtifactMeta;
   boards: ArtifactMeta[];
-  cards: readonly DesignCardLink[];
+  links: DesignCardLinks;
   initialBoardId: string;
   onClose: () => void;
 }) {
   const [boardId, setBoardId] = useState(initialBoardId);
   const [loaded, setLoaded] = useState<{ meta: ArtifactMeta; board: KanbanBoard } | null>(null);
-  const [covered, setCovered] = useState<Covered | undefined>(() => (cards.length ? 'missing' : undefined));
-  const [goal] = useState(() => (cards.length ? planMissingGoal(design.title, cards.length) : planBuildGoal(design.title)));
+  const onCards = links.total > 0;
+  const [covered, setCovered] = useState<Covered | undefined>(() => (onCards ? 'missing' : undefined));
+  const [goal] = useState(() => (onCards ? planMissingGoal(design.title, links.total) : planBuildGoal(design.title)));
   const [context] = useState<ContextChip[]>(() => [{ kind: 'artifact', id: design.id, title: design.title }]);
   const close = useRef(onClose);
   close.current = onClose;
@@ -265,11 +290,11 @@ function PlanBuildDialog({
   const notice = (setGoal: (goal: string) => void) =>
     covered && (
       <AlreadyOnCards
-        cards={cards}
+        links={links}
         covered={covered}
         onCovered={(c) => {
           setCovered(c);
-          setGoal(c === 'missing' ? planMissingGoal(design.title, cards.length) : planBuildGoal(design.title));
+          setGoal(c === 'missing' ? planMissingGoal(design.title, links.total) : planBuildGoal(design.title));
         }}
         onOpenBoard={(id) => {
           onClose();
@@ -287,7 +312,7 @@ function PlanBuildDialog({
       initialContext={context}
       boardField={boardField}
       notice={notice}
-      {...(covered ? { covered } : {})}
+      {...(covered ? { covered: { mode: covered, design } } : {})}
       onClose={onClose}
       onStarted={onStarted}
     />
@@ -307,18 +332,18 @@ function mainBoard(cards: readonly DesignCardLink[]): DesignCardLink | undefined
  * or Open the board instead.
  */
 function AlreadyOnCards({
-  cards,
+  links,
   covered,
   onCovered,
   onOpenBoard,
 }: {
-  cards: readonly DesignCardLink[];
+  links: DesignCardLinks;
   covered: Covered;
   onCovered: (c: Covered) => void;
   onOpenBoard: (boardId: string) => void;
 }) {
-  const board = mainBoard(cards);
-  const n = cards.length === 1 ? 'one card' : `${cards.length} cards`;
+  const board = mainBoard(links.cards);
+  const n = links.total === 1 ? 'one card' : `${links.total} cards`;
   const options: Array<{ v: Covered; label: string; desc: string }> = [
     { v: 'missing', label: "Plan only what's not covered", desc: 'The planner gets the existing cards and adds only what they miss.' },
     { v: 'all', label: 'Plan the whole design again', desc: 'A fresh plan; it may repeat the cards already there.' },
@@ -327,7 +352,7 @@ function AlreadyOnCards({
     <div role="group" aria-labelledby="plan-build-covered" className="flex flex-col gap-2 rounded-md border border-line-2 bg-card px-3 py-2.5">
       <div className="flex items-start gap-3">
         <p id="plan-build-covered" className="m-0 flex-1 text-[12.5px] text-ink-2">
-          <strong className="font-semibold text-warn">Already on {n}</strong> ({designCardsProgress(cards)}
+          <strong className="font-semibold text-warn">Already on {n}</strong> ({designCardsProgress(links)}
           {board ? <>, on {board.boardTitle}</> : null}). Planning all of it again adds cards that repeat them.
         </p>
         {board && (
@@ -362,12 +387,14 @@ export function PlanBuildSection({ plan }: { plan: PlanBuild }) {
           {plan.label}
         </Button>
         {plan.canCreateBoard && (
-          <Button size={32} className="rounded-md" onClick={plan.createBoard} disabled={plan.creating}>
+          <Button size={32} className="rounded-md" onClick={plan.createBoard} disabled={plan.creating || plan.createBlocked !== undefined} title={plan.createHint}>
             {plan.creating ? 'Creating…' : 'New board'}
           </Button>
         )}
       </div>
       {plan.blocked && !plan.loading && <span className="text-[12px] text-ink-3">{plan.blocked}</span>}
+      {/* No board and unsaved edits: the no-board reason shows above; say why New board waits too. */}
+      {plan.canCreateBoard && plan.createBlocked && plan.createBlocked !== plan.blocked && <span className="text-[12px] text-ink-3">{plan.createBlocked}</span>}
       {plan.dialog}
     </div>
   );

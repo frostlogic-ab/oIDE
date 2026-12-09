@@ -1078,7 +1078,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
           // not a board that reads
         }
       }
-      return out.slice(0, 50);
+      return { cards: out.slice(0, 50), total: out.length, done: out.filter((c) => c.done).length };
     },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {

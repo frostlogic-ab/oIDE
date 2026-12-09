@@ -6,7 +6,7 @@
  * when a board changes.
  */
 import { useEffect, useState } from 'react';
-import type { ArtifactMeta, DesignCardLink } from '@oide/protocol';
+import type { ArtifactMeta, DesignCardLink, DesignCardLinks } from '@oide/protocol';
 import { Button, Dialog } from '@oide/ui';
 import { invokeOr, oide } from '../../lib/bridge';
 import { useRouter } from '../../stores/router';
@@ -16,15 +16,24 @@ type DesignCard = DesignCardLink;
 
 const linkable = (meta: Pick<ArtifactMeta, 'kind'>) => meta.kind === 'design' || meta.kind === 'whiteboard';
 
-/** The cards that link `meta`: null until main answers (empty for other kinds, and when the read fails). */
-export function useDesignCardList(meta: Pick<ArtifactMeta, 'id' | 'kind'>): DesignCard[] | null {
-  const [cards, setCards] = useState<DesignCard[] | null>(null);
+const NONE: DesignCardLinks = { cards: [], total: 0, done: 0 };
+
+/**
+ * The cards that link `meta` (the first 50) and the counts over all of them: null until main answers;
+ * none for other kinds. A failed read counts as none (a later read that fails keeps what was there).
+ */
+export function useDesignCardList(meta: Pick<ArtifactMeta, 'id' | 'kind'>): DesignCardLinks | null {
+  const [cards, setCards] = useState<DesignCardLinks | null>(null);
   const on = linkable(meta);
   useEffect(() => {
-    if (!on) return setCards([]);
+    if (!on) return setCards(NONE);
     setCards(null);
     let live = true;
-    const load = () => void invokeOr('artifacts.designCards', { id: meta.id }, [] as DesignCard[]).then((c) => live && setCards(c), () => undefined);
+    const load = () =>
+      void invokeOr('artifacts.designCards', { id: meta.id }, NONE).then(
+        (c) => live && setCards(c),
+        () => live && setCards((had) => had ?? NONE),
+      );
     load();
     // A card linked, unlinked or moved is a board change; any artifact list change may be one.
     const off = oide.on('artifacts.changed', (e) => {
@@ -38,14 +47,14 @@ export function useDesignCardList(meta: Pick<ArtifactMeta, 'id' | 'kind'>): Desi
   return cards;
 }
 
-/** The cards that link `meta` (empty for other kinds, and until main answers). */
-export function useDesignCards(meta: Pick<ArtifactMeta, 'id' | 'kind'>): DesignCard[] {
-  return useDesignCardList(meta) ?? [];
+/** The cards that link `meta` (none for other kinds, and until main answers). */
+export function useDesignCards(meta: Pick<ArtifactMeta, 'id' | 'kind'>): DesignCardLinks {
+  return useDesignCardList(meta) ?? NONE;
 }
 
-/** "3 of 7 done" (the cards in a done column, of all the cards that link the design). */
-export function designCardsProgress(cards: readonly Pick<DesignCard, 'done'>[]): string {
-  return `${cards.filter((c) => c.done).length} of ${cards.length} done`;
+/** "3 of 7 done" (the cards in a done column, of every card that links the design, past the list's cap). */
+export function designCardsProgress(links: Pick<DesignCardLinks, 'total' | 'done'>): string {
+  return `${links.done} of ${links.total} done`;
 }
 
 export const openDesignCard = (c: Pick<DesignCard, 'boardId' | 'cardId'>) => useRouter.getState().navigate('artifacts', { artifactId: c.boardId, open: true, cardId: c.cardId });
@@ -89,27 +98,30 @@ function CardList({ cards, onOpen }: { cards: readonly DesignCard[]; onOpen?: ()
 
 /** The details pane's section; nothing when no card links the design. */
 export function DesignCardsSection({ meta }: { meta: Pick<ArtifactMeta, 'id' | 'kind'> }) {
-  const cards = useDesignCards(meta);
+  const links = useDesignCards(meta);
+  const { cards } = links;
   if (!cards.length) return null;
   return (
     <section aria-labelledby="art-on-cards" className="flex flex-col gap-2">
       <h3 id="art-on-cards" className="m-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">
-        On cards <span className="normal-case tracking-normal font-normal">· {designCardsProgress(cards)}</span>
+        On cards <span className="normal-case tracking-normal font-normal">· {designCardsProgress(links)}</span>
       </h3>
       <CardList cards={cards} />
+      {links.total > cards.length && <p className="m-0 text-[12px] text-ink-3">Showing the first {cards.length} of {links.total}.</p>}
     </section>
   );
 }
 
 /** The open view's strip under the header; nothing when no card links the design. */
 export function DesignCardsStrip({ meta }: { meta: Pick<ArtifactMeta, 'id' | 'kind'> }) {
-  const cards = useDesignCards(meta);
+  const links = useDesignCards(meta);
+  const { cards } = links;
   const [all, setAll] = useState(false);
   if (!cards.length) return null;
   return (
     <ArtifactHeaderStrip label="On cards">
       <span className="text-ink-3 shrink-0">
-        On cards: <span className="text-ink-2">{designCardsProgress(cards)}</span>
+        On cards: <span className="text-ink-2">{designCardsProgress(links)}</span>
       </span>
       <span className="flex-1 min-w-0 flex items-center gap-3 overflow-hidden">
         {cards.slice(0, 3).map((c) => (
@@ -118,19 +130,20 @@ export function DesignCardsStrip({ meta }: { meta: Pick<ArtifactMeta, 'id' | 'ki
             <CardStatus card={c} />
           </span>
         ))}
-        {cards.length > 3 && (
+        {links.total > 3 && (
           <button type="button" className="shrink-0 text-link hover:text-link-hover" onClick={() => setAll(true)}>
-            and {cards.length - 3} more
+            and {links.total - 3} more
           </button>
         )}
       </span>
-      {all && <DesignCardsDialog cards={cards} onClose={() => setAll(false)} />}
+      {all && <DesignCardsDialog links={links} onClose={() => setAll(false)} />}
     </ArtifactHeaderStrip>
   );
 }
 
 /** Every card that links the design, with its status: the strip's "and N more". */
-function DesignCardsDialog({ cards, onClose }: { cards: readonly DesignCard[]; onClose: () => void }) {
+function DesignCardsDialog({ links, onClose }: { links: DesignCardLinks; onClose: () => void }) {
+  const { cards, total } = links;
   return (
     <Dialog
       open
@@ -138,7 +151,7 @@ function DesignCardsDialog({ cards, onClose }: { cards: readonly DesignCard[]; o
       title="On cards"
       width={560}
       position="top"
-      description={`${cards.length === 1 ? 'One card links' : `${cards.length} cards link`} this design: ${designCardsProgress(cards)}.${cards.length >= 50 ? ' Showing the first 50.' : ''}`}
+      description={`${total === 1 ? 'One card links' : `${total} cards link`} this design: ${designCardsProgress(links)}.${total > cards.length ? ` Showing the first ${cards.length}.` : ''}`}
       footer={
         <Button size={32} onClick={onClose}>
           Close

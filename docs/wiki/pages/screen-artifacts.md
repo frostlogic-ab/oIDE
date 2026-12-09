@@ -926,7 +926,9 @@ saves your edits, then opens the plan."; it runs the view's Save and opens the d
 unsaved (a failed save shows its error and opens nothing). With a newer version to settle (the conflict
 banner) it is off: "… Settle the newer version first (Keep mine or Use theirs).". In the details pane a
 kept draft or Design panel edits turn it off: "… Open it to save or discard your edits." (`usePlanBuild(meta,
-edits?)`, `PlanBuildEdits`).
+edits?)`, `PlanBuildEdits`). **New board** (when the project has no board) follows the same rule, since it
+opens the plan too: in the open view it saves first, then creates the board and opens the dialog; in the
+details pane, or with a conflict to settle, it is off with the same reason (`createBlocked`, `createHint`).
 
 **Already on cards.** Plan the build reads the design's [On cards](kanban-boards.md#designs) before the
 dialog opens. When cards already link it, the dialog shows **Already on N cards** ("1 of 3 done, on
@@ -941,7 +943,13 @@ that board and closes the dialog):
   repeats one".
 - **Plan the whole design again**: the usual goal, `covered: 'all'`.
 
-Picking a radio rewrites the goal. Telemetry: `board_plan_started { covered: none | missing | all }`.
+Picking a radio rewrites the goal. The counts are over every card that links the design, also past the 50
+the list holds (`total`, `done`); the brief then lists the first 50 and says how many more there are.
+`covered` goes with the plan only while the design is still in the context (main lists cards only for
+the designs there): removing the design chip with Plan only what's not covered turns **Start planning**
+off with "<design> is no longer in the context, so the planner would not get the cards it is already
+on. Add it back, or choose Plan the whole design again." A failed read of the cards counts as none (the
+dialog opens as for a design on no card). Telemetry: `board_plan_started { covered: none | missing | all }`.
 
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 

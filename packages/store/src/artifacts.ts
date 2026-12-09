@@ -17,6 +17,7 @@ import {
   cardContentHash,
   cardColumnState,
   type DesignCardLink,
+  type DesignCardLinks,
   BoardOpError,
   newDesignLinks,
   type BoardCardMove,
@@ -1517,12 +1518,15 @@ export class ArtifactStore {
    * The cards that link a design (kanban-boards.md › Designs: the design's "On cards"), newest board
    * first: the boards of the design's project (any board for a design of no project, the only boards
    * that could link it), each with its column and whether that column is done (the design's build
-   * progress). A board that does not read is skipped. At most `limit` cards.
+   * progress). A board that does not read is skipped. At most `limit` cards; `total` and `done` count
+   * every card that links it.
    */
-  async cardsLinking(id: string, limit = 50): Promise<DesignCardLink[]> {
+  async cardsLinking(id: string, limit = 50): Promise<DesignCardLinks> {
     const design = this.metaFromIndex(id);
     const boards = (await this.list({ kind: 'board', ...(design.projectId ? { projectId: design.projectId } : {}) })).slice(0, 200);
     const out: DesignCardLink[] = [];
+    let total = 0;
+    let done = 0;
     for (const b of boards) {
       if (b.version === 0) continue;
       let board: KanbanBoard;
@@ -1533,11 +1537,13 @@ export class ArtifactStore {
       }
       for (const c of board.cards) {
         if (!c.designs?.includes(id)) continue;
-        out.push({ boardId: b.id, boardTitle: b.title, cardId: c.id, cardTitle: c.title, ...cardColumnState(board, c) });
-        if (out.length >= limit) return out;
+        const state = cardColumnState(board, c);
+        total++;
+        if (state.done) done++;
+        if (out.length < limit) out.push({ boardId: b.id, boardTitle: b.title, cardId: c.id, cardTitle: c.title, ...state });
       }
     }
-    return out;
+    return { cards: out, total, done };
   }
 
   /**
