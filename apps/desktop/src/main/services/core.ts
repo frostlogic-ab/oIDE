@@ -5,7 +5,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAn
 import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -1050,6 +1050,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     agyFound: () => agy.current().found,
     codexFound: () => codex.current().found && codex.current().signedIn !== 'no',
+    // Codex's usage windows, for the pool's least usage pick.
+    providerCli: (provider) => (provider === 'codex' ? codex.current() : undefined),
     // Also a (debounced) look at main's tip, so a hold never outlives a fix with the background fetch off.
     mainFailing: (projectId) => {
       baseChecks.poke(projectId);
@@ -1080,6 +1082,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           `• Only cards you moved into "${safeDialogText(info.queueColumn, { max: 60 })}" yourself (or approved there) start, and only while they read as you approved them. Cards an agent moved or changed never start.`,
           `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree. They still ask you for permissions and questions.`,
           `• Limits: at most ${info.maxRunning} running at once (Max running), one start a minute, ${info.limits.startsPerDay} starts a day per board, none while plan usage is at ${Math.round(info.limits.usageCeiling * 100)}% or more or the plan is rate-limited, none while ${info.limits.reviewWip} Autopilot agents wait for your review.`,
+          ...(info.pool
+            ? [
+                `• Accounts: ${info.pool.pick === 'round_robin' ? 'in turn' : 'the least used first'}, of ${info.pool.members.map((m) => safeDialogText(autopilotAccountText(m), { max: 60 })).join(', ')}. A start skips an account that is held (rate-limited, signed out, at the usage ceiling or with no free slot).`,
+              ]
+            : []),
           '• It runs only while oIDE is open. Pause it from the status bar at any time.',
           '• "Ready" next to the switch lists what the line still lacks (checks, the gate, landing), station by station.',
         ].join('\n'),

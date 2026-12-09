@@ -421,7 +421,7 @@ describe('Settings › Claude Code › Accounts', () => {
   });
 });
 
-describe('Settings � Permissions � Paths that always need a person', () => {
+describe('Settings › Permissions › Paths that always need a person', () => {
   const project = (trusted: boolean) => ({ id: 'prj-one0001', name: 'Shop', path: '/p/shop', trusted, createdAt: 1 });
   const saved = () => invoke.mock.calls.filter(([c]) => c === 'settings.saveProjectConfig').map(([, i]) => i);
 

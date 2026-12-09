@@ -336,14 +336,18 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   the pane's toolbar, before the Select | Comment tools, asks the frame to run the design checks at its current width
   (`oide-check`; the rules: [artifacts.md](artifacts.md)), the width the Size switch lays the page
   out at, so Mobile (390) finds mobile overflow. Disabled with the reason when main does not serve the preview, and "Checking…" while it
-  waits (5 s, then "The preview did not answer."). The **Design check** list sits over the preview's
+  waits (5 s, then "The preview did not answer." with **Reload and check again**: the frame loads
+  again and the check goes once its picker is ready). The **Design check** list sits over the preview's
   top right: "N problems found at W px." (or "No problems found…"; "First 100" when capped), a count
   per rule with its icon, then one row per finding: the rule's icon and the finding in words
   ("Contrast 2.8:1, needs 4.5:1", "Tap target 16×16 px, needs 24×24 px"; never colour alone) and the
   selector. Hovering, focusing or clicking a row outlines its element in the frame and scrolls to it
   (`oide-highlight`). **Add to feedback** turns a row into a pin with the finding as its comment
   (`findingPin`), so **Send N to agent** sends it like any comment; the row then says **Added**.
-  **Add all** adds the rest; the close button clears the outline.
+  **Add all** adds the rest; **Check again** (once a result is in) runs the checks once more with a
+  new id (an answer to the earlier one is dropped); the close button clears the outline. **Esc**
+  closes the list first (its own keymap scope over the Viewer's), so Esc never leaves the artifact
+  while the list is open.
 - **Point and comment** (`Comments.tsx`, Preview of a doc or design): **Comment** (C; speech-bubble
   icon and text, `aria-pressed`) on the pane's toolbar. While on, the preview has an accent border,
   a line says what to do, and Esc (or Esc inside the frame) turns it off instead of closing the
@@ -359,11 +363,24 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     Comment alone is also off while the preview shows unsaved edits ("The preview shows your unsaved
     changes. Save them to comment on the page."; C does nothing), and no pins are drawn on that page:
     pins point at the saved version's elements.
+    Markers link both ways: a click on a marker's number (the only picker layer that takes clicks;
+    the page never gets it) posts `oide-pin-clicked` and opens that comment in the tray (the Agent
+    panel opens if collapsed, a Sent group expands, the row scrolls into view, takes focus and is
+    marked a moment). Where a tray row points is a button ("Show comment N in the preview"): it
+    outlines and scrolls to the element (`oide-highlight`, cleared after 2.5 s), bringing the
+    Preview forward on the pin's page first when Code, Canvas or Compare shows (feedbackStore
+    `focus`).
+    Lost pins: once the page settles (load and 300 ms) the frame reports the pins whose selector
+    found nothing (`oide-pins-placed`); their rows say **Element not found on this version.** with
+    **Re-pin** and **Remove**. Re-pin brings the Preview forward with Comment on ("Click the element
+    comment N should point at now. Esc cancels."): the next pick moves that pin (same number,
+    comment and state; no form) and a toast says where it points now.
   - *Doc*: a click on a heading, paragraph, list item, code block, quote, table or image picks it
     (links do not open while commenting); "where" is the nearest heading above ('Under "Limits" ›
     list item'). Picked blocks get an accent outline and their number in the margin
     (`data-oide-pin`, drawn by CSS); a table's go on its outer box (`pinTarget`), since the box that
-    scrolls it would clip them.
+    scrolls it would clip them. A tray row's where-button scrolls to its block and outlines it a
+    moment (`data-oide-flash`, on the same element as its pin).
   - **Feedback** tray (Agent panel, above the composer, only when there are pins): "N comments"
     (resolved ones not counted), then each pin not sent yet: a checkbox (ticked by default, "Send
     comment N"), its number, where, the quoted text, the comment, **Edit** (inline, Save / Cancel)
@@ -375,7 +392,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     (`aria-expanded`; open, each row has Remove). Their markers stay on the preview. Once that agent
     saves a newer version (a version authored `agent:<id>`, newer and later than the send;
     `pinState` in `model.ts`), the pin leaves the group and asks **Addressed in v6?** with
-    **Resolve** and **Reopen**. Resolve hides it behind **Show N resolved** (its marker goes too);
+    **Compare** (the view's Compare on the version it was sent on against the new one: Visual on a
+    design), **Resolve** and **Reopen**; with two or more, **Resolve all** above them resolves the group. Resolve hides it behind **Show N resolved** (its marker goes too);
     Reopen (also on a resolved one) puts it back as not sent and ticked, to send again. Someone
     else's version (the user's, another agent's) leaves it as Sent.
   - Pins are kept (`feedbackStore.ts`): in memory per artifact while oIDE runs, and in oIDE's own
@@ -625,10 +643,22 @@ and restructure the page (reorder, duplicate, delete, group, ungroup, rename) wi
   the frame and in main alike, so later edits (style the copy, move the group) name them. **Undo** of a
   structural step (Ctrl/Cmd+Z, the Design panel's Undo) and Discard load the page again
   (`DesignFrame` `reload`); the new page plays the steps left, in order.
-- **Ask the agent**: elements main cannot write (a React design, an element a script made, a page over
-  2 MB) get the same actions as requests (a note says so; nothing changes live), sent with Ask the
-  agent like the Design panel's: "On index.html › `section "hero"`: move it before the section
-  "pricing"". JSX elements are not restructured by main yet (see Gaps).
+- **React designs**: main restructures JSX too ([artifacts.md](artifacts.md#direct-edits)) when each
+  element the action names is the only one in the page made from its source (`isRestructurable`:
+  every reference counted once in the tree, which must not be truncated) and is written as a child of
+  a host element or fragment of its file (main's check). An element of a list or of a component used
+  twice is a request at once ("is made more than once from its source"); one main finds made in code
+  (inside `{…}`, a component's root or child) is refused `expression` on Save and stays as a request
+  (as every refused edit does, with the edits that name the new elements it was to make). React owns the page's DOM, so a React structural edit is **not shown live**
+  (`isLiveStructure`: only a rename is): a toast says it shows once saved, and until then Layers takes
+  no other structural change of the React design (`hasUnshownStructure`: the tree is stale, so a second
+  Move up would repeat the first; "Save first"). Its new elements (a
+  copy, a group: `<file>:<newId>`, `fileOfSrc` reading the React file) can be named by later edits.
+  The panel's note says so.
+- **Ask the agent**: elements main cannot write (an element a script made, a page over 2 MB, React
+  elements as above) get the same actions as requests (a note says so; nothing changes live), sent
+  with Ask the agent like the Design panel's: "On index.html › `section "hero"`: move it before the
+  section "pricing"".
 - Telemetry: `design_layers_action` (`action`: duplicate, delete, group, ungroup, move_up, move_down,
   drag, rename, hide); the edits themselves count in `design_edit` as section `layers`
   ([telemetry.md](telemetry.md)).
@@ -1134,7 +1164,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Agent panel | The live conversations from the agents store (`summary.artifactId`, not archived; `artifactAgentOf` with the selection from `feedbackStore`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, titled from the first line of its first message (at most 60 characters; "Edit <title>" without words), taking no Max running slot, alongside the artifact's other live conversations; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.stop` when it works (after asking), then `agents.archive` (`startNewConversation`); Undo and History › Continue → `agents.unarchive` (`continueConversation`). History → `agents.listArchived { artifactId }` ([artifacts](artifacts.md#history-earlier-conversations)). Open in Focus → `navigate('focus', { agentId })` |
 | Design check | Screen → frame: `{ type: 'oide-check', id }` (a new id per click) and `{ type: 'oide-highlight', selector }` (`null` clears). Frame → screen: `oide-check-result` (`id`, page, at most 100 findings of rule, selector, tag, text and numbers, `truncated`, viewport). Counts only from the preview frame's own window, for the pending check's id, when it parses with `PreviewPickerMessage`; a late, foreign or malformed result is dropped |
 | Compare › Visual scroll sync (design) | Screen → each frame on `oide-picker-ready`: `{ type: 'oide-scroll-sync', on: true }`, then `{ type: 'oide-scroll-to', x, y }` with the last offset either frame reported. Frame → screen: `oide-scroll` (`x`, `y`: the document's scroll offset in CSS pixels, 0 to 10,000,000; once per animation frame while sync is on, the same message the [draft preview](#data-flow) keeps across reloads), which the screen sends to the other frame as `oide-scroll-to`. The frame scrolls there instantly whatever the page's `scroll-behavior` (a smooth scroll would post its in-between offsets and pull the other frame back), and does not post back an offset it was scrolled to. Counts only from one of the two frames' own windows and when it parses with `PreviewPickerMessage`; used only to scroll the other frame |
-| Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
+| Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again), `oide-pin-clicked` (a marker's number: n, page; the screen opens that comment in the tray), `oide-pins-placed` (once the page settled: page and the numbers it could not place, at most 100; the tray flags those pins). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
 | Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'; a design pin made at a fixed Size adds its width after where it points: "1. index.html › \`main > h2\` (at 390px) ("Pricing…"): …"), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
@@ -1373,7 +1403,13 @@ Layers panel: `design-edits.test.ts` › "structure (Layers panel)" (each struct
 fixture gives the expected file with the rest byte-identical: duplicate, delete, move before / into,
 wrap with re-indented lines, unwrap, rename and back; references followed through earlier edits;
 CRLF kept; refusals for a stale source, the page's `body`, a move into itself, an unknown new element,
-a React reference, another file). `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
+another file). `design-edits-jsx.test.ts` › "React designs: Layers (structure)" (each op on the
+fixtures, the copy's `+newId` and the group's `<file>:<newId>` named by later edits, rename and its
+removal, refusals as `expression` for a `.map`, a component's root and child and a list target, every
+fixture element duplicated, deleted and ungrouped still compiling). `designEdits.test.ts` ›
+`isRestructurable`, `sourceCounts`, `fileOfSrc` of React references, React edits not shown live but a
+rename, `hasUnshownStructure`; `design-edits-jsx.test.ts` refuses a move into another
+component or out of a `.map` callback. `artifact-picker.test.ts` › "Layers panel" (`oide-tree` with kinds,
 names and sources; `oide-select-node` and `node` on `oide-selected`; hide and show; each
 `oide-structure` op; the shortcuts and Alt+1). `layersModel.test.ts` (tree shape, visible rows, move
 up / down, drop zones and refusals). `designEdits.test.ts` › "structure" (order kept, new ids, replay,
@@ -1565,9 +1601,9 @@ the gear's name and tooltip, no strip for a board with no project, `/` and the n
 
 ## Gaps
 
-- Layers restructures HTML pages only: a React design's elements (JSX) get the actions as requests for
-  the agent, even an element with a single source and a static parent. Group takes one layer (no
-  multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
+- Layers on React: an element inserted with the Insert tools has no reference until Save (later
+  Layers actions on it are requests), and an element made once from a source the tree does not show
+  whole (over 2000 elements) is a request. Group takes one layer (no multi-select in the tree yet). Undo of a structural edit reloads the page (scroll is kept, state
   inside the page starts over).
 - Insert: a drop from Assets inserts at the selection, not at the point dropped on. Blocks come from
   HTML pages only; a block's URLs in `<style>` elements or stylesheets are not rebased (its own

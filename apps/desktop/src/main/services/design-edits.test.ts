@@ -214,7 +214,7 @@ describe('applyDesignEditsToFiles: structure (Layers panel)', () => {
       { index: 2, reason: 'unsupported' },
       { index: 3, reason: 'unsupported' },
       { index: 4, reason: 'moved' },
-      { index: 5, reason: 'unsupported' },
+      { index: 5, reason: 'missing' }, // a React file (design-edits-jsx.test.ts) this page set does not have
       { index: 6, reason: 'unsupported' },
     ]);
     expect(r.files.size).toBe(0);

@@ -15,7 +15,7 @@ import {
   type KanbanBoard,
   type PermissionMode,
 } from '@oide/protocol';
-import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
+import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
 import type { MainCiFailure } from './main-ci.js';
@@ -1520,5 +1520,183 @@ describe('Autopilot on several boards: they take turns', () => {
     f.boards.delete('B');
     await f.next();
     expect(f.state().lastServed).toEqual({ A: f.h.clock.now });
+  });
+});
+
+describe('AutopilotService: the account pool (autopilot.md › Which account a start uses)', () => {
+  type PoolOpts = { pick: 'round_robin' | 'least_usage' | 'spawn_default'; pool: Array<{ provider: 'claude' | 'codex' | 'antigravity'; account?: string }> };
+  const A = { provider: 'claude' as const, account: 'default' };
+  const B = { provider: 'claude' as const, account: 'acc-second' };
+  const withPool = (h: ReturnType<typeof harness>, p: PoolOpts) => Object.assign(h.settings.agents.autopilot, p);
+  const window = (utilization: number) => ({ window: 'five_hour', status: 'allowed', utilization, resetsAt: T0 + 3_600_000, seenAt: T0 });
+  /** The governor's usage line for the default account (the harness only knows acc-second). */
+  const defaultUsage = (h: ReturnType<typeof harness>, extra: Partial<AccountUsage> = {}) =>
+    h.usage.push({ accountId: 'default', label: 'Default', signedIn: 'yes', windows: [], tokensToday: 0, ...extra });
+
+  it('round robin over two Claude Code accounts with Max running 1: the first card on A, the second on B', async () => {
+    const h = harness({ maxRunning: 1 });
+    withPool(h, { pick: 'round_robin', pool: [A, B] });
+    await ready(h, 'First', 'Second');
+    expect(h.spawned.map((s) => [s.title, s.accountId])).toEqual([
+      ['First', undefined],
+      ['Second', 'acc-second'],
+    ]);
+    // The default account is named by no accountId, never by `default`.
+    expect('accountId' in h.spawned[0]!).toBe(false);
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '2' } });
+    // Nothing in telemetry names an account.
+    expect(JSON.stringify(h.events)).not.toMatch(/acc-second|Second\b.*label|Default/);
+  });
+
+  it('round robin alternates: A, B, then A again once the pace allows', async () => {
+    const h = harness({ titles: ['One', 'Two', 'Three'] });
+    withPool(h, { pick: 'round_robin', pool: [A, B] });
+    await ready(h, 'One', 'Two', 'Three');
+    // One start per account per minute: both accounts started one, so the third card waits for the pace.
+    expect(h.spawned.map((s) => s.accountId ?? 'default')).toEqual(['default', 'acc-second']);
+    expect((await h.status()).holding).toBe('no_slot');
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned.map((s) => s.accountId ?? 'default')).toEqual(['default', 'acc-second', 'default']);
+  });
+
+  it("the round-robin cursor survives a restart: a new service over the same kv starts on the following member", async () => {
+    const h = harness();
+    withPool(h, { pick: 'round_robin', pool: [A, B] });
+    await ready(h, 'First');
+    expect(h.spawned.map((s) => s.accountId ?? 'default')).toEqual(['default']);
+    expect((h.kvStore.get(AUTOPILOT_KV_KEY) as { lastPicked?: string }).lastPicked).toBe('claude:default');
+    h.svc.dispose();
+    h.live[0]!.status = 'done';
+    h.clock.now += 61_000;
+    h.approve(h.cardOf('Second'));
+    const svc = new AutopilotService(h.deps);
+    await svc.evaluate();
+    // A fresh cursor would start on A again; the saved one goes on to B.
+    expect(h.spawned.map((s) => s.accountId ?? 'default')).toEqual(['default', 'acc-second']);
+  });
+
+  it('least usage picks the account whose tightest window is lower', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'least_usage', pool: [A, B] });
+    defaultUsage(h, { windows: [window(0.5)] });
+    h.usage[0]!.windows = [window(0.2)];
+    await ready(h, 'First');
+    expect(h.spawned.map((s) => s.accountId)).toEqual(['acc-second']);
+
+    const g = harness({ titles: ['First'] });
+    withPool(g, { pick: 'least_usage', pool: [A, B] });
+    defaultUsage(g, { windows: [window(0.1)] });
+    g.usage[0]!.windows = [window(0.6)];
+    await ready(g, 'First');
+    expect(g.spawned.map((s) => s.accountId)).toEqual([undefined]);
+    expect(g.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'least_usage', pool: '2' } });
+  });
+
+  it('a rate-limited member is skipped while another starts', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'round_robin', pool: [A, B] });
+    h.limits.set('default', T0 + 60_000);
+    await ready(h, 'First');
+    expect(h.spawned.map((s) => s.accountId)).toEqual(['acc-second']);
+  });
+
+  it('a signed-out member is skipped while another starts', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'least_usage', pool: [A, B] });
+    defaultUsage(h, { signedIn: 'no' });
+    h.usage[0]!.windows = [window(0.7)];
+    await ready(h, 'First');
+    // Least usage would pick A (no window: 0), but A is signed out.
+    expect(h.spawned.map((s) => s.accountId)).toEqual(['acc-second']);
+  });
+
+  it('holds only when every member holds, and reports the first hold in the picker order', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'round_robin', pool: [A, B] });
+    // A at the usage ceiling, B rate-limited: the pool reports the rate limit (no slot, rate limit, ceiling, signed out).
+    defaultUsage(h, { windows: [window(0.9)] });
+    h.limits.set('acc-second', T0 + 60_000);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(0);
+    let s = await h.status();
+    expect(s).toMatchObject({ holding: 'rate_limited', poolSize: 2 });
+    expect(s.nextAccount).toBeUndefined();
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'held', reason: 'rate_limited', pick: 'round_robin', pool: '2' } });
+    // B signed out instead: both lines past the rate limit, so the ceiling (with A's usage) is reported.
+    h.limits.clear();
+    h.usage[0]!.signedIn = 'no';
+    h.clock.now += 3 * 60_000;
+    s = await h.status();
+    expect(s).toMatchObject({ holding: 'usage_ceiling', usage: 0.9, poolSize: 2 });
+    expect(h.spawned).toHaveLength(0);
+    // A's window drops under the ceiling: A starts, B stays skipped.
+    h.usage[1]!.windows = [window(0.3)];
+    await h.svc.evaluate();
+    expect(h.spawned.map((x) => x.accountId)).toEqual([undefined]);
+  });
+
+  it('a Codex member spawns with provider codex, no accountId, and Codex mode and model', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'round_robin', pool: [{ provider: 'codex' }] });
+    h.deps.codexFound = () => true;
+    const asked: string[] = [];
+    const defaults = h.deps.defaults;
+    h.deps.defaults = async (projectId, provider) => {
+      asked.push(provider);
+      return provider === 'codex' ? { mode: 'default', strategy: { kind: 'single', lead: { model: 'gpt-5' } } as never } : defaults(projectId, provider);
+    };
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ provider: 'codex', mode: 'default', strategy: { kind: 'single', lead: { model: 'gpt-5' } } });
+    expect('accountId' in h.spawned[0]!).toBe(false);
+    expect(asked.every((p) => p === 'codex')).toBe(true);
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '1' } });
+  });
+
+  it('names the account the next start would use; Spawn default names none', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'round_robin', pool: [B, A] });
+    h.settings.agents.autopilot.startsPerDay = 0;
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(0);
+    expect(await h.status()).toMatchObject({ holding: 'daily_cap', poolSize: 2, nextAccount: { provider: 'claude', label: 'Second' } });
+
+    const g = harness({ titles: ['First'] });
+    withPool(g, { pick: 'spawn_default', pool: [B, A] });
+    g.settings.agents.autopilot.startsPerDay = 0;
+    await ready(g, 'First');
+    const s = await g.status();
+    expect(s.nextAccount).toBeUndefined();
+    expect(s.poolSize).toBeUndefined();
+    // Spawn's default (acc-second) still, with the pick in telemetry.
+    expect(g.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'held', reason: 'daily_cap', pick: 'spawn_default', pool: '1' } });
+  });
+
+  it('the first switch-on lists the pool and the pick when it has more than one member', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'least_usage', pool: [A, B, { provider: 'antigravity' }] });
+    const infos: AutopilotConfirmInfo[] = [];
+    h.deps.confirmEnable = async (info) => {
+      infos.push(info);
+      return true;
+    };
+    await h.svc.setEnabled('board-1', true);
+    expect(infos[0]!.pool).toEqual({
+      pick: 'least_usage',
+      members: [
+        { provider: 'claude', label: 'Default' },
+        { provider: 'claude', label: 'Second' },
+        { provider: 'antigravity', label: 'Antigravity' },
+      ],
+    });
+    const g = harness({ titles: ['First'] });
+    const gi: AutopilotConfirmInfo[] = [];
+    g.deps.confirmEnable = async (info) => {
+      gi.push(info);
+      return true;
+    };
+    await g.svc.setEnabled('board-1', true);
+    expect(gi[0]!.pool).toBeUndefined();
   });
 });
