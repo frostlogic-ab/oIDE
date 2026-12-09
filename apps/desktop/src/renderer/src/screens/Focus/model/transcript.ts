@@ -49,6 +49,8 @@ export type TranscriptRow =
       report?: { content: string; isError: boolean };
     })
   | (RowBase & { kind: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; text: string })
+  /** An `oide-notice` oIDE sent mid-turn (overlap heads-up): one small oIDE line, the message it sent behind a disclosure. */
+  | (RowBase & { kind: 'oide-notice'; line: string; text: string })
   | (RowBase & { kind: 'result'; isError: boolean; subtype: string; durationMs?: number; numTurns?: number; text?: string; localCommand?: string })
   | (RowBase & { kind: 'error'; message: string; code?: string })
   | (RowBase & { kind: 'rate-limit'; message: string; resetAt?: number })
@@ -370,7 +372,8 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
       case 'user-text': {
         const c = classifyUserText(e.text);
         if (c === 'hide') break;
-        if (c === 'user') push({ ...base, kind: 'user', text: e.text, ...(e.attachments?.length ? { attachments: e.attachments } : {}), ...(e.origin ? { origin: e.origin } : {}) });
+        if (e.origin === 'oide' && e.notice) push({ ...base, kind: 'oide-notice', line: e.notice, text: e.text });
+        else if (c === 'user') push({ ...base, kind: 'user', text: e.text, ...(e.attachments?.length ? { attachments: e.attachments } : {}), ...(e.origin ? { origin: e.origin } : {}) });
         else push({ ...base, kind: 'notice', tone: 'info', text: c.notice });
         break;
       }

@@ -512,8 +512,9 @@ export class AgentReducer {
         break;
       case 'user-text':
         // The user answered the agent after a prompt was cut off by quitting: the note has done its job.
-        if (lead) delete s.interruptedPermission;
-        if (lead && e.origin === 'oide') pushActivity('Resolving merge conflicts');
+        // An oIDE heads-up (`notice`) is neither: the agent carries on with what it was doing.
+        if (lead && !e.notice) delete s.interruptedPermission;
+        if (lead && e.origin === 'oide' && !e.notice) pushActivity('Resolving merge conflicts');
         break;
       case 'subagent':
       case 'tool-result':

@@ -3,7 +3,7 @@ import type { CommandOutput, DesignRulesSource, Project } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { DesignRulesPicker } from '../Artifacts/DesignRules';
-import { Row, outlineBtn } from './ui';
+import { Row, SavedToProject, outlineBtn } from './ui';
 
 /**
  * Settings › Projects › Design rules: the project's default style guide for its designs, a doc artifact or a
@@ -38,7 +38,12 @@ export function ProjectDesignRules({ project }: { project: Project }) {
   return (
     <Row
       title="Design rules"
-      desc={desc}
+      desc={
+        <>
+          {desc}
+          <SavedToProject file="config.json" className="mt-0.5" />
+        </>
+      }
       info="The style guide every design of this project follows: its agent reads it before its first change and follows it (colours, type, spacing, components), and flags a request that goes against it. A design can pick its own rules, or None, in its Agent panel. Saved in .oide/config.json, so the team shares it."
     >
       {({ descId }) => (

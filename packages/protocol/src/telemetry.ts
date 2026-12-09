@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { LOCAL_LANDING_HOLDS } from './local-landing.js';
 import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from './artifacts.js';
-import { BoardPlanSource } from './board-plan.js';
+import { BoardPlanDesignSince, BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from './autopilot-pool.js';
 import { ScriptRunner } from './scripts.js';
@@ -266,6 +266,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.fetchIntervalMinutes',
   'agents.autoFixPrs',
   'agents.agentsCanStartAgents',
+  'agents.collaboration.overlapNotices',
   'agents.verification.checks',
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
@@ -720,7 +721,7 @@ export const TELEMETRY_EVENTS = {
     question:
       'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, and how often does the queue hold (why, and with how much Verified work waiting)?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted', 'held']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
       /** `held` only (once per hold, when it starts): why the project's queue holds. */
@@ -1125,6 +1126,15 @@ export const TELEMETRY_EVENTS = {
       note: z.boolean(),
     }),
   }),
+  overlap_notice_sent: def({
+    from: 'main',
+    question:
+      'How often does oIDE tell a working agent that another agent of its project started changing the same files (Settings › Agents › Tell agents when they change the same files), and how many files does a notice name? Never a path, a title or an id.',
+    props: z.object({
+      /** New overlapping files the notice is about (it names at most 10). */
+      files: CountBucket,
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
@@ -1294,8 +1304,15 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket, design_changes: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it)?",
+    props: z.object({
+      context: CountBucket,
+      source: BoardPlanSource,
+      images: CountBucket,
+      alongside: CountBucket,
+      design_changes: CountBucket,
+      design_since: z.union([BoardPlanDesignSince, z.literal('none')]),
+    }),
   }),
   card_proposed: def({
     from: 'main',

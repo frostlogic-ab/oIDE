@@ -3,7 +3,7 @@ import type { Project, Technique } from '@oide/protocol';
 import { Button, Dialog, Icon, Toggle, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
-import { H1, LoadFailed, Rd, Row, inp, inpSm } from './ui';
+import { H1, LoadFailed, Rd, Row, SavedToProject, inp, inpSm } from './ui';
 import { ExtensionTechniques } from '../../extensions/ExtensionTechniques';
 
 const EDIT_FIELDS = ['name', 'description', 'text', 'placement', 'enabledByDefault'] as const;
@@ -141,7 +141,13 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
         title="Save techniques for"
         desc={
           <>
-            Project techniques are stored in the project's <span className="font-mono">.oide/techniques.json</span>, so they can be shared with your team through git.
+            {scope === 'all' ? (
+              <>
+                Project techniques are stored in the project's <span className="font-mono">.oide/techniques.json</span>, so they can be shared with your team through git.
+              </>
+            ) : (
+              <SavedToProject file="techniques.json" />
+            )}
           </>
         }
       >

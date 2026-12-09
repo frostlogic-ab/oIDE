@@ -112,6 +112,13 @@ defaults + messages). `readAllOideFiles(repo)`, `writeOideFile(repo, kind, value
 pretty, atomic, keeps an existing `$schema` key), `parseOideFile`. Project techniques are forced to
 `scope: 'project'`, `builtIn: false`.
 
+`OideFilesWritten` (`oide-files-written.ts`, `store.oideWrites`, shared with `SettingsService.written`): every
+write oIDE makes to a project's `config.json`, `permissions.json` or `techniques.json` goes through its `write`,
+which records the sha-256 of the exact bytes in `ui_state` (`oide-files:written:<hash of the folder>`; a rewrite
+replaces it). `ownNow(repo)` gives the files whose content is still exactly that, which local landing lets stay
+uncommitted in the main checkout ([verification](verification.md), ADR 0038 amendment 2026-12-09). `checks.json`
+and `extensions.json` are never recorded.
+
 JSON Schemas for editors: `packages/protocol/schemas/oide-{config,permissions,techniques,extensions,checks}.schema.json`,
 generated with zod v4 `z.toJSONSchema` (input side) by `pnpm --filter @oide/store gen:schemas`. A
 test fails when they are stale. The script runs the TS sources with Node's type stripping and a

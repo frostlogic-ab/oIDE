@@ -46,6 +46,39 @@ export class PeersService {
     return this.branchAgent(this.deps.agents().find((a) => a.id === agentId));
   }
 
+  /** The live branch agents of a project (no git call): the overlap watcher's first, cheap check. */
+  branchAgents(projectId: string): AgentSummary[] {
+    return this.deps.agents().filter((a): a is BranchAgent => a.projectId === projectId && this.branchAgent(a));
+  }
+
+  /**
+   * Every live branch agent of a project with its changed files: one `git diff --name-only` per worktree,
+   * no `git merge-tree` (the overlap watcher, overlap-notice.ts). A worktree whose listing fails counts as
+   * changing nothing.
+   */
+  async changesIn(projectId: string): Promise<{ agent: AgentSummary; files: string[] }[]> {
+    const agents = this.deps.agents().filter((a): a is BranchAgent => a.projectId === projectId && this.branchAgent(a));
+    const files = await Promise.all(agents.map((a) => this.filesOf(a)));
+    return agents.map((agent, i) => ({ agent, files: files[i]! }));
+  }
+
+  /** The title of the agent's card, when it has one (never throws). */
+  async cardTitleOf(agent: AgentSummary): Promise<string | undefined> {
+    return Promise.resolve(this.deps.cardTitle?.(agent)).catch(() => undefined);
+  }
+
+  /** Paths compare folded on a case-insensitive file system. */
+  pathKey(path: string): string {
+    return (this.deps.caseInsensitive ?? CASE_INSENSITIVE) ? path.toLowerCase() : path;
+  }
+
+  private filesOf(a: BranchAgent): Promise<string[]> {
+    return (this.deps.changedFiles ?? gitChangedFiles)(a.worktreePath, a.baseRef).catch((err: unknown) => {
+      this.deps.log?.('peers: changed files failed', (err as Error).message);
+      return [] as string[];
+    });
+  }
+
   /**
    * The other live branch agents of `agentId`'s project, each with its changed files (at most
    * PEERS_LIMITS.files, the ones the caller changes too first) and how many overlap with the caller's.
@@ -55,14 +88,8 @@ export class PeersService {
     const self = all.find((a) => a.id === agentId);
     if (!this.branchAgent(self)) throw new Error('peers is only for an oIDE agent working in its own worktree of a project.');
     const peers = all.filter((a): a is BranchAgent => a.id !== self.id && a.projectId === self.projectId && this.branchAgent(a));
-    const filesOf = (a: BranchAgent) =>
-      (this.deps.changedFiles ?? gitChangedFiles)(a.worktreePath, a.baseRef).catch((err: unknown) => {
-        this.deps.log?.('peers: changed files failed', (err as Error).message);
-        return [] as string[];
-      });
-    const [mine, ...theirs] = await Promise.all([filesOf(self), ...peers.map(filesOf)]);
-    const fold = this.deps.caseInsensitive ?? CASE_INSENSITIVE;
-    const key = (p: string) => (fold ? p.toLowerCase() : p);
+    const [mine, ...theirs] = await Promise.all([this.filesOf(self), ...peers.map((p) => this.filesOf(p))]);
+    const key = (p: string) => this.pathKey(p);
     const own = new Set(mine!.map(key));
     const out = await Promise.all(
       peers.map(async (p, i): Promise<PeerInfo> => {
@@ -70,7 +97,7 @@ export class PeersService {
         const shared = files.filter((f) => own.has(key(f)));
         const rest = files.filter((f) => !own.has(key(f)));
         const listed = [...shared.map((path) => ({ path, overlap: true })), ...rest.map((path) => ({ path, overlap: false }))].slice(0, PEERS_LIMITS.files);
-        const cardTitle = await Promise.resolve(this.deps.cardTitle?.(p)).catch(() => undefined);
+        const cardTitle = await this.cardTitleOf(p);
         return { agentId: p.id, title: p.title, status: p.status, files: listed, total: files.length, overlapping: shared.length, ...(cardTitle ? { cardTitle } : {}) };
       }),
     );

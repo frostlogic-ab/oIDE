@@ -331,6 +331,19 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           </label>
         )}
       </Row>
+      <Row
+        title="Tell agents when they change the same files"
+        desc="When two agents of one project start changing the same file, oIDE tells the one that is working, once, with a short note in its turn: who else changes it and which files. It never wakes an agent that is waiting, and sends at most 3 notes to an agent. Trusted projects only."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.collaboration.overlapNotices}
+            onChange={(v) => void savePatch({ agents: { collaboration: { overlapNotices: v } } })}
+          />
+        )}
+      </Row>
 
       <Sec id={settingsAnchorId('verify')}>Verify work before review</Sec>
       <Rd className="block mt-1.5">

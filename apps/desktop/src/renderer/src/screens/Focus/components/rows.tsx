@@ -70,6 +70,8 @@ export const RowView = memo(
         return <SubagentCard row={row} ctx={ctx} />;
       case 'notice':
         return <Notice tone={row.tone}>{row.text}</Notice>;
+      case 'oide-notice':
+        return <OideNoticeLine rowKey={row.key} line={row.line} text={row.text} />;
       case 'result':
         return <ResultLine row={row} />;
       case 'error':
@@ -127,6 +129,26 @@ function OideMessage({ text }: { text: string }) {
         Sent by oIDE
       </span>
       <div className="px-3.5 py-2.5 bg-panel border border-line-3 rounded-[12px_12px_4px_12px] leading-[1.5] text-ink-2 text-[12.5px] whitespace-pre-wrap break-words">{text}</div>
+    </div>
+  );
+}
+
+/**
+ * A heads-up oIDE sent the agent mid-turn (overlap notice): one small oIDE line, not a message bubble,
+ * with the message the agent read behind a disclosure.
+ */
+function OideNoticeLine({ rowKey, line, text }: { rowKey: string; line: string; text: string }) {
+  const [open, toggle] = useExpanded(`oide-notice:${rowKey}`);
+  return (
+    <div className="flex flex-col gap-1.5" role="note" aria-label="Heads-up sent by oIDE">
+      <div className="flex items-center gap-2 text-[11.5px] text-ink-3">
+        <Icon name="branch" size={12} />
+        <span className="min-w-0 break-words">{line}</span>
+        <button type="button" aria-expanded={open} onClick={toggle} className="shrink-0 border-0 bg-transparent p-0 text-[11.5px] text-link hover:underline">
+          {open ? 'Hide message' : 'Show message'}
+        </button>
+      </div>
+      {open && <div className="pl-4 border-l border-line-3 text-[12px] leading-[1.55] text-ink-3 whitespace-pre-wrap break-words">{text}</div>}
     </div>
   );
 }

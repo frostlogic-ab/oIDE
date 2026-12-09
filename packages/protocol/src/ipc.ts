@@ -8,7 +8,7 @@ import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceI
 // New artifact › Import from a Figma link: the connector check (ADR 0047). Its own line too.
 import { FigmaConnectorStatus } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
-import { BOARD_PLAN_LIMITS, BoardPlanSource, DesignPlanned } from './board-plan.js';
+import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
@@ -214,14 +214,14 @@ export const Commands = {
   /** Spawn: `artifactId` and `workIn: 'artifact-folder'` are refused here (artifact agents start with `artifacts.startAgent`). */
   'agents.spawn': cmd(AgentSpec, z.array(AgentSummary)),
   /**
-   * `merge-conflicts`, `ci-failure` and `check-failure` messages come from main only (`git.askToResolve`,
-   * PR auto-fix, the verification gate): the renderer cannot send one.
+   * `merge-conflicts`, `ci-failure`, `check-failure` and `oide-notice` messages come from main only (`git.askToResolve`,
+   * PR auto-fix, the verification gate, the overlap notice): the renderer cannot send one.
    */
   'agents.send': cmd(
     z.object({
       agentId: Id,
-      message: UserMessage.refine((m) => m.kind !== 'merge-conflicts' && m.kind !== 'ci-failure' && m.kind !== 'check-failure', {
-        message: 'merge-conflicts, ci-failure and check-failure messages are sent by oIDE only',
+      message: UserMessage.refine((m) => m.kind !== 'merge-conflicts' && m.kind !== 'ci-failure' && m.kind !== 'check-failure' && m.kind !== 'oide-notice', {
+        message: 'merge-conflicts, ci-failure, check-failure and oide-notice messages are sent by oIDE only',
       }),
     }),
     Ok,
@@ -1186,6 +1186,8 @@ export const Commands = {
         .max(BOARD_PLAN_LIMITS.context)
         .refine((a) => new Set(a.map((d) => d.id)).size === a.length, 'Give at most one version per design.')
         .optional(),
+      /** Plan the build…'s Changes since: the default kept (and which) or what was picked instead (telemetry only). */
+      designSinceChoice: BoardPlanDesignSince.optional(),
     }),
     AgentSummary,
   ),
