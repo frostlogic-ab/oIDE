@@ -12,7 +12,7 @@ import { CommitArtifactButton, useKnownRepoState } from '../../../components/Art
 import { PrButton } from '../../../components/PrLink';
 import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceControl/gitStore';
 import { openPullRequest, pushToPullRequest } from '../actions';
-import { worksInProjectFolder } from '../logic';
+import { shownPr, worksInProjectFolder } from '../logic';
 
 /** "Review diff": the agent's changes in the Review screen. */
 export function ReviewDiffLink({ agent, ref }: { agent: AgentSummary; ref?: Ref<HTMLAnchorElement> }) {
@@ -32,14 +32,15 @@ export function ReviewDiffLink({ agent, ref }: { agent: AgentSummary; ref?: Ref<
 }
 
 /**
- * Open PR (no PR yet; not for project-folder work, which has no branch), View PR (with `showView`),
- * and Push while an open PR lacks the worktree's newest work.
+ * Open PR (no PR yet; not for project-folder work, which has no branch, nor for work the agent pushed to a PR
+ * opened before it), View PR (with `showView`), and Push while an open PR lacks the worktree's newest work.
  */
 export function PrActions({ agent, showView = true }: { agent: AgentSummary; showView?: boolean }) {
+  const pr = shownPr(agent);
   return (
     <>
       {/* Project-folder work is already in the checkout: no branch to open a pull request for (Review offers Commit and Push). */}
-      {agent.pr ? showView && <PrButton pr={agent.pr} /> : !worksInProjectFolder(agent) && <OpenPrButton agent={agent} />}
+      {pr ? showView && <PrButton pr={pr} /> : !worksInProjectFolder(agent) && !agent.pushedTo && <OpenPrButton agent={agent} />}
       {agent.pr && (agent.pr.state === 'open' || agent.pr.state === 'draft') && <PushToPrButton agent={agent} number={agent.pr.number} />}
     </>
   );

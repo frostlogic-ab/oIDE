@@ -7,7 +7,7 @@ import { useCodex } from '../../../stores/codex';
 import { toast } from '../../../stores/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
-import { canArchive } from '../../Wall/logic';
+import { canArchive, shownPr } from '../../Wall/logic';
 import { PrLink } from '../../../components/PrLink';
 import { formatTokens } from '../../../lib/format';
 import type { WorktreeAction } from '../../../lib/telemetry';
@@ -309,7 +309,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           <span className={NARROW_LABEL}>Pause</span>
         </Button>
       ) : null}
-      {agent.pr && <PrLink pr={agent.pr} className="shrink-0 @max-[700px]:hidden" />}
+      {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0 @max-[700px]:hidden" />}
       {onRunAgain && RERUNNABLE.has(agent.status) && (
         <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
           <span className={NARROW_LABEL}>Run again</span>
@@ -374,7 +374,7 @@ function ArchivedHeader({
           </span>
         </span>
       </div>
-      {agent.pr && <PrLink pr={agent.pr} className="shrink-0" />}
+      {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0" />}
       {onRunAgain && (
         <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
           <span className={NARROW_LABEL}>Run again</span>

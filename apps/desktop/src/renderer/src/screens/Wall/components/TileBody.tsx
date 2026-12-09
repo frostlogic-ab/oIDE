@@ -17,7 +17,7 @@ import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
 import { budgetGateLine } from '../../../components/BudgetNote';
-import { allowedFromTile, canArchive, interruptionText, parseActivity, stoppedForText, permissionView, tileBodyKind } from '../logic';
+import { allowedFromTile, canArchive, interruptionText, parseActivity, shownPr, stoppedForText, permissionView, tileBodyKind } from '../logic';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -179,7 +179,15 @@ function VerificationLine({ v, run }: { v: AgentVerification; run: ChecksRun | u
 
 /** "Up to date with main" / "Behind main by 2 · would conflict": main's cached prediction, refreshed on git.changed. */
 function MergeFreshness({ agent }: { agent: AgentSummary }) {
-  const { prediction } = useMergePrediction(agent.id, agent.projectId, agent.status === 'ready-for-review' && Boolean(agent.branch));
+  const pushed = agent.pushedTo;
+  const { prediction } = useMergePrediction(agent.id, agent.projectId, agent.status === 'ready-for-review' && Boolean(agent.branch) && !pushed);
+  // Its work went to a PR opened before it: how its own branch stands against main does not matter.
+  if (pushed)
+    return (
+      <span className="truncate text-ink-3" title={`Pushed to ${pushed.branch}${pushed.pr ? `, the branch of pull request #${pushed.pr.number}` : ''}`}>
+        {pushed.pr ? `Pushed to PR #${pushed.pr.number}` : `Pushed to ${pushed.branch}`}
+      </span>
+    );
   const text = freshnessText(prediction, { short: true });
   if (!text) return null;
   return (
@@ -298,7 +306,7 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
           </OnceTip>
           {/* PR state and CI on the left, Archive on the right: beside the buttons when they fit, else its own row. */}
           <div className="flex-1 min-w-fit flex items-center gap-1.5">
-            {agent.pr && <PrStatus pr={agent.pr} />}
+            {shownPr(agent) && <PrStatus pr={shownPr(agent)!} />}
             <div className="ml-auto">
               <ArchiveButton agent={agent} />
             </div>
@@ -348,8 +356,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
           {kind === 'queued' ? <span>Queued</span> : agent.diff ? <Diff agent={agent} /> : <span>No changes yet</span>}
           <div className={TRAILING}>
             {/* Button and status as separate items, so the trailing group wraps inside the tile instead of overflowing it. */}
-            {agent.pr && <PrButton pr={agent.pr} />}
-            {agent.pr && <PrStatus pr={agent.pr} />}
+            {shownPr(agent) && <PrButton pr={shownPr(agent)!} />}
+            {shownPr(agent) && <PrStatus pr={shownPr(agent)!} />}
             {(agent.status === 'paused' || agent.status === 'stopped' || agent.status === 'done') && <ArchiveButton agent={agent} />}
             {(agent.status === 'paused' || agent.status === 'stopped') && <ResumeButton agent={agent} />}
             {open()}

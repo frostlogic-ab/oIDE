@@ -1343,6 +1343,18 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** It pushed its work to another branch's pull request (main's lookups, GitService.notePushedTo); publishes only on a change. */
+  setPushedTo(agentId: string, info: AgentSummary['pushedTo']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.pushedTo;
+    if (!info && !cur) return;
+    if (info && cur && cur.remote === info.remote && cur.branch === info.branch && cur.pr?.number === info.pr?.number && cur.pr?.state === info.pr?.state && cur.pr?.url === info.pr?.url) return;
+    if (info) rec.reducer.summary.pushedTo = info;
+    else delete rec.reducer.summary.pushedTo;
+    this.publishSummary(rec);
+  }
+
   /** "Resolving merge conflicts" (main sets it after sending the conflicts; the reducer clears it on submit_for_review). */
   setMergeConflict(agentId: string, info: AgentSummary['mergeConflict']): void {
     const rec = this.agents.get(agentId);

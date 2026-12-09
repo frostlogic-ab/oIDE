@@ -459,3 +459,30 @@ describe('SummaryPanel: conflicts with main oIDE could not send yet (work that l
     expect(screen.queryByTestId('base-conflict-held')).toBeNull();
   });
 });
+
+describe('SummaryPanel: work pushed to a pull request opened before the agent', () => {
+  const pushedTo = { remote: 'origin', branch: 'feat/user-roles', pr: { number: 150, url: 'https://github.com/o/r/pull/150', state: 'open' as const }, at: 1 };
+
+  it('offers View pull request #150 and Archive, never Open pull request or Merge into main', async () => {
+    await setupMockApp();
+    const agent: AgentSummary = { ...useAgents.getState().byId['a-webhook']!, pushedTo };
+    render(<SummaryPanel agent={agent} comments={[]} prAvailable onSendFeedback={async () => {}} onJump={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'View pull request #150' })).toBeTruthy();
+    expect(screen.getByTestId('pushed-elsewhere').textContent).toBe(
+      `${agent.title} pushed its work to feat/user-roles, the branch of pull request #150. It lands through that pull request: there is nothing to open a pull request for or merge from this worktree.`,
+    );
+    expect(screen.getByRole('button', { name: 'Archive session' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open pull request' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+    expect(screen.queryByTestId('landing-note')).toBeNull();
+  });
+
+  it('names the remote branch when gh found no pull request for it', async () => {
+    await setupMockApp();
+    const agent: AgentSummary = { ...useAgents.getState().byId['a-webhook']!, pushedTo: { remote: 'origin', branch: 'release/2', at: 1 } };
+    render(<SummaryPanel agent={agent} comments={[]} prAvailable onSendFeedback={async () => {}} onJump={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /View pull request/ })).toBeNull();
+    expect(screen.getByTestId('pushed-elsewhere').textContent).toContain('pushed its work to origin/release/2');
+    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+  });
+});
