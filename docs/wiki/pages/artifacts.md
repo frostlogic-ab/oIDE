@@ -349,6 +349,9 @@ props, row / column gap, font family / size / weight, line height, letter spacin
 `backgroundColor`, `backgroundImage` only when it is a gradient with no `url(`, border style / colour,
 border radius, box shadow, opacity: strings of at most 300 characters), `path` (up to 12 ancestors from
 `body`, tag and `#id` / `.class`), `nav` (whether parent, first child, previous and next sibling exist) }.
+With a selection, Esc clears it and posts `oide-deselected` (Select stays on), as do a click on the empty
+page (the body itself, or below it) and the parent's `{ type: 'oide-select-clear' }`; Esc with nothing
+selected posts `oide-pick-cancel`.
 `{ type: 'oide-select-nav', to: 'parent' | 'child' | 'next' | 'prev' | 'up', levels? }` moves the
 selection (Enter, Shift+Enter, Tab, Shift+Tab do the same inside the frame). With a selection, Alt over
 another element draws redlines and posts `oide-measure` { tag, distances { top?, right?, bottom?, left? } }

@@ -371,7 +371,11 @@ A Figma-style inspector for designs, whose fields edit an HTML design directly (
   toolbar, a group of two `aria-pressed` toggles with their key (`aria-keyshortcuts`). Select is offered
   for designs only (a doc has Comment alone). At most one tool is on: turning one on turns the other
   off; a click on the tool that is on, Esc (in the screen or inside the frame), or leaving Preview
-  returns to the plain preview. V and C are keymap actions (`artifacts.selectTool`,
+  returns to the plain preview. With Select on and something selected (one element or several), the
+  first Esc only **clears the selection** (Select stays on and the Design panel shows Styles; the
+  frame posts `oide-deselected`, the screen's own Esc sends `oide-select-clear`) and the next Esc
+  leaves Select. A click on the empty page (the body itself, or below it) clears it too, as does a
+  click on the empty Canvas; the same holds in [Canvas](#canvas) for its frames. V and C are keymap actions (`artifacts.selectTool`,
   `artifacts.commentTool`, rebindable; not while typing); pressed inside the frame while a tool is on,
   the picker posts `oide-tool`. Both need the live preview main serves (disabled with the reason
   otherwise).
@@ -600,7 +604,9 @@ already positioned (absolute or fixed) move freely.
 - **Arrow keys** nudge the selection by 1 px (Shift: 10): `margin-left` / `margin-top` in the flow,
   the sides that hold it when positioned. A margin that is `auto` on that side (a card centred with
   `margin: 0 auto`, an item pushed with `margin-left: auto`) is not pinned to px: the frame posts
-  `oide-canvas-refused` and a toast says why.
+  `oide-canvas-refused` and a toast says why. With several selected, every one of them moves (the
+  outermost ones: an element inside another selected one moves with it), as **one** step (the frame
+  posts one `oide-canvas-edit` whose `also` lists the others), or none does when one is on an auto margin.
 - **Multiple selection**: **Shift+click** in the preview (or a Shift+click on a row in
   [Layers](#layers-panel)) adds an element or takes it out; each gets an accent outline, the last one
   is the Design panel's selection, and resize handles hide. The Design panel then starts with
@@ -615,6 +621,14 @@ already positioned (absolute or fixed) move freely.
     buttons stay focusable with `aria-disabled`; pressing one says why): a mix of positioned and
     in-flow elements, different parents, a grid or block parent ("add auto layout to it first").
     Distribute needs three or more.
+
+  The Layers keys act on the **whole selection** (`layersModel.ts` `planMulti`, one step each):
+  **Ctrl/Cmd+D** duplicates every one (the selection moves to the copies), **Del** deletes every one
+  (the selection goes), **Shift+Ctrl/Cmd+G** ungroups those that hold layers, and **Ctrl/Cmd+G**
+  wraps them in one frame when they are siblings next to each other with an HTML source. Otherwise a
+  toast says why and nothing changes ("Grouping several layers isn't supported yet when they sit in
+  different frames", "… when other layers sit between them", "… for elements not written in the
+  page's HTML"); moving several up or down (Ctrl/Cmd+[ / ]) is not supported yet and says so too.
 - **Edits**: every gesture is a step of pending edits like the Design panel's
   ([Direct edits](#direct-edits-design-panel)): live in the frame, Undo / Redo (Ctrl/Cmd+Z in the frame
   or the panel), counted in Unsaved changes and written by Save / Ctrl+S through
@@ -1110,7 +1124,17 @@ margin are mounted; a pick in a frame at 50% zoom lands on the clicked element, 
 (three pages show six frames, each on its page's URL; a frame far off screen is paused, not mounted;
 the layout survives unmount and a fresh store read from localStorage; double-click opens Preview on that
 page and width; a comment picked in a frame at 50% places its form on the element and pins the page and
-width). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
+width; with Select, Esc or a click on the empty canvas clears the selection and the next Esc turns Select
+off). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
+
+Clearing and multiple selections: `artifact-picker.test.ts` (Esc with a selection posts `oide-deselected`
+and keeps Select on, Esc again `oide-pick-cancel`; Esc clears a multiple selection at once, as do a
+click on the empty page and `oide-select-clear`; with three selected an arrow nudges all three in one
+`oide-canvas-edit` with `also`, or none on an auto margin; Ctrl+D / Del / Ctrl+G post `oide-layers-key`,
+duplicates keep the selection on the copies and deletes drop it). `AgentPanel.test.tsx` (Esc outside
+and inside the frame; three selected: Ctrl+D, Ctrl+G and Del act on all three as one step each, moving
+several and grouping across frames toast why; a nudge with `also` is one step, one Ctrl+Z undoes it).
+`layersModel.test.ts` › `planMulti`.
 
 Select and Design panel: `artifact-preview.test.ts` runs the picker in a jsdom page (select mode posts
 `oide-selected` with the box, box model and computed values of a styled element, and it parses; Enter /
