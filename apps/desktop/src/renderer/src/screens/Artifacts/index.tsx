@@ -59,15 +59,25 @@ function useLibrary() {
   const [error, setError] = useState<string | null>(null);
   /** True once a list came back from main. A failed first load leaves `list` empty but not `loaded`. */
   const [loaded, setLoaded] = useState(false);
+  /**
+   * Loads overlap (an import's `created` then a rename's `renamed`), and `artifacts.list` reads files
+   * for never-edited imports, so an older load can resolve last: only the latest one is applied.
+   */
+  const seq = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
       const l = await invokeOr('artifacts.list', {}, []);
+      if (mine !== seq.current) return;
       setList(l);
       setLoaded(true);
       setError(null);
-      if (l.length) setUses(await invokeOr('artifacts.uses', { ids: l.map((a) => a.id).slice(0, 500) }, {}));
+      if (!l.length) return;
+      const u = await invokeOr('artifacts.uses', { ids: l.map((a) => a.id).slice(0, 500) }, {});
+      if (mine === seq.current) setUses(u);
     } catch (err) {
+      if (mine !== seq.current) return;
       setList((prev) => prev ?? []);
       setError(ipcErrorMessage(err));
     }
