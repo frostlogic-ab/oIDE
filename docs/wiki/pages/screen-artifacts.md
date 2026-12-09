@@ -977,9 +977,24 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
 Wall, Files and Source control, and a scope chosen there filters this grid. Selection lives in the
-route (`artifacts.artifactId`, via `replace`); such a route only selects the card. **Open artifact**
-(Focus suggestions, the Command bar, a notification, the rail's needs-you mark) adds `open: true`: once the list has loaded the screen opens that
-artifact's Viewer and replaces the route without the flag, so closing the Viewer stays on the grid.
+route (`artifacts.artifactId`, via `replace`, so clicking cards adds no history); such a route only selects the card.
+An open Viewer is in the route too (`open: true`, with `cardId` for a board opened on a card), for as long as it is
+open, so Back and Forward (Alt+Left / Alt+Right) step through it:
+
+- Opening a Viewer is a `navigate`: the grid's Open, a card's double-click, Compare, **Open artifact** (Wall, Focus
+  suggestions, Review, the Command bar, a notification, the rail's needs-you mark), a design's **On cards** link, a
+  board card's design. The router puts that artifact's grid before it (`historyStepsFor` in `stores/router.ts`), so
+  Back from the Viewer shows the grid with its card selected and a second Back the screen before (Wall → Open
+  artifact → Back → Back is the grid, then the Wall).
+- Closing the Viewer (its Artifacts control, Keep as draft, Discard) is `closeArtifactViewer`: a step back to that
+  grid, so Forward reopens it; a Viewer set with `replace` (a dev deep link) is replaced by its grid instead.
+- Leaving an open artifact for another screen (its Agent panel opening Focus, Settings from the readiness panel) and
+  pressing Back reopens it: same artifact, and the board on the same card. Back with unsaved edits shows it once with
+  the edits (the draft resume below sees the route already opens it and adds no step); Back from a Viewer with edits
+  leaves them as a draft (the card shows Unsaved), and a grid step reached again by Back or Forward stays the grid
+  (the resume skips a screen arrived at with Forward steps left, so they are not dropped).
+- An open artifact deleted since it was in history: the screen replaces the route with the grid, with no error and
+  no `artifacts.get`.
 
 ### Where artifact agents live
 

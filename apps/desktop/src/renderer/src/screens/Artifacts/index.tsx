@@ -15,7 +15,7 @@ import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
 import { artifactAgentMarks, useAgents, type ArtifactAgentMark } from '../../stores/agents';
 import { projectName as nameOf, useProjects } from '../../stores/projects';
-import { navigate, useRouter } from '../../stores/router';
+import { artifactGrid, closeArtifactViewer, navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
@@ -120,7 +120,8 @@ export default function ArtifactsScreen() {
   const [kind, setKind] = useState<KindTab>('all');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<'new' | 'rename' | 'delete' | null>(null);
-  const [opened, setOpened] = useState<false | OpenAs>(false);
+  /** How the open Viewer was asked to show (Compare from History); whether it is open is the route's. */
+  const [openAs, setOpenAs] = useState<(OpenAs & { id: string }) | null>(null);
   /** Files dropped on the grid, handed to the New artifact dialog (Files). */
   const [dropped, setDropped] = useState<DroppedFiles | null>(null);
 
@@ -129,6 +130,17 @@ export default function ArtifactsScreen() {
   const selectedId = routeId && (list ?? []).some((a) => a.id === routeId) ? routeId : visible[0]?.id;
   const { detail, setDetail, reload } = useDetail(selectedId);
   const select = (id: string) => useRouter.getState().replace('artifacts', { artifactId: id });
+  // The Viewer is open while the route says so (`open`), so Back and Forward step through it: opening is a
+  // `navigate` (the grid is the step before), closing goes back to the grid (router.ts).
+  const routeOpen = route.screen === 'artifacts' && route.params.open === true && Boolean(routeId) && routeId === selectedId;
+  const opened: false | OpenAs = routeOpen ? (openAs && openAs.id === selectedId ? openAs : {}) : false;
+  const openViewer = (id: string, o?: OpenAs) => {
+    setOpenAs(o ? { ...o, id } : null);
+    navigate('artifacts', { artifactId: id, open: true });
+  };
+  useEffect(() => {
+    if (!routeOpen) setOpenAs(null);
+  }, [routeOpen]);
   /** Meta from main (a retrieval started or was cancelled, a new entry): a new version reloads. */
   const applyMeta = (m: ArtifactMeta) => {
     if (!detail || detail.meta.id !== m.id) return;
@@ -139,10 +151,12 @@ export default function ArtifactsScreen() {
   // Back from another screen with unsaved edits (draftStore.ts): reopen the editor on the artifact the
   // route names when it has a draft, or (the rail and Ctrl+K carry no artifact) on the one whose Viewer was
   // open when the screen was left. Once, and not again after the user went back to the grid (that is what
-  // "Keep as draft" does: the card's Unsaved badge is the way back).
-  const resume = useRef<string | undefined>(undefined);
+  // "Keep as draft" does: the card's Unsaved badge is the way back). A route that already opens it (Back to
+  // the open artifact) is left as it is, so the Viewer is not opened twice; a grid reached by Back or Forward
+  // (a Forward step is left) is that history step, so it stays the grid and Forward keeps working.
   const resumed = useRef(false);
   const [leftOpen] = useState(() => useArtifactDrafts.getState().lastOpenId);
+  const [byHistory] = useState(() => useRouter.getState().forward.length > 0);
   const draftIds = useArtifactDrafts(draftIdsKey);
   const hasDraft = useMemo(() => new Set(draftIds.split(',')), [draftIds]);
   useEffect(() => {
@@ -162,35 +176,18 @@ export default function ArtifactsScreen() {
     const now = useArtifactDrafts.getState();
     // A text draft, or Design panel edits not saved yet (draftStore.ts).
     const kept = (x: string) => Boolean(now.drafts[x]) || hasDesignEdits(now, x);
-    const id = routeId ? (kept(routeId) ? routeId : undefined) : leftOpen && kept(leftOpen) ? leftOpen : undefined;
+    const id = byHistory ? undefined : routeId ? (kept(routeId) ? routeId : undefined) : leftOpen && kept(leftOpen) ? leftOpen : undefined;
     store.setLastOpen(id ?? null);
     if (!id) return;
-    resume.current = id;
-    if (id !== routeId) useRouter.getState().replace('artifacts', { artifactId: id });
-    setOpened({});
-  }, [list, loaded, routeId, leftOpen]);
-  // Open artifact (Wall tile, Focus suggestions, Review): open the Viewer, not only the card. The flag is
-  // dropped from the route once used, so closing the Viewer stays on the grid.
-  const openRequested = route.screen === 'artifacts' && route.params.open === true;
-  // A design's "On cards" link opens its board on that card (kanban-boards.md › Designs).
-  const cardRequested = route.screen === 'artifacts' ? route.params.cardId : undefined;
-  const [openOnCard, setOpenOnCard] = useState<{ boardId: string; cardId: string } | null>(null);
+    navigate('artifacts', { artifactId: id, open: true });
+  }, [list, loaded, routeId, leftOpen, byHistory]);
+  // A design's "On cards" link opens its board on that card (kanban-boards.md › Designs); Back to it does too.
+  const openOnCard = routeOpen && route.screen === 'artifacts' ? route.params.cardId : undefined;
+  // An open artifact that is gone (deleted since this step was in history): the grid, without an error.
+  const routeOpenMissing = route.screen === 'artifacts' && route.params.open === true && loaded && Boolean(list) && !(list ?? []).some((a) => a.id === routeId);
   useEffect(() => {
-    if (!openRequested || !routeId || !list || !loaded) return;
-    useRouter.getState().replace('artifacts', { artifactId: routeId });
-    if (!list.some((a) => a.id === routeId)) return;
-    setOpenOnCard(cardRequested ? { boardId: routeId, cardId: cardRequested } : null);
-    resume.current = routeId;
-    setOpened({});
-  }, [openRequested, routeId, cardRequested, list, loaded]);
-  useEffect(() => {
-    // The resume above changes the selection once; that is not the user picking another artifact.
-    if (resume.current) {
-      if (resume.current === selectedId) resume.current = undefined;
-      return;
-    }
-    setOpened(false);
-  }, [selectedId]);
+    if (routeOpenMissing) useRouter.getState().replace('artifacts', {});
+  }, [routeOpenMissing]);
   const shown = detail?.meta.id === selectedId ? detail : null;
   // Remember which Viewer is open so leaving the screen mid-edit can bring it back. Derived from what is
   // actually rendered (not the route), so a selection change while open never records an artifact
@@ -203,8 +200,8 @@ export default function ArtifactsScreen() {
     useArtifactDrafts.getState().setLastOpen(openId ?? null);
   }, [openId, loaded]);
   const closeViewer = () => {
-    setOpened(false);
     useArtifactDrafts.getState().setLastOpen(null);
+    closeArtifactViewer();
   };
 
   const actionDialogs = shown && (
@@ -231,7 +228,7 @@ export default function ArtifactsScreen() {
           useArtifactDrafts.getState().setDesign(shown.meta.id, null);
           toast(`Deleted ${shown.meta.title}`, 'success');
           const next = visible.find((a) => a.id !== shown.meta.id);
-          useRouter.getState().replace('artifacts', next ? { artifactId: next.id } : {});
+          useRouter.getState().replace('artifacts', artifactGrid(next?.id).params);
         }}
       />
     </>
@@ -268,9 +265,9 @@ export default function ArtifactsScreen() {
     return (
       <>
         <BoardViewer
-          key={`${shown.meta.id}:${openOnCard?.boardId === shown.meta.id ? openOnCard.cardId : ''}`}
+          key={`${shown.meta.id}:${openOnCard ?? ''}`}
           detail={shown}
-          initialCardId={openOnCard?.boardId === shown.meta.id ? openOnCard.cardId : undefined}
+          initialCardId={openOnCard}
           projectName={shown.meta.projectId ? projectName(shown.meta.projectId) : ''}
           onClose={closeViewer}
           onSaved={(meta, content) => setDetail((d) => (d && d.meta.id === meta.id ? withSaved(d, meta, content) : d))}
@@ -385,7 +382,7 @@ export default function ArtifactsScreen() {
                   onClick={() => select(a.id)}
                   onDoubleClick={() => {
                     select(a.id);
-                    setOpened({});
+                    openViewer(a.id);
                   }}
                   className={cn('flex flex-col p-0 rounded-xl border bg-card overflow-hidden text-left text-ink', sel ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
                 >
@@ -421,7 +418,7 @@ export default function ArtifactsScreen() {
         projectName={projectName}
         agentTitle={(id) => agents[id]?.title}
         agentStatus={(id) => agents[id]?.status}
-        onOpen={(o) => setOpened(o ?? {})}
+        onOpen={(o) => selectedId && openViewer(selectedId, o)}
         onRestored={(d) => setDetail(d)}
         onMeta={applyMeta}
         onReplaced={created}
