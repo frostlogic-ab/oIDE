@@ -43,6 +43,7 @@ import { PreviewDrafts, previewUrlOf } from './artifact-preview.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
 import { PeersService } from './peers.js';
+import { OverlapNoticeService } from './overlap-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -966,6 +967,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.supervisor.on('removed', (id) => capture.forget(id));
   agents.supervisor.on('archived', (s) => capture.forget(s.id));
+  // Overlap heads-up: a running agent hears once, mid-turn, when another agent of its project starts
+  // changing the same files (Settings › Agents › Tell agents when they change the same files).
+  const overlapNotices = new OverlapNoticeService({
+    peers,
+    agents: () => agents.supervisor.list(),
+    agent: (id) => agents.supervisor.get(id),
+    trusted: (id) => projects.get(id)?.trusted === true,
+    enabled: () => settings.get().agents.collaboration.overlapNotices,
+    send: (id, msg) => agents.supervisor.send(id, msg),
+    // The bucketed file count only: never a path, a title or an id.
+    track: (props) => void ctx.telemetry?.service.track('overlap_notice_sent', props),
+    log: (m, d) => ctx.log.debug('[overlap]', m, d ?? ''),
+  });
+  agents.supervisor.on('event', (e) => overlapNotices.observe(e));
+  agents.supervisor.on('removed', (id) => overlapNotices.forget(id));
+  agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
+  overlapNotices.start();
   // Cards follow their agents (kanban-boards.md): oIDE moves the card and comments as author `oide`.
   const boardFollow = new BoardFollowService({
     boards: () => artifacts.list({ kind: 'board' }),
@@ -1935,6 +1953,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();
+      overlapNotices.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);

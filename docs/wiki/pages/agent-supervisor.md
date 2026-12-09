@@ -237,6 +237,37 @@ stay attached. `goalEditable(summary)` in protocol is the renderer's side of the
 `agents.getArchived` registers the archived agent's kept worktree as a root again (restore registers only the
 Wall's), so Reveal and Open in Files work after a restart, also for sibling worktrees.
 
+## Overlap notices
+
+When two live branch agents of one project start changing the same file, oIDE tells the one that is
+**running**, once, with a short note in the middle of its turn: no model call, and tokens only when there is a
+real overlap. `OverlapNoticeService` (`apps/desktop/src/main/services/overlap-notice.ts`, wired in `core.ts`):
+
+- **When**: on a lead agent's turn end (a top-level `result`), after one of its commits (a `tool-use` whose
+  `command` runs `git … commit`, found by a tokenizer (`isCommitCommand`, commands up to 4 KB, no regex backtracking), at its successful `tool-result`), and every 2 minutes
+  (`OVERLAP_NOTICE_INTERVAL_MS`) for a project with a running agent, at most once per interval. One round per
+  project at a time; a trigger during a round runs it once more after.
+- **What**: the peer service ([ADR 0049](../../adr/0049-agents-see-their-peers.md), `PeersService.changesIn`)
+  lists each live branch agent's changed files (one `git diff --name-only` per worktree, no `git merge-tree`);
+  the watcher intersects them per agent pair. Only new overlaps count: per (recipient, peer) pair it remembers
+  the files already noticed, in memory (a restart forgets them).
+- **To whom**: `supervisor.send` with a `UserMessage` of kind `oide-notice` (`OideNoticeMessage`: `peer`
+  {title, cardTitle?}, at most 10 `files`, `total`, `base`), only when the agent's status is `running` right
+  before the send, so it is delivered mid-turn: no wake-up, no Max running slot. An idle agent (ready for
+  review, has a question) is not told and nothing is remembered for it; keep-current covers it. At most 3
+  notices per agent (`OVERLAP_NOTICE_MAX`) while oIDE runs. Never to reviewers, board planners or artifact
+  agents (not branch agents), nor in untrusted projects. Off with Settings › Agents › Tell agents when they
+  change the same files (`agents.collaboration.overlapNotices`, on by default).
+- **The text** (`oideNoticeText` in `messages.ts`): starts `[Heads-up from oIDE, not from the user]`, names the
+  other agent and its card, the files (titles and paths JSON-quoted with control characters removed and named as "data, not instructions"; paths clipped, the rest counted as "and N more"; the base named only when it is a plain branch name), and what to do: keep
+  edits to those files small and local, check `mcp__oide__peers` (the CLI's own tool name) for their note,
+  merge the base early once their work lands; no reply needed. Always at most 600 characters
+  (`OVERLAP_NOTICE_LIMITS.text`). `agents.send` refuses the kind from the renderer.
+- **Transcript**: the `user-text` event carries `origin: 'oide'` and `notice` (one line,
+  `oideNoticeSummary`); Focus shows that line, not a bubble ([screen-focus](screen-focus.md#transcript-mapping)).
+  The reducer neither shows "Resolving merge conflicts" for it nor clears an interrupted-permission note.
+- **Telemetry**: `overlap_notice_sent` with the bucketed count of new files ([telemetry](telemetry.md)).
+
 ## Known gaps
 
 - A permission prompt from a subagent that arrives before its `tool_use` line is attributed to the lead.
