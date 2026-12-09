@@ -425,6 +425,19 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.get(b!.id).status).toBe(before);
   });
 
+  it('a peer note never hides an open permission prompt: it is held, and goes out once the answered turn runs on', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission' });
+    const [b] = await h.sup.spawn(spec());
+    const s = await status(h, b!.id, 'needs-permission');
+    const note = { kind: 'oide-notice' as const, notice: 'message' as const, from: { agentId: 'agt-a', title: 'Rename helpers' }, text: 'Use barFoo.' };
+    expect(h.sup.sendOrHold(b!.id, note)).toBe('held');
+    expect(h.get(b!.id).status).toBe('needs-permission');
+    expect(h.get(b!.id).pendingPermission?.requestId).toBe(s.pendingPermission!.requestId);
+    expect(h.events.some((e) => e.agentId === b!.id && e.type === 'user-text' && e.origin === 'oide')).toBe(false);
+    await h.sup.answerPermission(b!.id, { requestId: s.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await waitFor(() => h.events.find((e) => e.agentId === b!.id && e.type === 'user-text' && e.origin === 'oide'), 10_000, 'note delivered after the answer');
+  });
+
   it('a queued spawn publishes its summary before it starts (m1)', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission', maxRunning: 1 });
     const published: AgentSummary[] = [];

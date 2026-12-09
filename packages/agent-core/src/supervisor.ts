@@ -749,6 +749,8 @@ export class Supervisor {
     for (const sub of res.subagents) this.emitDraft(rec, { type: 'subagent', subagent: sub });
     if (res.changed) this.publishSummary(rec);
     const status = rec.reducer.summary.status;
+    // A prompt was answered and the turn runs on: peer notes held meanwhile go out now (sendOrHold).
+    if (prevStatus === 'needs-permission' && status === 'running' && rec.riders.length && !rec.pendingPermissions.size) this.deliverRiders(rec);
     if (status !== prevStatus && ACTIVE.has(prevStatus) && !ACTIVE.has(status)) {
       if (rec.relaunch) void this.relaunchIfIdle(rec);
       void this.pump();
@@ -973,13 +975,15 @@ export class Supervisor {
 
   /**
    * A note that must never wake the agent (a peer's `message_agent`): delivered at once, mid-turn, to an agent
-   * that is working now; otherwise held, without waking it, a launch or a Max running slot, and delivered
-   * right after its next message. `now` or `held` says which.
+   * that is running now with no permission prompt open; otherwise held, without waking it, a launch or a Max
+   * running slot, and delivered right after its next message, or as soon as an answered prompt lets its turn
+   * run on. Never while a prompt is open: delivering marks the agent running, which would hide the prompt.
+   * `now` or `held` says which.
    */
   sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held' {
     const rec = this.require(agentId);
     const status = rec.reducer.summary.status;
-    if (rec.handle?.alive && ACTIVE.has(status) && !rec.launching && !rec.waking) {
+    if (rec.handle?.alive && status === 'running' && !rec.pendingPermissions.size && !rec.launching && !rec.waking) {
       this.deliver(rec, msg);
       return 'now';
     }

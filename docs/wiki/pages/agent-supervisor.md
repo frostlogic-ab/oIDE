@@ -281,8 +281,10 @@ in `core.ts` next to the peer service) checks it and hands it to the supervisor:
   `unknown`), `not_branch_agent`, `sender_cap` (5 per sender while oIDE runs), `rate` (one per minute to the
   same target), `failed`. Each has one sentence for the sender.
 - **Delivery**: `supervisor.sendOrHold(id, msg)` with an `oide-notice` of `notice: 'message'`
-  (`PeerMessageNotice`: `from` {agentId, title}, `text`). A target whose process is up and whose status is
-  starting, running or needs-permission gets it at once, mid-turn (`now`). Any other target keeps it in
+  (`PeerMessageNotice`: `from` {agentId, title}, `text`). A target whose process is up, whose status is
+  `running` and that has no permission prompt open gets it at once, mid-turn (`now`). A target waiting on a
+  prompt keeps it until the answer lets its turn run on (delivering marks an agent running, which would hide
+  the prompt). Any other target keeps it in
   `riders` (memory only, at most 10, oldest dropped): it is **not** woken, queued or counted toward Max
   running, and the notes go out right after its next delivered message (a reply, feedback, a held message on
   resume; `flushHeld` sends them after the last held one) (`held`).

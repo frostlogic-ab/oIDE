@@ -629,7 +629,8 @@ read-only in layers, each assuming the one before failed:
   id), never changes a mode and never reaches the person's input box; `agents.send` refuses `oide-notice` from
   the renderer.
 - **Bounded**: at most 600 characters, 5 notes per sender while oIDE runs, one per minute to the same target.
-  An idle target is never woken and takes no Max running slot (held notes: at most 10, in memory).
+  An idle target is never woken and takes no Max running slot (held notes: at most 10, in memory). A note
+  never goes to an agent while a permission prompt is open: it waits, so the tile keeps showing the prompt.
 - Agents started by agents, Autopilot or schedules use it under the same rules; it grants no permission.
 
 ## Bypass mode
