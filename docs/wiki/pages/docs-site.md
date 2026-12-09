@@ -5,7 +5,8 @@ extension author guide, the security model and the FAQ. VitePress 2 in `docs/sit
 deployed by `.github/workflows/docs.yml` ([packaging](packaging.md)). Commands: `pnpm docs:dev`,
 `pnpm docs:build`, `pnpm docs:preview`.
 Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), since version 27 a
-single page, `Full.dc.html`. Version 29 is copied to
+single page, `Full.dc.html` (since version 33 with a second stylesheet, `hero.css`, for the hero film).
+Version 36 is copied to [raw/design/website-2026-12-08/](../raw/design/website-2026-12-08/), version 29 to
 [raw/design/website-2026-12-02/](../raw/design/website-2026-12-02/), version 28 to
 [raw/design/website-2026-12-01/](../raw/design/website-2026-12-01/). The copy before that, split into parts (Main, Direct, Features and More top to bottom; Phone is Main at
 390 px), is in [raw/design/website-2026-11-27/](../raw/design/website-2026-11-27/). The first version
@@ -22,8 +23,9 @@ itself). Keep new copy in that frame.
 | `docs/site/index.md` | Only frontmatter: `layout: landing`, title and description. The copy lives in `Landing.vue`. |
 | `.vitepress/theme/index.ts` | Extends the default theme, swaps in `Layout.vue`, imports the self-hosted fonts and `custom.css`. |
 | `.vitepress/theme/Layout.vue` | `layout: landing` gets `Landing.vue`; every other page gets `DefaultTheme.Layout`, with the brand lockup in its `nav-bar-title-after` slot (`siteTitle: false` in `config.ts`). |
-| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review and Autopilot doors), Plan (artifacts and the board), Direct (with Files), Review, Autopilot (the line, the board on Autopilot, the gate, the Governor), Extend, Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
+| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero (the label, headline, lede, download split button and Product Hunt badge, then the 10-second film stage and its four chapters and clock), the Developer Cowork loop (Plan, Direct, Review and Autopilot doors), Plan (artifacts and the board), Direct (with Files), Review, Autopilot (the line, the board on Autopilot, the gate, the Governor), Extend, Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
 | `.vitepress/theme/site.css` | The design's `site.css`, loaded as `<style scoped>` by `Landing.vue` so its generic class names (`.link`, `.btn`, `.wrap`) cannot reach VitePress's own components. |
+| `.vitepress/theme/hero.css` | The design's `hero.css`: the hero film (stage, scenes, keyframes `k1`…) and its chapters. Every selector is prefixed with `.hx` and the file is loaded as a second `<style scoped>`, so its generic names (`.spin`, `.st`, `.cp`, `.msg`, `.toast`) reach neither the rest of the home page (`.mock-rows .st`) nor the docs. |
 | `.vitepress/theme/custom.css` | Global: VitePress variables restyled to the design's tokens for doc pages, Archivo headings, the home page's light tokens and the `on-dark` / `on-light` switch. |
 | `docs/site/public/shots/` | The design's screenshots (wall, tiles, spawn, focus, source control, review, marketplace, add custom, artifacts, models, status bar). |
 
@@ -67,6 +69,23 @@ itself). Keep new copy in that frame.
   side; a board that starts agents and verifies their work) and two Autopilot FAQ entries were added.
   The hero and Download labels say 1.0; Boards lost its "new" marker. Extend is now plain and Teams
   `alt`. The Teams compare row keeps the site's "each teammate's Claude plan" wording.
+- **The film hero** (artifact versions 33 to 36). The hero is `<section class="hero hx">`: the label
+  "Developer Cowork · open source" (no "1.0" since v36), the headline "Plan it with an agent. Watch
+  the board ship it.", the lede, and the same download split button, Star on GitHub, "Free, MIT
+  licensed" line and self-hosted Product Hunt badge as before (same `track` events and places).
+  Below it the `.hx-stage.v-film` stage plays a 10-second loop in a 1120:630 app window: a design
+  agent drafts the Invite teammates wireframe (scene A), the design becomes six stories on a board,
+  and Autopilot takes each card through its agent, the checks, a reviewer agent, a PR and a merge
+  (scene B). The four `ol.chap` chapters fill their bars and the clock counts in step; hovering the
+  stage pauses all of it (`animation-play-state`). Everything inside the stage is sized in
+  `--u` = 1/1120 of the stage width (`cqw`, `container-type: inline-size`), so it scales down to
+  phone widths. The stage is a dark app window in both themes; the text around it uses the theme
+  variables. Under `prefers-reduced-motion: reduce` every element rests on its static style, which
+  is the film's last frame (the finished board with "Board complete · 6 of 6 stories shipped"), and
+  hero.css pins that frame and hides the "hover to pause" hint. The four numbered claims (`.moat`)
+  and the wall screenshot with pins (`.hero-shot`) are gone, with their rules; `public/shots/wall.jpg`
+  stays in the folder of design screenshots. The `.stg` mono font names the self-hosted
+  "JetBrains Mono Variable" first.
 - **Spacing** (artifact version 28): `site.css` takes the design's larger section padding and gaps.
   The site's own `.cmd-label` rule differs from the design's and was left as it is.
 - **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav, a fourth Open
