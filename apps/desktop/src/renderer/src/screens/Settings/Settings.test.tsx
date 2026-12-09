@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
@@ -8,6 +8,7 @@ import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { useProjects } from '../../stores/projects';
 import { useCli } from '../../stores/cli';
+import { useCodex } from '../../stores/codex';
 import { useTerminals } from '../../stores/terminals';
 import { useUi } from '../../stores/ui';
 import SettingsScreen from './index';
@@ -175,6 +176,55 @@ describe('Settings screen', () => {
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Starts per board per day' }), { target: { value: '0' } });
     expect(screen.getByText('Choose between 1 and 200')).toBeTruthy();
     expect(updates()).toEqual([]);
+  });
+
+  it('Accounts Autopilot uses: the same pool picker as readiness, saved under agents.autopilot, live both ways', async () => {
+    current = Settings.parse({ ...current, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }] } });
+    useSettings.setState({ settings: current });
+    useCodex.setState({ info: { provider: 'codex', found: true, signedIn: 'yes', inTestedRange: true, features: {} }, detected: true });
+    try {
+      open('agents');
+      const pool = within(screen.getByTestId('autopilot-pool'));
+      const box = (name: RegExp) => pool.getByRole('checkbox', { name }) as HTMLInputElement;
+      const radio = (name: RegExp) => pool.getByRole('radio', { name }) as HTMLInputElement;
+      expect(pool.getAllByRole('checkbox')).toHaveLength(3);
+      expect(box(/^Default/).checked).toBe(true);
+      expect(radio(/^Spawn's default/).checked).toBe(true);
+      // One member: the strategies wait for a second, and the only member stays.
+      expect(radio(/^Round robin/).disabled).toBe(true);
+      expect(box(/^Default/).disabled).toBe(true);
+
+      fireEvent.click(box(/^Codex/));
+      await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'default' }, { provider: 'codex' }], pick: 'spawn_default' } } }));
+      await waitFor(() => expect(radio(/^Round robin/).disabled).toBe(false));
+      fireEvent.click(radio(/^Round robin/));
+      await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'default' }, { provider: 'codex' }], pick: 'round_robin' } } }));
+      expect(current.agents.autopilot).toMatchObject({ pick: 'round_robin', pool: [{ provider: 'claude', account: 'default' }, { provider: 'codex' }] });
+
+      // Saved elsewhere (the readiness panel): shows here without reopening.
+      act(() => useSettings.setState({ settings: { ...current, agents: { ...current.agents, autopilot: { ...current.agents.autopilot, pool: [{ provider: 'claude', account: 'acc-work01' }, { provider: 'codex' }], pick: 'least_usage' } } } }));
+      expect(box(/^Work/).checked).toBe(true);
+      expect(box(/^Default/).checked).toBe(false);
+      expect(radio(/^Least usage/).checked).toBe(true);
+    } finally {
+      useCodex.setState({ info: null, detected: false });
+    }
+  });
+
+  it("Accounts Autopilot uses: a pool reduced to one sign-in on its own shows its saved strategy, as the station does, and Use Spawn's default saves", async () => {
+    // Round robin over Work and Codex; Codex is no longer found.
+    current = Settings.parse({ ...current, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }] }, agents: { ...current.agents, autopilot: { ...current.agents.autopilot, pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work01' }, { provider: 'codex' }] } } });
+    useSettings.setState({ settings: current });
+    open('agents');
+    const pool = within(screen.getByTestId('autopilot-pool'));
+    const rr = pool.getByRole('radio', { name: /^Round robin/ }) as HTMLInputElement;
+    expect(rr.checked).toBe(true);
+    expect(rr.disabled).toBe(true);
+    expect((pool.getByRole('checkbox', { name: /^Work/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(pool.getByRole('button', { name: "Use Spawn's default" }));
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'acc-work01' }], pick: 'spawn_default' } } }));
+    await waitFor(() => expect((pool.getByRole('radio', { name: /^Spawn's default/ }) as HTMLInputElement).checked).toBe(true));
+    expect(pool.queryByRole('button', { name: "Use Spawn's default" })).toBeNull();
   });
 
   it('Budget per card: tokens in thousands, whole hours, and the hand-started switch save under agents.autopilot; out of range is refused', async () => {
