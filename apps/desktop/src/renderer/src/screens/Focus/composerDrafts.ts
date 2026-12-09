@@ -1,3 +1,5 @@
+import type { MessageAttachment } from '@oide/protocol';
+import type { SketchScene } from '../../lib/sketch';
 import { useAgents } from '../../stores/agents';
 
 /**
@@ -28,9 +30,36 @@ export function clearDraft(agentId: string, notify = false): void {
   setDraft(agentId, '', notify);
 }
 
+/**
+ * The first message to an artifact's agent before a conversation exists (the Agent panel's start
+ * composer): its text and attachments, per artifact, so switching artifact or screen keeps a long brief
+ * and its sketches. In memory only (renderer lifetime), like the agents' drafts; attachments (image
+ * bytes, picked paths) and sketch scenes are never written anywhere. An empty draft is never stored.
+ */
+export interface FirstMessageDraft {
+  text: string;
+  items: ReadonlyArray<{ key: string; attachment: MessageAttachment }>;
+  sketches: Readonly<Record<string, SketchScene>>;
+}
+const firstMessages = new Map<string, FirstMessageDraft>();
+
+export function getFirstMessageDraft(artifactId: string): FirstMessageDraft | undefined {
+  return firstMessages.get(artifactId);
+}
+
+export function setFirstMessageDraft(artifactId: string, draft: FirstMessageDraft): void {
+  if (draft.text === '' && draft.items.length === 0) firstMessages.delete(artifactId);
+  else firstMessages.set(artifactId, draft);
+}
+
+export function clearFirstMessageDraft(artifactId: string): void {
+  firstMessages.delete(artifactId);
+}
+
 /** Forget every draft (tests: the map is module-level and outlives each render). */
 export function resetDrafts(): void {
   drafts.clear();
+  firstMessages.clear();
   listeners.clear();
 }
 

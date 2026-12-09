@@ -74,7 +74,7 @@ export const MAX_LIVE_ARTIFACT_CONVERSATIONS = 3;
 /** Why another conversation can't start on an artifact that has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live ones. */
 export function artifactConversationCapMessage(endFirst?: string): string {
   const which = endFirst ? `End one first ("${endFirst}", for example)` : 'End one first';
-  return `This artifact already has ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations, the most at once. ${which}: its tab's menu at the top of the Agent panel › End conversation. It stays in History.`;
+  return `This artifact already has ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations, the most at once. ${which}: the × on its tab at the top of the Agent panel. It stays in History.`;
 }
 
 export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);

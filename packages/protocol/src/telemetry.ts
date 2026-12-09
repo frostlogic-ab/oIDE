@@ -981,10 +981,11 @@ export const TELEMETRY_EVENTS = {
   autopilot_start: def({
     from: 'main',
     question:
-      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board.',
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)?',
     props: z.object({
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
+      reordered: z.boolean().optional(),
     }),
   }),
   autopilot_main_hold: def({
@@ -1094,6 +1095,19 @@ export const TELEMETRY_EVENTS = {
       source: z.enum(['dev-server', 'artifact']),
     }),
   }),
+  peers_read: def({
+    from: 'main',
+    question:
+      'Do agents look at what the other agents of their project are changing (mcp__oide__peers, ADR on agents seeing their peers), how many peers do they see, and how often does one of them change the same files? Never a path, a note, a title or an id.',
+    props: z.object({
+      /** Other live branch agents of the same project listed. */
+      peers: CountBucket,
+      /** Of those, the ones that change at least one file the caller changes too. */
+      overlapping: CountBucket,
+      /** The caller gave a note this call. */
+      note: z.boolean(),
+    }),
+  }),
   review_design_compare_opened: def({
     from: 'renderer',
     question:
@@ -1142,11 +1156,22 @@ export const TELEMETRY_EVENTS = {
       "Do people review an artifact's versions by looking at them (Compare › Visual: a design's two versions rendered side by side or overlaid) or by reading the code diff, and for which kinds of artifact?",
     props: z.object({ view: z.enum(['visual', 'code']), kind: ArtifactKind }),
   }),
+  artifact_compare_layout: def({
+    from: 'renderer',
+    question:
+      "When people compare two versions, how do they look for what changed: a design side by side, as a wipe overlay, faded over each other (Opacity) or as a Difference that lights up changed pixels; code side by side or inline?",
+    props: z.object({ layout: z.enum(['side_by_side', 'overlay', 'opacity', 'difference', 'code_side_by_side', 'code_inline']) }),
+  }),
+  artifact_version_restored: def({
+    from: 'renderer',
+    question: 'Do people restore past versions of an artifact, and from where: the grid\'s detail pane, the open view\'s History or Compare?',
+    props: z.object({ from: z.enum(['grid', 'history', 'compare']), kind: ArtifactKind }),
+  }),
   artifact_variants: def({
     from: 'renderer',
     question:
-      'Do people explore design variations (Agent panel › Explore variations…), and do they pick one (Use this one) or throw them away (Discard)? How many variations are there to choose from?',
-    props: z.object({ action: z.enum(['requested', 'used', 'discarded']), count: CountBucket }),
+      'Do people explore design variations (Agent panel › Explore variations…), look at them full size or beside the current page, and do they pick one (Use this one) or throw them away (Discard), and do they take that back (Undo)? How many variations are there to choose from?',
+    props: z.object({ action: z.enum(['requested', 'opened', 'compared', 'used', 'discarded', 'undone']), count: CountBucket }),
   }),
   design_canvas_opened: def({
     from: 'renderer',
@@ -1168,10 +1193,10 @@ export const TELEMETRY_EVENTS = {
   design_edit: def({
     from: 'renderer',
     question:
-      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded or sent to the agent as a request (an element the source map can't edit)? Never the values, the elements or the design.",
+      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded (and brought back with Undo discard), taken back one by one from the pending list, refused by Save, or sent to the agent as a request (an element the source map can't edit), at once or queued in Feedback? Never the values, the elements or the design.",
     props: z.object({
       section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity', 'classes', 'layers', 'insert']),
-      outcome: z.enum(['saved', 'discarded', 'via_agent']),
+      outcome: z.enum(['saved', 'discarded', 'via_agent', 'queued', 'restored', 'reverted', 'refused']),
       count: CountBucket,
     }),
   }),
