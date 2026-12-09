@@ -268,6 +268,10 @@ link never reaches `shell.openExternal` (the app window opens those links in the
 `artifact_capture` and a design's Export (`captureArtifactPage` and `exportArtifactPage` in
 `services/page-capture-window.ts`, [artifacts](artifacts.md#export)) load it the same way, in the same kind of
 window; an export writes only to a path from a native dialog main shows itself (`artifacts.export` takes no path).
+A 2× PNG attaches main's own DevTools protocol client to that hidden window (`webContents.debugger`, one
+`Page.captureScreenshot`, detached after); the page has no way to reach it. Show in folder
+(`artifacts.revealExport`) opens only a path main recorded when an export of this session wrote it; any
+other path is `forbidden_path` (`shell.revealPath` still keeps to the known roots).
 
 React designs ([ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md)) go through
 `resolveArtifactRequest` (`services/artifact-preview.ts`) first: `__oide/` is oIDE's namespace (first
@@ -537,7 +541,12 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
   the same serialised section (a branch that moved, or anything uncommitted, means no merge).
 - Never into a main checkout with local changes, on another branch, or mid-merge; with push never when main is
   behind its upstream or holds unpushed commits, so oIDE never publishes a person's own commits. No rebase,
-  reset or force-push anywhere; a failed push holds the queue.
+  reset or force-push anywhere; a failed push holds the queue. Two exceptions, both oIDE's own files and both
+  left uncommitted for the person: repo artifacts under `.oide/artifacts/`, and settings oIDE saved to
+  `.oide/config.json`, `permissions.json` or `techniques.json` only while the file's sha-256 still equals what
+  oIDE recorded writing (main only, in `ui_state`; a hand edit holds again, fail closed). `.oide/checks.json`
+  is never exempt. The merge runs without auto-stash, so git refuses to overwrite either, and that agent is
+  skipped with a warning until a person commits those files (ADR 0038 amendment 2026-12-09).
 - Undo is a revert commit. `landing.revert` takes only an id main gave one of its last 20 merges, never a
   commit from the renderer.
 - Pause in the status bar stops the next step at once.

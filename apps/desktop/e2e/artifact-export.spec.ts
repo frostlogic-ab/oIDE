@@ -87,7 +87,7 @@ async function exportFromMenu(page: Page, item: RegExp, target: string): Promise
   await page.getByRole('menuitem', { name: item }).click();
 }
 
-test('Export a React design: PNG at the Preview size matches it, full page, PDF with the page, Save files', async () => {
+test('Export a React design: PNG at the Preview size matches it, at 2×, full page, PDF with the page, Save files', async () => {
   test.setTimeout(120_000);
   const { page } = ctx;
   const invoke = invoker(page);
@@ -118,6 +118,18 @@ test('Export a React design: PNG at the Preview size matches it, full page, PDF 
   expect(near(shot.px[1]!, GREEN), `body is green, got ${shot.px[1]}`).toBe(true);
   expect(near(shot.px[2]!, GREEN), `body is green on the right, got ${shot.px[2]}`).toBe(true);
   copyFileSync(png, join(shots, 'artifact-export.png'));
+
+  // PNG at 2×: twice the pixels on each side, the same layout (the body's right edge is green at 2× too);
+  // the done toast offers Show in folder.
+  const png2x = join(out, 'landing@2x.png');
+  await exportFromMenu(page, /^Export PNG at 2×/, png2x);
+  await expect(page.getByText('Saved landing@2x.png')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: 'Show in folder' }).first()).toBeVisible();
+  const sharp = await pngInfo(page, png2x, [[20, 20], [20, 600], [1400, 600]]);
+  expect({ width: sharp.width, height: sharp.height }).toEqual({ width: w * 2, height: h * 2 });
+  expect(near(sharp.px[0]!, BLUE), `header is blue at 2×, got ${sharp.px[0]}`).toBe(true);
+  expect(near(sharp.px[1]!, GREEN), `body is green at 2×, got ${sharp.px[1]}`).toBe(true);
+  expect(near(sharp.px[2]!, GREEN), `body is green on the right at 2×, got ${sharp.px[2]}`).toBe(true);
 
   // Full page: the whole 1640px+ page, the green body to the bottom.
   const full = join(out, 'landing-full.png');

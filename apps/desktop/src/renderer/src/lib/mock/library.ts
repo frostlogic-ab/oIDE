@@ -15,6 +15,7 @@ import {
   ArtifactMeta,
   ArtifactUse,
   ArtifactVersion,
+  type DesignPlanned,
   CustomModel,
   CustomServer,
   ExtensionManifest,
@@ -710,6 +711,11 @@ export function libraryHandlers(ctx: LibraryMockContext): MockHandlers {
 
 function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const artifacts = new Map(artifactSeed.map((a) => [a.meta.id, structuredClone(a)]));
+  /** The version each design was last planned from (`artifacts.designPlanned`). */
+  const designPlans = new Map<string, DesignPlanned>();
+  // `?planned=<version>`: Main window v2 was last planned from that version an hour ago (Plan the build's Changes since).
+  const plannedParam = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('planned')) : 0;
+  if (Number.isInteger(plannedParam) && plannedParam > 0) designPlans.set('art-main-v2', { version: plannedParam, boardId: 'art-backlog', at: Date.now() - 3_600_000 });
   let uses = [...useSeed];
   let installed = installedSeed();
   let custom = customSeed();
@@ -1008,6 +1014,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       putAgent(summary);
       ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
       const designs = (context ?? []).flatMap((c) => (c.kind === 'artifact' && artifacts.get(c.id)?.meta.kind === 'design' ? [c.id] : []));
+      // As main: where the next plan of each design starts (Plan the build's Changes since).
+      for (const d of designs) designPlans.set(d, { version: getArt(d).meta.version, boardId: id, at: now });
       runPlanningAgent(a, agentId, goal, designs);
       return summary;
     },
@@ -1052,6 +1060,23 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const a = getArt(id);
       return { meta: a.meta, content: a.content, uses: uses.filter((u) => u.artifactId === id).sort((x, y) => y.ts - x.ts), versions: a.versions };
     },
+    'artifacts.designPlanned': ({ id }) => {
+      if (getArt(id).meta.kind !== 'design') fail('invalid_input', 'Not a design.');
+      return designPlans.get(id) ?? null;
+    },
+    // The counts as main has them; the text is a short stand-in (the browser mock keeps no line diffs).
+    'artifacts.designChanges': ({ id, from, to }) => {
+      const a = getArt(id);
+      const upTo = to ?? a.meta.version;
+      if (a.meta.kind !== 'design') fail('invalid_input', 'Not a design.');
+      if (from >= upTo || !a.versions.some((v) => v.version === from) || upTo > a.meta.version) fail('invalid_input', `Pick a kept version before v${upTo}.`);
+      const before = filesAt(a, from);
+      const after = filesAt(a, upTo);
+      const paths = new Set([...Object.keys(before), ...Object.keys(after)]);
+      const files = [...paths].filter((p) => before[p]?.data !== after[p]?.data).length;
+      const versions = a.versions.filter((v) => v.version > from && v.version <= upTo).length;
+      return { from, to: upTo, versions, files, added: files * 3, removed: files, text: `# What changed in ${a.meta.title} from v${from} to v${upTo}`, cut: false };
+    },
     // No snapshots in the browser mock: designs keep their placeholder; docs send their start only.
     'artifacts.thumbnail': ({ id }) => {
       const a = getArt(id);
@@ -1059,10 +1084,24 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
-    // No hidden window or native dialogs in the browser mock: export is a desktop feature.
-    'artifacts.export': ({ id }) => {
-      getArt(id);
-      return fail('unavailable', 'Exporting a design needs the desktop app.');
+    // No hidden window or native dialogs in the browser mock: a design export takes a moment and answers
+    // as if the user had picked the Downloads folder, so the progress and done toasts can be seen
+    // (`?exportDelay=<ms>`, default 1200, for dev screenshots of either).
+    'artifacts.export': async ({ id, format, page, scale }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'design') return fail('invalid_input', 'Only designs can be exported.');
+      const delay = Number(typeof location !== 'undefined' ? (new URLSearchParams(location.search).get('exportDelay') ?? 1200) : 0);
+      await new Promise((r) => setTimeout(r, Number.isFinite(delay) ? Math.min(delay, 30_000) : 1200));
+      if (format === 'clipboard') return { status: 'copied' as const };
+      const variant = page ? /^variants\/([^/]+)\//.exec(page)?.[1] ?? page.split('/').pop()!.replace(/\.[^.]+$/, '') : '';
+      const base = `${a.meta.slug}${variant ? `-${variant}` : ''}`;
+      if (format === 'files') return { status: 'saved' as const, name: a.meta.slug, path: `/Users/you/Downloads/${a.meta.slug}`, files: a.meta.fileCount ?? 1 };
+      const name = `${base}${scale === 2 ? '@2x' : ''}.${format}`;
+      return { status: 'saved' as const, name, path: `/Users/you/Downloads/${name}` };
+    },
+    'artifacts.revealExport': ({ path }) => {
+      ctx.emit('notify', { level: 'info', message: `Would show ${path} in its folder.` });
+      return { ok: true as const };
     },
     'artifacts.designCards': ({ id }) => {
       getArt(id);

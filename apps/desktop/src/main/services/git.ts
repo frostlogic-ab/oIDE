@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   GhCli,
   Git,
@@ -812,7 +813,7 @@ export class GitService {
   async mergeLocal(
     agentId: string,
     opts: { autoStash?: false; beforeMerge?: () => Promise<boolean> } = {},
-  ): Promise<{ ok: boolean; conflicts: string[]; sha?: string; autoStash?: { files: string[]; restored: boolean; note: string } }> {
+  ): Promise<{ ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[]; autoStash?: { files: string[]; restored: boolean; note: string } }> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
@@ -855,6 +856,9 @@ export class GitService {
   ): Promise<Awaited<ReturnType<GitService['mergeLocal']>>> {
     const agentId = a.id;
     const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
+    // Local landing (no auto-stash): git refused because the merge would overwrite uncommitted files oIDE lets
+    // stay in the main checkout (its own artifacts and settings). Nothing was merged; the queue skips this one.
+    if (r.error && !r.conflicts.length && opts.autoStash === false && r.blockedBy?.length) return { ok: false, conflicts: [], blockedBy: r.blockedBy };
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
     if (r.conflicts.length) {
@@ -2389,10 +2393,20 @@ export class GitService {
     const raw = await gitStatus(p.path);
     // oIDE's own repo artifacts (the board Autopilot moves cards on) are written here as it works: they do
     // not hold the queue. A merge that would overwrite one is refused by git and fails closed.
-    const own = `${(await git.out(['rev-parse', '--show-prefix'], { env })).trim()}${REPO_ARTIFACTS_FOLDER}`;
+    const prefix = (await git.out(['rev-parse', '--show-prefix'], { env })).trim();
+    const own = `${prefix}${REPO_ARTIFACTS_FOLDER}`;
     const ownArtifact = (path: string | undefined) => path === undefined || path.startsWith(own);
+    // Settings oIDE saved to `.oide/config.json`, `permissions.json` or `techniques.json` and nobody committed
+    // yet: oIDE's own while the file is exactly what it wrote (OideFilesWritten). A person's edit changes the
+    // hash and holds; `.oide/checks.json` is never exempt. Only an unstaged change or a new file: a staged one
+    // would ride into the merge commit, and a deletion or rename is never oIDE's.
+    const ownSettings = new Set([...(await this.o.store.oideWrites.ownNow(p.path))].map((rel) => `${prefix}${rel}`));
+    const ownSetting = (e: (typeof raw.entries)[number]) =>
+      !e.origPath && ownSettings.has(e.path) && (e.kind === 'untracked' || (e.kind === 'changed' && e.xy[0] === '.' && e.xy[1] === 'M'));
     // What holds it, named (the board strip, main.log): the first paths, and how many more.
-    const dirty = raw.entries.filter((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || !ownArtifact(e.path) || !ownArtifact(e.origPath))).map((e) => e.path);
+    const dirty = raw.entries
+      .filter((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || ((!ownArtifact(e.path) || !ownArtifact(e.origPath)) && !ownSetting(e))))
+      .map((e) => e.path);
     const dirtyDetail = (): LocalLandingHoldDetail => {
       const files = [...new Set(dirty.map((f) => f.slice(0, 1000)))];
       return files.length ? { files: files.slice(0, LOCAL_LANDING_HOLD_FILES), ...(files.length > LOCAL_LANDING_HOLD_FILES ? { more: files.length - LOCAL_LANDING_HOLD_FILES } : {}) } : {};
@@ -2410,6 +2424,23 @@ export class GitService {
     }
     const head = await git.revParse('HEAD');
     return head ? { ok: true, head } : { ok: false, hold: 'main_not_base' };
+  }
+
+  /**
+   * Local landing: a signature of the main checkout's local state of `files` (paths from the repository root, as
+   * git names files that would be overwritten): their status and content. It changes when a person commits,
+   * discards or edits them, and not when other work lands.
+   */
+  async mainFilesState(projectId: string, files: string[]): Promise<string> {
+    const p = this.project(projectId);
+    const env = { GIT_OPTIONAL_LOCKS: '0' };
+    const top = (await new Git({ cwd: p.path }).out(['rev-parse', '--show-toplevel'], { env })).trim();
+    const git = new Git({ cwd: top });
+    const list = [...new Set(files)].sort().slice(0, 50);
+    const status = await git.out(['status', '--porcelain', '-z', '--untracked-files=all', '--', ...list.map((f) => `:(top,literal)${f}`)], { env });
+    const present = list.filter((f) => existsSync(join(top, f)));
+    const blobs = present.length ? await git.out(['hash-object', '--no-filters', '--', ...present], { env }) : '';
+    return createHash('sha256').update(list.join('\0')).update('\0\0').update(status).update('\0\0').update(blobs).digest('hex');
   }
 
   /** Whether commit `sha` (main's HEAD) is already in the agent's branch. False when it cannot tell. */

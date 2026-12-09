@@ -1,6 +1,7 @@
 import { FocusPreset, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, Settings, Technique, type ModelStrategy, type ProjectCheck, type ProjectConfig, type ProjectExtensions, type ProjectPermissions } from '@oide/protocol';
 import type { Database } from './db.js';
-import { readAllOideFiles, readOideFile, writeOideFile } from './oide-files.js';
+import { OideFilesWritten } from './oide-files-written.js';
+import { readAllOideFiles, readOideFile } from './oide-files.js';
 import { KvRepo } from './repos/misc.js';
 
 /* ------------------------------------------------------------ built-ins */
@@ -153,8 +154,15 @@ export class SettingsService {
   /** Problems found loading the stored document (sections that no longer validate were reset). */
   loadErrors: string[] = [];
 
-  constructor(opts: { db: Database }) {
+  /**
+   * Every write to a project's `.oide/*.json` goes through here, so local landing knows which uncommitted
+   * settings files in the main checkout are oIDE's own (OideFilesWritten).
+   */
+  readonly written: OideFilesWritten;
+
+  constructor(opts: { db: Database; written?: OideFilesWritten }) {
     this.kv = new KvRepo(opts.db, 'settings');
+    this.written = opts.written ?? new OideFilesWritten(new KvRepo(opts.db, 'ui_state'));
   }
 
   get(): Settings {
@@ -270,7 +278,7 @@ export class SettingsService {
       const idx = cur.value.techniques.findIndex((x) => x.id === t.id);
       if (idx >= 0) list.splice(idx, 0, t);
       else list.push(t);
-      await writeOideFile(projectPath, 'techniques', { version: 1, techniques: list });
+      await this.written.write(projectPath, 'techniques', { version: 1, techniques: list });
       return t;
     }
     const t = Technique.parse({ ...technique, scope: 'global' });
@@ -284,7 +292,7 @@ export class SettingsService {
   async deleteTechnique(id: string, projectPath?: string): Promise<void> {
     if (projectPath) {
       const cur = await readOideFile(projectPath, 'techniques');
-      await writeOideFile(projectPath, 'techniques', { version: 1, techniques: cur.value.techniques.filter((t) => t.id !== id) });
+      await this.written.write(projectPath, 'techniques', { version: 1, techniques: cur.value.techniques.filter((t) => t.id !== id) });
       return;
     }
     if (BUILTIN_TECHNIQUES.some((b) => b.id === id)) throw new Error('Built-in techniques can be reset or turned off, not deleted.');
@@ -339,11 +347,11 @@ export class SettingsService {
 
   /** Save `.oide/permissions.json` (Settings > Permissions for a project). */
   async saveProjectPermissions(projectPath: string, rules: { allow: string[]; ask: string[]; deny: string[] }): Promise<ProjectPermissions> {
-    return writeOideFile(projectPath, 'permissions', { version: 1, ...rules });
+    return this.written.write(projectPath, 'permissions', { version: 1, ...rules });
   }
 
   async saveProjectConfig(projectPath: string, config: Partial<ProjectConfig>): Promise<ProjectConfig> {
     const cur = await readOideFile(projectPath, 'config');
-    return writeOideFile(projectPath, 'config', { ...cur.value, ...config, version: 1 });
+    return this.written.write(projectPath, 'config', { ...cur.value, ...config, version: 1 });
   }
 }

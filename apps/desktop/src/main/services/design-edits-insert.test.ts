@@ -47,6 +47,15 @@ describe('insert (fixed templates)', () => {
     expect(end.files.get('index.html')).toContain('  </main>\n  <hr>\n</body>');
   });
 
+  it('inserts right before an element (an Assets drop, a placing click), indented like it', () => {
+    const section = srcOf(PAGE, 'section');
+    const r = apply([{ kind: 'insert', html: DESIGN_INSERT_TEMPLATES.text, beforeSrc: section, newId: 'n1' }]);
+    expect(r.refused).toEqual([]);
+    expect(r.files.get('index.html')).toContain('    <h1>Hello</h1>\n    <p>Text</p>\n    <section class="cards">');
+    // Before the body itself: refused.
+    expect(apply([{ kind: 'insert', html: DESIGN_INSERT_TEMPLATES.text, beforeSrc: srcOf(PAGE, 'body'), newId: 'n1' }]).refused[0]?.reason).toBe('unsupported');
+  });
+
   it('names the new element <path>:<newId>, so a later edit of the call (its text) reaches it', () => {
     const r = apply([
       { kind: 'insert', html: DESIGN_INSERT_TEMPLATES.text, page: 'index.html', newId: 'n4' },
