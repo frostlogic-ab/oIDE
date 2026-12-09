@@ -7,7 +7,7 @@
  * Feedback tray sending only the ticked comments. Monaco is a textarea stub.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   AgentEvent,
   AgentSummary,
@@ -2523,6 +2523,50 @@ describe('Layers panel (designs)', () => {
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'hide' } });
   });
 
+  it('hidden rows stay hidden after the page loads again, until Show all', async () => {
+    const { frame, toFrame } = await openLayers();
+    fireEvent.click(within(layers()).getByRole('button', { name: 'Hide hero in preview' }));
+    post({ ...TREE, nodes: TREE.nodes.map((n, i) => (i === 2 ? { ...n, hidden: true } : n)) }, frame.contentWindow);
+    expect(within(layers()).getByText('1 hidden in the preview')).toBeTruthy();
+    // A reload (an Undo of a structural edit): the frame forgot; the list is sent again.
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-hide', index: 2, src: 'index.html:60', hidden: true }, '*');
+    post({ ...TREE, nodes: TREE.nodes.map((n, i) => (i === 2 ? { ...n, hidden: true } : n)) }, frame.contentWindow);
+    fireEvent.click(within(layers()).getByRole('button', { name: 'Show all' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-hide', index: 2, src: 'index.html:60', hidden: false }, '*');
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'show_all' } });
+    toFrame.mockClear();
+    post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-hide' }), '*');
+  });
+
+  it('filters rows by name (with their frames), Shift+click selects a range, Ctrl+click adds one, Alt+click on a chevron closes every branch', async () => {
+    const { frame, toFrame } = await openLayers();
+    const filter = within(layers()).getByRole('searchbox', { name: 'Filter layers' });
+    fireEvent.change(filter, { target: { value: 'brand' } });
+    expect(within(layers()).getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual(['top, frame', 'Brand, text']);
+    fireEvent.change(filter, { target: { value: 'nothing like it' } });
+    expect(within(layers()).getByText('No layers match “nothing like it”.')).toBeTruthy();
+    fireEvent.keyDown(filter, { key: 'Escape' });
+    expect(within(layers()).getAllByRole('treeitem')).toHaveLength(6);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'filter' } });
+
+    const picks = () => toFrame.mock.calls.map((c) => c[0] as { type: string; index?: number; add?: boolean }).filter((m) => m.type === 'oide-select-node').map((m) => `${m.index}${m.add ? '+' : ''}`);
+    fireEvent.click(row(/^top, frame/));
+    post(selected(0, { tag: 'header' }), frame.contentWindow);
+    fireEvent.click(row(/^hero, frame/), { shiftKey: true });
+    expect(picks()).toEqual(['0', '0', '1+', '2+']);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_layers_action', props: { action: 'range_select' } });
+    fireEvent.click(row(/^img, image/), { ctrlKey: true });
+    expect(picks().at(-1)).toBe('5+');
+
+    fireEvent.click(row(/^top, frame/).querySelector('[title^="Close"]')!, { altKey: true });
+    expect(within(layers()).getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual(['top, frame', 'hero, frame', 'pricing, frame']);
+    fireEvent.keyDown(row(/^hero, frame/), { key: 'ArrowRight', altKey: true });
+    expect(within(layers()).getAllByRole('treeitem')).toHaveLength(6);
+  });
+
   it('Ctrl+Z undoes a structural edit before Save: the frame loads the page again with the edits left', async () => {
     const { viewer, frame, toFrame } = await openLayers();
     fireEvent.click(row(/^pricing, frame/));
@@ -2906,7 +2950,7 @@ describe('Insert tools and Assets (designs)', () => {
     return { viewer, frame, toFrame };
   }
 
-  it('T inserts a text in edit mode at the end of the page (Select goes on), and Save writes it with its text', async () => {
+  it('T with nothing selected places a text with a click (Select goes on), in edit mode, and Save writes it with its text', async () => {
     const { viewer, frame, toFrame } = await openPreview();
     const detach = keymap.attach(window);
     try {
@@ -2915,7 +2959,12 @@ describe('Insert tools and Assets (designs)', () => {
       detach();
     }
     expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-mode', on: true }, '*');
-    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', html: '<p>Text</p>', ref: 'index.html:n1', edit: true }, '*');
+    // Nothing selected: the frame follows the pointer until a click says where.
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-place-mode', on: true }, '*');
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure' }), '*');
+    expect(within(viewer).getByText(/Click where the new text goes/)).toBeTruthy();
+    post({ type: 'oide-drop-place', zone: 'before', selector: 'main > section', tag: 'section', label: 'hero', src: 'index.html:60', page: 'index.html', final: true }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', beforeSrc: 'index.html:60', html: '<p>Text</p>', ref: 'index.html:n1', edit: true }, '*');
     expect(within(viewer).getByRole('button', { name: 'Select' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
     // The frame edits the new text in place and reports it under its new reference.
@@ -2926,11 +2975,132 @@ describe('Insert tools and Assets (designs)', () => {
       id: 'a-site',
       baseVersion: 3,
       edits: [
-        { kind: 'insert', newId: 'n1', html: '<p>Text</p>', page: 'index.html' },
+        { kind: 'insert', newId: 'n1', html: '<p>Text</p>', beforeSrc: 'index.html:60' },
         { kind: 'text', src: 'index.html:n1', prop: 'text', value: 'Welcome' },
       ],
     });
-    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'text' } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'text', place: 'click' } });
+  });
+
+  it('a placing click on the page itself puts the frame at its end; Esc in the frame places nothing', async () => {
+    const { viewer, frame, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Insert Frame' }));
+    post({ type: 'oide-place-cancel' }, frame.contentWindow);
+    expect(within(viewer).queryByText(/Click where the new frame goes/)).toBeNull();
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure' }), '*');
+    // A late answer after the cancel inserts nothing.
+    post({ type: 'oide-drop-place', zone: 'end', page: 'index.html', final: true }, frame.contentWindow);
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure' }), '*');
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Insert Frame' }));
+    post({ type: 'oide-drop-place', zone: 'end', page: 'index.html', final: true }, frame.contentWindow);
+    expect(toFrame).toHaveBeenCalledWith(expect.objectContaining({ type: 'oide-structure', op: 'insert', ref: 'index.html:n1' }), '*');
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'insert', intoSrc: expect.anything() }), '*');
+  });
+
+  it('a block dragged from Assets lands where it is dropped (the frame draws the line and names the place)', async () => {
+    designAssetsList = { blocks: [{ name: 'Card', file: 'index.html', src: 'index.html:60', tag: 'section' }], images: [] };
+    const { viewer, frame, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Layers' }));
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Layers' })).getByRole('tab', { name: 'Assets' }));
+    const assets = screen.getByRole('complementary', { name: 'Assets' });
+    const block = await within(assets).findByRole('button', { name: 'Card, block from index.html' });
+    fireEvent.dragStart(block, { dataTransfer: { setData: vi.fn(), effectAllowed: '' } });
+    const overlay = within(viewer).getByText(/Drop to insert Card/).parentElement!;
+    const dataTransfer = { types: ['application/x-oide-design-asset'], dropEffect: '' };
+    // jsdom has no DragEvent: the pointer's place is set on the event by hand.
+    const over = createEvent.dragOver(overlay, { dataTransfer });
+    Object.defineProperties(over, { clientX: { value: 120 }, clientY: { value: 48 } });
+    fireEvent(overlay, over);
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-drop-probe', x: 120, y: 48 }, '*'));
+    post({ type: 'oide-drop-place', zone: 'before', selector: 'main > p', tag: 'p', label: 'intro', src: 'index.html:200', page: 'index.html' }, frame.contentWindow);
+    expect(within(viewer).getByText('Drop to insert Card before the p “intro”')).toBeTruthy();
+    fireEvent.drop(overlay, { dataTransfer });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-drop-probe', clear: true }, '*');
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'insert', beforeSrc: 'index.html:200', cloneSrc: 'index.html:60', ref: 'index.html:n1' }, '*');
+    expect(within(viewer).queryByText(/Drop to insert/)).toBeNull();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'block', place: 'drop' } });
+  });
+
+  it('Make a block says it was added (Show opens Assets) and refuses a name another block has', async () => {
+    designAssetsList = { blocks: [{ name: 'Card', file: 'pages/about.html', src: 'pages/about.html:42', tag: 'article' }], images: [] };
+    const { viewer, frame, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Select' }));
+    post(selected(), frame.contentWindow);
+    fireEvent.click(within(designPanel()).getByRole('button', { name: 'Make a block' }));
+    const name = within(designPanel()).getByLabelText('Block name');
+    fireEvent.change(name, { target: { value: 'card' } });
+    expect((await within(designPanel()).findByRole('alert')).textContent).toContain('is already a block (on pages/about.html)');
+    fireEvent.keyDown(name, { key: 'Enter' });
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'block' }), '*');
+    fireEvent.change(name, { target: { value: 'Pricing card' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'block', src: 'index.html:60', name: 'Pricing card' }, '*');
+    const added = useUi.getState().toasts.find((t) => t.message === 'Added “Pricing card” to Assets.');
+    expect(added?.action?.label).toBe('Show');
+    act(() => added!.action!.run());
+    expect(screen.getByRole('tab', { name: 'Assets' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it("a block's menu renames it, stops it being a block and selects the original; images show their picture", async () => {
+    designAssetsList = {
+      blocks: [
+        { name: 'Card', file: 'index.html', src: 'index.html:60', tag: 'section' },
+        { name: 'Footer', file: 'pages/about.html', src: 'pages/about.html:9', tag: 'footer' },
+      ],
+      images: [{ path: 'assets/logo.png', size: 2048 }],
+    };
+    const { viewer, toFrame } = await openPreview();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Layers' }));
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Layers' })).getByRole('tab', { name: 'Assets' }));
+    const assets = screen.getByRole('complementary', { name: 'Assets' });
+    await within(assets).findByRole('button', { name: 'Card, block from index.html' });
+    expect(within(assets).getByText(/Inserting a block adds a copy/)).toBeTruthy();
+    const menuOf = (n: string) => within(assets).getByRole('button', { name: `Actions for the block ${n}` });
+    const item = (label: string) => screen.getByRole('menuitem', { name: label });
+
+    // Rename: an empty name left with a click away gives up (the field closes).
+    fireEvent.click(menuOf('Card'));
+    fireEvent.click(item('Rename'));
+    fireEvent.change(within(assets).getByLabelText('Rename the block Card'), { target: { value: '  ' } });
+    fireEvent.blur(within(assets).getByLabelText('Rename the block Card'));
+    expect(within(assets).queryByLabelText('Rename the block Card')).toBeNull();
+    expect(toFrame).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'block' }), '*');
+    // A taken name is refused, then a free one is a pending block edit.
+    fireEvent.click(menuOf('Card'));
+    fireEvent.click(item('Rename'));
+    const input = within(assets).getByLabelText('Rename the block Card');
+    fireEvent.change(input, { target: { value: 'Footer' } });
+    expect(within(assets).getByRole('alert').textContent).toContain('is already a block (on pages/about.html)');
+    fireEvent.change(input, { target: { value: 'Plan card' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-structure', op: 'block', src: 'index.html:60', name: 'Plan card' }, '*');
+    await within(assets).findByRole('button', { name: 'Plan card, block from index.html' });
+
+    // Select original: on the page shown; another page's block says where it is.
+    fireEvent.click(menuOf('Footer'));
+    expect(item('Select original').getAttribute('aria-disabled') ?? String((item('Select original') as HTMLButtonElement).disabled)).toMatch(/true/);
+    fireEvent.keyDown(item('Select original'), { key: 'Escape' });
+    fireEvent.click(menuOf('Plan card'));
+    fireEvent.click(item('Select original'));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-node', index: -1, src: 'index.html:60' }, '*');
+
+    // Stop being a block, on another page: a pending edit main writes there.
+    fireEvent.click(menuOf('Footer'));
+    fireEvent.click(item('Stop being a block'));
+    await waitFor(() => expect(within(assets).queryByRole('button', { name: /^Footer, block/ })).toBeNull());
+    fireEvent.keyDown(viewer, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(calls('artifacts.applyDesignEdits')).toHaveLength(1));
+    expect(calls('artifacts.applyDesignEdits')[0]).toMatchObject({
+      edits: [
+        { kind: 'block', src: 'index.html:60', value: 'Plan card' },
+        { kind: 'block', src: 'pages/about.html:9', value: '' },
+      ],
+    });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'rename_block' } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_insert', props: { what: 'unblock' } });
+
+    // Images: the picture itself, served from the design.
+    await waitFor(() => expect(within(assets).getByTestId('image-thumb').getAttribute('src')).toBe('oide-artifact://a-site/assets/logo.png'));
   });
 
   it('a Frame goes inside the selected container, last; after an element that holds none', async () => {

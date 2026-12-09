@@ -92,7 +92,13 @@ export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fo
   /** The selection is an `img`: its alt text and Replace. `autoFocus`: it was just inserted. */
   image?: { alt: string; onAlt: (alt: string) => void; onReplace: (file: File) => void; autoFocus?: boolean };
   /** Make a block (an HTML page's element): its block name ('' when it is none). */
-  block?: { name: string; onMake: (name: string) => void };
+  block?: {
+    name: string;
+    /** false: not made (a name another block has, or nothing can be edited now; the user was told). */
+    onMake: (name: string) => boolean | void;
+    /** The page of another block with this name, else null (the field warns before Enter). */
+    taken?: (name: string) => string | null;
+  };
   pending: { save: number; ask: number; canUndo: boolean; canRedo: boolean; saving: boolean; asking: boolean };
   onUndo: () => void;
   onRedo: () => void;
@@ -482,11 +488,14 @@ function ImageSection({ alt, onAlt, onReplace, autoFocus, disabled }: NonNullabl
 }
 
 /** Make a block: name the selection, and Assets lists it (on every page of the design) to insert copies. */
-function BlockSection({ name, onMake, suggestion, disabled }: NonNullable<DesignPanelEdit['block']> & { suggestion: string; disabled: boolean }) {
+function BlockSection({ name, onMake, taken, suggestion, disabled }: NonNullable<DesignPanelEdit['block']> & { suggestion: string; disabled: boolean }) {
   const [naming, setNaming] = useState<string | null>(null);
   const id = useId();
   if (naming !== null) {
+    const on = naming.trim() ? (taken?.(naming) ?? null) : null;
     const done = (v: string | null) => {
+      // A taken name keeps the field open (Enter); a click away gives up.
+      if (v !== null && on) return;
       setNaming(null);
       if (v !== null && v.trim()) onMake(v);
     };
@@ -513,10 +522,17 @@ function BlockSection({ name, onMake, suggestion, disabled }: NonNullable<Design
                 done(null);
               }
             }}
-            onBlur={() => done(naming)}
+            onBlur={() => (on ? setNaming(null) : done(naming))}
+            aria-invalid={!!on}
+            aria-describedby={on ? `${id}-taken` : undefined}
             className="flex-1 min-w-0 h-7 px-2 rounded-md border border-accent bg-card text-ink text-[12px] outline-none"
           />
         </div>
+        {on && (
+          <p id={`${id}-taken`} role="alert" className="m-0 mt-1 text-[11.5px] text-warn">
+            “{naming.trim()}” is already a block (on {on}). Choose another name.
+          </p>
+        )}
       </Section>
     );
   }

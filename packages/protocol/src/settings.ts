@@ -367,6 +367,12 @@ export const Settings = z.object({
     ),
     fetchIntervalMinutes: z.number().int().min(0).default(10),
     /**
+     * How agents of one project work alongside each other. `overlapNotices` (Settings › Agents › Tell agents
+     * when they change the same files): when two live branch agents of a project start changing the same
+     * file, oIDE sends the one that is running a short `oide-notice` mid-turn (never wakes an idle one).
+     */
+    collaboration: z.object({ overlapNotices: z.boolean().default(true) }).default({ overlapNotices: true }),
+    /**
      * Fix pull requests on their own: when an agent's open PR conflicts with its base branch, or its
      * CI fails, oIDE sends the agent the problem, and pushes its fix to the PR once it submits again.
      */

@@ -5,15 +5,18 @@
  * what the user did: select a row (the Select tool selects that element), rename it (F2), act on it
  * (the row menu, a right-click or the keys: Ctrl/Cmd+D, Del, Ctrl/Cmd+G, Shift+Ctrl/Cmd+G,
  * Ctrl/Cmd+[ / ]), drop a dragged row before, after or into another (an accent line shows where), or
- * hide it in the preview (the eye). With `assets`, its header has two tabs: Layers and Assets
- * (AssetsPanel.tsx: the design's blocks and images to insert).
+ * hide it in the preview (the eye; "N hidden · Show all" shows them all again). A filter field finds
+ * rows by name, tag or kind (with their frames, opened); Shift+click selects a range of rows,
+ * Ctrl/Cmd+click adds or takes out one; Alt+click on a chevron (or Alt+Right / Alt+Left) opens or
+ * closes every branch. With `assets`, its header has two tabs: Layers and Assets (AssetsPanel.tsx:
+ * the design's blocks and images to insert).
  */
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { LayersAction, PreviewTree, PreviewTreeKind, PreviewTreeNode } from '@oide/protocol';
 import { ContextMenu, Icon, IconButton, Menu, cn, type IconName, type MenuItem } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
-import { ancestorsOf, dropZoneAt, openByDefault, planDrop, rowKey, treeShape, visibleRows, type DropZone } from './layersModel';
+import { ancestorsOf, branchRows, dropZoneAt, filterRows, openByDefault, planDrop, rangeRows, rowKey, treeShape, visibleRows, type DropZone } from './layersModel';
 
 const KIND_ICON: Record<PreviewTreeKind, IconName> = { frame: 'frame', text: 'text', image: 'image', button: 'button', input: 'input', svg: 'vector' };
 const KIND_LABEL: Record<PreviewTreeKind, string> = { frame: 'frame', text: 'text', image: 'image', button: 'button', input: 'field', svg: 'vector' };
@@ -26,10 +29,16 @@ export interface LayersPanelProps {
   tree: PreviewTree | null;
   /** The selected row (the Select tool's selection), or null. */
   selected: number | null;
-  /** Rows selected with it (Shift+click, here or in the preview). */
+  /** Rows selected with it (Shift+click in the preview; Shift+ or Ctrl/Cmd+click here). */
   also?: readonly number[];
-  /** A row picked; `add`: Shift+click, add it to the selection (or take it out). */
+  /** A row picked; `add`: Ctrl/Cmd+click, add it to the selection (or take it out). */
   onSelect: (i: number, add?: boolean) => void;
+  /** Shift+click: select these rows (the one clicked last). */
+  onSelectRange?: (rows: number[]) => void;
+  /** "Show all": show every row hidden in the preview again. */
+  onShowAll?: () => void;
+  /** The filter was used (once per panel). */
+  onFilter?: () => void;
   onAction: (action: LayersAction, i: number) => void;
   onRename: (i: number, name: string) => void;
   onDrop: (drag: number, target: number, zone: DropZone) => void;
@@ -48,11 +57,19 @@ export interface LayersPanelProps {
 /** A row's name: the page's own, else its tag. */
 const nameOf = (n: PreviewTreeNode) => n.name || n.tag;
 
-export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onRename, onDrop, onHide, onClose, note, blocked, assets, tab = 'layers', onTab }: LayersPanelProps) {
+export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange, onShowAll, onFilter, onAction, onRename, onDrop, onHide, onClose, note, blocked, assets, tab = 'layers', onTab }: LayersPanelProps) {
   const headingId = useId();
   const assetsTabId = useId();
+  const filterId = useId();
   const nodes = useMemo(() => tree?.nodes ?? [], [tree]);
   const shape = useMemo(() => treeShape(nodes), [nodes]);
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(() => filterRows(nodes, shape, query), [nodes, shape, query]);
+  const filtering = query.trim() !== '';
+  const filterTracked = useRef(false);
+  const hiddenCount = useMemo(() => nodes.filter((n) => n.hidden).length, [nodes]);
+  /** Where a Shift+click range starts: the last row clicked without Shift. */
+  const anchor = useRef<number | null>(null);
   /** Rows opened or closed by hand, by their key (a source survives a new tree). */
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const isOpen = (i: number) => toggled[rowKey(nodes, i)] ?? openByDefault(nodes[i]!);
@@ -62,7 +79,10 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
     const shut = ancestorsOf(shape, selected).filter((a) => !(toggled[rowKey(nodes, a)] ?? openByDefault(nodes[a]!)));
     if (shut.length) setToggled((t) => ({ ...t, ...Object.fromEntries(shut.map((a) => [rowKey(nodes, a), true])) }));
   }, [selected, nodes, shape, toggled]);
-  const rows = visibleRows(nodes, shape, isOpen);
+  // Filtering shows the rows found and their frames (opened); else the tree as opened by hand.
+  const rows = filtering ? filtered.rows : visibleRows(nodes, shape, isOpen);
+  /** Open or close every branch (Alt+click on a chevron). */
+  const setAllOpen = (open: boolean) => setToggled(Object.fromEntries(branchRows(shape).map((b) => [rowKey(nodes, b), open])));
 
   /** The row with the roving tab stop (follows the selection). */
   const [focus, setFocus] = useState<number | null>(null);
@@ -108,6 +128,11 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
       onAction(act, i);
       return;
     }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !filtering) {
+      e.preventDefault();
+      setAllOpen(e.key === 'ArrowRight');
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const kids = shape.children[i]!;
     switch (e.key) {
@@ -129,13 +154,13 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
         break;
       case 'ArrowRight':
         e.preventDefault();
-        if (kids.length && !isOpen(i)) setOpen(i, true);
+        if (kids.length && !filtering && !isOpen(i)) setOpen(i, true);
         else if (kids.length) moveTo(kids[0]);
         break;
       case 'ArrowLeft': {
         e.preventDefault();
         const p = shape.parent[i] ?? -1;
-        if (kids.length && isOpen(i)) setOpen(i, false);
+        if (kids.length && !filtering && isOpen(i)) setOpen(i, false);
         else if (p !== -1) moveTo(p);
         break;
       }
@@ -228,17 +253,63 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
           {blocked ?? note}
         </p>
       )}
+      {tree && (
+        <div className="shrink-0 flex flex-col gap-1 px-2 py-1.5 border-b border-line">
+          <div className="relative flex items-center">
+            <Icon name="search" size={12} className="absolute left-2 text-ink-3 pointer-events-none" />
+            <label htmlFor={filterId} className="sr-only">
+              Filter layers
+            </label>
+            <input
+              id={filterId}
+              type="search"
+              value={query}
+              placeholder="Filter layers"
+              maxLength={100}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (e.target.value.trim() && !filterTracked.current) {
+                  filterTracked.current = true;
+                  onFilter?.();
+                }
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape' && query) {
+                  e.preventDefault();
+                  setQuery('');
+                } else if (e.key === 'ArrowDown' && rows.length) {
+                  e.preventDefault();
+                  list.current?.querySelector<HTMLElement>(`[data-row="${rows[0]}"]`)?.focus();
+                }
+              }}
+              className="w-full h-6 pl-6 pr-2 rounded-md border border-line-3 bg-card text-ink text-[12px] placeholder:text-ink-3 outline-none focus:border-accent"
+            />
+          </div>
+          {hiddenCount > 0 && (
+            <div className="flex items-center gap-1 text-[11.5px] text-ink-3">
+              <Icon name="eye-off" size={12} className="shrink-0" />
+              <span>{hiddenCount} hidden in the preview</span>
+              <span aria-hidden="true">·</span>
+              <button type="button" onClick={() => onShowAll?.()} className="h-5 px-1 rounded-sm border-0 bg-transparent text-link text-[11.5px] cursor-pointer hover:underline">
+                Show all
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex-1 min-h-0 overflow-auto py-1">
         {!tree ? (
           <p className="m-0 px-3 py-2 text-[12px] text-ink-3">Reading the page…</p>
         ) : !rows.length ? (
-          <p className="m-0 px-3 py-2 text-[12px] text-ink-3">This page has no elements yet.</p>
+          <p className="m-0 px-3 py-2 text-[12px] text-ink-3">{filtering ? `No layers match “${query.trim()}”.` : 'This page has no elements yet.'}</p>
         ) : (
           <div ref={list} role="tree" aria-label="Layers" aria-multiselectable="true" className="relative">
             {rows.map((i) => {
               const n = nodes[i]!;
               const kids = shape.children[i]!.length;
-              const open = kids > 0 && isOpen(i);
+              const open = kids > 0 && (filtering || isOpen(i));
+              const context = filtering && !filtered.match.has(i);
               const sel = i === selected || also.includes(i);
               const tab = i === focusRow;
               const drop = over?.row === i ? over.zone : null;
@@ -256,7 +327,12 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
                   draggable={renaming !== i && !blocked}
                   onClick={(e) => {
                     setFocus(i);
-                    onSelect(i, e.shiftKey);
+                    if (e.shiftKey && onSelectRange) {
+                      onSelectRange(rangeRows(rows, anchor.current ?? selected, i));
+                      return;
+                    }
+                    anchor.current = i;
+                    onSelect(i, e.ctrlKey || e.metaKey || (e.shiftKey && !onSelectRange));
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -283,6 +359,7 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
                     sel ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-raised hover:text-ink',
                     drop === 'into' && 'shadow-[inset_0_0_0_1px_var(--color-accent)]',
                     n.hidden && 'opacity-60',
+                    context && !sel && 'text-ink-3',
                     drag === i && 'opacity-50',
                   )}
                   style={{ paddingLeft: left }}
@@ -292,11 +369,13 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onAction, onR
                   )}
                   <span
                     aria-hidden="true"
+                    title={kids && !filtering ? `${open ? 'Close' : 'Open'} (Alt+click: all)` : undefined}
                     className="w-4 h-4 shrink-0 flex items-center justify-center text-ink-3"
                     onClick={(e) => {
-                      if (!kids) return;
+                      if (!kids || filtering) return;
                       e.stopPropagation();
-                      setOpen(i, !open);
+                      if (e.altKey) setAllOpen(!open);
+                      else setOpen(i, !open);
                     }}
                   >
                     {kids > 0 && <Icon name="chevron-right" size={12} className={cn('transition-transform duration-100', open && 'rotate-90')} />}

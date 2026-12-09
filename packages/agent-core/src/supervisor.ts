@@ -37,7 +37,7 @@ import { buildCodexLaunch, codexOideTool } from './codex/launch.js';
 import { codexRuleMatches } from './codex/rules.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
-import { checkFailureText, ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
+import { checkFailureText, ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, oideNoticeSummary, oideNoticeText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
@@ -1035,10 +1035,19 @@ export class Supervisor {
                 ? ciFailureText(msg, tool)
                 : msg.kind === 'check-failure'
                   ? checkFailureText(msg, tool)
-                  : `Artifact ${msg.artifactId}`;
+                  : msg.kind === 'oide-notice'
+                    ? oideNoticeText(msg, tool)
+                    : `Artifact ${msg.artifactId}`;
     const attachments = msg.kind === 'text' || msg.kind === 'artifact' ? msg.attachments : undefined;
     // Merge conflicts, CI and check failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
-    this.emitDraft(rec, { type: 'user-text', text, ...(attachments?.length ? { attachments } : {}), ...(isOideMessage(msg) ? { origin: 'oide' as const } : {}) });
+    // An oide-notice is one small oIDE line in Focus (`notice`), its text behind a disclosure.
+    this.emitDraft(rec, {
+      type: 'user-text',
+      text,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(isOideMessage(msg) ? { origin: 'oide' as const } : {}),
+      ...(msg.kind === 'oide-notice' ? { notice: oideNoticeSummary(msg) } : {}),
+    });
     this.emitDraft(rec, { type: 'status', status: 'running', ...(isCompact ? { detail: 'compact' } : {}) });
   }
 

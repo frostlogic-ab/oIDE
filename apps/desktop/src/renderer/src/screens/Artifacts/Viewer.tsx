@@ -48,7 +48,7 @@ import { trackArtifactCompareLayout, trackArtifactCompareOpened, trackArtifactPr
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
-import { toast } from '../../stores/ui';
+import { toast, useUi } from '../../stores/ui';
 import { ExtensionArtifactView } from '../../extensions/ExtensionArtifactView';
 import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
@@ -57,7 +57,7 @@ import { ArtifactHeader } from './ArtifactHeader';
 import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
 import { DocOutline } from './DocOutline';
-import { designExportItems, downloadExport, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
+import { designExportItems, downloadExport, exportDoneMessage, exportPageOf, exportProgressMessage, previewExportSize, unsavedExportNote, type ExportRequest } from './exportDesign';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { hasDesignEdits, hasVariableEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
@@ -405,14 +405,15 @@ export function Viewer({
    * refused are never dropped: they stay as requests for the agent, with why (an element written as
    * code, one that moved, …), named in a toast and listed in the Design panel.
    */
-  const saveDesign = async () => {
-    if (savingNow.current) return;
+  /** True when the edits went through (false: busy, or it failed and says why), for Save and export. */
+  const saveDesign = async (): Promise<boolean> => {
+    if (savingNow.current) return false;
     savingNow.current = true;
     setSavingDesign(true);
     setError(null);
     try {
-      if (!(await writeDesignEdits())) return;
-      if (!hasVariableEdits(useArtifactDrafts.getState(), meta.id)) return;
+      if (!(await writeDesignEdits())) return false;
+      if (!hasVariableEdits(useArtifactDrafts.getState(), meta.id)) return true;
       const r = await saveVariableEdits(meta);
       if (r.status === 'saved') {
         stylesSaved(r.meta);
@@ -420,6 +421,7 @@ export function Viewer({
         if (!hasDesignEdits(useArtifactDrafts.getState(), meta.id)) setConflict(null);
       }
       else if (r.status === 'error') setError(r.error);
+      return r.status !== 'error';
     } finally {
       savingNow.current = false;
       setSavingDesign(false);
@@ -465,6 +467,7 @@ export function Viewer({
         loadOther({ version: fresh.meta.version, content: fresh.content, author: 'user' }, false);
         onSaved(fresh.meta, fresh.content);
         toast(`Saved ${meta.title} as v${r.meta.version}`, 'success');
+        return true;
       }
       return true;
     } catch (err) {
@@ -493,12 +496,16 @@ export function Viewer({
     setMode('preview');
     setTool('select');
   };
-  const save = async () => {
+  /** True when a new version was saved (false: nothing to save, or it failed and says why). */
+  const save = async (): Promise<boolean> => {
     if (!dirty && designDirty) return saveDesign();
-    if (!dirty || saving || savingNow.current) return;
+    if (!dirty || saving || savingNow.current) return false;
     const content = draft;
     const invalid = validateContent(kind, content);
-    if (invalid) return setError(invalid);
+    if (invalid) {
+      setError(invalid);
+      return false;
+    }
     savingNow.current = true;
     setSaving(true);
     setError(null);
@@ -519,6 +526,7 @@ export function Viewer({
       setNotice(null);
       onSaved(next, content);
       toast(`Saved ${meta.title} as v${next.version}`, 'success');
+      return true;
     } catch (err) {
       if (ipcErrorCode(err) === 'conflict') {
         try {
@@ -532,6 +540,7 @@ export function Viewer({
           setError(ipcErrorMessage(err));
         }
       } else setError(ipcErrorMessage(err));
+      return false;
     } finally {
       savingNow.current = false;
       setSaving(false);
@@ -828,24 +837,57 @@ export function Viewer({
     [meta.id],
   );
 
-  // More actions › Export (exportDesign.ts): a design's saved version, rendered by main. In web mode only
-  // when the server has a headless Chromium to render it in, and then as browser downloads. One at a time.
+  // More actions › Export (exportDesign.ts): a design's saved version, rendered by main, of the page the
+  // Preview shows (a variation, a Canvas frame opened in Preview). In web mode only when the server has a
+  // headless Chromium to render it in, and then as browser downloads. One at a time; an "Exporting…"
+  // toast at once; the done toast offers Show in folder. Unsaved edits are named before it runs.
   const webExport = isWebMode();
   const canExport = kind === 'design' && !extType && !noFiles && !meta.brokenImport && meta.retrieval?.status !== 'retrieving' && (!webExport || webDesignExport());
   const [exporting, setExporting] = useState(false);
+  const exportPage = exportPageOf(previewPage, meta.entry, previewVariant);
+  const unsavedNote = unsavedExportNote(meta.version, anyDirty);
+  /** An export asked for while edits are unsaved: the confirmation names them first. */
+  const [exportAsk, setExportAsk] = useState<ExportRequest | null>(null);
+  // Save and export: only when one Save covers every unsaved edit (and no conflict needs a choice first).
+  const unsavedSources = [dirty, file.dirty, designDirty].filter(Boolean).length;
+  const canSaveAndExport = unsavedSources === 1 && !conflict;
   const runExport = async (req: ExportRequest) => {
     if (exporting) return;
     setExporting(true);
+    const progress = toast(exportProgressMessage(meta.title, req, req.page ? exportPage : undefined), 'info', { duration: 0, key: `export:${meta.id}` });
     try {
       const out = await oide.invoke('artifacts.export', { id: meta.id, ...req });
+      useUi.getState().dismissToast(progress);
       if (out.status === 'download') downloadExport(out);
       const done = exportDoneMessage(meta.title, out);
-      if (done) toast(done, 'success');
+      const path = out.status === 'saved' ? out.path : undefined;
+      if (done) toast(done, 'success', path ? { action: { label: 'Show in folder', run: () => void revealExport(path) } } : {});
     } catch (err) {
+      useUi.getState().dismissToast(progress);
       toast(`Couldn't export ${meta.title}: ${ipcErrorMessage(err)}`, 'error');
     } finally {
       setExporting(false);
     }
+  };
+  /** The done toast's Show in folder: main opens only what an export of this session wrote. */
+  const revealExport = async (path: string) => {
+    try {
+      await oide.invoke('artifacts.revealExport', { path });
+    } catch (err) {
+      toast(`Couldn't show the export in its folder: ${ipcErrorMessage(err)}`, 'error');
+    }
+  };
+  const requestExport = (req: ExportRequest) => {
+    if (exporting) return;
+    if (anyDirty) setExportAsk(req);
+    else void runExport(req);
+  };
+  const saveAndExport = async () => {
+    const req = exportAsk;
+    setExportAsk(null);
+    if (!req) return;
+    const saved = file.dirty ? await file.save() : await save();
+    if (saved) await runExport(req);
   };
 
   // Turn into a design… (whiteboards): the saved scene as a PNG, then a design whose agent starts with it.
@@ -929,10 +971,20 @@ export function Viewer({
             <Menu
               label={`More actions for ${meta.title}`}
               align="end"
-              trigger={<Icon name="more" size={16} />}
+              trigger={exporting ? <Spinner size={14} aria-hidden="true" /> : <Icon name="more" size={16} />}
+              {...(exporting ? { triggerTitle: 'Exporting…' } : {})}
               triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
               items={[
-                ...(canExport ? designExportItems({ size: previewExportSize(sizeWidth, fit), busy: exporting, web: webExport, run: (req) => void runExport(req) }) : []),
+                ...(canExport
+                  ? designExportItems({
+                      size: previewExportSize(sizeWidth, fit),
+                      busy: exporting,
+                      web: webExport,
+                      ...(exportPage ? { page: exportPage } : {}),
+                      ...(unsavedNote ? { unsaved: unsavedNote } : {}),
+                      run: requestExport,
+                    })
+                  : []),
                 ...(kind === 'whiteboard' && onDesignStarted
                   ? [
                       {
@@ -1285,6 +1337,34 @@ export function Viewer({
             >
               Discard
             </Button>
+          </>
+        }
+      />
+      <Dialog
+        open={exportAsk !== null}
+        onClose={() => setExportAsk(null)}
+        title="Export without your unsaved changes?"
+        description={`${unsavedNote ?? `Exports v${meta.version}`}. Save first to include your edits${file.dirty ? ` to ${otherPath}` : ''}.`}
+        footer={
+          <>
+            <Button size={32} onClick={() => setExportAsk(null)}>
+              Cancel
+            </Button>
+            <Button
+              size={32}
+              onClick={() => {
+                const req = exportAsk;
+                setExportAsk(null);
+                if (req) void runExport(req);
+              }}
+            >
+              Export v{meta.version}
+            </Button>
+            {canSaveAndExport && (
+              <Button size={32} variant="primary" onClick={() => void saveAndExport()}>
+                Save and export
+              </Button>
+            )}
           </>
         }
       />

@@ -39,7 +39,7 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 
 | Event | Row |
 | --- | --- |
-| `user-text` | Right bubble; `[Request interrupted…]` and `<local-command-stdout>` become notices; `<command-name>` lines hidden |
+| `user-text` | Right bubble; `[Request interrupted…]` and `<local-command-stdout>` become notices; `<command-name>` lines hidden; `origin: 'oide'` is the "Sent by oIDE" message, except with `notice` (an `oide-notice`, the [overlap heads-up](agent-supervisor.md#overlap-notices)): then one small oIDE line (branch icon, e.g. `oIDE told the agent that "Agent B" also changes src/x.ts`) with **Show message** revealing the text the agent read; find searches the line, Markdown export writes it under **oIDE:** (`OideNotice.test.tsx`) |
 | `assistant-text` | Markdown |
 | `thinking` | Collapsed "Thinking" (adjacent blocks merged); empty text (Haiku) shows "Thinking…" |
 | `tool-use` / `tool-result` | Consecutive calls share one card; results attach by id; adjacent Reads merge into "Read N files"; Edit/MultiEdit/Write show an inline diff (12 lines, Write 6, then "Show all"); a line expands to its output |
