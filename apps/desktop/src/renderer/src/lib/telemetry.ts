@@ -151,10 +151,13 @@ export function trackDesignCheck(counts: Record<DesignCheckRule, number>, trunca
   });
 }
 
-/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile). Never the artifact. */
-export function trackArtifactPreviewSize(size: 'fit' | 'desktop' | 'tablet' | 'mobile'): void {
+/** A design Preview's Size chosen (Fit, Desktop, Tablet, Mobile, Custom; Landscape), where and how. Never the artifact or the width. */
+export function trackArtifactPreviewSize(
+  size: 'fit' | 'desktop' | 'tablet' | 'mobile' | 'custom',
+  opts: { landscape: boolean; where: 'preview' | 'compare' | 'canvas'; via: 'click' | 'key' },
+): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'artifact_preview_size', props: { size } });
+  send({ type: 'event', name: 'artifact_preview_size', props: { size, landscape: opts.landscape, where: opts.where, via: opts.via } });
 }
 
 /** A heading picked in a doc Preview's Outline: how many headings the doc has. Never the heading or the doc. */

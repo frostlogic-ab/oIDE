@@ -15,19 +15,22 @@
  * user's or an agent's code in opaque-origin sandboxes: only messages from those two windows that
  * parse as `PreviewPickerMessage` are used, and only for the scroll offset.
  *
- * The page is laid out at the Preview's Size (Fit, Desktop, Tablet, Mobile), as in Preview.
+ * The page is laid out at the Preview's Size (Fit, Desktop, Tablet, Mobile, Custom, Landscape), as in
+ * Preview; the Size switch sits in this toolbar too (`sizeControl`), so a size is picked without leaving
+ * Compare. The layout is remembered across restarts for every design (`previewSizeStore.ts`).
  *
  * Variations › Compare with current uses it too, on two pages of the current version (`VisualSide.current`):
  * the entry and a variant's page.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { PreviewPickerMessage } from '@oide/protocol';
 import { Kbd, SegmentedControl, cn } from '@oide/ui';
 import { trackArtifactCompareLayout } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { DesignFrame } from './Preview';
+import { usePreviewSizes, type CompareLayout } from './previewSizeStore';
 
-export type CompareLayout = 'side' | 'overlay' | 'opacity' | 'difference';
+export type { CompareLayout } from './previewSizeStore';
 
 const LAYOUTS: Array<{ value: CompareLayout; label: string }> = [
   { value: 'side', label: 'Side by side' },
@@ -63,6 +66,8 @@ export interface VisualCompareProps {
   to: VisualSide;
   /** The Preview's Size as a CSS width; undefined is Fit. */
   width?: number;
+  /** The Size switch, after Layout. */
+  sizeControl?: ReactNode;
 }
 
 const STEP = 5;
@@ -70,11 +75,12 @@ const STEP = 5;
 const sideName = (s: VisualSide) => (s.current ? s.label : `v${s.version}`);
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
-export function VisualCompare({ artifactId, title, from, to, width }: VisualCompareProps) {
-  const [layout, setLayoutState] = useState<CompareLayout>('side');
+export function VisualCompare({ artifactId, title, from, to, width, sizeControl }: VisualCompareProps) {
+  // Remembered across restarts for every design (previewSizeStore.ts).
+  const layout = usePreviewSizes((s) => s.compareLayout);
   const setLayout = (l: CompareLayout) => {
     if (l === layout) return;
-    setLayoutState(l);
+    usePreviewSizes.getState().setCompareLayout(l);
     trackArtifactCompareLayout(l === 'side' ? 'side_by_side' : l);
   };
   /** Overlay: where the divider sits, in % of the width from the left (From shows left of it). */
@@ -210,6 +216,7 @@ export function VisualCompare({ artifactId, title, from, to, width }: VisualComp
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2">
       <div className="flex items-center gap-2 flex-wrap">
         <SegmentedControl label="Layout" options={LAYOUTS} value={layout} onChange={setLayout} />
+        {sizeControl}
         {layout === 'opacity' && (
           <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
             To opacity

@@ -1185,8 +1185,17 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_preview_size: def({
     from: 'renderer',
-    question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
-    props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
+    question:
+      'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390, a Custom width), in landscape, from Preview or Compare, by click or shortcut?',
+    props: z.object({
+      size: z.enum(['fit', 'desktop', 'tablet', 'mobile', 'custom']),
+      /** Landscape on (absent before it existed). */
+      landscape: z.boolean().optional(),
+      /** Where it was changed (absent before Compare had the switch: Preview, or a Canvas frame opened in Preview). */
+      where: z.enum(['preview', 'compare', 'canvas']).optional(),
+      /** A click on the switch or its keyboard shortcut (absent before shortcuts existed). */
+      via: z.enum(['click', 'key']).optional(),
+    }),
   }),
   doc_outline_jump: def({
     from: 'renderer',
