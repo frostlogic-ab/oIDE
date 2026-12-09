@@ -276,6 +276,15 @@ export function trackDesignEdit(outcome: DesignEditOutcome, sections: Partial<Re
   }
 }
 
+/**
+ * The Design panel's fields: a changed field reset to the page's value, a typed value refused, Show in
+ * Code, Edit text (F2) and a colour variable picked. Never the values, properties, variables or the design.
+ */
+export function trackDesignField(action: 'reset' | 'refused' | 'show_in_code' | 'edit_text' | 'use_variable'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_field_action', props: { action } });
+}
+
 /** A board column collapsed to a strip: its role and how many cards it holds. Never the board, the column or its cards. */
 export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_review' | 'done' | 'none', cards: number): void {
   if (!usageOn()) return;

@@ -45,7 +45,7 @@
  *   (its text and the nearest heading above); markers are drawn on the picked blocks.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewDropPlace, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
+import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewDropPlace, type PreviewMeasure, type PreviewMultiSelected, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
 import { Button, cn } from '@oide/ui';
 import { trackArtifactPinReview, trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -59,7 +59,7 @@ import { jumpToHeading } from './DocOutline';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, validVariableValue, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
-import { useDesignEditing, type InsertAt, type InsertOptions } from './useDesignEditing';
+import { useDesignEditing, type InsertAt, type InsertOptions, type SourceAt } from './useDesignEditing';
 import { LayersPanel } from './LayersPanel';
 import { useLayers } from './useLayers';
 import { ASSET_DRAG_TYPE, AssetsPanel } from './AssetsPanel';
@@ -261,6 +261,8 @@ export interface DesignCommentPreviewProps {
   onLayersOpen?: (open: boolean) => void;
   /** The toolbar's Insert group (or F / T): each new number inserts `what` (Image: the file picked). */
   insertRequest?: { n: number; what: InsertWhat; file?: File };
+  /** Design panel › Show in Code: open Code on the selection's file at its place. */
+  onShowInCode?: (at: SourceAt) => void;
 }
 
 /** A design's Assets (`artifacts.designAssets`) for its saved version, read while `on`. */
@@ -288,7 +290,7 @@ const NO_VARS: VariableEdits = {};
 const CHECK_TIMEOUT_MS = 5000;
 
 /** The design preview (saved version, or the live draft) with the picker wired in, and the Design panel while selecting. */
-export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits, layersOpen = false, onLayersOpen, insertRequest }: DesignCommentPreviewProps) {
+export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onTool, onPickable, width, onFit, checkRequest = 0, onChecking, onStylesSaved, page: openPage, onSaveEdits, savingEdits, layersOpen = false, onLayersOpen, insertRequest, onShowInCode }: DesignCommentPreviewProps) {
   const frame = useRef<HTMLIFrameElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const savedPins = useMarkerPins(meta.id);
@@ -400,6 +402,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     [meta.id, saved.version],
   );
   // Direct edits (Design panel): pending in draftStore.ts, live in the frame, saved by the Viewer.
+  // The Shift+click selection is useCanvas's (below): the fields read it when a change is made.
+  const multiRef = useRef<PreviewMultiSelected | null>(null);
   const design = useDesignEditing({
     meta,
     savedVersion: saved.version,
@@ -413,6 +417,11 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     saving: savingEdits ?? false,
     reload: () => setReloads((n) => n + 1),
     readImage: readAsset,
+    multi: multiRef,
+    entryText: saved.content,
+    entryDirty: dirty,
+    focusFrame: () => frame.current?.focus(),
+    ...(onShowInCode ? { onShowInCode } : {}),
     blocks: () => shownBlocksRef.current,
     onShowAssets: () => {
       setLayersTab('assets');
@@ -425,6 +434,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const canvas = useCanvas({ selection, design });
   const canvasRef = useRef(canvas);
   canvasRef.current = canvas;
+  multiRef.current = canvas.multi;
   // Layers panel: the page's tree, selected and restructured with the Select tool and the direct edits.
   const deselect = useCallback(() => {
     setSelection(null);
