@@ -97,6 +97,8 @@ export interface PendingEdit {
   structure?: StructureOp;
   /** `kind: 'structure'`: how a request words where it goes ("before the hero section"). */
   detail?: string;
+  /** Reset to page value: the property is the page's own again (any earlier edit of it is dropped). */
+  reset?: boolean;
   /** Save sent it and main could not write it (now a request for the agent): why. */
   refused?: DesignEditRefusal;
 }
@@ -181,6 +183,72 @@ export function isAllowedStyle(prop: string, value: string): prop is DesignEditC
   return CSS_PROPS.has(prop) && isSafeCssEditValue(value);
 }
 
+const LENGTH_PROPS = /^(width|height|min-width|max-width|min-height|max-height|flex-basis|gap|row-gap|column-gap|padding(-\w+)?|margin(-\w+)?|border-width|border(-\w+)*-radius|font-size|letter-spacing|top|left|right|bottom)$/;
+/** What a field of `prop` takes, as the hint a refused value shows on the field. */
+export function valueRule(prop: string): string {
+  if (/^margin/.test(prop)) return 'Use a length like 24px, 1.5rem or auto.';
+  if (prop === 'letter-spacing') return 'Use a length like 0.5px or 0.02em.';
+  if (prop === 'line-height') return 'Use a number like 1.5, or a length like 24px.';
+  if (LENGTH_PROPS.test(prop)) return 'Use a length like 24px, 1.5rem or 50%.';
+  if (/color$/.test(prop)) return 'Use a colour like #1E2430, rgb(30 36 48) or var(--name).';
+  if (prop === 'font-family') return 'Use font names separated by commas, like Inter, sans-serif.';
+  if (prop === 'font-weight') return 'Use a weight from 100 to 900.';
+  if (prop === 'box-shadow') return 'Use a shadow like 0 4px 12px rgba(0, 0, 0, 0.25), or leave it empty.';
+  if (prop === 'opacity') return 'Use a percentage from 0 to 100.';
+  return 'Use a plain CSS value.';
+}
+
+/**
+ * Why a field's value cannot be used, or null when it can: main's rules (no `; { } < > \`, no
+ * `url(`, at most 300 characters), and, where the browser can tell (`supports`), whether the property
+ * takes it at all. The message names the rule ("Use a length like 24px or 50%.").
+ */
+export function refusedValue(prop: string, value: string, supports?: (prop: string, value: string) => boolean): string | null {
+  if (!CSS_PROPS.has(prop)) return 'This property cannot be edited here.';
+  if (value === '') return null;
+  if (!isSafeCssEditValue(value)) {
+    if (/url\s*\(|expression\s*\(|@import/i.test(value)) return `No url(), expression() or @import. ${valueRule(prop)}`;
+    if (/!\s*important/i.test(value)) return `No !important. ${valueRule(prop)}`;
+    if (value.length > 300) return `At most 300 characters. ${valueRule(prop)}`;
+    return `No ; { } < > or backslash. ${valueRule(prop)}`;
+  }
+  if (supports && !supports(prop, value)) return valueRule(prop);
+  return null;
+}
+
+/** The browser's own check of a declaration (`CSS.supports`), where there is one (not in tests' DOM). */
+export function cssSupports(): ((prop: string, value: string) => boolean) | undefined {
+  const css = (globalThis as { CSS?: { supports?: (p: string, v: string) => boolean } }).CSS;
+  return typeof css?.supports === 'function' ? (p, v) => css.supports!(p, v) : undefined;
+}
+
+/**
+ * Where an element is written (Design panel › Show in Code): an HTML page's start-tag offset, or a
+ * React element's 1-based line and column. Null for a new element of the pending edits (`:n1`,
+ * `+n2`: not in the file yet) and anything else.
+ */
+export function sourceLocation(src: string | undefined): { file: string; offset: number } | { file: string; line: number; column: number } | null {
+  if (!src) return null;
+  const jsx = /^(.+\.(?:jsx|tsx)):(\d{1,7}):(\d{1,7})$/i.exec(src);
+  if (jsx) {
+    const line = Number(jsx[2]);
+    const column = Number(jsx[3]);
+    return line >= 1 && column >= 1 ? { file: jsx[1]!, line, column } : null;
+  }
+  const html = /^(.+):(\d{1,9})$/.exec(src);
+  if (!html || /\.(?:jsx|tsx|js|ts)$/i.test(html[1]!)) return null;
+  return { file: html[1]!, offset: Number(html[2]) };
+}
+
+/** A location's label: `App.jsx:12:5`, or `index.html:14` with the page's text to count lines in (else the file alone). */
+export function sourceLabel(loc: NonNullable<ReturnType<typeof sourceLocation>>, text?: string): string {
+  if ('line' in loc) return `${loc.file}:${loc.line}:${loc.column}`;
+  if (text === undefined || loc.offset > text.length) return loc.file;
+  let line = 1;
+  for (let i = text.indexOf('\n'); i !== -1 && i < loc.offset; i = text.indexOf('\n', i + 1)) line++;
+  return `${loc.file}:${line}`;
+}
+
 /** The element an edit is about: its source, else its page and selector. */
 const targetKey = (e: Pick<PendingEdit, 'src' | 'page' | 'selector'>) => (e.src ? `src:${e.src}` : `sel:${e.page}\0${e.selector}`);
 /** One element's one property (edits with the same key collapse into the last one). */
@@ -202,9 +270,33 @@ export function effectiveEdits(steps: readonly EditStep[]): PendingEdit[] {
       if (e.kind === 'structure') {
         flush();
         out.push(e);
+      } else if (e.reset) {
+        // Back to the page's own: no edit of it is left to save, before a structural edit or after.
+        const key = editKey(e);
+        run.delete(key);
+        const earlier = out.flatMap((x, i) => (x.kind !== 'structure' && editKey(x) === key ? [i] : []));
+        // A style edit made before a Duplicate of this element is in the copy (the preview shows it
+        // there): it stays, so Save makes the same copy, and the original loses the declaration again.
+        const copied = e.kind === 'style' && earlier.length > 0 && out.some((x, i) => i > earlier[0]! && x.structure?.op === 'duplicate' && x.src === e.src);
+        if (copied) run.set(key, { ...e, value: '' });
+        else for (const i of earlier.reverse()) out.splice(i, 1);
       } else run.set(editKey(e), e);
     }
   flush();
+  return out;
+}
+
+/** The properties (`text` for its text) of one element that have pending edits now (Design panel › changed fields). */
+export function changedProps(steps: readonly EditStep[], target: Pick<PendingEdit, 'src' | 'page' | 'selector'>): Map<string, PendingEdit> {
+  const key = targetKey(target);
+  const out = new Map<string, PendingEdit>();
+  for (const e of effectiveEdits(steps)) {
+    if ((e.kind !== 'style' && e.kind !== 'text') || targetKey(e) !== key) continue;
+    const prop = e.kind === 'text' ? 'text' : e.prop;
+    // A reset kept only for a copy's sake (above): the field is the page's value again.
+    if (e.reset) out.delete(prop);
+    else out.set(prop, e);
+  }
   return out;
 }
 
@@ -213,7 +305,7 @@ export function valueBefore(steps: readonly EditStep[], edit: PendingEdit): stri
   const key = editKey(edit);
   for (let i = steps.length - 1; i >= 0; i--) {
     const hit = [...steps[i]!.edits].reverse().find((e) => editKey(e) === key);
-    if (hit) return hit.value;
+    if (hit) return hit.reset ? null : hit.value;
   }
   return null;
 }
@@ -368,7 +460,7 @@ export function replayMessages(edits: readonly PendingEdit[], page?: string): un
   const out: unknown[] = [];
   let run: PendingEdit[] = [];
   const flush = () => {
-    out.push(...frameMessages(run.map((edit) => ({ edit, value: edit.value })), page));
+    out.push(...frameMessages(run.map((edit) => ({ edit, value: edit.reset ? null : edit.value })), page));
     run = [];
   };
   for (const e of edits) {
