@@ -879,6 +879,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     plan: {
       readBoard: (id) => artifacts.readBoard(id),
       projectPath: (id) => projects.get(id)?.path,
+      designs: {
+        metaOf: (id) => artifacts.metaOf(id),
+        versions: (id) => artifacts.versions(id),
+        files: (id, v) => artifacts.files(id, v),
+        readFile: (id, path, v) => artifacts.readFile(id, path, v),
+      },
+      kv: { get: (key) => store.ui.kv.get(key), set: (key, value) => store.ui.kv.set(key, value) },
+      writeScratch: (agentId, name, text) => agents.writeArtifactAgentFile(agentId, name, text),
     },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
