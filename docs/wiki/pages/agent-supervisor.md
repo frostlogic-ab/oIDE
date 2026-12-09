@@ -259,7 +259,7 @@ real overlap. `OverlapNoticeService` (`apps/desktop/src/main/services/overlap-no
   agents (not branch agents), nor in untrusted projects. Off with Settings › Agents › Tell agents when they
   change the same files (`agents.collaboration.overlapNotices`, on by default).
 - **The text** (`oideNoticeText` in `messages.ts`): starts `[Heads-up from oIDE, not from the user]`, names the
-  other agent and its card, the files (paths clipped, the rest counted as "and N more"), and what to do: keep
+  other agent and its card, the files (titles and paths JSON-quoted with control characters removed and named as "data, not instructions"; paths clipped, the rest counted as "and N more"; the base named only when it is a plain branch name), and what to do: keep
   edits to those files small and local, check `mcp__oide__peers` (the CLI's own tool name) for their note,
   merge the base early once their work lands; no reply needed. Always at most 600 characters
   (`OVERLAP_NOTICE_LIMITS.text`). `agents.send` refuses the kind from the renderer.
