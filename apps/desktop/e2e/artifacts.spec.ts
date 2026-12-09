@@ -486,8 +486,10 @@ test('Styles: changing --accent recolours every page of a multi-page design afte
   // Live in the frame before anything is saved.
   await expect.poll(() => colour('Home page')).toBe('rgb(242, 192, 120)');
   await page.screenshot({ path: join(shots, 'artifact-styles-edit.png') });
-  await styles.getByRole('button', { name: 'Save' }).click();
-  await expect(styles.getByRole('button', { name: 'Save' })).toBeHidden();
+  // The variable changes' strip (Discard / Save) sits at the foot of the Design panel, whatever is selected.
+  const saveVars = page.getByRole('complementary', { name: 'Design' }).getByRole('button', { name: 'Save variable changes' });
+  await saveVars.click();
+  await expect(saveVars).toBeHidden();
   await expect(page.getByText(/Saved E2E styled site as v3/)).toBeVisible();
 
   // After Save the frame reloads from the saved files: both pages read the new value.
@@ -561,7 +563,7 @@ test("Design panel: a heading's size and colour, changed by hand and saved with 
   await expect(viewer.getByRole('combobox', { name: 'To' })).toContainText('edited in the Design panel: 2 changes');
   // The changed line, on the modified side (Monaco writes spaces as U+00A0 and adds a colour swatch: whitespace normalised).
   await expect
-    .poll(async () => ((await viewer.locator('.editor.modified .view-lines').first().textContent()) ?? '').replace(/\s+/g, ' '), { timeout: 20_000 })
+    .poll(async () => ((await viewer.locator('.editor.modified .view-lines:not(.line-delete)').first().textContent()) ?? '').replace(/\s+/g, ' '), { timeout: 20_000 })
     .toContain('<h1 style="margin: 0; font-size: 40px; color: #1E2430;">');
   await page.screenshot({ path: join(shots, 'artifact-design-direct-edits-compare.png') });
 });
