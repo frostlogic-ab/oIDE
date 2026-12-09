@@ -1450,6 +1450,20 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   main" (`baseConflict`, target the local base branch at main's HEAD, as keep-current does) and skips the agent
   until its verified fingerprint changes. A gate that does not run again, or a merge git refuses, is one warning
   toast.
+- **A hold says why** (2026-12-09). Verified work sat in In review for hours with nothing but a short status-bar
+  phrase to say why. Now `localMainCheck` names the cause: with `main_dirty` the first 5 offending paths
+  (`LOCAL_LANDING_HOLD_FILES`) and how many more, with `main_not_base` the branch the checkout is on.
+  `LocalLandingProjectStatus` carries `holdingSince` (ms; a change of reason is the same hold) and `holdingDetail`
+  (`{ files?, more?, branch? }`), both optional. `LocalLandingService` writes one `info` line to `main.log` when a
+  hold starts ("Landing hold started: main has local changes" `{ project, reason, files, queued }`), when its reason
+  or files change ("Landing hold goes on: …" with `was`) and when it ends ("Landing hold ended"
+  `{ project, reason, after_ms }`), never once a tick, mirroring the Autopilot hold lines. Telemetry counts it once
+  (`local_landing` `held`, with `reason` and a bucketed `queued`). After `HOLD_NOTIFY_MS` (10 minutes) with at least
+  one agent waiting, one warning toast says the reason, the files, how many wait and the next step, with **Show
+  changes** (Source control on the project, `lib/showChanges.ts`; not for `no_checks`); never again in that hold,
+  again only for a new one. Pause is not a hold: nothing is logged or told while paused. The board header's status
+  strip ([kanban-boards](kanban-boards.md#ui)) and Review's landing note for a queued agent show the
+  same line: "Landing holds: main has local changes in .oide/config.json · 27 waiting".
 - **Conflicts go to the agent on their own** (2026-12-07; 2026-12-09 for work that lands on its own). For an agent
   under Autopilot, linked to a card on a board with Autopilot on (`landsOnItsOwn`), or with Keep branches current on
   (the rule `retryGateFailed` uses), the queue calls `onConflicts(agentId)`, wired in core to the path keep-current

@@ -879,6 +879,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     plan: {
       readBoard: (id) => artifacts.readBoard(id),
       projectPath: (id) => projects.get(id)?.path,
+      designs: {
+        metaOf: (id) => artifacts.metaOf(id),
+        versions: (id) => artifacts.versions(id),
+        files: (id, v) => artifacts.files(id, v),
+        readFile: (id, path, v) => artifacts.readFile(id, path, v),
+      },
+      kv: { get: (key) => store.ui.kv.get(key), set: (key, value) => store.ui.kv.set(key, value) },
+      writeScratch: (agentId, name, text) => agents.writeArtifactAgentFile(agentId, name, text),
     },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
@@ -1663,7 +1671,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     isChanged: (err) => err instanceof LandingChanged,
     emit: (status) => void ctx.emit('landing.changed', status),
     notify: (n) => void ctx.emit('notify', n),
-    track: (outcome, extra) => void ctx.telemetry?.service.track('local_landing', { outcome, ...extra }),
+    track: (outcome, extra) =>
+      void ctx.telemetry?.service.track('local_landing', {
+        outcome,
+        ...(extra?.gated !== undefined ? { gated: extra.gated } : {}),
+        ...(extra?.reason ? { reason: extra.reason } : {}),
+        ...(extra?.queued !== undefined ? { queued: countBucket(extra.queued) } : {}),
+      }),
     log: ctx.log,
   });
   late.localLanding = localLanding;

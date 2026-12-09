@@ -10,6 +10,32 @@ import { applyBoardOps, BoardOpError, resolveRoles, type BoardColumn, type Board
 /** The dialog's limits: the goal, and how many files or docs go with it. */
 export const BOARD_PLAN_LIMITS = { goal: 8000, context: 10 } as const;
 
+/**
+ * Planning a design again (kanban-boards.md › Plan with an agent › From a design): what changed in it
+ * since the version it was last planned from goes in the brief. Up to this many characters in total the
+ * change lists go inline; past it main writes each list that does not fit to `design-changes-<id>.md`
+ * in the planning agent's working folder and the brief gives its summary and file list.
+ */
+export const BOARD_PLAN_DESIGN_CHANGES_INLINE = 30_000;
+
+/** The `ui_state` key of the version a design was last planned from (`artifacts.designPlanned`). */
+export const designPlannedKey = (designId: string) => `design-planned:${designId}`;
+
+/** The plan a design was last planned in: its version then, the board, and when (ms). */
+export const DesignPlanned = z.object({ version: z.number().int().positive(), boardId: z.string().min(1), at: z.number().int().nonnegative() });
+export type DesignPlanned = z.infer<typeof DesignPlanned>;
+
+/** A design's change list for the brief: inline `text`, or (with `file`) its summary and file list, the full list in that file. */
+export interface BoardPlanDesignChanges {
+  id: string;
+  title: string;
+  from: number;
+  to: number;
+  text: string;
+  /** The file in the planning agent's working folder that holds the full list (too long to go inline). */
+  file?: string;
+}
+
 /** What a planning agent's refused `board_update` tried (telemetry `board_plan_refused`, never the text). */
 export const BOARD_PLAN_REFUSALS = ['op', 'column', 'not_own', 'board'] as const;
 export const BoardPlanRefusal = z.enum(BOARD_PLAN_REFUSALS);
@@ -135,10 +161,34 @@ function designsLine(designs: readonly { id: string; title: string }[]): string 
 }
 
 /**
+ * The brief's section on what changed in each design since it was last planned: the person's every
+ * edit, small ones included, must end up in a card or be named as already in the code.
+ */
+function designChangesSection(changes: readonly BoardPlanDesignChanges[]): string[] {
+  const out = ['## What changed in the design', ''];
+  for (const c of changes) {
+    const title = c.title.replace(/\s+/g, ' ').trim();
+    out.push(
+      `The design "${title}" changed from v${c.from} to v${c.to} since it was last planned. Every change below must end up in a card, or be named as already done in the code (check it). Small changes (a colour, a label, a spacing value) count as much as big ones.`,
+      '',
+    );
+    if (c.file) {
+      out.push(
+        `The full list, with the line diffs, is too long for this message: oIDE wrote it to \`${c.file}\` in your working folder (your current directory). Read all of it with Read before you plan. Its summary and file list:`,
+        '',
+      );
+    }
+    out.push(c.text.trim(), '');
+  }
+  return out;
+}
+
+/**
  * The first message of a planning agent, built by main from the person's goal and the board as it is.
  * `projectPath`: the folder it reads (read-only). `images`: how many images the person attached to the
  * goal (they travel with this message). `designs`: the designs in the goal's context, which the cards
- * that build them link. Its context chips (files, docs) follow it, as for any agent.
+ * that build them link. `designChanges`: what changed in those designs since they were last planned
+ * (each change must be covered by a card, and the agent's last message maps them). Its context chips (files, docs) follow it, as for any agent.
  */
 export function boardPlanBrief(input: {
   board: KanbanBoard;
@@ -148,6 +198,7 @@ export function boardPlanBrief(input: {
   projectPath: string;
   images?: number;
   designs?: readonly { id: string; title: string }[];
+  designChanges?: readonly BoardPlanDesignChanges[];
 }): string {
   const { board, boardId } = input;
   const column = boardPlanColumn(board);
@@ -159,6 +210,7 @@ export function boardPlanBrief(input: {
     .map((p) => `${p.name} (${p.options.length ? p.options.join(', ') : 'no options yet: leave it out'})`)
     .join(' and ');
   const read = JSON.stringify({ id: boardId });
+  const changes = input.designChanges ?? [];
   return [
     `Plan this goal into cards on the oIDE kanban board "${input.boardTitle}" (board id ${boardId}). A person reads the cards in ${columnName} and approves the ones they want.`,
     '',
@@ -168,6 +220,7 @@ export function boardPlanBrief(input: {
     '',
     ...(input.images ? [imagesLine(input.images), ''] : []),
     ...(input.designs?.length ? [designsLine(input.designs), ''] : []),
+    ...(changes.length ? designChangesSection(changes) : []),
     '## How to plan',
     '',
     `1. Read the board with oIDE's board_read tool ${read}: its columns, properties and the cards already on it. Do not plan work that is already a card; a new card may wait for one that is there.`,
@@ -178,7 +231,9 @@ export function boardPlanBrief(input: {
     '   - a Markdown body with three sections: `## Why` (the reason, a few sentences), `## What to build` (the concrete changes, naming the files and modules) and `## Acceptance criteria` (a `- [ ]` list; every item testable: a command that passes, or a behaviour a reviewer can check in the code or the app);',
     propLine ? `   - props: ${propLine}, with these options only (P0 is the most urgent; S, M, L is how big the work is).` : '   - props: leave them out (this board has no Priority or Effort property).',
     '5. Then set blockedBy (op update_card with cardId and blockedBy, using the ids add_card returned, or ids of cards already on the board) on each card that really depends on another: it cannot start, or cannot be verified, before the other one lands. No blockers for mere order of preference.',
-    '6. End your turn with the cards you added, in the order they can be done, one line each.',
+    changes.length
+      ? '6. End your turn with the cards you added, in the order they can be done, one line each. Then a "Design changes" list: each change from "What changed in the design", one line each, with the card that covers it, or "already in the code: <file>" when the code already does it. Leave none out.'
+      : '6. End your turn with the cards you added, in the order they can be done, one line each.',
     '',
     '## Rules (oIDE enforces them)',
     '',

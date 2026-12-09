@@ -70,6 +70,8 @@ import {
   type CommitInfo,
   type FileDiff,
   type LocalLandingHold,
+  type LocalLandingHoldDetail,
+  LOCAL_LANDING_HOLD_FILES,
   REPO_ARTIFACTS_FOLDER,
   type MergeConflictsMessage,
   type MergePrediction,
@@ -2380,21 +2382,27 @@ export class GitService {
    * must be on `base`, with no local changes (tracked or untracked) and no merge, revert or cherry-pick in
    * progress. With push: an upstream, not behind it, and nothing unpushed (never a person's commits).
    */
-  async localMainCheck(projectId: string, base: string, push: boolean): Promise<{ ok: true; head: string } | { ok: false; hold: LocalLandingHold }> {
+  async localMainCheck(projectId: string, base: string, push: boolean): Promise<{ ok: true; head: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail }> {
     const p = this.project(projectId);
     const git = new Git({ cwd: p.path });
     const env = { GIT_OPTIONAL_LOCKS: '0' };
-    for (const ref of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD']) {
-      if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env })) return { ok: false, hold: 'main_dirty' };
-    }
     const raw = await gitStatus(p.path);
-    const st = toSyncState(raw);
-    if (!st.branch || st.branch !== base) return { ok: false, hold: 'main_not_base' };
     // oIDE's own repo artifacts (the board Autopilot moves cards on) are written here as it works: they do
     // not hold the queue. A merge that would overwrite one is refused by git and fails closed.
     const own = `${(await git.out(['rev-parse', '--show-prefix'], { env })).trim()}${REPO_ARTIFACTS_FOLDER}`;
     const ownArtifact = (path: string | undefined) => path === undefined || path.startsWith(own);
-    if (raw.entries.some((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || !ownArtifact(e.path) || !ownArtifact(e.origPath)))) return { ok: false, hold: 'main_dirty' };
+    // What holds it, named (the board strip, main.log): the first paths, and how many more.
+    const dirty = raw.entries.filter((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || !ownArtifact(e.path) || !ownArtifact(e.origPath))).map((e) => e.path);
+    const dirtyDetail = (): LocalLandingHoldDetail => {
+      const files = [...new Set(dirty.map((f) => f.slice(0, 1000)))];
+      return files.length ? { files: files.slice(0, LOCAL_LANDING_HOLD_FILES), ...(files.length > LOCAL_LANDING_HOLD_FILES ? { more: files.length - LOCAL_LANDING_HOLD_FILES } : {}) } : {};
+    };
+    for (const ref of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD']) {
+      if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env })) return { ok: false, hold: 'main_dirty', detail: dirtyDetail() };
+    }
+    const st = toSyncState(raw);
+    if (!st.branch || st.branch !== base) return { ok: false, hold: 'main_not_base', detail: st.branch ? { branch: st.branch.slice(0, 250) } : {} };
+    if (dirty.length) return { ok: false, hold: 'main_dirty', detail: dirtyDetail() };
     if (push) {
       if (!st.upstream) return { ok: false, hold: 'no_upstream' };
       if (st.behind > 0) return { ok: false, hold: 'main_behind' };

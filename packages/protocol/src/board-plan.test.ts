@@ -102,6 +102,52 @@ describe('boardPlanBrief', () => {
     expect(boardPlanBrief({ ...input, designs: [{ id: 'd1', title: 'Checkout' }, { id: 'd2', title: 'Cart' }] })).toContain(`has designs: "Checkout" (artifact id d1), "Cart" (artifact id d2). Set designs on every card that builds part of one`);
   });
 
+  describe('what changed in the design since it was last planned', () => {
+    const input = { board: defaultBoard(ids), boardId: 'b1', boardTitle: 'Backlog', goal: 'Build the design Checkout', projectPath: '/p', designs: [{ id: 'd1', title: 'Checkout' }] };
+    const list = [
+      '# What changed in "Checkout"',
+      '',
+      'v3 → v5: 2 versions, 1 file changed, +1 −1 lines',
+      '',
+      '## `index.html` (changed)',
+      '',
+      '```diff',
+      '- <button>Pay</button>',
+      '+ <button>Pay now</button>',
+      '```',
+    ].join('\n');
+
+    it('has no section and the plain step 6 without design changes', () => {
+      for (const text of [boardPlanBrief(input), boardPlanBrief({ ...input, designChanges: [] })]) {
+        expect(text).not.toContain('What changed in the design');
+        expect(text).not.toContain('Design changes');
+        expect(text).toContain('6. End your turn with the cards you added, in the order they can be done, one line each.\n');
+      }
+    });
+
+    it('lists the changes inline after the designs line, asks to cover every one and to map them in step 6', () => {
+      const text = boardPlanBrief({ ...input, designChanges: [{ id: 'd1', title: 'Checkout', from: 3, to: 5, text: list }] });
+      const section = text.indexOf('## What changed in the design');
+      expect(section).toBeGreaterThan(text.indexOf('artifact id d1'));
+      expect(section).toBeLessThan(text.indexOf('## How to plan'));
+      expect(text).toContain(
+        'The design "Checkout" changed from v3 to v5 since it was last planned. Every change below must end up in a card, or be named as already done in the code (check it). Small changes (a colour, a label, a spacing value) count as much as big ones.',
+      );
+      expect(text).toContain('+ <button>Pay now</button>');
+      expect(text).not.toContain('working folder');
+      expect(text).toMatch(/6\. End your turn with the cards you added.*Then a "Design changes" list: each change .* with the card that covers it, or "already in the code: <file>"/);
+    });
+
+    it('with a file, names it and gives only the outline inline', () => {
+      const outline = ['# What changed in "Checkout"', '', 'v3 → v5: 2 versions, 40 files changed, +9000 −12 lines', '', '## Files', '', '- `index.html`: changed, +9000 −12 lines'].join('\n');
+      const text = boardPlanBrief({ ...input, designChanges: [{ id: 'd1', title: 'Checkout', from: 3, to: 5, text: outline, file: 'design-changes-d1.md' }] });
+      expect(text).toContain('oIDE wrote it to `design-changes-d1.md` in your working folder');
+      expect(text).toContain('40 files changed');
+      expect(text).not.toContain('```diff');
+      expect(text).toContain('Every change below must end up in a card');
+    });
+  });
+
   it('leaves properties out on a board without Priority or Effort', () => {
     expect(boardPlanBrief({ board: plainBoard(), boardId: 'b1', boardTitle: 'Todo', goal: 'x', projectPath: '/p' })).toContain('props: leave them out');
   });
@@ -117,5 +163,11 @@ describe('artifacts.planBoard input', () => {
 
   it('refuses any other source', () => {
     expect(input.safeParse({ id: 'board-1', goal: 'Add SSO', source: 'chat' }).success).toBe(false);
+  });
+
+  it('takes one version per design to list the changes since', () => {
+    expect(input.parse({ id: 'board-1', goal: 'x', designSince: [{ id: 'd1', version: 3 }] })).toMatchObject({ designSince: [{ id: 'd1', version: 3 }] });
+    expect(input.safeParse({ id: 'board-1', goal: 'x', designSince: [{ id: 'd1', version: 3 }, { id: 'd1', version: 4 }] }).success).toBe(false);
+    expect(input.safeParse({ id: 'board-1', goal: 'x', designSince: [{ id: 'd1', version: 0 }] }).success).toBe(false);
   });
 });

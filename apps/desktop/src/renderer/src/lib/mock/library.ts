@@ -1322,6 +1322,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id: a.meta.id, change: 'created' });
       return a.meta;
     },
+    // The browser mock has a Figma connector (main asks the user's CLI: `claude mcp list`).
+    'artifacts.figmaConnector': () => ({ state: 'connected' as const, server: 'claude.ai Figma' }),
     'artifacts.importLink': ({ url, title, kind, projectId, location }) => {
       const info = classifyDesignLink(url);
       if (!info.ok) fail('invalid_input', info.reason);
