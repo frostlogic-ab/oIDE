@@ -1131,6 +1131,9 @@ export function Viewer({
                 onTool={setTool}
                 onPickable={setPickable}
                 onOpenInPreview={openInPreview}
+                codeDirty={dirty || file.dirty}
+                {...(dirty || designDirty ? { onSave: () => void save() } : {})}
+                saving={saving || savingDesign}
               />
             ))}
           {view === 'variants' && (

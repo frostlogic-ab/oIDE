@@ -797,26 +797,61 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   a React design has its one page) and a column per size, **Desktop 1440** and **Mobile 390**, each
   labelled above it "index.html · Mobile" (a custom width reads "1024 px"). At most **12** frames (the
   first pages first). Each frame is a live `DesignFrame` laid out at its CSS width and its device's
-  height (Desktop 900, Tablet 768 × 1024, Mobile 844; a custom width the nearest class's), on the page's
+  height (Desktop 900, Tablet 768 × 1024, Mobile 844; a custom width the nearest class's), or with
+  **Full height** its page's (below), on the page's
   own URL: `artifacts.previewUrl` takes an optional `page` (main checks it is an `.html` / `.svg` file of
   the current version, `designPageUrl`). The canvas is scaled by one CSS transform. A frame more than
   400 px off screen is **paused**: its `DesignFrame` is unmounted ("Paused off screen") until it comes
   back, so twelve frames never run twelve pages at once. Frames ask no "Allow this site?" (they show
   what is allowed; Preview asks). Without the desktop app's preview URL (dev:web, `?artifact=<id>&view=canvas`)
   each frame falls back to srcdoc, another page than the entry read with `artifacts.readFile`.
-- **Pan and zoom**: drag the empty canvas, **Space+drag** or **middle-drag** anywhere, or scroll
-  (Shift+scroll sideways) to pan; **Ctrl/Cmd+scroll** or a trackpad **pinch** zooms around the pointer
-  (2% to 400%); **Shift+1** zooms to fit (`zoomToFit`: every frame inside the viewport with 48 px around,
-  never above 100%), **Shift+0** is 100% (by key position, `KeyboardEvent.code`, not while typing or on a
-  control). The **zoom % menu** has Zoom in / out (steps 10, 25, 50, 75, 100, 150, 200, 400%), Zoom to
-  fit, 50%, 100% and 200%. With no tool on, frames take no pointer input, so the canvas pans and zooms
-  over them.
+- **Pan and zoom**: drag the empty canvas, **Space+drag** or **middle-drag** anywhere, scroll
+  (Shift+scroll sideways) or the **arrow keys** (focus on the canvas; 60 px, Shift 300 px) to pan;
+  **Ctrl/Cmd+scroll** or a trackpad **pinch** zooms around the pointer (2% to 400%; `wheelView`), also
+  over a frame with a tool on (its picker passes Ctrl/Cmd+wheel on as `oide-wheel`, below);
+  **Ctrl/Cmd+=** / **Ctrl/Cmd+-** step the zoom (anywhere but a text field, so on the Canvas they zoom
+  the canvas, not the app); **Shift+1** zooms to fit (`zoomToFit`: every frame inside the viewport with
+  48 px around, never above 100%), **Shift+2** zooms to the active frame (else the one nearest the
+  middle; `zoomToFrame`), **Shift+0** is 100% (by key position, `KeyboardEvent.code`, not while typing or
+  on a control). With the focus inside a frame's page the picker passes these keys on (`oide-canvas-key`).
+  The **zoom % menu** has Zoom in / out (steps 10, 25, 50, 75, 100, 150, 200, 400%), Zoom to fit, Zoom
+  to frame, 50%, 100% and 200%, each with its shortcut, and **Reset layout** (a row per page at Desktop
+  and Mobile, as a new canvas starts; **Undo** on its toast puts the frames and view back). With no tool on, frames take no pointer input, so the canvas pans
+  and zooms over them; a frame served without the picker (srcdoc) takes none with a tool on either.
 - **Add frame** (a dialog): Page (the design's pages) and Size (Desktop 1440, Tablet 768, Mobile 390,
   or Custom width, 240-2560 px); the frame goes right of the others, and the view zooms to fit when it
   lands off screen. Disabled at 12, with the reason. Each label's eye button (shown on hover or focus, with the ×; or a **double-click** on
   the label) opens that page at that size in **Preview** (a custom width opens at Fit; the toolbar then
-  shows the page and "Show index.html" to go back to the entry); its × removes the frame. **Drag a
-  label** to move its frame.
+  shows the page and "Show index.html" to go back to the entry). Its **⋯ menu** sets the size
+  (Desktop 1440, Tablet 768, Mobile 390, "Current" on the one it has, or **Custom width…**, a dialog),
+  **Show full page height** / **Show device height**, **Duplicate frame** (a copy right of the frames on
+  its row; not at 12), **Zoom to frame** and **Remove frame**. **Full height**: the picker posts the
+  page's height with the viewport height it measured it at (`oide-page-height { h, vh }`: the body's own
+  height, so a frame can shrink again; again whenever the page or the frame changes size). The Canvas
+  keeps only a measurement made while the frame was at its **device height** (`withPageHeight`): inside
+  a Full height frame, content sized by the viewport (a 100vh hero, `body { min-height: 100vh }`) grows
+  with the frame, and taking that measurement would feed back until the limit. A report from inside the
+  tall frame that disagrees with the stored height (the page grew after its first measurement: a React
+  render, an image, a font) puts the frame back at its device height to **measure again**
+  (`judgeHeight`), once the page has rested for 800 ms (`RECHECK_DELAY`): a report that agrees with the
+  stored height meanwhile calls it off, so a frame reopened on a React design does not drop to its
+  device height for the moment before the page renders; if that check gives the stored height again, the disagreement was viewport-sized
+  content growing with the frame, and that height is **settled** for this page load. At most 5 rechecks
+  per load, so a page whose height never rests cannot keep the frame flickering. It is kept with the frame
+  (`pageHeight`, 200 to 20 000 px, and `pageVersion`, the saved version measured on: another version
+  forgets it); off for a srcdoc frame, which has no picker. A frame's **right edge** drags to any width
+  (240-2560 px; a separator, so Left / Right change it by 10 px, Shift 100 px). A new width forgets the
+  height measured at the old one, shows the frame at its device height and sends it `oide-canvas-frame`
+  again, so the picker measures again even when the page is just as tall there (it otherwise posts only
+  a changed height or viewport); heights posted while the edge is being dragged are not kept.
+  The **×** (or Remove frame) removes the frame at once, with **Undo** on the toast (10 s), which puts it
+  back where it was in the list (`restoreFrame`; refused, with the reason, if the canvas filled up
+  meanwhile). **Drag a label** to move its frame. An **empty canvas** offers **Add frame** and **Add
+  all pages** (the default layout).
+- **Saved version only**: the frames show the saved version, never unsaved edits. When there are any, a
+  line above the canvas names them, "Showing saved v3. 5 unsaved edits, 1 request for the agent and your
+  unsaved code changes aren't shown here.", with **Save** (the Viewer's Save, while it has something to
+  write: Code's entry edits first, else the Design panel's). The status line starts "Showing saved v3.".
 - **Layout kept per artifact** in UI state, never in the design's files: the frames (page, width,
   position) and the view (zoom, pan) in `localStorage` (`oide.design.canvas`, keyed by artifact id, the
   100 designs changed last, each parsed field by field on read), so it survives closing the design and
@@ -831,8 +866,16 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   (`frameRectToScreen`: `(frame.x + rect.x) × zoom + pan`), so a comment's form sits on the picked
   element at any zoom. A pin made there records its page and the frame's width. Space+drag still pans
   with a tool on. Check stays on Preview.
-- Telemetry: `design_canvas_opened` (`frames`, a count bucket; once each time the Canvas opens;
-  [telemetry.md](telemetry.md)).
+- **Inspect only**: Select on the Canvas inspects and measures but never edits. On each page load the
+  Canvas sends the frame `{ type: 'oide-canvas-frame', on: true }`, and the picker then draws no resize,
+  padding or gap handles, ignores drags of the selection, edits no text on double-click and takes none
+  of the edit keys (Ctrl/Cmd+Z, Ctrl/Cmd+S, Del, Ctrl/Cmd+D and the other Layers keys, F / T, arrow
+  nudges, Alt+1), so no change ever shows in a frame only to be lost. The status line and the Design
+  panel (its `note`) say "Inspect only on the Canvas. Open in Preview to edit.", the panel's Open in
+  Preview opening the active frame's page and width.
+- Telemetry: `design_canvas_opened` (`frames`, a count bucket; once each time the Canvas opens) and
+  `design_canvas_frame` (`action`: size, drag_width, full_height, duplicate, remove, undo_remove,
+  reset_layout, undo_reset; [telemetry.md](telemetry.md)).
 
 ### Variations
 
@@ -1243,11 +1286,23 @@ existing folder alone.
 Canvas: `canvasModel.test.ts` (a frame per page and size, a row per page; at most 12; zoom to fit puts
 every frame inside the viewport with the padding, never above 100%; only frames on screen or within the
 margin are mounted; a pick in a frame at 50% zoom lands on the clicked element, `screenToFrame` /
-`frameRectToScreen`; zoom around the pointer; stored layouts parsed field by field). `Canvas.test.tsx`
+`frameRectToScreen`; zoom around the pointer; stored layouts parsed field by field, Full height and the
+page height too; Full height within bounds; only a height measured at the device height is kept (a
+100vh page cannot run away); `judgeHeight` rechecks a disagreeing report, settles a confirmed one and
+stops after 5; heights of another version forgotten; resize forgets the old height; duplicate right of its row;
+a removed frame back in place; the wheel pans and zooms; zoom to frame). `artifact-picker.test.ts`: a
+Canvas frame inspects only (no handles, drags, in-place text or edit keys) and passes Ctrl+wheel, the
+zoom keys and its height on; it measures again on resize (with the new `vh`) and when asked; without the
+flag nothing is passed on. `Canvas.test.tsx`
 (three pages show six frames, each on its page's URL; a frame far off screen is paused, not mounted;
 the layout survives unmount and a fresh store read from localStorage; double-click opens Preview on that
 page and width; a comment picked in a frame at 50% places its form on the element and pins the page and
-width; with Select, Esc or a click on the empty canvas clears the selection and the next Esc turns Select
+width; Undo on the removal toast; an empty canvas's Add all pages and Reset layout; the frame menu's
+sizes, Custom width and Duplicate, and the right edge's arrow keys; Full height from the page's reported
+height, a measurement made inside the tall frame settled after one recheck, a page that grows after its first
+measurement (a React render, an image) measured again, at most 5 rechecks a load, a reopened React design kept at its height while it renders, a new width measured again (menu and edge),
+a height of another version forgotten; Undo after Reset layout; each picker told `oide-canvas-frame` and the panel's note; Ctrl+= / -, a frame's `oide-wheel`,
+Shift+2 and the arrows; the unsaved edits named with Save; with Select, Esc or a click on the empty canvas clears the selection and the next Esc turns Select
 off). `main-services.test.ts`: `artifacts.previewUrl` with a `page` (a file of the version only).
 
 Clearing and multiple selections: `artifact-picker.test.ts` (Esc with a selection posts `oide-deselected`
