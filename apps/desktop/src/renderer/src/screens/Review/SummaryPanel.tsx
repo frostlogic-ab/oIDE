@@ -27,6 +27,8 @@ import { VerificationSection } from './VerificationSection';
 import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE } from '../../components/PrLink';
+import { holdShowsChanges, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
+import { showMainChanges } from '../../lib/showChanges';
 
 /**
  * Auto-merge through the forge (ADR 0038): oIDE asked GitHub to merge this open PR once its checks
@@ -438,8 +440,25 @@ export function landingNoteText(mode: LandingMode, agent: Pick<AgentSummary, 've
 
 function LandingNote({ agent, base }: { agent: AgentSummary; base: string }) {
   const mode = useSettings((s) => (s.settings ? landingModeOf(s.settings, agent.projectId) : 'manual'));
+  const hold = useLandingHold(agent.projectId);
   const text = landingNoteText(mode, agent, base);
   if (!text) return null;
+  // Queued behind a hold of the project's merge queue: why it waits, not a bare "will merge".
+  if (mode === 'merge_main' && hold?.queued.includes(agent.id)) {
+    return (
+      <span className="text-[11.5px] text-warn leading-[1.45]" data-testid="landing-note">
+        {hold.line}
+        {holdShowsChanges(hold.reason) && (
+          <>
+            {' '}
+            <button type="button" className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[11.5px]" onClick={() => showMainChanges(agent.projectId)}>
+              Show changes
+            </button>
+          </>
+        )}
+      </span>
+    );
+  }
   return (
     <span className="text-[11.5px] text-ink-3 leading-[1.45]" data-testid="landing-note">
       {text}

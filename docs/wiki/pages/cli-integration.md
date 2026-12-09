@@ -45,6 +45,15 @@ Features are detected at startup from `claude --help` (`detectCli` → `CliInfo.
 `effort`, `mode:auto`, `forward-subagent-text`); controls whose feature is missing are hidden and
 `buildLaunch` drops the flag with a warning.
 
+`claude mcp list` is the one other CLI command oIDE runs outside an agent: New artifact checks the
+Figma connector with it before a Figma import starts an agent (ADR 0047 amendment, `listMcpServers`,
+`parseMcpList` and `figmaConnectorFrom` in agent-core `cli.ts`). Output recorded with 2.1.333
+(`tools/fake-claude/fixtures/mcp-list-2.1.333.txt`, trimmed): a "Checking MCP server health…" line,
+then one line per server, `<name>: <url or command>[ (HTTP)] - <mark> <status>` with marks `✔ Connected`,
+`! Needs authentication`, `- Not configured` and `✘ Failed to connect — <reason>`. Names keep their
+colons (`plugin:product-management:figma`, `claude.ai Figma`). It checks every server's health, so it
+takes seconds; main keeps the answer two minutes.
+
 ## stdin: user messages and control requests
 
 ```json
