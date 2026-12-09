@@ -242,6 +242,37 @@ export interface ArtifactCaptureInput {
   fullPage?: boolean;
 }
 
+/** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
+export interface PeerInfo {
+  agentId: string;
+  title: string;
+  /** The title of its linked board card, when it has one. */
+  cardTitle?: string;
+  /** Its status on the Wall (running, ready-for-review, …). */
+  status: string;
+  /**
+   * Its changed files against its base, uncommitted edits included: the ones the caller changes too
+   * first (`overlap`), then the rest, at most PEERS_LIMITS.files.
+   */
+  files: Array<{ path: string; overlap: boolean }>;
+  /** How many files it changes in all (more than `files.length` when the list was cut). */
+  total: number;
+  /** How many of all its files the caller changes too. */
+  overlapping: number;
+}
+
+/**
+ * Implemented in main (`services/peers.ts`): agents see what the other agents of their project are
+ * changing (ADR 0049). Read-only and cheap: changed file paths only, never diff contents, never
+ * another project. The notes live in the server, in memory, per agent.
+ */
+export interface PeersBackend {
+  /** True when the tool is offered to this agent: an ordinary agent in its own worktree. */
+  available(ctx: ArtifactContext): boolean;
+  /** The other live branch agents of the caller's project. `noted`: the caller gave a note (telemetry). */
+  list(ctx: ArtifactContext, opts: { noted: boolean }): Promise<PeerInfo[]>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -251,6 +282,8 @@ export interface OideMcpServerOptions {
   reviews?: ReviewsBackend;
   /** Screenshots of the agent's dev server (ADR 0041): `capture_page`, and `evidence` on submit_for_review. Desktop only. */
   capture?: CaptureBackend;
+  /** What the other agents of the caller's project are changing (ADR 0049): `peers`. */
+  peers?: PeersBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

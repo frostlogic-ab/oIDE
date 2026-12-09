@@ -7,7 +7,7 @@ import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
-import { PrFixHeldNote, SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
+import { BaseConflictNote, PrFixHeldNote, SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
 import { useSettings } from '../../stores/settings';
 
 afterEach(cleanup);
@@ -421,5 +421,24 @@ describe('SummaryPanel: a conflicting PR whose fix oIDE could not send (Autopilo
       expect(container.innerHTML).toBe('');
       cleanup();
     }
+  });
+});
+
+describe('SummaryPanel: conflicts with main oIDE could not send yet (work that lands on its own)', () => {
+  const bc = { target: 'origin/main', targetSha: 'b'.repeat(40), files: ['src/a.ts'], binary: [], submodules: [], at: 1 };
+  const agentOf = (extra: Partial<AgentSummary>) => ({ id: 'a1', title: 'Fix login', status: 'ready-for-review', ...extra }) as AgentSummary;
+
+  it('says why, and that oIDE tries again or that it is over to the person', () => {
+    render(<BaseConflictNote agent={agentOf({ baseConflict: { ...bc, held: { reason: 'rate_limit', tries: 1, since: 1 } } })} />);
+    expect(screen.getByTestId('base-conflict-held').textContent).toBe(' oIDE could not send Fix login its conflicts with main: its account is rate-limited. oIDE tries again on the next round.');
+    cleanup();
+    render(<BaseConflictNote agent={agentOf({ baseConflict: { ...bc, held: { reason: 'gate', tries: 3, gaveUp: true, since: 1 } } })} />);
+    expect(screen.getByTestId('base-conflict-held').textContent).toContain('the verification gate is still working on it. It tried 3 times on this commit; over to you (Ask to resolve).');
+  });
+
+  it('nothing more when the send was not held', () => {
+    render(<BaseConflictNote agent={agentOf({ baseConflict: bc })} />);
+    expect(screen.getByTestId('base-conflict-note')).toBeTruthy();
+    expect(screen.queryByTestId('base-conflict-held')).toBeNull();
   });
 });

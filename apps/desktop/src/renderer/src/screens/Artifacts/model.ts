@@ -124,6 +124,34 @@ export function versionShortLabel(v: Pick<ArtifactVersion, 'version' | 'author'>
   return `v${v.version} · ${who}`;
 }
 
+/** The saved version one step older (-1) or newer (1) than `version`; undefined past either end or for an unknown one. */
+export function adjacentVersion(versions: readonly Pick<ArtifactVersion, 'version'>[], version: number, dir: 1 | -1): number | undefined {
+  const sorted = versions.map((v) => v.version).sort((a, b) => a - b);
+  const i = sorted.indexOf(version);
+  return i < 0 ? undefined : sorted[i + dir];
+}
+
+/** A side of Compare: a saved version, or the unsaved draft. */
+type Side = number | 'draft';
+
+/**
+ * Compare's ‹ › (and , / .): both saved sides one version older or newer, a draft side staying as it
+ * is. Null when a saved side is already at that end, or there is no saved side to move.
+ */
+export function stepCompareSides(sides: { from: Side; to: Side }, versions: readonly Pick<ArtifactVersion, 'version'>[], dir: 1 | -1): { from: Side; to: Side } | null {
+  if (sides.from === 'draft' && sides.to === 'draft') return null;
+  const move = (s: Side): Side | undefined => (s === 'draft' ? s : adjacentVersion(versions, s, dir));
+  const from = move(sides.from);
+  const to = move(sides.to);
+  return from === undefined || to === undefined ? null : { from, to };
+}
+
+/** Compare's Restore: the side that is a past saved version (From first, as From is usually the older one). */
+export function restorableSide(sides: { from: Side; to: Side }, latest: number): number | undefined {
+  for (const s of [sides.from, sides.to]) if (s !== 'draft' && s !== latest) return s;
+  return undefined;
+}
+
 const CLAUDE_HOSTS = ['claude.ai', 'claude.site'];
 
 /**

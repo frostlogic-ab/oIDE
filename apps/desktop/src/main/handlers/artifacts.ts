@@ -10,6 +10,7 @@ import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
 import { closedCards } from '../services/board-follow.js';
 import { liveOnCard } from '../services/card-changes.js';
+import { designChangesCommand } from '../services/design-changes.js';
 import { designAssets, designSourceInfo, runDesignEdits } from '../services/design-edits.js';
 import { designRulesInfo, isMarkdownPath, writeDesignRules } from '../services/design-rules.js';
 import { listCheckoutFiles } from '../services/file-search.js';
@@ -157,6 +158,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   router.register('artifacts.restore', ({ id, version, baseVersion }) => wrap(a.restore(id, version, { author: 'user', ...(baseVersion !== undefined ? { baseVersion } : {}) })));
   router.register('artifacts.readVersion', async ({ id, version }) => ({ content: await wrap(a.readVersion(id, version)) }));
+  // What changed in a design between two versions (screen-artifacts.md › History › What changed).
+  router.register('artifacts.designChanges', (input) => designChangesCommand(a, input));
   // A file import must be a file the user picked with dialog.pickFile or dropped (never an arbitrary
   // renderer path). Main never fetches the link: claude.ai has no public content API, oIDE never uses
   // the user's claude.ai sign-in or a Figma token, so pasted content comes from the user; a link alone goes through

@@ -1841,6 +1841,25 @@ describe('VerificationService: conflicts with main as a gated round (keep branch
     expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1 });
   });
 
+  it('conflictRoundWhy says why a send was held, so GitService can try a reason that clears again (ADR 0038 amendment 2026-12-09)', async () => {
+    const send = vi.fn(async () => {});
+    const mark = { target: 'main', targetSha: 'c'.repeat(40), files: [], sentAt: 1 };
+    expect(await harness({ verification: { checks: false, reviewer: false } }).svc.conflictRoundWhy('a1', send)).toBe('off');
+    expect(await harness({ trusted: false }).svc.conflictRoundWhy('a1', send)).toBe('off');
+    expect(await harness({ accountLimited: true }).svc.conflictRoundWhy('a1', send)).toBe('rate_limit');
+    expect(await harness({ agent: { status: 'rate-limited' } }).svc.conflictRoundWhy('a1', send)).toBe('rate_limit');
+    expect(await harness({ agent: { status: 'running' } }).svc.conflictRoundWhy('a1', send)).toBe('status');
+    expect(await harness({ agent: { mergeConflict: mark } }).svc.conflictRoundWhy('a1', send)).toBe('conflict_mark');
+    expect(await harness({ agent: { budget: { tokens: 10, workingMs: 0, maxTokens: 5, maxMs: 1000, budgets: 1, over: { kind: 'tokens', at: 1 } } } as Partial<AgentSummary> }).svc.conflictRoundWhy('a1', send)).toBe('budget');
+    expect(await harness({ agent: { resumeBlocked: 'Its session is gone.' } }).svc.conflictRoundWhy('a1', send)).toBe('resume_blocked');
+    const busy = harness({ checks: FAILED });
+    await busy.submit();
+    expect(await busy.svc.conflictRoundWhy('a1', send)).toBe('gate');
+    expect(send).not.toHaveBeenCalled();
+    expect(await harness({ agent: { verification: VERIFIED } }).svc.conflictRoundWhy('a1', async () => Promise.reject(new Error('gone')))).toBe('send_failed');
+    expect(await harness({ agent: { verification: VERIFIED } }).svc.conflictRoundWhy('a1', send)).toBe(true);
+  });
+
   it('a send that fails leaves the Verified state as it was', async () => {
     const h = harness({ agent: { verification: VERIFIED } });
     expect(await h.svc.conflictRound('a1', async () => Promise.reject(new Error('gone')))).toBe(false);

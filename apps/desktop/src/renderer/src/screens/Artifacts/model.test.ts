@@ -8,6 +8,9 @@ import {
 } from '@oide/protocol';
 import {
   activeRetrieval,
+  adjacentVersion,
+  restorableSide,
+  stepCompareSides,
   designFromWhiteboardTitle,
   hasReference,
   referenceBrief,
@@ -957,5 +960,33 @@ describe('styles and variables', () => {
     expect(variablesForColour(s, 'rgb(1, 2, 3)')).toEqual([]);
     expect(textStyleFor(s, { fontFamily: 'Inter, sans-serif', fontSize: '24px', fontWeight: '700', lineHeight: '32px' })).toMatchObject({ size: '24px', weight: '700' });
     expect(textStyleFor(s, { fontFamily: 'Inter, sans-serif', fontSize: '24px', fontWeight: '400', lineHeight: '32px' })).toBeUndefined();
+  });
+});
+
+describe('History and Compare stepping', () => {
+  // Newest first, as artifacts.get lists them; v3 was pruned.
+  const versions = [{ version: 5 }, { version: 4 }, { version: 2 }, { version: 1 }];
+
+  it('adjacentVersion steps over gaps and stops at either end', () => {
+    expect(adjacentVersion(versions, 4, -1)).toBe(2);
+    expect(adjacentVersion(versions, 2, 1)).toBe(4);
+    expect(adjacentVersion(versions, 5, 1)).toBeUndefined();
+    expect(adjacentVersion(versions, 1, -1)).toBeUndefined();
+    expect(adjacentVersion(versions, 3, 1)).toBeUndefined();
+  });
+
+  it('stepCompareSides moves both saved sides, keeps a draft side, and refuses past an end', () => {
+    expect(stepCompareSides({ from: 2, to: 4 }, versions, 1)).toEqual({ from: 4, to: 5 });
+    expect(stepCompareSides({ from: 4, to: 2 }, versions, -1)).toEqual({ from: 2, to: 1 });
+    expect(stepCompareSides({ from: 4, to: 5 }, versions, 1)).toBeNull();
+    expect(stepCompareSides({ from: 4, to: 'draft' }, versions, -1)).toEqual({ from: 2, to: 'draft' });
+    expect(stepCompareSides({ from: 'draft', to: 'draft' }, versions, -1)).toBeNull();
+  });
+
+  it('restorableSide is the past saved side, From first', () => {
+    expect(restorableSide({ from: 2, to: 5 }, 5)).toBe(2);
+    expect(restorableSide({ from: 5, to: 2 }, 5)).toBe(2);
+    expect(restorableSide({ from: 1, to: 2 }, 5)).toBe(1);
+    expect(restorableSide({ from: 5, to: 'draft' }, 5)).toBeUndefined();
   });
 });

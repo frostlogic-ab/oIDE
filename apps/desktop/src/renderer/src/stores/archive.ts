@@ -236,7 +236,7 @@ async function endConversation(agent: AgentSummary): Promise<AgentSummary> {
 }
 
 /**
- * The artifact Agent panel's End conversation (a tab's menu): the conversation ends and goes to the
+ * The artifact Agent panel's End conversation (the × on a tab, or a middle click): the conversation ends and goes to the
  * artifact's History; the artifact's other conversations keep going. Undo brings it back as a live tab.
  */
 export async function endArtifactConversation(agent: AgentSummary): Promise<boolean> {

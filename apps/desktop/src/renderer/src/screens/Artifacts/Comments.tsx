@@ -3,12 +3,16 @@
  * of the preview and writes what should change there. Each comment becomes a numbered pin
  * (feedbackStore.ts) that the Agent panel's Feedback tray sends to the artifact agent. Select (designs
  * only): click an element to inspect it in the Design panel (DesignPanel.tsx). The two tools are one
- * switch, Select (V) | Comment (C): at most one is on, and Esc leaves either.
+ * switch, Select (V) | Comment (C): at most one is on. Esc leaves either, except that with a
+ * selection the first Esc clears it (Select stays on, the Design panel shows Styles) and the next
+ * one leaves Select; a click on the empty page clears it too.
  *
  * - Design: the preview is the user's or an agent's page in a sandboxed, opaque-origin frame. Every
  *   HTML page main serves loads a picker script. The screen tells the frame the pick mode and the
  *   pins of its page (`oide-pick-mode`, `oide-pins`); the frame answers with `oide-picked` (selector,
- *   tag, text, page, rect), `oide-pick-cancel` (Esc) and `oide-picker-ready` (each load, so mode and
+ *   tag, text, page, rect), `oide-pick-cancel` (Esc with nothing selected), `oide-deselected` (Esc
+ *   with a selection, a click on the empty page, or the screen's `oide-select-clear`) and
+ *   `oide-picker-ready` (each load, so mode and
  *   pins are sent again). Select sends `oide-select-mode` and `oide-select-nav` (breadcrumb, keys); the
  *   frame answers with `oide-selected`, `oide-measure` / `oide-measure-end` (Alt) and `oide-tool` (V, C
  *   pressed in the frame). A message counts only when it comes from that frame's window and parses
@@ -18,7 +22,9 @@
  *   The same frame runs the design checks (Preview › Check, DesignCheck.tsx): `oide-check` with an
  *   id, answered by `oide-check-result` for that id; `oide-highlight` outlines a finding's element.
  *   The Design panel's Styles (DesignStyles.tsx) sends `oide-set-vars` to show variable edits live,
- *   again after every `oide-picker-ready` (another page) until they are saved or discarded.
+ *   again after every `oide-picker-ready` (another page) until they are saved or discarded. They are
+ *   kept in draftStore.ts (`designVars`), so Select off, a selection or leaving the view keeps them
+ *   (live in the frame, Unsaved in the header); the Design panel's footer shows them whatever is selected.
  *   Its direct edits (useDesignEditing.ts) send `oide-apply-style` the same way; the frame answers
  *   `oide-text-edited` (text edited in place), `oide-history` (Ctrl/Cmd+Z) and `oide-save` (Ctrl/Cmd+S).
  *   The Layers panel (LayersPanel.tsx, useLayers.ts) sits left of the frame while open: it sends
@@ -38,9 +44,10 @@ import { useKeymapScope } from '../../lib/useKeymap';
 import { toast } from '../../stores/ui';
 import { DesignPanel, type SelectNav } from './DesignPanel';
 import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } from './DesignStyles';
+import { discardDesignDrafts } from './designDrafts';
 import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
-import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, type FeedbackPin, type FrameFit } from './model';
+import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, validVariableValue, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 import { useDesignEditing, type InsertOptions } from './useDesignEditing';
@@ -264,6 +271,8 @@ function useDesignAssetList(id: string, version: number, on: boolean): DesignAss
   return got?.key === key ? got.assets : null;
 }
 
+const NO_VARS: VariableEdits = {};
+
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
 
@@ -297,14 +306,29 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const commenting = tool === 'comment';
   const selecting = tool === 'select' && pickable;
   useEffect(() => onPickable(pickable), [pickable, onPickable]);
-  useStopOnEscape(tool !== null, () => onTool(null));
+  // Esc outside the frame: with a selection, it clears it (Select stays on); else the tool goes off.
+  const hasSelection = useRef(false);
+  hasSelection.current = selecting && !!selection;
+  useStopOnEscape(tool !== null, () => {
+    if (hasSelection.current) clearSelection();
+    else onTool(null);
+  });
 
-  // Styles (the Design panel with nothing selected): the saved files, scanned; variable edits kept
-  // while the preview is open, and shown live in the frame (sent again on each page it loads).
+  // Styles (the Design panel with nothing selected): the saved files, scanned; variable edits kept in
+  // draftStore.ts until saved or discarded, and shown live in the frame (sent again on each page it loads).
   const styleFiles = useDesignStyleFiles(meta, saved, selecting);
   const styles = useMemo(() => (styleFiles.files ? scanDesignStyles(styleFiles.files) : null), [styleFiles.files]);
   const rules = useRulesColours(meta, selecting);
-  const [edits, setEdits] = useState<VariableEdits>({});
+  const varDraft = useArtifactDrafts((s) => s.designVars[meta.id]);
+  const edits = varDraft?.edits ?? NO_VARS;
+  const setEdits = useCallback(
+    (next: VariableEdits) => {
+      const cur = useArtifactDrafts.getState().designVars[meta.id];
+      useArtifactDrafts.getState().setDesignVars(meta.id, { baseVersion: cur?.baseVersion ?? saved.version, edits: next });
+    },
+    [meta.id, saved.version],
+  );
+  /** The values the frame shows now: each edit's last valid value (an invalid one keeps the one before). */
   const liveVars = useRef<Record<string, string>>({});
 
   const [check, setCheck] = useState<CheckState | null>(null);
@@ -371,7 +395,16 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const canvasRef = useRef(canvas);
   canvasRef.current = canvas;
   // Layers panel: the page's tree, selected and restructured with the Select tool and the direct edits.
-  const deselect = useCallback(() => setSelection(null), []);
+  const deselect = useCallback(() => {
+    setSelection(null);
+    setMeasure(null);
+    canvasRef.current.reset();
+  }, []);
+  /** Clear the selection (one element or several) and keep Select on: Esc outside the frame. */
+  const clearSelection = useCallback(() => {
+    post({ type: 'oide-select-clear' });
+    deselect();
+  }, [post, deselect]);
   const layers = useLayers({ open: layersOpen && pickable, onOpen: onLayersOpen, pickable, post, selection, multi: canvas.multi, onDeselect: deselect, page, map: sourceMap, design, tool, onTool });
   const layersRef = useRef(layers);
   layersRef.current = layers;
@@ -453,6 +486,11 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
+      } else if (m.type === 'oide-deselected') {
+        // Esc with a selection, or a click on the empty page: nothing selected, Select stays on.
+        setSelection(null);
+        setMeasure(null);
+        canvasRef.current.reset();
       } else if (m.type === 'oide-tool') {
         if (now) onTool(m.tool);
       } else if (m.type === 'oide-selected') {
@@ -546,28 +584,21 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   }, [check]);
   // Leaving the preview mid-check frees the toolbar's Check button.
   useEffect(() => () => onChecking?.(false), [onChecking]);
-  const setLive = useCallback(
-    (vars: Record<string, string | null>) => {
-      const next = { ...liveVars.current };
-      for (const [name, value] of Object.entries(vars)) {
-        if (value === null) delete next[name];
-        else next[name] = value;
-      }
-      liveVars.current = next;
-      post({ type: 'oide-set-vars', vars: Object.entries(vars).map(([name, value]) => ({ name, value })) });
-    },
-    [post],
-  );
-  // Select off (Esc, the toggle, Comment): the Design panel and its Save / Discard bar go, so unsaved
-  // variable edits go too, and the frame shows the saved version again.
+  // The variable edits, live in the frame: a valid value at once, an invalid one keeps the one before,
+  // and one no longer pending (saved, discarded) goes back to the page's own.
   useEffect(() => {
-    if (selecting) return;
-    const names = Object.keys(liveVars.current);
-    if (!names.length) return;
-    setLive(Object.fromEntries(names.map((n) => [n, null])));
-    setEdits({});
-    toast('Discarded the unsaved variable changes.', 'info');
-  }, [selecting, setLive]);
+    const prev = liveVars.current;
+    const next: Record<string, string> = {};
+    for (const [name, raw] of Object.entries(edits)) {
+      if (validVariableValue(raw) === null) next[name] = raw.trim();
+      else if (prev[name] !== undefined) next[name] = prev[name]!;
+    }
+    const changes = [...Object.entries(next).filter(([n, v]) => prev[n] !== v).map(([name, value]) => ({ name, value: value as string | null })), ...Object.keys(prev).filter((n) => !(n in next)).map((name) => ({ name, value: null }))];
+    liveVars.current = next;
+    if (changes.length) post({ type: 'oide-set-vars', vars: changes });
+  }, [edits, post]);
+  const varCount = Object.keys(edits).length;
+  const varInvalid = Object.values(edits).filter((v) => validVariableValue(v) !== null).length;
   const highlight = useCallback((selector: string | null) => post({ type: 'oide-highlight', selector: selector?.slice(0, 500) ?? null }), [post]);
   const addFindings = (indexes: readonly number[]) => {
     if (check?.status !== 'done') return;
@@ -671,6 +702,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
             ? 'Click an element to inspect and edit it; drag its handles to resize it or change its padding and gaps, drag it to reorder; Shift+click selects several; double-click text to change it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
             : drafting && pickable
               ? 'Previewing your unsaved changes.'
+              : (design.pending || varCount) && pickable
+                ? 'Showing your unsaved Design panel edits. Select (V) lists them; Save writes them.'
               : dirty
                 ? `Showing v${saved.version}. Save to refresh the preview.`
               : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
@@ -693,11 +726,23 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
             rules={rules}
             edits={edits}
             onEdits={setEdits}
-            onLive={setLive}
             onSaved={(next) => onStylesSaved?.(next)}
             blocked={dirty ? 'Save or discard your changes in Code first.' : design.pending ? 'Save or discard your Design panel edits first.' : undefined}
           />
         }
+        {...(varCount
+          ? {
+              vars: {
+                count: varCount,
+                invalid: varInvalid,
+                saving: savingEdits ?? false,
+                alsoSaves: design.edit.pending.save,
+                ...(dirty ? { blocked: 'Save or discard your changes in Code first.' } : {}),
+                onSave: () => onSaveEdits?.(),
+                onDiscard: () => discardDesignDrafts(meta.id, { vars: true }),
+              },
+            }
+          : {})}
       />
     )}
     </div>
