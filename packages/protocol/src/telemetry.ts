@@ -1176,10 +1176,10 @@ export const TELEMETRY_EVENTS = {
   design_edit: def({
     from: 'renderer',
     question:
-      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded or sent to the agent as a request (an element the source map can't edit)? Never the values, the elements or the design.",
+      "Do people edit designs by hand in the Design panel (text, fill, type, spacing, size, radius, auto layout, a React design's Tailwind class chips), which sections do they use, and do the edits get saved, discarded (and brought back with Undo discard), taken back one by one from the pending list, refused by Save, or sent to the agent as a request (an element the source map can't edit), at once or queued in Feedback? Never the values, the elements or the design.",
     props: z.object({
       section: z.enum(['text', 'fill', 'stroke', 'radius', 'size', 'spacing', 'layout', 'effects', 'opacity', 'classes', 'layers', 'insert']),
-      outcome: z.enum(['saved', 'discarded', 'via_agent']),
+      outcome: z.enum(['saved', 'discarded', 'via_agent', 'queued', 'restored', 'reverted', 'refused']),
       count: CountBucket,
     }),
   }),

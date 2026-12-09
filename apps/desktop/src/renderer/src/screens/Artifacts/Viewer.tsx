@@ -16,7 +16,9 @@
  * design's Styles (DesignStyles.tsx), whose Save writes a version the editor takes as its own. Esc
  * leaves either. With Select, the Design panel's fields edit an HTML design directly
  * (useDesignEditing.ts): the edits are pending like Code's (Unsaved, Save / Ctrl+S, Keep as draft, the
- * conflict banner) and Save writes them through `artifacts.applyDesignEdits`; Code is read-only meanwhile.
+ * conflict banner) and Save writes them through `artifacts.applyDesignEdits`, then the Styles tab's
+ * variable edits (designDrafts.ts); Code is read-only meanwhile, its notice offering Save, Discard
+ * (with Undo discard) and Show in Design panel. An edit Save cannot write stays as a request for the agent.
  *
  * Save writes a new numbered version (`artifacts.save` with `baseVersion`; `artifacts.writeFiles`
  * for an artifact of several files). When an agent saves while the artifact is open
@@ -52,8 +54,9 @@ import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Co
 import { designExportItems, downloadExport, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
-import { hasDesignEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
+import { hasDesignEdits, hasVariableEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
 import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
+import { discardDesignDrafts, saveVariableEdits } from './designDrafts';
 import { keepDesignEdits } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, usePreviewSize, type ContentView } from './feedbackStore';
@@ -246,16 +249,18 @@ export function Viewer({
     if (dirty && baseline !== null) drafts.set(meta.id, { baseVersion: base.version, baseContent: base.content, baseline, entry: draftEntry.current, draft });
     else drafts.clear(meta.id);
   }, [dirty, baseline, draft, base, meta.id]);
-  // Design panel edits kept from an earlier visit, made on a version the artifact has moved on from:
-  // the conflict banner asks Keep mine or Use theirs (the frame shows the current version meanwhile).
+  // Design panel edits kept from an earlier visit, or brought back by Undo discard, made on a version
+  // the artifact has moved on from: the conflict banner asks Keep mine or Use theirs (the frame shows
+  // the current version meanwhile).
+  const restores = useArtifactDrafts((s) => s.restores[meta.id] ?? 0);
   useEffect(() => {
     const d = useArtifactDrafts.getState().design[meta.id];
-    if (d && hasDesignEdits(useArtifactDrafts.getState(), meta.id) && d.baseVersion < meta.version) {
-      setConflict({ version: meta.version, content: detail.content, author: authorOf(meta.version) });
+    if (d && d.steps.some((st) => st.edits.some((e) => e.writable)) && d.baseVersion < meta.version) {
+      setConflict((c) => c ?? { version: meta.version, content: detail.content, author: authorOf(meta.version) });
     }
-    // On open only.
+    // On open, and after each Undo discard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [restores]);
   const retrieval = useRetrieval(meta, onMeta);
   // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions.
   const planBuild = usePlanBuild(meta);
@@ -376,20 +381,38 @@ export function Viewer({
   const savingNow = useRef(false);
   /**
    * Save the Design panel's edits: one version through `artifacts.applyDesignEdits` (on top of the
-   * conflict's version when one is open: Keep mine). Edits main refused (their element moved) are
-   * named and dropped; requests for the agent stay, and so do edits main refused as code
-   * (`expression`: a React text or className written as JavaScript), now as requests.
+   * conflict's version when one is open: Keep mine), then the variable edits as another. Edits main
+   * refused are never dropped: they stay as requests for the agent, with why (an element written as
+   * code, one that moved, …), named in a toast and listed in the Design panel.
    */
   const saveDesign = async () => {
-    const d = useArtifactDrafts.getState().design[meta.id];
-    if (!d || savingNow.current) return;
-    const pairs = splitEdits(d.steps)
-      .save.map((e) => [e, toDesignEdits([e])[0]] as const)
-      .filter((p): p is readonly [PendingEdit, NonNullable<(typeof p)[1]>] => !!p[1]);
-    if (!pairs.length) return;
+    if (savingNow.current) return;
     savingNow.current = true;
     setSavingDesign(true);
     setError(null);
+    try {
+      if (!(await writeDesignEdits())) return;
+      if (!hasVariableEdits(useArtifactDrafts.getState(), meta.id)) return;
+      const r = await saveVariableEdits(meta);
+      if (r.status === 'saved') {
+        stylesSaved(r.meta);
+        // Keep mine with only variable edits: they are on top now.
+        if (!hasDesignEdits(useArtifactDrafts.getState(), meta.id)) setConflict(null);
+      }
+      else if (r.status === 'error') setError(r.error);
+    } finally {
+      savingNow.current = false;
+      setSavingDesign(false);
+    }
+  };
+  /** The field, Layers and Insert edits as one version; false when it failed (a conflict, an error). */
+  const writeDesignEdits = async (): Promise<boolean> => {
+    const d = useArtifactDrafts.getState().design[meta.id];
+    if (!d) return true;
+    const pairs = splitEdits(d.steps)
+      .save.map((e) => [e, toDesignEdits([e])[0]] as const)
+      .filter((p): p is readonly [PendingEdit, NonNullable<(typeof p)[1]>] => !!p[1]);
+    if (!pairs.length) return true;
     const over = conflict;
     try {
       // New images (Insert › Image, Replace) go with the edits that name them.
@@ -398,14 +421,23 @@ export function Viewer({
       const refused = new Set(r.refused.map((x) => x.index));
       keepDesignEdits(meta.id, (e) => !e.writable, r.meta?.version);
       trackDesignEdit('saved', sectionCounts(pairs.filter((_, i) => !refused.has(i)).map((p) => p[0])));
-      // Text or classes written as code (`{title}`, `className={cx(…)}`) stay as requests for the agent.
-      const toAsk = r.refused.filter((x) => x.reason === 'expression').map((x) => ({ ...pairs[x.index]![0], writable: false }));
-      if (toAsk.length) useArtifactDrafts.getState().pushDesign(meta.id, r.meta?.version ?? d.baseVersion, { edits: toAsk });
-      const dropped = r.refused.filter((x) => x.reason !== 'expression');
-      if (toAsk.length) toast(`${toAsk.length === 1 ? 'One change is' : `${toAsk.length} changes are`} written as code in the design: use Ask the agent to make ${toAsk.length === 1 ? 'it' : 'them'}.`, 'info');
-      if (dropped.length) {
-        const names = dropped.map((x) => refusedLabel(pairs[x.index]![0], x.reason));
-        toast(`${names.length === 1 ? 'One change was' : `${names.length} changes were`} not saved and dropped: ${names.slice(0, 3).join('; ')}${names.length > 3 ? '…' : ''}`, 'warning');
+      // Never dropped: what main could not write stays as a request for the agent, with why. Text or
+      // classes written as code keep their source (the element is still there); the others go by
+      // their selector, since their source no longer points where it did.
+      const toAsk = r.refused.map((x): PendingEdit => {
+        const { src, ...rest } = pairs[x.index]![0];
+        return { ...rest, ...(x.reason === 'expression' && src ? { src } : {}), writable: false, refused: x.reason };
+      });
+      if (toAsk.length) {
+        useArtifactDrafts.getState().pushDesign(meta.id, r.meta?.version ?? d.baseVersion, { edits: toAsk });
+        trackDesignEdit('refused', sectionCounts(toAsk));
+      }
+      const code = r.refused.filter((x) => x.reason === 'expression');
+      const other = r.refused.filter((x) => x.reason !== 'expression');
+      if (code.length && !other.length) toast(`${code.length === 1 ? 'One change is' : `${code.length} changes are`} written as code in the design: use Ask the agent to make ${code.length === 1 ? 'it' : 'them'}.`, 'info');
+      else if (toAsk.length) {
+        const names = toAsk.map((e, i) => refusedLabel(e, r.refused[i]!.reason));
+        toast(`${names.length === 1 ? "One change couldn't" : `${names.length} changes couldn't`} be saved: ${names.slice(0, 3).join('; ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}. ${names.length === 1 ? 'It stays' : 'They stay'} in the Design panel as ${names.length === 1 ? 'a request' : 'requests'} for the agent.`, 'warning');
       }
       if (r.meta) {
         own.current.add(r.meta.version);
@@ -414,6 +446,7 @@ export function Viewer({
         onSaved(fresh.meta, fresh.content);
         toast(`Saved ${meta.title} as v${r.meta.version}`, 'success');
       }
+      return true;
     } catch (err) {
       if (ipcErrorCode(err) === 'conflict') {
         try {
@@ -423,18 +456,22 @@ export function Viewer({
           setError(ipcErrorMessage(err));
         }
       } else setError(ipcErrorMessage(err));
-    } finally {
-      savingNow.current = false;
-      setSavingDesign(false);
+      return false;
     }
   };
-  /** Use theirs / Discard: the Design panel's pending edits go (requests for the agent too). */
+  /** The close dialog's Discard: the Design panel's pending edits go (requests and variable edits too). */
   const dropDesign = () => {
     const d = useArtifactDrafts.getState().design[meta.id];
+    useArtifactDrafts.getState().setDesignVars(meta.id, null);
     if (!d) return;
     const { save: pending, ask } = splitEdits(d.steps);
     useArtifactDrafts.getState().setDesign(meta.id, null);
     trackDesignEdit('discarded', sectionCounts([...pending, ...ask]));
+  };
+  /** The read-only Code notice's Show in Design panel: the Preview with Select on. */
+  const showDesignPanel = () => {
+    setMode('preview');
+    setTool('select');
   };
   const save = async () => {
     if (!dirty && designDirty) return saveDesign();
@@ -772,7 +809,9 @@ export function Viewer({
             size={28}
             variant="ghost"
             onClick={() => {
-              dropDesign();
+              // Field edits were made on the older version: they go, with Undo discard (which brings
+              // this banner back). Variable edits stay: Save writes them on whatever version is newest.
+              discardDesignDrafts(meta.id, { design: true });
               loadOther(conflict, false);
             }}
           >
@@ -927,9 +966,18 @@ export function Viewer({
           {view === 'edit' && kind !== 'whiteboard' && (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
               {designDirty && (
-                <p role="note" className="m-0 mb-2 text-[12px] text-ink-3">
-                  The code is read-only while the Design panel has unsaved edits: save or discard them first.
-                </p>
+                <div role="note" aria-label="Design panel edits" className="mb-2 flex items-center gap-1.5 flex-wrap text-[12px] text-ink-3">
+                  <span className="flex-1 min-w-[200px]">The code is read-only while the Design panel has unsaved edits: save or discard them first.</span>
+                  <Button size={28} variant="ghost" onClick={showDesignPanel}>
+                    Show in Design panel
+                  </Button>
+                  <Button size={28} variant="ghost" disabled={savingDesign} onClick={() => discardDesignDrafts(meta.id, { design: true, vars: true })} aria-label="Discard the Design panel edits">
+                    Discard
+                  </Button>
+                  <Button size={28} variant="primary" disabled={savingDesign || !!conflict} onClick={() => void save()} aria-label="Save the Design panel edits" title={conflict ? 'Choose Keep mine or Use theirs above first.' : undefined}>
+                    {savingDesign ? 'Saving…' : 'Save'}
+                  </Button>
+                </div>
               )}
               <SourceEditor
                 value={draft}

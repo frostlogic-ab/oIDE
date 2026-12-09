@@ -435,13 +435,29 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
 - **Dirty like Code**: pending edits show **Unsaved changes**, make **Save** / Ctrl/Cmd+S (also inside
   the frame: `oide-save`) write them, survive leaving the screen (Keep as draft; the grid card shows
   Unsaved and the screen reopens on it), and the close dialog's Discard drops them. Code is read-only
-  while they wait; the fields are read-only (with the reason) while Code has unsaved edits, since the
+  while they wait, and its notice has **Save**, **Discard** (with Undo discard) and **Show in Design
+  panel** (Preview with Select on); the fields are read-only (with the reason) while Code has unsaved edits, since the
   frame then shows the draft, whose offsets are not the saved file's. Save calls
   `artifacts.applyDesignEdits { id, baseVersion, edits }` ([artifacts.md](artifacts.md#direct-edits)):
-  one version, noted "Edited in the Design panel: N changes"; an edit main refuses (its element moved)
-  is named in a toast and dropped. When someone else saves meanwhile, the conflict banner appears (for
+  one version, noted "Edited in the Design panel: N changes", then the [variable edits](#styles-and-variables)
+  as another. An edit main refuses is never dropped: it stays as a request for the agent with why
+  (`refused`: its element moved, its file is gone, it is written as code, …), every one named in a
+  toast and listed in the panel; one whose element moved is then named by its selector. When someone else saves meanwhile, the conflict banner appears (for
   Design panel edits any new version is one): **Keep mine** writes the edits on the version they were
   made on over the new one (`over`), **Use theirs** drops them.
+- **The pending bar** (`DesignPanel.tsx` `PendingBar`): its summary names both kinds, "3 to save · 2
+  for the agent", and opens the list of pending changes grouped by element (`editGroups`), in the
+  words of the agent request (`editWords`), each marked *to save* or *for the agent* (and *Not saved:
+  why* after a refusal). Clicking an element selects it in the frame (`oide-select-node` by its
+  source; one without a source is outlined with `oide-highlight`; one on another page says so); ×
+  takes one change back (`withoutEdit`: a property with its earlier values; an inserted, duplicated
+  or grouped element with the edits of it), the frame showing the page's own value again (a structural
+  one reloads the page). **Discard** puts the frame back and drops every pending change, requests
+  included, with a toast whose **Undo discard** brings them back (`designDrafts.ts`
+  `discardDesignDrafts`: the page loads again and plays them; edits made since stay after them).
+  Brought back on a version saved over since, they wait on the conflict banner (Keep mine / Use theirs).
+  The banner's **Use theirs** drops the field edits the same way (with Undo discard) and keeps the
+  variable edits, which Save writes on whatever version is newest.
 - **React designs** (references `App.jsx:12:5`, the JSX element's `<`): main writes Tailwind classes
   when the element's `className` is a string (or it has none in a design that writes Tailwind classes)
   and the value has a utility: the unprefixed class of that group is replaced (`md:text-xl`,
@@ -461,11 +477,18 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   kept after Save, with a toast, for Ask the agent).
 - **Ask the agent**: an element the source map cannot edit (no `data-oide-src`: made by a script, a
   page over 2 MB) keeps the fields usable; a note says so, and its changes are
-  requests, shown live by selector but not saved. **Ask the agent (N)** sends them to the selected
-  conversation (or starts one) as one line per element: "On index.html › `main > h2`: set font-size
-  32px, color #1E2430" (class chips: "add the class `md:text-xl`").
+  requests, shown live by selector but not saved. **Ask the agent (N)** first shows the request
+  (`AskAgentForm.tsx`), editable, one line per element: "On index.html › `main > h2`: set font-size
+  32px, color #1E2430" (class chips: "add the class `md:text-xl`"), and says where it goes; **Send**
+  sends it to the selected conversation (or starts one), **Add to Feedback** puts it in the Agent
+  panel's Feedback tray to send with the comments. Either way the requests in the form leave the
+  pending list (`withoutSent`); one made while the form is open is not in its message, so it stays
+  (the form says so). A request in the message undone or taken back meanwhile makes it wait: Send
+  and Add to Feedback are off until **Rebuild the message** writes it again from what is pending.
+  The Styles tab's Ask the agent (Make a variable in a Tailwind design) is the same form.
 - Telemetry: `design_edit` (`section`, including `classes` for the chips; `outcome`: saved, discarded,
-  via_agent, `count` bucket; no values; [telemetry.md](telemetry.md)).
+  restored (Undo discard), reverted (the list's ×), refused (Save could not write it), via_agent,
+  queued (Add to Feedback); `count` bucket; no values; [telemetry.md](telemetry.md)).
 
 ### Layers panel
 
@@ -645,15 +668,26 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
 - **Colours** › **Variables**: each with a colour picker (when its value is a colour), its value as a
   field, and its uses. An edit goes to the preview frame at once (`oide-set-vars`: the picker sets the
   property on the page's root; sent again on every page the frame loads, so it shows across a
-  multi-page design) and the bar on top says how many changed: **Save** writes every unconditional
-  declaration as one version (`artifacts.writeFiles` with the version read as `baseVersion`, note
+  multi-page design). The edits are kept in `draftStore.ts` (`designVars`) like the
+  [direct edits](#direct-edits-design-panel): they count as unsaved (Unsaved changes, the close dialog's
+  Keep as draft, the grid's Unsaved badge, Code read-only) and stay live when Select goes off, an element
+  is selected or the view closes. The Design panel's footer strip says how many changed, whatever is
+  selected: **Save** (also the header's Save and Ctrl/Cmd+S, after the direct edits; with direct edits
+  to save the strip's button reads **Save all** and says it saves those first, since variables saved
+  alone would leave them on an older version) reads the current
+  version's files again and writes every unconditional
+  declaration as one version (`designDrafts.ts` `saveVariableEdits`: `artifacts.writeFiles` with that version as `baseVersion`, note
   "Changed --accent"; `applyVariableEdits`); an override inside `@media` or `@supports` (a dark theme)
   keeps its value, and the row says so. A variable declared only inside `@media` / `@supports` has
-  that declaration written (the row says so too). If nothing can be written, the bar says so and the
-  edit stays: it is never dropped silently. **Discard** puts the saved values
-  back in the frame, and so does turning Select off (a toast says the edits were discarded). The
+  that declaration written (the row says so too). If nothing can be written, the view says so and the
+  edit stays: it is never dropped silently. Only the variables the files then hold with the typed
+  value leave the pending edits: one a newer version no longer declares (an agent removed or renamed
+  it since it was typed) stays, a toast says so, and the Styles tab shows it under Variables as "not
+  saved" with **Ask the agent** (the request form, "Set the CSS variable --brand to #0000FF on
+  :root …") and **Discard**. **Discard** puts the saved values
+  back in the frame, with Undo discard. The
   Viewer takes that version as its own (no "Updated by" notice) and the preview reloads on it. Not
-  while the Code view has unsaved edits (the bar says so). A value must be one CSS value that cannot
+  while the Code view has unsaved edits (the strip says so). A value must be one CSS value that cannot
   break the file it is written into (`validVariableValue`: no semicolon, braces, angle brackets,
   backslash, backtick or comment; quotes and brackets closed).
 - **Colours** › **In use**: each colour, "N uses in M files" (the files on hover) and **Make variable**:
@@ -668,7 +702,7 @@ it changes everywhere (`DesignStyles.tsx`, the Design panel with nothing selecte
   `<svg>` element, so it stays well-formed XML. A React
   design declares it in its component's template-string `:root` (its runtime loads no stylesheet); one
   styled with Tailwind classes (no `:root` to add to) offers **Ask the agent** instead: the
-  request goes to the Feedback tray for its agent.
+  request is shown first (the same form as the Design panel's), then sent or added to the Feedback tray.
 - **Colours** › **From design rules** (a design with [Design rules](artifacts.md)): the colours the
   rules name (`--accent: #7AA2F7` gives the name; otherwise the words before it on the line,
   `rulesColours`) that the design does not use yet, each with **Add variable** (declared, nothing to
