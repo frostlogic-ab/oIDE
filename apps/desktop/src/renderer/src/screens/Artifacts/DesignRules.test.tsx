@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ArtifactMeta } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { setupMockApp } from '../SourceControl/testing';
-import { DesignRulesBar } from './DesignRules';
+import { useProjects } from '../../stores/projects';
+import { useRouter } from '../../stores/router';
+import { DesignRulesBar, designRulesOpener } from './DesignRules';
 
 afterEach(cleanup);
 
@@ -66,6 +68,38 @@ describe('Agent panel › Design rules', () => {
     expect((write as HTMLButtonElement).disabled).toBe(true);
     expect(write.getAttribute('aria-describedby')).toBeTruthy();
     expect(document.getElementById(write.getAttribute('aria-describedby')!)?.textContent).toMatch(/belongs to no project/);
+  });
+
+  it('the chip opens the rules: a project file in Files, a doc in Artifacts', async () => {
+    await setupMockApp();
+    const project = useProjects.getState().list.find((p) => p.id === 'oide')!;
+    render(<DesignRulesBar meta={await metaOf('art-main-v2')} />);
+    const bar = await screen.findByRole('group', { name: 'Design rules' });
+    // The mock's oide project defaults to docs/wiki/pages/design-system.md.
+    fireEvent.click(await within(bar).findByRole('button', { name: 'Follows design-system.md (default): open design-system.md' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'files', params: { root: project.path, path: 'docs/wiki/pages/design-system.md' } });
+
+    const open = designRulesOpener({ source: 'artifact', artifactId: 'art-manifest-rfc' }, undefined);
+    open!();
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-manifest-rfc', open: true } });
+    // A project file of a design with no project has nothing to open.
+    expect(designRulesOpener({ source: 'project_file', path: 'README.md' }, undefined)).toBeUndefined();
+  });
+
+  it("Can't read …: the reason is visible text with a way to choose other rules, and the chip is not a link", async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command: string, input: unknown) =>
+      command === 'artifacts.designRules'
+        ? { hasProject: true, own: { source: 'artifact', artifactId: 'gone' }, effective: { rules: { source: 'artifact', artifactId: 'gone' }, projectDefault: false, label: 'a deleted doc', problem: 'The doc these rules came from was deleted.' } }
+        : (real as (c: string, i: unknown) => Promise<unknown>)(command, input),
+    );
+    render(<DesignRulesBar meta={await metaOf('art-main-v2')} />);
+    const bar = await screen.findByRole('group', { name: 'Design rules' });
+    await within(bar).findByText("Can't read a deleted doc");
+    expect(within(bar).getByText(/The doc these rules came from was deleted\./)).toBeTruthy();
+    expect(within(bar).queryByRole('button', { name: /open a deleted doc/ })).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Choose other rules…' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
   it('is not shown for other kinds', async () => {

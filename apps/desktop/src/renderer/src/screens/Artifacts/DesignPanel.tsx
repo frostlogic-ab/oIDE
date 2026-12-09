@@ -583,7 +583,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
       {!sel ? (
         <div className="flex-1 min-h-0 overflow-auto">
           <p className="m-0 px-3 pt-3 pb-2 text-[12.5px] text-ink-3 leading-[1.5] border-b border-line">
-            Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them.
+            Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them; Esc or a click on the empty page clears it.
           </p>
           {stylesTab && (
             <div role="region" aria-label="Styles">
@@ -627,7 +627,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
             </span>
             {sel.text && <span className="text-[12px] text-ink-2 truncate">&ldquo;{sel.text}&rdquo;</span>}
             <span id={hintId} className="sr-only">
-              Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape stops selecting.
+              Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape clears the selection; Escape again stops selecting.
             </span>
           </div>
 

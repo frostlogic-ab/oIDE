@@ -94,7 +94,7 @@ import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
 import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
-import { clearDraft, getDraft, setDraft } from '../Focus/composerDrafts';
+import { clearDraft, getDraft, getFirstMessageDraft, setDraft, setFirstMessageDraft } from '../Focus/composerDrafts';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
@@ -558,6 +558,7 @@ export function AgentPanel({
         />
       ) : (
         <StartAgent
+          key={meta.id}
           meta={meta}
           version={version}
           versions={versions}
@@ -1159,11 +1160,14 @@ function StartAgent({
   const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [mode, setModeState] = useState<PermissionMode | null>(null);
   const [slot, setSlot] = useState<ModelSlot | null>(null);
-  const [text, setText] = useState('');
+  // The first message typed so far (text and attachments) comes back after leaving the artifact or the screen.
+  const [kept] = useState(() => getFirstMessageDraft(meta.id));
+  const [text, setText] = useState(kept?.text ?? '');
   const [busy, setBusy] = useState<'text' | 'feedback' | null>(null);
   const [askProject, setAskProject] = useState<{ text: string; pins: string[]; hasText: boolean } | null>(null);
   const [projectId, setProjectId] = useState('');
-  const atts = useAttachments({ disabled: busy !== null });
+  const atts = useAttachments({ disabled: busy !== null, ...(kept ? { initial: kept } : {}) });
+  useEffect(() => setFirstMessageDraft(meta.id, { text, items: atts.items, sketches: atts.sketches }), [meta.id, text, atts.items, atts.sketches]);
   const inputId = useId();
   const hintId = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -1224,6 +1228,13 @@ function StartAgent({
       if (pinIds.length) useArtifactFeedback.getState().markSent(meta.id, pinIds, { version, agentId: summary.id });
       if (hasText) setText('');
       if (attachments.attachments) atts.clear();
+      // The panel switches to the new conversation at once (this view unmounts before its effects run):
+      // keep only what was not sent.
+      setFirstMessageDraft(meta.id, {
+        text: hasText ? '' : text,
+        items: attachments.attachments ? [] : atts.items,
+        sketches: attachments.attachments ? {} : atts.sketches,
+      });
       setAskProject(null);
       trackArtifactAgentMessage(meta.kind, pinIds.length, hasText);
     } catch (err) {

@@ -18,6 +18,7 @@ import { projectName as nameOf, useProjects } from '../../stores/projects';
 import { artifactGrid, closeArtifactViewer, navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
+import { trackArtifactVersionRestored } from '../../lib/telemetry';
 import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
 import { openArtifactAgent } from './openArtifactAgent';
 import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
@@ -59,15 +60,25 @@ function useLibrary() {
   const [error, setError] = useState<string | null>(null);
   /** True once a list came back from main. A failed first load leaves `list` empty but not `loaded`. */
   const [loaded, setLoaded] = useState(false);
+  /**
+   * Loads overlap (an import's `created` then a rename's `renamed`), and `artifacts.list` reads files
+   * for never-edited imports, so an older load can resolve last: only the latest one is applied.
+   */
+  const seq = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
       const l = await invokeOr('artifacts.list', {}, []);
+      if (mine !== seq.current) return;
       setList(l);
       setLoaded(true);
       setError(null);
-      if (l.length) setUses(await invokeOr('artifacts.uses', { ids: l.map((a) => a.id).slice(0, 500) }, {}));
+      if (!l.length) return;
+      const u = await invokeOr('artifacts.uses', { ids: l.map((a) => a.id).slice(0, 500) }, {});
+      if (mine === seq.current) setUses(u);
     } catch (err) {
+      if (mine !== seq.current) return;
       setList((prev) => prev ?? []);
       setError(ipcErrorMessage(err));
     }
@@ -564,6 +575,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
       // The whole snapshot comes back (every file, and its entry), not only the entry's text.
       const next = await oide.invoke('artifacts.restore', { id: meta.id, version: viewing.version, baseVersion: meta.version });
       toast(`Restored v${viewing.version} as v${next.version}`, 'success');
+      trackArtifactVersionRestored('grid', meta.kind);
       onRestored({ ...detail, meta: next, content: viewing.content });
       setViewing(null);
     } catch (err) {
