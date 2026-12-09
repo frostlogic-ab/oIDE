@@ -63,6 +63,10 @@ function rowToMarkdown(row: TranscriptRow): string | null {
       return quote(`**Submitted for review:** ${row.summary.trim()}`);
     case 'notice':
       return `_${row.text.trim()}_`;
+    case 'oide-notice':
+      return `**oIDE:**
+
+${row.text.trim()}`;
     case 'thinking':
       return null;
   }

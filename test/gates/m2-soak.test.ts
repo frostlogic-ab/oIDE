@@ -153,6 +153,7 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
       const delivered = new Map<string, Set<number>>();
       const duplicates: string[] = [];
       const results = new Map<string, number>();
+      let overlapNotices = 0;
       const onEvent = (event: string, payload: unknown) => {
         if (event !== 'agents.batch') return;
         for (const e of (payload as { events: AgentEvent[] }).events) {
@@ -162,6 +163,7 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
           if (seqs.has(e.seq)) duplicates.push(`${e.agentId}#${e.seq}`);
           seqs.add(e.seq);
           if (e.type === 'result') results.set(e.agentId, (results.get(e.agentId) ?? 0) + 1);
+          if (e.type === 'user-text' && e.notice) overlapNotices++;
         }
       };
 
@@ -184,7 +186,10 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
       await h.call('settings.update', {
         patch: {
           claude: { extraFlags: `--fake-scenario basic --fake-record ${JSON.stringify(record)}` },
-          agents: { maxRunning: MAX_RUNNING, cleanup: 'never' },
+          // Every turn here is scripted and counted. The two agents of a project write the same file, and an
+          // overlap notice would add a turn the script did not ask for (the fake, like the CLI, answers every
+          // message): the notices are off here, and checked to stay off end to end (overlap-notice.test.ts covers them).
+          agents: { maxRunning: MAX_RUNNING, cleanup: 'never', collaboration: { overlapNotices: false } },
         },
       });
 
@@ -367,6 +372,7 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
       // Every agent kept one session all day (resumes reuse it).
       expect(new Set(launches.map((l) => l.session)).size).toBe(6);
       expect(duplicates).toEqual([]);
+      expect(overlapNotices, 'overlap notices with the setting off').toBe(0);
       expect(h.emitErrors).toEqual([]);
 
       let storedEvents = 0;

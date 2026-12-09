@@ -18,7 +18,13 @@ describe('agents.send refuses oIDE-only message kinds', () => {
     expect(UserMessage.safeParse(msg).success).toBe(true);
     const r = send(msg);
     expect(r.success).toBe(false);
-    expect(r.error?.issues.map((i) => i.message)).toContain('merge-conflicts, ci-failure and check-failure messages are sent by oIDE only');
+    expect(r.error?.issues.map((i) => i.message)).toContain('merge-conflicts, ci-failure, check-failure and oide-notice messages are sent by oIDE only');
+  });
+
+  it('refuses oide-notice (the overlap watcher writes it in main)', () => {
+    const msg = { kind: 'oide-notice', notice: 'overlap', peer: { title: 'Other agent' }, files: ['src/x.ts'], total: 1 };
+    expect(UserMessage.safeParse(msg).success).toBe(true);
+    expect(send(msg).success).toBe(false);
   });
 
   it('accepts a plain text message', () => {

@@ -48,6 +48,8 @@ export function rowText(row: ViewRow): string {
       return ['Subagent', row.description, row.subagentType ?? ''].filter(Boolean).join('\n');
     case 'notice':
       return row.text;
+    case 'oide-notice':
+      return row.line;
     case 'result':
       if (row.localCommand) return `/${row.localCommand} finished`;
       if (!row.isError) return 'Turn finished';
