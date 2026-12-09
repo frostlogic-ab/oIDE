@@ -53,6 +53,8 @@ export interface DesignPanelProps {
   edit?: DesignPanelEdit;
   /** Several elements selected (Shift+click): Align and Distribute. */
   arrange?: ArrangeProps;
+  /** A line under the heading (the Canvas: inspect only, and where to edit). */
+  note?: ReactNode;
   /** Variable edits (Styles) not saved yet: their strip in the footer. */
   vars?: VariablesBarProps;
 }
@@ -556,7 +558,7 @@ const MEASURE_SIDES = [
   ['left', 'Left'],
 ] as const;
 
-export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange, vars }: DesignPanelProps) {
+export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange, vars, note }: DesignPanelProps) {
   const headingId = useId();
   const hintId = useId();
 
@@ -596,6 +598,11 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
           Design
         </h2>
       </div>
+      {note && (
+        <p role="note" className="m-0 px-3 py-2 text-[11.5px] leading-[1.45] text-ink-2 border-b border-line">
+          {note}
+        </p>
+      )}
       {!sel ? (
         <div className="flex-1 min-h-0 overflow-auto">
           <p className="m-0 px-3 pt-3 pb-2 text-[12.5px] text-ink-3 leading-[1.5] border-b border-line">
