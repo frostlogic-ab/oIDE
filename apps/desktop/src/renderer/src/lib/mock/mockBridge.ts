@@ -161,6 +161,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   let landingPaused = false;
   // `?landing=demo`: local landing on for a project with an agent ready for review, being checked with main.
   const landingDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).get('landing') === 'demo';
+  // `?landing=hold`: the same project's queue holds on local changes in the main checkout (the board strip, Review).
+  const landingHold = typeof location !== 'undefined' && new URLSearchParams(location.search).get('landing') === 'hold';
+  const landingHoldSince = Date.now() - 12 * 60_000;
   const landingStatus = () => ({
     paused: landingPaused,
     projects: Object.entries(settings.agents.landing.mode)
@@ -174,6 +177,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       }))
       .map((p) => {
         const [first, ...rest] = p.queued;
+        // Every agent of the project stands in for the Verified work the hold keeps waiting.
+        if (landingHold && !landingPaused) return { ...p, queued: [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id), holding: 'main_dirty' as const, holdingSince: landingHoldSince, holdingDetail: { files: ['.oide/config.json'] } };
         return landingDemo && first ? { ...p, current: { agentId: first, step: 'checking' as const }, queued: rest } : p;
       }),
   });
@@ -197,6 +202,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
 
   let projectList = seedProjects(fx.projects, wallMode);
   const landingDemoProject = [...agents.values()].find((a) => a.status === 'ready-for-review')?.projectId ?? projectList[0]?.id;
+  // The hold shows on the Product Backlog board, whose project is oide.
+  if (landingHold) settings = deepMerge(settings, { agents: { landing: { mode: { oide: 'merge_main' }, localMerge: { oide: { push: false } } } } }) as typeof settings;
   if (landingDemo && landingDemoProject) settings = deepMerge(settings, { agents: { landing: { mode: { [landingDemoProject]: 'merge_main' }, localMerge: { [landingDemoProject]: { push: true } } } } }) as typeof settings;
   const dropProject = (projectId: string) => {
     projectList = projectList.filter((p) => p.id !== projectId);
