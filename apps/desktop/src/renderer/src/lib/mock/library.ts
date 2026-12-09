@@ -15,6 +15,7 @@ import {
   ArtifactMeta,
   ArtifactUse,
   ArtifactVersion,
+  type DesignPlanned,
   CustomModel,
   CustomServer,
   ExtensionManifest,
@@ -710,6 +711,8 @@ export function libraryHandlers(ctx: LibraryMockContext): MockHandlers {
 
 function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const artifacts = new Map(artifactSeed.map((a) => [a.meta.id, structuredClone(a)]));
+  /** The version each design was last planned from (`artifacts.designPlanned`). */
+  const designPlans = new Map<string, DesignPlanned>();
   let uses = [...useSeed];
   let installed = installedSeed();
   let custom = customSeed();
@@ -1008,6 +1011,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       putAgent(summary);
       ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
       const designs = (context ?? []).flatMap((c) => (c.kind === 'artifact' && artifacts.get(c.id)?.meta.kind === 'design' ? [c.id] : []));
+      // As main: where the next plan of each design starts (Plan the build's Changes since).
+      for (const d of designs) designPlans.set(d, { version: getArt(d).meta.version, boardId: id, at: now });
       runPlanningAgent(a, agentId, goal, designs);
       return summary;
     },
@@ -1051,6 +1056,23 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'artifacts.get': ({ id }) => {
       const a = getArt(id);
       return { meta: a.meta, content: a.content, uses: uses.filter((u) => u.artifactId === id).sort((x, y) => y.ts - x.ts), versions: a.versions };
+    },
+    'artifacts.designPlanned': ({ id }) => {
+      if (getArt(id).meta.kind !== 'design') fail('invalid_input', 'Not a design.');
+      return designPlans.get(id) ?? null;
+    },
+    // The counts as main has them; the text is a short stand-in (the browser mock keeps no line diffs).
+    'artifacts.designChanges': ({ id, from, to }) => {
+      const a = getArt(id);
+      const upTo = to ?? a.meta.version;
+      if (a.meta.kind !== 'design') fail('invalid_input', 'Not a design.');
+      if (from >= upTo || !a.versions.some((v) => v.version === from) || upTo > a.meta.version) fail('invalid_input', `Pick a kept version before v${upTo}.`);
+      const before = filesAt(a, from);
+      const after = filesAt(a, upTo);
+      const paths = new Set([...Object.keys(before), ...Object.keys(after)]);
+      const files = [...paths].filter((p) => before[p]?.data !== after[p]?.data).length;
+      const versions = a.versions.filter((v) => v.version > from && v.version <= upTo).length;
+      return { from, to: upTo, versions, files, added: files * 3, removed: files, text: `# What changed in ${a.meta.title} from v${from} to v${upTo}`, cut: false };
     },
     // No snapshots in the browser mock: designs keep their placeholder; docs send their start only.
     'artifacts.thumbnail': ({ id }) => {

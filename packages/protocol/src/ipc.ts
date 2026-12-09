@@ -6,7 +6,7 @@ import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
 import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_ASSET_LIMITS, DESIGN_EDIT_LIMITS } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
-import { BOARD_PLAN_LIMITS, BoardPlanSource, DesignPlanned } from './board-plan.js';
+import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
@@ -1177,6 +1177,8 @@ export const Commands = {
         .max(BOARD_PLAN_LIMITS.context)
         .refine((a) => new Set(a.map((d) => d.id)).size === a.length, 'Give at most one version per design.')
         .optional(),
+      /** Plan the build…'s Changes since: the default kept (and which) or what was picked instead (telemetry only). */
+      designSinceChoice: BoardPlanDesignSince.optional(),
     }),
     AgentSummary,
   ),
