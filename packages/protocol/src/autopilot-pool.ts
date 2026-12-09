@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { AgentProvider } from './agent.js';
-import { ACCOUNTS_MAX, AccountKey, accountKeys, DEFAULT_ACCOUNT, spawnDefaultAccount, type AccountsSettings } from './accounts.js';
+import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
+import { ACCOUNT_LABEL_MAX, ACCOUNTS_MAX, AccountKey, accountKeys, accountLabel, DEFAULT_ACCOUNT, spawnDefaultAccount, type AccountsSettings } from './accounts.js';
 import { GOVERNOR_HOLDS, type GovernorHold } from './schedules.js';
 
 /**
@@ -51,6 +51,20 @@ export function poolMemberKey(m: PoolMember): string {
 /** The governor's account key for a member (`accountKeyOf`): `default`, `acc-…`, `codex` or `antigravity`. */
 export function poolMemberAccount(m: PoolMember): string {
   return m.provider === 'claude' ? (m.account ?? DEFAULT_ACCOUNT) : m.provider;
+}
+
+/** A member's name for the person: a Claude Code account's label, else the CLI's name ("Codex"). */
+export function poolMemberLabel(accounts: AccountsSettings, m: PoolMember): string {
+  if (m.provider !== 'claude') return AGENT_PROVIDER_LABELS[m.provider];
+  const label = accountLabel(accounts, m.account ?? DEFAULT_ACCOUNT)?.trim();
+  return (label || AGENT_PROVIDER_LABELS.claude).slice(0, ACCOUNT_LABEL_MAX);
+}
+
+/** The pool's size for telemetry: `1`, `2` or `3+` (never which members). */
+export const AUTOPILOT_POOL_BUCKETS = ['1', '2', '3+'] as const;
+export type AutopilotPoolBucket = (typeof AUTOPILOT_POOL_BUCKETS)[number];
+export function poolBucket(n: number): AutopilotPoolBucket {
+  return n <= 1 ? '1' : n === 2 ? '2' : '3+';
 }
 
 /** What `poolMembers` needs from the settings (`Settings` fits). */

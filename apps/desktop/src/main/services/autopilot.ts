@@ -4,12 +4,18 @@ import {
   AUTOPILOT_TICK_MS,
   buildableDesigns,
   cardContentHash,
+  chooseAccount,
   DEFAULT_ACCOUNT,
   goalForCard,
   isOverBudget,
   isBlocked,
+  poolBucket,
+  poolMemberAccount,
+  poolMemberKey,
+  poolMemberLabel,
+  poolMembers,
   resolveRoles,
-  spawnDefaultAccount,
+  tightestWindow,
   type AccountUsage,
   type AgentProvider,
   type AgentSpec,
@@ -18,21 +24,27 @@ import {
   type ArtifactMeta,
   type AutopilotBoardStatus,
   type AutopilotHoldReason,
+  type AutopilotNextAccount,
+  type AutopilotPick,
   type AutopilotStatus,
   type BoardCard,
   type BoardOp,
+  type CliInfo,
+  type GovernorHold,
   type KanbanBoard,
   type MainCheckOutcome,
   type MainFixStatus,
   type MainUnknownWhy,
   type ModelStrategy,
   type PermissionMode,
+  type PoolMember,
+  type PoolVerdict,
   type Settings,
   type TelemetryEventName,
   type TelemetryEventProps,
 } from '@oide/protocol';
 import { cardFiles, foldPath, pickLeastOverlapping, type OverlapPick } from './card-files.js';
-import { AccountGovernor } from './governor.js';
+import { AccountGovernor, codexUtilization } from './governor.js';
 import { MAIN_FIX_GOAL } from './main-fix.js';
 
 /**
@@ -46,7 +58,9 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * The governor (hard rule 6), every line required: a free slot on the account and nobody queued on
  * it; not rate-limited (plus a two minute margin after the reset); the tightest plan window under the
  * usage ceiling; at most one start per account per minute and `startsPerDay` per board per local day;
- * fewer than `reviewWip` Autopilot agents waiting for the person; not paused. Several boards take turns:
+ * fewer than `reviewWip` Autopilot agents waiting for the person; not paused. The account lines apply to each
+ * member of the account pool (`agents.autopilot.pool`, ADR 0039 amendment 2026-12-09): a start goes to the member
+ * the pick chooses among those that do not hold, and holds only when every member holds. Several boards take turns:
  * fewest live Autopilot agents first, then the board served longest ago (`lastServed`).
  *
  * Evaluation is event-driven (agent status changes, board changes, plan usage, settings) with a
@@ -73,6 +87,8 @@ const Persisted = z.object({
   lastStart: z.record(z.string(), z.number()).default({}),
   /** Last Autopilot start per board (fixers too, never pruned), for taking turns between boards. */
   lastServed: z.record(z.string(), z.number()).default({}),
+  /** The pool member (`poolMemberKey`) the last start went to: round robin's cursor. */
+  lastPicked: z.string().max(200).optional(),
 });
 type Persisted = z.infer<typeof Persisted>;
 
@@ -90,6 +106,8 @@ export interface AutopilotConfirmInfo {
   mode: PermissionMode;
   limits: Settings['agents']['autopilot'];
   maxRunning: number;
+  /** With more than one CLI or account in the effective pool: the members in order, and how Autopilot picks. */
+  pool?: { pick: Exclude<AutopilotPick, 'spawn_default'>; members: AutopilotNextAccount[] };
 }
 
 export interface AutopilotDeps {
@@ -120,6 +138,8 @@ export interface AutopilotDeps {
   agyFound(): boolean;
   /** Codex's CLI was found (ADR 0040). */
   codexFound?(): boolean;
+  /** What oIDE learned about another vendor's CLI (Codex: its plan usage windows, for least usage). */
+  providerCli?(provider: AgentProvider): CliInfo | undefined;
   /**
    * A declared check the verification gate found failing on the project's main (BaseChecksService): its
    * name, and why when oIDE could not run it on main's tip twice in a row. Undefined while main passes, or
@@ -241,6 +261,17 @@ export function orderQueue(board: KanbanBoard, cards: readonly BoardCard[]): Boa
   const pos = new Map(board.cards.map((c, i) => [c.id, i]));
   return [...cards].sort((a, b) => rankOf(a) - rankOf(b) || (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
 }
+
+/** The effective pool (`poolMembers`) and how Autopilot picks from it. */
+interface Pool {
+  members: PoolMember[];
+  pick: AutopilotPick;
+  /** The settings name a pick (an older settings file, or a test's, may not): telemetry sends it only then. */
+  configured: boolean;
+}
+
+/** The member the next start would use, or the hold of the whole pool. */
+type AccountChoice = { pool: Pool } & ({ member: PoolMember; hold?: undefined } | { member?: undefined; hold: { reason: GovernorHold; usage?: number } });
 
 interface BoardEval {
   meta: ArtifactMeta;
@@ -381,8 +412,17 @@ export class AutopilotService {
     if (!queueColumn) throw new AutopilotError('This board has no queue column: choose one in Board settings > Columns first.', 'invalid_input');
     if (!this.state.confirmed.includes(boardId)) {
       const s = this.d.settings();
-      const { mode } = await this.startPlan(meta.projectId);
-      const ok = await this.d.confirmEnable({ boardTitle: meta.title, queueColumn: queueColumn.name, mode, limits: s.agents.autopilot, maxRunning: s.agents.maxRunning });
+      const pool = this.pool();
+      const { mode } = await this.startPlan(meta.projectId, pool.members[0]!);
+      const members = pool.members.map((m) => ({ provider: m.provider, label: poolMemberLabel(s.accounts, m) }));
+      const ok = await this.d.confirmEnable({
+        boardTitle: meta.title,
+        queueColumn: queueColumn.name,
+        mode,
+        limits: s.agents.autopilot,
+        maxRunning: s.agents.maxRunning,
+        ...(members.length > 1 && pool.pick !== 'spawn_default' ? { pool: { pick: pool.pick, members } } : {}),
+      });
       if (!ok) throw new AutopilotError('Autopilot was not switched on.', 'forbidden');
       this.state.confirmed = [...this.state.confirmed.filter((b) => b !== boardId), boardId].slice(-500);
     }
@@ -426,24 +466,33 @@ export class AutopilotService {
     this.poke();
   }
 
-  /** The CLI and account Spawn would preselect, the mode (capped at Auto, never Bypass) and the model. */
-  private async startPlan(projectId: string): Promise<{ provider: AgentProvider; account: string; accountId?: string; mode: PermissionMode; strategy: ModelStrategy }> {
-    const s = this.d.settings();
-    const { provider } = this.accountKey();
+  /**
+   * The CLI and account of a pool member, the mode Spawn starts that CLI with for the project (capped at Auto,
+   * never Bypass) and the model.
+   */
+  private async startPlan(projectId: string, member: PoolMember): Promise<{ provider: AgentProvider; account: string; accountId?: string; mode: PermissionMode; strategy: ModelStrategy }> {
+    const { provider } = member;
     const defaults = await this.d.defaults(projectId, provider);
     const mode: PermissionMode = RANK[defaults.mode] > RANK.auto ? 'auto' : defaults.mode;
+    const account = poolMemberAccount(member);
     // Antigravity and Codex have one sign-in each: its account is the CLI itself (ADR 0030, ADR 0040).
-    if (provider !== 'claude') return { provider, account: provider, mode, strategy: defaults.strategy };
-    const accountId = spawnDefaultAccount(s.accounts);
-    return { provider, account: accountId, ...(accountId !== DEFAULT_ACCOUNT ? { accountId } : {}), mode, strategy: defaults.strategy };
+    if (provider !== 'claude') return { provider, account, mode, strategy: defaults.strategy };
+    return { provider, account, ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}), mode, strategy: defaults.strategy };
   }
 
-  /** The account the next start would use (no project needed: the CLI and account are global). */
-  private accountKey(): { provider: AgentProvider; account: string } {
+  /**
+   * The effective pool (no project needed: the CLIs and accounts are global). Spawn's default member alone with
+   * `pick: 'spawn_default'`, no pool, or no member left (`poolMembers`).
+   */
+  private pool(): Pool {
     const s = this.d.settings();
-    if (s.spawn.defaultProvider === 'antigravity' && this.d.agyFound()) return { provider: 'antigravity', account: 'antigravity' };
-    if (s.spawn.defaultProvider === 'codex' && this.d.codexFound?.()) return { provider: 'codex', account: 'codex' };
-    return { provider: 'claude', account: spawnDefaultAccount(s.accounts) };
+    const raw = s.agents.autopilot.pick as AutopilotPick | undefined;
+    const pick: AutopilotPick = raw ?? 'spawn_default';
+    const members = poolMembers(
+      { accounts: s.accounts, spawn: s.spawn, agents: { autopilot: { pool: s.agents.autopilot.pool, pick } } },
+      { antigravity: this.d.agyFound(), codex: this.d.codexFound?.() ?? false },
+    );
+    return { members, pick, configured: raw !== undefined };
   }
 
   private startsToday(boardId: string): number {
@@ -452,23 +501,48 @@ export class AutopilotService {
   }
 
   /**
-   * The account lines of the governor (the same for every board: Autopilot starts on the account
-   * Spawn preselects). Undefined when a start may go ahead.
+   * The account lines (the same for every board): for each pool member the governor's lines plus Autopilot's
+   * pace, then the pick (`chooseAccount`) among the members that do not hold. The member to start on, or the
+   * one hold of the whole pool when every member holds.
    */
-  private accountHold(): { reason: AutopilotHoldReason; usage?: number } | undefined {
+  private chooseMember(): AccountChoice {
     const now = this.now;
-    const { provider, account } = this.accountKey();
-    // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot and nobody queued.
-    const v = this.governor.check(account, provider, now);
-    if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
-    if (v.hold) return { reason: v.hold, ...(v.usage !== undefined ? { usage: v.usage } : {}) };
-    // Autopilot's own: the pace.
-    const last = this.state.lastStart[account];
-    if (last !== undefined && now - last < AUTOPILOT_PACE_MS && now >= last) {
-      this.wakeAt(last + AUTOPILOT_PACE_MS);
-      return { reason: 'no_slot' };
+    const pool = this.pool();
+    const verdicts: Record<string, PoolVerdict> = {};
+    const usage: Record<string, number | undefined> = {};
+    const tokensToday: Record<string, number | undefined> = {};
+    const accounts = pool.pick === 'least_usage' ? this.d.accounts() : [];
+    for (const m of pool.members) {
+      const key = poolMemberKey(m);
+      const account = poolMemberAccount(m);
+      // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot and nobody queued.
+      const v = this.governor.check(account, m.provider, now);
+      if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
+      if (v.hold) verdicts[key] = v;
+      else {
+        // Autopilot's own: the pace (one start per account per minute).
+        const last = this.state.lastStart[account];
+        if (last !== undefined && now - last < AUTOPILOT_PACE_MS && now >= last) {
+          this.wakeAt(last + AUTOPILOT_PACE_MS);
+          verdicts[key] = { hold: 'no_slot', retryAt: last + AUTOPILOT_PACE_MS };
+        }
+      }
+      if (pool.pick !== 'least_usage') continue;
+      // Least usage: Claude Code's tightest plan window, Codex's usage windows; Antigravity reports none.
+      if (m.provider === 'claude') {
+        const u = accounts.find((a) => a.accountId === account);
+        usage[key] = u ? tightestWindow(u.windows, now)?.utilization : undefined;
+        tokensToday[key] = u?.tokensToday;
+      } else if (m.provider === 'codex') usage[key] = codexUtilization(this.d.providerCli?.('codex'), now);
     }
-    return undefined;
+    const c = chooseAccount({ members: pool.members, pick: pool.pick, verdicts, usage, tokensToday, lastPicked: this.state.lastPicked });
+    if (c.member) return { pool, member: c.member };
+    return { pool, hold: { reason: c.hold, ...(c.usage !== undefined ? { usage: c.usage } : {}) } };
+  }
+
+  /** What `autopilot_start` says about the pool: the pick and its size bucket (never which members). */
+  private poolProps(pool: Pool | undefined): { pick?: AutopilotPick; pool?: ReturnType<typeof poolBucket> } {
+    return pool?.configured ? { pick: pool.pick, pool: poolBucket(pool.members.length) } : {};
   }
 
   /** The board's status (without the governor's global lines) and its eligible cards in order. */
@@ -610,10 +684,18 @@ export class AutopilotService {
         : undefined;
     // A fixer of a failing main goes past the review limit and the daily cap, never past Pause or the account's lines.
     const fixerFirst = (ev: BoardEval) => !!ev.fixer && ev.eligible[0]?.id === ev.fixer;
-    const account = this.state.paused || (global && !evals.some(fixerFirst)) ? undefined : this.accountHold();
+    const choice = this.state.paused || (global && !evals.some(fixerFirst)) ? undefined : this.chooseMember();
+    const account = choice?.hold;
+    // The account the next start would use, named while Autopilot picks from a pool (Spawn's default needs no name).
+    const pool = choice?.pool ?? this.pool();
+    const nextAccount: AutopilotNextAccount | undefined =
+      choice?.member && pool.pick !== 'spawn_default' ? { provider: choice.member.provider, label: poolMemberLabel(s.accounts, choice.member) } : undefined;
+    const poolSize = pool.members.length > 1 ? pool.members.length : undefined;
     const cap = s.agents.autopilot.startsPerDay;
     for (const ev of evals) {
       if (ev.status.holding === 'untrusted') continue;
+      if (poolSize !== undefined) ev.status.poolSize = poolSize;
+      if (nextAccount && ev.status.next) ev.status.nextAccount = nextAccount;
       if (global && !(global === 'review_wip' && fixerFirst(ev))) ev.status.holding = global;
       else if (ev.status.holding) continue; // nothing eligible, or main fails
       else if (ev.status.startsToday >= cap && !fixerFirst(ev)) ev.status.holding = 'daily_cap';
@@ -632,9 +714,9 @@ export class AutopilotService {
       .sort((a, b) => Number(fixerFirst(b)) - Number(fixerFirst(a)) || a.status.running - b.status.running || served(a) - served(b));
     let started = false;
     const pick = dispatch ? ready[0] : undefined;
-    if (pick) {
+    if (pick && choice?.member) {
       try {
-        started = await this.startNext(pick);
+        started = await this.startNext(pick, choice.member, choice.pool);
       } catch (err) {
         // The status still goes out; the 60 s tick tries again.
         this.d.log?.('autopilot: the start failed', err);
@@ -645,12 +727,12 @@ export class AutopilotService {
       if (!this.evaluated) this.last = { paused: this.state.paused, boards: evals.map((e) => e.status) };
       return;
     }
-    this.publish(evals);
+    this.publish(evals, pool);
     // A start changes the slots and the pace: look again (the next start waits for the pace anyway).
     if (started) this.again = true;
   }
 
-  private publish(evals: BoardEval[]): void {
+  private publish(evals: BoardEval[], pool: Pool): void {
     const status: AutopilotStatus = { paused: this.state.paused, boards: evals.map((e) => e.status) };
     this.last = status;
     this.evaluated = true;
@@ -658,7 +740,7 @@ export class AutopilotService {
       const reason = ev.status.holding;
       if (this.trackedHold.get(ev.meta.id) === reason && this.trackedHold.has(ev.meta.id)) continue;
       this.trackedHold.set(ev.meta.id, reason);
-      if (reason) this.d.track?.('autopilot_start', { outcome: 'held', reason });
+      if (reason) this.d.track?.('autopilot_start', { outcome: 'held', reason, ...this.poolProps(pool) });
     }
     const key = JSON.stringify(status);
     if (key !== this.lastEmitted) {
@@ -699,8 +781,11 @@ export class AutopilotService {
     return pickLeastOverlapping(ev.eligible, { rank, files: (c) => filesOf.get(c.id) ?? [], busy: [...busy] });
   }
 
-  /** Start an agent for the board's first eligible card (cards that touch different files first). True when one started. */
-  private async startNext(ev: BoardEval): Promise<boolean> {
+  /**
+   * Start an agent for the board's first eligible card (cards that touch different files first), on the pool
+   * member the pick chose. True when one started.
+   */
+  private async startNext(ev: BoardEval, member: PoolMember, pool: Pool): Promise<boolean> {
     const { meta, board } = ev;
     if (!board || !ev.eligible[0] || !meta.projectId) return false;
     const choice = await this.leastOverlapping(ev).catch((err: unknown) => {
@@ -718,7 +803,7 @@ export class AutopilotService {
     }
     const projectId = meta.projectId;
     if (!this.d.project(projectId)?.trusted) return false;
-    const plan = await this.startPlan(projectId);
+    const plan = await this.startPlan(projectId, member);
     const techniques = await this.d.defaultTechniques(projectId);
     const isFix = ev.fixer === card.id && !!this.d.mainFix;
     // Linked designs (kanban-boards.md › Designs): the ones still there and visible to the project, as
@@ -749,6 +834,8 @@ export class AutopilotService {
     const now = this.now;
     // Counted before the spawn, so a failing start still keeps the pace (no tight retry).
     this.state.lastStart[plan.account] = now;
+    // Round robin's cursor moves with the start, before the spawn too (a failed start does not retry the same member at once).
+    if (pool.pick !== 'spawn_default') this.state.lastPicked = poolMemberKey(member);
     // Its turn is taken (fixers too): the next start goes to a board served longer ago.
     this.state.lastServed[meta.id] = now;
     // The fixer is not counted in the board's starts of the day (the daily cap does not apply to it).
@@ -785,7 +872,7 @@ export class AutopilotService {
       return false;
     }
     if (isFix) this.d.mainFix!.started(projectId, agent);
-    this.d.track?.('autopilot_start', { outcome: 'started', reordered: !!choice?.reordered });
+    this.d.track?.('autopilot_start', { outcome: 'started', reordered: !!choice?.reordered, ...this.poolProps(pool) });
     // Flow (Usage › Flow): the card it started on and when the person approved it (the approval is spent now).
     try {
       this.d.onStarted?.(agent.id, meta.id, card.id, ev.approvedAt?.[card.id]);

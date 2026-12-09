@@ -39,7 +39,11 @@ import {
   hasStructure,
   isAllowedStyle,
   isHtmlSrc,
+  hasUnshownStructure,
+  isLiveStructure,
   isReactSrc,
+  isReactStructureSrc,
+  isRestructurable,
   isWritableSrc,
   nextNewId,
   replayMessages,
@@ -102,6 +106,11 @@ export interface StyleTarget {
 /** The element a structural edit is about, as the Layers panel knows it. */
 export interface StructureTarget {
   src?: string;
+  /**
+   * Every element the edit names is the only one in the page made from its source (React designs:
+   * main restructures only those; an element of a list or of a component used twice is a request).
+   */
+  single?: boolean;
   /** Its selector when it is the selection; else how a request names it. */
   selector: string;
   page: string;
@@ -243,13 +252,11 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   }, [meta.id]);
 
   /**
-   * A Layers panel change of the structure: one step, shown live when main can write it (the element
-   * and every element it names have an HTML source); else a request for the agent. Returns the edit,
-   * or null when nothing can be edited now.
-   */
-  /**
-   * Several structural changes as one step (a Layers key on a multiple selection: Del, Ctrl+D), each
-   * with its own new-element id. Returns the edits, or null when nothing can be edited now.
+   * Layers panel changes of the structure as one step (one, or a Layers key on a multiple selection:
+   * Del, Ctrl+D), each with its own new-element id. Each is written by main when it can be (an HTML
+   * source, or a React element made once from its source: `isRestructurable`), shown live when the
+   * frame may change it (`isLiveStructure`), else a request for the agent. Returns the edits, or null
+   * when nothing can be edited now.
    */
   const onStructures = useCallback(
     (list: ReadonlyArray<StructureChange>): PendingEdit[] | null => {
@@ -258,13 +265,20 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
         return null;
       }
       if (!list.length) return null;
+      // A React structural edit is not shown live: the tree is stale until Save, so take no other
+      // structural change of a React element on top of it (it would be planned against the old tree).
+      const steps = useArtifactDrafts.getState().design[meta.id]?.steps ?? [];
+      if (list.some((c) => c.refs.some((r) => isReactStructureSrc(r))) && hasUnshownStructure(steps)) {
+        toast('Save first (Ctrl+S): a Layers change of this React design is pending and not shown yet, so the layers here are as they were before it.', 'info');
+        return null;
+      }
       const first = Number(newId().slice(1)) || 1;
       const edits = list.map(({ target, make, refs, detail }, i): PendingEdit => {
         const structure = make(`n${first + i}`);
         return {
           ...(target.src ? { src: target.src } : {}),
-          // Main restructures HTML pages only: a React element's structural edits are requests.
-          writable: live.current.map === 'on' && refs.every((r) => isHtmlSrc(r)),
+          // Main restructures HTML pages, and React elements made once from their source (`isRestructurable`).
+          writable: live.current.map === 'on' && isRestructurable(refs, structure.op, target.single === true),
           selector: target.selector,
           page: target.page,
           kind: 'structure',
@@ -279,10 +293,12 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
         const m = edit.writable ? structureMessage(edit) : null;
         if (m) post(m);
       }
+      if (edits.some((e) => e.writable && !isLiveStructure(e)))
+        toast('Pending until you save (Ctrl+S): a React design shows Layers changes once saved, and Layers takes no other change of it until then.', 'info');
       record(edits);
       return edits;
     },
-    [newId, post, record],
+    [newId, post, record, meta.id],
   );
   const onStructure = useCallback(
     (target: StructureTarget, make: (newId: string) => StructureOp, refs: ReadonlyArray<string | undefined>, detail?: string): PendingEdit | null =>

@@ -12,7 +12,10 @@
  * - `class` edits add or remove one class of a React element's `className` (the class chips):
  *   `prop` is the class, `value` `add` or `remove`.
  * - The Layers panel's structural edits (`kind: 'structure'`: duplicate, delete, move, group, ungroup,
- *   rename) are steps too, writable on HTML pages only (`isHtmlSrc`; a React element's are requests).
+ *   rename) are steps too, writable on HTML pages (`isHtmlSrc`) and in a React design when every
+ *   element they name is the only one made from its source (`isRestructurable`); main then writes
+ *   those written as children of a host element of the file and refuses the rest as code (`expression`),
+ *   which Save turns into requests for the agent.
  *   They keep their order: property edits collapse only between two of them (`effectiveEdits`), so
  *   Save sends what the frame showed, in order. The frame shows them with `oide-structure`; Undo of
  *   one reloads the frame, which plays the steps left again (`replayMessages`). New elements get ids
@@ -122,12 +125,40 @@ export function isHtmlSrc(src: string | undefined): src is string {
   const m = src ? HTML_REF.exec(src) : null;
   return !!m && !/\.(?:jsx|tsx|js|ts)(?::|$)/i.test(m[1]!);
 }
-/** Whether main can write an edit at this reference: an HTML page's `<path>:<offset>` (or a new element's), a React design's `<file>:<line>:<column>`. */
+/** A React design's reference, a new element of the pending edits included (`App.jsx:n1`, `App.jsx:12:5+n2`). */
+const REACT_STRUCTURE_REF = /^(.+\.(?:jsx|tsx)):(?:\d{1,7}:\d{1,7}|n\d{1,6})(?:\+n\d{1,6})*$/i;
+/** Whether this names an element of a React design (one of the page's, or a new one of the pending edits). */
+export const isReactStructureSrc = (src: string | undefined): src is string => !!src && REACT_STRUCTURE_REF.test(src);
+
+/**
+ * Whether main can write a structural edit naming these references: an HTML page's, or one React
+ * file's when `single` (each element they name is the only one in the page made from its source: not
+ * one of a list, nor a component used twice). Main checks the rest (screen-artifacts.md › Layers panel):
+ * the element is written as a child of a host element (or fragment) of that file, else `expression`.
+ * Images and blocks are never written into JSX.
+ */
+export function isRestructurable(refs: ReadonlyArray<string | undefined>, op: StructureOp['op'], single: boolean): boolean {
+  if (refs.every((r) => isHtmlSrc(r))) return true;
+  if (!single || op === 'image' || op === 'block' || op === 'insert') return false;
+  const files = refs.map((r) => (r ? REACT_STRUCTURE_REF.exec(r)?.[1] : undefined));
+  return !!files[0] && files.every((f) => f === files[0]);
+}
+
+/** How many of the tree's elements come from each reference named (0: not in the tree). */
+export function sourceCounts(nodes: ReadonlyArray<{ src?: string }>, refs: ReadonlyArray<string | undefined>): number[] {
+  const want = new Map<string, number>();
+  for (const r of refs) if (r) want.set(r, 0);
+  for (const n of nodes) if (n.src && want.has(n.src)) want.set(n.src, want.get(n.src)! + 1);
+  return refs.map((r) => (r ? want.get(r)! : 0));
+}
+
+/** Whether main can write an edit at this reference: an HTML page's `<path>:<offset>` (or a new element's), a React design's `<file>:<line>:<column>` (or a new element's). */
 export function isWritableSrc(src: string | undefined): src is string {
-  return isReactSrc(src) || isHtmlSrc(src);
+  return isReactStructureSrc(src) || isHtmlSrc(src);
 }
 /** The file a reference names (`index.html:120+n2` → `index.html`). */
-export const fileOfSrc = (src: string): string => HTML_REF.exec(src)?.[1] ?? src.replace(/:[^:]*$/, '');
+/** The file a reference names (`index.html:120+n2` → `index.html`, `App.jsx:12:5+n2` → `App.jsx`). */
+export const fileOfSrc = (src: string): string => REACT_STRUCTURE_REF.exec(src)?.[1] ?? HTML_REF.exec(src)?.[1] ?? src.replace(/:[^:]*$/, '');
 
 /** The next free new-element id over the edits (`n1` when there is none yet). */
 export function nextNewId(steps: readonly EditStep[]): string {
@@ -248,6 +279,23 @@ function structureEdit(src: string, s: StructureOp): DesignEdit {
 }
 
 /**
+ * Whether the frame shows this structural edit live: always on an HTML page; in a React design only
+ * a `rename` (React owns its DOM: moving or removing its nodes breaks its next render, so the others
+ * show once saved).
+ */
+export function isLiveStructure(edit: PendingEdit): boolean {
+  const s = edit.structure;
+  if (!s || s.op === 'insert' || s.op === 'rename') return true;
+  const refs = s.op === 'wrap' ? s.srcs : s.op === 'move' ? [edit.src, s.beforeSrc ?? s.intoSrc] : [edit.src];
+  return !refs.some((r) => isReactStructureSrc(r));
+}
+
+/** A structural edit the frame does not show yet is pending (a React design's): the tree is as it was before it. */
+export function hasUnshownStructure(steps: readonly EditStep[]): boolean {
+  return steps.some((s) => s.edits.some((e) => e.kind === 'structure' && e.writable && !isLiveStructure(e)));
+}
+
+/**
  * The frame message that shows a structural edit live (`oide-structure`), or null when it has no
  * source. `live`: just made (a new Text starts in edit mode); not when the steps are played again.
  */
@@ -255,6 +303,9 @@ export function structureMessage(edit: PendingEdit, live = false): Record<string
   const s = edit.structure;
   if (s?.op === 'insert') return insertMessage(edit, s, live);
   if (!s || !edit.src) return null;
+  // React owns a React design's DOM: a node moved or removed under it breaks its next render. Only a
+  // name (an attribute) is shown live; the rest shows once saved (`isLiveStructure`).
+  if (!isLiveStructure(edit)) return null;
   switch (s.op) {
     case 'image':
       // The picked file as a data: URL, or the design's image relative to the page.
