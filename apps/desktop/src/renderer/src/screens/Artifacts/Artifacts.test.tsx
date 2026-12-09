@@ -141,6 +141,13 @@ const grid = () => screen.getByRole('tabpanel', { name: 'Artifacts' });
 const cardTitles = () => within(grid()).getAllByRole('button').map((b) => b.querySelector('span')?.textContent);
 const cardOf = async (title: RegExp) => (await screen.findAllByRole('button', { name: title })).find((b) => grid().contains(b))!;
 const dropOn = (target: Element, files: File[]) => fireEvent.drop(target, { dataTransfer: { types: ['Files'], files } });
+// Start planning stays off while the dialog reads the design's versions (and its cards): wait for it, or a
+// slower runner clicks a disabled button and nothing is sent.
+const startPlanning = async (dialog: HTMLElement) => {
+  const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
+  await waitFor(() => expect(start.disabled).toBe(false));
+  fireEvent.click(start);
+};
 
 describe('Artifacts screen', () => {
   it('filters the grid by kind, project scope and search', async () => {
@@ -426,7 +433,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     await within(dialog).findByText('4 versions, 2 files changed');
     expect(goalOf()).toBe(update(5));
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
         id: 'b-new',
@@ -448,7 +455,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Only the footer.' } });
     fireEvent.change(since, { target: { value: 'nothing' } });
     expect(goalOf()).toBe('Only the footer.');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
         id: 'b-new',
@@ -480,7 +487,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect(since.selectedOptions[0]!.textContent).toMatch(/^v4 · .+ \(when the cards were planned\)$/);
     expect(await within(dialog).findByText('5 versions, 2 files changed')).toBeTruthy();
     expect(goalOf()).toBe(update(4));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ designSince: [{ id: 'a-design', version: 4 }], designSinceChoice: 'cards' })),
     );
@@ -499,7 +506,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     fireEvent.change(since, { target: { value: 'nothing' } });
     expect(goalOf()).toBe(planMissingGoal('Main window v2', 1));
     fireEvent.change(since, { target: { value: '3' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ goal: update(3), designSince: [{ id: 'a-design', version: 3 }], covered: 'missing' })),
     );
@@ -535,7 +542,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect((within(notice).getByRole('radio', { name: /Plan only what's not covered/ }) as HTMLInputElement).checked).toBe(true);
     expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(planMissingGoal('Main window v2', 3));
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith(
         'artifacts.planBoard',
@@ -559,7 +566,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect(within(dialog).getByRole('group', { name: /Already on one card/ })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('radio', { name: /Plan the whole design again/ }));
     expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(goal);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ goal, covered: 'all' })));
 
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-design' } }, back: [], forward: [] });
@@ -591,7 +598,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect((within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled).toBe(true);
     // Planning all of it again needs no list: Start is back, and no covered goes with it (no design to cover).
     fireEvent.click(within(dialog).getByRole('radio', { name: /Plan the whole design again/ }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === 'artifacts.planBoard')).toBe(true));
     const sent = invoke.mock.calls.find((c) => c[0] === 'artifacts.planBoard')![1];
     expect(sent).toEqual({ id: 'b-new', goal, context: [], source: 'design' });
@@ -661,7 +668,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
     const dialog = await openPlanBuild();
     expect(within(dialog).queryByRole('group', { name: /Already on/ })).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.not.objectContaining({ covered: expect.anything() })));
   });
 
@@ -732,7 +739,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     // The goal stays editable.
     fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: `${goal} Start with the header.` } });
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await startPlanning(dialog);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
         id: 'b-old',
