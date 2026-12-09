@@ -1652,6 +1652,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
       mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
       push: (projectId) => git.pushMain(projectId),
+      fastForward: (projectId, base, sha) => git.fastForwardMain(projectId, base, sha),
+      mainHead: (projectId) => git.mainHead(projectId),
       revert: (projectId, sha, push) => git.revertLocalMerge(projectId, sha, push),
     },
     reverify: async (id) => {
