@@ -584,6 +584,21 @@ export type DesignLinkSource = 'claude' | 'figma';
 /** How the UI names a link source ("Open in Figma", "Retrieved from claude.ai"). */
 export const DESIGN_LINK_SOURCE_LABELS: Record<DesignLinkSource, string> = { claude: 'claude.ai', figma: 'Figma' };
 
+/**
+ * New artifact › Import from a Figma link (ADR 0047): whether the user's Claude Code CLI has a Figma
+ * MCP server, from its own `claude mcp list`, checked before any agent starts. `connected`: a Figma
+ * server answers; `needs-auth`: one is added but not signed in (`/mcp` in Claude Code); `failed`: one
+ * is added but did not answer; `missing`: none; `unknown`: the CLI could not tell (not found, timed out).
+ */
+export const FigmaConnectorState = z.enum(['connected', 'needs-auth', 'failed', 'missing', 'unknown']);
+export type FigmaConnectorState = z.infer<typeof FigmaConnectorState>;
+export const FigmaConnectorStatus = z.object({
+  state: FigmaConnectorState,
+  /** The Figma server's name in the CLI (`claude.ai Figma`, `figma`, `plugin:…:figma`). */
+  server: z.string().max(200).optional(),
+});
+export type FigmaConnectorStatus = z.infer<typeof FigmaConnectorStatus>;
+
 export type FigmaLinkInfo = { ok: true; url: string; type: 'figma'; fileKey: string; nodeId: string } | { ok: false; reason: string };
 
 /** Figma's own host, exactly (`figma.com` redirects there). Look-alikes such as `figma.com.evil.io` never match. */
@@ -1063,6 +1078,37 @@ export const PreviewMultiSelected = z.object({
     .optional(),
 });
 export type PreviewMultiSelected = z.infer<typeof PreviewMultiSelected>;
+/**
+ * A Canvas frame (after `{ type: 'oide-canvas-frame', on: true }`): Ctrl/Cmd+wheel (and a trackpad
+ * pinch) inside the page, passed on so the Canvas zooms instead of the page. `x` / `y` are the pointer
+ * in the frame's page coordinates; `deltaMode` as the WheelEvent's.
+ */
+export const PreviewWheel = z.object({
+  type: z.literal('oide-wheel'),
+  x: z.number().finite().min(-100_000).max(100_000),
+  y: z.number().finite().min(-100_000).max(100_000),
+  deltaX: z.number().finite().min(-10_000).max(10_000),
+  deltaY: z.number().finite().min(-10_000).max(10_000),
+  deltaMode: z.number().int().min(0).max(2),
+});
+export type PreviewWheel = z.infer<typeof PreviewWheel>;
+/**
+ * A Canvas frame: the page's full height in CSS px (its body's), for Full height, and the viewport
+ * height it was measured at (`vh`). The Canvas keeps only a measurement made at the frame's device
+ * height, so content sized by the viewport (100vh) cannot grow with the frame and feed back.
+ */
+export const PreviewPageHeight = z.object({
+  type: z.literal('oide-page-height'),
+  h: z.number().finite().min(0).max(1_000_000),
+  vh: z.number().finite().min(0).max(1_000_000),
+});
+export type PreviewPageHeight = z.infer<typeof PreviewPageHeight>;
+/**
+ * A Canvas frame: one of the Canvas's zoom keys pressed inside the page (Ctrl/Cmd+= / -, Shift+1 fit,
+ * Shift+0 100%, Shift+2 zoom to this frame), passed on so it works wherever the focus is.
+ */
+export const PreviewCanvasKey = z.object({ type: z.literal('oide-canvas-key'), key: z.enum(['zoom_in', 'zoom_out', 'fit', 'actual', 'frame']) });
+export type PreviewCanvasKey = z.infer<typeof PreviewCanvasKey>;
 export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
   /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
@@ -1125,6 +1171,9 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewCanvasReorder,
   PreviewCanvasRefused,
   PreviewMultiSelected,
+  PreviewWheel,
+  PreviewPageHeight,
+  PreviewCanvasKey,
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
 

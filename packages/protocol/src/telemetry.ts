@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { LOCAL_LANDING_HOLDS } from './local-landing.js';
 import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
-import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
+import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
@@ -275,6 +276,8 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.maxHours',
   'agents.autopilot.budgetHandStarted',
   'agents.autopilot.fixMain',
+  'agents.autopilot.pool',
+  'agents.autopilot.pick',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
@@ -714,11 +717,15 @@ export const TELEMETRY_EVENTS = {
   local_landing: def({
     from: 'main',
     question:
-      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, and how often does a person revert a merge?',
+      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, and how often does the queue hold (why, and with how much Verified work waiting)?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted', 'held']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
+      /** `held` only (once per hold, when it starts): why the project's queue holds. */
+      reason: z.enum(LOCAL_LANDING_HOLDS).optional(),
+      /** `held` only: how many Verified agents wait in the project's queue. */
+      queued: CountBucket.optional(),
     }),
   }),
   checks_run: def({
@@ -940,6 +947,12 @@ export const TELEMETRY_EVENTS = {
     question: 'Why are imports refused before anything is created (no content, a bad link, the wrong kind, too big, a file name that is not allowed)?',
     props: z.object({ reason: z.enum(['no_content', 'bad_link', 'wrong_kind', 'too_large', 'stub_content', 'bad_path', 'other']) }),
   }),
+  figma_connector_checked: def({
+    from: 'main',
+    question:
+      'When people paste a Figma link in New artifact, is the Figma connector of their Claude Code CLI there (connected, waiting for sign-in, failing or missing), and do they press Check again after fixing it (ADR 0047)?',
+    props: z.object({ state: FigmaConnectorState, refresh: z.boolean() }),
+  }),
   artifact_retrieval_started: def({
     from: 'main',
     question: 'How often do people have an agent retrieve a linked artifact (a new link, Update, Retry), of which kind, and from where (a claude.ai link or a Figma frame, ADR 0047)?',
@@ -1145,6 +1158,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  doc_outline_jump: def({
+    from: 'renderer',
+    question: "Do people move around long doc artifacts with the Preview's Outline, and how long are the docs they use it on (their number of headings)?",
+    props: z.object({ headings: CountBucket }),
+  }),
   artifact_compare_opened: def({
     from: 'renderer',
     question:
@@ -1172,6 +1190,12 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question: "Do people lay a design's pages and sizes side by side on the Canvas, and how many frames do they keep there?",
     props: z.object({ frames: CountBucket }),
+  }),
+  design_canvas_frame: def({
+    from: 'renderer',
+    question:
+      "Do people reshape the Canvas's frames (change a frame's size from its menu or by dragging its right edge, show a page at full height, duplicate a frame), take back a removed frame with Undo, and start an emptied canvas over? Never the pages, sizes or the design.",
+    props: z.object({ action: z.enum(['size', 'drag_width', 'full_height', 'duplicate', 'remove', 'undo_remove', 'reset_layout', 'undo_reset']) }),
   }),
   design_select_used: def({
     from: 'renderer',
@@ -1261,8 +1285,8 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, and how often does planning start alongside the board's live conversations (`alongside`: how many were live)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`)?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket, design_changes: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',

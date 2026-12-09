@@ -162,6 +162,13 @@ export const NET_SOURCE = String.raw`(function () {
  *   deleted ones from it. Shift+click (or
  *   `oide-select-node` with `add: true`) adds to or takes from a multiple selection, posted as
  *   `oide-multi-selected` (each one's box, position, left / top, and the shared parent's layout).
+ * - Canvas frame (`{ type: 'oide-canvas-frame', on: true }`, the design Canvas): Select inspects only:
+ *   no handles or gestures, no text edited in place, and none of the edit keys (Ctrl/Cmd+Z, Ctrl/Cmd+S,
+ *   the Layers keys, F / T, arrow nudges), so nothing the Canvas does not keep is ever shown as made.
+ *   Ctrl/Cmd+wheel posts `oide-wheel` (pointer and deltas) instead of zooming the page, the Canvas's
+ *   zoom keys post `oide-canvas-key`, and the page posts `oide-page-height` (its body's height and the
+ *   viewport height it was measured at) now, after the page or the frame changes size, and again when
+ *   the Canvas sends `oide-canvas-frame` (as it does after a frame's width changes).
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -213,6 +220,11 @@ export const PICKER_SOURCE = String.raw`(function () {
   var treeTimer = null;
   var hiddenEls = [];
   var hiddenWas = [];
+  // A Canvas frame (oide-canvas-frame): Select inspects only (no handles, gestures, in-place text or
+  // edit keys); Ctrl/Cmd+wheel and the Canvas's zoom keys go to the Canvas; the page's height is posted.
+  var canvasFrame = false;
+  var lastHeight = '';
+  var heightTimer = null;
   // Whether this page carries the source map (ADR 0046): 'on', 'off' (a thumbnail or capture) or
   // 'too-large' (served without it). Read once, from this script's own tag.
   var me = document.currentScript;
@@ -302,7 +314,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if ((!on && !selOn) || !target(e) || inEditing(e)) return;
     // A press on the selection may become a drag (reorder, move). Chromium fires no mousedown /
     // mousemove / mouseup after a cancelled pointerdown, so that one is only kept from the page.
-    if (e.type === 'pointerdown' && selOn && selected && !e.shiftKey && !extras.length && (e.target === selected || selected.contains(e.target))) {
+    if (e.type === 'pointerdown' && selOn && !canvasFrame && selected && !e.shiftKey && !extras.length && (e.target === selected || selected.contains(e.target))) {
       e.stopPropagation();
       if (e.stopImmediatePropagation) e.stopImmediatePropagation();
       return;
@@ -334,8 +346,21 @@ export const PICKER_SOURCE = String.raw`(function () {
     post(m);
   }
   function editable(el) { return !!(el && el.nodeType === 1 && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))); }
+  function canvasKey(e) {
+    var mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd')) return 'zoom_in';
+    if (mod && !e.altKey && (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract')) return 'zoom_out';
+    if (!mod && !e.altKey && e.shiftKey && e.code === 'Digit1') return 'fit';
+    if (!mod && !e.altKey && e.shiftKey && e.code === 'Digit0') return 'actual';
+    if (!mod && !e.altKey && e.shiftKey && e.code === 'Digit2') return 'frame';
+    return '';
+  }
   function onKey(e) {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'Digit1' || e.key === '1') && !editing) {
+    if (canvasFrame && !editable(e.target)) {
+      var ck = canvasKey(e);
+      if (ck) { e.preventDefault(); e.stopPropagation(); post({ type: 'oide-canvas-key', key: ck }); return; }
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'Digit1' || e.key === '1') && !editing && !canvasFrame) {
       e.preventDefault();
       post({ type: 'oide-layers-toggle' });
       return;
@@ -346,17 +371,17 @@ export const PICKER_SOURCE = String.raw`(function () {
       else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); commitText(); }
       return;
     }
-    if (selOn && (e.ctrlKey || e.metaKey) && !e.altKey && String(e.key || '').toLowerCase() === 'z' && !editable(e.target)) {
+    if (selOn && !canvasFrame && (e.ctrlKey || e.metaKey) && !e.altKey && String(e.key || '').toLowerCase() === 'z' && !editable(e.target)) {
       e.preventDefault();
       post({ type: 'oide-history', redo: !!e.shiftKey });
       return;
     }
-    if (selOn && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 's') {
+    if (selOn && !canvasFrame && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 's') {
       e.preventDefault();
       post({ type: 'oide-save' });
       return;
     }
-    if (selOn && selected && !editable(e.target)) {
+    if (selOn && !canvasFrame && selected && !editable(e.target)) {
       var mod = e.ctrlKey || e.metaKey;
       var lk = String(e.key || '').toLowerCase();
       var act = '';
@@ -375,10 +400,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     // Esc with a selection clears it (Select stays on); Esc again leaves the tool.
     if (e.key === 'Escape') { e.preventDefault(); if (selOn && selected) clearSelection(); else post({ type: 'oide-pick-cancel' }); return; }
     if (editable(e.target)) return;
-    if (selOn && selected && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
+    if (selOn && !canvasFrame && selected && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey ? 10 : 1); return; }
     var k = String(e.key || '').toLowerCase();
     if (!e.shiftKey && (k === 'v' || k === 'c')) { e.preventDefault(); post({ type: 'oide-tool', tool: k === 'v' ? 'select' : 'comment' }); return; }
-    if (selOn && !e.shiftKey && (k === 'f' || k === 't')) { e.preventDefault(); post({ type: 'oide-insert-key', what: k === 'f' ? 'frame' : 'text' }); return; }
+    if (selOn && !canvasFrame && !e.shiftKey && (k === 'f' || k === 't')) { e.preventDefault(); post({ type: 'oide-insert-key', what: k === 'f' ? 'frame' : 'text' }); return; }
     if (!selOn || !selected) return;
     // Only when there is somewhere to go, so Tab still leaves the frame from the last sibling.
     var to = e.key === 'Enter' ? (e.shiftKey ? 'parent' : 'child') : e.key === 'Tab' ? (e.shiftKey ? 'prev' : 'next') : '';
@@ -876,7 +901,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     e.preventDefault();
     e.stopPropagation();
     if (el !== selected) selectEl(el);
-    startText(el);
+    if (!canvasFrame) startText(el);
   }
 
   // ---- Layers panel: the page's tree, rows selected and hidden, structural edits shown live.
@@ -1210,7 +1235,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
 
   // ---- drawing the handles
-  function showHandles() { return selOn && !!selected && selected.isConnected && !extras.length && !editing && !(drag && drag.kind === 'reorder'); }
+  function showHandles() { return selOn && !canvasFrame && !!selected && selected.isConnected && !extras.length && !editing && !(drag && drag.kind === 'reorder'); }
   function drawHandles() {
     var show = showHandles();
     if (!show) {
@@ -1460,7 +1485,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   // ---- gestures
   function onDown(e) {
     dragged = false;
-    if (!selOn || editing || (typeof e.button === 'number' && e.button !== 0)) return;
+    if (!selOn || canvasFrame || editing || (typeof e.button === 'number' && e.button !== 0)) return;
     var t = e.target && e.target.nodeType === 1 ? e.target : null;
     var h = t && t.closest ? t.closest('[data-oide-handle]') : null;
     if (h && selected && showHandles()) {
@@ -1800,6 +1825,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (!d || typeof d !== 'object') return;
     if (d.type === 'oide-pick-mode') setOn(d.on);
     else if (d.type === 'oide-select-mode') setSel(d.on);
+    else if (d.type === 'oide-canvas-frame') { canvasFrame = d.on === true; if (canvasFrame) { cancelDrag(); lastHeight = ''; postHeight(); heightSoon(); } drawSelection(); }
     else if (d.type === 'oide-select-clear') { if (selOn && selected) clearSelection(); }
     else if (d.type === 'oide-select-nav' && typeof d.to === 'string') go(d.to, typeof d.levels === 'number' && isFinite(d.levels) ? Math.max(0, Math.min(50, Math.floor(d.levels))) : 0);
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
@@ -1882,6 +1908,43 @@ export const PICKER_SOURCE = String.raw`(function () {
   document.addEventListener('focusout', function (e) { if (editing && e.target === editing) commitText(); }, true);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('keyup', onKeyUp, true);
+  // A Canvas frame: Ctrl/Cmd+wheel (a trackpad pinch too) zooms the Canvas, not the page.
+  document.addEventListener('wheel', function (e) {
+    if (!canvasFrame || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    var clip = function (v, m) { v = Number(v) || 0; return Math.max(-m, Math.min(m, v)); };
+    post({ type: 'oide-wheel', x: clip(e.clientX, 100000), y: clip(e.clientY, 100000), deltaX: clip(e.deltaX, 10000), deltaY: clip(e.deltaY, 10000), deltaMode: e.deltaMode === 1 || e.deltaMode === 2 ? e.deltaMode : 0 });
+  }, { passive: false, capture: true });
+  // A Canvas frame: the page's full height (Full height), now and after the page or the frame changes
+  // size, with the viewport height it was measured at (vh). The Canvas keeps only a measurement made at
+  // the device's height: one made while the frame shows the page at full height would grow with any
+  // content sized by the viewport (100vh), and feed back on itself.
+  function postHeight() {
+    if (!canvasFrame) return;
+    // The body's own height (its content), not the document's: that is never less than the frame, so a
+    // Full height frame could never shrink again. A page without a body falls back to the document.
+    var de = document.documentElement;
+    var b = document.body;
+    var h = 0;
+    if (b) {
+      var mb = 0;
+      try { mb = parseFloat(window.getComputedStyle(b).marginBottom) || 0; } catch (e) { /* detached */ }
+      h = Math.max(b.scrollHeight, b.getBoundingClientRect().bottom + (window.scrollY || 0) + mb);
+    }
+    if (!(h > 0)) h = de ? de.scrollHeight : 0;
+    var vh = Math.min(1000000, Math.max(0, Math.round(window.innerHeight || 0)));
+    var key = Math.round(h) + 'x' + vh;
+    if (!(h > 0) || key === lastHeight) return;
+    lastHeight = key;
+    post({ type: 'oide-page-height', h: Math.min(1000000, Math.round(h)), vh: vh });
+  }
+  function heightSoon() { if (!canvasFrame || heightTimer) return; heightTimer = setTimeout(function () { heightTimer = null; postHeight(); }, 200); }
+  if (typeof ResizeObserver === 'function') {
+    try { var ro = new ResizeObserver(heightSoon); ro.observe(document.documentElement); if (document.body) ro.observe(document.body); } catch (e) { /* old engine */ }
+  }
+  window.addEventListener('load', heightSoon);
+  // The frame resized (a new width, or Full height on or off): measure again, even if the page is as tall.
+  window.addEventListener('resize', heightSoon);
   window.addEventListener('blur', function () { endMeasure(); if (drag) finishDrag(null); });
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);

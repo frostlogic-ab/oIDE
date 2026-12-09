@@ -71,19 +71,21 @@ describe('telemetry catalogue', () => {
   });
 
   it('board_plan_started says where Plan with an agent was opened (header or the Agent panel), how many screenshots came and how many conversations it started alongside, from main only', () => {
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', goal: 'Add SSO' })).toEqual({
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', alongside: '0', design_changes: '0', goal: 'Add SSO' })).toEqual({
       name: 'board_plan_started',
-      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0' },
+      props: { context: '0', source: 'agent_panel', images: '1', alongside: '0', design_changes: '0' },
     });
-    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5' })).not.toBeNull();
-    // A design's Plan the build… (screen-artifacts.md › Plan the build).
-    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0' })).not.toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3, alongside: '0' })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: 2 })).toBeNull();
-    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0', alongside: '2-5', design_changes: '0' })).not.toBeNull();
+    // A design's Plan the build… (screen-artifacts.md › Plan the build), planned again: how many files changed since.
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '6-20' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: 7 })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0', alongside: '0', design_changes: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0', alongside: '0', design_changes: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', alongside: '0', design_changes: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3, alongside: '0', design_changes: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: 2, design_changes: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0', alongside: '1', design_changes: '0' }, 'renderer')).toBeNull();
   });
 
   it('artifact_agent_started says how many live conversations of the artifact it started alongside', () => {

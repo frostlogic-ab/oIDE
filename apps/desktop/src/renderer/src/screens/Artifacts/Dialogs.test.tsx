@@ -215,6 +215,8 @@ describe('RenameDialog', () => {
 
 const screenshot: MessageAttachment = { kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgo=', name: 'competitor.png' };
 const design = ArtifactMeta.parse({ id: 'art-new', slug: 'pricing', title: 'Pricing', kind: 'design', projectId: 'oide', location: 'repo', version: 1, entry: 'index.html', createdAt: now, updatedAt: now });
+/** The design once its Start from images are kept under references/ (the second version). */
+const designWithRefs = ArtifactMeta.parse({ ...design, version: 2 });
 const agent = AgentSummary.parse({
   id: 'ag-design',
   projectId: 'oide',
@@ -234,6 +236,7 @@ const agent = AgentSummary.parse({
 function setupCreate() {
   invoke.mockImplementation(async (command: string) => {
     if (command === 'artifacts.create') return design;
+    if (command === 'artifacts.writeFiles') return designWithRefs;
     if (command === 'artifacts.startAgent') return agent;
     if (command === 'dialog.pickFiles') return { attachments: [screenshot], rejected: [] };
     throw new Error(`[not_implemented] ${command}`);
@@ -285,14 +288,22 @@ describe('NewArtifactDialog › Start from (designs)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
-    expect(invoke.mock.calls.map(([c]) => c).filter((c) => c.startsWith('artifacts.'))).toEqual(['artifacts.create', 'artifacts.startAgent']);
+    expect(invoke.mock.calls.map(([c]) => c).filter((c) => c.startsWith('artifacts.'))).toEqual(['artifacts.create', 'artifacts.writeFiles', 'artifacts.startAgent']);
     expect(calls('artifacts.create')[0]).toEqual({ title: 'Pricing', kind: 'design', projectId: 'oide', location: 'repo', from: 'reference' });
+    // The image is kept in the design, so later conversations still have it.
+    expect(calls('artifacts.writeFiles')[0]).toEqual({
+      id: 'art-new',
+      files: [{ path: 'references/competitor.png', encoding: 'base64', data: screenshot.dataBase64 }],
+      baseVersion: 1,
+      note: 'Kept the reference image',
+    });
     const start = calls('artifacts.startAgent')[0]!;
     expect(start).toMatchObject({ id: 'art-new', projectId: 'oide', attachments: [screenshot] });
     expect(start.text).toMatch(/^Make this design: Three plans side by side/);
     expect(start.text).toMatch(/attached image is a reference/);
+    expect(start.text).toMatch(/saved in this design's files \(references\/competitor\.png\)/);
     // The screen opens it on the Agent panel with this conversation.
-    expect(onCreated).toHaveBeenCalledWith(design, agent);
+    expect(onCreated).toHaveBeenCalledWith(designWithRefs, agent);
   });
 
   it('creates the design and starts its agent with a sketch drawn in the dialog', async () => {
@@ -302,8 +313,9 @@ describe('NewArtifactDialog › Start from (designs)', () => {
     await drawSketch();
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(design, agent));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(designWithRefs, agent));
     expect(calls('artifacts.create')[0]).toMatchObject({ kind: 'design', from: 'sketch' });
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [expect.objectContaining({ path: 'references/sketch.png' })] });
     const start = calls('artifacts.startAgent')[0]!;
     expect(start.attachments).toEqual([expect.objectContaining({ kind: 'image', mediaType: 'image/png', name: 'sketch.png' })]);
     expect(start.text).toMatch(/^Make this design from the attached reference/);
@@ -430,5 +442,179 @@ describe('NewArtifactDialog scrim dismissal › Start from', () => {
     fireEvent.mouseDown(scrim());
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'New artifact' })).toBeTruthy();
+  });
+});
+
+describe('NewArtifactDialog › screenshots dropped on the grid', () => {
+  it('opens New design with them attached to Start from, and creates it with a title from the image', async () => {
+    const { onCreated } = (() => {
+      invoke.mockImplementation(async (command: string) => {
+        if (command === 'artifacts.create') return design;
+        if (command === 'artifacts.writeFiles') return designWithRefs;
+        if (command === 'artifacts.startAgent') return agent;
+        throw new Error(`[not_implemented] ${command}`);
+      });
+      const onCreated = vi.fn();
+      render(
+        <NewArtifactDialog
+          open
+          onClose={() => {}}
+          projects={projects}
+          defaultProjectId="oide"
+          onCreated={onCreated}
+          initialDrop={{ files: [], images: [{ name: 'checkout.png', mediaType: 'image/png', dataBase64: 'iVBORw0KGgo=' }], problems: [] }}
+        />,
+      );
+      return { onCreated };
+    })();
+    const group = screen.getByRole('group', { name: /Start from/ });
+    expect(within(group).getByRole('button', { name: 'Remove checkout.png' })).toBeTruthy();
+    expect(screen.queryByText(/Add a page or another file too/)).toBeNull();
+    // No title needed: Create is on, and the title comes from the image.
+    const create = screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
+    fireEvent.click(create);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(designWithRefs, agent));
+    expect(calls('artifacts.create')[0]).toMatchObject({ title: 'Design from checkout', kind: 'design', from: 'reference' });
+    expect(calls('artifacts.writeFiles')[0]).toMatchObject({ files: [{ path: 'references/checkout.png', encoding: 'base64', data: 'iVBORw0KGgo=' }] });
+  });
+
+  it('still opens the Files import when a page comes with the images', () => {
+    render(
+      <NewArtifactDialog
+        open
+        onClose={() => {}}
+        projects={projects}
+        defaultProjectId="oide"
+        onCreated={() => {}}
+        initialDrop={{ files: [{ path: 'C:\\Downloads\\index.html', name: 'index.html' }], images: [{ name: 'logo.png', mediaType: 'image/png', dataBase64: 'iVBORw0KGgo=' }], problems: [] }}
+      />,
+    );
+    expect(screen.getByText('2 files')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: /Start from/ })).toBeNull();
+  });
+});
+
+describe('NewArtifactDialog › create from the description alone', () => {
+  it('creates with Ctrl+Enter in Describe it and no title, titled from the description', async () => {
+    const { onCreated } = setupCreate();
+    chooseKind('Design');
+    expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Give it a title, or describe it or add an image first.')).toBeTruthy();
+    const describe = screen.getByRole('textbox', { name: 'Describe it' });
+    fireEvent.change(describe, { target: { value: 'A pricing page: three plans side by side' } });
+    expect((screen.getByRole('textbox', { name: /Title/ }) as HTMLInputElement).placeholder).toBe('A pricing page');
+    fireEvent.keyDown(describe, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(design, agent));
+    expect(calls('artifacts.create')[0]).toMatchObject({ title: 'A pricing page', kind: 'design' });
+    // No image: nothing to keep under references/.
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+  });
+
+  it('still asks for a title for a design with nothing in Start from', () => {
+    setupCreate();
+    chooseKind('Design');
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Describe it' }), { key: 'Enter', ctrlKey: true });
+    expect(calls('artifacts.create')).toEqual([]);
+  });
+});
+
+describe('NewArtifactDialog › a design brief is never cleared without a question', () => {
+  it('asks before Esc, x or Cancel throw away a description; Keep editing keeps it, Discard closes', () => {
+    const { onClose } = setupCreate();
+    chooseKind('Design');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe it' }), { target: { value: 'A pricing page' } });
+
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'New artifact' }), { key: 'Escape' });
+    const ask = screen.getByRole('dialog', { name: 'Discard this design brief?' });
+    expect(ask.textContent).toMatch(/The description is not kept/);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Keep editing' }));
+    expect((screen.getByRole('textbox', { name: 'Describe it' }) as HTMLTextAreaElement).value).toBe('A pricing page');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('dialog', { name: 'Discard this design brief?' })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Discard this design brief?' }), { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'New artifact' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard this design brief?' })).getByRole('button', { name: 'Discard' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for an attached image too, even when the kind was moved off Design', async () => {
+    const { onClose } = setupCreate();
+    chooseKind('Design');
+    fireEvent.click(screen.getByRole('button', { name: 'Add image' }));
+    await screen.findByRole('button', { name: 'Remove competitor.png' });
+    chooseKind('Doc');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog', { name: 'Discard this design brief?' }).textContent).toMatch(/The image is not kept/);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('NewArtifactDialog › the Figma connector is checked before Retrieve', () => {
+  const figmaLink = 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=12-345';
+  function setupLink(status: unknown) {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'artifacts.figmaConnector') return status;
+      if (command === 'artifacts.importLink') return { ...design, version: 0 };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'A claude.ai or Figma link' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Link' }), { target: { value: figmaLink } });
+  }
+  const retrieve = () => screen.getByRole('button', { name: 'Retrieve' }) as HTMLButtonElement;
+
+  it('reports a missing connector with the fix, and starts no agent until Retrieve anyway', async () => {
+    setupLink({ state: 'missing' });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Figma isn't connected to your Claude Code CLI/);
+    expect(screen.getByText(/claude mcp add --transport http figma/)).toBeTruthy();
+    expect(calls('artifacts.figmaConnector')[0]).toEqual({ projectId: 'oide' });
+    expect(retrieve().disabled).toBe(true);
+    expect(screen.getByText('Connect Figma in Claude Code first, or retrieve anyway.')).toBeTruthy();
+    fireEvent.click(retrieve());
+    expect(calls('artifacts.importLink')).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retrieve anyway' }));
+    expect(retrieve().disabled).toBe(false);
+    fireEvent.click(retrieve());
+    await waitFor(() => expect(calls('artifacts.importLink')).toHaveLength(1));
+  });
+
+  it('says a connector waits for sign-in, and Check again asks the CLI again', async () => {
+    setupLink({ state: 'needs-auth', server: 'claude.ai Figma' });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/claude\.ai Figma is added to your Claude Code CLI but isn't signed in/);
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'artifacts.figmaConnector') return { state: 'connected', server: 'claude.ai Figma' };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText(/Figma connector found/)).toBeTruthy();
+    expect(calls('artifacts.figmaConnector').at(-1)).toEqual({ projectId: 'oide', refresh: true });
+    expect(retrieve().disabled).toBe(false);
+  });
+
+  it('never blocks Retrieve when the check cannot answer', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      throw new Error(command === 'artifacts.figmaConnector' ? '[failed] no CLI' : `[not_implemented] ${command}`);
+    });
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'A claude.ai or Figma link' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Link' }), { target: { value: figmaLink } });
+    await waitFor(() => expect(retrieve().disabled).toBe(false));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not check for a claude.ai link', () => {
+    invoke.mockImplementation(async (command: string) => {
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} defaultProjectId="oide" onCreated={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'A claude.ai or Figma link' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Link' }), { target: { value: 'https://claude.ai/public/artifacts/abc' } });
+    expect(calls('artifacts.figmaConnector')).toEqual([]);
   });
 });

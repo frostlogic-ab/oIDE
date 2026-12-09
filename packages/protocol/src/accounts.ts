@@ -19,6 +19,8 @@ export const AccountKey = z.union([z.literal(DEFAULT_ACCOUNT), AccountId]);
 export type AccountKey = z.infer<typeof AccountKey>;
 
 export const ACCOUNT_LABEL_MAX = 40;
+/** Extra Claude Code accounts at most (the default one not counted). */
+export const ACCOUNTS_MAX = 16;
 export const AccountLabel = z.string().trim().min(1, 'Give the account a name').max(ACCOUNT_LABEL_MAX);
 
 export const ClaudeAccount = z.object({
@@ -32,7 +34,7 @@ export const AccountsSettings = z
   .object({
     /** Name shown for the CLI's own config once there is more than one account. */
     defaultLabel: AccountLabel.default('Default'),
-    list: z.array(ClaudeAccount).max(16).default([]),
+    list: z.array(ClaudeAccount).max(ACCOUNTS_MAX).default([]),
     /** Account Spawn picks first. Unset, or an id that no longer exists, means the default account. */
     spawnDefault: AccountKey.optional(),
   })

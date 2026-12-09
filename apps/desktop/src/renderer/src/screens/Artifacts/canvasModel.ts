@@ -30,6 +30,8 @@ export const CANVAS_SIZES = [
 export type CanvasSizeName = (typeof CANVAS_SIZES)[number]['value'];
 /** A custom frame width is kept within these bounds (CSS px). */
 export const CUSTOM_WIDTH = { min: 240, max: 2560 } as const;
+/** A Full height frame is kept within these bounds (CSS px of the page). */
+export const FULL_HEIGHT = { min: 200, max: 20000 } as const;
 /** The sizes a new canvas starts with. */
 export const DEFAULT_CANVAS_WIDTHS: readonly number[] = [1440, 390];
 
@@ -42,6 +44,14 @@ export interface CanvasFrame {
   /** Top-left corner on the canvas. */
   x: number;
   y: number;
+  /** Full height: the frame is as tall as its page (`pageHeight`), not its device. */
+  full?: boolean;
+  /**
+   * The page's height measured at this width with the frame at its device height (CSS px), for Full
+   * height; `pageVersion` is the saved version it was measured on (another version forgets it).
+   */
+  pageHeight?: number;
+  pageVersion?: number;
 }
 
 /** Pan and zoom: a canvas point p is drawn at `p × zoom + (x, y)` in the viewport. */
@@ -93,8 +103,14 @@ export function frameLabel(f: Pick<CanvasFrame, 'page' | 'width'>): string {
   return `${f.page} · ${sizeLabel(f.width)}`;
 }
 
+/** A frame's height on the canvas: its page's when Full height is on and measured, else its device's. */
+export function frameBoxHeight(f: Pick<CanvasFrame, 'width' | 'full' | 'pageHeight'>): number {
+  if (f.full && f.pageHeight) return Math.round(Math.min(FULL_HEIGHT.max, Math.max(FULL_HEIGHT.min, f.pageHeight)));
+  return frameHeight(f.width);
+}
+
 export function frameRect(f: CanvasFrame): Rect {
-  return { x: f.x, y: f.y, w: f.width, h: frameHeight(f.width) };
+  return { x: f.x, y: f.y, w: f.width, h: frameBoxHeight(f) };
 }
 
 let seq = 0;
@@ -127,6 +143,116 @@ export function addFrame(frames: readonly CanvasFrame[], page: string, width: nu
   const x = b ? b.x + b.w + CANVAS_GAP : 0;
   const y = b ? b.y : 0;
   return [...frames, { id: frameId(), page, width: Math.round(width), x, y }];
+}
+
+/** A copy of a frame, to the right of every frame on its row (top-aligned); null when the canvas is full or it is gone. */
+export function duplicateFrame(frames: readonly CanvasFrame[], id: string): { frames: CanvasFrame[]; copy: CanvasFrame } | null {
+  const f = frames.find((x) => x.id === id);
+  if (!f || frames.length >= CANVAS_MAX_FRAMES) return null;
+  // The frames that overlap its row; the copy goes after the rightmost of them.
+  const row = frames.filter((x) => x.y < f.y + frameBoxHeight(f) && x.y + frameBoxHeight(x) > f.y);
+  const right = Math.max(...row.map((x) => x.x + x.width));
+  const copy: CanvasFrame = { ...f, id: frameId(), x: right + CANVAS_GAP };
+  return { frames: [...frames, copy], copy };
+}
+
+/** A frame at another width (kept within the custom bounds); its page is measured again at that width. */
+export function resizeFrame(frames: readonly CanvasFrame[], id: string, width: number): CanvasFrame[] {
+  const w = clampWidth(width);
+  return frames.map((f) => {
+    if (f.id !== id || f.width === w) return f;
+    return { ...withoutHeight(f), width: w };
+  });
+}
+
+export function clampWidth(width: number): number {
+  return Math.round(Math.min(CUSTOM_WIDTH.max, Math.max(CUSTOM_WIDTH.min, width)));
+}
+
+/** Full height on or off for a frame. */
+export function setFullHeight(frames: readonly CanvasFrame[], id: string, full: boolean): CanvasFrame[] {
+  return frames.map((f) => {
+    if (f.id !== id || !!f.full === full) return f;
+    if (full) return { ...f, full: true };
+    const { full: _off, ...rest } = f;
+    return rest;
+  });
+}
+
+/** A frame without its measured page height (a new width or version measures it again). */
+export function withoutHeight(f: CanvasFrame): CanvasFrame {
+  const { pageHeight: _h, pageVersion: _v, ...rest } = f;
+  return rest;
+}
+
+/** The viewport heights a measurement may be made at and still count as the device's (px of rounding). */
+const DEVICE_SLACK = 2;
+
+/**
+ * The page's height as its frame measured it, kept only when the frame was at its device height then
+ * (`vh`): measured inside a Full height frame, content sized by the viewport (100vh) would grow with
+ * the frame and feed back on itself. The same array when nothing changed (so nothing is written).
+ */
+export function withPageHeight(frames: CanvasFrame[], id: string, h: number, vh: number, version: number): CanvasFrame[] {
+  const f = frames.find((x) => x.id === id);
+  const v = Math.round(Math.min(1_000_000, Math.max(0, h)));
+  if (!f || !v || Math.abs(vh - frameHeight(f.width)) > DEVICE_SLACK) return frames;
+  if (f.pageHeight !== undefined && Math.abs(f.pageHeight - v) < 1 && f.pageVersion === version) return frames;
+  return frames.map((x) => (x.id === id ? { ...x, pageHeight: v, pageVersion: version } : x));
+}
+
+/**
+ * What a Full height frame does with its page's height reports during one page load. Kept by the
+ * Canvas per frame; a new page load starts afresh.
+ * - `recheck`: the height stored when a report disagreed with it and the frame was put back at its
+ *   device height to measure again;
+ * - `settled`: a stored height the device-height check confirmed, so a disagreeing report made inside
+ *   the tall frame is the page's viewport-sized content (100vh) growing with the frame, not a change;
+ * - `rechecks`: how many times this load (at most `MAX_RECHECKS`, so a page whose height never rests
+ *   cannot keep the frame flickering).
+ */
+export interface HeightState {
+  recheck?: number;
+  settled?: number;
+  rechecks: number;
+}
+export const MAX_RECHECKS = 5;
+/**
+ * A disagreeing report waits this long (ms) before the frame measures again; a report that agrees with
+ * the stored height meanwhile calls it off. A page reports at once on load, before a React design has
+ * rendered or its images have come in: that passing height must not shrink a frame reopened at its full height.
+ */
+export const RECHECK_DELAY = 800;
+
+/**
+ * A height report `{ h, vh }` from a frame's page: `store` it (measured at the device height), `ignore`
+ * it, or `recheck` (the frame shows its page at full height and the page now measures otherwise, after
+ * an image, a font or a React render: drop the stored height, so the frame goes back to its device
+ * height and measures again). A first measurement made before the page finished loading is so
+ * corrected, and 100vh content cannot feed back: its disagreement is confirmed once and then settled.
+ */
+export function judgeHeight(f: CanvasFrame, h: number, vh: number, st: HeightState): { action: 'store' | 'ignore' | 'recheck'; state: HeightState } {
+  if (Math.abs(vh - frameHeight(f.width)) <= DEVICE_SLACK) {
+    const { recheck, ...rest } = st;
+    const confirmed = recheck !== undefined && Math.abs(recheck - h) <= DEVICE_SLACK;
+    return { action: 'store', state: confirmed ? { ...rest, settled: Math.round(h) } : rest };
+  }
+  if (!f.full || f.pageHeight === undefined || Math.abs(h - f.pageHeight) <= DEVICE_SLACK) return { action: 'ignore', state: st };
+  if (st.settled === f.pageHeight || st.rechecks >= MAX_RECHECKS) return { action: 'ignore', state: st };
+  return { action: 'recheck', state: { ...st, recheck: f.pageHeight, rechecks: st.rechecks + 1 } };
+}
+
+/** Forget the heights measured on another saved version than the one shown; the same array when none. */
+export function forgetStaleHeights(frames: CanvasFrame[], version: number): CanvasFrame[] {
+  if (!frames.some((f) => f.pageHeight !== undefined && f.pageVersion !== version)) return frames;
+  return frames.map((f) => (f.pageHeight !== undefined && f.pageVersion !== version ? withoutHeight(f) : f));
+}
+
+/** A removed frame put back where it was in the list (the canvas may have filled up meanwhile: null). */
+export function restoreFrame(frames: readonly CanvasFrame[], frame: CanvasFrame, index: number): CanvasFrame[] | null {
+  if (frames.length >= CANVAS_MAX_FRAMES || frames.some((f) => f.id === frame.id)) return null;
+  const at = Math.max(0, Math.min(frames.length, index));
+  return [...frames.slice(0, at), frame, ...frames.slice(at)];
 }
 
 /** The box around every frame, in canvas px; null with no frames. */
@@ -162,6 +288,25 @@ export function zoomAround(view: CanvasView, zoom: number, at: Point): CanvasVie
   const z = clampZoom(zoom);
   const c = screenToCanvas(at, view);
   return { zoom: z, x: at.x - c.x * z, y: at.y - c.y * z };
+}
+
+/** Zoom to one frame (Shift+2): it fills the viewport with `FIT_PADDING` around, up to 100%. */
+export function zoomToFrame(f: CanvasFrame, viewport: { w: number; h: number }): CanvasView {
+  return zoomToFit([f], viewport);
+}
+
+/**
+ * A wheel turn at a viewport point: with `zoom` (Ctrl/Cmd, or a trackpad pinch) it zooms around the
+ * point, else it pans (Shift turns a vertical turn sideways). `deltaMode` 1 is lines (16 px each).
+ */
+export function wheelView(view: CanvasView, at: Point, w: { deltaX: number; deltaY: number; deltaMode: number; zoom: boolean; shift: boolean }): CanvasView {
+  if (w.zoom) {
+    const d = Math.max(-50, Math.min(50, w.deltaMode === 1 ? w.deltaY * 16 : w.deltaY));
+    return zoomAround(view, view.zoom * Math.pow(2, -d / 100), at);
+  }
+  const dx = w.shift && !w.deltaX ? w.deltaY : w.deltaX;
+  const dy = w.shift && !w.deltaX ? 0 : w.deltaY;
+  return { ...view, x: view.x - dx, y: view.y - dy };
 }
 
 /** The steps of the zoom % menu and of Zoom in / out. */
@@ -252,10 +397,12 @@ export function parseCanvasLayout(raw: unknown): CanvasLayout | undefined {
   if (!Array.isArray(frames) || frames.length > CANVAS_MAX_FRAMES) return undefined;
   const out: CanvasFrame[] = [];
   for (const f of frames as unknown[]) {
-    const { id, page, width, x, y } = (f ?? {}) as Record<string, unknown>;
+    const { id, page, width, x, y, full, pageHeight, pageVersion } = (f ?? {}) as Record<string, unknown>;
     if (typeof id !== 'string' || !id || id.length > 64 || typeof page !== 'string' || !page || page.length > 500) return undefined;
     if (!num(width) || !Number.isInteger(width) || width < CUSTOM_WIDTH.min || width > CUSTOM_WIDTH.max || !num(x) || !num(y)) return undefined;
-    out.push({ id, page, width, x, y });
+    const ph = num(pageHeight) && pageHeight > 0 && pageHeight <= 1_000_000 ? Math.round(pageHeight) : undefined;
+    const pv = num(pageVersion) && Number.isInteger(pageVersion) && pageVersion >= 0 ? pageVersion : undefined;
+    out.push({ id, page, width, x, y, ...(full === true ? { full: true } : {}), ...(ph && pv !== undefined ? { pageHeight: ph, pageVersion: pv } : {}) });
   }
   const v = (view ?? undefined) as Record<string, unknown> | undefined;
   const okView = v && num(v.zoom) && v.zoom >= MIN_ZOOM && v.zoom <= MAX_ZOOM && num(v.x) && num(v.y);
