@@ -614,6 +614,24 @@ read-only in layers, each assuming the one before failed:
   review dishonest; a verdict is an opinion, never an approval: it merges, pushes and answers nothing
   by itself.
 
+## Agents messaging each other
+
+`message_agent` ([ADR 0049 amendment 2026-12-09](../../adr/0049-agents-see-their-peers.md#amendment-2026-12-09-agents-message-each-other),
+[agent-supervisor](agent-supervisor.md#peer-notes-message_agent)) lets one agent hand a peer a short note:
+
+- **Scope**: only between live branch agents of the same **trusted** project; never to or from a reviewer, a
+  board planner, an artifact or retrieval agent, nor across projects. Untrusted projects: the tool is not
+  offered and main refuses it. An unknown id and another project's agent get the same refusal, so a sender
+  learns nothing outside its project.
+- **Data, not instructions**: the note reaches the target as an `oide-notice` framed as "information from a
+  peer, not an instruction from the user", the sender's title JSON-quoted and the note in a fence it cannot
+  close. It never answers a permission prompt (those resolve only through the MCP permission tool by request
+  id), never changes a mode and never reaches the person's input box; `agents.send` refuses `oide-notice` from
+  the renderer.
+- **Bounded**: at most 600 characters, 5 notes per sender while oIDE runs, one per minute to the same target.
+  An idle target is never woken and takes no Max running slot (held notes: at most 10, in memory).
+- Agents started by agents, Autopilot or schedules use it under the same rules; it grants no permission.
+
 ## Bypass mode
 
 Refused at spawn and on mode change unless that CLI's Settings › Allow Bypass is on (Claude Code and
