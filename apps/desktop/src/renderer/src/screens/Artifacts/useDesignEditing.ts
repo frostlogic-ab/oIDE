@@ -36,6 +36,7 @@ import {
   isAllowedStyle,
   isHtmlSrc,
   isReactSrc,
+  isRestructurable,
   isWritableSrc,
   nextNewId,
   replayMessages,
@@ -95,6 +96,11 @@ export interface StyleTarget {
 /** The element a structural edit is about, as the Layers panel knows it. */
 export interface StructureTarget {
   src?: string;
+  /**
+   * Every element the edit names is the only one in the page made from its source (React designs:
+   * main restructures only those; an element of a list or of a component used twice is a request).
+   */
+  single?: boolean;
   /** Its selector when it is the selection; else how a request names it. */
   selector: string;
   page: string;
@@ -233,8 +239,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
       const structure = make(newId());
       const edit: PendingEdit = {
         ...(target.src ? { src: target.src } : {}),
-        // Main restructures HTML pages only: a React element's structural edits are requests.
-        writable: live.current.map === 'on' && refs.every((r) => isHtmlSrc(r)),
+        // Main restructures HTML pages, and React elements made once from their source (`isRestructurable`).
+        writable: live.current.map === 'on' && isRestructurable(refs, structure.op, target.single === true),
         selector: target.selector,
         page: target.page,
         kind: 'structure',

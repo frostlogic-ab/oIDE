@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askMessage, effectiveEdits, frameMessages, isWritableSrc, nextNewId, replayMessages, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
+import { askMessage, effectiveEdits, frameMessages, isRestructurable, isWritableSrc, nextNewId, replayMessages, sourceCounts, splitEdits, structureMessage, toDesignEdits, undoMessages, type EditStep, type PendingEdit } from './designEdits';
 
 const edit = (prop: string, value: string, extra: Partial<PendingEdit> = {}): PendingEdit => ({ src: 'index.html:6', writable: true, selector: 'main > h2', page: 'index.html', kind: 'style', prop, value, section: 'text', ...extra });
 
@@ -60,7 +60,27 @@ describe('design edits: structure (Layers panel)', () => {
   it('takes new elements as writable references', () => {
     expect(isWritableSrc('index.html:n3')).toBe(true);
     expect(isWritableSrc('index.html:120+n2+n5')).toBe(true);
-    expect(isWritableSrc('App.jsx:12:5+n2')).toBe(false);
+    // A React design's new elements too: main follows them through the edits (design-edits-jsx.ts).
+    expect(isWritableSrc('App.jsx:12:5+n2')).toBe(true);
+    expect(isWritableSrc('App.jsx:n1')).toBe(true);
+    expect(isWritableSrc('App.js:n1')).toBe(false);
+  });
+
+  it('restructures a React element only when each element named is made once from its source', () => {
+    expect(isRestructurable(['index.html:120', 'index.html:n1'], 'move', false)).toBe(true);
+    expect(isRestructurable(['App.jsx:12:5'], 'delete', true)).toBe(true);
+    expect(isRestructurable(['App.jsx:12:5', 'App.jsx:n1'], 'move', true)).toBe(true);
+    expect(isRestructurable(['App.jsx:12:5'], 'delete', false)).toBe(false); // in a list, or a component used twice
+    expect(isRestructurable(['App.jsx:12:5', 'Card.jsx:3:5'], 'move', true)).toBe(false); // two files
+    expect(isRestructurable(['App.jsx:12:5', 'index.html:4'], 'move', true)).toBe(false);
+    expect(isRestructurable(['App.jsx:12:5', undefined], 'move', true)).toBe(false);
+    expect(isRestructurable(['App.jsx:12:5'], 'image', true)).toBe(false);
+    expect(isRestructurable(['App.jsx:12:5'], 'block', true)).toBe(false);
+  });
+
+  it('counts the tree elements made from each reference', () => {
+    const nodes = [{ src: 'App.jsx:3:5' }, { src: 'App.jsx:9:7' }, { src: 'App.jsx:9:7' }, {}];
+    expect(sourceCounts(nodes, ['App.jsx:3:5', 'App.jsx:9:7', 'App.jsx:1:1', undefined])).toEqual([1, 2, 0, 0]);
   });
 
   it('keeps structural edits in order, collapsing property edits only between them', () => {

@@ -17,7 +17,7 @@ import { trackDesignCanvasAction, type DesignCanvasAction } from '../../lib/tele
 import { toast } from '../../stores/ui';
 import { arrangeOptions, planArrange, type ArrangeOp } from './arrangeModel';
 import { sizeChanges, type StyleChange } from './DesignEditor';
-import type { DesignEditSection } from './designEdits';
+import { isReactStructureSrc, type DesignEditSection } from './designEdits';
 import type { useDesignEditing } from './useDesignEditing';
 
 export interface CanvasOptions {
@@ -77,10 +77,13 @@ export function useCanvas({ selection, design }: CanvasOptions) {
       // Without a source for it or its new neighbour, a request for the agent (refs left unwritable).
       const op = to ?? { op: 'move' as const, intoSrc: '' };
       const refs = [m.src, to ? (to.beforeSrc ?? to.intoSrc) : undefined];
-      const edit = live.current.design.onStructure({ ...(m.src ? { src: m.src } : {}), selector: m.selector, page: m.page }, () => op, refs, detail);
+      // Its new place is among its own siblings: one element made once (React) is one place in the source.
+      const sel = live.current.selection;
+      const single = !!m.src && sel?.src === m.src && (sel.instances ?? 1) === 1;
+      const edit = live.current.design.onStructure({ ...(m.src ? { src: m.src } : {}), selector: m.selector, page: m.page, single }, () => op, refs, detail);
       if (!edit) return;
       track('reorder');
-      if (!edit.writable) toast('Added as a request for the agent: this element is not written in the page’s HTML here. Send it with Ask the agent.', 'info');
+      if (!edit.writable) toast(`Added as a request for the agent: this element ${isReactStructureSrc(m.src) && !single ? 'is made more than once from its source (a list, or a component used twice)' : 'is not written in the page’s HTML here'}. Send it with Ask the agent.`, 'info');
     },
     [track],
   );
