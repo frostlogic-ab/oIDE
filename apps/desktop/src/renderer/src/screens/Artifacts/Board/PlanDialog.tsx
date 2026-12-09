@@ -10,6 +10,11 @@
  * as a context chip filled in (both editable) and, when the project has several boards, a board select
  * (`boardField`).
  *
+ * Changes since (designSince.ts): for each design in the context, a select under the Context row with the
+ * version the planner lists the design's changes from, guessed from the design's last plan or this
+ * board's cards linking it, and what changed since then. `designGoal` keeps the goal in step with the
+ * first design's choice until the person edits it.
+ *
  * The planning agent starts alongside the board's live conversations (ADR 0017, amendment 2026-12-07):
  * they keep going, and the dialog says so and where to switch. At `MAX_LIVE_ARTIFACT_CONVERSATIONS` it
  * says which one to end first, before Start (which is off).
@@ -33,6 +38,8 @@ import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { useArtifactAgent } from '../AgentPanel';
 import { conversationTabs, conversationToEnd } from '../model';
 import { ContextChips } from '../../Spawn/components/ContextChips';
+import { DesignSinceField, useSinceDesigns } from './DesignSinceField';
+import { defaultDesignSince, sinceChoice } from './designSince';
 
 export interface PlanDialogProps {
   meta: ArtifactMeta;
@@ -44,6 +51,11 @@ export interface PlanDialogProps {
   initialContext?: readonly ContextChip[];
   /** Above the goal: which board the cards go to (a design's Plan the build…). */
   boardField?: ReactNode;
+  /**
+   * The goal for the first design in the context and its Changes since (`since` null: the whole
+   * design), shown while the person has not edited the goal (a design's Plan the build…).
+   */
+  designGoal?: (design: { title: string; version: number; since: number | null }) => string;
   onClose: () => void;
   /** The planning agent started (the board's Agent panel selects it); `alongside`: the live conversations that keep going. */
   onStarted: (agent: AgentSummary, alongside: readonly AgentSummary[]) => void;
@@ -51,9 +63,18 @@ export interface PlanDialogProps {
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
 
-export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, onClose, onStarted }: PlanDialogProps) {
-  const [goal, setGoal] = useState(initialGoal);
+export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, designGoal, onClose, onStarted }: PlanDialogProps) {
+  const [typed, setTyped] = useState<string | null>(null);
   const [context, setContext] = useState<ContextChip[]>(() => [...initialContext]);
+  // Changes since: the person's pick per design (missing: the default, which follows the board).
+  const [picked, setPicked] = useState<Record<string, number | null>>({});
+  const sinceDesigns = useSinceDesigns(context);
+  const designs = sinceDesigns.designs.map((d) => {
+    const def = defaultDesignSince(d, board);
+    return { design: d, def, since: d.id in picked ? picked[d.id]! : def.version };
+  });
+  const first = designs[0];
+  const goal = typed ?? (designGoal && first ? designGoal({ title: first.design.title, version: first.design.version, since: first.since }) : initialGoal);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const goalRef = useRef<HTMLTextAreaElement>(null);
@@ -63,7 +84,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
   const full = live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS;
   const column = boardPlanColumn(board);
   const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy;
+  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy && !sinceDesigns.loading;
 
   const start = async () => {
     if (!canStart) return;
@@ -76,6 +97,8 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         context: context.slice(0, BOARD_PLAN_LIMITS.context),
         source,
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
+        ...(designs.some((d) => d.since !== null) ? { designSince: designs.flatMap((d) => (d.since === null ? [] : [{ id: d.design.id, version: d.since }])) } : {}),
+        ...(first ? { designSinceChoice: sinceChoice(first.def, first.since) } : {}),
       });
       onStarted(
         agent,
@@ -131,7 +154,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             maxLength={BOARD_PLAN_LIMITS.goal}
             placeholder={atts.dragging ? 'Drop to attach' : "Add single sign-on with the company's identity provider"}
             hint={`What you want, in a few sentences. Paste a screenshot to show it. ${modEnterLabel()} starts.`}
-            onChange={(e) => setGoal(e.target.value)}
+            onChange={(e) => setTyped(e.target.value)}
             onPaste={atts.onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -157,6 +180,17 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             }
           />
         )}
+        {designs.map((d) => (
+          <DesignSinceField
+            key={d.design.id}
+            design={d.design}
+            def={d.def}
+            value={d.since}
+            named={designs.length > 1}
+            disabled={busy}
+            onChange={(v) => setPicked((p) => ({ ...p, [d.design.id]: v }))}
+          />
+        ))}
         {!meta.projectId && (
           <p role="alert" className="m-0 text-[12.5px] text-warn">
             This board belongs to no project, so there is no code to read. Create the board in a project to plan with an agent.
