@@ -160,6 +160,12 @@ export function trackArtifactPreviewSize(
   send({ type: 'event', name: 'artifact_preview_size', props: { size, landscape: opts.landscape, where: opts.where, via: opts.via } });
 }
 
+/** A heading picked in a doc Preview's Outline: how many headings the doc has. Never the heading or the doc. */
+export function trackDocOutlineJump(headings: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'doc_outline_jump', props: { headings: countBucket(headings) } });
+}
+
 /** An artifact's Compare opened, or its Visual | Code switch changed: which view, and the artifact's kind. Never the artifact or its versions. */
 export function trackArtifactCompareOpened(view: 'visual' | 'code', kind: ArtifactKind): void {
   if (!usageOn()) return;
@@ -184,6 +190,12 @@ export function trackArtifactVersionRestored(from: 'grid' | 'history' | 'compare
 export function trackDesignCanvasOpened(frames: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'design_canvas_opened', props: { frames: countBucket(frames) } });
+}
+
+/** A change to the Canvas's frames (`design_canvas_frame`): size, full height, duplicate, remove, undo, reset. */
+export function trackDesignCanvasFrame(action: 'size' | 'drag_width' | 'full_height' | 'duplicate' | 'remove' | 'undo_remove' | 'reset_layout' | 'undo_reset'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'design_canvas_frame', props: { action } });
 }
 
 /**

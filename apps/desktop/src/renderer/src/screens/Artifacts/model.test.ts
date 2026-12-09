@@ -14,6 +14,9 @@ import {
   designFromWhiteboardTitle,
   hasReference,
   referenceBrief,
+  derivedDesignTitle,
+  referencePaths,
+  referencesNote,
   referenceFrom,
   whiteboardBrief,
   applyVariableEdits,
@@ -679,6 +682,32 @@ describe('start a design from a reference', () => {
     const sketch = referenceBrief({ text: '', images: 0, sketches: 2 });
     expect(sketch).toMatch(/^Make this design from the attached reference\.\n\nThe attached sketches are wireframes\. Follow the layout/);
     expect(referenceBrief({ text: '', images: 2, sketches: 1 })).toMatch(/sketch is a wireframe and the other images are references/);
+  });
+
+  it('derives the title of a design created without one: the first clause of the description, else the first image', () => {
+    expect(derivedDesignTitle('A pricing page: three plans side by side')).toBe('A pricing page');
+    expect(derivedDesignTitle('  checkout flow for mobile.\nWith Apple Pay')).toBe('Checkout flow for mobile');
+    expect(derivedDesignTitle('Landing page - dark, bold')).toBe('Landing page');
+    const long = derivedDesignTitle('An onboarding flow with five steps that each show a progress bar and a skip link at the top right');
+    expect(long.length).toBeLessThanOrEqual(61);
+    expect(long).toMatch(/^An onboarding flow with five steps that each show a\b.*…$/);
+    expect(derivedDesignTitle('', ['Screenshot 2026-12-09 at 10.22.33.png'])).toBe('Design from Screenshot 2026-12-09 at 10.22.33');
+    expect(derivedDesignTitle('  ', [])).toBe('New design');
+  });
+
+  it('keeps Start from images under references/ with safe, unique names', () => {
+    expect(
+      referencePaths([
+        { name: 'shot.png', mediaType: 'image/png' },
+        { name: 'shot.png', mediaType: 'image/png' },
+        { mediaType: 'image/jpeg' },
+        { name: 'my:mock?.webp', mediaType: 'image/webp' },
+        { name: 'CON.png', mediaType: 'image/png' },
+        { name: 'sketch', mediaType: 'image/png' },
+      ]),
+    ).toEqual(['references/shot.png', 'references/shot-2.png', 'references/reference-3.jpg', 'references/my-mock-.webp', 'references/reference-5.png', 'references/sketch.png']);
+    expect(referencesNote(['references/a.png'])).toMatch(/^The image is also saved in this design's files \(references\/a\.png\)/);
+    expect(referencesNote(['references/a.png', 'references/b.png'])).toMatch(/images are also saved .*look at them again/);
   });
 
   it('names the whiteboard design and points its agent at the whiteboard id', () => {

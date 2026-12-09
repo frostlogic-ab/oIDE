@@ -172,6 +172,19 @@ function fenced(diff: string): string {
 /** The default length of the text an agent reads. */
 export const DESIGN_CHANGES_MAX = 40_000;
 
+/** The title, summary line, version notes and file list, without the line diffs. */
+export function designChangesOutline(c: DesignChanges): string {
+  return outlineLines(c).join('\n');
+}
+
+function outlineLines(c: DesignChanges): string[] {
+  const head = [`# What changed in "${c.title.replace(/\s+/g, ' ')}"`, '', designChangesSummary(c), '', '## Version notes', ''];
+  head.push(...(c.versions.length ? c.versions.map(noteLine) : ['(no versions recorded)']));
+  head.push('', '## Files', '');
+  head.push(...(c.files.length ? c.files.map(fileLine) : ['(no file changed)']));
+  return head;
+}
+
 /**
  * The Markdown an agent reads: the summary line, the version notes, the file list, then a section per
  * diffed file. Over `max` characters the summary, notes and file list stay and the diffs that do not
@@ -179,10 +192,7 @@ export const DESIGN_CHANGES_MAX = 40_000;
  */
 export function formatDesignChanges(c: DesignChanges, opts: { max?: number } = {}): { text: string; cut: boolean } {
   const max = opts.max ?? DESIGN_CHANGES_MAX;
-  const head = [`# What changed in "${c.title.replace(/\s+/g, ' ')}"`, '', designChangesSummary(c), '', '## Version notes', ''];
-  head.push(...(c.versions.length ? c.versions.map(noteLine) : ['(no versions recorded)']));
-  head.push('', '## Files', '');
-  head.push(...(c.files.length ? c.files.map(fileLine) : ['(no file changed)']));
+  const head = outlineLines(c);
   const sections = c.files
     .filter((f) => f.diff !== undefined && f.diff !== '')
     .map((f) => ({ path: f.path, text: [`## \`${f.path}\` (${f.status})`, '', fenced(f.diff!)].join('\n') }));

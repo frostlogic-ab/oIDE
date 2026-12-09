@@ -56,6 +56,7 @@ import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
 import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
+import { DocOutline } from './DocOutline';
 import { designExportItems, downloadExport, exportDoneMessage, previewExportSize, type ExportRequest } from './exportDesign';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
@@ -239,6 +240,8 @@ export function Viewer({
   );
   /** Bumped by each "Compare" / "See changes" click: Compare opens afresh (a design's on Visual). */
   const [compareKey, setCompareKey] = useState(0);
+  /** A doc Preview's Outline: the heading last picked (DocOutline.tsx). */
+  const [outlineJump, setOutlineJump] = useState<{ id: string; n: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -1032,6 +1035,7 @@ export function Viewer({
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl label="View" options={views} value={view} onChange={setMode} />
+          {view === 'preview' && kind === 'doc' && !extType && <DocOutline source={draft} onJump={(id) => setOutlineJump((j) => ({ id, n: (j?.n ?? 0) + 1 }))} />}
           {canSize && (
             <PreviewSizeControl sizing={sizing} fit={fit} onChange={(next) => changeSizing(next, 'preview', 'click')} />
           )}
@@ -1134,7 +1138,7 @@ export function Viewer({
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
-              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} insertRequest={insertRequest} />
+              <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={shownTool} onTool={setTool} onPickable={setPickable} width={sizeWidth} onFit={setFit} checkRequest={checkRequest} onChecking={setChecking} onStylesSaved={stylesSaved} page={previewPage ?? undefined} onSaveEdits={() => void save()} savingEdits={savingDesign} layersOpen={layersOpen && canSize} onLayersOpen={setLayersOpen} insertRequest={insertRequest} outlineJump={outlineJump} />
             ))}
           {view === 'canvas' &&
             (multi && !files ? (
@@ -1148,6 +1152,9 @@ export function Viewer({
                 onTool={setTool}
                 onPickable={setPickable}
                 onOpenInPreview={openInPreview}
+                codeDirty={dirty || file.dirty}
+                {...(dirty || designDirty ? { onSave: () => void save() } : {})}
+                saving={saving || savingDesign}
               />
             ))}
           {view === 'variants' && (
@@ -1501,6 +1508,7 @@ function PreviewPane({
   layersOpen,
   onLayersOpen,
   insertRequest,
+  outlineJump,
 }: {
   kind: ArtifactMeta['kind'];
   meta: ArtifactMeta;
@@ -1527,8 +1535,10 @@ function PreviewPane({
   onLayersOpen?: (open: boolean) => void;
   /** Design: the Insert group's last request. */
   insertRequest?: { n: number; what: InsertWhat; file?: File };
+  /** Doc: the Outline's last pick (DocOutline.tsx). */
+  outlineJump?: { id: string; n: number } | null;
 }) {
-  if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} />;
+  if (kind === 'doc') return <DocCommentPreview meta={meta} source={draft} commenting={tool === 'comment'} onCommenting={(on) => onTool(on ? 'comment' : null)} jump={outlineJump} />;
   return <DesignCommentPreview meta={meta} saved={saved} dirty={dirty} draftRev={draftRev} tool={tool} onTool={onTool} onPickable={onPickable} width={width} onFit={onFit} checkRequest={checkRequest} onChecking={onChecking} onStylesSaved={onStylesSaved} page={page} onSaveEdits={onSaveEdits} savingEdits={savingEdits} layersOpen={layersOpen} onLayersOpen={onLayersOpen} insertRequest={insertRequest} />;
 }
 

@@ -1325,6 +1325,27 @@ describe('Point and comment', () => {
     expect(within(region).getByText('Five attempts').getAttribute('data-oide-pin')).toBeNull();
   });
 
+  it("pins a picked table on its box (the scrolling box inside would clip the badge) and a heading on itself", async () => {
+    arts['a-doc'] = { meta: meta('a-doc', 'Retry design', 'doc'), content: `${DOC}\n\n| Attempt | Wait |\n| --- | --- |\n| 1 | \`packages/agent-core/src/retry.ts\` |` };
+    const viewer = await open(/Retry design/);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Comment' }));
+    const region = within(viewer).getByRole('region', { name: 'Preview of Retry design' });
+    const addComment = async (text: string) => {
+      const form = await within(viewer).findByRole('dialog', { name: 'Comment on the preview' });
+      fireEvent.change(within(form).getByLabelText('What should change here?'), { target: { value: text } });
+      fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    };
+    fireEvent.click(within(region).getByText('Wait'));
+    expect(await within(viewer).findByText('Under "Limits" › table')).toBeTruthy();
+    await addComment('Add a column.');
+    const table = within(region).getByRole('table');
+    expect(table.getAttribute('data-oide-pin')).toBeNull();
+    expect(table.closest('.oide-md-table')?.getAttribute('data-oide-pin')).toBe('1');
+    fireEvent.click(within(region).getByRole('heading', { name: 'Limits' }));
+    await addComment('Rename.');
+    expect(within(region).getByRole('heading', { name: 'Limits' }).getAttribute('data-oide-pin')).toBe('2');
+  });
+
   it('cannot comment on a design preview that main does not serve (no picker in srcdoc)', async () => {
     const base = invoke.getMockImplementation()!;
     invoke.mockImplementation(async (command: string, input: unknown) => (command === 'artifacts.previewUrl' ? null : base(command, input)));
@@ -1334,6 +1355,48 @@ describe('Point and comment', () => {
     expect(toggle.disabled).toBe(true);
     expect(toggle.getAttribute('aria-describedby')).toBeTruthy();
     invoke.mockImplementation(base);
+  });
+});
+
+describe('Outline (docs)', () => {
+  const LONG = '# Design rules\n\nIntro.\n\n## 1. Colours\n\n### Surfaces (ground)\n\nText.\n\n## 2. Type\n\nMore.\n\n## 2. Type\n\nAgain.';
+
+  it('lists the headings of a doc with three or more and scrolls to the one picked', async () => {
+    arts['a-doc'] = { meta: meta('a-doc', 'Retry design', 'doc'), content: LONG };
+    const scrolled: string[] = [];
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const before = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.id);
+    };
+    try {
+      const viewer = await open(/Retry design/);
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Outline' }));
+      const menu = within(viewer).getByRole('menu', { name: 'Outline' });
+      expect(within(menu).getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Design rules', '1. Colours', 'Surfaces (ground)', '2. Type', '2. Type']);
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Surfaces (ground)' }));
+      expect(scrolled).toEqual(['oide-h-surfaces-ground']);
+      const region = within(viewer).getByRole('region', { name: 'Preview of Retry design' });
+      expect(document.activeElement).toBe(within(region).getByRole('heading', { name: 'Surfaces (ground)' }));
+      // A repeated heading has its own id, and picking the same one twice scrolls twice.
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Outline' }));
+      fireEvent.click(within(viewer).getAllByRole('menuitem', { name: '2. Type' })[1]!);
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Outline' }));
+      fireEvent.click(within(viewer).getAllByRole('menuitem', { name: '2. Type' })[1]!);
+      expect(scrolled.slice(1)).toEqual(['oide-h-2-type-1', 'oide-h-2-type-1']);
+      expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'doc_outline_jump', props: { headings: '2-5' } });
+      // Code has no Outline.
+      fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+      expect(within(viewer).queryByRole('button', { name: 'Outline' })).toBeNull();
+    } finally {
+      proto.scrollIntoView = before;
+    }
+  });
+
+  it('shows no Outline on a doc with fewer than three headings', async () => {
+    const viewer = await open(/Retry design/);
+    expect(within(viewer).getByRole('region', { name: 'Preview of Retry design' })).toBeTruthy();
+    expect(within(viewer).queryByRole('button', { name: 'Outline' })).toBeNull();
   });
 });
 
