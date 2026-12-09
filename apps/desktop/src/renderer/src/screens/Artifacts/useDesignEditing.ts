@@ -8,6 +8,10 @@
  * `artifacts.applyDesignEdits`); edits the source map cannot write go to the agent as a request.
  * The Layers panel's structural edits (`onStructure`) are steps too: shown live with `oide-structure`;
  * undoing one (or discarding them) reloads the frame (`reload`), and the new page plays the steps left.
+ * Discard has Undo discard (designDrafts.ts); the frame loads again to show what it brings back. The
+ * pending list (`groups`) selects an element (`oide-select-node` by its source, else `oide-highlight`)
+ * and takes one change back (`onRevert`). Ask the agent shows the request first (AskAgentForm.tsx):
+ * Send, or Add to Feedback.
  *
  * A React element (`App.jsx:12:5`) is read in its own source (`artifacts.designSource`): the
  * classes of a `className` string become the Classes chips (`class` edits), and text written as an
@@ -24,12 +28,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { classesOf, classesReplacedBy, designImageHtml, editClassList, tailwindFor, toggleClass, type ArtifactMeta, type DesignBlock, type DesignInsertTemplate, type DesignSourceInfo, type PreviewSelected, type PreviewSourceMap } from '@oide/protocol';
 import { oide, ipcErrorMessage } from '../../lib/bridge';
 import { trackDesignEdit, trackDesignInsert } from '../../lib/telemetry';
-import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import type { DesignPanelEdit } from './DesignPanel';
 import { SYSTEM_FONTS, type StyleChange } from './DesignEditor';
 import {
   askMessage,
+  editGroups,
   effectiveEdits,
   frameMessages,
   hasStructure,
@@ -44,7 +48,10 @@ import {
   splitEdits,
   structureMessage,
   undoMessages,
+  withoutEdit,
+  withoutSent,
   type DesignEditSection,
+  type EditGroup,
   type InsertOp,
   type InsertWhat,
   type PendingAsset,
@@ -52,9 +59,9 @@ import {
   type StructureOp,
 } from './designEdits';
 import { templateOf } from './designInsert';
+import { discardDesignDrafts, queueForAgent, sendToArtifactAgent } from './designDrafts';
 import { useArtifactDrafts } from './draftStore';
-import { useArtifactFeedback } from './feedbackStore';
-import { artifactAgentOf, type DesignStyles } from './model';
+import { type DesignStyles } from './model';
 
 export interface DesignEditingOptions {
   meta: ArtifactMeta;
@@ -117,6 +124,14 @@ export interface StructureTarget {
   page: string;
 }
 
+/** One structural change of a batch (`onStructures`): its element, the op for a new-element id, the references it needs. */
+export interface StructureChange {
+  target: StructureTarget;
+  make: (newId: string) => StructureOp;
+  refs: ReadonlyArray<string | undefined>;
+  detail?: string;
+}
+
 const EMPTY: PendingEdit[] = [];
 
 /** Drop the edits the agent was sent (or that were saved) from every step, keeping the rest. */
@@ -156,6 +171,14 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
 
   const live = useRef({ selection, page, map, blocked, savedVersion, info, reload, readImage, blocks, onShowAssets });
   live.current = { selection, page, map, blocked, savedVersion, info, reload, readImage, blocks, onShowAssets };
+  // Undo discard brought edits back: load the page again, which plays them (onPickerReady).
+  const restores = useArtifactDrafts((s) => s.restores[meta.id] ?? 0);
+  const seenRestores = useRef(restores);
+  useEffect(() => {
+    if (restores === seenRestores.current) return;
+    seenRestores.current = restores;
+    live.current.reload?.();
+  }, [restores]);
   /** The image just inserted: its alt field takes the focus when the frame selects it. */
   const [altFor, setAltFor] = useState<string | null>(null);
 
@@ -241,32 +264,47 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
    * and every element it names have an HTML source); else a request for the agent. Returns the edit,
    * or null when nothing can be edited now.
    */
-  const onStructure = useCallback(
-    (target: StructureTarget, make: (newId: string) => StructureOp, refs: ReadonlyArray<string | undefined>, detail?: string): PendingEdit | null => {
+  /**
+   * Several structural changes as one step (a Layers key on a multiple selection: Del, Ctrl+D), each
+   * with its own new-element id. Returns the edits, or null when nothing can be edited now.
+   */
+  const onStructures = useCallback(
+    (list: ReadonlyArray<StructureChange>): PendingEdit[] | null => {
       if (live.current.blocked) {
         toast(live.current.blocked, 'info');
         return null;
       }
-      const structure = make(newId());
-      const edit: PendingEdit = {
-        ...(target.src ? { src: target.src } : {}),
-        // Main restructures HTML pages only: a React element's structural edits are requests.
-        writable: live.current.map === 'on' && refs.every((r) => isHtmlSrc(r)),
-        selector: target.selector,
-        page: target.page,
-        kind: 'structure',
-        prop: structure.op,
-        value: '',
-        section: 'layers',
-        structure,
-        ...(detail ? { detail } : {}),
-      };
-      const m = edit.writable ? structureMessage(edit) : null;
-      if (m) post(m);
-      record([edit]);
-      return edit;
+      if (!list.length) return null;
+      const first = Number(newId().slice(1)) || 1;
+      const edits = list.map(({ target, make, refs, detail }, i): PendingEdit => {
+        const structure = make(`n${first + i}`);
+        return {
+          ...(target.src ? { src: target.src } : {}),
+          // Main restructures HTML pages only: a React element's structural edits are requests.
+          writable: live.current.map === 'on' && refs.every((r) => isHtmlSrc(r)),
+          selector: target.selector,
+          page: target.page,
+          kind: 'structure',
+          prop: structure.op,
+          value: '',
+          section: 'layers',
+          structure,
+          ...(detail ? { detail } : {}),
+        };
+      });
+      for (const edit of edits) {
+        const m = edit.writable ? structureMessage(edit) : null;
+        if (m) post(m);
+      }
+      record(edits);
+      return edits;
     },
     [newId, post, record],
+  );
+  const onStructure = useCallback(
+    (target: StructureTarget, make: (newId: string) => StructureOp, refs: ReadonlyArray<string | undefined>, detail?: string): PendingEdit | null =>
+      onStructures([{ target, make, refs, ...(detail ? { detail } : {}) }])?.[0] ?? null,
+    [onStructures],
   );
 
   /**
@@ -479,35 +517,83 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     const all = effectiveEdits(d.steps);
     const reloadNow = all.some((e) => e.kind === 'structure' && e.writable) && live.current.reload;
     if (!reloadNow) for (const m of frameMessages(all.map((edit) => ({ edit, value: null })))) post(m);
-    useArtifactDrafts.getState().setDesign(meta.id, null);
+    discardDesignDrafts(meta.id, { design: true });
     if (reloadNow) live.current.reload!();
-    trackDesignEdit('discarded', sectionCounts(all));
   }, [meta.id, post]);
 
-  const ask = useCallback(async () => {
-    const d = useArtifactDrafts.getState().design[meta.id];
-    const edits = d ? splitEdits(d.steps).ask : [];
-    if (!edits.length || asking) return;
-    const text = askMessage(edits, meta.entry);
-    setAsking(true);
-    try {
-      const { selected } = artifactAgentOf(Object.values(useAgents.getState().byId), meta.id, useArtifactFeedback.getState().conversation[meta.id]);
-      if (selected) await oide.invoke('agents.send', { agentId: selected.id, message: { kind: 'text', text } });
-      else {
-        const summary = await oide.invoke('artifacts.startAgent', { id: meta.id, text });
-        useAgents.getState().applySummary(summary);
-        useArtifactFeedback.getState().selectConversation(meta.id, summary.id);
+  /** The pending list's ×: one change back (a property with its earlier values; an element made with its edits). */
+  const revert = useCallback(
+    (edit: PendingEdit) => {
+      const store = useArtifactDrafts.getState();
+      const d = store.design[meta.id];
+      if (!d) return;
+      const { steps: left, removed } = withoutEdit(d.steps, edit);
+      if (!removed.length) return;
+      store.setDesign(meta.id, { baseVersion: d.baseVersion, steps: left, redo: [] });
+      const reloadNow = removed.some((e) => e.kind === 'structure' && e.writable) && live.current.reload;
+      if (reloadNow) live.current.reload!();
+      else for (const m of frameMessages(removed.map((e) => ({ edit: e, value: null })))) post(m);
+      trackDesignEdit('reverted', sectionCounts([edit]));
+    },
+    [meta.id, post],
+  );
+
+  /** The pending list: select the element of a group in the frame (by its source, else outline it by selector). */
+  const pick = useCallback(
+    (g: EditGroup) => {
+      const here = live.current.page || meta.entry;
+      if (g.page !== here) {
+        toast(`That element is on ${g.page}. Open that page to select it.`, 'info');
+        return;
       }
-      keepDesignEdits(meta.id, (e) => e.writable);
-      useArtifactFeedback.getState().setPanelOpen(true);
-      trackDesignEdit('via_agent', sectionCounts(edits));
-      toast(edits.length === 1 ? 'Asked the agent to make the change.' : `Asked the agent to make ${edits.length} changes.`, 'success');
-    } catch (err) {
-      toast(`Couldn't ask the agent: ${ipcErrorMessage(err)}`, 'error');
-    } finally {
-      setAsking(false);
-    }
-  }, [meta.id, meta.entry, asking]);
+      if (g.src) post({ type: 'oide-select-node', index: -1, src: g.src });
+      else post({ type: 'oide-highlight', selector: g.selector.slice(0, 500) });
+    },
+    [meta.entry, post],
+  );
+
+  /** Take the requests that went to the agent out of the pending list (only those: later ones stay). */
+  const dropSent = useCallback(
+    (sent: readonly PendingEdit[]) => {
+      const store = useArtifactDrafts.getState();
+      const d = store.design[meta.id];
+      if (d) store.setDesign(meta.id, { baseVersion: d.baseVersion, steps: withoutSent(d.steps, sent), redo: withoutSent(d.redo, sent) });
+    },
+    [meta.id],
+  );
+
+  /**
+   * Ask the agent, with the request the person read (and may have edited), about `edits`: the
+   * requests pending when the form opened. Sent to the artifact's agent (a new one when it has none),
+   * or added to the Feedback tray; either way those requests leave the pending list, and any made
+   * since stay. Returns whether it went.
+   */
+  const ask = useCallback(
+    async (text: string, how: 'send' | 'queue', edits: readonly PendingEdit[]): Promise<boolean> => {
+      if (!edits.length || asking || !text.trim()) return false;
+      if (how === 'queue') {
+        if (!queueForAgent(meta.id, meta.entry, text)) return false;
+        dropSent(edits);
+        trackDesignEdit('queued', sectionCounts(edits));
+        toast('Added to the feedback for the agent: send it from the Agent panel.', 'success');
+        return true;
+      }
+      setAsking(true);
+      try {
+        await sendToArtifactAgent(meta.id, text);
+        dropSent(edits);
+        trackDesignEdit('via_agent', sectionCounts(edits));
+        toast(edits.length === 1 ? 'Asked the agent to make the change.' : `Asked the agent to make ${edits.length} changes.`, 'success');
+        return true;
+      } catch (err) {
+        toast(`Couldn't ask the agent: ${ipcErrorMessage(err)}`, 'error');
+        return false;
+      } finally {
+        setAsking(false);
+      }
+    },
+    [meta.id, meta.entry, asking, dropSent],
+  );
 
   /** Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z in the preview and the panel (not in a multi-line field). */
   const onKeyDown = useCallback(
@@ -568,6 +654,12 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     [onReplaceImage],
   );
 
+  // The pending list: every edit (to save and for the agent), grouped by element; the request as sent.
+  const all = useMemo(() => (steps ? effectiveEdits(steps) : EMPTY), [steps]);
+  const groups = useMemo(() => editGroups(all, meta.entry), [all, meta.entry]);
+  const askText = useMemo(() => askMessage(split.ask, meta.entry), [split.ask, meta.entry]);
+  const stepEdits = useMemo(() => new Set((steps ?? []).flatMap((st) => st.edits)), [steps]);
+
   const edit: DesignPanelEdit = {
     ...(blocked ? { blocked } : {}),
     ...(askReason ? { askReason } : {}),
@@ -586,9 +678,16 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
     onRedo: redo,
     onDiscard: discard,
     onSave: () => onSave?.(),
-    onAsk: () => void ask(),
+    artifactId: meta.id,
+    groups,
+    askText,
+    askEdits: split.ask,
+    stepEdits,
+    onAsk: ask,
+    onRevert: revert,
+    onPick: pick,
   };
-  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onTargets, onInsert, onReplaceImage, onMakeBlock, onBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
+  return { edit, onTextEdited, onPickerReady, onKeyDown, onStructure, onStructures, onTargets, onInsert, onReplaceImage, onMakeBlock, onBlock, undo, redo, ask, pending: split.save.length + split.ask.length, asking };
 }
 
 /** A block name as it is written (`data-oide-block`): one line, no angle brackets, at most 100 characters. */

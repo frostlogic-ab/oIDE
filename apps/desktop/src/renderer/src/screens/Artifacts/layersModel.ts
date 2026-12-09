@@ -5,7 +5,8 @@
  * - `visibleRows`: the rows shown with some collapsed; `filterRows`: those the filter finds;
  * - `rangeRows`: a Shift+click range of shown rows;
  * - `planAction` / `planDrop`: what a Layers action or a drop in the tree changes, as a structural
- *   edit of one element (`StructureOp`), or why it can't.
+ *   edit of one element (`StructureOp`), or why it can't;
+ * - `planMulti`: the same for a multiple selection (one edit per row, or one group around them).
  */
 import type { LayersAction, PreviewTree, PreviewTreeNode } from '@oide/protocol';
 import type { StructureOp } from './designEdits';
@@ -139,6 +140,57 @@ export function planAction(tree: PreviewTree, action: LayersAction, i: number, n
       const next = sibs[at + 1];
       if (next === undefined) return no('It is already the last in its frame.');
       return placeAfter(tree, shape, i, next);
+    }
+  }
+}
+
+type OkPlan = Extract<LayersPlan, { ok: true }>;
+/** What a Layers action does to several rows at once (a multiple selection): one edit per row, or a group's one. */
+export type LayersMultiPlan = { ok: true; plans: OkPlan[] } | { ok: false; reason: string };
+
+/**
+ * A Layers action on every row of a multiple selection (`rows` in selection order, the main one last).
+ * Rows inside another selected row go with it. Duplicate, Delete and Ungroup act on each; Group wraps
+ * them in one frame when they are siblings next to each other with an HTML source; moving several
+ * up or down is not supported yet (the reason says so, nothing changes).
+ */
+export function planMulti(tree: PreviewTree, action: LayersAction, rows: readonly number[], newId: string): LayersMultiPlan {
+  const nodes = tree.nodes;
+  const shape = treeShape(nodes);
+  const unique = [...new Set(rows)].filter((i) => nodes[i]);
+  if (!unique.length) return { ok: false, reason: 'Select a layer first.' };
+  const outer = unique.filter((i) => !unique.some((o) => o !== i && isWithin(shape, i, o)));
+  const one = (i: number) => planAction(tree, action, i, newId);
+  switch (action) {
+    case 'duplicate':
+    case 'delete':
+      return { ok: true, plans: outer.map((i) => one(i) as OkPlan) };
+    case 'ungroup': {
+      const plans = outer.flatMap((i) => {
+        const p = one(i);
+        return p.ok ? [p] : [];
+      });
+      return plans.length ? { ok: true, plans } : { ok: false, reason: 'Only a layer with layers inside can be ungrouped.' };
+    }
+    case 'move_up':
+    case 'move_down':
+      if (outer.length === 1) {
+        const p = one(outer[0]!);
+        return p.ok ? { ok: true, plans: [p] } : p;
+      }
+      return { ok: false, reason: 'Moving several layers up or down isn’t supported yet. Select one, or drag them in Layers.' };
+    case 'group': {
+      if (outer.length === 1) return { ok: true, plans: [one(outer[0]!) as OkPlan] };
+      const parent = shape.parent[outer[0]!];
+      if (outer.some((i) => shape.parent[i] !== parent)) return { ok: false, reason: 'Grouping several layers isn’t supported yet when they sit in different frames.' };
+      const sibs = siblingsOf(shape, outer[0]!);
+      const at = outer.map((i) => sibs.indexOf(i)).sort((a, b) => a - b);
+      if (at[at.length - 1]! - at[0]! !== at.length - 1) return { ok: false, reason: 'Grouping several layers isn’t supported yet when other layers sit between them.' };
+      const ordered = at.map((k) => sibs[k]!);
+      const srcs = ordered.map((i) => nodes[i]!.src);
+      if (srcs.some((s) => !s)) return { ok: false, reason: 'Grouping several layers isn’t supported yet for elements not written in the page’s HTML.' };
+      const first = ordered[0]!;
+      return { ok: true, plans: [{ ok: true, row: first, src: nodes[first]!.src, op: { op: 'wrap', srcs: srcs as string[], newId }, detail: `with the ${ordered.length - 1} layer${ordered.length > 2 ? 's' : ''} after it` }] };
     }
   }
 }

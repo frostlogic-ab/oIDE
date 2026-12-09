@@ -240,7 +240,8 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   the preview the status bar hides Ln/Col; Save still works for unsaved edits.
   Rendering: `renderMarkdown` (shared with doc artifacts): GFM through its own `Marked` instance,
   front matter stripped, DOMPurify (no `<style>`, `<form>`, `<input>`, `<iframe>`, `style`
-  attributes); GFM task items draw a box (`oide-md-task`) as `<input>` is dropped. Styles are scoped
+  attributes); GFM task items draw a box (`oide-md-task`) as `<input>` is dropped; colour values get
+  a swatch (see [screen-artifacts](screen-artifacts.md) › Doc preview; `.oide-md-swatch` in `styles/app.css`). Styles are scoped
   to `.oide-md-file` (`MarkdownPreview.css`), not the shared `.oide-md`. Links never navigate the
   window: https opens the system browser, `#heading` scrolls to the heading with that GitHub-style
   slug, a relative or `/`-rooted link opens that file of the same checkout in a tab (links that climb
