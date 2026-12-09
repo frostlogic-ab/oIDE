@@ -19,8 +19,9 @@ export interface ScreenParams {
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };
   /**
-   * `open`: open the artifact's Viewer at once (Open artifact), not only select its card. Consumed on arrival.
-   * `cardId`: with `open`, the board opens on that card (a design's "On cards" link).
+   * `open`: the artifact's Viewer is open (not only its card selected). It stays in the route while the
+   * Viewer is open, so Back and Forward return to it; `navigate` puts the artifact's grid before it
+   * (`historyStepsFor`). `cardId`: with `open`, the board opens on that card (a design's "On cards" link).
    */
   artifacts: { artifactId?: string; open?: boolean; cardId?: string };
   marketplace: { extension?: string };
@@ -69,6 +70,30 @@ function sameRoute(a: Route, b: Route): boolean {
   return a.screen === b.screen && JSON.stringify(a.params) === JSON.stringify(b.params);
 }
 
+/** The Artifacts grid with this artifact's card selected (what an open Viewer closes to). */
+export function artifactGrid(artifactId: string | undefined): { screen: 'artifacts'; params: ScreenParams['artifacts'] } {
+  return { screen: 'artifacts', params: artifactId ? { artifactId } : {} };
+}
+
+/** An Artifacts route with an artifact's Viewer open. */
+export function isOpenArtifact(r: Route): r is { screen: 'artifacts'; params: ScreenParams['artifacts'] & { artifactId: string; open: true } } {
+  return r.screen === 'artifacts' && r.params.open === true && Boolean(r.params.artifactId);
+}
+
+/**
+ * What `navigate` adds to the back stack when leaving `from` for `to`. Opening an artifact's Viewer is a
+ * step after that artifact's grid, so Back from the Viewer shows the grid with its card selected and a
+ * second Back the screen before: from the grid itself (another card selected) the grid entry is that
+ * artifact's; from elsewhere (the Wall, Focus, another open artifact) the grid is put in between.
+ */
+export function historyStepsFor(from: Route, to: Route): Route[] {
+  if (!isOpenArtifact(to)) return [from];
+  const grid = artifactGrid(to.params.artifactId);
+  if (from.screen !== 'artifacts') return [from, grid];
+  if (from.params.artifactId === to.params.artifactId) return [from];
+  return from.params.open ? [from, grid] : [grid];
+}
+
 export const useRouter = create<RouterState>()((set, get) => ({
   route: { screen: 'wall', params: {} },
   back: [],
@@ -77,7 +102,7 @@ export const useRouter = create<RouterState>()((set, get) => ({
     const next = { screen, params: rest[0] ?? {} } as Route;
     const { route, back } = get();
     if (sameRoute(route, next)) return;
-    set({ route: next, back: [...back, route].slice(-MAX_HISTORY), forward: [] });
+    set({ route: next, back: [...back, ...historyStepsFor(route, next)].slice(-MAX_HISTORY), forward: [] });
   },
   replace: (screen, ...rest) => {
     set({ route: { screen, params: rest[0] ?? {} } as Route });
@@ -98,3 +123,17 @@ export const useRouter = create<RouterState>()((set, get) => ({
 
 /** Non-hook helper for commands and keymap handlers. */
 export const navigate: RouterState['navigate'] = (...args) => useRouter.getState().navigate(...args);
+
+/**
+ * Close an open artifact's Viewer to the grid with its card selected: a step Back when the step before is
+ * that grid (as `navigate` makes it), so Forward reopens the Viewer; otherwise (a route set with `replace`)
+ * the grid replaces the route.
+ */
+export function closeArtifactViewer(): void {
+  const { route, back, goBack, replace } = useRouter.getState();
+  if (route.screen !== 'artifacts' || !route.params.open) return;
+  const grid = artifactGrid(route.params.artifactId);
+  const prev = back[back.length - 1];
+  if (prev && sameRoute(prev, grid)) goBack();
+  else replace('artifacts', grid.params);
+}

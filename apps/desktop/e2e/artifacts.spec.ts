@@ -703,7 +703,10 @@ test("Design panel on a Tailwind React design: a button's fill becomes its bg-* 
     return meta;
   }, jsx);
   expect(made.entry).toBe('App.jsx');
-  await page.getByRole('button', { name: /E2E React direct edits/ }).first().dblclick();
+  // The grid reloads on `created` and again on `renamed`: wait for the card to carry the new title.
+  const card = page.getByRole('button', { name: /E2E React direct edits/ }).first();
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  await card.dblclick();
   const viewer = page.getByRole('region', { name: 'E2E React direct edits (open)' });
   const frame = viewer.frameLocator('iframe');
   const button = frame.getByRole('button', { name: 'Get started' });

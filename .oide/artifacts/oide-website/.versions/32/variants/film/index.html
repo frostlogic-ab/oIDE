@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>oIDE website · Hero variant: film</title>
+<script src="../../_runtime/react.js"></script>
+<script src="../../_runtime/react-dom.js"></script>
+<script src="../../_runtime/support.js"></script>
+<link rel="stylesheet" href="../../site.css">
+<link rel="stylesheet" href="hero.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<!-- The whole home page in one file. -->
+<div class="site {{themeClass}}">
+
+
+  <header style="padding-bottom: 0px;" class="nav">
+    <div class="wrap">
+      <a class="brand" href="#top"><img class="on-dark" src="../../logo-mark.svg" width="24" height="24" alt=""><img class="on-light" src="../../logo-mark-light.svg" width="24" height="24" alt="">oIDE</a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#plan">Features</a>
+        <a href="#autopilot">Autopilot</a>
+        <a href="#extend">Extensions</a>
+        <a href="#team">Teams</a>
+        <a href="#how">How it works</a>
+        <a href="#compare">Compare</a>
+        <a href="#open">Docs</a>
+      </nav>
+      <a class="nav-gh" href="#open"><svg class="ic solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg><span>GitHub</span></a>
+      <a class="nav-gh nav-dc" href="https://discord.gg/CNJC7vt9K5" target="_blank" rel="noopener noreferrer"><svg class="ic solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"></path></svg><span>Discord</span></a>
+      <div class="dl">
+        <a class="btn btn-primary dl-main" href="#download"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg><span>{{ dlShort }}</span></a>
+        <button class="btn btn-primary dl-caret" type="button" aria-expanded="{{ navExpanded }}" aria-label="Choose another platform" onClick="{{ toggleNav }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+        <sc-if value="{{ navOpen }}" hint-placeholder-val="{{ false }}">
+          <div class="dl-menu">
+            <a href="#dl-mac">macOS <small>Apple silicon · Intel</small></a>
+            <a href="#dl-win">Windows <small>x64 · ARM64</small></a>
+            <a href="#dl-linux">Linux <small>AppImage · .deb · .rpm</small></a>
+            <a href="#dl-docker">Docker <small>Self-host for a team</small></a>
+            <a class="all" href="#download">All downloads and checksums</a>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+
+    <!-- HERO: the whole flow, played in the app window -->
+    <section class="hero hx">
+      <div class="wrap">
+        <span class="label go"><i></i>Developer Cowork · open source · 1.0</span>
+        <h1><span>Plan it with an agent.</span> <span class="punch">Watch the board ship it.</span></h1>
+        <div class="hero-row">
+          <p class="lede">Shape a design with an agent you can steer. Agents break it into stories with a spec and acceptance criteria for each, then Autopilot codes, checks, reviews and merges them card by card, <b>on the Claude Code, Codex or Antigravity plan you already have</b>.</p>
+          <div class="cta">
+            <div class="cta-btns">
+              <div class="dl">
+                <a class="btn btn-primary btn-lg dl-main" href="#download"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg><span>{{ dlLong }}</span></a>
+                <button class="btn btn-primary btn-lg dl-caret" type="button" aria-expanded="{{ heroExpanded }}" aria-label="Choose another platform" onClick="{{ toggleHero }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+                <sc-if value="{{ heroOpen }}" hint-placeholder-val="{{ false }}">
+                  <div class="dl-menu">
+                    <a href="#dl-mac">macOS <small>Apple silicon · Intel</small></a>
+                    <a href="#dl-win">Windows <small>x64 · ARM64</small></a>
+                    <a href="#dl-linux">Linux <small>AppImage · .deb · .rpm</small></a>
+                    <a href="#dl-docker">Docker <small>Self-host for a team</small></a>
+                    <a class="all" href="#download">All downloads and checksums</a>
+                  </div>
+                </sc-if>
+              </div>
+              <a class="btn btn-ghost btn-lg" href="#open">Star on GitHub</a>
+            </div>
+            <small>Free, MIT licensed. {{ alsoFor }} <a href="#dl-docker">Self-host with Docker</a>.</small>
+            <div class="ph-badge">
+              <a class="on-dark" href="https://www.producthunt.com/products/oide?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-oide" target="_blank" rel="noopener noreferrer"><img alt="oIDE - Run many coding agents in one window | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1333137&amp;theme=dark&amp;t=1795806135926"></a>
+              <a class="on-light" href="https://www.producthunt.com/products/oide?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-oide" target="_blank" rel="noopener noreferrer"><img alt="oIDE - Run many coding agents in one window | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1333137&amp;theme=light&amp;t=1795806166254"></a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hx-stage v-film">
+        <div class="stg" role="img" aria-label="A ten-second animation of oIDE. You ask a design agent for a team invites screen, it draws the wireframe, and you pin a comment that changes the role field to a select. The design moves to a board, where agents split it into six stories, each with a spec and four acceptance criteria. You approve them and switch on Autopilot. Each card gets its own agent, passes the checks and a reviewer agent, opens a pull request and is merged, until the board reads: Board complete, 6 of 6 stories shipped.">
+          <div class="win"><div class="scn">
+            <div class="hdr">
+              <img src="../../logo-mark.svg" alt="" class="lg"><b class="nm">oIDE</b>
+              <span class="crumb">billing-web</span>
+              <span class="ttl t-a">Design · <b>Invite teammates</b></span>
+              <span class="ttl t-b">Board · <b>Team invites</b></span>
+              <span class="appr">Approve 6</span>
+              <span class="apw"><span class="tg"><i></i></span><b>Autopilot</b></span>
+            </div>
+
+            <div class="scA">
+              <div class="agp">
+                <div class="agh"><i></i><b>Design agent</b><span class="mdl">Opus</span></div>
+                <div class="msg you m1">Plan team invites for billing-web: invite by email, pick a role, see who is pending.</div>
+                <div class="aln m2"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Read 14 files in src/settings</div>
+                <div class="tool m3"><span class="spin"></span><span class="ok"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>artifacts_write · Invite teammates</div>
+                <div class="msg you m4">Make the role a select, not free text.</div>
+                <div class="aln m5"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Updated the design to v2</div>
+                <div class="aln m6"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>Ready to break into stories</div>
+                <div class="inp">Reply, or pin a comment on the design</div>
+              </div>
+              <div class="cvs">
+                <span class="fl fl-v1">Invite teammates · v1</span><span class="fl fl-v2">Invite teammates · v2</span>
+                <div class="wf"><div class="wf-title p-title">Invite teammates</div><div class="wf-sub p-sub">People you invite can open billing-web.</div><div class="wf-in p-email">name@company.com</div><div class="wf-in wf-role p-role"><span>Member</span><svg class="wf-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></div><div class="wf-btn p-send">Send invite</div><div class="wf-lab p-plabel">Pending · 3</div><div class="wf-row r1 p-r1"><i class="wf-av" style="background:#C4A7E7"></i><b>ana@northwind.io</b><small>Invited 2 days ago</small><em>Admin</em><span class="rv">Revoke</span></div><div class="wf-row r2 p-r2"><i class="wf-av" style="background:#7FC8A9"></i><b>li.wei@northwind.io</b><small>Invited yesterday</small><em>Member</em><span class="rv">Revoke</span></div><div class="wf-row r3 p-r3"><i class="wf-av" style="background:#EDA86A"></i><b>sam@northwind.io</b><small>Invited 3 hours ago</small><em>Viewer</em><span class="rv">Revoke</span></div><div class="wf-link p-link"><span>oide.app/i/7f3k-team</span><em>Copy link</em></div><span class="sel"></span></div>
+                <div class="cmt"><b>You</b>Make this a select</div>
+                <div class="cur cur-a"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1.5l11 6.2-4.9 1.2L6 13.6z"></path></svg><span>Design agent</span></div>
+                <div class="cur cur-y"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1.5l11 6.2-4.9 1.2L6 13.6z"></path></svg><span>You</span></div>
+              </div>
+            </div>
+
+            <div class="scB">
+              <div class="src"><span class="thumb"><i></i><i></i><i></i></span>From design <b>Invite teammates v2</b><em>6 stories · 24 criteria</em></div>
+              <div class="kcol kcol0"><h5>Proposed</h5></div><div class="kcol kcol1"><h5>Queue</h5></div><div class="kcol kcol2"><h5>In progress</h5></div><div class="kcol kcol3"><h5>In review</h5></div><div class="kcol kcol4"><h5>Shipped</h5></div>
+              <div class="kd kc0"><span class="ring"></span><span class="focus"></span><b>Invite form and validation</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Claude Code</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #412</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc1"><span class="ring"></span><span class="focus"></span><b>Role select with defaults</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Codex</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #413</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc2"><span class="ring"></span><span class="focus"></span><b>Send the invite email</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Claude Code</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #414</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc3"><span class="ring"></span><span class="focus"></span><b>Pending invites list</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Codex</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #415</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc4"><span class="ring"></span><span class="focus"></span><b>Revoke a pending invite</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Claude Code</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #416</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div><div class="kd kc5"><span class="ring"></span><span class="focus"></span><b>Copy an invite link</b><span class="sts"><span class="st st0"><span class="cp">Spec · 4 criteria</span></span><span class="st st1"><span class="cp go"><i></i>Approved</span></span><span class="st st2"><span class="cp ag"><span class="spin"></span>Codex</span><span class="cp">worktree</span></span><span class="st st3"><span class="cp go"><i></i>Checks 4/4</span><span class="cp rv"><i></i>Reviewer</span></span><span class="st st4"><span class="cp rv"><i></i>PR #417</span><span class="cp go"><i></i>Merged</span></span></span><span class="pb"><i></i></span><span class="dim"></span></div>
+              <div class="spec">
+                <b>Invite form and validation</b>
+                <span class="meta">Story 1 of 6 · from Invite teammates v2</span>
+                <span class="lab">Acceptance criteria</span>
+                <span class="ac ac0"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Rejects text that is not an email</span><span class="ac ac1"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Shows an error for a duplicate invite</span><span class="ac ac2"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Role defaults to Member</span><span class="ac ac3"><span class="bx"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>Submits with Enter, no mouse needed</span>
+                <span class="sf sf1"><span>Files</span>InviteForm.tsx · invites.ts</span>
+                <span class="sf"><span>Checks</span>typecheck · lint · test · build</span>
+              </div>
+              <div class="toast"><span class="tk"><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><b>Board complete.</b> 6 of 6 stories shipped, 6 pull requests merged.</span></div>
+            </div>
+
+            <div class="sbar">
+              <span class="sbt sb0"><i class="vi"></i>Design agent · drafting</span>
+              <span class="sbt sb1"><i></i>6 stories · 24 criteria · waiting for your approval</span>
+              <span class="sbt sb2"><i class="go"></i>Autopilot · agents running · gate on</span>
+              <span class="sbt sb3"><i class="go"></i>Autopilot · board complete</span>
+              <span class="mt mt0">Claude Max<span class="mb"><i></i></span></span>
+              <span class="mt mt1">Codex<span class="mb"><i></i></span></span>
+            </div>
+          </div></div>
+        </div>
+        <ol class="chap"><li class="ch0"><span class="cbar" aria-hidden="true"><i></i></span><b>01 · Plan</b><span>Shape the design with an agent. Steer it with comments.</span></li><li class="ch1"><span class="cbar" aria-hidden="true"><i></i></span><b>02 · Break down</b><span>Agents split it into stories, each with a spec and acceptance criteria.</span></li><li class="ch2"><span class="cbar" aria-hidden="true"><i></i></span><b>03 · Autopilot</b><span>Every card gets its own agent, your checks and a reviewer agent.</span></li><li class="ch3"><span class="cbar" aria-hidden="true"><i></i></span><b>04 · Ship</b><span>Verified work opens a pull request and merges, until the board is done.</span></li><li class="clock" aria-hidden="true"><span class="tmr"></span><small>10-second tour · hover to pause</small></li></ol>
+      </div>
+    </section>
+
+    <!-- THE LOOP: what "Developer Cowork" means -->
+    <section class="sec alt" id="cowork">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label go"><i></i>Developer Cowork</span>
+          <h2><span class="s">One workspace for the plan,</span> <span class="s">the agents and the review.</span></h2>
+          <p>Writing the code is one part of shipping it. Someone has to decide what gets built, and someone has to check the result. oIDE keeps all three in one window, and your agents take part in each. Once you trust the line, a board can run all three on its own.</p>
+        </div>
+        <div class="doors four">
+          <a href="#plan"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Keep the work on a board and write the spec as a design, a doc or a whiteboard. Your agents read and write all of them.</span><code>Plan in oIDE →</code></a>
+          <a href="#direct"><em class="step">02 · Direct</em><b>Hand it to an agent</b><span>Start a session for each task, across all your repos. The wall shows who is working and who needs you.</span><code>The agent wall →</code></a>
+          <a href="#review"><em class="step">03 · Review</em><b>Check it, then merge</b><span>Each agent works in its own worktree. Comment on the diff, the agent fixes it, and nothing reaches main until you say so.</span><code>Review and merge →</code></a>
+          <a href="#autopilot"><em class="step">04 · Autopilot</em><b>Let the board run it</b><span>Approve cards into the queue. Autopilot starts the agents, the gate verifies their work, and verified work opens its own pull request.</span><code>The Autopilot line →</code></a>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAN -->
+    <section class="sec" id="plan">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label"><i></i>Plan</span>
+          <h2>Give every agent a plan to work from.</h2>
+          <p>An agent does its best work from a clear brief. In oIDE the brief sits next to the code, as boards, designs, docs and whiteboards that you and your agents both edit.</p>
+        </div>
+
+        <article class="feat">
+          <div class="feat-head">
+            <span class="label"><i></i>Artifacts</span>
+            <h3>Designs, docs and whiteboards next to the code</h3>
+            <div class="feat-body">
+              <p>Import artifacts from claude.ai or let an agent write one. Hand a design to an agent as its spec, and see which agents are reading or writing each artifact.</p>
+              <ul class="ticks">
+                <li>Open an artifact and tell its agent what to change, or pin a comment on the preview.</li>
+                <li>Every change is a version you can compare or restore.</li>
+              </ul>
+            </div>
+          </div>
+          <figure class="fig">
+            <div class="shot"><img src="../../shots/artifacts.jpg" width="2766" height="972" alt="Artifacts library with design, doc and whiteboard cards from three projects. The selected design, Main window v2, is synced from claude.ai and read by two agents, with buttons Open, Give to an agent and Open in claude.ai."></div>
+            <figcaption><b>Artifacts.</b> "Give to an agent" starts a new agent with the artifact attached.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feat split">
+          <div class="feat-copy">
+            <span class="label go"><i></i>Boards</span>
+            <h3><span class="s">One board,</span> <span class="s">kept by you and your agents</span></h3>
+            <p>The project backlog lives in oIDE now, as a board. You and your agents both add items and keep them in order, and agents do the upkeep. When an item is ready, start an agent on it from the board, or move it into the queue and let <a href="#autopilot">Autopilot</a> start it.</p>
+            <ul class="ticks">
+              <li>Agents write up new items and link the design or doc that describes them.</li>
+              <li>GitHub issues with a label arrive as cards, read through your own <span class="mono">gh</span>.</li>
+              <li>You decide what goes in and what comes first. Cards can wait for others with Blocked by.</li>
+              <li>Start an agent session from any item, with the item and its spec as the goal.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot mock" role="img" aria-label="Drawing of an oIDE board for the project billing-api. Five items, each with a number, a title, where it came from and a status. Two are ready and have a Start agent button. One has an agent working on it that asked a question, one is ready for review, and one is being written up by an agent.">
+              <div class="mock-bar"><b>Board</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>An agent sorted 3 items · 12 min ago</span></div>
+              <ul class="mock-rows">
+                <li class="next"><span class="id">#142</span><div class="what"><b>Add proration to plan changes</b><small>Doc: Proration rules · added by you</small></div><div class="do"><span class="st go"><i></i>Ready</span><span class="act primary">Start agent</span></div></li>
+                <li><span class="id">#147</span><div class="what"><b>Export invoices as CSV</b><small>Design: Invoice page · written up by an agent</small></div><div class="do"><span class="st go"><i></i>Ready</span><span class="act">Start agent</span></div></li>
+                <li><span class="id">#143</span><div class="what"><b>Fix the flaky invoice test</b><small>Agent working · asked a question 2 min ago</small></div><div class="do"><span class="st hold"><i></i>Has a question</span><span class="act">Answer</span></div></li>
+                <li><span class="id">#139</span><div class="what"><b>Retry failed Stripe webhooks</b><small>Agent finished · 8 files changed</small></div><div class="do"><span class="st review"><i></i>Ready for review</span><span class="act">Review diff</span></div></li>
+                <li><span class="id">#150</span><div class="what"><b>Refunds fail for zero-amount invoices</b><small>From issue #212 · an agent is writing it up</small></div><div class="do"><span class="st"><i></i>Needs a spec</span></div></li>
+              </ul>
+            </div>
+            <figcaption><b>Boards.</b> Start an agent from any ready item, and its status follows the agent.</figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+  <!-- DIRECT -->
+    <section class="sec alt" id="direct">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label go"><i></i>Direct</span>
+          <h2><span class="s">Hand out goals.</span> <span class="s">Step in only when asked.</span></h2>
+          <p>The wall shows every agent you have running. Most of the time you just watch. When one of them needs you, it says so.</p>
+        </div>
+
+        <article class="feat">
+          <div class="feat-head">
+            <span class="label hold"><i></i>The wall</span>
+            <h3>An agent that needs you shows it on its tile</h3>
+            <div class="feat-body">
+              <p>Three things stop an agent: it wants permission, it has a question, or it is finished. Each one shows up in color on the wall, and you deal with it right there. <span class="kbd">N</span> jumps to the next agent that is waiting.</p>
+            </div>
+          </div>
+          <div class="fig tiles">
+            <figure class="tile">
+              <div class="shot"><img src="../../shots/tile-permission.jpg" width="836" height="592" alt="Agent tile marked Needs permission: a subagent wants to run npm install node-pty. Buttons: Allow once, Always in oide, Deny."></div>
+              <b><i></i>Needs permission</b>
+              <span>Allow once, always allow in this project, or deny. The prompt names the subagent that asked.</span>
+            </figure>
+            <figure class="tile">
+              <div class="shot"><img src="../../shots/tile-question.jpg" width="836" height="540" alt="Agent tile marked Has a question, asking whether invoice dates should use the customer's timezone or UTC, with a reply box and a Send button."></div>
+              <b><i></i>Has a question</b>
+              <span>Type the answer on the tile. The agent picks up where it stopped.</span>
+            </figure>
+            <figure class="tile">
+              <div class="shot"><img src="../../shots/tile-review.jpg" width="836" height="540" alt="Agent tile marked Ready for review with a summary, 8 files changed, and buttons Review diff and Open PR."></div>
+              <b class="review"><i></i>Ready for review</b>
+              <span>Read the agent's summary, then open the diff or go straight to a pull request.</span>
+            </figure>
+          </div>
+        </article>
+
+        <article class="feat split">
+          <div class="feat-copy">
+            <span class="label"><i></i>Spawn</span>
+            <h3>Start an agent with a goal, a mode and a budget</h3>
+            <p>Describe the outcome and attach what the agent should read. Then choose Claude Code, Codex or Antigravity, how much freedom it gets and how much of your plan it may spend.</p>
+            <ul class="ticks">
+              <li>Attach a design, a doc, a file or a URL as context.</li>
+              <li>Every Claude Code permission mode, from Manual to Bypass, with Auto as the default. Codex agents get its own approval policy and sandbox.</li>
+              <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
+              <li>Run the same goal as several parallel attempts and keep the best one.</li>
+              <li>Signed in to more than one Claude subscription? Choose which one this agent runs on. Max running counts per account, so a busy plan never holds up the others.</li>
+              <li>Save the goal as a schedule: every weekday at 07:00, or every six hours. Each run is a normal agent in its own worktree.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot fade"><img src="../../shots/spawn.jpg" width="1440" height="1160" alt="Spawn an agent dialog: a goal, context chips, project and worktree pickers, five permission modes with Auto selected, and model presets Cheap, Balanced, Quality and Custom."></div>
+          </figure>
+        </article>
+
+        <article class="feat">
+          <div class="feat-head">
+            <span class="label"><i></i>Focus view</span>
+            <h3><span class="s">Open one agent.</span> <span class="s">Keep the other five in reach.</span></h3>
+            <div class="feat-body">
+              <p>The focus view has the full transcript, the plan, the changed files and a real terminal. Subagents get their own cards and a timeline, each with its model, effort and token count.</p>
+              <ul class="ticks">
+                <li><span class="kbd">J</span> <span class="kbd">K</span> move between agents without going back to the wall.</li>
+                <li>A context ring per agent. Compact the conversation when it fills up.</li>
+              </ul>
+            </div>
+          </div>
+          <figure class="fig">
+            <div class="shot"><img src="../../shots/focus.jpg" width="2334" height="1520" alt="Focus view of the agent 'Wire the Claude Code CLI bridge': the transcript with file edits and three subagent cards, and a Subagents panel with a timeline and each subagent's model, status and tokens."></div>
+            <figcaption><b>Focus view.</b> The lead agent's transcript on the left, its three subagents on the right.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feat split rev">
+          <div class="feat-copy">
+            <span class="label go"><i></i>Files · new</span>
+            <h3><span class="s">Open any file.</span> <span class="s">Fix an image on the spot.</span></h3>
+            <p>Images and SVGs open as a preview, with tools to crop, resize, convert and optimize them before an agent ships them. Files from outside your projects open too, straight from your file manager.</p>
+            <ul class="ticks">
+              <li>Crop to a ratio, resize, convert to PNG, JPEG, WebP or ICO, or optimize for the web. Save a copy or replace the original.</li>
+              <li>An SVG shows its source beside the live image as you edit it.</li>
+              <li>On Windows the installer can make oIDE the default editor for .js, .ts, .html, .css and .md files. It is off unless you tick it.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot mock" role="img" aria-label="Drawing of the Edit image panel in oIDE's Files view for hero.png in web-app, 2400 by 1600 pixels and 1.8 MB. Four tools are listed: Crop set to 16:9, Resize set to 50 percent, Format set to WebP at 80 percent, and Optimize for web, which makes the file 212 KB, with an Apply button.">
+              <div class="mock-bar"><b>Edit image</b><span class="proj">web-app/public/hero.png</span><span class="mock-pm"><i></i>2400 × 1600 · 1.8 MB</span></div>
+              <ul class="mock-rows">
+                <li><span class="id">01</span><div class="what"><b>Crop</b><small>Drag on the image · Free, 1:1, 4:3, 3:2, 16:9, 9:16</small></div><div class="do"><span class="st"><i></i>16:9</span></div></li>
+                <li><span class="id">02</span><div class="what"><b>Resize</b><small>Width and height, keep the aspect ratio</small></div><div class="do"><span class="st"><i></i>50%</span></div></li>
+                <li><span class="id">03</span><div class="what"><b>Format</b><small>PNG, JPEG, WebP or ICO</small></div><div class="do"><span class="st"><i></i>WebP · 80%</span></div></li>
+                <li class="next"><span class="id">04</span><div class="what"><b>Optimize for web</b><small>WebP at 80%, at most 1920 px on the long side</small></div><div class="do"><span class="st go"><i></i>1.8 MB → 212 KB</span><span class="act primary">Apply</span></div></li>
+              </ul>
+            </div>
+            <figcaption><b>Image tools.</b> The result line shows the new size and weight before you save.</figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+  <!-- REVIEW -->
+    <section class="sec" id="review">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label review"><i></i>Review</span>
+          <h2>Nothing reaches main until you say so.</h2>
+          <p>Every agent works on its own branch in its own git worktree. You review the result the way you would review a teammate's pull request.</p>
+        </div>
+
+        <article class="feat">
+          <div class="feat-head">
+            <span class="label review"><i></i>Source control</span>
+            <h3>Every project, every worktree, one screen</h3>
+            <div class="feat-body">
+              <p>See what each agent changed, which branches are behind, and what is ready for review. oIDE warns you when two agents edit the same file, before it turns into a merge conflict.</p>
+              <ul class="ticks">
+                <li>Main ahead of origin and behind it? Pull asks whether to rebase or merge, then pushes. A conflict changes nothing, and an agent can combine both sides in its own worktree.</li>
+              </ul>
+            </div>
+          </div>
+          <figure class="fig">
+            <div class="shot"><img src="../../shots/source-control.jpg" width="2766" height="992" alt="Source control screen: the oide project with its main branch state and three agent worktrees with status and diff stats, a review queue, and a heads-up that two worktrees change the same file."></div>
+            <figcaption><b>Source control.</b> One card per repository. The heads-up on the right appeared because two agents both edited <span class="mono">package.json</span>.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feat split rev">
+          <div class="feat-copy">
+            <span class="label review"><i></i>Review</span>
+            <h3><span class="s">Comment on the diff.</span> <span class="s">The agent fixes it.</span></h3>
+            <p>Leave comments on lines and send them back as one round of feedback. The agent revises in the same worktree. When you are happy, open a pull request or merge locally.</p>
+            <ul class="ticks">
+              <li>The agent's summary, the checks oIDE ran and screenshots of the running app sit next to the diff.</li>
+              <li>Unified or split view, with a Viewed mark per file.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot"><img src="../../shots/review.jpg" width="1646" height="1172" alt="A diff of retry.ts with added lines in green, and an inline comment box on line 12 saying: Add jitter so retries from many events don't line up. Button: Add to feedback."></div>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <!-- AUTOPILOT: the board runs the line -->
+    <section class="sec alt factory" id="autopilot">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label go"><i></i>Autopilot · new in 1.0</span>
+          <h2><span class="s">Approve the card.</span> <span class="s">The line does the rest.</span></h2>
+          <p>Switch a board to Autopilot and oIDE runs it as a software factory, on your own plans. Every card you approve into the queue starts an agent. A verification gate checks the work until it is Verified, and verified work opens its own pull request. You decide what goes in, and nothing leaves the line that the gate did not pass.</p>
+        </div>
+
+        <ol class="line" aria-label="The Autopilot line, in six stations">
+          <li><span class="rail" aria-hidden="true"><i></i></span><em class="by you">01 · You</em><b>Approve</b><span>Move a card into the queue. Only a person on this computer can, and editing the card afterwards takes the approval back.</span></li>
+          <li><span class="rail" aria-hidden="true"><i></i></span><em class="by">02 · Autopilot</em><b>Dispatch</b><span>When a slot is free, it starts an agent on the next card, in its own worktree, on the CLI and plan Spawn would pick.</span></li>
+          <li><span class="rail" aria-hidden="true"><i></i></span><em class="by">03 · oIDE</em><b>Checks</b><span>oIDE runs the project's own typecheck, lint, test and build. A failure goes back to the agent to fix.</span></li>
+          <li><span class="rail" aria-hidden="true"><i></i></span><em class="by">04 · Reviewer agent</em><b>Review</b><span>A second agent checks the diff and screenshots of the running app against the card's acceptance criteria.</span></li>
+          <li class="opt"><span class="rail" aria-hidden="true"><i></i></span><em class="by">05 · oIDE</em><b>Pull request</b><span>Once Verified, oIDE pushes exactly the tree it verified and opens the pull request.</span></li>
+          <li class="opt"><span class="rail" aria-hidden="true"><i></i></span><em class="by">06 · Your repo</em><b>Merge</b><span>Auto-merge into a protected branch, or merge it yourself. The card moves to Shipped.</span></li>
+        </ol>
+        <p class="line-note">Stations 05 and 06 stay off until you turn them on. Without them the line stops at Verified and waits for you in Review.</p>
+
+        <figure class="fig">
+          <div class="shot mock kb" role="img" aria-label="Drawing of the billing-api board with Autopilot switched on. The header reads: Next, Add proration to plan changes, waiting for a free slot, and Ready 9 of 9. Five columns: Proposed with two cards, one imported from GitHub issue 212; Queue with two approved cards, the first marked Next and the second blocked; In progress with two cards started by Autopilot, one on Codex and one fixing failed checks on Claude Code; In review with a Verified card and its pull request 318; and Shipped with two merged cards. The status bar reads Autopilot, 2 running, 1 waiting, with a Pause button, and plan meters for Claude Max and Codex.">
+            <div class="mock-bar"><b>Board</b><span class="proj">billing-api</span><span class="ap"><span class="sw on"></span>Autopilot</span><span class="kb-line">Next: Add proration to plan changes · waiting for a free slot</span><span class="mock-pm"><i></i>Ready: 9 of 9</span></div>
+            <div class="kb-cols">
+              <div class="kb-col"><h5>Proposed<span>2</span></h5>
+                <div class="kc"><b>Refunds fail for zero-amount invoices</b><small>From a GitHub issue · labelled billing</small><div class="chips"><span class="chip">Issue #212</span></div></div>
+                <div class="kc"><b>Dunning emails in the customer's language</b><small>Written up by an agent</small><div class="chips"><span class="chip hold"><i></i>Needs criteria</span></div></div>
+              </div>
+              <div class="kb-col q"><h5>Queue<span>2</span></h5>
+                <div class="kc next"><b>Add proration to plan changes</b><small>Doc: Proration rules · 4 criteria</small><div class="chips"><span class="chip next">Next</span><span class="chip go"><i></i>Approved</span><span class="chip">P1</span></div></div>
+                <div class="kc"><b>Export invoices as CSV</b><small>Design: Invoice page · 3 criteria</small><div class="chips"><span class="chip go"><i></i>Approved</span><span class="chip hold"><i></i>Blocked by #142</span></div></div>
+              </div>
+              <div class="kb-col"><h5>In progress<span>2</span></h5>
+                <div class="kc"><b>Fix the flaky invoice test</b><small>Codex · gpt-5.6-terra · 6 min</small><div class="chips"><span class="chip ap">Autopilot</span><span class="chip go"><i></i>Working</span></div></div>
+                <div class="kc"><b>Paginate the invoices endpoint</b><small>Claude Code · Balanced · round 2</small><div class="chips"><span class="chip ap">Autopilot</span><span class="chip hold"><i></i>Fixing checks</span></div></div>
+              </div>
+              <div class="kb-col"><h5>In review<span>1</span></h5>
+                <div class="kc"><b>Retry failed Stripe webhooks</b><small>Verified · checks 4/4 · reviewer pass</small><div class="chips"><span class="chip review"><i></i>PR #318</span><span class="chip">Auto-merge</span></div></div>
+              </div>
+              <div class="kb-col"><h5>Shipped<span>2</span></h5>
+                <div class="kc done"><b>Tax IDs on invoice PDFs</b><small>Merged (pull request #311)</small></div>
+                <div class="kc done"><b>Check webhook signatures</b><small>Merged (pull request #307)</small></div>
+              </div>
+            </div>
+            <div class="kb-status"><span class="ap-st"><i></i>Autopilot · 2 running · 1 waiting</span><span class="kb-btn">Pause</span><span class="meter">Claude Max<span class="bar"><i style="width:62%"></i></span>62%</span><span class="meter">Codex<span class="bar"><i style="width:18%"></i></span>18%</span></div>
+          </div>
+          <figcaption><b>A board on Autopilot.</b> The Next chip marks the card that starts when a slot frees up. Each card follows its agent through the gate to Shipped.</figcaption>
+        </figure>
+
+        <article class="feat split">
+          <div class="feat-copy">
+            <span class="label review"><i></i>Verification gate</span>
+            <h3><span class="s">Done means Verified,</span> <span class="s">not "the agent says so"</span></h3>
+            <p>When an agent submits, the gate takes over: check, review, send back, until the work is Verified or needs a person. It runs for agents you start by hand too.</p>
+            <ul class="ticks">
+              <li>Checks come from the project's <span class="mono">.oide/checks.json</span> in your main checkout, accepted once per computer. An agent can't edit its way past them.</li>
+              <li>A reviewer agent reads the card's acceptance criteria, the diff and the screenshots the agent took of its running app.</li>
+              <li>Work that touches <span class="mono">.github/workflows</span>, <span class="mono">.oide</span> or paths you add always waits for a person.</li>
+              <li>Change Verified work and the gate runs again on its own.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot mock" role="img" aria-label="Drawing of the verification gate for the card Retry failed Stripe webhooks. Round 1: the checks oIDE ran found a failing test and sent the work back. Round 2: the reviewer agent found one acceptance criterion unmet and sent it back. Round 3: four of four checks passed and the reviewer agent found all four criteria met, after checking three screenshots. The gate reads Verified, and oIDE opened pull request 318.">
+              <div class="mock-bar"><b>Verification</b><span class="proj">Retry failed Stripe webhooks</span><span class="mock-pm"><i></i>Verified after 2 rounds of fixes</span></div>
+              <ul class="mock-rows">
+                <li><span class="id">R1</span><div class="what"><b>Checks oIDE ran</b><small>Test failed in retry.test.ts · sent back to the agent</small></div><div class="do"><span class="st hold"><i></i>Fixed</span></div></li>
+                <li><span class="id">R2</span><div class="what"><b>Reviewer agent</b><small>Criterion 3 not met: retries have no jitter · sent back</small></div><div class="do"><span class="st hold"><i></i>Fixed</span></div></li>
+                <li><span class="id">R3</span><div class="what"><b>Checks oIDE ran</b><small>Typecheck, lint, test, build</small></div><div class="do"><span class="st go"><i></i>4 of 4 passed</span></div></li>
+                <li><span class="id">R3</span><div class="what"><b>Reviewer agent</b><small>4 of 4 criteria met · 3 screenshots checked</small></div><div class="do"><span class="st go"><i></i>Pass</span></div></li>
+                <li class="next"><span class="id">PR</span><div class="what"><b>Verified</b><small>oIDE opened pull request #318 with the gate's result</small></div><div class="do"><span class="st review"><i></i>PR open</span><span class="act primary">Open PR</span></div></li>
+              </ul>
+            </div>
+            <figcaption><b>The gate.</b> Every round is on the card, so you can see why work was sent back.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feat split rev">
+          <div class="feat-copy">
+            <span class="label hold"><i></i>Governor</span>
+            <h3><span class="s">It spends your plan</span> <span class="s">the way you would</span></h3>
+            <p>Autopilot starts one agent at a time and holds whenever a limit says so. The board says what it is waiting for, and Pause in the status bar stops every board at once.</p>
+            <ul class="ticks">
+              <li>Holds at 80% of your plan's usage window, after 20 starts per board a day, and when 5 of its agents wait for you. All three are settings.</li>
+              <li>Waits out rate limits, respects Max running, and starts at most one agent a minute per account.</li>
+              <li>The readiness panel lists the nine switches the line needs, each with the button that sets it.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot mock" role="img" aria-label="Drawing of the Autopilot readiness panel for the billing-api board, reading Ready 8 of 9. Project, Board, Checks, Gate, Human paths, Landing and Limits are ready. Cards is missing, because one queued card has no acceptance criteria, with an Open it button. Merge is off, so you merge by hand.">
+              <div class="mock-bar"><b>Autopilot readiness</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>Ready: 8 of 9</span></div>
+              <ul class="mock-rows">
+                <li><span class="id">01</span><div class="what"><b>Project</b><small>Open and trusted</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+                <li><span class="id">02</span><div class="what"><b>Board</b><small>Queue, In progress, In review and Shipped columns</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+                <li class="next"><span class="id">03</span><div class="what"><b>Cards</b><small>1 queued card has no acceptance criteria</small></div><div class="do"><span class="st hold"><i></i>Missing</span><span class="act primary">Open it</span></div></li>
+                <li><span class="id">04</span><div class="what"><b>Checks</b><small>4 checks, accepted on this computer</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+                <li><span class="id">05</span><div class="what"><b>Gate</b><small>Checks, then a reviewer agent</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+                <li><span class="id">06</span><div class="what"><b>Human paths</b><small>.github/workflows, .oide and 2 of yours</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+                <li><span class="id">07</span><div class="what"><b>Landing</b><small>Open the pull request once Verified</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+                <li><span class="id">08</span><div class="what"><b>Merge</b><small>Off: you merge by hand</small></div><div class="do"><span class="st"><i></i>Off</span></div></li>
+                <li><span class="id">09</span><div class="what"><b>Limits</b><small>Ceiling 80% · 20 starts a day · review limit 5</small></div><div class="do"><span class="st go"><i></i>Ready</span></div></li>
+              </ul>
+            </div>
+            <figcaption><b>Readiness.</b> Each line opens the setting that fixes it.</figcaption>
+          </figure>
+        </article>
+
+        <ul class="facts">
+          <li><b>Only cards you approved</b><span>Agents can write up cards, but only a person on this computer can approve one into the queue. Change a card and its approval no longer holds.</span></li>
+          <li><b>Never Bypass, no answers on your behalf</b><span>Autopilot agents start in Auto at most, ask you for permissions and questions like any agent, and can't start agents of their own.</span></li>
+          <li><b>Yours to switch on</b><span>Autopilot is off for every board until you turn it on, on this computer. No agent, extension or file can switch it, and it runs only while oIDE is open.</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- EXTEND -->
+    <section class="sec" id="extend">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label hold"><i></i>Extend</span>
+          <h2>Give each agent the right tools and the right model.</h2>
+          <p>An agent is only as good as what it can reach. oIDE has a marketplace of tools made for agents, connects any MCP server, and lets you choose which model does which job.</p>
+        </div>
+
+        <article class="feat">
+          <div class="feat-head">
+            <span class="label hold"><i></i>Marketplace</span>
+            <h3>A marketplace where the customer is the agent</h3>
+            <div class="feat-body">
+              <p>Extensions add tools that agents can call: inspect a database, preview the app in a browser, deploy a branch. Every extension declares what its tools do. Read-only tools just run. Tools that change things ask first.</p>
+            </div>
+          </div>
+          <figure class="fig">
+            <div class="shot"><img src="../../shots/marketplace.jpg" width="2766" height="1120" alt="Extension marketplace listing agent tools: Postgres inspector, Browser preview, Preview deploys, Git, Error tracker and a custom Team wiki. A detail panel lists the three read-only tools Postgres inspector gives agents and the projects it is enabled for."></div>
+            <figcaption><b>Marketplace.</b> Install per project. The panel on the right lists exactly which tools an extension hands to agents.</figcaption>
+          </figure>
+        </article>
+
+        <article class="feat split">
+          <div class="feat-copy">
+            <span class="label hold"><i></i>Custom tools</span>
+            <h3><span class="s">Not in the marketplace?</span> <span class="s">Paste the URL.</span></h3>
+            <p>Give oIDE the address of any MCP server. It works out how to connect, how to sign in and which tools the server offers.</p>
+            <ul class="ticks">
+              <li>Imports the servers you already set up in other apps on this computer.</li>
+              <li>Switch single tools off, or make one ask first.</li>
+              <li>Keep it to yourself, or share it with the project through git.</li>
+            </ul>
+          </div>
+          <figure class="fig">
+            <div class="shot fade"><img src="../../shots/add-custom.jpg" width="1440" height="1280" alt="Add a custom tool dialog. After pasting an MCP server URL, oIDE reports the server it reached, that it uses OAuth sign-in, and six tools found, each labelled read only or asks first."></div>
+          </figure>
+        </article>
+
+        <article class="feat split rev">
+          <div class="feat-copy">
+            <span class="label hold"><i></i>Models</span>
+            <h3>Decide where your usage goes</h3>
+            <p>A preset sets which model leads and which models take the simple, standard and complex subagent tasks, each with its own effort level. Add a local or self-hosted model and it shows up in every picker. Presets are for Claude Code. Codex and Antigravity agents run one model each, picked in Spawn.</p>
+            <div class="usage">
+              <div class="shot"><img src="../../shots/statusbar.jpg" width="1008" height="52" alt="Status bar reading: Max plan, Session 62 percent, Week 38 percent, 3 projects open."></div>
+              <span>Claude Code's session and weekly usage, and Codex's plan usage, stay in the status bar, so you see what a wall of agents costs you.</span>
+            </div>
+          </div>
+          <figure class="fig">
+            <div class="shot"><img src="../../shots/models.jpg" width="1584" height="1000" alt="Models settings. The Balanced preset uses Opus as orchestrator and routes simple subagent tasks to Haiku, standard tasks to Sonnet and complex tasks to Opus, each with an effort level."></div>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+  <!-- TEAMS: oIDE on a server, pooled subscriptions -->
+    <section class="sec alt" id="team">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label go"><i></i>Teams · new</span>
+          <h2><span class="s">Run it on a server.</span> <span class="s">Work in it together.</span></h2>
+          <p>oIDE now runs in a web browser too. Start it with Docker Compose on a server you control, and your team opens the same oIDE in the browser, behind a password, with each teammate's Claude subscription side by side.</p>
+        </div>
+
+        <article class="feat split">
+          <div class="feat-copy">
+            <span class="label"><i></i>Team server</span>
+            <h3>One IDE for the whole team</h3>
+            <p>Docker Compose starts oIDE behind nginx with a password (HTTP basic auth), and everyone opens it in their browser. The agent wall, the boards, the artifacts and the reviews are shared, so you see each other's agents and can pick up where a teammate left off.</p>
+            <ul class="ticks">
+              <li>Each teammate adds their own Claude Code account and signs in from a terminal inside oIDE, through Anthropic's own flow.</li>
+              <li>Choose which account each agent runs on. Max running counts per account, and the status bar shows how much of each plan is used.</li>
+              <li>Code, sessions and sign-ins stay in Docker volumes on your server. Put HTTPS in front of it before you open it to the internet.</li>
+            </ul>
+            <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
+            <div class="cmd"><code>{{ dockerCmd }}</code><button type="button" onClick="{{ copyDocker }}">{{ dockerCopyLabel }}</button></div>
+          </div>
+          <figure class="fig">
+            <div class="shot mock" role="img" aria-label="Drawing of the Claude Code accounts on an oIDE server at oide.acme.dev, with nine agents running. Four teammates' accounts are listed, each with its owner, the projects and number of agents that run on it, and how much of its weekly usage is used. One plan is near its limit.">
+              <div class="mock-bar"><b>Accounts</b><span class="proj">oide.acme.dev</span><span class="mock-pm"><i></i>4 accounts · 9 agents running</span></div>
+              <ul class="mock-rows">
+                <li><span class="id">AK</span><div class="what"><b>Ana's Max plan</b><small>billing-api, web-app · added by Ana</small></div><div class="do"><span class="st go"><i></i>4 agents</span><span class="use">38% used</span></div></li>
+                <li><span class="id">BO</span><div class="what"><b>Ben's Max plan</b><small>web-app · added by Ben</small></div><div class="do"><span class="st go"><i></i>3 agents</span><span class="use">61% used</span></div></li>
+                <li><span class="id">CL</span><div class="what"><b>Chen's Pro plan</b><small>docs-site · added by Chen</small></div><div class="do"><span class="st hold"><i></i>Near limit</span><span class="use">92% used</span></div></li>
+                <li class="next"><span class="id">DR</span><div class="what"><b>Dana's Max plan</b><small>billing-api · added by Dana</small></div><div class="do"><span class="st review"><i></i>2 agents</span><span class="use">14% used</span></div></li>
+              </ul>
+            </div>
+            <figcaption><b>Accounts.</b> Every agent runs on the account you pick for it, and its usage counts against that plan.</figcaption>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section class="sec" id="how">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label"><i></i>How it works</span>
+          <h2><span class="s">oIDE directs.</span> <span class="s">Your own CLI does the work.</span></h2>
+          <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code, Codex or Antigravity CLI you already installed, one process per agent, and shows you what each one is doing.</p>
+        </div>
+        <div class="flow">
+          <div class="node"><span class="who">You</span><b>Set the goals</b><p>Spawn agents, answer them, review what they made.</p></div>
+          <div class="link">goals, answers</div>
+          <div class="node hub"><span class="who">oIDE</span><b>Runs the wall</b><p>Creates a worktree for each agent, starts a CLI process in it, and turns its event stream into a tile.</p></div>
+          <div class="link">starts it, reads its events</div>
+          <div class="yours">
+            <span class="yours-tag">Your side: sign-in and tokens stay here</span>
+            <div class="node"><span class="who">Your agent CLI</span><b>Does the work</b><p>The official <code>claude</code>, <code>codex</code> or <code>agy</code> CLI, unmodified, with its own permissions, hooks and settings.</p></div>
+            <div class="link">your sign-in</div>
+            <div class="node"><span class="who">Anthropic, OpenAI or Google</span><b>Your own plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
+          </div>
+        </div>
+        <ul class="facts">
+          <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's, OpenAI's or Google's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
+          <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are the CLI's own. oIDE only shows the prompts.</span></li>
+          <li><b>Local first, or self-hosted</b><span>Sessions, history and settings live on your machine, or on your own server when you run oIDE in Docker, and in each project's <span class="mono">.oide/</span> folder.</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- COMPARE -->
+    <section class="sec alt" id="compare">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label"><i></i>Compare</span>
+          <h2>Where oIDE fits</h2>
+          <p>Plenty of tools run one coding agent well, and several run a few in parallel. oIDE is the workspace around them: shared specs, many sessions across all your projects, better tools, and a review before anything merges.</p>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col"></th><th scope="col" class="us">oIDE</th><th scope="col">AI code editors</th><th scope="col">Agent desktop apps</th><th scope="col">Terminal tabs</th></tr></thead>
+            <tbody><tr><th scope="row">Uses your own plan through the official CLI</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Often API pricing</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr><tr><th scope="row">Claude Code, Codex and Antigravity side by side</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Their own agent first</span></td><td><span class="no">One vendor's agent</span></td><td><span class="some">By hand</span></td></tr><tr><th scope="row">A board that starts agents and verifies their work</th><td class="us"><span class="yes">Yes, Autopilot</span></td><td><span class="some">Some, in their cloud</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">Agents from many projects in one window</th><td class="us"><span class="yes">Yes</span></td><td><span class="no">One project per window</span></td><td><span class="some">Some</span></td><td><span class="some">By hand</span></td></tr><tr><th scope="row">A worktree per agent, with overlap warnings</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Some</span></td><td><span class="some">Worktrees, no warnings</span></td><td><span class="no">By hand</span></td></tr><tr><th scope="row">A marketplace of tools made for agents</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Editor extensions</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">claude.ai designs, docs and whiteboards inside</th><td class="us"><span class="yes">Yes</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">Model routing per subagent task</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">One model picker</span></td><td><span class="some">One model picker</span></td><td><span class="some">Flags and config</span></td></tr><tr><th scope="row">Self-host for a team, with pooled Claude plans</th><td class="us"><span class="yes">Yes, in Docker</span></td><td><span class="some">Hosted team plans</span></td><td><span class="no">No</span></td><td><span class="some">A shared server, by hand</span></td></tr><tr><th scope="row">Free and open source</th><td class="us"><span class="yes">Yes, MIT</span></td><td><span class="no">Mostly not</span></td><td><span class="some">Some</span></td><td><span class="yes">Yes</span></td></tr></tbody>
+          </table>
+        </div>
+        <p class="fine">These are categories, not specific products. Last checked December 2026. <a href="#compare">Open an issue</a> if a row is out of date.</p>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD -->
+    <section class="sec" id="download">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label go"><i></i>Download · 1.0</span>
+          <h2>Get oIDE for your desktop or your server</h2>
+          <p>The same app on all three platforms, plus a Docker Compose setup that serves it to a browser, for teams. The desktop app checks for updates and asks before it installs one.</p>
+        </div>
+        <div class="os-grid">
+          <div class="os {{ macClass }}" id="dl-mac">
+            <div class="os-top"><h3>macOS</h3><sc-if value="{{ isMac }}" hint-placeholder-val="{{ false }}"><span class="os-flag">Your system</span></sc-if></div>
+            <a class="btn btn-primary" href="#dl-mac">Download .dmg</a>
+            <div class="os-alt"><a href="#dl-mac">Apple silicon</a><a href="#dl-mac">Intel</a><a href="#dl-mac">.zip</a></div>
+            <span class="cmd-label">Check the download against SHA256SUMS</span>
+            <div class="cmd"><code>shasum -a 256 -c SHA256SUMS --ignore-missing</code><button type="button" onClick="{{ copyMac }}">{{ macCopyLabel }}</button></div>
+            <p class="os-req">macOS 12 or later.</p>
+          </div>
+          <div class="os {{ winClass }}" id="dl-win">
+            <div class="os-top"><h3>Windows</h3><sc-if value="{{ isWin }}" hint-placeholder-val="{{ false }}"><span class="os-flag">Your system</span></sc-if></div>
+            <a class="btn btn-primary" href="#dl-win">Download installer</a>
+            <div class="os-alt"><a href="#dl-win">x64</a><a href="#dl-win">ARM64</a><a href="#dl-win">.zip</a></div>
+            <span class="cmd-label">Check the download against SHA256SUMS</span>
+            <div class="cmd"><code>Get-FileHash .\oIDE-*-win-x64.exe</code><button type="button" onClick="{{ copyWin }}">{{ winCopyLabel }}</button></div>
+            <p class="os-req">Windows 10 or 11.</p>
+          </div>
+          <div class="os {{ linuxClass }}" id="dl-linux">
+            <div class="os-top"><h3>Linux</h3><sc-if value="{{ isLinux }}" hint-placeholder-val="{{ false }}"><span class="os-flag">Your system</span></sc-if></div>
+            <a class="btn btn-primary" href="#dl-linux">Download AppImage</a>
+            <div class="os-alt"><a href="#dl-linux">.deb</a><a href="#dl-linux">.rpm</a><a href="#dl-linux">ARM64</a></div>
+            <span class="cmd-label">Check the download against SHA256SUMS</span>
+            <div class="cmd"><code>sha256sum -c SHA256SUMS --ignore-missing</code><button type="button" onClick="{{ copyLinux }}">{{ linuxCopyLabel }}</button></div>
+            <p class="os-req">Ubuntu 22.04, Fedora 39 or newer.</p>
+          </div>
+        </div>
+        <div class="selfhost" id="dl-docker">
+          <div class="selfhost-copy">
+            <div class="os-top"><h3>Docker</h3><span class="os-flag">For teams · new</span></div>
+            <p>Run oIDE on a server and open it in the browser, behind a password. Your team shares one IDE, each teammate on their own Claude subscription.</p>
+          </div>
+          <div class="selfhost-cmd">
+            <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
+            <div class="cmd"><code>{{ dockerCmd }}</code><button type="button" onClick="{{ copyDocker }}">{{ dockerCopyLabel }}</button></div>
+            <p class="os-req">Docker Compose 2.17 or newer. Set a password in <span class="mono">.env</span>, then open port 8080. Notifications and auto-update stay in the desktop app. <a href="#team">How a team server works</a></p>
+          </div>
+        </div>
+        <p class="need"><i aria-hidden="true"></i><span><b>You also need Claude Code, Codex or Antigravity.</b> oIDE uses the CLI that you install and sign in to yourself: Claude Code on a Claude Pro or Max plan or an API key, Codex 0.172 or later on your ChatGPT plan, Antigravity on your Google account. Have more than one Claude subscription? oIDE can use them side by side. On first launch oIDE looks for all three and points you to the install guide if none is there. <a href="#open">Getting started</a></span></p>
+      </div>
+    </section>
+
+    <!-- OPEN SOURCE -->
+    <section class="sec alt" id="open">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="label"><i></i>Open source</span>
+          <h2>Built in the open, extended by anyone</h2>
+          <p>oIDE is MIT licensed. The app, the marketplace index and every first-party extension live on GitHub, and the community meets on Discord.</p>
+        </div>
+        <div class="doors four">
+          <a href="#open"><b>Read the docs</b><span>Getting started, keyboard shortcuts, settings, and how agents, worktrees and permissions fit together.</span><code>Guide →</code></a>
+          <a href="#open"><b>Write an extension</b><span>Package an MCP server or a view, declare its tools and what they are allowed to do, and publish it.</span><code>Extension author guide →</code></a>
+          <a href="#open"><b>Contribute</b><span>Pick up a good first issue, propose a feature, or share the techniques that make your agents better.</span><code>Contributing →</code></a>
+          <a href="https://discord.gg/CNJC7vt9K5" target="_blank" rel="noopener noreferrer"><b>Join the Discord</b><span>Ask questions, show what your agents built, and talk with the people who make oIDE.</span><code>discord.gg/CNJC7vt9K5 →</code></a>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="sec">
+      <div class="wrap faq-grid">
+        <div class="sec-head"><span class="label"><i></i>FAQ</span><h2>Questions people ask first</h2></div>
+        <div class="faq">
+          <details open="open"><summary>What is a Developer Cowork?</summary><p>It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the boards, designs and docs your agents work from, the sessions that do the work, and the review before anything merges.</p></details>
+          <details><summary>Which coding agents does oIDE run?</summary><p>Claude Code, OpenAI's Codex and Google's Antigravity. oIDE starts the official CLI of each one, the copy you installed and signed in to yourself, and you choose which one does the work when you start an agent. All three show up on the same wall and go through the same review and verification gate.</p></details>
+          <details><summary>What is a board?</summary><p>A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal, or approve it into the queue for Autopilot.</p></details>
+          <details><summary>What does Autopilot do?</summary><p>It turns a board into a line that starts agents by itself. Switch it on for a board and move a card into the queue to approve it. When your plan has room, oIDE starts an agent on that card. When the agent submits, the verification gate runs the project's checks and a reviewer agent until the work is Verified. If you turned them on, oIDE then opens the pull request and auto-merges it. Autopilot runs only while oIDE is open.</p></details>
+          <details><summary>Can Autopilot ship code without me?</summary><p>Only as far as you let it. It starts only cards a person approved on this computer, never in Bypass mode, and its agents still ask you for permissions and questions. Opening pull requests and auto-merge are off until you turn them on, auto-merge expects a protected branch, and work that touches paths like <span class="mono">.github/workflows</span> always waits for a person.</p></details>
+          <details><summary>Can I use more than one Claude subscription?</summary><p>Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one. Max running counts per account too, so agents on one plan never wait for another plan's slots.</p></details>
+          <details><summary>Can my team share one oIDE?</summary><p>Yes. Run oIDE with Docker Compose on a server and your team opens it in the browser, behind a password. Everyone works in the same IDE, with the same agent wall, boards and artifacts. Each teammate adds their own Claude Code account and signs in through Anthropic's own flow, and when you spawn an agent you choose which account it runs on.</p></details>
+          <details><summary>Do I need an API key?</summary><p>No. oIDE runs the Claude Code, Codex or Antigravity CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, a ChatGPT plan, a Google AI plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.</p></details>
+          <details><summary>Can oIDE see my credentials?</summary><p>No. You sign in through Anthropic's, OpenAI's or Google's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.</p></details>
+          <details><summary>Is oIDE made by Anthropic, OpenAI or Google?</summary><p>No. oIDE is an independent open-source project that works with Claude Code, Codex and Antigravity. It is not affiliated with or endorsed by Anthropic, OpenAI or Google.</p></details>
+          <details><summary>Can I still edit files myself?</summary><p>Yes. There is a file editor with tabs, search and a terminal. It is simple on purpose, because most of your time in oIDE goes into directing and reviewing agents.</p></details>
+          <details><summary>How many agents can I run at once?</summary><p>As many as your machine and your plan's limits allow. Settings &gt; Agents &gt; Max running (3 by default) queues the rest, counted per CLI account. The status bar shows session and weekly usage, so you can see how fast you are spending it.</p></details>
+          <details><summary>Does it work with local models?</summary><p>Yes, through the CLI's own environment variables. Add an endpoint under Settings &gt; Models and it appears next to the built-in models. A model needs tool use to work well as an agent.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLOSE -->
+    <section class="sec alt">
+      <div class="wrap close">
+        <h2><span class="s">Stop babysitting terminals.</span> <span class="s">Give your agents a place to work.</span></h2>
+        <div class="dl">
+          <a class="btn btn-primary btn-lg dl-main" href="#download"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg><span>{{ dlLong }}</span></a>
+          <button class="btn btn-primary btn-lg dl-caret" type="button" aria-expanded="{{ closeExpanded }}" aria-label="Choose another platform" onClick="{{ toggleClose }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+          <sc-if value="{{ closeOpen }}" hint-placeholder-val="{{ false }}">
+            <div class="dl-menu up">
+              <a href="#dl-mac">macOS <small>Apple silicon · Intel</small></a>
+              <a href="#dl-win">Windows <small>x64 · ARM64</small></a>
+              <a href="#dl-linux">Linux <small>AppImage · .deb · .rpm</small></a>
+              <a href="#dl-docker">Docker <small>Self-host for a team</small></a>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="foot-band">
+    <div class="wrap">
+      <div class="foot">
+        <div><a class="brand" href="#top"><img class="on-dark" src="../../logo-mark.svg" width="24" height="24" alt=""><img class="on-light" src="../../logo-mark-light.svg" width="24" height="24" alt="">oIDE</a><p>The open-source Developer Cowork: one workspace for you, your team and your coding agents.</p></div>
+        <div><h4>Product</h4><ul><li><a href="#plan">Features</a></li><li><a href="#direct">The agent wall</a></li><li><a href="#autopilot">Autopilot</a></li><li><a href="#extend">Extensions</a></li><li><a href="#download">Download</a></li><li><a href="#open">Release notes</a></li></ul></div>
+        <div><h4>Docs</h4><ul><li><a href="#open">Getting started</a></li><li><a href="#open">Keyboard shortcuts</a></li><li><a href="#open">Writing extensions</a></li><li><a href="#how">Architecture wiki</a></li></ul></div>
+        <div><h4>Community</h4><ul><li><a href="https://discord.gg/CNJC7vt9K5" target="_blank" rel="noopener noreferrer">Discord</a></li><li><a href="#open">GitHub</a></li><li><a href="#open">Discussions</a></li><li><a href="#open">Issues</a></li><li><a href="#open">Security policy</a></li></ul></div>
+      </div>
+      <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC, Codex and OpenAI are trademarks of OpenAI, and Antigravity is a trademark of Google LLC. They are used here only to describe compatibility.</p>
+    </div>
+  </footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["Dark","Light"],"default":"Dark"},"visitor":{"editor":"enum","options":["Detect","macOS","Windows","Linux"],"default":"Detect","section":"Download button"},"$preview":{"width":1440,"height":23000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { menu: null, os: null, copied: null };
+  }
+  componentDidMount() {
+    // Name the visitor's system on the download buttons and highlight its download card.
+    var hint = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+    var ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPad|iPod/i.test(ua)) return;
+    var os = /Win/i.test(hint) ? 'win' : /Mac/i.test(hint) ? 'mac' : /Linux|X11|CrOS/i.test(hint + ua) ? 'linux' : null;
+    if (os) this.setState({ os: os });
+  }
+  renderVals() {
+    var NAME = { mac: 'macOS', win: 'Windows', linux: 'Linux' };
+    var CMD = { mac: 'shasum -a 256 -c SHA256SUMS --ignore-missing', win: 'Get-FileHash .\\oIDE-*-win-x64.exe', linux: 'sha256sum -c SHA256SUMS --ignore-missing', docker: 'docker compose up -d --build' };
+    var pick = this.props.visitor ?? 'Detect';
+    var os = pick === 'Detect' ? this.state.os : { macOS: 'mac', Windows: 'win', Linux: 'linux' }[pick];
+    var rest = ['mac', 'win', 'linux'].filter(function (k) { return k !== os; });
+    var menu = this.state.menu;
+    var copied = this.state.copied;
+    var self = this;
+    function toggle(id) { return function () { self.setState({ menu: self.state.menu === id ? null : id }); }; }
+    function copy(key) {
+      return function () {
+        function done() {
+          self.setState({ copied: key });
+          setTimeout(function () { self.setState({ copied: null }); }, 1400);
+        }
+        try { navigator.clipboard.writeText(CMD[key]).then(done, function () {}); } catch (err) {}
+      };
+    }
+    return {
+      themeClass: (this.props.theme ?? 'Dark') === 'Light' ? 'light' : '',
+      dlShort: os ? 'Download for ' + NAME[os] : 'Download',
+      dlLong: os ? 'Download for ' + NAME[os] : 'Download oIDE',
+      alsoFor: os ? 'Also for ' + NAME[rest[0]] + ' and ' + NAME[rest[1]] + '.' : 'For macOS, Windows and Linux.',
+      navOpen: menu === 'nav',
+      heroOpen: menu === 'hero',
+      closeOpen: menu === 'close',
+      navExpanded: menu === 'nav' ? 'true' : 'false',
+      heroExpanded: menu === 'hero' ? 'true' : 'false',
+      closeExpanded: menu === 'close' ? 'true' : 'false',
+      toggleNav: toggle('nav'),
+      toggleHero: toggle('hero'),
+      toggleClose: toggle('close'),
+      isMac: os === 'mac', isWin: os === 'win', isLinux: os === 'linux',
+      macClass: os === 'mac' ? 'yours-os' : '',
+      winClass: os === 'win' ? 'yours-os' : '',
+      linuxClass: os === 'linux' ? 'yours-os' : '',
+      copyMac: copy('mac'), copyWin: copy('win'), copyLinux: copy('linux'),
+      macCopyLabel: copied === 'mac' ? 'Copied' : 'Copy',
+      winCopyLabel: copied === 'win' ? 'Copied' : 'Copy',
+      linuxCopyLabel: copied === 'linux' ? 'Copied' : 'Copy',
+      dockerCmd: CMD.docker,
+      copyDocker: copy('docker'),
+      dockerCopyLabel: copied === 'docker' ? 'Copied' : 'Copy',
+    };
+  }
+}
+</script>
+</body>
+</html>

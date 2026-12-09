@@ -56,14 +56,23 @@ export const notAnImage = (name: string) => `${name} is not an image: only scree
 
 /**
  * Paste, drop and Attach file for one prompt input. `imagesOnly` (New artifact › Start from): other
- * files are refused with a line each instead of attached by path.
+ * files are refused with a line each instead of attached by path. `initial`: the attachments (and their
+ * sketch scenes) to start with, read once on mount (a kept draft coming back).
  */
-export function useAttachments({ disabled = false, imagesOnly = false }: { disabled?: boolean; imagesOnly?: boolean } = {}): AttachmentsState {
-  const [items, setItems] = useState<AttachmentsState['items']>([]);
+export function useAttachments({
+  disabled = false,
+  imagesOnly = false,
+  initial,
+}: {
+  disabled?: boolean;
+  imagesOnly?: boolean;
+  initial?: { items: ReadonlyArray<{ key: string; attachment: MessageAttachment }>; sketches: Readonly<Record<string, SketchScene>> };
+} = {}): AttachmentsState {
+  const [items, setItems] = useState<AttachmentsState['items']>(() => [...(initial?.items ?? [])]);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [sketches, setSketches] = useState<Record<string, SketchScene>>({});
+  const [sketches, setSketches] = useState<Record<string, SketchScene>>(() => ({ ...(initial?.sketches ?? {}) }));
   const [sketching, setSketching] = useState<AttachmentsState['sketching']>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;

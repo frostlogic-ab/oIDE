@@ -9,9 +9,9 @@
  *   small changes to the board itself (kanban-boards.md › Plan with an agent or the Agent panel).
  * - Several conversations at once (up to `MAX_LIVE_ARTIFACT_CONVERSATIONS`, ADR 0017 amendment
  *   2026-12-07): the switcher under the header is an ARIA tablist of the live ones (title, status dot,
- *   a needs-you mark on one that waits while not selected; Ctrl/Cmd+Alt+← / → switch), with the
- *   selected one's menu (End conversation: to History, with Undo) and New conversation, which starts
- *   another alongside. The selection is kept per artifact (feedbackStore `conversation`) and falls back
+ *   a needs-you mark on one that waits while not selected; Ctrl/Cmd+Alt+← / → switch). A tab's × or a
+ *   middle click ends that conversation (to History, with Undo; Stop first while it works), and New
+ *   conversation starts another alongside. The selection is kept per artifact (feedbackStore `conversation`) and falls back
  *   to the newest.
  * - The selected conversation: status, the context ring with Compact, model / effort
  *   (`agents.setModel`, from the next message), mode, Stop, Open in Focus, Commit for a repo artifact
@@ -61,7 +61,6 @@ import {
   ContextRingButton,
   IconButton,
   Icon,
-  Menu,
   Select,
   StatusDot,
   StatusLabel,
@@ -95,7 +94,7 @@ import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
 import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
-import { clearDraft, getDraft, setDraft } from '../Focus/composerDrafts';
+import { clearDraft, getDraft, getFirstMessageDraft, setDraft, setFirstMessageDraft } from '../Focus/composerDrafts';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
@@ -665,6 +664,7 @@ export function AgentPanel({
         />
       ) : (
         <StartAgent
+          key={meta.id}
           meta={meta}
           version={version}
           versions={versions}
@@ -698,10 +698,12 @@ export function AgentPanel({
 /**
  * The switcher under the panel header (one row): the live conversations as an ARIA tablist (oldest at
  * the left; ← / → / Home / End move between tabs, as do Ctrl/Cmd+Alt+← / → from anywhere in the view),
- * a "New conversation" tab while one is being written, the selected conversation's menu (End
- * conversation) and New conversation (disabled at the cap, saying which one to end). A tab shows the
- * conversation's title and status dot; one that waits for a permission or an answer while another is
- * selected carries the needs-you mark.
+ * a "New conversation" tab while one is being written (no ×) and New conversation (disabled at the
+ * cap, saying which one to end). A tab shows the conversation's title and status dot; one that waits
+ * for a permission or an answer while another is selected carries the needs-you mark. Each live tab
+ * ends like a Files tab closes: its × (always shown on the selected tab, on hover or focus on the
+ * others; not in the arrow-key ring) or a middle click, both through `onEnd` (Stop first while it
+ * works, else at once with Undo).
  */
 function ConversationSwitcher({
   tabs,
@@ -728,7 +730,6 @@ function ConversationSwitcher({
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const composing = selectedId === NEW_CONVERSATION;
   const ids = [...tabs.map((a) => a.id), ...(composing ? [NEW_CONVERSATION] : [])];
-  const selected = tabs.find((a) => a.id === selectedId);
   useEffect(() => {
     if (!focusTab.current) return;
     focusTab.current = false;
@@ -764,41 +765,76 @@ function ConversationSwitcher({
           const waits = artifactAgentWaits(a);
           const status = agentStatusMeta(a.status).label;
           return (
-            <button
+            <div
               key={a.id}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              tabIndex={isSelected || (!selectedId && i === tabs.length - 1) ? 0 : -1}
-              title={`${a.title}: ${status}${waits && !isSelected ? ', needs you' : ''}${switchHint}`}
-              onClick={() => onSelect(a.id)}
               className={cn(
-                'flex items-center gap-1.5 min-w-0 max-w-[180px] h-7 px-2 rounded-md border-0 text-[12px] shrink',
-                isSelected
-                  ? 'bg-selected text-ink'
-                  : 'bg-transparent text-ink-3 hover:bg-raised hover:text-ink-2',
-                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
+                'group flex items-center min-w-0 max-w-[200px] h-7 rounded-md shrink',
+                isSelected ? 'bg-selected' : 'hover:bg-raised',
               )}
+              // Middle click ends the conversation, as it closes a Files tab (mousedown is cancelled
+              // so it does not start autoscroll).
+              onMouseDown={(e) => {
+                if (e.button === 1) e.preventDefault();
+              }}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return;
+                e.preventDefault();
+                onEnd(a);
+              }}
             >
-              <StatusDot status={a.status} size={7} />
-              <span className="truncate">{a.title}</span>
-              <span className="sr-only">
-                , {status}
-                {waits && !isSelected ? ', needs you' : ''}
-              </span>
-              {waits && !isSelected && (
-                <span
-                  aria-hidden="true"
-                  data-testid="conversation-needs-you"
-                  className="shrink-0 h-4 px-1 rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold"
-                >
-                  !
+              <button
+                ref={(el) => {
+                  refs.current[i] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                tabIndex={isSelected || (!selectedId && i === tabs.length - 1) ? 0 : -1}
+                title={`${a.title}: ${status}${waits && !isSelected ? ', needs you' : ''}${switchHint}`}
+                onClick={() => onSelect(a.id)}
+                className={cn(
+                  'flex items-center gap-1.5 min-w-0 h-7 pl-2 pr-1 rounded-md border-0 bg-transparent text-[12px] shrink',
+                  isSelected ? 'text-ink' : 'text-ink-3 group-hover:text-ink-2',
+                  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
+                )}
+              >
+                <StatusDot status={a.status} size={7} />
+                <span className="truncate">{a.title}</span>
+                <span className="sr-only">
+                  , {status}
+                  {waits && !isSelected ? ', needs you' : ''}
                 </span>
-              )}
-            </button>
+                {waits && !isSelected && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="conversation-needs-you"
+                    className="shrink-0 h-4 px-1 rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold"
+                  >
+                    !
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label={`End ${a.title}`}
+                title={
+                  isAgentWorking(a.status)
+                    ? 'End conversation: stops its turn first. It goes to History; you can continue it later.'
+                    : 'End conversation: it goes to History; you can continue it later.'
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEnd(a);
+                }}
+                className={cn(
+                  'shrink-0 w-5 h-5 mr-1 rounded-xs border-0 bg-transparent text-ink-3 text-[13px] leading-none cursor-pointer hover:bg-raised hover:text-ink',
+                  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
+                  isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100',
+                )}
+              >
+                ×
+              </button>
+            </div>
           );
         })}
         {composing && (
@@ -818,28 +854,6 @@ function ConversationSwitcher({
           </button>
         )}
       </div>
-      {selected && (
-        <Menu
-          portal
-          align="end"
-          label={`Conversation menu: ${selected.title}`}
-          triggerTitle="Conversation menu"
-          trigger={<Icon name="more" size={14} />}
-          triggerClassName="w-7 h-7 rounded-md flex items-center justify-center text-ink-3 hover:bg-raised hover:text-ink"
-          items={[
-            {
-              id: 'end',
-              label: 'End conversation',
-              icon: 'archive',
-              danger: true,
-              title: isAgentWorking(selected.status)
-                ? 'Stops its turn first. It goes to History; you can continue it later.'
-                : 'It goes to History; you can continue it later.',
-              onSelect: () => onEnd(selected),
-            },
-          ]}
-        />
-      )}
       <IconButton
         icon="plus"
         aria-label="New conversation"
@@ -1257,11 +1271,14 @@ function StartAgent({
   const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [mode, setModeState] = useState<PermissionMode | null>(null);
   const [slot, setSlot] = useState<ModelSlot | null>(null);
-  const [text, setText] = useState('');
+  // The first message typed so far (text and attachments) comes back after leaving the artifact or the screen.
+  const [kept] = useState(() => getFirstMessageDraft(meta.id));
+  const [text, setText] = useState(kept?.text ?? '');
   const [busy, setBusy] = useState<'text' | 'feedback' | null>(null);
   const [askProject, setAskProject] = useState<{ text: string; pins: string[]; hasText: boolean } | null>(null);
   const [projectId, setProjectId] = useState('');
-  const atts = useAttachments({ disabled: busy !== null });
+  const atts = useAttachments({ disabled: busy !== null, ...(kept ? { initial: kept } : {}) });
+  useEffect(() => setFirstMessageDraft(meta.id, { text, items: atts.items, sketches: atts.sketches }), [meta.id, text, atts.items, atts.sketches]);
   const inputId = useId();
   const hintId = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -1322,6 +1339,13 @@ function StartAgent({
       if (pinIds.length) useArtifactFeedback.getState().markSent(meta.id, pinIds, { version, agentId: summary.id });
       if (hasText) setText('');
       if (attachments.attachments) atts.clear();
+      // The panel switches to the new conversation at once (this view unmounts before its effects run):
+      // keep only what was not sent.
+      setFirstMessageDraft(meta.id, {
+        text: hasText ? '' : text,
+        items: attachments.attachments ? [] : atts.items,
+        sketches: attachments.attachments ? {} : atts.sketches,
+      });
       setAskProject(null);
       trackArtifactAgentMessage(meta.kind, pinIds.length, hasText);
     } catch (err) {

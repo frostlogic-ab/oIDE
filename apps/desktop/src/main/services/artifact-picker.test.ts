@@ -527,6 +527,133 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     expect(multi()?.items).toEqual([]);
   });
 
+  const THREE =
+    '<main data-oide-src="index.html:6"><p data-oide-src="index.html:10" class="a">A</p><p data-oide-src="index.html:20" class="b">B</p><p data-oide-src="index.html:30" class="c">C</p></main>';
+  const THREE_BOXES: Record<string, [number, number, number, number]> = { main: [0, 0, 800, 600], '.a': [0, 0, 100, 20], '.b': [0, 40, 100, 20], '.c': [0, 80, 100, 20] };
+  const lastMulti = (posted: unknown[]) => {
+    for (let i = posted.length - 1; i >= 0; i--) {
+      const r = PreviewPickerMessage.safeParse(posted[i]);
+      if (r.success && r.data.type === 'oide-multi-selected') return r.data;
+    }
+    return undefined;
+  };
+  const selectThree = (p: ReturnType<typeof start>) => {
+    p.pick(p.q('.a'));
+    p.mouse(p.q('.b'), 'click', 10, 50, { shiftKey: true, buttons: 0 });
+    p.mouse(p.q('.c'), 'click', 10, 90, { shiftKey: true, buttons: 0 });
+    expect(lastMulti(p.posted)?.items.map((i) => i.src)).toEqual(['index.html:10', 'index.html:20', 'index.html:30']);
+  };
+  const press = (p: ReturnType<typeof start>, el: El, init: object) => el.dispatchEvent(new p.win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  const types = (posted: unknown[]) => posted.map((m) => (m as { type: string }).type);
+
+  it('Esc with a selection clears it and keeps Select on; Esc again leaves Select (oide-pick-cancel)', () => {
+    const p = start(CARD, CARD_BOXES);
+    const card = p.q('.card');
+    p.pick(card);
+    expect(p.q('[data-oide-handle="se"]').style.getPropertyValue('display')).not.toBe('none');
+    let n = p.posted.length;
+    press(p, card, { key: 'Escape' });
+    expect(types(p.posted.slice(n))).toEqual(['oide-deselected']);
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toEqual({ type: 'oide-deselected' });
+    // The outline and handles go; Select is still on, so a click selects again.
+    expect(p.q('[data-oide-handle="se"]').style.getPropertyValue('display')).toBe('none');
+    expect(p.pick(card)).toMatchObject({ type: 'oide-selected', src: 'index.html:30' });
+    press(p, card, { key: 'Escape' });
+    n = p.posted.length;
+    press(p, card, { key: 'Escape' });
+    expect(types(p.posted.slice(n))).toEqual(['oide-pick-cancel']);
+  });
+
+  it('Esc clears a multiple selection in one go, as do a click on the empty page and the parent’s oide-select-clear', () => {
+    const p = start(THREE, THREE_BOXES);
+    selectThree(p);
+    let n = p.posted.length;
+    press(p, p.q('.c'), { key: 'Escape' });
+    expect(types(p.posted.slice(n))).toEqual(['oide-deselected']);
+    // Nothing selected: Shift+click starts a single selection, not the old multiple one.
+    p.mouse(p.q('.b'), 'click', 10, 50, { shiftKey: true, buttons: 0 });
+    expect(p.posted.at(-1)).toMatchObject({ type: 'oide-selected', src: 'index.html:20' });
+    // A click on the page's body itself (no element under it) clears it, and selects nothing.
+    n = p.posted.length;
+    p.mouse(p.document.querySelector('body')!, 'click', 700, 500, { buttons: 0 });
+    expect(types(p.posted.slice(n))).toEqual(['oide-deselected']);
+    // With nothing selected, a click there does nothing: the body is no longer selected by a click
+    // (it is the empty page); Shift+Enter from an element still reaches it.
+    n = p.posted.length;
+    p.mouse(p.document.querySelector('body')!, 'click', 700, 500, { buttons: 0 });
+    expect(p.posted.length).toBe(n);
+    p.pick(p.q('.a'));
+    press(p, p.q('.a'), { key: 'Enter', shiftKey: true });
+    expect(p.posted.at(-1)).toMatchObject({ type: 'oide-selected', tag: 'main' });
+    press(p, p.q('.a'), { key: 'Enter', shiftKey: true });
+    expect(p.posted.at(-1)).toMatchObject({ type: 'oide-selected', tag: 'body' });
+    press(p, p.q('.a'), { key: 'Escape' });
+    // The parent's Esc (focus outside the frame).
+    p.pick(p.q('.a'));
+    n = p.posted.length;
+    p.send({ type: 'oide-select-clear' });
+    expect(types(p.posted.slice(n))).toEqual(['oide-deselected']);
+    n = p.posted.length;
+    p.send({ type: 'oide-select-clear' });
+    expect(p.posted.length).toBe(n);
+  });
+
+  it('with three selected, an arrow key nudges all three in one edit (or, on an auto margin, none)', () => {
+    const p = start(THREE, THREE_BOXES);
+    selectThree(p);
+    press(p, p.q('.c'), { key: 'ArrowRight', shiftKey: true });
+    expect(p.edits().at(-1)).toEqual({
+      type: 'oide-canvas-edit',
+      action: 'nudge',
+      selector: 'body > main > p.c:nth-of-type(3)',
+      page: 'blank',
+      src: 'index.html:30',
+      styles: [{ prop: 'margin-left', value: '10px' }],
+      also: [
+        { selector: 'body > main > p.a:nth-of-type(1)', src: 'index.html:10', styles: [{ prop: 'margin-left', value: '10px' }] },
+        { selector: 'body > main > p.b:nth-of-type(2)', src: 'index.html:20', styles: [{ prop: 'margin-left', value: '10px' }] },
+      ],
+    });
+    for (const c of ['.a', '.b', '.c']) expect(p.q(c).style.getPropertyValue('margin-left')).toBe('10px');
+    // The multiple selection stays, with its new boxes reported.
+    expect(lastMulti(p.posted)?.items).toHaveLength(3);
+    // One of them on an auto margin: nothing moves, and the reason is posted.
+    p.q('.b').setAttribute('style', 'margin-left: auto');
+    const before = p.edits().length;
+    press(p, p.q('.c'), { key: 'ArrowLeft' });
+    expect(p.posted.at(-1)).toEqual({ type: 'oide-canvas-refused', reason: 'auto-margin' });
+    expect(p.edits()).toHaveLength(before);
+    expect(p.q('.a').style.getPropertyValue('margin-left')).toBe('10px');
+  });
+
+  it('with three selected, Layers keys are posted for the screen to apply to all; duplicates keep the selection on the copies, deletes drop it', () => {
+    const p = start(THREE, THREE_BOXES);
+    p.send({ type: 'oide-tree-watch', on: true });
+    selectThree(p);
+    for (const [init, action] of [
+      [{ key: 'd', ctrlKey: true }, 'duplicate'],
+      [{ key: 'Delete' }, 'delete'],
+      [{ key: 'g', ctrlKey: true }, 'group'],
+    ] as const) {
+      press(p, p.q('.c'), init);
+      expect(p.posted.at(-1)).toEqual({ type: 'oide-layers-key', action });
+    }
+    // The screen duplicates each (one step); the multiple selection moves to the copies.
+    p.send({ type: 'oide-structure', op: 'duplicate', src: 'index.html:10', newId: 'n1' });
+    p.send({ type: 'oide-structure', op: 'duplicate', src: 'index.html:20', newId: 'n2' });
+    p.send({ type: 'oide-structure', op: 'duplicate', src: 'index.html:30', newId: 'n3' });
+    expect(lastMulti(p.posted)?.items.map((i) => i.src)).toEqual(['index.html:10+n1', 'index.html:20+n2', 'index.html:30+n3']);
+    // Deleting them all (the main one last) leaves nothing selected and posts no selection of a deleted element.
+    const n = p.posted.length;
+    p.send({ type: 'oide-structure', op: 'delete', src: 'index.html:10+n1' });
+    p.send({ type: 'oide-structure', op: 'delete', src: 'index.html:20+n2' });
+    p.send({ type: 'oide-structure', op: 'delete', src: 'index.html:30+n3' });
+    expect(types(p.posted.slice(n))).not.toContain('oide-selected');
+    expect(lastMulti(p.posted)?.items).toEqual([]);
+    expect(p.q('[data-oide-handle="se"]').style.getPropertyValue('display')).toBe('none');
+    expect(p.document.querySelectorAll('p').length).toBe(3);
+  });
+
   it('handles and guides are the picker’s own layers: never in the page’s tree, its markup or an edit', () => {
     const p = start(CARD, CARD_BOXES);
     p.send({ type: 'oide-tree-watch', on: true });

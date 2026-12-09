@@ -984,6 +984,20 @@ export const PreviewCanvasEdit = z.object({
     .array(z.object({ prop: z.lazy(() => DesignEditCssProp), value: z.lazy(() => DesignEditCssValue) }))
     .min(1)
     .max(8),
+  /** A `nudge` of a multiple selection: the other elements it moved, each with its own styles (one step). */
+  also: z
+    .array(
+      z.object({
+        selector: z.string().max(500),
+        src: z.string().max(600).optional(),
+        styles: z
+          .array(z.object({ prop: z.lazy(() => DesignEditCssProp), value: z.lazy(() => DesignEditCssValue) }))
+          .min(1)
+          .max(8),
+      }),
+    )
+    .max(49)
+    .optional(),
 });
 export type PreviewCanvasEdit = z.infer<typeof PreviewCanvasEdit>;
 /**
@@ -1053,7 +1067,7 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   PreviewPicked,
   /** The answer to `{ type: 'oide-check', id }`: the design checks' findings at the current width. */
   PreviewCheckResult,
-  /** Esc pressed inside the frame while picking or selecting. */
+  /** Esc pressed inside the frame while picking, or while selecting with nothing selected: the tool goes off. */
   z.object({ type: z.literal('oide-pick-cancel') }),
   /** A comment marker's number clicked in the frame: open that comment in the Feedback tray. */
   z.object({ type: z.literal('oide-pin-clicked'), n: z.number().int().min(1).max(1_000_000), page: z.string().max(500).default('') }),
@@ -1066,6 +1080,11 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
     page: z.string().max(500).default(''),
     missing: z.array(z.number().int().min(1).max(1_000_000)).max(100),
   }),
+  /**
+   * Select: the selection (one element or several) was cleared and the tool stays on: Esc with a
+   * selection, a click on the empty page, or the parent's `{ type: 'oide-select-clear' }`.
+   */
+  z.object({ type: z.literal('oide-deselected') }),
   /** The picker loaded (sent on each page load, so the screen re-sends the pick mode and the pins). */
   z.object({
     type: z.literal('oide-picker-ready'),
