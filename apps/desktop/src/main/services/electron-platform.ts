@@ -278,6 +278,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     },
     openExternal: (url) => shell.openExternal(url),
     openPath: (path) => shell.openPath(path),
+    revealPath: (path) => shell.showItemInFolder(path),
     trashItem: (path) => shell.trashItem(path),
     forkHost: utilityProcessFork(utilityProcess),
     hostEntry: join(import.meta.dirname, 'host-process.js'),

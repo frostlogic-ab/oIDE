@@ -68,9 +68,15 @@ export const ARTIFACT_EXPORT_LIMITS = {
   fullPageHeight: 16_000,
   defaultWidth: 1280,
   defaultHeight: 800,
+  /** Pixels per CSS pixel a PNG may be rendered at (Export PNG › 1× / 2×): 2× doubles both sides, the layout stays the same. */
+  scales: [1, 2],
   /** Largest PNG or PDF web mode hands to the browser as a download (it travels base64 in the command's answer). */
   downloadBytes: 48 * 1024 * 1024,
 } as const;
+
+/** Pixels per CSS pixel of an exported PNG: 1× (the default) or 2× (sharp on a high-density screen). */
+export const ArtifactExportScale = z.union([z.literal(1), z.literal(2)]);
+export type ArtifactExportScale = z.infer<typeof ArtifactExportScale>;
 
 /** What a web-mode export download is. */
 export const ArtifactExportMime = z.enum(['image/png', 'application/pdf']);

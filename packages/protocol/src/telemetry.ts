@@ -1137,8 +1137,14 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_exported: def({
     from: 'main',
-    question: 'Do designs leave oIDE, and how: a PNG (the preview size or the full page), a PDF, a copy on the clipboard, or their files saved to a folder?',
-    props: z.object({ format: z.enum(['png', 'png_full_page', 'pdf', 'clipboard', 'files']) }),
+    question:
+      'Do designs leave oIDE, and how: a PNG (the preview size or the full page, at 1× or 2×), a PDF, a copy on the clipboard, or their files saved to a folder; and of the entry page, a variation or another page?',
+    props: z.object({ format: z.enum(['png', 'png_full_page', 'pdf', 'clipboard', 'files']), scale: z.enum(['1x', '2x']), page: z.enum(['entry', 'variant', 'other']) }),
+  }),
+  artifact_export_revealed: def({
+    from: 'main',
+    question: "After an export, do people open the file's folder from the done toast (Show in folder)?",
+    props: z.object({}),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',
