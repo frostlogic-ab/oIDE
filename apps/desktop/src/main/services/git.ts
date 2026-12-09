@@ -53,6 +53,8 @@ import {
   budgetHeld,
   countBucket,
   prFixHeldLine,
+  BASE_CONFLICT_RETRIED,
+  baseConflictHeldLine,
   forgeAutoMergeOn,
   landingModeOf,
   parseIssueUrl,
@@ -60,6 +62,7 @@ import {
   sensitivePathReason,
   type AgentPrInfo,
   type AgentStatus,
+  type BaseConflictHeldReason,
   type CiFailureMessage,
   type AgentSummary,
   type BranchList,
@@ -73,6 +76,7 @@ import {
   type OverlapWarning,
   type PrFixHeldReason,
   type Project,
+  type Settings,
   type SyncState,
   type UserMessage,
   type WorktreeInfo,
@@ -269,7 +273,24 @@ function comesBackOnMain(v: AgentSummary['verification']): boolean {
   return (v?.state === 'failed' || v?.state === 'base-failing') && !!v.mainRetry;
 }
 
-export type KeepCurrentOutcome = 'merged' | 'conflicts' | 'current' | 'skipped';
+/** `behind`: the branch is behind what it lands on and merges cleanly, but only a probe ran (Keep branches current off). */
+export type KeepCurrentOutcome = 'merged' | 'conflicts' | 'current' | 'behind' | 'skipped';
+
+/** What `onBaseConflict` answers: sent (true), for a person by design (false, `off`), or held for this reason. */
+export type BaseConflictSend = boolean | 'off' | BaseConflictHeldReason;
+
+/**
+ * Work that lands on its own (ADR 0038 amendment 2026-12-09): its project lands Verified work without a person
+ * (How work lands is Merge into main, or Pull request with the forge's auto-merge on) and the agent is an
+ * Autopilot agent or is linked to a card on a board with Autopilot on (`onAutopilotBoard`). For such an agent a
+ * conflict with what it lands on always goes to the agent as a gated round, whatever Keep branches current says.
+ */
+export function landsOnItsOwn(s: Settings, a: Pick<AgentSummary, 'id' | 'projectId' | 'autopilot'>, onAutopilotBoard?: (agentId: string) => boolean): boolean {
+  if (!s.agents.landing) return false;
+  const mode = landingModeOf(s, a.projectId);
+  if (mode !== 'merge_main' && !(mode === 'pull_request' && forgeAutoMergeOn(s, a.projectId))) return false;
+  return !!a.autopilot || onAutopilotBoard?.(a.id) === true;
+}
 const REMOTE_TTL_MS = 10 * 60_000;
 /** A project fetched this recently has a fresh `origin/<base>`: the PR-conflict fix does not fetch it again. */
 const BASE_FRESH_MS = 2 * 60_000;
@@ -378,7 +399,9 @@ export class GitService {
    * verification gate on, the gate sends the conflicts to the agent as a round (true); else (false) the
    * tile says "Conflicts with main" and Review offers Ask to resolve.
    */
-  onBaseConflict: ((agentId: string) => Promise<boolean>) | undefined;
+  onBaseConflict: ((agentId: string) => Promise<BaseConflictSend>) | undefined;
+  /** The agent is linked to a card on a board with Autopilot on (set by core from the board index and Autopilot). */
+  onAutopilotBoard: ((agentId: string) => boolean) | undefined;
   /** Keep branches current (set by core): main was merged into the agent's worktree (re-verify on its own looks at it). */
   onKeptCurrent: ((agentId: string) => void) | undefined;
   /**
@@ -1025,10 +1048,11 @@ export class GitService {
    * each background fetch round (and after a local merge), every idle branch agent whose branch is behind
    * the branch it lands on gets that merged into its worktree when the merge is clean. One round at a
    * time; a round asked for meanwhile runs once this one is over. The same round brings back gate failed
-   * work whose failure was not its branch's (`retryGateFailed`), whatever the setting.
+   * work whose failure was not its branch's (`retryGateFailed`), whatever the setting, and probes the branches
+   * of work that lands on its own (`landsOnItsOwn`) for conflicts with what they land on, also with the setting off.
    */
   keepCurrent(): Promise<void> {
-    if (this.closed || (!this.keepCurrentOn() && !this.gateRetry)) return Promise.resolve();
+    if (this.closed || (!this.keepCurrentOn() && !this.gateRetry && !this.o.agents.list().some((a) => this.landsOnItsOwn(a)))) return Promise.resolve();
     if (this.keepRound) {
       this.keepAgain = true;
       return this.keepRound;
@@ -1051,6 +1075,11 @@ export class GitService {
   /** Settings › Agents › Keep waiting branches current with main (a settings object without it counts as off). */
   private keepCurrentOn(): boolean {
     return this.o.settings.get().agents.landing?.keepCurrent === true;
+  }
+
+  /** The agent's work lands without a person (`landsOnItsOwn`): its conflicts with main always go to it as a gated round. */
+  landsOnItsOwn(a: AgentSummary): boolean {
+    return landsOnItsOwn(this.o.settings.get(), a, this.onAutopilotBoard);
   }
 
   /** The agent waits on a person or on landing: its turn is over, and nothing of oIDE's works on its branch. */
@@ -1085,9 +1114,15 @@ export class GitService {
    * conflict merges nothing and sets "Conflicts with main" (with the gate on, the gate sends it as a
    * round); a clean one is merged with `git merge --no-ff` in the worktree, inside the agent's push queue,
    * after checking again that nothing moved. Never a rebase, never a push here.
+   *
+   * Work that lands on its own (`landsOnItsOwn`, ADR 0038 amendment 2026-12-09) is probed the same way with the
+   * setting off: a conflict sets "Conflicts with main" and goes to the agent (`sendBaseConflict`); a clean merge
+   * is left for landing (`behind`), except where both sides only added lines (kept both, as with it on).
    */
   async keepBranchCurrent(agentId: string): Promise<KeepCurrentOutcome> {
-    if (this.closed || !this.keepCurrentOn()) return 'skipped';
+    if (this.closed) return 'skipped';
+    const pre = this.o.agents.get(agentId);
+    if (!pre || (!this.keepCurrentOn() && !this.landsOnItsOwn(pre))) return 'skipped';
     const sub = await this.landingSubject(agentId);
     if (!sub) return 'skipped';
     // Gate failed work that comes back when main moves is merged up only by its retry (`retryGateFailed`),
@@ -1096,17 +1131,84 @@ export class GitService {
     if (this.gateRetry && comesBackOnMain(sub.a.verification)) return 'skipped';
     return this.mergeLandsOn(sub, {
       still: () => {
-        const v = this.o.agents.get(agentId)?.verification;
-        return this.keepCurrentOn() && !(this.gateRetry && comesBackOnMain(v));
+        const now = this.o.agents.get(agentId);
+        return !!now && (this.keepCurrentOn() || this.landsOnItsOwn(now)) && !(this.gateRetry && comesBackOnMain(now.verification));
       },
+      // With the setting off this round is a probe: a clean merge is landing's to make.
+      merge: () => this.keepCurrentOn(),
       onConflicts: async (a, isPr) => {
-        // With the gate on, the conflicts go to the agent as a gated round (within its bound); else they wait for a person.
-        const gated = this.onBaseConflict ? await this.onBaseConflict(a.id).catch(() => false) : false;
-        this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'conflicts', pr: isPr, gated });
-        this.o.ctx.log.debug('keep current: the branch conflicts with what it lands on', { agent: a.id, gated });
+        await this.sendBaseConflict(a.id, { isPr });
       },
       onMerged: (isPr) => this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'merged', pr: isPr, gated: false }),
     });
+  }
+
+  /**
+   * "Conflicts with main" (`baseConflict`) goes to the agent: with the gate on, as a gated round (`onBaseConflict`,
+   * VerificationService.conflictRound with Ask to resolve › keep-current). True when sent. A send the gate refused
+   * for a reason that clears (`BASE_CONFLICT_RETRIED`: a rate limit, the gate or a PR fix busy, its status, a mark
+   * left behind) is kept on the conflict (`held`) and tried again by the next round on the same commit, at most
+   * `maxRounds` times, then left to the person and said once. Never in a loop: rounds follow the fetch cadence (hard
+   * rule 6). With an open PR whose head PR auto-fix already sent its conflicts for, nothing is sent twice.
+   */
+  async sendBaseConflict(agentId: string, opts: { isPr?: boolean } = {}): Promise<boolean> {
+    if (this.closed) return false;
+    const a = this.o.agents.get(agentId);
+    const bc = a?.baseConflict;
+    if (!a || !bc) return false;
+    const isPr = opts.isPr ?? (!!a.pr && (a.pr.state === 'open' || a.pr.state === 'draft'));
+    if (isPr && this.prConflictsSent(a)) return false;
+    const r: BaseConflictSend = this.onBaseConflict ? await this.onBaseConflict(agentId).catch((): BaseConflictSend => 'send_failed') : false;
+    const track = (outcome: 'conflicts' | 'conflicts_sent' | 'conflicts_held', reason?: BaseConflictHeldReason | 'gave_up') =>
+      this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome, pr: isPr, gated: outcome === 'conflicts_sent', ...(reason ? { reason } : {}) });
+    if (r === true) {
+      if (isPr) this.notePrConflictsSent(agentId);
+      track('conflicts_sent');
+      this.o.ctx.log.debug('conflicts with main sent to the agent as a gated round', { agent: agentId, pr: isPr });
+      return true;
+    }
+    if (r === false || r === 'off') {
+      // The gate does not apply: a person asks (Ask to resolve), counted once per conflict.
+      if (!bc.held) track('conflicts');
+      this.o.ctx.log.debug('keep current: the branch conflicts with what it lands on', { agent: agentId, gated: false });
+      return false;
+    }
+    // Held: kept on the conflict (Review and the Wall say why), tried again on a later round when it clears.
+    const now = this.o.agents.get(agentId);
+    const cur = now?.baseConflict;
+    if (!now || !cur || cur.targetSha !== bc.targetSha || cur.target !== bc.target) return false;
+    const tries = Math.min(100, (cur.held?.tries ?? 0) + 1);
+    const max = Math.max(1, this.o.settings.get().agents.verification?.maxRounds ?? 3);
+    const gaveUp = BASE_CONFLICT_RETRIED.has(r) && tries >= max;
+    const held = { reason: r, tries, ...(gaveUp ? { gaveUp: true as const } : {}), since: cur.held?.since ?? Date.now() };
+    this.o.agents.setBaseConflict?.(agentId, { ...cur, held });
+    track('conflicts_held', gaveUp ? 'gave_up' : r);
+    this.o.ctx.log.debug('conflicts with main not sent to the agent yet', { agent: agentId, reason: r, tries, gaveUp });
+    // Said once when it is first held on this commit, and once when oIDE stops trying.
+    if (tries === 1 || gaveUp) {
+      const line = baseConflictHeldLine({ ...cur, held }, now);
+      if (line) this.o.ctx.emit('notify', { level: 'warning', message: line, agentId });
+    }
+    return false;
+  }
+
+  /** PR auto-fix already sent the conflicts of the open PR's current head (`conflicts:<head>` handled). */
+  private prConflictsSent(a: AgentSummary): boolean {
+    const pr = a.pr;
+    if (!pr?.headSha) return false;
+    return this.autoFixState(a.id, pr.number).handled.includes(`conflicts:${pr.headSha}`);
+  }
+
+  /** The conflicts of the open PR's current head went to the agent here: PR auto-fix does not send them again. */
+  private notePrConflictsSent(agentId: string): void {
+    const pr = this.o.agents.get(agentId)?.pr;
+    if (!pr?.headSha) return;
+    const st = this.autoFixState(agentId, pr.number);
+    const key = `conflicts:${pr.headSha}`;
+    if (st.handled.includes(key)) return;
+    st.handled.push(key);
+    st.streak.conflicts = Math.min(100, st.streak.conflicts + 1);
+    this.saveAutoFix(agentId, st);
   }
 
   /**
@@ -1133,10 +1235,10 @@ export class GitService {
     }
     const outcome = await this.mergeLandsOn(sub, {
       still: () => r.wants(agentId, target.sha),
-      // Under Autopilot (or with Keep branches current on, as that does) the gate sends the conflicts as a
-      // round; otherwise a person asks the agent (Ask to resolve).
+      // Under Autopilot, for work that lands on its own, or with Keep branches current on (as that does) the gate
+      // sends the conflicts as a round; otherwise a person asks the agent (Ask to resolve).
       onConflicts: async (now) => {
-        if ((now.autopilot || this.keepCurrentOn()) && this.onBaseConflict) await this.onBaseConflict(now.id).catch(() => false);
+        if (now.autopilot || this.keepCurrentOn() || this.landsOnItsOwn(now)) await this.sendBaseConflict(now.id);
       },
     });
     if (outcome === 'conflicts') {
@@ -1169,11 +1271,13 @@ export class GitService {
   /**
    * Merge what the branch lands on into the agent's worktree when `git merge-tree` says it is clean, after
    * checking again inside the agent's push queue that nothing moved (and `still()`). A conflict merges
-   * nothing and sets "Conflicts with main"; `onConflicts` runs once per new conflict. Never a rebase.
+   * nothing and sets "Conflicts with main"; `onConflicts` runs once per new conflict, and again on a later
+   * round while its send is held for a reason that clears (`held`, within its bound). `merge()` false makes the
+   * round a probe: a clean merge is not made (`behind`). Never a rebase.
    */
   private async mergeLandsOn(
     sub: { a: AgentSummary; p: Project; target: { ref: string; sha: string; label: string } },
-    hooks: { still(): boolean; onConflicts(a: AgentSummary, isPr: boolean): Promise<void>; onMerged?(isPr: boolean): void },
+    hooks: { still(): boolean; merge?(): boolean; onConflicts(a: AgentSummary, isPr: boolean): Promise<void>; onMerged?(isPr: boolean): void },
   ): Promise<KeepCurrentOutcome> {
     const { a, p, target } = sub;
     const worktree = a.worktreePath!;
@@ -1201,12 +1305,21 @@ export class GitService {
           if (auto !== 'needs_agent') return auto;
         }
       }
-      this.o.agents.setBaseConflict?.(a.id, { target: target.ref, targetSha: target.sha, files: f.files.slice(0, 1000), binary: f.binary, submodules: f.submodules, at: Date.now() });
+      // A send held on this commit stays held (and counted) until it goes or oIDE stops trying.
+      const held = fresh ? undefined : known?.held;
+      this.o.agents.setBaseConflict?.(a.id, { target: target.ref, targetSha: target.sha, files: f.files.slice(0, 1000), binary: f.binary, submodules: f.submodules, at: Date.now(), ...(held ? { held } : {}) });
       if (fresh) {
         this.noteConflicts(p.id, f.files, false);
         await hooks.onConflicts(a, isPr);
+      } else if (held && !held.gaveUp && BASE_CONFLICT_RETRIED.has(held.reason)) {
+        await hooks.onConflicts(this.o.agents.get(a.id) ?? a, isPr);
       }
       return 'conflicts';
+    }
+    if (hooks.merge && !hooks.merge()) {
+      // A probe: the merge would be clean, so nothing conflicts any more; landing merges it when it lands.
+      if (a.baseConflict) this.o.agents.setBaseConflict?.(a.id, undefined);
+      return 'behind';
     }
     return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome> => {
       // Still the same waiting agent on the same commit, with nothing uncommitted, right before the merge.

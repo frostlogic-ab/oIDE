@@ -129,7 +129,7 @@ describe('PlanDialog next to live conversations', () => {
     );
     const { dialog, invoke } = open();
     expect(within(dialog).getByRole('alert').textContent).toMatch(
-      /already has 3 live conversations, the most at once\. End one first \("Idle one", for example\): its tab's menu at the top of the Agent panel › End conversation/,
+      /already has 3 live conversations, the most at once\. End one first \("Idle one", for example\): the × on its tab at the top of the Agent panel\./,
     );
     const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);

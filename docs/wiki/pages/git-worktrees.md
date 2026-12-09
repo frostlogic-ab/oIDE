@@ -219,6 +219,14 @@ holders ([reliability](reliability.md#windows)).
 - `detectOverlaps(projectId, projectRepo, LiveWorktree[], { predict })` → `OverlapWarning[]`:
   pairwise intersection of changed files (`intersectChangedFiles`, case-folded on Windows/macOS),
   then `predictConflicts` on the two branches.
+- Agents see their peers ([ADR 0049](../../adr/0049-agents-see-their-peers.md)): main's `PeersService`
+  (`apps/desktop/src/main/services/peers.ts`) answers the `peers` MCP tool ([mcp-server](mcp-server.md))
+  for one agent: the other live branch agents of the same project (worktree exists, not archived, not in
+  the project folder; never reviewers, board planners or artifact agents, never another project), each
+  with its title, linked card title (the Autopilot card, else the first card it is linked to), status and
+  `changedFiles` against its base, uncommitted edits included, cut to 40 with the files the caller changes
+  too first (case-folded like `intersectChangedFiles`). Cheap on purpose: one diff per worktree, no
+  `predictConflicts`. File paths only, never diff contents.
 - `fetch(repo, { remote, prune, all })`, `pull(repo)` (`--ff-only`), `push(repo)` (sets upstream
   on first push). Also exported as `gitFetch/gitPull/gitPush` and `remote.*`. These are the only
   remote commands; only fetch runs without a click.
@@ -343,7 +351,23 @@ first ([PR auto-fix](#pr-auto-fix)), so it does not hold the round back for good
   submodules, at }` (`Supervisor.setBaseConflict`; cleared once current again, or on submit) shows
   "Conflicts with main" on the tile and a note with **Ask to resolve** in Review
   (`git.askToResolve { source: 'keep-current' }`). With the gate on, `onBaseConflict` →
-  `VerificationService.conflictRound` sends it as a gated round instead. Once per target commit.
+  `VerificationService.conflictRoundWhy` sends it as a gated round instead (`sendBaseConflict`). Once per target
+  commit, unless the send was held (below).
+- **Work that lands on its own** ([ADR 0038 amendment 2026-12-09](../../adr/0038-landing-policy.md#amendment-2026-12-09-work-that-lands-on-its-own-never-waits-on-conflicts)).
+  `landsOnItsOwn(agent)`: the project's How work lands is Merge into main, or Pull request with auto-merge on, and the
+  agent is an Autopilot agent or is linked to a card on a board with Autopilot on (`onAutopilotBoard`). Such agents are
+  probed every round even with the setting off: behind, then `merge-tree`; a clean merge is left for landing
+  (`behind`, no merge), a conflict sets `baseConflict` and goes to the agent as above. Local landing's `sendConflicts`
+  uses the same rule.
+- **A held send is tried again.** When the gate refused the send (`BaseConflictHeldReason`: a rate limit, the gate or
+  a PR fix busy, its status, a stale "Resolving merge conflicts" mark, the send failing; or `budget` /
+  `resume_blocked`, which wait for the person), `baseConflict.held { reason, tries, gaveUp?, since }` keeps it. A
+  reason that clears is tried again by the next round on the same commit, at most `maxRounds` times
+  (`agents.verification.maxRounds`), then `gaveUp` and over to the person. Said once when first held and once when
+  oIDE stops; Review's note and the tile's badge title show `baseConflictHeldLine`.
+- **PR branches.** An open PR whose branch conflicts with `origin/<base>` in `merge-tree` is sent by the round without
+  waiting for GitHub's `mergeable`; the send marks `conflicts:<pr head>` handled in the PR auto-fix state, and a head
+  PR auto-fix already handled is not sent again by the round.
 - **Both sides only added lines.** In `mergeLandsOn` (so for keep-current and the gate-failed retry
   below), before the conflict path, with Settings › Projects › Resolve conflicts
   where both sides only added lines on (`agents.landing.keepBoth[projectId] !== false`, the default), the
@@ -362,8 +386,11 @@ first ([PR auto-fix](#pr-auto-fix)), so it does not hold the round back for good
   `mainRetry`: only its retry merges it up, together with the check run, so a merge made while the retry
   waits on a plan limit cannot put the head in the branch unchecked.
 - Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
-  agents where one is merged and the other is kept current and re-verified with no click, and a Gate
-  failed agent merged up and Verified with the setting off, once per head).
+  agents where one is merged and the other is kept current and re-verified with no click, a Gate
+  failed agent merged up and Verified with the setting off, once per head, and work that lands on its own: an
+  agent on an Autopilot board gets its conflicts as a gated round with the setting off; a rate-limited send held and
+  sent on the next round; `maxRounds` held tries then over to the person; over budget held; a PR conflict sent once
+  and not again by PR auto-fix; Manual or no Autopilot board unchanged).
 
 ### Keep both sides of add/add conflicts (`keep-both.ts`)
 

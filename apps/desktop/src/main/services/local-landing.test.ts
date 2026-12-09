@@ -62,6 +62,8 @@ interface Opts {
   fixers?: string[];
   /** Agents under Autopilot (a board card). */
   autopilot?: string[];
+  /** Agents a person started from a card on a board with Autopilot on (work that lands on its own). */
+  onAutopilotBoard?: string[];
   /** Settings › Agents › Keep branches current with main. */
   keepCurrent?: boolean;
   /** The verification gate is on (default true). */
@@ -152,6 +154,7 @@ async function setup(opts: Opts = {}) {
     removeWorktreeOf: async () => false,
     gh: { available: async () => false } as never,
   });
+  git.onAutopilotBoard = (id) => (opts.onAutopilotBoard ?? []).includes(id);
 
   /** A summary change, as the supervisor publishes it (undefined removes the key). */
   const update = (id: string, patch: Partial<AgentSummary>) => {
@@ -229,6 +232,7 @@ async function setup(opts: Opts = {}) {
     hasChecks: async () => opts.hasChecks ?? true,
     fixesMain: (id) => (opts.fixers ?? []).includes(id),
     onMerged: (_projectId, agentId) => void mergedHook.push(agentId),
+    landsOnItsOwn: (a) => git.landsOnItsOwn(a),
     ...(opts.onConflicts === 'gate'
       ? { onConflicts: (id: string) => verification.conflictRound(id, () => git.askToResolve(id, live.get(id)?.baseConflict ? 'keep-current' : 'merge')) }
       : opts.onConflicts
@@ -612,6 +616,17 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(onConflicts).toHaveBeenCalledWith('a2');
     expect(t.trackedGated).toEqual([undefined, false]);
     expect(t.notices[1]?.message).toMatch(/main conflicts with Agent a2's branch \(a1\.txt\).*Ask it to resolve the conflicts from Review\./);
+    await t.dispose();
+  });
+
+  it('started by a person from a card on an Autopilot board: its work lands on its own, so the conflicts go to the agent', async () => {
+    const onConflicts = vi.fn(async () => true);
+    const t = await setup({ agents: ['a1', 'a2'], onAutopilotBoard: ['a2'], onConflicts });
+    await conflictOnA1(t, 'a2');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'conflicts']), WAIT);
+    expect(onConflicts).toHaveBeenCalledWith('a2');
+    expect(t.trackedGated[1]).toBe(true);
     await t.dispose();
   });
 

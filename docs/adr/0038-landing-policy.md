@@ -373,6 +373,46 @@ checks now holds instead of merging on a gate that ran no checks.
 - Telemetry: `landing_mode_changed { mode: manual | pull_request | merge_main }` and the setting key
   `agents.landing.mode`; never repository, branch or project names.
 
+## Amendment (2026-12-09): work that lands on its own never waits on conflicts
+
+### Context
+A card's work could be Verified, under Autopilot, in a project whose work lands on its own (Merge into main, or Pull
+request with the forge's auto-merge), and still wait on a person once main moved and the branch conflicted. Keep
+branches current (off by default) was the only thing that looked at a waiting branch before landing tried it; local
+landing sent conflicts only for agents Autopilot started (not for one a person started from a card on an Autopilot
+board); a send the gate refused (a rate limit, the gate busy, a stale "Resolving merge conflicts" mark) was never tried
+again for the same main head; and in Pull request mode the conflicts reached the agent only once GitHub marked the PR
+`conflicting` and PR auto-fix was on.
+
+### Decision
+- **One rule** (`landsOnItsOwn` in `apps/desktop/src/main/services/git.ts`, used by keep-current, local landing and the
+  gate-failed retry): the project's How work lands is Merge into main, or Pull request with auto-merge on
+  (`agents.landing.mode`, `forgeAutoMergeOn`), **and** the agent is an Autopilot agent or is linked to a card on a board
+  with Autopilot on (`GitService.onAutopilotBoard`, wired in core from the board index and Autopilot). For such an
+  agent a conflict with what it lands on always goes to the agent as a gated round
+  (`VerificationService.conflictRound` with Ask to resolve › keep-current), whatever Keep branches current says.
+- **Probe every round.** The keep-current round (after each background fetch round and after each local merge) runs for
+  these agents with the setting off too: is the branch behind, then `git merge-tree`. A clean merge is still made only
+  with Keep branches current on (`keepBranchCurrent` answers `behind` otherwise); both sides only adding lines is kept
+  both as before. A conflict sets "Conflicts with main" and is sent.
+- **Retry a held send.** `VerificationService.conflictRoundWhy` says why a send was refused (`BaseConflictHeldReason`:
+  `rate_limit`, `budget`, `gate`, `busy`, `status`, `conflict_mark`, `resume_blocked`, `send_failed`; `off` when the gate
+  does not apply). The reason is kept on the conflict (`AgentBaseConflict.held { reason, tries, gaveUp?, since }`) and,
+  when it clears on its own (all but `budget` and `resume_blocked`), the next round tries the same commit again, at most
+  `maxRounds` times; then oIDE stops and says so once. Rounds follow the fetch cadence, never a loop (hard rule 6). Over
+  budget stays held for the person, as before.
+- **Pull request mode.** An open PR whose branch `merge-tree` shows conflicting with `origin/<base>` is sent at once,
+  without waiting for GitHub's `mergeable`. The send marks the PR head as handled for PR auto-fix (`conflicts:<head>`),
+  and a head PR auto-fix already sent is not sent again by the round: never twice.
+- Review's "Conflicts with main" note and the Wall tile's badge say why a send is held (`baseConflictHeldLine`); a
+  warning is said when it is first held on a commit and when oIDE stops trying.
+
+### Consequences
+- Manual projects, Pull request without auto-merge, and agents on no Autopilot board behave as before: nothing is probed
+  with Keep branches current off, and conflicts wait for Ask to resolve.
+- Telemetry: `branch_kept_current` gains `outcome: conflicts_sent | conflicts_held` with a `reason` enum (the held
+  reasons plus `gave_up`); `conflicts` now means offered to a person.
+
 ## Amendment (2026-12-09): settings oIDE saved to the main checkout do not hold the queue
 
 ### Context

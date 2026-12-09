@@ -51,7 +51,7 @@ describe('archive contract', () => {
     // At most three live conversations per artifact (ADR 0017, amendment 2026-12-07).
     expect(MAX_LIVE_ARTIFACT_CONVERSATIONS).toBe(3);
     expect(artifactConversationCapMessage('Sort the cards')).toBe(
-      `This artifact already has 3 live conversations, the most at once. End one first ("Sort the cards", for example): its tab's menu at the top of the Agent panel › End conversation. It stays in History.`,
+      `This artifact already has 3 live conversations, the most at once. End one first ("Sort the cards", for example): the × on its tab at the top of the Agent panel. It stays in History.`,
     );
     expect(Commands['agents.deletePermanently'].output.parse({ deleted: true })).toEqual({ deleted: true });
     expect(Events['agents.archived'].parse(s).archived?.reason).toBe('merged');

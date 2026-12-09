@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { designMismatch, designVerdictLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
+import { baseConflictHeldLine, designMismatch, designVerdictLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -73,13 +73,16 @@ export function PrFixHeldNote({ agent }: { agent: AgentSummary }) {
 
 /**
  * Keep branches current (ADR 0038): merging what the branch lands on into it conflicts, so oIDE merged
- * nothing. Ask to resolve sends the agent the conflicts (the same flow as the Merge dialog's).
+ * nothing. Ask to resolve sends the agent the conflicts (the same flow as the Merge dialog's). When oIDE could
+ * not send them on its own yet (work that lands on its own, `held`), it says why.
  */
 export function BaseConflictNote({ agent }: { agent: AgentSummary }) {
   const [busy, setBusy] = useState(false);
   const bc = agent.baseConflict;
   if (!bc || agent.mergeConflict) return null;
   const n = bc.files.length;
+  // Work that lands on its own: why oIDE could not send the conflicts yet, so the card is never silently stuck.
+  const held = baseConflictHeldLine(bc, agent);
   const ask = async () => {
     setBusy(true);
     try {
@@ -97,6 +100,7 @@ export function BaseConflictNote({ agent }: { agent: AgentSummary }) {
       <span className="flex-1 min-w-0">
         Conflicts with {bc.target}
         {n ? ` in ${n} ${n === 1 ? 'file' : 'files'}` : ''}. oIDE did not merge it into this branch.
+        {held ? <span data-testid="base-conflict-held"> {held}</span> : null}
       </span>
       <Button variant="ghost" size={28} className="rounded-md text-[12px]! shrink-0" loading={busy} onClick={() => void ask()} aria-label={`Ask ${agent.title} to resolve the conflicts with ${bc.target}`}>
         Ask to resolve

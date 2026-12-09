@@ -895,7 +895,13 @@ again by itself instead of waiting for a click or a new submit:
   main into waiting branches itself, this re-verify keeps them Verified, and a PR branch is pushed once
   Verified again. When main conflicts, the gate sends the conflicts as a round of its own (`fixing:
   'conflicts'`, "Resolving conflicts with main", round 1 of `maxRounds`); with the gate off they are
-  offered in Review (Ask to resolve).
+  offered in Review (Ask to resolve). Work that lands on its own (`landsOnItsOwn`: Merge into main, or Pull request
+  with auto-merge, and an Autopilot agent or one on an Autopilot board) gets this conflict round with the setting off
+  too ([ADR 0038 amendment 2026-12-09](../../adr/0038-landing-policy.md#amendment-2026-12-09-work-that-lands-on-its-own-never-waits-on-conflicts)).
+  `conflictRoundWhy` says why a round was not sent (`rate_limit`, `budget`, `gate`, `busy`, `status`,
+  `conflict_mark`, `resume_blocked`, `send_failed`, or `off` when the gate does not apply); GitService keeps that on
+  "Conflicts with main" (`baseConflict.held`) and tries a reason that clears again on its next round, at most
+  `maxRounds` times per commit of main, so a refused send is never stuck in silence.
 
 ### Merge-only re-verify: one line, no notice
 
@@ -973,8 +979,8 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
 - **Verified.** Fires the ordinary "ready for review · Verified" notice (the person last heard it failed),
   and landing acts on it as on any Verified; a PR branch that got main merged in is pushed once Verified.
 - **Conflict.** Nothing merged; "Conflicts with main" with Ask to resolve, as today, and that head is not
-  tried again. Under Autopilot (the agent carries `autopilot`), or with Keep branches current on, the gate
-  sends the conflicts itself as a round (`conflictRound`, within `maxRounds`). `conflictRound` refuses
+  tried again. Under Autopilot (the agent carries `autopilot`), for work that lands on its own (`landsOnItsOwn`), or
+  with Keep branches current on, the gate sends the conflicts itself as a round (`conflictRound`, within `maxRounds`). `conflictRound` refuses
   while the agent carries `mergeConflict`; a mark left by a turn that ended without a submit (or one older
   than 6 hours after a restart) is dropped by `GitService` first ([PR auto-fix](git-worktrees.md#pr-auto-fix)),
   so the round runs again. A turn that ended without a submit puts "Conflicts with main" back for the same
@@ -1418,9 +1424,10 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   main" (`baseConflict`, target the local base branch at main's HEAD, as keep-current does) and skips the agent
   until its verified fingerprint changes. A gate that does not run again, or a merge git refuses, is one warning
   toast.
-- **Conflicts go to the agent on their own** (2026-12-07). For an agent under Autopilot, or with Keep branches
-  current on (the rule `retryGateFailed` uses), the queue calls `onConflicts(agentId)`, wired in core to the path
-  keep-current uses: `VerificationService.conflictRound(id, () => git.askToResolve(id, 'keep-current'))` (the rare
+- **Conflicts go to the agent on their own** (2026-12-07; 2026-12-09 for work that lands on its own). For an agent
+  under Autopilot, linked to a card on a board with Autopilot on (`landsOnItsOwn`), or with Keep branches current on
+  (the rule `retryGateFailed` uses), the queue calls `onConflicts(agentId)`, wired in core to the path keep-current
+  uses: `GitService.sendBaseConflict` → `VerificationService.conflictRoundWhy(id, () => git.askToResolve(id, 'keep-current'))` (the rare
   conflict of the final merge into main goes as Merge's own conflicts, `'merge'`, when no `baseConflict` is set).
   It is a gated round: state `fixing` (`conflicts`), round 1 of `maxRounds`; the agent merges main in its
   worktree, resolves, commits and submits; the gate runs; the new fingerprint is Verified, so the skip no longer
@@ -1428,8 +1435,10 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   agent at once. Toast: "main conflicts with <title>'s branch (files). <title> is resolving it." When the round is
   not sent (the gate off, the account rate-limited, the agent not settled, over its card's budget,
   `conflictRound` now refuses that too, or neither Autopilot nor Keep branches current), the warning toast is as
-  before: "… Ask it to resolve the conflicts from Review." Never for untrusted projects (the queue runs only in
-  trusted ones), never while the agent works.
+  before: "… Ask it to resolve the conflicts from Review." A refusal that clears (a rate limit, the gate busy, a stale
+  mark) is kept on the conflict (`baseConflict.held`) and the next keep-current round tries the same commit again,
+  at most `maxRounds` times ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
+  Never for untrusted projects (the queue runs only in trusted ones), never while the agent works.
 - **After a merge.** The agent is archived as merged (as by the button). An info toast "Merged <title> into
   main (and pushed it) (verified)." offers **Revert this merge** (`landing.revert { mergeId }`): main keeps the
   last 20 merges it made (`local-landing:merges`), so the renderer names one of those, never a commit. A push
