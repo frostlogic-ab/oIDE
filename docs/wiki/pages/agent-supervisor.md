@@ -244,7 +244,7 @@ When two live branch agents of one project start changing the same file, oIDE te
 real overlap. `OverlapNoticeService` (`apps/desktop/src/main/services/overlap-notice.ts`, wired in `core.ts`):
 
 - **When**: on a lead agent's turn end (a top-level `result`), after one of its commits (a `tool-use` whose
-  `command` runs `git … commit`, at its successful `tool-result`), and every 2 minutes
+  `command` runs `git … commit`, found by a tokenizer (`isCommitCommand`, commands up to 4 KB, no regex backtracking), at its successful `tool-result`), and every 2 minutes
   (`OVERLAP_NOTICE_INTERVAL_MS`) for a project with a running agent, at most once per interval. One round per
   project at a time; a trigger during a round runs it once more after.
 - **What**: the peer service ([ADR 0049](../../adr/0049-agents-see-their-peers.md), `PeersService.changesIn`)

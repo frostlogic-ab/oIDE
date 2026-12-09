@@ -35,8 +35,37 @@ export const OVERLAP_NOTICE_MAX = 3;
 /** The periodic recompute while an agent of the project runs. */
 export const OVERLAP_NOTICE_INTERVAL_MS = 2 * 60_000;
 
-/** A shell command that commits (`git commit`, `git -C x commit -m …`). */
-const COMMIT = /\bgit\b(?:\s+-{1,2}[\w-]+(?:[= ](?:"[^"]*"|'[^']*'|\S+))?)*\s+commit\b/;
+/** Longest command looked at for a commit; a longer one is not scanned. */
+const COMMIT_SCAN_MAX = 4096;
+/** git's global options that take the next word as their value (`git -C dir commit`). */
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
+
+/**
+ * Whether a shell command runs `git … commit` (`git commit`, `git -C x commit -m …`, after `&&` or `;`).
+ * Tokenized, so nothing backtracks: per command segment, its words, `git` (or a path ending in it), git's
+ * global options skipped, then the subcommand.
+ */
+export function isCommitCommand(command: string): boolean {
+  if (command.length > COMMIT_SCAN_MAX) return false;
+  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+    const words = segment.trim().split(/\s+/);
+    // The segment's command word, after any `NAME=value` prefixes: `git` or a path ending in it.
+    let at = 0;
+    while (at < words.length && /^[A-Za-z_]\w*=/.test(words[at]!)) at++;
+    if (!/(?:^|[\\/])git(?:\.exe)?$/i.test((words[at] ?? '').replace(/^["']|["']$/g, ''))) continue;
+    for (let i = at + 1; i < words.length; i++) {
+      const w = words[i]!;
+      if (GIT_VALUE_OPTIONS.has(w)) {
+        i++;
+        continue;
+      }
+      if (w.startsWith('-')) continue;
+      if (w === 'commit') return true;
+      break;
+    }
+  }
+  return false;
+}
 
 function commandOf(input: unknown): string | undefined {
   if (!input || typeof input !== 'object') return undefined;
@@ -84,7 +113,7 @@ export class OverlapNoticeService {
     }
     if (e.type === 'tool-use') {
       const cmd = commandOf(e.input);
-      if (cmd && COMMIT.test(cmd)) {
+      if (cmd && isCommitCommand(cmd)) {
         const set = this.commits.get(e.agentId) ?? new Set<string>();
         set.add(e.toolUseId);
         this.commits.set(e.agentId, set);
