@@ -1619,6 +1619,29 @@ export const PlanFeedbackMessage = z.object({
 });
 export type PlanFeedbackMessage = z.infer<typeof PlanFeedbackMessage>;
 
+/** Bounds of an overlap notice (`oide-notice`): files it names, and the length of the text the agent reads. */
+export const OVERLAP_NOTICE_LIMITS = { files: 10, text: 600 } as const;
+
+/**
+ * A short heads-up oIDE writes itself, delivered mid-turn only to a running agent (never wakes an idle one).
+ * `overlap`: another live agent of the same project started changing files this agent changes too (Settings ›
+ * Agents › Tell agents when they change the same files). Built in main only: `agents.send` refuses it.
+ * Titles and paths come from agents and repositories: data only.
+ */
+export const OideNoticeMessage = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('overlap'),
+  /** The other agent: its title and its card's title, when it has one. */
+  peer: z.object({ title: z.string().min(1).max(500), cardTitle: z.string().min(1).max(500).optional() }),
+  /** The new overlapping files (at most OVERLAP_NOTICE_LIMITS.files are named). */
+  files: z.array(z.string().min(1).max(4096)).min(1).max(OVERLAP_NOTICE_LIMITS.files),
+  /** How many new overlapping files in all (may be more than `files` names). */
+  total: z.number().int().positive().max(1_000_000),
+  /** The branch this agent's work lands on (e.g. `main`), to merge early once the other's work lands. */
+  base: z.string().min(1).max(255).optional(),
+});
+export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
+
 /** User → agent messages, delivered as stream-json user messages. */
 export const UserMessage = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().min(1), attachments: MessageAttachments.optional() }),
@@ -1637,5 +1660,6 @@ export const UserMessage = z.discriminatedUnion('kind', [
   MergeConflictsMessage,
   CiFailureMessage,
   CheckFailureMessage,
+  OideNoticeMessage,
 ]);
 export type UserMessage = z.infer<typeof UserMessage>;

@@ -34,7 +34,15 @@ export const AgentEvent = z.discriminatedUnion('type', [
   }),
   /** `attachments`: what oIDE sent with the message (images inline, files as their copies' relative paths). */
   /** `origin: 'oide'`: oIDE wrote this message (merge conflicts sent back to the agent), not the user. */
-  z.object({ ...base, type: z.literal('user-text'), text: z.string(), attachments: MessageAttachments.optional(), origin: z.literal('oide').optional() }),
+  /** `notice`: an `oide-notice` heads-up; Focus shows this one line instead of a message bubble (the text stays behind a disclosure). */
+  z.object({
+    ...base,
+    type: z.literal('user-text'),
+    text: z.string(),
+    attachments: MessageAttachments.optional(),
+    origin: z.literal('oide').optional(),
+    notice: z.string().max(400).optional(),
+  }),
   z.object({ ...base, type: z.literal('assistant-text'), messageId: z.string().optional(), text: z.string() }),
   z.object({ ...base, type: z.literal('thinking'), messageId: z.string().optional(), text: z.string() }),
   /** Partial streaming delta (from --include-partial-messages). Not persisted. */

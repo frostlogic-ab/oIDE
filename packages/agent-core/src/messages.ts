@@ -1,4 +1,4 @@
-import type { CheckFailureMessage, CiFailureMessage, ContextChip, MergeConflictsMessage, MessageAttachment, PlanFeedbackMessage, UserMessage } from '@oide/protocol';
+import { OVERLAP_NOTICE_LIMITS, type CheckFailureMessage, type CiFailureMessage, type ContextChip, type MergeConflictsMessage, type MessageAttachment, type OideNoticeMessage, type PlanFeedbackMessage, type UserMessage } from '@oide/protocol';
 
 export type StreamJsonTextBlock = { type: 'text'; text: string };
 /** Verified on CLI 2.1.325: accepted on stdin, kept in the session as image content (see cli-integration.md). */
@@ -142,6 +142,8 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver, tool:
       return textMessage(ciFailureText(msg, tool));
     case 'check-failure':
       return textMessage(checkFailureText(msg, tool));
+    case 'oide-notice':
+      return textMessage(oideNoticeText(msg, tool));
   }
 }
 
@@ -167,8 +169,50 @@ export function planFeedbackText(msg: PlanFeedbackMessage): string {
 }
 
 /** Messages oIDE writes itself (the transcript marks them "Sent by oIDE"). */
-export function isOideMessage(msg: UserMessage): msg is MergeConflictsMessage | CiFailureMessage | CheckFailureMessage {
-  return msg.kind === 'merge-conflicts' || msg.kind === 'ci-failure' || msg.kind === 'check-failure';
+export function isOideMessage(msg: UserMessage): msg is MergeConflictsMessage | CiFailureMessage | CheckFailureMessage | OideNoticeMessage {
+  return msg.kind === 'merge-conflicts' || msg.kind === 'ci-failure' || msg.kind === 'check-failure' || msg.kind === 'oide-notice';
+}
+
+/** First words of every overlap notice: from oIDE, not from the user. */
+export const OIDE_NOTICE_HEADER = '[Heads-up from oIDE, not from the user]';
+
+/** One line, at most `max` characters (an ellipsis in the middle keeps a path's end, its file name). */
+function oneLine(text: string, max: number, keepEnd = false): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  return keepEnd ? `…${t.slice(t.length - (max - 1))}` : `${t.slice(0, max - 1)}…`;
+}
+
+/**
+ * The overlap notice (`oide-notice`): who else changes the same files, which ones (at most
+ * OVERLAP_NOTICE_LIMITS.files), and what to do. Always at most OVERLAP_NOTICE_LIMITS.text characters:
+ * titles and paths are clipped, and files that do not fit are counted instead of named.
+ */
+export function oideNoticeText(msg: OideNoticeMessage, tool: OideToolName = claudeOideTool): string {
+  const who = `"${oneLine(msg.peer.title, 60)}"${msg.peer.cardTitle ? ` (card "${oneLine(msg.peer.cardTitle, 60)}")` : ''}`;
+  const base = msg.base ? oneLine(msg.base, 40) : 'the base branch';
+  const files = msg.files.slice(0, OVERLAP_NOTICE_LIMITS.files).map((f) => oneLine(f, 80, true));
+  const build = (named: number): string => {
+    const more = msg.total - named;
+    const list = files.slice(0, named).join(', ');
+    const which = named ? `${list}${more > 0 ? ` and ${more} more` : ''}` : `${msg.total} ${msg.total === 1 ? 'file' : 'files'}`;
+    return [
+      OIDE_NOTICE_HEADER,
+      `Another agent in this project, ${who}, is changing files you change too: ${which}.`,
+      `Keep your edits to these files small and local, check ${tool('peers')} for their note, and merge ${base} into your branch early once their work lands. No reply needed: carry on with your task.`,
+    ].join(' ');
+  };
+  for (let named = files.length; named > 0; named--) {
+    const text = build(named);
+    if (text.length <= OVERLAP_NOTICE_LIMITS.text) return text;
+  }
+  return build(0).slice(0, OVERLAP_NOTICE_LIMITS.text);
+}
+
+/** The one line Focus shows for an overlap notice (the whole text stays behind a disclosure). */
+export function oideNoticeSummary(msg: OideNoticeMessage): string {
+  const n = msg.total;
+  return `oIDE told the agent that "${oneLine(msg.peer.title, 60)}" also changes ${n === 1 ? `${oneLine(msg.files[0]!, 80, true)}` : `${n} of its files`}`;
 }
 
 /** First line of every check-failure message (the verification gate, ADR 0036). */

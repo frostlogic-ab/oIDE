@@ -264,6 +264,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.fetchIntervalMinutes',
   'agents.autoFixPrs',
   'agents.agentsCanStartAgents',
+  'agents.collaboration.overlapNotices',
   'agents.verification.checks',
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
@@ -1100,6 +1101,15 @@ export const TELEMETRY_EVENTS = {
       overlapping: CountBucket,
       /** The caller gave a note this call. */
       note: z.boolean(),
+    }),
+  }),
+  overlap_notice_sent: def({
+    from: 'main',
+    question:
+      'How often does oIDE tell a working agent that another agent of its project started changing the same files (Settings › Agents › Tell agents when they change the same files), and how many files does a notice name? Never a path, a title or an id.',
+    props: z.object({
+      /** New overlapping files the notice is about (it names at most 10). */
+      files: CountBucket,
     }),
   }),
   review_design_compare_opened: def({
