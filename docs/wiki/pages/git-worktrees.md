@@ -187,7 +187,12 @@ holders ([reliability](reliability.md#windows)).
   used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#how-work-lands-one-choice-per-project)):
   `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
   local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
-  behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
+  behind, nothing unpushed) or names the hold. oIDE's own files may be uncommitted: anything under
+  `.oide/artifacts/`, and `.oide/config.json`, `permissions.json` or `techniques.json` as an unstaged change or a
+  new file whose content still hashes to what oIDE last wrote there (`store.oideWrites.ownNow`, recorded by
+  `OideFilesWritten.write` on every settings save; ADR 0038 amendment 2026-12-09). `.oide/checks.json` never is.
+  With `autoStash: false` a merge git refuses over such files returns `blockedBy` (the files) instead of throwing,
+  so the queue skips that agent alone; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
   agent's `serialPush`, leftovers committed first, `mergeRefInto`; a conflict keep-both did not resolve aborts the
   merge and sets the agent's `baseConflict` (target the local `base`, `targetSha` main's HEAD, files, binary and
   submodules from `merge-tree`) as `mergeLandsOn` does, so Ask to resolve › keep-current, by a person or the
