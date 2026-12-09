@@ -5,10 +5,13 @@ import {
   type AgentStatus,
   type AgentSummary,
   type LocalLandingHold,
+  type LocalLandingHoldDetail,
   type LocalLandingProjectStatus,
   type LocalLandingStatus,
   type LocalLandingStep,
   landingModeOf,
+  localLandingHoldDetailText,
+  localLandingHoldText,
   type Settings,
 } from '@oide/protocol';
 
@@ -32,6 +35,10 @@ import {
  * Every step fails closed: anything that cannot be checked means nothing is merged. Pause stops the next
  * step at once; a step already running finishes.
  *
+ * A hold explains itself: the status names its files (`main_dirty`) or branch (`main_not_base`) and since
+ * when; main.log gets one line when it starts, when its reason or files change and when it ends (never one a
+ * tick); telemetry counts it once; after `HOLD_NOTIFY_MS` with Verified work waiting a person is told once.
+ *
  * A fixer of a failing main (Fix main on its own, `fixesMain`) goes first in its project's queue; after each
  * merge `onMerged` lets main's state be looked at again at once.
  *
@@ -50,7 +57,40 @@ const MERGES_MAX = 20;
 /** Agents looked at in one evaluation of a project before it yields (each may be skipped). */
 const STEPS_MAX = 20;
 
-export type LocalLandingOutcome = 'merged' | 'pushed' | 'push_failed' | 'checks_failed' | 'conflicts' | 'failed' | 'reverted';
+export type LocalLandingOutcome = 'merged' | 'pushed' | 'push_failed' | 'checks_failed' | 'conflicts' | 'failed' | 'reverted' | 'held';
+
+/** A hold that has lasted this long with Verified work waiting is said once, as a warning (with Show changes). */
+export const HOLD_NOTIFY_MS = 10 * 60_000;
+
+/** A hold the queue is in (Pause aside, which a person chose and the status says on its own). */
+type HoldReason = Exclude<LocalLandingHold, 'paused'>;
+interface HoldRecord {
+  reason: HoldReason;
+  detail?: LocalLandingHoldDetail;
+  since: number;
+  /** The 10-minute warning was shown for this hold. */
+  notified: boolean;
+}
+
+/** What a person does about a hold, in a few words (the warning's last sentence). */
+function holdNextStep(reason: HoldReason): string {
+  switch (reason) {
+    case 'main_dirty':
+      return 'Commit, stash or discard them, and the queue goes on.';
+    case 'main_not_base':
+      return 'Switch it back to the base branch, and the queue goes on.';
+    case 'no_upstream':
+      return 'Publish the branch, or turn "and push" off in Settings › Projects › How work lands.';
+    case 'main_behind':
+      return 'Pull, and the queue goes on.';
+    case 'main_ahead':
+      return 'Push main, and the queue goes on.';
+    case 'no_checks':
+      return 'Declare checks in .oide/checks.json and accept them, and the queue goes on.';
+    case 'push_refused':
+      return 'Push main yourself, or choose Pull request in Settings › Projects › How work lands.';
+  }
+}
 
 /** A merge the queue made (the last 20, in `ui_state`): what Revert this merge may undo. */
 export interface LocalMergeRecord {
@@ -73,12 +113,12 @@ export class LocalLandingError extends Error {
   }
 }
 
-type MainCheck = { ok: true; head: string } | { ok: false; hold: LocalLandingHold };
+type MainCheck = { ok: true; head: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail };
 
 export interface LocalLandingOptions {
   settings(): Settings;
   kv: { get<T>(key: string): T | undefined; set(key: string, value: unknown): void };
-  project(id: string): { path: string; trusted: boolean } | undefined;
+  project(id: string): { path: string; trusted: boolean; name?: string } | undefined;
   agents(): AgentSummary[];
   agent(id: string): AgentSummary | undefined;
   /** The fingerprint the agent was Verified on, while its worktree still matches it exactly (else undefined). */
@@ -119,9 +159,10 @@ export interface LocalLandingOptions {
   /** The error `mergeIntoMain` throws when `beforeMerge` said no (GitService's LandingChanged). */
   isChanged(err: unknown): boolean;
   emit(status: LocalLandingStatus): void;
-  notify(n: { level: 'info' | 'warning'; message: string; agentId?: string; revert?: { mergeId: string } }): void;
-  track(outcome: LocalLandingOutcome, extra?: { gated: boolean }): void;
-  log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  notify(n: { level: 'info' | 'warning'; message: string; agentId?: string; revert?: { mergeId: string }; showChanges?: { projectId: string } }): void;
+  /** `held`: once per hold, with its reason and how many Verified agents wait (core buckets the count). */
+  track(outcome: LocalLandingOutcome, extra?: { gated?: boolean; reason?: HoldReason; queued?: number }): void;
+  log?: { debug(...a: unknown[]): void; info?(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   newId?: () => string;
   /** Safety-net interval (default LOCAL_LANDING_TICK_MS); 0 = none (tests). */
@@ -142,7 +183,8 @@ export class LocalLandingService {
   private paused: boolean;
   /** Per project: the agent the queue works on, the step, and the fingerprint it was Verified on before main came in. */
   private readonly current = new Map<string, { agentId: string; step: LocalLandingStep; fromFp?: string }>();
-  private readonly holds = new Map<string, LocalLandingHold>();
+  /** Per project: why its queue holds, since when, and whether a person was told. */
+  private readonly holds = new Map<string, HoldRecord>();
   /** Projects whose last push the remote refused: the queue stops there until main is pushed (or push is off). */
   private readonly pushRefused = new Set<string>();
   private readonly busy = new Set<string>();
@@ -196,7 +238,7 @@ export class LocalLandingService {
     if (this.closed) return;
     const on = new Set(this.projectsOn());
     for (const id of [...this.current.keys()]) if (!on.has(id)) this.current.delete(id);
-    for (const id of [...this.holds.keys()]) if (!on.has(id)) this.holds.delete(id);
+    for (const id of [...this.holds.keys()]) if (!on.has(id)) this.unhold(id);
     for (const id of [...this.pushRefused]) if (!on.has(id)) this.pushRefused.delete(id);
     const live = new Set(this.o.agents().map((a) => a.id));
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
@@ -214,13 +256,16 @@ export class LocalLandingService {
           .filter((a) => a.id !== cur?.agentId)
           .map((a) => a.id)
           .slice(0, 100);
-        const holding = this.paused ? 'paused' : this.holds.get(projectId);
+        const hold = this.paused ? undefined : this.holds.get(projectId);
+        const holding = this.paused ? 'paused' : hold?.reason;
         return {
           projectId,
           push: this.cfg(projectId).push === true,
           ...(cur ? { current: { agentId: cur.agentId, step: cur.step } } : {}),
           queued,
           ...(holding ? { holding } : {}),
+          ...(hold ? { holdingSince: hold.since } : {}),
+          ...(hold?.detail ? { holdingDetail: hold.detail } : {}),
         };
       }),
     };
@@ -305,35 +350,33 @@ export class LocalLandingService {
   }
 
   private async step(projectId: string): Promise<void> {
-    if (!this.stillOn(projectId)) {
-      if (this.paused) this.holds.set(projectId, 'paused');
-      return;
-    }
-    if (this.holds.get(projectId) === 'paused') this.holds.delete(projectId);
+    // Paused: the status says so; a hold already known stays as it is (and is not told) until Resume.
+    if (!this.stillOn(projectId)) return;
     if (!this.followGate(projectId)) return;
     const passed = new Set<string>();
     for (let i = 0; i < STEPS_MAX; i++) {
       if (!this.stillOn(projectId)) return;
       const a = this.candidates(projectId, passed)[0];
       if (!a) {
-        this.holds.delete(projectId);
+        this.unhold(projectId);
         return;
       }
       const base = baseBranchOf(a)!;
       const push = this.cfg(projectId).push === true;
       if (!(await this.o.hasChecks(projectId).catch(() => false))) {
-        this.holds.set(projectId, 'no_checks');
+        this.hold(projectId, 'no_checks');
         return;
       }
       if (!this.stillOn(projectId)) return;
       const main = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
       if (!main.ok) {
-        this.holds.set(projectId, this.pushRefused.has(projectId) ? 'push_refused' : main.hold);
+        if (this.pushRefused.has(projectId)) this.hold(projectId, 'push_refused');
+        else this.hold(projectId, main.hold === 'paused' ? 'main_dirty' : main.hold, main.detail);
         return;
       }
       // Main is safe again (a person pushed it, or turned "and push" off): the refused push is behind us.
       this.pushRefused.delete(projectId);
-      this.holds.delete(projectId);
+      this.unhold(projectId);
       const done = await this.land(projectId, a, base, main.head, push, passed);
       if (done === 'wait') return;
     }
@@ -497,7 +540,7 @@ export class LocalLandingService {
         pushError = errText(err);
         // A refused push (a protected branch, no rights) stops this project's queue: said once, here.
         this.pushRefused.add(projectId);
-        this.holds.set(projectId, 'push_refused');
+        this.hold(projectId, 'push_refused');
       }
     }
     this.current.delete(projectId);
@@ -529,6 +572,51 @@ export class LocalLandingService {
     this.o.track('conflicts', { gated: true });
     this.o.notify({ level: 'info', message: `${what}. ${a.title} is resolving it.`, agentId: a.id });
     return true;
+  }
+
+  // ---------------------------------------------------------------- holds
+
+  /**
+   * The project's queue holds (called on every evaluation that finds it held). main.log gets a line only when
+   * the hold starts or its reason or files change; telemetry counts it once; the warning shows once, after
+   * `HOLD_NOTIFY_MS` with at least one agent waiting.
+   */
+  private hold(projectId: string, reason: HoldReason, detail?: LocalLandingHoldDetail): void {
+    const d = detail && (detail.files?.length || detail.branch) ? detail : undefined;
+    const queued = this.candidates(projectId).length;
+    const prev = this.holds.get(projectId);
+    const line = { project: projectId, reason, ...(d?.files ? { files: d.files, ...(d.more ? { more: d.more } : {}) } : {}), ...(d?.branch ? { branch: d.branch } : {}), queued };
+    if (!prev) {
+      this.holds.set(projectId, { reason, ...(d ? { detail: d } : {}), since: this.now, notified: false });
+      this.info(`Landing hold started: ${localLandingHoldText(reason)}`, line);
+      this.o.track('held', { reason, queued });
+    } else if (prev.reason !== reason || JSON.stringify(prev.detail ?? null) !== JSON.stringify(d ?? null)) {
+      const { detail: _old, ...rest } = prev;
+      this.holds.set(projectId, { ...rest, reason, ...(d ? { detail: d } : {}) });
+      this.info(`Landing hold goes on: ${localLandingHoldText(reason)}`, { ...line, was: prev.reason });
+    }
+    const rec = this.holds.get(projectId)!;
+    if (rec.notified || queued === 0 || this.now - rec.since < HOLD_NOTIFY_MS) return;
+    rec.notified = true;
+    const name = this.o.project(projectId)?.name;
+    this.o.notify({
+      level: 'warning',
+      message: `Landing holds${name ? ` in ${name}` : ''}: ${localLandingHoldDetailText(reason, d)}. ${queued} Verified ${queued === 1 ? 'agent waits' : 'agents wait'}. ${holdNextStep(reason)}`,
+      ...(reason !== 'no_checks' ? { showChanges: { projectId } } : {}),
+    });
+  }
+
+  /** The project's queue no longer holds (or its landing is off): one line in main.log. */
+  private unhold(projectId: string): void {
+    const prev = this.holds.get(projectId);
+    if (!prev) return;
+    this.holds.delete(projectId);
+    this.info('Landing hold ended', { project: projectId, reason: prev.reason, after_ms: Math.max(0, this.now - prev.since) });
+  }
+
+  private info(msg: string, data: Record<string, unknown>): void {
+    const log = this.o.log;
+    (log?.info ?? log?.debug)?.call(log, msg, data);
   }
 
   // ---------------------------------------------------------------- state

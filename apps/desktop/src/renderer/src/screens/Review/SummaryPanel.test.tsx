@@ -9,6 +9,7 @@ import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
 import { BaseConflictNote, PrFixHeldNote, SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
 import { useSettings } from '../../stores/settings';
+import { useLanding } from '../../stores/landing';
 
 afterEach(cleanup);
 
@@ -399,6 +400,22 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
     act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
     render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
     expect(screen.getByTestId('landing-note').textContent).toMatch(/^Will merge into .+ once checks pass$/);
+  });
+
+  it('says why a queued agent waits while the project’s queue holds, with Show changes', async () => {
+    await setupMockApp();
+    await useSettings.getState().load();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const s = useSettings.getState().settings!;
+    act(() => {
+      useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } });
+      useLanding.setState({ status: { paused: false, projects: [{ projectId: agent.projectId, push: false, queued: [agent.id, 'other'], holding: 'main_dirty', holdingSince: 1, holdingDetail: { files: ['.oide/config.json'] } }] } });
+    });
+    render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.getByTestId('landing-note').textContent).toBe('Landing holds: main has local changes in .oide/config.json · 2 waiting Show changes');
+    fireEvent.click(within(screen.getByTestId('landing-note')).getByRole('button', { name: 'Show changes' }));
+    expect(useRouter.getState().route.screen).toBe('source-control');
+    act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
   });
 });
 
