@@ -166,6 +166,11 @@ export interface LocalLandingOptions {
   needsPerson(agentId: string): Promise<boolean>;
   /** The agent's board card sits in a closed column (Won't do); throwing counts as closed. */
   cardClosed(agentId: string): Promise<boolean>;
+  /**
+   * The agent pushed its work to another branch's pull request (AgentPushedTo, GitService.notePushedTo): that PR
+   * is where it lands, never main from here. Throwing counts as yes. Absent: only `pushedTo` on the summary counts.
+   */
+  pushedElsewhere?(agentId: string): Promise<boolean>;
   /** The project declares checks and they are accepted on this computer; throwing counts as no. */
   hasChecks(projectId: string): Promise<boolean>;
   /** The agent fixes a failing main: it goes first in the queue. */
@@ -396,7 +401,7 @@ export class LocalLandingService {
     for (const a of this.o.agents()) {
       const v = a.verification;
       if (a.projectId !== projectId || a.archived || !a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) continue;
-      if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix || v?.state !== 'verified' || !v.fingerprint) continue;
+      if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix || a.pushedTo || v?.state !== 'verified' || !v.fingerprint) continue;
       const skip = this.skipped.get(a.id);
       if (!baseBranchOf(a) || (skip?.fp === v.fingerprint && !this.retryDue(projectId, skip)) || passed?.has(a.id)) continue;
       if (!this.firstSeen.has(a.id)) this.firstSeen.set(a.id, v.finishedAt ?? this.now);
@@ -620,6 +625,11 @@ export class LocalLandingService {
       return 'next';
     }
     if (await this.o.cardClosed(a.id).catch(() => true)) {
+      this.skipForGood(a.id, fp);
+      return 'next';
+    }
+    // Pushed to a PR opened before it (asked to fix that one): the summary may not say so yet.
+    if (this.o.pushedElsewhere && (await this.o.pushedElsewhere(a.id).catch(() => true))) {
       this.skipForGood(a.id, fp);
       return 'next';
     }

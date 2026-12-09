@@ -312,6 +312,14 @@ export function canArchive(a: Pick<AgentSummary, 'status'>): boolean {
  * already in the user's checkout, so there is no branch to merge or open a pull request for. Older
  * summaries lack `workIn`: a repo agent with a folder but no branch is one too.
  */
+/**
+ * The pull request an agent's work is on: its own branch's, else the PR opened before it that it pushed its work to
+ * (AgentPushedTo, e.g. asked to fix that PR's conflicts). Tile, Focus and Review show View PR for either.
+ */
+export function shownPr(a: Pick<AgentSummary, 'pr' | 'pushedTo'>): AgentSummary['pr'] {
+  return a.pr ?? a.pushedTo?.pr;
+}
+
 export function worksInProjectFolder(a: Pick<AgentSummary, 'workIn' | 'branch' | 'worktreePath' | 'artifactId'>): boolean {
   if (a.workIn) return a.workIn === 'project-folder';
   return !a.branch && !a.artifactId && Boolean(a.worktreePath);

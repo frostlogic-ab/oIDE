@@ -809,6 +809,22 @@ export const AgentPrInfo = z.object({
 export type AgentPrInfo = z.infer<typeof AgentPrInfo>;
 
 /**
+ * The agent pushed its work to a branch that is not its own: the head branch of a pull request that was open
+ * before it started (it was asked to fix that PR's conflicts, or to finish it). Its worktree's HEAD is the tip
+ * of `<remote>/<branch>`. That PR is where the work lands: Review, the tile and Focus offer View pull request,
+ * never Open pull request or Merge into main, and landing (ADR 0038) leaves it alone.
+ */
+export const AgentPushedTo = z.object({
+  remote: z.string().min(1).max(255),
+  branch: z.string().min(1).max(255),
+  /** That branch's pull request, when gh found one. */
+  pr: AgentPrInfo.pick({ number: true, url: true, state: true }).optional(),
+  /** When oIDE saw it. */
+  at: z.number(),
+});
+export type AgentPushedTo = z.infer<typeof AgentPushedTo>;
+
+/**
  * Set while the agent fixes its pull request on its own (Settings › Agents › Fix pull requests):
  * oIDE saw the PR conflict with its base, or its CI fail, and sent the agent the problem. When the
  * agent submits for review again oIDE pushes its branch to the PR and clears this.
@@ -1410,6 +1426,8 @@ export const AgentSummary = z.object({
   resumeBlocked: z.string().optional(),
   /** The branch's pull request, when there is one (tile "View PR #12", Focus, Review). */
   pr: AgentPrInfo.optional(),
+  /** It pushed its work to another branch's pull request (one that was open before it): see AgentPushedTo. */
+  pushedTo: AgentPushedTo.optional(),
   /** Resolving merge conflicts oIDE sent it (tile badge "Resolving merge conflicts"). */
   mergeConflict: AgentMergeConflict.optional(),
   /** Its branch is behind the branch it lands on and merging that in conflicts (tile "Conflicts with main"). */

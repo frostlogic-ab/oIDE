@@ -26,7 +26,7 @@ import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
 import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
-import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE } from '../../components/PrLink';
+import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE, openPrPage } from '../../components/PrLink';
 import { holdShowsChanges, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
 import { showMainChanges } from '../../lib/showChanges';
 
@@ -371,6 +371,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         </span>
         {inProjectFolder ? (
           <ProjectFolderActions agent={agent} busy={archiveBusy} onArchive={() => void archive()} />
+        ) : agent.pushedTo ? (
+          <PushedElsewhere agent={agent} pushed={agent.pushedTo} busy={archiveBusy} onArchive={() => void archive()} />
         ) : nothingToPush ? (
           <NothingToPush agent={agent} base={base} busy={archiveBusy} onArchive={() => void archive()} />
         ) : (
@@ -743,6 +745,47 @@ function PushToPr({ agent, pr, worktree, onView }: { agent: AgentSummary; pr: { 
             : `Sending to pull request #${pr.number}…`}
       </span>
       {view}
+    </>
+  );
+}
+
+/** Where the agent pushed its work (the PR's branch, or the remote branch when gh found no PR for it), and why nothing else is offered. */
+export function pushedToText(title: string, pushed: NonNullable<AgentSummary['pushedTo']>): string {
+  const pr = pushed.pr;
+  if (!pr) return `${title} pushed its work to ${pushed.remote}/${pushed.branch}, not to a branch of its own. There is nothing to open a pull request for or merge from this worktree.`;
+  const state = pr.state === 'open' ? '' : ` (${pr.state})`;
+  return `${title} pushed its work to ${pushed.branch}, the branch of pull request #${pr.number}${state}. It lands through that pull request: there is nothing to open a pull request for or merge from this worktree.`;
+}
+
+/**
+ * The agent pushed its work to a pull request that was open before it (AgentPushedTo), e.g. it was asked to fix
+ * that PR's conflicts. That PR is where the work lands: View pull request, then Archive the session. Never Open
+ * pull request (a second PR with the same commits) or Merge into main (it would land the other PR's work too,
+ * past its review).
+ */
+function PushedElsewhere({ agent, pushed, busy, onArchive }: { agent: AgentSummary; pushed: NonNullable<AgentSummary['pushedTo']>; busy: boolean; onArchive(): void }) {
+  const archivable = canArchive(agent);
+  const pr = pushed.pr;
+  return (
+    <>
+      {pr && (
+        <Button variant="primary" size={36} className="rounded-md" icon="external-link" aria-describedby="pushed-elsewhere" onClick={() => openPrPage(pr.url)}>
+          View pull request #{pr.number}
+        </Button>
+      )}
+      <span id="pushed-elsewhere" className="text-[11.5px] text-ink-3 leading-[1.45]" data-testid="pushed-elsewhere">
+        {pushedToText(agent.title, pushed)}
+      </span>
+      <Button
+        variant={pr ? 'ghost' : 'primary'}
+        size={pr ? 32 : 36}
+        className={pr ? 'rounded-md text-[12.5px]!' : 'rounded-md'}
+        disabled={busy || !archivable}
+        {...(archivable ? {} : { title: 'You can archive the session once the agent stops working.' })}
+        onClick={onArchive}
+      >
+        {busy ? 'Archiving…' : 'Archive session'}
+      </Button>
     </>
   );
 }

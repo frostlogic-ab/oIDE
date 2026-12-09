@@ -171,6 +171,9 @@ export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.no
  * `.oide/` under workspace trust, extension tools, the keychain for custom model keys. Also raises
  * desktop notifications and tracks which files agents are editing.
  */
+/** Statuses at which GitService.notePushedTo looks whether the agent pushed its work to another branch's PR. */
+const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'done', 'stopped']);
+
 export class AgentsService {
   readonly supervisor: Supervisor;
   readonly editing = new EditTracker();
@@ -683,6 +686,9 @@ export class AgentsService {
       return;
     }
     this.lastStatus.set(s.id, s.status);
+    // Its turn is over: did it push its work to a pull request opened before it (asked to fix that PR)? Then Review
+    // offers View pull request, never Open pull request or Merge into main, and landing leaves it alone.
+    if (PUSHED_TO_FROM.has(s.status)) void this.git?.notePushedTo(s.id).catch(() => undefined);
     // Per-agent supervisor log: status changes, exit codes and errors (never prompts or output).
     const agentLog = o.ctx.reliability?.logs.agent(s.id);
     if (agentLog) {
