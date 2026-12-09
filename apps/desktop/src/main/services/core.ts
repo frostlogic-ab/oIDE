@@ -44,6 +44,7 @@ import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
 import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
+import { AgentMessageService } from './agent-message.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
@@ -578,6 +579,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => void ctx.telemetry?.service.track('peers_read', props),
     log: (m, d) => ctx.log.debug('[peers]', m, d ?? ''),
   });
+  // Agents message each other (ADR 0049 amendment 2026-12-09): a capped note to a peer of the same project,
+  // delivered mid-turn or held for an idle peer until its next message (never wakes it).
+  const agentMessages = new AgentMessageService({
+    peers,
+    agent: (id) => late.agents?.supervisor.get(id),
+    trusted: (id) => store.projects.get(id)?.trusted === true,
+    sendOrHold: (id, msg) => {
+      if (!late.agents) throw new Error('oIDE is still starting');
+      return late.agents.supervisor.sendOrHold(id, msg);
+    },
+    recordNotice: (id, notice, text) => late.agents?.supervisor.recordNotice(id, notice, text),
+    // The outcome and a refusal reason only: never the text, a title or an id.
+    track: (props) => void ctx.telemetry?.service.track('agent_message_sent', props),
+    log: (m, d) => ctx.log.debug('[agent-message]', m, d ?? ''),
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -598,6 +614,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     peers: {
       available: (c) => peers.available(c.agentId),
       list: (c, o) => peers.list(c.agentId, o),
+    },
+    messages: {
+      available: (c) => agentMessages.available(c.agentId),
+      send: (c, input) => agentMessages.send(c.agentId, input),
     },
     ...(capture.available
       ? {
@@ -987,6 +1007,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('event', (e) => overlapNotices.observe(e));
   agents.supervisor.on('removed', (id) => overlapNotices.forget(id));
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
+  agents.supervisor.on('removed', (id) => agentMessages.forget(id));
+  agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
   overlapNotices.start();
   // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
   // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).

@@ -74,7 +74,7 @@ export const CODEX_REVIEWER_DISABLED_FEATURES = ['apps', 'plugins', 'hooks', 'mu
 export const CODEX_REVIEWER_CONFIG: Readonly<Record<string, unknown>> = { web_search: 'disabled', project_doc_max_bytes: 0 };
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
-const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture', 'peers'].map((t) => codexMcpToolName('oide', t));
+const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture', 'peers', 'message_agent'].map((t) => codexMcpToolName('oide', t));
 
 /** The oIDE contract for a Codex agent: Claude Code's tool names (Codex names MCP tools the same way), no ToolSearch hint. */
 export function codexContract(text: string): string {

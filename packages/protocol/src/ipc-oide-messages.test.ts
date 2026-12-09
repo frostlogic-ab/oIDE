@@ -27,6 +27,13 @@ describe('agents.send refuses oIDE-only message kinds', () => {
     expect(send(msg).success).toBe(false);
   });
 
+  it('refuses a peer note (message_agent goes through main only), and bounds its text to 600 characters', () => {
+    const msg = { kind: 'oide-notice', notice: 'message', from: { agentId: 'agt-a', title: 'Other agent' }, text: 'Use barFoo.' };
+    expect(UserMessage.safeParse(msg).success).toBe(true);
+    expect(send(msg).success).toBe(false);
+    expect(UserMessage.safeParse({ ...msg, text: 'x'.repeat(601) }).success).toBe(false);
+  });
+
   it('refuses a landed oide-notice too', () => {
     const msg = { kind: 'oide-notice', notice: 'landed', landed: { title: 'A', sha: 'abc1234' }, files: ['src/x.ts'], total: 1, base: 'main', remote: false, conflicts: true };
     expect(UserMessage.safeParse(msg).success).toBe(true);

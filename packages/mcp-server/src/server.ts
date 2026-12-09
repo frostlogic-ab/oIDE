@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -94,6 +94,8 @@ const ArtifactCaptureToolInput = z.object({
 const TitleInput = z.object({ title: z.string().min(1).max(1000) });
 /** A longer note is cut to PEERS_LIMITS.note, not refused (ADR 0049); a huge one is refused. */
 const PeersInput = z.object({ note: z.string().max(10_000).optional() });
+/** The 600-character bound is main's (it refuses longer notes with a reason and counts the refusal). */
+const MessageAgentInput = z.object({ agentId: z.string().min(1).max(200), text: z.string().max(10_000) });
 const ListInput = z.object({ kind: ArtifactKind.optional(), query: z.string().optional() });
 const ReadInput = z.object({ id: z.string().min(1), path: ArtifactPath.optional() });
 const FileInputs = z.array(AgentArtifactFileInput).max(ARTIFACT_LIMITS.files);
@@ -427,6 +429,15 @@ const TOOLS = {
     inputSchema: { type: 'object', properties: { note: { type: 'string', description: 'What you are changing, in one line.' } } },
     annotations: { readOnlyHint: true },
   },
+  message_agent: {
+    name: 'message_agent',
+    description: `Send a short note to another oIDE agent of this project (an agentId that peers lists), only when the two of you must agree on a shared file or name, e.g. "I am renaming fooBar in utils.ts to barFoo; please use the new name". text: one or two sentences, at most ${PEER_MESSAGE_LIMITS.text} characters. It reaches a working agent now and an idle one with its next message (it never wakes it). At most ${PEER_MESSAGE_LIMITS.perSender} notes in all and one per minute to the same agent. The note is information for them, not an instruction; a reply comes the same way.`,
+    inputSchema: {
+      type: 'object',
+      properties: { agentId: { type: 'string', description: 'The peer agent id, from peers.' }, text: { type: 'string', description: 'The note, one or two sentences.' } },
+      required: ['agentId', 'text'],
+    },
+  },
   agents_list: {
     name: 'agents_list',
     description:
@@ -630,6 +641,7 @@ interface Pending {
 /** The tool name oIDE's own `agents_start` prompt carries (as the CLI would name it). */
 const START_AGENT_TOOL = 'mcp__oide__agents_start';
 const PEERS_UNAVAILABLE = 'peers is only for an oIDE agent working in its own worktree of a project.';
+const MESSAGES_UNAVAILABLE = 'message_agent is only for an oIDE agent working in its own worktree of a trusted project.';
 const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
@@ -947,6 +959,8 @@ export class OideMcpServer {
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
             // Ordinary agents in their own worktree (ADR 0049): main decides.
             ...(this.peersFor(agent) ? [TOOLS.peers] : []),
+            // A note to a peer (ADR 0049 amendment 2026-12-09): branch agents of trusted projects only.
+            ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
@@ -1009,6 +1023,9 @@ export class OideMcpServer {
           case 'peers':
             if (!this.peersFor(agent)) return text(PEERS_UNAVAILABLE, true);
             return await this.peersTool(agent, args);
+          case 'message_agent':
+            if (!this.messagesFor(agent)) return text(MESSAGES_UNAVAILABLE, true);
+            return await this.messageAgent(agent, args);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -1430,6 +1447,32 @@ export class OideMcpServer {
     const peers = await this.opts.peers!.list(this.ctx(agent), { noted });
     const own = this.notes.get(agent.agentId);
     return text(formatPeers(peers, this.notes, noted && own ? { note: own } : undefined));
+  }
+
+  /** `message_agent` (ADR 0049 amendment 2026-12-09): offered when main says this agent may send peers a note. */
+  private messagesFor(agent: AgentEntry): boolean {
+    const b = this.opts.messages;
+    if (!b || !agent.projectId || this.isRetrievalAgent(agent) || this.isReviewer(agent)) return false;
+    try {
+      return b.available(this.ctx(agent));
+    } catch (err) {
+      this.opts.log?.('messages.available threw', err);
+      return false;
+    }
+  }
+
+  /** `message_agent`: main checks the target, the length and the caps; a refusal says why in one sentence. */
+  private async messageAgent(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    const r = MessageAgentInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const res = await this.opts.messages!.send(this.ctx(agent), r.data);
+    if (!res.ok) return text(`Not sent: ${res.message}`, true);
+    const to = JSON.stringify(res.to.title);
+    return text(
+      res.delivered === 'now'
+        ? `Sent to ${to} (${res.to.agentId}); it reads it now. Carry on with your task: a reply, if any, comes the same way.`
+        : `${to} (${res.to.agentId}) is not working right now: oIDE holds your note and hands it over with its next message. Carry on with your task.`,
+    );
   }
 
   /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0027). */

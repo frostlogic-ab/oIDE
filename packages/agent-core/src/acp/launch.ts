@@ -131,7 +131,7 @@ export const AGY_REVIEWER_ALLOW = [agyMcpToolName('oide', 'review_diff'), agyMcp
 export const AGY_REVIEWER_DENY = ['write_file', 'edit_file', 'run_command'] as const;
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
-const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture', 'peers'].map((t) => agyMcpToolName('oide', t));
+const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture', 'peers', 'message_agent'].map((t) => agyMcpToolName('oide', t));
 
 /**
  * The oIDE contract for an Antigravity agent: the Claude Code contract with agy's tool names

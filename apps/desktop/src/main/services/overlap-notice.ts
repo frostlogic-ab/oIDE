@@ -1,4 +1,4 @@
-import { countBucket, OVERLAP_NOTICE_LIMITS, type AgentEvent, type AgentSummary, type CountBucket, type OideNoticeMessage, type UserMessage } from '@oide/protocol';
+import { countBucket, OVERLAP_NOTICE_LIMITS, type AgentEvent, type AgentSummary, type CountBucket, type OverlapNoticeMessage, type UserMessage } from '@oide/protocol';
 import type { PeersService } from './peers.js';
 
 /**
@@ -203,7 +203,7 @@ export class OverlapNoticeService {
         const now = this.deps.agent(me.agent.id);
         if (this.disposed || now?.status !== 'running' || now.archived) continue;
         const peerTitle = peer.agent.title.trim() || 'Untitled agent';
-        const msg: OideNoticeMessage = {
+        const msg: OverlapNoticeMessage = {
           kind: 'oide-notice',
           notice: 'overlap',
           peer: { title: peerTitle.slice(0, 500), ...(cardTitle?.trim() ? { cardTitle: cardTitle.trim().slice(0, 500) } : {}) },
