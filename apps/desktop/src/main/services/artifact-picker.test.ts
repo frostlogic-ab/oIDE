@@ -138,6 +138,47 @@ describe('picker: direct edits (Design panel)', () => {
     expect(h1.textContent).toBe('Bonjour');
   });
 
+  it('oide-edit-text and F2 edit the selection\'s text in place (keyboard), only a text-only one with Select on', () => {
+    const p = start();
+    const h1 = p.document.querySelector('h1') as Styled;
+    const para = p.document.querySelector('p') as Styled;
+    const main = p.document.querySelector('main') as Styled;
+    const win = (p.document as unknown as { defaultView: { KeyboardEvent: new (t: string, i: object) => unknown } }).defaultView;
+    const key = (el: El, k: string) => el.dispatchEvent(new win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+    // From the panel (Edit text).
+    p.pick(h1);
+    p.send({ type: 'oide-edit-text' });
+    expect(h1.getAttribute('contenteditable')).not.toBeNull();
+    h1.textContent = 'Hello';
+    key(h1, 'Enter');
+    expect(h1.getAttribute('contenteditable')).toBeNull();
+    expect(p.posted.map((m) => PreviewPickerMessage.safeParse(m)).filter((r) => r.success && r.data.type === 'oide-text-edited').map((r) => r.success && r.data)).toEqual([
+      expect.objectContaining({ type: 'oide-text-edited', src: 'index.html:12', text: 'Hello' }),
+    ]);
+
+    // F2 in the frame; Esc puts the text back.
+    key(main, 'F2');
+    expect(h1.getAttribute('contenteditable')).not.toBeNull();
+    h1.textContent = 'Nope';
+    key(h1, 'Escape');
+    expect(h1.textContent).toBe('Hello');
+    expect(h1.getAttribute('contenteditable')).toBeNull();
+
+    // Not text-only: nothing to edit in place.
+    p.pick(para);
+    p.send({ type: 'oide-edit-text' });
+    key(main, 'F2');
+    expect(para.getAttribute('contenteditable')).toBeNull();
+
+    // Select off: neither starts editing.
+    p.pick(h1);
+    p.send({ type: 'oide-select-mode', on: false });
+    p.send({ type: 'oide-edit-text' });
+    key(main, 'F2');
+    expect(h1.getAttribute('contenteditable')).toBeNull();
+  });
+
   it('posts oide-history for Ctrl+Z and Shift+Ctrl+Z', () => {
     const p = start();
     const win = (p.document as unknown as { defaultView: { KeyboardEvent: new (t: string, i: object) => unknown } }).defaultView;

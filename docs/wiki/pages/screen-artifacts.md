@@ -433,7 +433,9 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   before it (Spacing: the side's field is outlined and a "Changed:" row lists the sides). The dot is a
   button, "Font size: changed. Reset to the page's value": it puts that field alone back (a step with a
   `reset` edit: the property is the page's own again and Save drops every edit of it; Undo brings the
-  value back), without undoing the edits made after it.
+  value back), without undoing the edits made after it. Unsaved changes count only what Save would
+  write (`hasDesignEdits` reads the effective edits): resetting every changed field leaves the design
+  clean (Code editable, nothing to save), and Undo makes it unsaved again.
 - **Refused values**: a typed value main would refuse (`; { } < >`, `url(`, `!important`) or the
   browser cannot use for that property (`CSS.supports`: `wide` as a width) is not applied; the field
   shows its last good value again and says why under it, naming the rule ("Use a length like 24px,

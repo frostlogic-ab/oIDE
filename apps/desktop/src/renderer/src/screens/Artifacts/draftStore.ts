@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { oide } from '../../lib/bridge';
-import type { DesignEditDraft, EditStep } from './designEdits';
+import { effectiveEdits, type DesignEditDraft, type EditStep } from './designEdits';
 
 /**
  * Unsaved edits to an artifact's entry (docs, designs, whiteboards), kept outside the Viewer so
@@ -58,7 +58,9 @@ export const useArtifactDrafts = create<DraftState>((set, get) => ({
   lastOpenId: null,
   pushDesign: (id, baseVersion, step) =>
     set((s) => {
-      const cur = s.design[id];
+      // Steps of an older version that leave nothing to save (every field reset) start over on this one.
+      const was = s.design[id];
+      const cur = was && was.baseVersion !== baseVersion && !effectiveEdits(was.steps).length ? undefined : was;
       const base = cur && cur.steps.length + cur.redo.length > 0 ? cur.baseVersion : baseVersion;
       return { design: { ...s.design, [id]: { baseVersion: base, steps: [...(cur?.steps ?? []), step], redo: [] } } };
     }),
@@ -106,8 +108,14 @@ export const useArtifactDrafts = create<DraftState>((set, get) => ({
   reset: () => set({ drafts: {}, design: {}, lastOpenId: null }),
 }));
 
-/** Whether an artifact has Design panel edits that Save would write (not only requests for the agent). */
-export const hasDesignEdits = (s: Pick<DraftState, 'design'>, id: string): boolean => (s.design[id]?.steps ?? []).some((st) => st.edits.some((e) => e.writable));
+/**
+ * Whether an artifact has Design panel edits that Save would write (not only requests for the agent):
+ * the effective ones, so a field reset to the page's value (a `reset` edit) leaves nothing to save.
+ */
+export const hasDesignEdits = (s: Pick<DraftState, 'design'>, id: string): boolean => {
+  const steps = s.design[id]?.steps;
+  return !!steps?.some((st) => st.edits.some((e) => e.writable)) && effectiveEdits(steps).some((e) => e.writable);
+};
 
 /** The ids that have a draft or Design panel edits to save, sorted: a stable string to subscribe to (no re-render per keystroke). */
 export const draftIdsKey = (s: DraftState): string => [...new Set([...Object.keys(s.drafts), ...Object.keys(s.design).filter((id) => hasDesignEdits(s, id))])].sort().join(',');

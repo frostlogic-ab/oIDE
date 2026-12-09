@@ -132,7 +132,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
   const steps = draft?.steps;
   const split = useMemo(() => (steps ? splitEdits(steps) : { save: EMPTY, ask: EMPTY }), [steps]);
   const [asking, setAsking] = useState(false);
-  const stale = !!draft && draft.steps.length > 0 && draft.baseVersion !== savedVersion;
+  // Stale: edits still to save or ask for, made on another version (steps every field was reset in are not).
+  const stale = !!draft && draft.baseVersion !== savedVersion && split.save.length + split.ask.length > 0;
   const blocked =
     outside ??
     (stale ? `Your Design panel edits are on v${draft!.baseVersion} and the design is now at v${savedVersion}: choose Keep mine or Use theirs above first.` : saving ? 'Saving…' : undefined);
