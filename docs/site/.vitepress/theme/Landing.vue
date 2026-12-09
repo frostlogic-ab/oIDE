@@ -61,7 +61,7 @@ const dlHref = computed(() => (os.value ? installer.value[os.value] : '#download
 // does nothing.
 type SiteEvent =
   | 'download' | 'download-menu' | 'download-platform' | 'product-hunt' | 'discord' | 'github'
-  | 'docs' | 'section' | 'copy-command' | 'theme-toggle';
+  | 'docs' | 'section' | 'copy-command' | 'theme-toggle' | 'hero-film';
 type Place =
   | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'cowork' | 'plan' | 'team' | 'download' | 'community'
   | 'compare' | 'faq' | 'footer';
@@ -125,6 +125,39 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick);
   document.removeEventListener('keydown', onKey);
+});
+
+// The hero film. Hovering the stage pauses it (hero.css); the Pause/Play button does the same for
+// keyboard and touch (WCAG 2.2.2). The film also rests while the stage is scrolled out of view or
+// the tab is hidden, so its ~110 keyframe animations cost nothing there; it resumes on its own
+// unless the visitor pressed Pause.
+const stage = ref<HTMLElement | null>(null);
+const paused = ref(false);
+const offscreen = ref(false);
+const tabHidden = ref(false);
+const filmStopped = computed(() => paused.value || offscreen.value || tabHidden.value);
+function toggleFilm() {
+  paused.value = !paused.value;
+  track('hero-film', { action: paused.value ? 'pause' : 'play' });
+}
+let stageObserver: IntersectionObserver | null = null;
+function onVisibility() {
+  tabHidden.value = document.hidden;
+}
+onMounted(() => {
+  onVisibility();
+  document.addEventListener('visibilitychange', onVisibility);
+  if (stage.value && 'IntersectionObserver' in window) {
+    stageObserver = new IntersectionObserver(([entry]) => {
+      offscreen.value = !entry.isIntersecting;
+    });
+    stageObserver.observe(stage.value);
+  }
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibility);
+  stageObserver?.disconnect();
+  stageObserver = null;
 });
 
 const platforms = [
@@ -433,7 +466,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           </div>
         </div>
 
-        <div class="hx-stage v-film">
+        <div ref="stage" class="hx-stage v-film" :class="{ 'is-paused': filmStopped }">
           <div class="stg" role="img" aria-label="A ten-second animation of oIDE. You ask a design agent for a team invites screen, it draws the wireframe, and you pin a comment that changes the role field to a select. The design moves to a board, where agents split it into six stories, each with a spec and four acceptance criteria. You approve them and switch on Autopilot. Each card gets its own agent, passes the checks and a reviewer agent, opens a pull request and is merged, until the board reads: Board complete, 6 of 6 stories shipped.">
             <div class="win"><div class="scn">
               <div class="hdr">
@@ -490,7 +523,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               </div>
             </div></div>
           </div>
-          <ol class="chap"><li class="ch0"><span class="cbar" aria-hidden="true"><i></i></span><b>01 · Plan</b><span>Shape the design with an agent. Steer it with comments.</span></li><li class="ch1"><span class="cbar" aria-hidden="true"><i></i></span><b>02 · Break down</b><span>Agents split it into stories, each with a spec and acceptance criteria.</span></li><li class="ch2"><span class="cbar" aria-hidden="true"><i></i></span><b>03 · Autopilot</b><span>Every card gets its own agent, your checks and a reviewer agent.</span></li><li class="ch3"><span class="cbar" aria-hidden="true"><i></i></span><b>04 · Ship</b><span>Verified work opens a pull request and merges, until the board is done.</span></li><li class="clock" aria-hidden="true"><span class="tmr"></span><small>10-second tour · hover to pause</small></li></ol>
+          <ol class="chap"><li class="ch0"><span class="cbar" aria-hidden="true"><i></i></span><b>01 · Plan</b><span>Shape the design with an agent. Steer it with comments.</span></li><li class="ch1"><span class="cbar" aria-hidden="true"><i></i></span><b>02 · Break down</b><span>Agents split it into stories, each with a spec and acceptance criteria.</span></li><li class="ch2"><span class="cbar" aria-hidden="true"><i></i></span><b>03 · Autopilot</b><span>Every card gets its own agent, your checks and a reviewer agent.</span></li><li class="ch3"><span class="cbar" aria-hidden="true"><i></i></span><b>04 · Ship</b><span>Verified work opens a pull request and merges, until the board is done.</span></li><li class="clock"><span class="tmr" aria-hidden="true"></span><small>10-second tour</small><button type="button" class="hx-pp" :aria-pressed="paused" @click="toggleFilm"><svg v-if="paused" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5v13l11-6.5z"></path></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13"></path></svg>{{ paused ? 'Play' : 'Pause' }}</button></li></ol>
         </div>
       </section>
 
