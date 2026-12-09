@@ -941,3 +941,159 @@ describe('GitService: work that lands on its own sends its conflicts with main t
     await t.svc.dispose();
   });
 });
+
+describe('Verification gate pre-flight: conflicts with main before the checks (real worktrees)', { timeout: 60_000 }, () => {
+  const AUTOPILOT = { autopilot: { boardId: 'b1', cardId: 'c1' } } as const;
+
+  /** The real gate (checks on, reviewer off) with the pre-flight wired to GitService as core wires it. */
+  function gate(t: ReturnType<typeof repo>) {
+    const gitWork = new Set<Promise<unknown>>();
+    const tracked = <T,>(p: Promise<T>): Promise<T> => {
+      gitWork.add(p);
+      const done = () => void gitWork.delete(p);
+      p.then(done, done);
+      return p;
+    };
+    const checksRun = vi.fn(async (id: string) => {
+      t.update(id, { checksRun: { state: 'done', trigger: 'submit', startedAt: 3, finishedAt: 4, checks: [{ id: 'test', name: 'pnpm test', status: 'passed', exitCode: 0 }] } });
+    });
+    const reviewerStart = vi.fn(async () => ({}));
+    const outcomes: string[] = [];
+    const verification = new VerificationService({
+      settings: { get: () => t.settings },
+      agents: {
+        get: (id) => t.agents.get(id),
+        spec: () => undefined,
+        list: () => [...t.agents.values()],
+        send: async () => {},
+        setVerification: (id, v) => t.update(id, { verification: v }),
+      },
+      projects: { get: () => t.project },
+      checks: { planned: async () => ({ run: true }), run: checksRun, idle: async () => {}, cancel: () => true, output: async () => ({ text: '' }) },
+      reviewer: { whyNot: () => undefined, start: reviewerStart, cancel: async () => {}, onEnded: () => () => {} },
+      sendFeedback: () => true,
+      fingerprint: async (id) => {
+        const w = t.agents.get(id)?.worktreePath;
+        return w ? tracked(worktreeFingerprint(w)) : undefined;
+      },
+      preflight: {
+        applies: (id) => {
+          const a = t.agents.get(id);
+          return !!a && t.svc.landsOnItsOwn(a);
+        },
+        check: (id) => tracked(t.svc.baseConflictPreflight(id)),
+        resolve: (id, pf) => tracked(t.svc.preflightConflicts(id, pf)),
+        send: (id) => tracked(t.svc.askToResolve(id, 'keep-current')),
+        onOutcome: (_id, o) => void outcomes.push(o),
+      },
+      reverifyDelayMs: 60_000,
+      notifyReady: () => {},
+    });
+    t.onSummary((a) => verification.noteSummary(a));
+    /** submit_for_review as the reducer applies it: oIDE's conflict marks clear, the turn ends. */
+    const submit = (id: string) => {
+      expect(verification.noteSubmitted(id)).toBe(true);
+      t.update(id, { status: 'ready-for-review', mergeConflict: undefined, baseConflict: undefined });
+      verification.noteTurnEnded(id);
+    };
+    return {
+      verification,
+      checksRun,
+      reviewerStart,
+      outcomes,
+      submit,
+      close: async () => {
+        verification.dispose();
+        await t.svc.dispose();
+        while (gitWork.size) await Promise.allSettled([...gitWork]);
+      },
+    };
+  }
+
+  it('acceptance: an Autopilot agent with landing Merge into main submits a branch that conflicts with main; no check or reviewer runs, the conflicts are round 1, and after it resolves them the checks run and it is Verified', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    t.verification.reviewer = false;
+    const wt = t.agent('a1', 'shared.txt', 'line one from a1\nline 2\n', { status: 'running', ...AUTOPILOT });
+    const mainSha = t.landOnMain('shared.txt', 'line one from main\nline 2\n');
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const g = gate(t);
+
+    g.submit('a1');
+    // The round shows as `fixing` while its message goes out; done once it is sent.
+    await vi.waitFor(() => expect(g.outcomes).toEqual(['conflicts_sent']), { timeout: 10_000, interval: 20 });
+    expect(g.checksRun).not.toHaveBeenCalled();
+    expect(g.reviewerStart).not.toHaveBeenCalled();
+    expect(t.agents.get('a1')?.verification).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1, maxRounds: 3 });
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toMatchObject({ id: 'a1', msg: { kind: 'merge-conflicts', target: 'main', targetSha: mainSha, files: ['shared.txt'], keepCurrent: true } });
+    expect(t.agents.get('a1')?.mergeConflict).toMatchObject({ target: 'main', targetSha: mainSha });
+    expect(g.outcomes).toEqual(['conflicts_sent']);
+    // Read-only: nothing was merged into the branch.
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+
+    // The agent works: merges main, resolves, commits, and submits again.
+    t.update('a1', { status: 'running' });
+    try {
+      run(wt, 'merge', '-q', '--no-edit', 'main');
+    } catch {
+      // The conflict this round is about.
+    }
+    writeFileSync(join(wt, 'shared.txt'), 'line one from a1 and main\nline 2\n');
+    run(wt, 'add', '-A');
+    run(wt, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--no-edit');
+    g.submit('a1');
+    await vi.waitFor(() => expect(t.agents.get('a1')?.verification?.state).toBe('verified'), { timeout: 10_000, interval: 20 });
+    expect(g.checksRun).toHaveBeenCalledTimes(1);
+    expect(t.agents.get('a1')?.verification).toMatchObject({ state: 'verified', round: 1, checks: 'passed' });
+    expect(t.sent).toHaveLength(1);
+    expect(g.outcomes).toEqual(['conflicts_sent', 'clean']);
+    await g.close();
+  });
+
+  it('add/add-only conflicts with keep-both on: kept both in the branch with no agent turn, then the checks run on the merged tree', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    const wt = t.agent('a1', 'shared.txt', 'line 1\nline 2\nrow one\n', { status: 'running', ...AUTOPILOT });
+    t.landOnMain('shared.txt', 'line 1\nline 2\nrow two\n');
+    const g = gate(t);
+
+    g.submit('a1');
+    await vi.waitFor(() => expect(t.agents.get('a1')?.verification?.state).toBe('verified'), { timeout: 10_000, interval: 20 });
+    expect(t.sent).toEqual([]);
+    expect(g.checksRun).toHaveBeenCalledTimes(1);
+    // Main's row first, then the branch's.
+    expect(readFileSync(join(wt, 'shared.txt'), 'utf8')).toBe('line 1\nline 2\nrow two\nrow one\n');
+    expect(t.parents(wt)).toHaveLength(2);
+    expect(t.agents.get('a1')?.keptBoth).toMatchObject({ target: 'main' });
+    expect(t.agents.get('a1')?.baseConflict).toBeUndefined();
+    expect(t.agents.get('a1')?.verification).toMatchObject({ state: 'verified', round: 0 });
+    expect(g.outcomes).toEqual(['kept_both']);
+    await g.close();
+  });
+
+  it('behind but clean: nothing merged, the checks run as today; with landing Manual there is no pre-flight', async () => {
+    const t = repo({ keepCurrent: false });
+    t.landing.mode = { p1: 'merge_main' } as never;
+    const wt = t.agent('a1', 'a.txt', 'a\n', { status: 'running', ...AUTOPILOT });
+    t.landOnMain('b.txt', 'b\n');
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const g = gate(t);
+    g.submit('a1');
+    await vi.waitFor(() => expect(t.agents.get('a1')?.verification?.state).toBe('verified'), { timeout: 10_000, interval: 20 });
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(g.checksRun).toHaveBeenCalledTimes(1);
+    expect(g.outcomes).toEqual(['behind_clean']);
+
+    // Landing Manual: a conflicting branch goes through the checks as before.
+    t.landing.mode = {} as never;
+    t.agent('a2', 'shared.txt', 'line one from a2\nline 2\n', { status: 'running', ...AUTOPILOT });
+    t.landOnMain('shared.txt', 'line one from main\nline 2\n');
+    g.submit('a2');
+    await vi.waitFor(() => expect(t.agents.get('a2')?.verification?.state).toBe('verified'), { timeout: 10_000, interval: 20 });
+    expect(g.checksRun).toHaveBeenCalledTimes(2);
+    expect(t.sent).toEqual([]);
+    expect(g.outcomes).toEqual(['behind_clean']);
+    await g.close();
+  });
+});
