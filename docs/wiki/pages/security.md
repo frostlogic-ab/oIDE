@@ -268,6 +268,10 @@ link never reaches `shell.openExternal` (the app window opens those links in the
 `artifact_capture` and a design's Export (`captureArtifactPage` and `exportArtifactPage` in
 `services/page-capture-window.ts`, [artifacts](artifacts.md#export)) load it the same way, in the same kind of
 window; an export writes only to a path from a native dialog main shows itself (`artifacts.export` takes no path).
+A 2× PNG attaches main's own DevTools protocol client to that hidden window (`webContents.debugger`, one
+`Page.captureScreenshot`, detached after); the page has no way to reach it. Show in folder
+(`artifacts.revealExport`) opens only a path main recorded when an export of this session wrote it; any
+other path is `forbidden_path` (`shell.revealPath` still keeps to the known roots).
 
 React designs ([ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md)) go through
 `resolveArtifactRequest` (`services/artifact-preview.ts`) first: `__oide/` is oIDE's namespace (first

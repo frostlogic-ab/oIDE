@@ -42,6 +42,8 @@ export interface Platform {
    * `flash` is set and the window is not focused, a taskbar flash (Windows). 0 clears the badge.
    */
   setAttention?(count: number, flash: boolean): void;
+  /** Show a file or folder in the system file manager (`shell.showItemInFolder`); none in web mode and plain Node. */
+  revealPath?(path: string): void;
   /** Open a local folder in the file manager (`shell.openPath`); resolves an error message or ''. */
   openPath?(path: string): Promise<string>;
   /** Move a file or folder to the system trash (`shell.trashItem`); absent in plain-Node tests (they delete). */

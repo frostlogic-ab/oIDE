@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { ARTIFACT_EXPORT_LIMITS, isSafeArtifactPath, type ArtifactFile, type ArtifactFileContent, type ArtifactMeta, type CommandInput, type CommandOutput } from '@oide/protocol';
+import { ARTIFACT_EXPORT_LIMITS, DESIGN_VARIANTS_DIR, isSafeArtifactPath, type ArtifactExportScale, type ArtifactFile, type ArtifactFileContent, type ArtifactMeta, type CommandInput, type CommandOutput } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import { designPageUrl } from './artifact-capture.js';
 
@@ -12,7 +12,10 @@ import { designPageUrl } from './artifact-capture.js';
  * is strict).
  *
  * - `png` / `pdf`: the native save dialog (it asks before replacing a file), then the render, then the file.
+ *   `saved` gives the file's full path back for the done toast's Show in folder (`artifacts.revealExport`
+ *   accepts only paths an export wrote: `onWritten`).
  * - `clipboard`: the PNG on the system clipboard.
+ * - `scale` 2 (PNG and clipboard): twice the pixels on each side, the same CSS layout.
  * - `files`: the native folder dialog; every file of the current version goes into a new folder there,
  *   named after the design (`<slug>`, then `<slug> (2)`, ...): an existing folder or file is never
  *   written into or over, and each file is created exclusively.
@@ -29,6 +32,8 @@ export interface ExportRenderRequest {
   /** Grow to the page's height (at most ARTIFACT_EXPORT_LIMITS.fullPageHeight). */
   fullPage: boolean;
   as: 'png' | 'pdf';
+  /** Pixels per CSS pixel of a PNG (1 or 2); always 1 for a PDF. */
+  scale: ArtifactExportScale;
 }
 export type ExportRenderOutcome = { ok: true; data: Buffer } | { ok: false; reason: 'refused' | 'timeout' | 'error'; message: string };
 /** Renders a page of a design in a hidden window and returns a PNG or PDF of it (electron-platform.ts). */
@@ -47,6 +52,8 @@ export interface ArtifactExportDeps {
   copyImage?(png: Buffer): Promise<void>;
   /** Without a save dialog (web mode): hand `png` and `pdf` back as a download instead of `unavailable`. */
   download?: boolean;
+  /** A file or folder the export wrote (its full path): Show in folder may open it (`artifacts.revealExport`). */
+  onWritten?(path: string): void;
 }
 
 export type ExportInput = CommandInput<'artifacts.export'>;
@@ -75,6 +82,7 @@ export async function exportDesign(deps: ArtifactExportDeps, meta: ArtifactMeta,
     height: input.height ?? ARTIFACT_EXPORT_LIMITS.defaultHeight,
     fullPage: !!input.fullPage,
     as,
+    scale: as === 'png' ? (input.scale ?? 1) : 1,
   };
 
   if (input.format === 'clipboard') {
@@ -103,7 +111,8 @@ export async function exportDesign(deps: ArtifactExportDeps, meta: ArtifactMeta,
   const data = await rendered(render, req);
   const file = /\.[A-Za-z0-9]{1,8}$/.test(basename(target)) ? resolve(target) : `${resolve(target)}.${ext}`;
   await writeFile(file, data);
-  return { status: 'saved', name: basename(file) };
+  deps.onWritten?.(file);
+  return { status: 'saved', name: basename(file), path: file };
 }
 
 async function rendered(render: ExportRenderFn, req: ExportRenderRequest): Promise<Buffer> {
@@ -112,11 +121,15 @@ async function rendered(render: ExportRenderFn, req: ExportRenderRequest): Promi
   return out.data;
 }
 
-/** `<slug>`, or `<slug>-<page name>` for another page than the entry: a file name the user can keep. */
+/**
+ * `<slug>`, or `<slug>-<page name>` for another page than the entry: a file name the user can keep. A
+ * variation's page (`variants/<name>/index.html`, its React preview) is named after the variation.
+ */
 export function exportBaseName(meta: Pick<ArtifactMeta, 'slug' | 'title' | 'entry'>, page?: string): string {
   const base = safeName(meta.slug || meta.title) || 'design';
   if (!page || page === meta.entry) return base;
-  const pageName = safeName(page.split('/').pop()!.replace(/\.[^.]+$/, ''));
+  const variant = new RegExp(`^${DESIGN_VARIANTS_DIR}/([^/]+)/`).exec(page)?.[1];
+  const pageName = safeName(variant ?? page.split('/').pop()!.replace(/(\.(jsx|tsx))?\.[^.]+$/i, ''));
   return pageName ? `${base}-${pageName}` : base;
 }
 
@@ -144,7 +157,8 @@ async function saveFiles(deps: ArtifactExportDeps, meta: ArtifactMeta): Promise<
     await writeFile(dest, content.encoding === 'base64' ? Buffer.from(content.data, 'base64') : content.data, { flag: 'wx' });
     written++;
   }
-  return { status: 'saved', name: basename(dir), files: written };
+  deps.onWritten?.(dir);
+  return { status: 'saved', name: basename(dir), path: dir, files: written };
 }
 
 /** Create `<parent>/<name>`, or `<name> (2)`, `(3)`, ... when that name is taken: never an existing folder. */
