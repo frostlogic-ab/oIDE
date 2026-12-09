@@ -228,8 +228,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   - <a id="design-rules"></a>*Design rules* (designs only, `DesignRules.tsx`): a row under the header in every
     state of the panel (a group named "Design rules") with a chip: **Follows design-system.md** (the doc's
     title for a doc) with a muted "· default" tag when it comes from Settings › Projects, "No design rules"
-    ("· default off" when None turned the project's default off), or amber "Can't read …" (the reason as its
-    tooltip) when the doc was deleted or the file moved. The file name, not the path, keeps it on one line at
+    ("· default off" when None turned the project's default off), or amber "Can't read …" when the doc was
+    deleted or the file moved, with the reason as visible text on a line under the row and **Choose other
+    rules…** (the picker) after it. The chip is a button while it can be read: it opens the rules (a doc in
+    Artifacts, open; a project file in Files from the project's folder; `designRulesOpener`). The file name, not the path, keeps it on one line at
     the panel's 400px default. `?artifact=<id>&click=Change%20design%20rules` opens the picker in `dev:web`. **Change…** opens the picker
     (a dialog: a filter, **Use the project default** when the project has one, **None**, then **Docs** (every
     doc artifact, the project's first; for a repo design only the project's repo docs, with a note that
@@ -258,6 +260,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     agent. `needs_project` shows "Run the agent under" (a project select) with Start and Cancel,
     inline; `busy` (the artifact has 3 live conversations, or is being retrieved) reloads the agents
     list and toasts main's reason with "Your message is still here." A started conversation is selected.
+    What is typed before sending (text, attachments and their sketch scenes) is kept per artifact in memory
+    (`composerDrafts.ts` › `FirstMessageDraft`): switching artifact or screen and coming back restores it;
+    starting the agent keeps only what was not sent.
   - *Conversation switcher* (a row under the header while the artifact has live conversations; up to 3 at
     once, [artifacts](artifacts.md#several-conversations-at-once)): an ARIA tablist of the live ones,
     oldest at the left, each with its title and status dot, and the needs-you mark ("!") on one that waits

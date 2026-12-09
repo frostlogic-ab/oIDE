@@ -775,7 +775,7 @@ once, per design or per project, never repeated in every message.
   it when a design's rules are set (`invalid_input` otherwise), `settings.saveProjectDesignRules` when the
   default is saved, and main again at every launch, since `artifact.json` and `.oide/config.json` come from
   the repo. A source that no longer resolves (a deleted doc, a moved file) gives the agent no rules line and
-  the chip says why.
+  the panel says why in visible text, with Choose other rules…; a readable one's chip opens it.
 - **The contract.** At each launch of an artifact agent the supervisor asks `SettingsProvider.designRules`
   (main's `designRulesRef`, `services/design-rules.ts`) and passes it as `LaunchContext.designRules`;
   `artifactContract` then adds one line (`designRulesLine`): "Design rules: this design follows the project
@@ -936,7 +936,10 @@ Archived list or count), live ones at the top, each group newest first (`artifac
   `conversationVersions`), with **Compare** where the view has one (docs, designs, whiteboards; not boards):
   the open view's Compare from the version before its first write to its last (`conversationCompare`;
   a conversation that wrote v1 compares from v1);
-- **Delete** on an ended one: `agents.deletePermanently` (main asks natively).
+- **Delete** on an ended one ("Delete <title> permanently…"): `agents.deletePermanently`, which asks first
+  in a native dialog ("Delete this conversation permanently?": its transcript leaves oIDE and History, the
+  versions it wrote stay); a click never deletes on its own. Once deleted, a toast says so and focus stays
+  in the list.
 
 Keyboard: Up / Down / Home / End move between rows (the conversation shown has focus first), Enter opens
 one, Esc closes and returns focus to the button.

@@ -64,6 +64,8 @@ let designRules: unknown;
 let designRefusals: Array<{ index: number; reason: string }>;
 /** `artifacts.designAssets`: the design's blocks and images. */
 let designAssetsList: { blocks: unknown[]; images: Array<{ path: string; size: number }> };
+/** `agents.deletePermanently`'s answer: false when the person cancels main's native confirm. */
+let deleteConfirmed: boolean;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -135,7 +137,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'agents.getArchived':
       return archivedList.find((a) => a.id === i.agentId);
     case 'agents.deletePermanently':
-      return { deleted: true };
+      return { deleted: deleteConfirmed };
     case 'artifacts.previewUrl':
       return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${String(i.version)}/index.html` : `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
@@ -176,6 +178,7 @@ beforeEach(() => {
   designRules = undefined;
   designRefusals = [];
   designAssetsList = { blocks: [], images: [] };
+  deleteConfirmed = true;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -276,6 +279,39 @@ describe('Starting the artifact agent', () => {
     // The returned summary is the agent: the panel switches to it.
     expect(await within(panel()).findByRole('region', { name: 'Agent transcript' })).toBeTruthy();
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_agent_message', props: { kind: 'doc', feedback: 0, has_text: true } });
+  });
+
+  it('keeps a typed first message and its attachments when the user leaves and comes back (per artifact)', async () => {
+    const m = arts['a-doc']!.meta;
+    const first = render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    fireEvent.change(within(panel()).getByLabelText('Message a new agent for this artifact'), { target: { value: 'A long brief about retries' } });
+    // An image pasted into the composer (read in the renderer, no main call).
+    const file = new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47])], 'sketch.png', { type: 'image/png' });
+    fireEvent.paste(within(panel()).getByLabelText('Message a new agent for this artifact'), { clipboardData: { files: [file] } });
+    await waitFor(() => expect(within(panel()).getAllByRole('button', { name: 'Remove sketch.png' }).length).toBeGreaterThan(0));
+    first.unmount();
+
+    // Another artifact starts empty.
+    const other = render(<AgentPanel meta={arts['a-site']!.meta} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('');
+    other.unmount();
+
+    render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('A long brief about retries');
+    expect(within(panel()).getAllByRole('button', { name: 'Remove sketch.png' }).length).toBeGreaterThan(0);
+
+    // Sent: text and attachments are gone, also after coming back.
+    startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Start the agent' }));
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-doc', text: 'A long brief about retries' });
+    expect((calls('artifacts.startAgent')[0]!.attachments as unknown[]).length).toBe(1);
+    await within(panel()).findByRole('region', { name: 'Agent transcript' });
+    cleanup();
+    useAgents.setState({ byId: {}, order: [] });
+    render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('');
+    expect(within(panel()).queryAllByRole('button', { name: 'Remove sketch.png' })).toHaveLength(0);
   });
 
   it('asks which project to run under when main answers needs_project, then starts with it', async () => {
@@ -890,14 +926,28 @@ describe('History (the artifact\'s conversations)', () => {
     await waitFor(() => expect(within(within(viewer).getByRole('radiogroup', { name: 'Compare as' })).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true'));
   });
 
-  it('Delete on an ended row deletes it permanently (main asks natively)', async () => {
+  it('Delete on an ended row deletes it permanently once main confirms, and says so', async () => {
     setup();
     await open(/Retry design/);
     fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
     await rowsOf();
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary' }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary permanently…' }));
     await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
     await waitFor(async () => expect(await rowsOf()).toHaveLength(2));
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Deleted the conversation "Add a summary".');
+    expect(document.activeElement).toBe(within(panel()).getByRole('region', { name: 'Conversation history' }));
+  });
+
+  it('Delete keeps the conversation when the confirm is cancelled (one click never deletes)', async () => {
+    setup();
+    deleteConfirmed = false;
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const before = (await rowsOf()).length;
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary permanently…' }));
+    await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
+    expect(await rowsOf()).toHaveLength(before);
+    expect(useUi.getState().toasts).toEqual([]);
   });
 });
 
