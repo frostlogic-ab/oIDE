@@ -874,7 +874,9 @@ describe('baseBranchOf', () => {
  * no work is ever merged (`verified` never matches, so an open queue just ends the hold).
  */
 describe('LocalLandingService holds explain themselves', () => {
-  function stub(over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; push?: boolean } = {}) {
+  function stub(
+    over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean } = {},
+  ) {
     let now = 1_000_000;
     let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } };
     let agents: AgentSummary[] = [
@@ -914,7 +916,7 @@ describe('LocalLandingService holds explain themselves', () => {
         revert: async () => ({ sha: '', pushed: false }),
         ...over.git,
       },
-      reverify: async () => false,
+      reverify: over.reverify ?? (async () => false),
       gateActive: () => false,
       isChanged: () => false,
       emit: () => {},
@@ -1150,5 +1152,80 @@ describe('LocalLandingService holds explain themselves', () => {
     check = { ok: false, hold: 'main_behind' };
     await s.landing.evaluate();
     expect(ff).toEqual([H1, H2]);
+  });
+
+  /**
+   * The gate does not start again with main merged in (`reverify` says no while `gate` is false). Main merged into
+   * the branch moves its fingerprint off the verified one, as a real merge commit does; `branchHas` is true for
+   * the last main merged in.
+   */
+  function gateStub() {
+    let head = H1;
+    let mergedIn: string | undefined;
+    let gate = false;
+    const calls = { mergeMainIn: [] as string[], reverify: 0, merge: 0 };
+    const s = stub({
+      verified: async () => (mergedIn ? undefined : 'fp'),
+      reverify: async () => {
+        calls.reverify++;
+        return gate;
+      },
+      git: {
+        mainCheck: async () => ({ ok: true, head }),
+        mainHead: async () => head,
+        branchHas: async (_id, sha) => sha === mergedIn,
+        mergeMainIn: async (_id, _base, sha) => {
+          calls.mergeMainIn.push(sha);
+          mergedIn = sha;
+          return { ok: true, conflicts: [], merged: true };
+        },
+        mergeIntoMain: async () => {
+          calls.merge++;
+          return { ok: false, conflicts: [] };
+        },
+      },
+    });
+    return { ...s, calls, moveMain: (h: string) => void (head = h), gateStarts: () => void (gate = true), status: () => s.landing.status().projects[0] };
+  }
+
+  it('a gate that did not start again is asked again once main moves: main as it is now is merged in first', async () => {
+    const s = gateStub();
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1], reverify: 1, merge: 0 });
+    expect(s.notices).toEqual([]);
+    await s.landing.evaluate();
+    expect(s.calls.reverify).toBe(1);
+    // Other work landed: main moved, so the branch (with H1 in it) no longer has main. Merged in again, gate asked.
+    s.moveMain(H2);
+    s.gateStarts();
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 2, merge: 0 });
+    expect(s.tracked).toEqual(['retried']);
+    expect(s.status()?.current).toEqual({ agentId: 'a1', step: 'checking' });
+    // Never merged into main on a tree the gate has not seen.
+    expect(s.calls.merge).toBe(0);
+  });
+
+  it('a gate that never starts again is tried 3 times (main moving or not), then said once', async () => {
+    const s = gateStub();
+    await s.landing.evaluate();
+    // Main moves: the second try merges it in and asks the gate.
+    s.moveMain(H2);
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 2, merge: 0 });
+    // The backoff: main as it was, already in the branch, so only the gate is asked.
+    s.advance(16 * 60_000);
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 3, merge: 0 });
+    expect(s.tracked).toEqual(['retried', 'retried', 'failed']);
+    expect(s.notices).toEqual([
+      { level: 'warning', agentId: 'a1', message: 'oIDE tried 3 times to land Agent a1 and stopped: its checks did not start again with main merged in. Merge it from Review.' },
+    ]);
+    // Stopped: neither time nor main moving tries it again.
+    s.advance(60 * 60_000);
+    s.moveMain('3'.repeat(40));
+    await s.landing.evaluate();
+    expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 3, merge: 0 });
+    expect(s.notices).toHaveLength(1);
   });
 });

@@ -1442,7 +1442,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     skip waits) or after `RETRY_BACKOFF_MS` (15 minutes; the 60 s tick notices), at most `RETRY_MAX` (3) tries, the
     first included. A try that fails is only logged ("Landing will try again"); the third is said once: "oIDE tried
     3 times to land <title> and stopped: <last error>. Merge it from Review." A retry after the gate did not start
-    asks the gate again (main is already in the branch). Conflicts keep their own rule (above), Needs a person and
+    merges main as it is now into the branch when it moved since (else main is already there) and asks the gate
+    again; it never merges into main a tree the gate has not seen, and every way it ends counts a try or waits for
+    the gate. Conflicts keep their own rule (above), Needs a person and
     Won't do stay skipped until the work changes. In memory: a restart starts the count again.
 - **A hold says why** (2026-12-09). Verified work sat in In review for hours with nothing but a short status-bar
   phrase to say why. Now `localMainCheck` names the cause: with `main_dirty` the first 5 offending paths
@@ -1493,7 +1495,8 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
 - **Tests.** `services/local-landing.test.ts` (real repositories and a bare origin another clone pushes to: a main
   only behind is fast-forwarded, then the work merges and pushes with no click; diverged or an untracked file holds
   with no fast-forward; with a fake git: an `index.lock` merge is tried again after the backoff or once main moves,
-  three failures stop with one toast, conflicts are not retried, a fast-forward once per upstream sha; real repositories, the real GitService and verification gate,
+  three failures stop with one toast, conflicts are not retried, a gate that did not start again is asked again
+  with main as it is now merged in first and stops after three tries, a fast-forward once per upstream sha; real repositories, the real GitService and verification gate,
   checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
   failing check is a gate round and the queue moves on; nothing for another mode, needs-person, Won't do or
   changed work; holds, a repo board's own changes that do not hold, no checks; a refused push stops the queue; a pinned commit; Revert; conflicts sent to an Autopilot agent once per fingerprint while the queue moves on, the old toast when the hook says no or neither Autopilot nor Keep branches current, nothing sent with the gate off, and the full loop: the round is sent, the agent resolves and submits, the gate verifies it and the queue merges it with no click), `git.test.ts` (`mergeMainIntoBranch` sets `baseConflict` on a real conflict with the worktree unchanged; an add/add conflict kept both sets none), `settings.test.ts`,

@@ -598,10 +598,15 @@ export class LocalLandingService {
     const vfp = a.verification?.fingerprint;
     // Changed since verified: the gate's own re-verify looks at it; not this round.
     if (!fp || fp !== vfp) {
-      // A retry after the gate did not start again with main merged in: main is in the branch (so the worktree is
-      // no longer the verified one) and the gate has yet to look at it. Ask it again.
+      // A retry after the gate did not start again with main merged in: an earlier main is in the branch (so the
+      // worktree is no longer the verified one) and the gate has yet to look at it. Main as it is now is merged in
+      // (when it moved since) and the gate asked again; every way this ends counts a try or waits for the gate.
       const skip = this.skipped.get(a.id);
-      if (!fp && vfp && skip?.fp === vfp && skip.tries !== undefined && this.stillOn(projectId) && (await this.o.git.branchHas(a.id, head))) {
+      if (!fp && vfp && skip?.fp === vfp && skip.tries !== undefined && this.stillOn(projectId)) {
+        if (!(await this.o.git.branchHas(a.id, head))) {
+          const r = await this.updateBranch(projectId, a, base, head, vfp);
+          if (r !== 'current') return r;
+        }
         return this.recheck(projectId, a, base, vfp);
       }
       passed.add(a.id);
@@ -617,30 +622,41 @@ export class LocalLandingService {
     }
     if (!this.stillOn(projectId)) return 'wait';
     if (!(await this.o.git.branchHas(a.id, head))) {
-      this.current.set(projectId, { agentId: a.id, step: 'updating', fromFp: fp });
-      this.emitIfChanged();
-      const r = await this.o.git.mergeMainIn(a.id, base, head).catch((err: unknown) => ({ ok: false, conflicts: [] as string[], merged: false, error: errText(err) }));
-      if (!r.ok) {
-        this.current.delete(projectId);
-        if (!r.conflicts.length) {
-          // An error rather than conflicts (an index.lock, a file Windows held): tried again later.
-          this.skipToRetry(projectId, a, fp, `git could not merge ${base} into its branch: ${r.error ?? 'git gave no reason.'}`);
-          return 'next';
-        }
-        this.skipForGood(a.id, fp);
-        if (await this.sendConflicts(a, `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)})`)) return 'next';
-        this.o.track('conflicts', { gated: false });
-        this.o.notify({
-          level: 'warning',
-          message: `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)}), so oIDE did not merge it. Nothing was changed. Ask it to resolve the conflicts from Review.`,
-          agentId: a.id,
-        });
-        return 'next';
-      }
-      if (r.merged) return this.recheck(projectId, a, base, fp);
+      const r = await this.updateBranch(projectId, a, base, head, fp);
+      if (r !== 'current') return r;
       // Main was already in the branch after all: merge it.
     }
     return this.mergeIntoMain(projectId, a, base, head, push, fp, passed);
+  }
+
+  /**
+   * Merge main (`head`) into the agent's branch, then have the gate check that tree (`'wait'`). `'next'`: it did not
+   * merge (conflicts, or an error tried again later); `'current'`: main was already in the branch.
+   */
+  private async updateBranch(projectId: string, a: AgentSummary, base: string, head: string, fp: string): Promise<'wait' | 'next' | 'current'> {
+    this.current.set(projectId, { agentId: a.id, step: 'updating', fromFp: fp });
+    this.emitIfChanged();
+    const r = await this.o.git.mergeMainIn(a.id, base, head).catch((err: unknown) => ({ ok: false, conflicts: [] as string[], merged: false, error: errText(err) }));
+    if (!r.ok) {
+      this.current.delete(projectId);
+      if (!r.conflicts.length) {
+        // An error rather than conflicts (an index.lock, a file Windows held): tried again later.
+        this.skipToRetry(projectId, a, fp, `git could not merge ${base} into its branch: ${r.error ?? 'git gave no reason.'}`);
+        return 'next';
+      }
+      this.skipForGood(a.id, fp);
+      if (await this.sendConflicts(a, `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)})`)) return 'next';
+      this.o.track('conflicts', { gated: false });
+      this.o.notify({
+        level: 'warning',
+        message: `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)}), so oIDE did not merge it. Nothing was changed. Ask it to resolve the conflicts from Review.`,
+        agentId: a.id,
+      });
+      return 'next';
+    }
+    if (r.merged) return this.recheck(projectId, a, base, fp);
+    this.current.delete(projectId);
+    return 'current';
   }
 
   /** Main was merged into the branch: the gate runs again on that tree, and the queue waits for it. */
