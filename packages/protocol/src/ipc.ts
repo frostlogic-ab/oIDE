@@ -1350,6 +1350,8 @@ export const Events = {
     url: z.string().url().max(2000).regex(/^https:\/\//).optional(),
     /** A merge the local merge queue made: the toast offers Revert this merge (`landing.revert`). */
     revert: z.object({ mergeId: LocalMergeId }).optional(),
+    /** A landing hold on the main checkout: the toast offers Show changes (Source control on that project). */
+    showChanges: z.object({ projectId: Id }).optional(),
   }),
   /**
    * The user clicked a desktop notification about an artifact agent (needs permission, a question,
