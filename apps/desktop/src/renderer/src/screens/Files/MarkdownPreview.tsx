@@ -5,6 +5,7 @@
  */
 import { memo, useMemo, type MouseEvent, type Ref } from 'react';
 import { invokeOr, ipcErrorMessage } from '../../lib/bridge';
+import { copySwatchOnClick } from '../../lib/colourSwatches';
 import { renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { headingSlug, resolveMarkdownLink } from './markdownLinks';
@@ -26,6 +27,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({ source, path, onO
   const html = useMemo(() => renderMarkdown(source), [source]);
 
   const onClick = (e: MouseEvent<HTMLElement>) => {
+    if (copySwatchOnClick(e.target)) return;
     const a = (e.target as HTMLElement).closest('a');
     if (!a) return;
     e.preventDefault();

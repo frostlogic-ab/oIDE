@@ -31,6 +31,7 @@ import {
   type TelemetryEventName,
   type TelemetryEventProps,
 } from '@oide/protocol';
+import { cardFiles, foldPath, pickLeastOverlapping, type OverlapPick } from './card-files.js';
 import { AccountGovernor } from './governor.js';
 import { MAIN_FIX_GOAL } from './main-fix.js';
 
@@ -137,6 +138,11 @@ export interface AutopilotDeps {
     startFailed(projectId: string): void;
     status(projectId: string): MainFixStatus | undefined;
   };
+  /**
+   * The files a live agent changed against its base (`changedFiles` from `@oide/git`), for starting cards
+   * that touch different files first. Empty when it has no worktree; omitted: only the cards' named files count.
+   */
+  changedFiles?(agent: AgentSummary): Promise<string[]>;
   /** What Spawn starts with for this project and CLI: the default mode and model strategy. */
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
@@ -147,6 +153,8 @@ export interface AutopilotDeps {
   notify?(level: 'info' | 'warning', message: string, agentId?: string): void;
   track?<K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>): void;
   log?(message: string, detail?: unknown): void;
+  /** The debug log (why a card was passed over). */
+  debug?(message: string, detail?: unknown): void;
   /** An agent started on a card, with the time the person approved it: a flow moment (local only, never sent). */
   onStarted?(agentId: string, boardId: string, cardId: string, approvedAt: number | undefined): void;
   now?(): number;
@@ -184,6 +192,8 @@ const RANK: Record<PermissionMode, number> = { plan: 0, default: 1, acceptEdits:
 /** Gate states that are still oIDE's work, not the person's (ADR 0036). */
 const GATE_BUSY = new Set(['checking', 'reviewing', 'fixing']);
 const WORKING = new Set(['queued', 'starting', 'running']);
+/** Agents whose work no longer competes for files (merged, or stopped for good). */
+const ENDED = new Set(['done', 'stopped']);
 
 /**
  * An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a
@@ -209,20 +219,25 @@ function dayStart(now: number): number {
 }
 
 /**
- * Queue cards in start order: by the board's select named Priority (P0 first; `P<n>` names by
- * number, other names in the property's option order; cards without one last), then column position.
+ * A queue card's priority rank on this board: by the board's select named Priority (P0 first; `P<n>`
+ * names by number, other names in the property's option order; cards without one last).
  */
-export function orderQueue(board: KanbanBoard, cards: readonly BoardCard[]): BoardCard[] {
+export function priorityRank(board: KanbanBoard): (card: BoardCard) => number {
   const prop = board.properties.find((p) => p.type === 'select' && p.name.trim().toLowerCase() === 'priority');
   const opts = prop?.options ?? [];
   const numeric = opts.length > 0 && opts.every((o) => /^p\d+$/i.test(o.name.trim()));
-  const rankOf = (c: BoardCard): number => {
+  return (c) => {
     if (!prop) return 0;
     const v = c.props[prop.id];
     const i = typeof v === 'string' ? opts.findIndex((o) => o.id === v) : -1;
     if (i < 0) return Number.MAX_SAFE_INTEGER;
     return numeric ? Number(opts[i]!.name.trim().slice(1)) : i;
   };
+}
+
+/** Queue cards in start order: by priority (`priorityRank`), then column position. */
+export function orderQueue(board: KanbanBoard, cards: readonly BoardCard[]): BoardCard[] {
+  const rankOf = priorityRank(board);
   const pos = new Map(board.cards.map((c, i) => [c.id, i]));
   return [...cards].sort((a, b) => rankOf(a) - rankOf(b) || (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
 }
@@ -652,11 +667,55 @@ export class AutopilotService {
     }
   }
 
-  /** Start an agent for the board's first eligible card. True when one started. */
+  /**
+   * Cards that touch different files first (autopilot.md): among the eligible cards of the first card's
+   * priority, the first whose named files do not touch what running work on the project names (the
+   * bodies of cards with a live agent) or changed (those agents' worktrees). Undefined: start the first.
+   */
+  private async leastOverlapping(ev: BoardEval): Promise<OverlapPick<BoardCard> | undefined> {
+    const { meta, board } = ev;
+    const first = ev.eligible[0];
+    const second = ev.eligible[1];
+    // The fixer of a failing main always goes first; one card, or a lower priority next, has no choice.
+    if (!board || !meta.projectId || !first || !second || ev.fixer === first.id) return undefined;
+    const rank = priorityRank(board);
+    if (rank(second) !== rank(first)) return undefined;
+    const live = this.d.agents().filter((a) => a.projectId === meta.projectId && !ENDED.has(a.status));
+    if (!live.length) return undefined;
+    const liveIds = new Set(live.map((a) => a.id));
+    const liveCards = new Set(live.flatMap((a) => {
+      const m = this.d.spec(a.id)?.autopilot;
+      return m?.boardId === meta.id ? [m.cardId] : [];
+    }));
+    const busy = new Set<string>();
+    for (const c of board.cards) {
+      if (liveCards.has(c.id) || c.agents.some((id) => liveIds.has(id))) for (const f of cardFiles(c.body)) busy.add(f);
+    }
+    if (this.d.changedFiles) {
+      const changed = await Promise.all(live.map((a) => this.d.changedFiles!(a).catch(() => [] as string[])));
+      for (const files of changed) for (const f of files.slice(0, 5000)) busy.add(foldPath(f));
+    }
+    const filesOf = new Map(ev.eligible.map((c) => [c.id, cardFiles(c.body)]));
+    return pickLeastOverlapping(ev.eligible, { rank, files: (c) => filesOf.get(c.id) ?? [], busy: [...busy] });
+  }
+
+  /** Start an agent for the board's first eligible card (cards that touch different files first). True when one started. */
   private async startNext(ev: BoardEval): Promise<boolean> {
     const { meta, board } = ev;
-    const card = ev.eligible[0];
-    if (!board || !card || !meta.projectId) return false;
+    if (!board || !ev.eligible[0] || !meta.projectId) return false;
+    const choice = await this.leastOverlapping(ev).catch((err: unknown) => {
+      this.d.log?.('autopilot: could not compare the cards with running work', err);
+      return undefined;
+    });
+    const card = choice?.pick ?? ev.eligible[0];
+    if (choice?.reordered) {
+      // The status keeps its usual text; the debug log says why.
+      this.d.debug?.('autopilot: passed over cards that name files running work touches', {
+        board: meta.id,
+        started: card.id,
+        passed: choice.passed.map((p) => ({ card: p.card.id, files: p.files.slice(0, 20) })),
+      });
+    }
     const projectId = meta.projectId;
     if (!this.d.project(projectId)?.trusted) return false;
     const plan = await this.startPlan(projectId);
@@ -726,7 +785,7 @@ export class AutopilotService {
       return false;
     }
     if (isFix) this.d.mainFix!.started(projectId, agent);
-    this.d.track?.('autopilot_start', { outcome: 'started' });
+    this.d.track?.('autopilot_start', { outcome: 'started', reordered: !!choice?.reordered });
     // Flow (Usage › Flow): the card it started on and when the person approved it (the approval is spent now).
     try {
       this.d.onStarted?.(agent.id, meta.id, card.id, ev.approvedAt?.[card.id]);
