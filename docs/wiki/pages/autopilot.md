@@ -116,34 +116,54 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
 | Slot | `no_slot` | `supervisor.runningCount(account) < maxRunning`, no agent queued on the account (artifact agents count for neither: ADR 0017 amendment 2026-12-07), and one start per account per minute (`AUTOPILOT_PACE_MS`) |
 
-The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
-sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
+The account lines (rate limit, signed in, usage ceiling, slot and pace) apply to each member of the account pool
+below; the board is the queue: Autopilot never adds a second queue in the supervisor.
 
-### Account pool (setting and picker; not wired yet)
+### Which account a start uses
+<a id="account-pool-setting-and-picker-not-wired-yet"></a>
 
-`agents.autopilot.pool` and `agents.autopilot.pick` (local settings only) store which agent CLIs and
-Claude Code accounts Autopilot may start on and how it chooses. A person sets them in the readiness panel's
-**Accounts** station ([Setup](#setup-readiness)) or in Settings › Agents › Autopilot › Accounts Autopilot uses
-(one shared picker). `AutopilotService` does not read them yet (a separate card wires them in), so Autopilot
-still starts on Spawn's default above.
+`agents.autopilot.pool` and `agents.autopilot.pick` (local settings only) say which agent CLIs and Claude Code
+accounts Autopilot may start on and how it chooses one for each start (ADR 0039 amendment 2026-12-09). A person
+sets them in the readiness panel's **Accounts** station ([Setup](#setup-readiness)) or in Settings › Agents ›
+Autopilot › Accounts Autopilot uses (one shared picker).
 
 - `pool`: optional list of `{ provider, account? }` (`account` only for Claude Code: `default` or `acc-…`;
   Codex and Antigravity have one sign-in each), unique, at most `AUTOPILOT_POOL_MAX` (every Claude Code
-  account plus Codex and Antigravity). `pick`: `spawn_default` (default: the pool is ignored, today's
-  behaviour), `round_robin` or `least_usage`.
-- `packages/protocol/src/autopilot-pool.ts` is the pure picker. `poolMembers(settings, found)` is the
-  effective pool: members whose account was removed from `settings.accounts`, or whose CLI was not found,
-  are dropped; with none left (or no pool, or `spawn_default`) it is Spawn's default member
-  (`spawnDefaultMember`, the same rule as `AutopilotService.accountKey()`).
-- `chooseAccount({ members, pick, verdicts, usage, tokensToday, lastPicked })`, keyed by
-  `poolMemberKey` (`claude:default`, `claude:acc-…`, `codex`, `antigravity`; `poolMemberAccount` gives the
-  governor's `accountKeyOf` key). **Round robin**: the first member after `lastPicked`, in pool order and
-  wrapping, whose governor verdict does not hold. **Least usage**: of the members not held, the lowest
-  tightest-window share; a Claude Code account or Codex with no window counts as 0, Antigravity (never
-  reports usage) after every other member; ties go to fewer `tokensToday`, then pool order.
-- When every member holds it reports one hold for the pool, the first any member has of `no_slot`,
-  `rate_limited`, `usage_ceiling` (with the lowest usage of the members at the ceiling), `signed_out`,
-  and the earliest `retryAt` of any member.
+  account plus Codex and Antigravity). `pick`: `spawn_default` (default: the pool is ignored, and Autopilot
+  starts on the CLI and account Spawn would preselect: Claude Code's `spawnDefaultAccount`, Codex or
+  Antigravity when that is Spawn's default CLI and found), `round_robin` or `least_usage`.
+- **The effective pool** (`poolMembers(settings, found)` in `packages/protocol/src/autopilot-pool.ts`, with
+  `agyFound()` and `codexFound()`, which is false while Codex says it is signed out): members whose account was
+  removed from `settings.accounts`, or whose CLI was not found, are dropped; with none left (or no pool, or
+  `spawn_default`) it is Spawn's default member (`spawnDefaultMember`).
+- **Each evaluation** (`AutopilotService.chooseMember`) runs the governor's lines for every member
+  (`governor.check(poolMemberAccount(m), m.provider, now)`) plus Autopilot's pace on that member's account
+  (`lastStart[account]`), then `chooseAccount` picks among the members that do not hold:
+  **round robin** takes the first member after `lastPicked` (pool order, wrapping); **least usage** takes the
+  lowest tightest-window share (Claude Code: `tightestWindow` of `accounts()`; Codex: `codexUtilization`; a
+  member with no window counts as 0; Antigravity reports none and goes after every other member), ties to fewer
+  `tokensToday`, then pool order. The start then uses that member's CLI, account (`accountId` only for a
+  Claude Code account other than `default`; none for Codex or Antigravity) and Spawn's mode and model for that
+  CLI (`defaults(projectId, provider)`, capped at Auto).
+- **A held member is skipped** while another starts: a rate-limited, signed-out, at-the-ceiling or full
+  account no longer holds the board. The board holds only when **every member holds**, with one reason for
+  the pool: the first any member has of `no_slot`, `rate_limited`, `usage_ceiling` (with the lowest usage
+  of the members at the ceiling), `signed_out`; it wakes at the earliest end of any member's hold.
+- **The round-robin cursor** `lastPicked` (the member's `poolMemberKey`: `claude:default`, `claude:acc-…`,
+  `codex`, `antigravity`) is saved in Autopilot's state with `lastStart`, when a start is counted and before the
+  spawn, so it survives a restart and a failed start does not retry the same member at once. Still one start
+  per evaluation, and the boards take turns as below.
+- **What the person sees.** With a pool (`pick` not `spawn_default`), `AutopilotBoardStatus.nextAccount`
+  (`{ provider, label }`, a Claude Code account's label or the CLI's name, at most 40 characters) names the
+  member the next start would use: the board's Autopilot bar and the status bar's popover read "Next: <card> ·
+  starting on Work (Claude Code)" (or "on Codex"). With more than one member, `poolSize` is set and an account
+  hold reads as the whole pool's: "Holding: every account Autopilot may use is at the usage ceiling (80%)",
+  "Next: <card> · waiting for a free slot on any account Autopilot may use"; its tooltip adds "None of the 2
+  CLIs and accounts Autopilot may use can start now". The first switch-on dialog lists the members and the
+  pick when there is more than one.
+- **Schedules** do not use the pool: each run starts on the CLI and account saved in its spec (Spawn's
+  default when the schedule was made, [schedules › The governor](schedules.md#the-governor)). The pool is
+  Autopilot's only.
 
 **Several boards** share the slots, the pace and Max running, and take turns (round robin): of the
 boards with a card that may start, the one start of an evaluation goes to a fixer of a failing main
@@ -550,7 +570,7 @@ jobs that produced no result are simply not reported as failures.
 
 ## Telemetry
 
-`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered? }` (a hold once
+`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered?, pick?, pool? }` (`pick` and `pool` [1, 2, 3+]: how a start picks its account and from how many, [above](#which-account-a-start-uses), never which; a hold once
 per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
 files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
@@ -627,11 +647,14 @@ whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (n
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
 Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
-pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry);
-the Accounts station's states in `readiness.test.ts`; the inline picker in `Board.test.tsx` (two accounts and
-Least usage save the pool, the last member can't be unchecked, a removed account reads Missing) and in
-`Settings.test.tsx` (the same picker, a change from elsewhere showing at once); `pool_saved` in
-`observers.test.ts`.
+pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry). The pool in `autopilot.test.ts`: round robin over two Claude Code
+accounts with Max running 1 (A then B, `accountId` absent for `default`), alternating with the pace, the cursor
+after a restart, least usage, a rate-limited and a signed-out member skipped, the whole pool holding (reason in
+the picker's order), a Codex member, `nextAccount`, the switch-on dialog; `Board.test.tsx` the lines.
+The Accounts station's states in `readiness.test.ts`; the inline picker in `Board.test.tsx` (two accounts and
+Least usage save the pool, the last member can't be unchecked, a removed account reads Missing and Use Spawn's
+default clears it) and in `Settings.test.tsx` (the same picker, a change from elsewhere showing at once, a pool
+reduced to one showing its saved strategy); `pool_saved` in `observers.test.ts`.
 Fix main on its own: the `Fix main on its own` cases in `autopilot.test.ts` (one card at the top of the queue, started
 past the hold while the others wait, past the daily cap and review limit but not Pause, an edited or forged card,
 the setting off, a failing fixer and no second one, landing and the next card, waiting for a person, main passing

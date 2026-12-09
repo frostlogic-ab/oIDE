@@ -130,6 +130,25 @@ describe('StatusBar', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('with an account pool the popover names the account of the next start, and a hold of the whole pool', () => {
+    useProjects.setState({ list: projects.slice(0, 2), loaded: true });
+    const b = (id: string, projectId: string, extra: object = {}) => ({ boardId: id, title: `Board ${id}`, projectId, enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, poolSize: 2, ...extra });
+    useAutopilot.setState({
+      paused: false,
+      boards: {
+        a: b('a', 'oide', { next: 'c1', nextTitle: 'Fix the parser', nextAccount: { provider: 'claude', label: 'Work' } }),
+        c: b('c', 'billing-api', { holding: 'usage_ceiling' as const, usage: 0.84, next: 'c9', nextTitle: 'Retry webhooks' }),
+      },
+    });
+    render(<StatusBar />);
+    fireEvent.click(screen.getByTestId('autopilot-status'));
+    const rows = within(screen.getByRole('dialog')).getAllByTestId('autopilot-board');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Board c0 running · 1 queuedHolding: every account Autopilot may use is at the usage ceiling (80%)',
+      'Board a0 running · 1 queuedNext: Fix the parser · starting on Work (Claude Code)',
+    ]);
+  });
+
   it('one held project among two: the bar names the project; paused says paused', () => {
     useProjects.setState({ list: projects.slice(0, 2), loaded: true });
     const held = { boardId: 'a', title: 'Backlog', projectId: 'oide', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Test' };

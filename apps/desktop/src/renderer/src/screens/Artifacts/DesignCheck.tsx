@@ -4,7 +4,9 @@
  * artifact-preview.ts): text contrast, images without alt, controls without an accessible name, tap
  * targets under 24×24 px and horizontal overflow, at most 100 findings. The list sits over the
  * preview; a row outlines its element in the frame (`oide-highlight`), and Add to feedback turns it
- * into a pin in the Feedback tray, so Send N to agent sends it like any comment.
+ * into a pin in the Feedback tray, so Send N to agent sends it like any comment. Esc closes the list
+ * (its own keymap scope, above the Viewer's, so Esc never leaves the artifact while it is open);
+ * Check again runs the checks once more (after a timeout it reloads the preview first).
  *
  * The result is untrusted (the page can post anything): it counts only from the frame's window, for
  * the check that is pending, when it parses with `PreviewPickerMessage`; the words of each finding
@@ -13,6 +15,7 @@
 import type { ReactNode } from 'react';
 import type { DesignCheckFinding, DesignCheckRule, PreviewCheckResult } from '@oide/protocol';
 import { Button } from '@oide/ui';
+import { useKeymapScope } from '../../lib/useKeymap';
 import { CHECK_RULE_LABEL, findingCounts, findingDetail } from './model';
 
 const svg = (children: ReactNode, size = 14) => (
@@ -102,6 +105,8 @@ export interface CheckFindingsProps {
   added: ReadonlySet<number>;
   onHighlight: (selector: string | null) => void;
   onAdd: (indexes: readonly number[]) => void;
+  /** Check again (after a timeout, the preview reloads first). */
+  onRecheck?: () => void;
   onClose: () => void;
 }
 
@@ -113,7 +118,9 @@ function summary(result: PreviewCheckResult): string {
 }
 
 /** The findings list over the preview. */
-export function CheckFindings({ state, added, onHighlight, onAdd, onClose }: CheckFindingsProps) {
+export function CheckFindings({ state, added, onHighlight, onAdd, onRecheck, onClose }: CheckFindingsProps) {
+  // Esc closes the list first: without this it falls through to the Viewer's view.back and leaves the artifact.
+  useKeymapScope('artifact-design-check', { 'view.back': () => onClose() });
   const findings: readonly DesignCheckFinding[] = state.status === 'done' ? state.result.findings : [];
   const counts = findingCounts(findings);
   const open = findings.map((_f, i) => i).filter((i) => !added.has(i));
@@ -131,13 +138,25 @@ export function CheckFindings({ state, added, onHighlight, onAdd, onClose }: Che
             Add all
           </Button>
         )}
+        {onRecheck && state.status === 'done' && (
+          <Button size={28} variant="ghost" onClick={onRecheck} title="Run the checks again on the preview as it is now">
+            Check again
+          </Button>
+        )}
         <button type="button" aria-label="Close design check" title="Close" onClick={onClose} className="h-7 w-7 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
           {svg(<path d="M6 6l12 12M18 6L6 18" />)}
         </button>
       </header>
       <p className="px-3 py-2 text-ink-2" aria-live="polite">
-        {state.status === 'running' ? 'Checking the preview…' : state.status === 'timeout' ? 'The preview did not answer. Reload it and check again.' : summary(state.result)}
+        {state.status === 'running' ? 'Checking the preview…' : state.status === 'timeout' ? 'The preview did not answer.' : summary(state.result)}
       </p>
+      {state.status === 'timeout' && onRecheck && (
+        <div className="px-3 pb-2">
+          <Button size={28} variant="outline" onClick={onRecheck} title="Reload the preview and run the checks again">
+            Reload and check again
+          </Button>
+        </div>
+      )}
       {findings.length > 0 && (
         <>
           <p className="px-3 pb-2 flex flex-wrap gap-x-3 gap-y-1 text-ink-3 text-[11.5px]">

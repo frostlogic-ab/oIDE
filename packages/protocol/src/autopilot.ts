@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
 
 /**
  * Autopilot dispatch (ADR 0039): with Autopilot on for a board (on this machine only), oIDE starts an
@@ -27,6 +28,25 @@ export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 export const AUTOPILOT_RATE_LIMIT_MARGIN_MS = 2 * 60_000;
 /** At most one Autopilot start per account per this many ms. */
 export const AUTOPILOT_PACE_MS = 60_000;
+/** The longest account label `nextAccount` carries (an account's own label is at most 40 too). */
+export const AUTOPILOT_ACCOUNT_LABEL_MAX = 40;
+
+/**
+ * The pool member the next Autopilot start would use (autopilot.md › Which account a start uses): its CLI and
+ * its name (a Claude Code account's label; Codex or Antigravity for those). Shown on this machine only, never sent.
+ */
+export const AutopilotNextAccount = z.object({
+  provider: AgentProvider,
+  label: z.string().min(1).max(AUTOPILOT_ACCOUNT_LABEL_MAX),
+});
+export type AutopilotNextAccount = z.infer<typeof AutopilotNextAccount>;
+
+/** "Work (Claude Code)", "Codex", "Antigravity". */
+export function autopilotAccountText(a: AutopilotNextAccount): string {
+  const cli = AGENT_PROVIDER_LABELS[a.provider];
+  return a.provider === 'claude' && a.label !== cli ? `${a.label} (${cli})` : a.label;
+}
+
 /** The safety-net evaluation interval (ms); every other evaluation is event-driven. */
 export const AUTOPILOT_TICK_MS = 60_000;
 
@@ -94,6 +114,16 @@ export const AutopilotBoardStatus = z.object({
   next: z.string().max(64).optional(),
   /** That card's title, for the status bar's popover ("Next: <title> · starting"). */
   nextTitle: z.string().max(200).optional(),
+  /**
+   * The account the next start would use, when Autopilot picks from a pool (`agents.autopilot.pick` is not
+   * `spawn_default`) and some member may start: "Next: <card> · starting on Work (Claude Code)".
+   */
+  nextAccount: AutopilotNextAccount.optional(),
+  /**
+   * How many CLIs and accounts Autopilot may use, when more than one: an account hold (`no_slot`,
+   * `rate_limited`, `usage_ceiling`, `signed_out`) then means every one of them holds.
+   */
+  poolSize: z.number().int().min(2).max(64).optional(),
   /** The name of the board's queue column ("Nothing to start: approve cards into <name>"). */
   queueName: z.string().max(200).optional(),
   /** Why nothing starts right now (unset while a start can go ahead). */
@@ -163,8 +193,27 @@ export const MainCheckOutcome = z.object({
 });
 export type MainCheckOutcome = z.infer<typeof MainCheckOutcome>;
 
-/** What the board header says about a hold, in plain words. */
-export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string } = {}): string {
+/** The holds that come from the account lines (the governor's, plus Autopilot's pace). */
+const ACCOUNT_HOLDS: ReadonlySet<AutopilotHoldReason> = new Set(['no_slot', 'rate_limited', 'usage_ceiling', 'signed_out']);
+
+/**
+ * What the board header says about a hold, in plain words. With `pool` (more than one CLI or account Autopilot
+ * may use), an account hold says it is the whole pool: the pool reports the first hold any member has, in the
+ * order no slot, rate limit, usage ceiling, signed out (`chooseAccount`).
+ */
+export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string; pool?: number } = {}): string {
+  if ((opts.pool ?? 0) > 1 && ACCOUNT_HOLDS.has(reason)) {
+    switch (reason) {
+      case 'no_slot':
+        return 'waiting for a free slot on any account Autopilot may use';
+      case 'rate_limited':
+        return 'every account Autopilot may use is rate-limited or held';
+      case 'usage_ceiling':
+        return `every account Autopilot may use is at the usage ceiling (${Math.round((opts.usageCeiling ?? 0.8) * 100)}%)`;
+      default:
+        return 'every account Autopilot may use is signed out';
+    }
+  }
   switch (reason) {
     case 'no_slot':
       return 'waiting for a free slot';

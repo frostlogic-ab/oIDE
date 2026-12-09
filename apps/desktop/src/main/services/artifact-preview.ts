@@ -110,7 +110,9 @@ export const NET_SOURCE = String.raw`(function () {
  * - `{ type: 'oide-pick-mode', on: true }` (Comment): it outlines the element under the pointer,
  *   swallows the click and posts `oide-picked` (a CSS selector, tag, the start of its text, the page,
  *   its box) to the parent; Esc posts `oide-pick-cancel`. `{ type: 'oide-pins', pins }` draws numbered
- *   markers on the elements already commented.
+ *   markers on the elements already commented. A click on a marker's number posts `oide-pin-clicked`
+ *   (its number); once the page has settled (load and 300 ms) each drawing posts `oide-pins-placed`
+ *   with the numbers whose selector found no element on this page (the tray flags them).
  * - `{ type: 'oide-select-mode', on: true }` (Select): hover outlines, a click selects (accent box and
  *   a "320 × 48" label under it) and posts `oide-selected` (selector, tag, text, box, box model, a
  *   subset of the computed style as bounded strings, the ancestor path, where it can step to). Enter /
@@ -177,7 +179,8 @@ export const NET_SOURCE = String.raw`(function () {
  *   and numbers such as the contrast ratio or the box size; never free text of its own):
  *   text contrast below 4.5:1 (3:1 for large text) from computed colours, `<img>` without `alt`,
  *   controls without an accessible name, controls under 24×24 px, and elements reaching past the
- *   right edge of the page. `{ type: 'oide-highlight', selector }` outlines one element (null clears).
+ *   right edge of the page. `{ type: 'oide-highlight', selector }` outlines one element and scrolls it
+ *   into view (null clears; a selector that finds nothing before the page settles is tried again then).
  * It reads only the page's own DOM, makes no requests (the artifact CSP blocks them anyway) and posts
  * only to the parent, which treats every message as untrusted (PreviewPickerMessage in @oide/protocol).
  */
@@ -589,19 +592,33 @@ export const PICKER_SOURCE = String.raw`(function () {
     measuring = null;
     post({ type: 'oide-measure-end' });
   }
+  // The page has settled (load, then a moment for a React design to render): only then is a pin whose
+  // selector finds nothing reported as lost (oide-pins-placed), never while the page is still building.
+  var settled = false;
   function drawPins() {
     marks.forEach(function (m) { if (m.box.parentNode) m.box.parentNode.removeChild(m.box); if (m.badge.parentNode) m.badge.parentNode.removeChild(m.badge); });
     marks = [];
+    var missing = [];
     pins.forEach(function (p) {
       var el = null;
       try { el = document.querySelector(p.selector); } catch (e) { el = null; }
-      if (!el) return;
+      if (!el) { missing.push(p.n); return; }
       var box = layer('border:2px dashed #F2C078;border-radius:4px;');
-      var badge = layer('min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#F2C078;color:#0E1013;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center;');
+      // The badge takes clicks (the only picker layer that does): a click opens its comment in the tray.
+      var badge = layer('min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#F2C078;color:#0E1013;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center;pointer-events:auto;cursor:pointer;');
       badge.textContent = String(p.n);
+      badge.title = 'Comment ' + p.n;
+      var n = p.n;
+      badge.addEventListener('mousedown', function (e) { e.preventDefault(); e.stopPropagation(); }, false);
+      badge.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        post({ type: 'oide-pin-clicked', n: n, page: page() });
+      }, false);
       marks.push({ el: el, box: box, badge: badge });
     });
     reposition();
+    if (settled) post({ type: 'oide-pins-placed', page: page(), missing: missing });
   }
   function reposition() {
     drawSelection();
@@ -776,10 +793,14 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
   var flash = null;
   var flashEl = null;
+  // A selector asked for before the page settled that found nothing yet (a React design still
+  // rendering): tried once more when it settles.
+  var flashLater = null;
   function highlight(sel) {
     flashEl = null;
+    flashLater = null;
     if (typeof sel === 'string' && sel.length <= 500) { try { flashEl = document.querySelector(sel); } catch (e) { flashEl = null; } }
-    if (!flashEl) { if (flash) flash.style.display = 'none'; return; }
+    if (!flashEl) { if (flash) flash.style.display = 'none'; if (!settled && typeof sel === 'string' && sel.length <= 500) flashLater = sel; return; }
     if (!flash) flash = layer('border:2px solid #7AA2F7;border-radius:4px;background:rgba(122,162,247,0.18);box-shadow:0 0 0 4px rgba(122,162,247,0.25);');
     try { flashEl.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) { /* old engine */ }
     place(flash, flashEl, 3);
@@ -1808,7 +1829,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     else if (d.type === 'oide-select-clear') { if (selOn && selected) clearSelection(); }
     else if (d.type === 'oide-select-nav' && typeof d.to === 'string') go(d.to, typeof d.levels === 'number' && isFinite(d.levels) ? Math.max(0, Math.min(50, Math.floor(d.levels))) : 0);
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
-      pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number'; }).slice(0, 100);
+      pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number' && p.n >= 1 && p.n <= 1e6 && Math.floor(p.n) === p.n; }).slice(0, 100);
       drawPins();
     } else if (d.type === 'oide-check') {
       var id = typeof d.id === 'number' && d.id >= 0 && d.id < 1e9 ? Math.floor(d.id) : 0;
@@ -1928,7 +1949,13 @@ export const PICKER_SOURCE = String.raw`(function () {
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
   // React designs render after load: draw the pins again once the page has settled.
-  window.addEventListener('load', function () { setTimeout(drawPins, 300); });
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      settled = true;
+      drawPins();
+      if (flashLater) highlight(flashLater);
+    }, 300);
+  });
   post({ type: 'oide-picker-ready', page: page(), map: map });
 })();
 `;
