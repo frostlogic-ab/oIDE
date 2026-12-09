@@ -3,6 +3,7 @@ import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionM
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
+import { AutopilotPick, AutopilotPool } from './autopilot-pool.js';
 import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js';
 
 export const Technique = z.object({
@@ -468,6 +469,13 @@ export const Settings = z.object({
      * `fixMain`, per project id (on for every project not listed: it matters only for projects with a board
      * that has Autopilot on): when main fails a declared check, oIDE adds a fixer card to the Autopilot board
      * and starts it despite the hold (ADR 0037 and ADR 0039 amendments 2026-12-07). `false` turns it off.
+     *
+     * Account pool (`autopilot-pool.ts`): `pool` lists the agent CLIs and Claude Code accounts Autopilot may
+     * start agents on (`{ provider, account? }`, `account` only for Claude Code; unique, in order), and `pick`
+     * how it chooses one per start: `spawn_default` (the default) ignores the pool and uses Spawn's default
+     * CLI and account, as before; `round_robin` the next member after the last one used that the governor does
+     * not hold; `least_usage` the member whose tightest plan window is the least used. Members whose account
+     * was removed or whose CLI is not found are skipped; with none left (or no pool) Spawn's default is used.
      */
     autopilot: z
       .object({
@@ -479,8 +487,10 @@ export const Settings = z.object({
         maxHours: z.number().min(0.25).max(72).default(3),
         budgetHandStarted: z.boolean().default(false),
         fixMain: z.record(Id, z.boolean()).default({}),
+        pool: AutopilotPool.optional(),
+        pick: AutopilotPick.default('spawn_default'),
       })
-      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {} }),
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default' }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

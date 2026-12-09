@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LOCAL_LANDING_HOLDS } from './local-landing.js';
 import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind } from './artifacts.js';
 import { BoardPlanSource } from './board-plan.js';
@@ -276,6 +277,8 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.maxHours',
   'agents.autopilot.budgetHandStarted',
   'agents.autopilot.fixMain',
+  'agents.autopilot.pool',
+  'agents.autopilot.pick',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
@@ -715,11 +718,15 @@ export const TELEMETRY_EVENTS = {
   local_landing: def({
     from: 'main',
     question:
-      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, and how often does a person revert a merge?',
+      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, and how often does the queue hold (why, and with how much Verified work waiting)?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted', 'held']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
+      /** `held` only (once per hold, when it starts): why the project's queue holds. */
+      reason: z.enum(LOCAL_LANDING_HOLDS).optional(),
+      /** `held` only: how many Verified agents wait in the project's queue. */
+      queued: CountBucket.optional(),
     }),
   }),
   checks_run: def({
@@ -1155,6 +1162,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people check designs at phone and tablet widths, and which Preview size do they pick (Fit, Desktop 1440, Tablet 768, Mobile 390)?',
     props: z.object({ size: z.enum(['fit', 'desktop', 'tablet', 'mobile']) }),
   }),
+  doc_outline_jump: def({
+    from: 'renderer',
+    question: "Do people move around long doc artifacts with the Preview's Outline, and how long are the docs they use it on (their number of headings)?",
+    props: z.object({ headings: CountBucket }),
+  }),
   artifact_compare_opened: def({
     from: 'renderer',
     question:
@@ -1271,8 +1283,8 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, and how often does planning start alongside the board's live conversations (`alongside`: how many were live)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`)?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket, alongside: CountBucket, design_changes: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',
