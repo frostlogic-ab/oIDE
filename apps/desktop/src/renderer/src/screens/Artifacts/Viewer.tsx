@@ -61,7 +61,7 @@ import { designExportItems, downloadExport, exportDoneMessage, previewExportSize
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { hasDesignEdits, hasVariableEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
-import { assetsOf, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
+import { assetsOf, effectiveEdits, refusedLabel, sectionCounts, splitEdits, toDesignEdits, type InsertWhat, type PendingEdit } from './designEdits';
 import { discardDesignDrafts, saveVariableEdits } from './designDrafts';
 import { keepDesignEdits, type SourceAt } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
@@ -272,7 +272,8 @@ export function Viewer({
   const restores = useArtifactDrafts((s) => s.restores[meta.id] ?? 0);
   useEffect(() => {
     const d = useArtifactDrafts.getState().design[meta.id];
-    if (d && d.steps.some((st) => st.edits.some((e) => e.writable)) && d.baseVersion < meta.version) {
+    // Only edits Save would still write: steps whose every change was reset leave nothing to keep.
+    if (d && effectiveEdits(d.steps).some((e) => e.writable) && d.baseVersion < meta.version) {
       setConflict((c) => c ?? { version: meta.version, content: detail.content, author: authorOf(meta.version) });
     }
     // On open, and after each Undo discard.

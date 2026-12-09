@@ -95,6 +95,8 @@ export interface DesignEditingOptions {
   multi?: { readonly current: PreviewMultiSelected | null };
   /** The saved entry page's text, to name the line of an HTML element (`index.html:14`). */
   entryText?: string;
+  /** The entry page has unsaved edits in Code: its place in the saved file may not be where Code shows it. */
+  entryDirty?: boolean;
   /** Show in Code: open Code on the element's file at its place. */
   onShowInCode?: (at: SourceAt) => void;
   /** Give the frame the keyboard focus (Edit text: the frame's text editing takes it from there). */
@@ -151,7 +153,7 @@ export function keepDesignEdits(artifactId: string, keep: (e: PendingEdit) => bo
   store.setDesign(artifactId, { baseVersion: baseVersion ?? cur.baseVersion, steps: prune(cur.steps), redo: prune(cur.redo) });
 }
 
-export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage, multi, entryText, onShowInCode, focusFrame }: DesignEditingOptions) {
+export function useDesignEditing({ meta, savedVersion, selection, page, map, blocked: outside, styles, post, onSave, saving = false, reload, readImage, multi, entryText, entryDirty, onShowInCode, focusFrame }: DesignEditingOptions) {
   const draft = useArtifactDrafts((s) => s.design[meta.id]);
   const steps = draft?.steps;
   const split = useMemo(() => (steps ? splitEdits(steps) : { save: EMPTY, ask: EMPTY }), [steps]);
@@ -659,6 +661,8 @@ export function useDesignEditing({ meta, savedVersion, selection, page, map, blo
               },
             }
           : {}),
+        // The line is the saved page's; Code shows unsaved edits of it, where the element may be elsewhere.
+        ...(entryDirty && at.file === meta.entry ? { off: 'Code has unsaved changes to this page: save or discard them first (this is the saved line).' } : {}),
       }
     : undefined;
 

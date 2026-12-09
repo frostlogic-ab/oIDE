@@ -78,7 +78,7 @@ export interface VariablesBarProps {
 
 export interface DesignPanelEdit extends Pick<DesignEditorProps, 'onStyle' | 'fonts' | 'swatches' | 'changed' | 'onReset' | 'onEditText' | 'colourVars'> {
   /** Where the selection is written (`App.jsx:12:5`, `index.html:14`) and Show in Code, when it is known. */
-  source?: { label: string; onShow?: () => void };
+  source?: { label: string; onShow?: () => void; off?: string };
   /** Why nothing can be changed now (Code has unsaved edits, the edits wait on a conflict). */
   blocked?: string;
   /** Why the selection's changes go to the agent as a request instead of the file, when they do. */
@@ -331,7 +331,7 @@ function ArrangeSection({ arrange, blocked, editing }: { arrange: ArrangeProps; 
       )}
       {editing && (
         <p role="note" className="m-0 text-[11.5px] leading-[1.45] text-ink-2">
-          <strong className="font-semibold text-ink">Fields edit all {arrange.count}</strong>: a change below applies to every selected element. The fields show the values of <span className="font-mono text-ink">{editing}</span>, the last one selected.
+          <strong className="font-semibold text-ink">Fields edit all {arrange.count}</strong>: a change in Layout, Spacing, Text, Fill, Stroke, Radius, Effects or Opacity, or its Reset, applies to every selected element. The fields and their changed marks show <span className="font-mono text-ink">{editing}</span>, the last one selected; Edit text, classes, the image and Make a block change it only.
         </p>
       )}
     </section>
@@ -590,6 +590,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         // F2: edit the selection's text in place, from anywhere in the panel but a field being typed in.
         if (e.key !== 'F2' || !edit?.onEditText || edit.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
+        if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
         e.preventDefault();
         edit.onEditText();
       }}
@@ -656,7 +657,13 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
                   {edit.source.label}
                 </span>
                 {edit.source.onShow && (
-                  <button type="button" onClick={edit.source.onShow} className="shrink-0 text-[11.5px] text-link hover:underline rounded-[4px] px-0.5" title={`Open Code at ${edit.source.label}`}>
+                  <button
+                    type="button"
+                    onClick={edit.source.onShow}
+                    disabled={!!edit.source.off}
+                    className="shrink-0 text-[11.5px] text-link hover:underline disabled:text-ink-3 disabled:no-underline rounded-[4px] px-0.5"
+                    title={edit.source.off ?? `Open Code at ${edit.source.label}`}
+                  >
                     Show in Code
                   </button>
                 )}

@@ -394,6 +394,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     readImage: readAsset,
     multi: multiRef,
     entryText: saved.content,
+    entryDirty: dirty,
     focusFrame: () => frame.current?.focus(),
     ...(onShowInCode ? { onShowInCode } : {}),
   });

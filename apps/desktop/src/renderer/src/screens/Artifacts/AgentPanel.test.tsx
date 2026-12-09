@@ -1688,6 +1688,11 @@ describe('Direct edits (Design panel)', () => {
     fireEvent.keyDown(within(designPanel()).getByRole('group', { name: /^Selected: h2/ }), { key: 'F2' });
     expect(toFrame).toHaveBeenLastCalledWith({ type: 'oide-edit-text' }, '*');
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_field_action', props: { action: 'edit_text' } });
+    // Not while typing in a field: F2 stays there.
+    toFrame.mockClear();
+    fireEvent.keyDown(field('Font size'), { key: 'F2' });
+    fireEvent.keyDown(within(designPanel()).getByLabelText('Shadow'), { key: 'F2' });
+    expect(toFrame).not.toHaveBeenCalledWith({ type: 'oide-edit-text' }, '*');
   });
 
   it('shows where the selection is written, and Show in Code opens Code with the cursor at the element', async () => {
@@ -1927,6 +1932,21 @@ describe('Direct edits (Design panel)', () => {
     post(selected(), frame.contentWindow);
     expect(within(designPanel()).getByRole('note').textContent).toMatch(/Save or discard your changes in Code first/);
     expect(field('Font size').disabled).toBe(true);
+    // The saved page's line is not where Code's draft has the element: Show in Code waits for Save or Discard.
+    const show = within(designPanel()).getByRole('button', { name: 'Show in Code' }) as HTMLButtonElement;
+    expect(show.disabled).toBe(true);
+    expect(show.title).toMatch(/^Code has unsaved changes to this page/);
+  });
+
+  it('steps every change of which was reset, on an older version, raise no conflict banner on open', async () => {
+    const e = { src: 'index.html:6', writable: true, selector: 'h2', page: 'index.html', kind: 'style' as const, prop: 'color', value: 'red', section: 'fill' as const };
+    act(() => useArtifactDrafts.getState().setDesign('a-site', { baseVersion: 2, steps: [{ edits: [e] }, { edits: [{ ...e, value: '', reset: true }] }], redo: [] }));
+    const viewer = await open(/Pricing page/);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(within(viewer).queryByRole('button', { name: 'Keep mine' })).toBeNull();
+    expect(within(viewer).queryByText('Unsaved changes')).toBeNull();
   });
 });
 

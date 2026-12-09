@@ -273,7 +273,12 @@ export function effectiveEdits(steps: readonly EditStep[]): PendingEdit[] {
         // Back to the page's own: no edit of it is left to save, before a structural edit or after.
         const key = editKey(e);
         run.delete(key);
-        for (let i = out.length - 1; i >= 0; i--) if (out[i]!.kind !== 'structure' && editKey(out[i]!) === key) out.splice(i, 1);
+        const earlier = out.flatMap((x, i) => (x.kind !== 'structure' && editKey(x) === key ? [i] : []));
+        // A style edit made before a Duplicate of this element is in the copy (the preview shows it
+        // there): it stays, so Save makes the same copy, and the original loses the declaration again.
+        const copied = e.kind === 'style' && earlier.length > 0 && out.some((x, i) => i > earlier[0]! && x.structure?.op === 'duplicate' && x.src === e.src);
+        if (copied) run.set(key, { ...e, value: '' });
+        else for (const i of earlier.reverse()) out.splice(i, 1);
       } else run.set(editKey(e), e);
     }
   flush();
@@ -284,7 +289,13 @@ export function effectiveEdits(steps: readonly EditStep[]): PendingEdit[] {
 export function changedProps(steps: readonly EditStep[], target: Pick<PendingEdit, 'src' | 'page' | 'selector'>): Map<string, PendingEdit> {
   const key = targetKey(target);
   const out = new Map<string, PendingEdit>();
-  for (const e of effectiveEdits(steps)) if ((e.kind === 'style' || e.kind === 'text') && targetKey(e) === key) out.set(e.kind === 'text' ? 'text' : e.prop, e);
+  for (const e of effectiveEdits(steps)) {
+    if ((e.kind !== 'style' && e.kind !== 'text') || targetKey(e) !== key) continue;
+    const prop = e.kind === 'text' ? 'text' : e.prop;
+    // A reset kept only for a copy's sake (above): the field is the page's value again.
+    if (e.reset) out.delete(prop);
+    else out.set(prop, e);
+  }
   return out;
 }
 

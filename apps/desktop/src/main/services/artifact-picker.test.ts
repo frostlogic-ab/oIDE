@@ -178,6 +178,14 @@ describe('picker: direct edits (Design panel)', () => {
     key(main, 'F2');
     expect(para.getAttribute('contenteditable')).toBeNull();
 
+    // A Canvas frame inspects only: no in-place text (the Canvas keeps no text edits).
+    p.pick(h1);
+    p.send({ type: 'oide-canvas-frame', on: true });
+    p.send({ type: 'oide-edit-text' });
+    key(main, 'F2');
+    expect(h1.getAttribute('contenteditable')).toBeNull();
+    p.send({ type: 'oide-canvas-frame', on: false });
+
     // Select off: neither starts editing.
     p.pick(h1);
     p.send({ type: 'oide-select-mode', on: false });

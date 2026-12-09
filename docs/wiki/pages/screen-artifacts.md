@@ -523,19 +523,25 @@ design's own language: in a Tailwind design changing a button's fill swaps its `
   before it (Spacing: the side's field is outlined and a "Changed:" row lists the sides). The dot is a
   button, "Font size: changed. Reset to the page's value": it puts that field alone back (a step with a
   `reset` edit: the property is the page's own again and Save drops every edit of it; Undo brings the
-  value back), without undoing the edits made after it. Unsaved changes count only what Save would
+  value back), without undoing the edits made after it. A style edit made before a **Duplicate** of
+  the element stays (the copy was made with it, as the preview shows) and Save then takes the
+  declaration off the original. Unsaved changes count only what Save would
   write (`hasDesignEdits` reads the effective edits): resetting every changed field leaves the design
   clean (Code editable, nothing to save), and Undo makes it unsaved again.
 - **Refused values**: a typed value main would refuse (`; { } < >`, `url(`, `!important`) or the
   browser cannot use for that property (`CSS.supports`: `wide` as a width) is not applied; the field
   shows its last good value again and says why under it, naming the rule ("Use a length like 24px,
   1.5rem or 50%."). Typing the same text again is checked again.
-- **Several selected** (Shift+click): the Align and distribute section says **Fields edit all N**, and
-  a field change (or a reset) is made on every selected element in one step; the fields show the
-  values of the last one selected.
+- **Several selected** (Shift+click): the Align and distribute section says **Fields edit all N**: a
+  change in the style fields (Layout to Opacity), or its Reset, is made on every selected element in
+  one step. The fields and their changed marks show the last one selected; Edit text, classes, the
+  image and Make a block change it only.
 - **Source**: under the selector, where the element is written: `App.jsx:12:5`, or `index.html:14` (the
   line counted in the saved entry page; another page shows its file only). **Show in Code** opens Code
-  on that file with the cursor at the element (an HTML start-tag offset, or the JSX line and column).
+  on that file with the cursor at the element (an HTML start-tag offset, or the JSX line and column);
+  it is off, with the reason, while Code has unsaved edits of that page (the line is the saved one).
+  **F2** from the panel (not while typing in a field) or the preview edits the text; a Canvas frame
+  never edits text in place.
 - **Live**: each change is a step of pending edits (`designEdits.ts`, kept per artifact in
   `draftStore.ts` `design` with the version it was made on) and an `oide-apply-style` to the frame (by
   the element's `data-oide-src`, else its selector), which sets inline styles and reports the

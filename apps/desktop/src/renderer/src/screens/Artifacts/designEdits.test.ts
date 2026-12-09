@@ -85,10 +85,10 @@ describe('design edits: changed fields, refused values, source', () => {
   const target = { src: 'index.html:6', selector: 'main > h2', page: 'index.html' };
 
   it('marks the properties with pending edits, and a reset drops them (before a structural edit too)', () => {
-    const dup: PendingEdit = edit('duplicate', '', { kind: 'structure', section: 'layers', structure: { op: 'duplicate', newId: 'n1' } });
+    const rename: PendingEdit = edit('rename', '', { kind: 'structure', section: 'layers', structure: { op: 'rename', name: 'Title' } });
     const steps: EditStep[] = [
       { edits: [edit('font-size', '20px'), edit('text', 'Hi', { kind: 'text' })] },
-      { edits: [dup] },
+      { edits: [rename] },
       { edits: [edit('color', '#000')] },
     ];
     expect([...changedProps(steps, target).keys()]).toEqual(['font-size', 'text', 'color']);
@@ -96,7 +96,7 @@ describe('design edits: changed fields, refused values, source', () => {
     const reset: EditStep = { edits: [edit('font-size', '', { reset: true })] };
     const after = [...steps, reset];
     expect([...changedProps(after, target).keys()]).toEqual(['text', 'color']);
-    expect(effectiveEdits(after).map((e) => e.prop)).toEqual(['text', 'duplicate', 'color']);
+    expect(effectiveEdits(after).map((e) => e.prop)).toEqual(['text', 'rename', 'color']);
     // Undo of the reset: the value before it again; undo past a reset: the page's.
     expect(undoMessages(after.slice(0, -1), reset)).toEqual([{ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: '20px' }] }]);
     expect(valueBefore(after, edit('font-size', '30px'))).toBeNull();
@@ -104,6 +104,23 @@ describe('design edits: changed fields, refused values, source', () => {
     expect(replayMessages([edit('font-size', '', { reset: true }), edit('text', '', { kind: 'text', reset: true })])).toEqual([
       { type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: null }], text: null },
     ]);
+  });
+
+  it('a reset after a Duplicate keeps the edit the copy was made with, and takes the declaration off the original', () => {
+    const dup: PendingEdit = edit('duplicate', '', { kind: 'structure', section: 'layers', structure: { op: 'duplicate', newId: 'n1' } });
+    const steps: EditStep[] = [{ edits: [edit('font-size', '20px')] }, { edits: [dup] }, { edits: [edit('font-size', '', { reset: true })] }];
+    // Save: 20px, the duplicate (its copy has 20px, as the preview shows), then the original's font-size removed.
+    expect(toDesignEdits(effectiveEdits(steps))).toEqual([
+      { kind: 'style', src: 'index.html:6', prop: 'font-size', value: '20px' },
+      { kind: 'duplicate', src: 'index.html:6', newId: 'n1' },
+      { kind: 'style', src: 'index.html:6', prop: 'font-size', value: '' },
+    ]);
+    // The field is the page's value again (no mark), and a reload shows the original as the page has it.
+    expect(changedProps(steps, target).size).toBe(0);
+    expect(replayMessages(effectiveEdits(steps)).at(-1)).toEqual({ type: 'oide-apply-style', src: 'index.html:6', styles: [{ prop: 'font-size', value: null }] });
+    // A Duplicate of another element does not keep it.
+    const other = [{ edits: [edit('font-size', '20px')] }, { edits: [{ ...dup, src: 'index.html:9' }] }, { edits: [edit('font-size', '', { reset: true })] }];
+    expect(effectiveEdits(other).map((e) => e.prop)).toEqual(['duplicate']);
   });
 
   it('says why a value is refused, naming the rule', () => {
