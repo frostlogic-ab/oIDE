@@ -1648,6 +1648,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
+      filesState: (projectId, files) => git.mainFilesState(projectId, files),
       mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
       mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
       push: (projectId) => git.pushMain(projectId),

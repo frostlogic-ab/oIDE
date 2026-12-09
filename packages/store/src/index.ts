@@ -9,6 +9,7 @@ export * from './repos/schedules.js';
 export * from './repos/flow.js';
 export * from './settings.js';
 export * from './oide-files.js';
+export * from './oide-files-written.js';
 export * from './secrets.js';
 export * from './artifacts.js';
 export * from './artifact-pins.js';
