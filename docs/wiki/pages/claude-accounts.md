@@ -93,9 +93,10 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
   least-used account by itself, and never retries a rate-limited agent elsewhere ([constraints](constraints.md), rule 6).
   Autopilot picks among accounts only from the pool the person chose, in the way they chose (round robin or least
   usage), and only for a new start: [autopilot › Which account a start uses](autopilot.md#which-account-a-start-uses).
-  Each account in the pool keeps its own governor lines and Max running.
-- "Max running" applies per account ([ADR 0024](../../adr/0024-max-running-per-account.md)): two accounts with
-  Max running 3 run up to 6 agents, 3 on each. A full account never holds back agents on another.
+  Each account in the pool keeps its own governor lines (rate limit, sign-in, usage ceiling, pace).
+- "Max running" is one limit for the whole computer ([ADR 0024 amendment 2026-12-10](../../adr/0024-max-running-per-account.md#amendment-2026-12-10-one-limit-for-the-whole-computer)):
+  two accounts with Max running 3 run at most 3 agents together, whichever accounts they use. Agents on every
+  Claude Code account, Codex and Antigravity count toward it; the queue is first come, first served.
   Antigravity agents ([antigravity](antigravity.md)) are not on a Claude Code account: they share one more pool,
   the Antigravity sign-in, and their tokens are not counted on any Claude Code account (`totalsByAccount`).
 - Telemetry: `agent_spawned.other_account` only ([telemetry](telemetry.md)). Labels, ids and folders are never sent.

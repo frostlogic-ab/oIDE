@@ -79,3 +79,95 @@ describe('AccountGovernor: artifact agents take no slot (ADR 0017 §1)', () => {
     expect(governor({ agents: () => live, runningCount: counting(live) }).check('default', 'claude', NOW)).toEqual({ hold: 'rate_limited' });
   });
 });
+
+describe('AccountGovernor: Max running is one limit for the whole computer', () => {
+  const five = Settings.parse({
+    claude: {},
+    models: {},
+    agents: { maxRunning: 5, notifications: {}, autopilot: {} },
+    permissions: {},
+    ui: {},
+  });
+  const agent = (
+    id: string,
+    status: AgentSummary['status'],
+    workIn: AgentSummary['workIn'] = 'worktree-from-main',
+  ) => ({ id, status, workIn }) as AgentSummary;
+  // As supervisor.runningCount() counts: live agents that take a slot, on every account and CLI.
+  const counting = (live: AgentSummary[]) => () =>
+    live.filter((a) => takesRunningSlot(a) && ['starting', 'running', 'needs-permission'].includes(a.status))
+      .length;
+  const accountOf: Record<string, { accountId?: string; provider?: 'claude' | 'codex' }> = {
+    a1: {},
+    a2: {},
+    a3: {},
+    b1: { accountId: 'acc-second' },
+    b2: { accountId: 'acc-second' },
+    x1: { provider: 'codex' },
+  };
+  const spec = (id: string) => accountOf[id] as never;
+
+  it('with Max running 5 and 3 running on one account and 2 on another, every account and CLI holds with no_slot', () => {
+    const live = ['a1', 'a2', 'a3', 'b1', 'b2'].map((id) => agent(id, 'running'));
+    const g = governor({ settings: () => five, agents: () => live, spec, runningCount: counting(live) });
+    expect(g.check('default', 'claude', NOW)).toEqual({ hold: 'no_slot' });
+    expect(g.check('acc-second', 'claude', NOW)).toEqual({ hold: 'no_slot' });
+    expect(g.check('acc-third', 'claude', NOW)).toEqual({ hold: 'no_slot' });
+    expect(g.check('codex', 'codex', NOW)).toEqual({ hold: 'no_slot' });
+    expect(g.check('antigravity', 'antigravity', NOW)).toEqual({ hold: 'no_slot' });
+  });
+
+  it('Claude Code and Codex agents count toward the same total; under it, a start goes ahead on any account', () => {
+    const full = [
+      agent('a1', 'running'),
+      agent('a2', 'running'),
+      agent('b1', 'running'),
+      agent('b2', 'needs-permission'),
+      agent('x1', 'running'),
+    ];
+    expect(
+      governor({ settings: () => five, agents: () => full, spec, runningCount: counting(full) }).check(
+        'acc-second',
+        'claude',
+        NOW,
+      ),
+    ).toEqual({ hold: 'no_slot' });
+    const four = full.slice(0, 4);
+    const g = governor({ settings: () => five, agents: () => four, spec, runningCount: counting(four) });
+    expect(g.check('default', 'claude', NOW)).toEqual({});
+    expect(g.check('codex', 'codex', NOW)).toEqual({});
+  });
+
+  it('an agent queued on one account holds a start on another (the queue is first come, first served)', () => {
+    const live = [agent('b1', 'queued')];
+    const g = governor({ settings: () => five, agents: () => live, spec, runningCount: counting(live) });
+    expect(g.check('default', 'claude', NOW)).toEqual({ hold: 'no_slot' });
+    expect(g.check('codex', 'codex', NOW)).toEqual({ hold: 'no_slot' });
+  });
+
+  it('artifact agents on any account count toward nothing', () => {
+    const live = [
+      ...['a1', 'a2', 'b1', 'b2'].map((id) => agent(id, 'running')),
+      agent('a3', 'running', 'artifact-folder'),
+      agent('x1', 'queued', 'artifact-folder'),
+    ];
+    const withWorkIn = (id: string) =>
+      ({ ...accountOf[id], workIn: live.find((a) => a.id === id)!.workIn }) as never;
+    const g = governor({
+      settings: () => five,
+      agents: () => live,
+      spec: withWorkIn,
+      runningCount: counting(live),
+    });
+    expect(g.check('acc-second', 'claude', NOW)).toEqual({});
+  });
+
+  it('account lines stay per account: a rate limit on one account does not hold another', () => {
+    const g = governor({
+      settings: () => five,
+      rateLimitedUntil: (a) => (a === 'acc-second' ? NOW + 60_000 : undefined),
+    });
+    expect(g.check('acc-second', 'claude', NOW)).toMatchObject({ hold: 'rate_limited' });
+    expect(g.check('default', 'claude', NOW)).toEqual({});
+  });
+});

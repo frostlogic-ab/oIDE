@@ -17,14 +17,14 @@ agents in parallel, across many projects, in one window. Each agent is the user'
    A unit test (`test/no-credentials.test.ts`) fails the build if credential paths appear outside docs.
 4. No direct HTTP calls to Anthropic's API on the user's plan. Every model call goes through the CLI.
 5. No "Claude" in the product name or logo. The product is **oIDE**. Copy may say "Claude Code CLI".
-6. Respect plan limits: queue agents beyond Settings > Agents > Max running (default 3, per Claude Code
-   account, ADR 0024); never retry in a tight loop on rate-limit errors.
+6. Respect plan limits: queue agents beyond Settings > Agents > Max running (default 3, one limit for the
+   whole computer across every account and CLI, ADR 0024 amendment 2026-12-10); never retry in a tight loop on rate-limit errors.
 
 Other agent CLIs (ADR 0030: Antigravity's `agy` over the Agent Client Protocol; ADR 0040: OpenAI's `codex` over its
 own app-server protocol; later Cursor) follow the
 same rules: drive the user's own unmodified CLI; sign-in only in the CLI itself (a terminal running `agy`, never ACP
 `authenticate` from oIDE); never read its keyring item or `~/.gemini` credentials (the credentials test covers them);
-no direct calls to the vendor's model API; Max running per CLI sign-in. Codex: sign-in only in `codex login`, never
+no direct calls to the vendor's model API; its agents count toward the same Max running. Codex: sign-in only in `codex login`, never
 its `auth.json` or keyring item. Tests replay real recordings only (`tools/agy-fixtures`, `tools/codex-fixtures`),
 never invented CLI behaviour.
 

@@ -114,7 +114,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
-| Slot | `no_slot` | `supervisor.runningCount(account) < maxRunning`, no agent queued on the account (artifact agents count for neither: ADR 0017 amendment 2026-12-07), and one start per account per minute (`AUTOPILOT_PACE_MS`) |
+| Slot | `no_slot` | `supervisor.runningCount() < maxRunning`, counted across every account and CLI (Max running is one limit for the whole computer, ADR 0024 amendment 2026-12-10), no agent queued for a slot on any account (artifact agents count for neither: ADR 0017 amendment 2026-12-07), and one start per account per minute (`AUTOPILOT_PACE_MS`) |
 
 The account lines (rate limit, signed in, usage ceiling, slot and pace) apply to each member of the account pool
 below; the board is the queue: Autopilot never adds a second queue in the supervisor.
@@ -145,8 +145,10 @@ Autopilot › Accounts Autopilot uses (one shared picker).
   `tokensToday`, then pool order. The start then uses that member's CLI, account (`accountId` only for a
   Claude Code account other than `default`; none for Codex or Antigravity) and Spawn's mode and model for that
   CLI (`defaults(projectId, provider)`, capped at Auto).
-- **A held member is skipped** while another starts: a rate-limited, signed-out, at-the-ceiling or full
-  account no longer holds the board. The board holds only when **every member holds**, with one reason for
+- **A held member is skipped** while another starts: a rate-limited, signed-out, at-the-ceiling or paced
+  account no longer holds the board. A free slot is not per member: Max running is one limit for the whole
+  computer (ADR 0024 amendment 2026-12-10), so once the agents on every account and CLI reach it, every member
+  holds with `no_slot` and a pool of two accounts with Max running 5 runs at most 5, not 10. The board holds only when **every member holds**, with one reason for
   the pool: the first any member has of `no_slot`, `rate_limited`, `usage_ceiling` (with the lowest usage
   of the members at the ceiling), `signed_out`; it wakes at the earliest end of any member's hold.
 - **The round-robin cursor** `lastPicked` (the member's `poolMemberKey`: `claude:default`, `claude:acc-…`,
@@ -648,9 +650,9 @@ extension or file reaches the switch; untrusted projects; Spawn cannot forge the
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
 Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
 pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry). The pool in `autopilot.test.ts`: round robin over two Claude Code
-accounts with Max running 1 (A then B, `accountId` absent for `default`), alternating with the pace, the cursor
+accounts (A then B, `accountId` absent for `default`), alternating with the pace, the cursor
 after a restart, least usage, a rate-limited and a signed-out member skipped, the whole pool holding (reason in
-the picker's order), a Codex member, `nextAccount`, the switch-on dialog; `Board.test.tsx` the lines.
+the picker's order), a Codex member, Max running 5 shared by two Claude Code accounts (round robin and least usage) and by a Claude Code + Codex pool (the 6th start holds with `no_slot`), `nextAccount`, the switch-on dialog; `Board.test.tsx` the lines.
 The Accounts station's states in `readiness.test.ts`; the inline picker in `Board.test.tsx` (two accounts and
 Least usage save the pool, the last member can't be unchecked, a removed account reads Missing and Use Spawn's
 default clears it) and in `Settings.test.tsx` (the same picker, a change from elsewhere showing at once, a pool

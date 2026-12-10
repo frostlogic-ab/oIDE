@@ -1,6 +1,6 @@
 # ADR 0024: Max running applies per Claude Code account
 
-- Status: accepted
+- Status: superseded by the amendment of 2026-12-10 (Max running is one limit for the whole computer)
 - Date: 2026-11-29
 - Departs from: ADR 0021, which kept "Max running" global across accounts
 
@@ -32,3 +32,19 @@ an agent behind it on an idle one.
   with each account added.
 - The Settings description and the queued tile say "per Claude Code account" (the tile only once a
   second account exists).
+
+## Amendment (2026-12-10): one limit for the whole computer
+Per-account slots multiplied with every account added: with Autopilot's account pool (ADR 0039 amendment
+2026-12-09) set to round robin or least usage, Max running 5 and two subscriptions ran 10 agents at once. Max running
+was meant as how many sessions this computer can hold, not a limit per subscription.
+
+- Max running is one limit for the whole computer: `Supervisor.runningCount()` (no account) counts every agent
+  holding a running slot, on every Claude Code account, Codex and Antigravity. Artifact agents still hold no slot
+  (ADR 0017 amendment 2026-12-07). `runningCount(account)` still counts one account, for display and tests.
+- `pump()` starts queued agents first come, first served while that total is under the limit; `wake()` delivers a
+  reply at once only when the total is under the limit and nobody is queued ahead, on any account.
+- The governor's `no_slot` (Autopilot, Schedules) holds every start once the total is reached, or while any agent
+  is queued for a slot, whichever pool member the start would use. The other account lines (rate limit, signed out,
+  usage ceiling) and Autopilot's pace stay per account.
+- Raising the limit starts queued agents at once; lowering it stops no running agent (unchanged).
+- Rule 6 holds more strictly: no account, and no computer, ever runs more than Max running agents.

@@ -140,7 +140,8 @@ function harness(o: Opts = {}) {
     project: (id) => (id === 'p1' ? project : undefined),
     agents: () => live,
     spec: (id) => specs[id],
-    runningCount: (account) => live.filter((a) => ['starting', 'running', 'needs-permission', 'has-question'].includes(a.status) && (specs[a.id]?.accountId ?? 'default') === account).length,
+    // Max running is one limit for the whole computer: every account and CLI counts.
+    runningCount: () => live.filter((a) => ['starting', 'running', 'needs-permission', 'has-question'].includes(a.status)).length,
     accounts: () => usage,
     rateLimitedUntil: (account) => limits.get(account),
     agyFound: () => true,
@@ -394,7 +395,7 @@ describe('AutopilotService (ADR 0039)', () => {
     expect((await h.status()).unapproved).toBe(1);
   });
 
-  it('holds while there is no free slot or an agent on the account is queued, then starts when one stops', async () => {
+  it('holds while there is no free slot or an agent is queued for one, then starts when one stops', async () => {
     const h = harness({ maxRunning: 1 });
     await ready(h, 'First', 'Second');
     expect(h.spawned).toHaveLength(1);
@@ -407,7 +408,7 @@ describe('AutopilotService (ADR 0039)', () => {
     await h.svc.evaluate();
     expect(h.spawned.map((s) => s.title)).toEqual(['First', 'Second']);
 
-    // Nobody waiting: a queued agent on the account holds the next start.
+    // Nobody waiting: a queued agent (on any account) holds the next start.
     const h2 = harness({ maxRunning: 3 });
     h2.live.push(summary('agt-q', { status: 'queued' }));
     h2.specs['agt-q'] = { accountId: 'acc-second' } as AgentSpec;
@@ -1533,8 +1534,8 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
   const defaultUsage = (h: ReturnType<typeof harness>, extra: Partial<AccountUsage> = {}) =>
     h.usage.push({ accountId: 'default', label: 'Default', signedIn: 'yes', windows: [], tokensToday: 0, ...extra });
 
-  it('round robin over two Claude Code accounts with Max running 1: the first card on A, the second on B', async () => {
-    const h = harness({ maxRunning: 1 });
+  it('round robin over two Claude Code accounts: the first card on A, the second on B', async () => {
+    const h = harness({ maxRunning: 2 });
     withPool(h, { pick: 'round_robin', pool: [A, B] });
     await ready(h, 'First', 'Second');
     expect(h.spawned.map((s) => [s.title, s.accountId])).toEqual([
@@ -1574,6 +1575,49 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     await svc.evaluate();
     // A fresh cursor would start on A again; the saved one goes on to B.
     expect(h.spawned.map((s) => s.accountId ?? 'default')).toEqual(['default', 'acc-second']);
+  });
+
+  /** Approve every card, then evaluate once a minute (past the pace) until nothing more starts. */
+  const startAll = async (h: ReturnType<typeof harness>) => {
+    await ready(h, ...h.board.cards.map((c) => c.title));
+    for (let i = 0; i < 12; i++) {
+      h.clock.now += 61_000;
+      await h.svc.evaluate();
+    }
+  };
+  const seven = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'];
+
+  it.each(['round_robin', 'least_usage'] as const)(
+    'Max running 5 with two Claude Code accounts (%s): at most 5 run at once, the 6th start holds with no_slot',
+    async (pick) => {
+      const h = harness({ titles: seven, maxRunning: 5 });
+      withPool(h, { pick, pool: [A, B] });
+      defaultUsage(h);
+      await startAll(h);
+      expect(h.spawned).toHaveLength(5);
+      // Round robin spreads them over both accounts, yet their total stays at Max running.
+      if (pick === 'round_robin')
+        expect(new Set(h.spawned.map((s) => s.accountId ?? 'default')).size).toBe(2);
+      expect(await h.status()).toMatchObject({ holding: 'no_slot', poolSize: 2 });
+      // One stops working: exactly one more starts, on whichever member the pick chooses.
+      h.live[0]!.status = 'ready-for-review';
+      await startAll(h);
+      expect(h.spawned).toHaveLength(6);
+      expect((await h.status()).holding).toBe('no_slot');
+    },
+  );
+
+  it('a pool mixing Claude Code and Codex shares the same Max running', async () => {
+    for (const pick of ['round_robin', 'least_usage'] as const) {
+      const h = harness({ titles: seven, maxRunning: 5 });
+      withPool(h, { pick, pool: [A, { provider: 'codex' }] });
+      h.deps.codexFound = () => true;
+      defaultUsage(h);
+      await startAll(h);
+      expect(h.spawned).toHaveLength(5);
+      if (pick === 'round_robin') expect(h.spawned.some((s) => s.provider === 'codex')).toBe(true);
+      expect((await h.status()).holding).toBe('no_slot');
+    }
   });
 
   it('least usage picks the account whose tightest window is lower', async () => {

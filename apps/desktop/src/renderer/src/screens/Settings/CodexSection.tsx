@@ -202,7 +202,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
 
       <Sec>How Codex agents differ</Sec>
       <ul className="m-0 mt-1 pl-5 flex flex-col gap-1.5 text-[12.5px] text-ink-2 leading-normal">
-        <li>One Codex sign-in: Codex keeps it in its own folder, and oIDE never reads it. Max running applies to it on its own.</li>
+        <li>One Codex sign-in: Codex keeps it in its own folder, and oIDE never reads it. Its agents count toward the same Max running as every other agent on this computer.</li>
         <li>They always work in a worktree. In Auto and Bypass Codex changes files without asking oIDE first, so every change is reviewed before it is merged.</li>
         <li>They ask before commands, file changes and MCP tools through oIDE&apos;s usual permission prompts, and your permission rules apply to them.</li>
         <li>A Codex reviewer (Settings › Agents › Reviewer) runs in Codex&apos;s read-only sandbox, with its apps, plugins, hooks, web search and your own Codex MCP servers switched off; oIDE declines its file changes and every command Codex does not know to be read-only.</li>

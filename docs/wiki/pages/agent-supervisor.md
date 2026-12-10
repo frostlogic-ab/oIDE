@@ -45,7 +45,7 @@ and passes the ACP driver `requestPermission` (wired to `broker.requestPermissio
 (`registerAgent().acpServers`). Extras on the handle: `setModel?(model)`, which switches a live ACP session (the
 supervisor's `setModel` uses it before falling back to a relaunch). Rules for Antigravity agents:
 
-- `accountOf` is `antigravity` for all of them: Max running applies to the Antigravity sign-in on its own.
+- `accountOf` is `antigravity` for all of them; they count toward the same Max running as every other agent.
 - `spawn` refuses a custom model, a Claude Code account, a non-single strategy and the project folder; Bypass
   needs Settings › Antigravity › Allow Bypass (`bypassSetting`), also on a mode change.
 - agy asks oIDE before tool calls, so the supervisor applies the project's allow rules (trusted only) and
@@ -59,7 +59,7 @@ Details, shapes and the feature table: [antigravity](antigravity.md).
 **Codex** ([ADR 0040](../../adr/0040-codex-over-its-app-server-protocol.md), [codex](codex.md)): `CodexDriver`
 (`deps.drivers.codex`) runs the user's own `codex app-server`, launched by `buildCodexLaunch` with the same
 ACP-shaped MCP servers (sent as `thread/start` config). The rules above hold for Codex agents too (`isRpcProvider`):
-`accountOf` is `codex` (one Codex sign-in, its own Max running slots), `spawn` refuses the same specs and a
+`accountOf` is `codex` (one Codex sign-in; its agents count toward the same Max running), `spawn` refuses the same specs and a
 Codex reviewer, Bypass needs Settings › Codex › Allow Bypass, and the session id is Codex's thread id (known at
 `init`). Codex's calls carry Claude Code's tool names, so deny rules match with `codexRuleMatches` and ask rules
 with Claude Code's `askRuleCovers`. Mode and model changes apply to the live thread from its next turn (no
@@ -96,13 +96,14 @@ Injected interfaces (`ports.ts`):
 
 ## Lifecycle and queue
 
-- `spawn` creates `queued` agents (artifact agents: below). Max running applies per Claude Code account ([ADR 0024](../../adr/0024-max-running-per-account.md)):
-  `pump()` walks the queue in order and starts each agent whose account (`spec.accountId`, unset =
-  `default`) has `runningCount(account) < settings.agents.maxRunning`; one waiting for a full account
-  is skipped, so it never holds back an agent on another account. A slot is held by an agent that is launching or whose live process is `starting`, `running` or
+- `spawn` creates `queued` agents (artifact agents: below). Max running is one limit for the whole computer
+  ([ADR 0024 amendment 2026-12-10](../../adr/0024-max-running-per-account.md#amendment-2026-12-10-one-limit-for-the-whole-computer)):
+  `pump()` walks the queue in order and starts agents while `runningCount()` (every Claude Code account, Codex
+  and Antigravity together) is under `settings.agents.maxRunning`, first come, first served whatever their
+  account. `runningCount(account)` still counts one account (`spec.accountId`, unset = `default`). A slot is held by an agent that is launching or whose live process is `starting`, `running` or
   `needs-permission`. Idle agents (`has-question`, `ready-for-review`) do not hold a slot, but a
   reply to one (or held messages flushed on Resume) would start it working again, so it goes through
-  `wake()`: delivered at once only if its account has a free slot and nobody on that account is queued ahead; otherwise the agent
+  `wake()`: delivered at once only if the computer has a free slot and nobody is queued ahead (on any account); otherwise the agent
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
   hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.

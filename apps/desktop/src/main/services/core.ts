@@ -1077,7 +1077,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     settings: () => settings.get(),
     agents: () => agents.supervisor.list(),
     spec: (id) => agents.supervisor.spec(id),
-    runningCount: (account) => agents.supervisor.runningCount(account),
+    runningCount: () => agents.supervisor.runningCount(),
     accounts: () => accounts.snapshot(),
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     // Codex reports its sign-in and plan usage windows (ADR 0040); Antigravity reports neither here.
@@ -1106,7 +1106,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     agents: () => agents.supervisor.list(),
     spec: (id) => agents.supervisor.spec(id),
-    runningCount: (account) => agents.supervisor.runningCount(account),
+    runningCount: () => agents.supervisor.runningCount(),
     accounts: () => accounts.snapshot(),
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     agyFound: () => agy.current().found,
@@ -1142,7 +1142,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         detail: [
           `• Only cards you moved into "${safeDialogText(info.queueColumn, { max: 60 })}" yourself (or approved there) start, and only while they read as you approved them. Cards an agent moved or changed never start.`,
           `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree. They still ask you for permissions and questions.`,
-          `• Limits: at most ${info.maxRunning} running at once (Max running), one start a minute, ${info.limits.startsPerDay} starts a day per board, none while plan usage is at ${Math.round(info.limits.usageCeiling * 100)}% or more or the plan is rate-limited, none while ${info.limits.reviewWip} Autopilot agents wait for your review.`,
+          `• Limits: at most ${info.maxRunning} running at once on this computer, across every account (Max running), one start a minute, ${info.limits.startsPerDay} starts a day per board, none while plan usage is at ${Math.round(info.limits.usageCeiling * 100)}% or more or the plan is rate-limited, none while ${info.limits.reviewWip} Autopilot agents wait for your review.`,
           ...(info.pool
             ? [
                 `• Accounts: ${info.pool.pick === 'round_robin' ? 'in turn' : 'the least used first'}, of ${info.pool.members.map((m) => safeDialogText(autopilotAccountText(m), { max: 60 })).join(', ')}. A start skips an account that is held (rate-limited, signed out, at the usage ceiling or with no free slot).`,

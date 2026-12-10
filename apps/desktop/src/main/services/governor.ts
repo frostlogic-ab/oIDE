@@ -22,8 +22,10 @@ import {
  * - `signed_out`: the account's CLI said it is not signed in (every start would fail);
  * - `usage_ceiling`: the tightest plan window is at or above Settings › Agents › Autopilot's ceiling (Claude Code
  *   accounts, and Codex, which reports its usage windows; Antigravity reports none, so only the other lines apply);
- * - `no_slot`: the account has no free running slot (Max running), or an agent on it is queued. Artifact agents
- *   neither hold a slot nor wait for one (ADR 0017 §1), so a chat with a board or a doc never holds a start back.
+ * - `no_slot`: this computer has no free running slot, or an agent is queued for one. Max running is one limit for
+ *   the whole computer, across every account and CLI (Claude Code accounts, Codex, Antigravity), so a pool never
+ *   walks past a full account onto the next. Artifact agents neither hold a slot nor wait for one (ADR 0017 §1), so a
+ *   chat with a board or a doc never holds a start back.
  *
  * Autopilot adds its own pace, daily cap and review limit on top; Schedules add their 30 minute window.
  */
@@ -32,8 +34,8 @@ export interface GovernorDeps {
   /** Live agents (the Wall). */
   agents(): AgentSummary[];
   spec(id: string): AgentSpec | undefined;
-  /** Agents holding a running slot on this account key (supervisor.runningCount: artifact agents never count). */
-  runningCount(account: string): number;
+  /** Agents holding a running slot on any account (supervisor.runningCount(): artifact agents never count). */
+  runningCount(): number;
   /** Claude Code accounts' plan usage (AccountsService.snapshot()). */
   accounts(): AccountUsage[];
   /** The last rate-limit reset seen for an account key, even when it has passed. */
@@ -61,7 +63,7 @@ export interface GovernorVerdict {
   usage?: number;
 }
 
-/** The account key whose Max running slots an agent uses (as the supervisor counts them). */
+/** The account key an agent runs on: its rate limit, sign-in and usage lines are per account key. */
 export function accountKeyOf(spec: Pick<AgentSpec, 'accountId' | 'provider'> | undefined): string {
   const p = providerOf(spec);
   return p === 'claude' ? (spec?.accountId ?? DEFAULT_ACCOUNT) : p;
@@ -98,8 +100,9 @@ export class AccountGovernor {
       if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
         return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
     }
-    if (this.d.runningCount(account) >= s.agents.maxRunning) return { hold: 'no_slot' };
-    if (live.some((a) => a.status === 'queued' && takesRunningSlot(this.d.spec(a.id) ?? a) && onAccount(a))) return { hold: 'no_slot' };
+    // Max running counts every account and CLI together, and the supervisor's queue is first come, first served.
+    if (this.d.runningCount() >= s.agents.maxRunning) return { hold: 'no_slot' };
+    if (live.some((a) => a.status === 'queued' && takesRunningSlot(this.d.spec(a.id) ?? a))) return { hold: 'no_slot' };
     return {};
   }
 }

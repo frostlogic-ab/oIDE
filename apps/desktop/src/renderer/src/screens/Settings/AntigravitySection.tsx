@@ -203,7 +203,7 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
 
       <Sec>How Antigravity agents differ</Sec>
       <ul className="m-0 mt-1 pl-5 flex flex-col gap-1.5 text-[12.5px] text-ink-2 leading-normal">
-        <li>One Antigravity sign-in: agy keeps it in your system keychain, and oIDE never reads it. Max running applies to it on its own.</li>
+        <li>One Antigravity sign-in: agy keeps it in your system keychain, and oIDE never reads it. Its agents count toward the same Max running as every other agent on this computer.</li>
         <li>They always work in a worktree. agy edits files with its own tools without asking oIDE first, so every change is reviewed before it is merged.</li>
         <li>They ask before shell commands and MCP tools through oIDE&apos;s usual permission prompts; your agy permission settings still apply.</li>
         <li>Focus presets, routed subagents, your custom models, Claude Code accounts and plan-usage meters are Claude Code features.</li>

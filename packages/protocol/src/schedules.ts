@@ -201,7 +201,7 @@ export function scheduleOutcomeText(run: Pick<ScheduleRun, 'outcome' | 'hold' | 
 export function governorHoldText(hold: GovernorHold): string {
   switch (hold) {
     case 'no_slot':
-      return 'no free slot on the account (Max running) or an agent queued on it';
+      return 'no free slot on this computer (Max running) or an agent queued for one';
     case 'rate_limited':
       return 'the plan is rate-limited';
     case 'usage_ceiling':

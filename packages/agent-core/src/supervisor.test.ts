@@ -298,60 +298,70 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await status(h, a!.id, 'needs-permission');
   });
 
-  it('applies Max running per Claude Code account: a full account does not hold back agents on another', async () => {
+  it('applies Max running to the whole computer: agents on two accounts share its slots, first come first served', async () => {
     const accounts: Record<string, string> = { 'acc-work01': tempDir('oide-acc-') };
-    const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1, accounts });
+    const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 2, accounts });
     // An idle agent on the work account, to reply to later.
     const [idle] = await h.sup.spawn(spec({ title: 'Idle', accountId: 'acc-work01' }));
     await status(h, idle!.id, 'has-question');
 
     h.settings.claude.extraFlags = '--fake-scenario permission';
-    // Default account: a takes its only slot, b waits.
+    // Default account: a and b take both slots.
     const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));
     const pa = await status(h, a!.id, 'needs-permission');
-    expect(h.get(b!.id).status).toBe('queued');
+    const pb = await status(h, b!.id, 'needs-permission');
 
-    // Work account: c starts even though b is queued ahead of it; d waits for c.
-    const [c, d] = await h.sup.spawn(spec({ title: 'Work', attempts: 2, accountId: 'acc-work01' }));
-    const pc = await status(h, c!.id, 'needs-permission');
-    expect(h.get(b!.id).status).toBe('queued');
+    // Work account: c waits although no agent runs on that account (not a slot of its own); d (default) waits behind it.
+    const [c] = await h.sup.spawn(spec({ title: 'Work', accountId: 'acc-work01' }));
+    const [d] = await h.sup.spawn(spec({ title: 'Default again' }));
+    expect(h.get(c!.id).status).toBe('queued');
     expect(h.get(d!.id).status).toBe('queued');
     expect(h.sup.runningCount()).toBe(2);
-    expect(h.sup.runningCount('default')).toBe(1);
-    expect(h.sup.runningCount('acc-work01')).toBe(1);
+    expect(h.sup.runningCount('default')).toBe(2);
+    expect(h.sup.runningCount('acc-work01')).toBe(0);
 
-    // The default account frees its slot: b starts, d still waits for the work account.
-    await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });
-    await status(h, a!.id, 'has-question');
-    await status(h, b!.id, 'needs-permission');
-    expect(h.get(d!.id).status).toBe('queued');
-
-    // A reply to the idle work agent waits behind d (same account), not behind the default account.
+    // A reply to the idle work agent waits too: the computer is full.
     h.sup.send(idle!.id, { kind: 'text', text: 'go on' });
     await status(h, idle!.id, 'queued');
+
+    // A slot frees on the default account: c, first in line, takes it on the work account; d still waits.
+    await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, a!.id, 'has-question');
+    const pc = await status(h, c!.id, 'needs-permission');
+    expect(h.get(d!.id).status).toBe('queued');
+    expect(h.get(idle!.id).status).toBe('queued');
+    expect(h.sup.runningCount()).toBe(2);
+
+    // The next slot (work account) goes to d on the default account, then the idle agent's reply.
     await h.sup.answerPermission(c!.id, { requestId: pc.pendingPermission!.requestId, behavior: 'allow', always: false });
     await status(h, c!.id, 'has-question');
     await status(h, d!.id, 'needs-permission');
     expect(h.get(idle!.id).status).toBe('queued');
-    expect(h.sup.runningCount('acc-work01')).toBe(1);
+    expect(h.sup.runningCount()).toBe(2);
+    await h.sup.answerPermission(b!.id, { requestId: pb.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, b!.id, 'has-question');
+    await waitFor(() => h.get(idle!.id).status !== 'queued', 10_000, 'the idle agent got its slot');
+    expect(h.sup.runningCount()).toBeLessThanOrEqual(2);
   });
 
-  it('a reply to an idle agent on a free account goes straight in while another account is full', async () => {
+  it('a reply to an idle agent on another account waits while the computer is full, then goes in without a restart', async () => {
     const accounts: Record<string, string> = { 'acc-work01': tempDir('oide-acc-') };
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1, accounts });
     const [idle] = await h.sup.spawn(spec({ title: 'Idle', accountId: 'acc-work01' }));
     await status(h, idle!.id, 'has-question');
     h.settings.claude.extraFlags = '--fake-scenario permission';
-    const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));
-    await status(h, a!.id, 'needs-permission');
-    expect(h.get(b!.id).status).toBe('queued');
+    const [a] = await h.sup.spawn(spec());
+    const pa = await status(h, a!.id, 'needs-permission');
 
     const results = () => h.events.filter((e) => e.agentId === idle!.id && e.type === 'result').length;
     const before = results();
     h.sup.send(idle!.id, { kind: 'text', text: 'go on' });
+    await status(h, idle!.id, 'queued');
+    expect(h.sup.runningCount()).toBe(1);
+    expect(results()).toBe(before);
+
+    await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });
     await waitFor(() => results() > before, 10_000, 'idle answered the reply');
-    expect(h.events.some((e) => e.agentId === idle!.id && e.type === 'status' && e.status === 'queued' && e.detail === 'resume')).toBe(false);
-    expect(h.get(b!.id).status).toBe('queued');
   });
 
   it('a reply to an idle agent waits for a free slot under Max running, without restarting its process', async () => {
