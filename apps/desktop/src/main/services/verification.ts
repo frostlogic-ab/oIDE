@@ -250,6 +250,8 @@ export interface VerificationOptions {
      * them, so the agent reruns only what failed and leaves the full list to the gate.
      */
     gateChecks?(agentId: string): Promise<ReadonlyArray<{ name: string; command: string }>>;
+    /** The list the agent's last run used: it may have changed since the pass was planned, while the run waited. */
+    ranList?(agentId: string): GateChecksList | undefined;
   };
   reviewer: {
     whyNot(builderId: string): string | undefined;
@@ -308,6 +310,8 @@ export interface VerificationOptions {
    * nothing new to tell (a retry after main moved found the same checks failing as before).
    */
   notifyReady(agentId: string, end: GateEnd): void;
+  /** A changed checks list that is not accepted holds check runs that wait: the one notice for its project. */
+  notifyListHeld?(agentId: string, message: string): void;
   /**
    * Gate failed work comes back when main moves: the gate starts again on its own after main moved to
    * `sha` (the card gets one oIDE comment).
@@ -463,6 +467,9 @@ function minutes(ms: number): string {
   if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
   return `${Math.round(ms / 60_000)} min`;
 }
+
+/** The one notice for a project whose changed checks list holds its agents' work. */
+const LIST_HELD_NOTE = "The project's checks list changed: accept it in Review › Project checks. oIDE holds its agents' work until then and checks it again on its own.";
 
 /** Characters of the reviewer's summary that go to the builder as the note of its feedback. */
 const NOTE_MAX = 6000;
@@ -973,6 +980,16 @@ export class VerificationService {
   }
 
   /**
+   * The project's checks list changed while check runs wait (ChecksService holds them, `waiting: 'accept'`) and
+   * is not accepted: the same one notice per project as for work held in `checks-missing`.
+   */
+  checksWaitForAccept(projectId: string, agentId: string): void {
+    if (this.closed || this.heldLists.has(projectId)) return;
+    this.heldLists.add(projectId);
+    this.o.notifyListHeld?.(agentId, LIST_HELD_NOTE);
+  }
+
+  /**
    * Verified work with no check run (`verifiedWithoutChecks`) in a project that declares checks: records
    * from before the gate held such work. The gate runs the checks on it again, on its own; the reviewer's
    * pass on the same worktree holds, so no reviewer turn is spent. A project that declares no checks keeps
@@ -1125,6 +1142,9 @@ export class VerificationService {
         return this.finishRefused(g, token, err instanceof Error ? err.message.slice(0, 300) : 'The checks could not run.');
       }
       if (token !== g.token) return;
+      // The list may have changed while the run waited: the verdict records the one that ran.
+      const ran = this.o.checks.ranList?.(id);
+      if (ran && g.producedBy) g.producedBy = { ...g.producedBy, checksList: ran };
       const run = this.o.agents.get(id)?.checksRun;
       if (!run || run.state !== 'done') {
         // A person's cancel: over to the person, as before. A run refused at start (checks not accepted,
@@ -1285,7 +1305,7 @@ export class VerificationService {
       this.heldLists.add(a.projectId);
       this.o.notifyReady(g.agentId, {
         outcome: 'checks-missing',
-        message: "The project's checks list changed: accept it in Review › Project checks. oIDE holds its agents' work until then and checks it again on its own.",
+        message: LIST_HELD_NOTE,
         held: { raised },
         ...this.again(g),
       });
@@ -1302,6 +1322,8 @@ export class VerificationService {
     const plan = await this.o.checks.planned(g.agentId).catch(() => undefined);
     if (token !== g.token) return;
     if (plan && !plan.run && plan.missing) return this.finishMissing(g, token, plan.missing, plan.reason);
+    // The project declares no checks any more (the list was emptied while the run waited): the pass goes on without them.
+    if (plan && !plan.run) return this.runPass(g);
     return this.finishMissing(g, token, 'not-run', message);
   }
 

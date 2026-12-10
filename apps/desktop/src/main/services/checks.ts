@@ -33,6 +33,10 @@ import { defaultInstall, type DefaultInstall } from './default-setup.js';
  *   work on a turn. Otherwise it waits (`waiting: 'machine'`), looked at again every few seconds, at most
  *   `maxMachineWaitMs` for the CPU (then only the slot limit holds it). A failed run that looks like the
  *   machine, not the code (`check-failures.ts`), is marked `environment`; the gate retries it later.
+ * - A changed list reaches the runs still waiting: every read of a project's list (a save, an accept, Review,
+ *   the look every few seconds while runs wait) is applied to its queued runs (`applyList`), so they show and
+ *   run the new one. While that list is not accepted they wait (`waiting: 'accept'`) and start once it is. A
+ *   run that started keeps its list. Working builders whose prompt lists other checks are told (`tellBuilders`).
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -89,6 +93,12 @@ export interface ChecksServiceOptions {
     flaky: ReturnType<typeof countBucket>;
     file_reruns: ReturnType<typeof countBucket>;
   }) => void;
+  /** Queued runs wait because the project's list changed and is not accepted: once per project and list. */
+  onAcceptNeeded?: (projectId: string, agentId: string) => void;
+  /** Tell a launched builder what the gate runs now (empty: nothing), because its prompt says something else. */
+  tellBuilder?: (agentId: string, checks: GateCheck[]) => void;
+  /** A save or an accept: the waiting runs it reached and the builders told. */
+  trackList?: (props: { how: 'saved' | 'accepted'; queued: ReturnType<typeof countBucket>; builders: ReturnType<typeof countBucket> }) => void;
   /** A finished run had `count` flaky checks (Usage › Flow counts them per week). */
   onFlaky?: (agentId: string, count: number) => void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
@@ -137,17 +147,22 @@ export interface ProjectChecksInfo {
 
 /**
  * Why the agent's last run ended without finishing, when the gate must not retry it: a person cancelled
- * it, or it was refused at start (the list changed and is not accepted, the worktree is gone...).
+ * it, or it was refused at start (the worktree is gone, the project declares no checks any more...).
  */
 export type EndReason = { why: 'person' } | { why: 'refused'; message: string };
 
 /** What a run runs: the worktree, the project's checks, and the project (typical durations). */
-type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string };
+type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string; list: ProjectChecksInfo };
 
 type RunResult ={ status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean };
 
 interface Entry {
   agentId: string;
+  projectId: string;
+  /** The hash of the list `run.checks` was built from. */
+  hash: string;
+  /** Since when it waits for a person to accept the list (not counted as waiting for the machine). */
+  heldSince?: number;
   ctrl: AbortController;
   run: ChecksRun;
   /** Run the failed and timed-out checks once more before the run ends (gate runs only). */
@@ -169,6 +184,21 @@ export function checksHash(checks: readonly ProjectCheck[]): string {
   // `rerunFiles` only when set, so a list without it keeps the hash a person accepted before it existed.
   const canonical = JSON.stringify(checks.map((c) => [c.id, c.name, c.command, c.timeoutSec, ...(c.rerunFiles ? [c.rerunFiles.command, c.rerunFiles.report] : [])]));
   return createHash('sha256').update(canonical).digest('hex');
+}
+
+const NO_CHECKS = 'This project declares no checks (.oide/checks.json).';
+
+/** The rows of a run that has not started: what will run. */
+function pendingChecks(checks: readonly ProjectCheck[]): ChecksRunCheck[] {
+  return checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' }));
+}
+
+/** A builder whose launch still reads the list (`gateChecksAtLaunch`). */
+const LAUNCHING = 'launching';
+
+/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it. */
+function promptKey(checks: readonly GateCheck[]): string {
+  return JSON.stringify(checks.map((c) => [c.name, c.command]));
 }
 
 // CSI (incl. private modes), OSC (to BEL or ST), and two-character escapes.
@@ -238,6 +268,14 @@ export class ChecksService {
   private machineTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the last run held by the CPU check started: the next one waits a look, to see the load it added. */
   private lastGatedStart = -Infinity;
+  /** Per project: reads of its list started, and the newest one applied to the queued runs (an older one that ends later is dropped). */
+  private readonly listReads = new Map<string, { started: number; applied: number }>();
+  /** Per project: the list (hash) a person was already asked to accept for its waiting runs. */
+  private readonly askedFor = new Map<string, string>();
+  /** Per launched builder: the checks its prompt (or the last note) says the gate runs (`promptKey`). */
+  private readonly told = new Map<string, string>();
+  /** Per agent: the list its last started run used. */
+  private readonly lastList = new Map<string, ProjectChecksInfo>();
   private readonly maxConcurrent: number;
   private readonly runCommand: typeof runShellCommand;
   private readonly fingerprintOf: (cwd: string) => Promise<string>;
@@ -258,9 +296,21 @@ export class ChecksService {
 
   /**
    * The list in the project's main checkout, or else the one committed on its default branch (empty when
-   * untrusted), and whether it is accepted here.
+   * untrusted), and whether it is accepted here. The project's waiting runs take it over (`applyList`).
    */
   async forProject(projectId: string): Promise<ProjectChecksInfo> {
+    const reads = this.listReads.get(projectId) ?? { started: 0, applied: 0 };
+    this.listReads.set(projectId, reads);
+    const n = ++reads.started;
+    const list = await this.readList(projectId);
+    if (n > reads.applied) {
+      reads.applied = n;
+      this.applyList(projectId, list);
+    }
+    return list;
+  }
+
+  private async readList(projectId: string): Promise<ProjectChecksInfo> {
     const p = this.project(projectId);
     const eff = await this.o.settings.forProject(p.path, { trusted: p.trusted });
     const exists = existsSync(oideFilePath(p.path, 'checks'));
@@ -317,6 +367,7 @@ export class ChecksService {
     const cur = await this.forProject(projectId);
     if (cur.hash !== hash) throw new IpcError("The project's checks changed again. Look at them once more before you accept.", 'conflict');
     this.o.kv.set(ACCEPTED_KEY(p.id), hash);
+    await this.listChanged(p.id, 'accepted');
   }
 
   /** Settings › Projects › Checks: write `.oide/checks.json` in the main checkout and accept it. */
@@ -326,7 +377,95 @@ export class ChecksService {
     const saved = await writeOideFile(p.path, 'checks', { version: 1, checks });
     const hash = checksHash(saved.checks);
     this.o.kv.set(ACCEPTED_KEY(p.id), hash);
+    await this.listChanged(p.id, 'saved');
     return { hash };
+  }
+
+  /** A person saved or accepted the list: the waiting runs and the builders get it now. Never throws. */
+  private async listChanged(projectId: string, how: 'saved' | 'accepted'): Promise<void> {
+    try {
+      const queued = this.queuedOf(projectId).length;
+      const list = await this.forProject(projectId);
+      const builders = this.tellBuilders(projectId, list);
+      this.o.trackList?.({ how, queued: countBucket(queued), builders: countBucket(builders) });
+    } catch (err) {
+      this.o.log?.warn('a changed checks list did not reach the waiting work', err instanceof Error ? err.name : 'error');
+    }
+  }
+
+  private queuedOf(projectId: string): Entry[] {
+    return this.queue.flatMap((id) => {
+      const e = this.entries.get(id);
+      return e?.projectId === projectId ? [e] : [];
+    });
+  }
+
+  /**
+   * The project's list as just read: its runs still in the queue show it and will run it. Not accepted: they
+   * wait for that (no slot taken), and start once it is. A list that cannot be read (a file half edited) or an
+   * untrusted project changes nothing here: `prepare` says so at start. Nothing declared any more: the run ends.
+   */
+  private applyList(projectId: string, list: ProjectChecksInfo): void {
+    if (this.disposed || !list.trusted || (!list.checks.length && list.errors.length)) return;
+    let released = false;
+    for (const e of this.queuedOf(projectId)) {
+      if (!list.checks.length) {
+        this.queue.splice(this.queue.indexOf(e.agentId), 1);
+        e.ended ??= { why: 'refused', message: NO_CHECKS };
+        this.finish(e, true);
+        continue;
+      }
+      const held = e.run.waiting === 'accept';
+      if (e.hash === list.hash && held === !list.accepted) continue;
+      e.hash = list.hash;
+      const { waiting, ...rest } = e.run;
+      if (!list.accepted) e.heldSince ??= this.now();
+      else if (e.heldSince !== undefined) {
+        // The wait for a person is not a wait for the machine: `waitedMs` and the longest CPU wait skip it.
+        e.queuedAt += Math.max(0, this.now() - e.heldSince);
+        delete e.heldSince;
+        released = true;
+      }
+      const still = list.accepted ? (held ? undefined : waiting) : ('accept' as const);
+      e.run = { ...rest, ...(still ? { waiting: still } : {}), checks: pendingChecks(list.checks) };
+      this.publish(e);
+    }
+    const first = list.accepted ? undefined : this.queuedOf(projectId)[0];
+    if (list.accepted) this.askedFor.delete(projectId);
+    else if (first && this.askedFor.get(projectId) !== list.hash) {
+      this.askedFor.set(projectId, list.hash);
+      try {
+        this.o.onAcceptNeeded?.(projectId, first.agentId);
+      } catch {}
+    }
+    if (released) this.pump();
+  }
+
+  /**
+   * Launched builders of the project whose prompt lists other checks than the gate runs now get a short note:
+   * a working one in its turn, an idle one with its next message. Returns how many.
+   */
+  private tellBuilders(projectId: string, list: ProjectChecksInfo): number {
+    let n = 0;
+    for (const [id, before] of [...this.told]) {
+      const a = this.o.agents.get(id);
+      if (!a || a.archived) {
+        this.told.delete(id);
+        continue;
+      }
+      if (a.projectId !== projectId) continue;
+      const checks = this.gateChecksOf({ projectId, cwd: a.worktreePath, workIn: a.workIn }, list);
+      const key = promptKey(checks);
+      if (key === before || (before === LAUNCHING && !checks.length)) continue;
+      try {
+        this.o.tellBuilder?.(id, checks);
+        this.told.set(id, key);
+        n++;
+      } catch (err) {
+        this.o.log?.debug('builder not told of the changed checks', id, err instanceof Error ? err.name : 'error');
+      }
+    }
+    return n;
   }
 
   /** The accepted hash for a project, if any (handlers use it to decide whether to confirm). */
@@ -338,7 +477,8 @@ export class ChecksService {
 
   /**
    * Why `agentId` cannot run checks now (throws an IpcError), or the worktree and the checks to run.
-   * Same idea as GitService.refuseWhileWorking: never while the agent works on a turn.
+   * Same idea as GitService.refuseWhileWorking: never while the agent works on a turn. A list that is not
+   * accepted is the caller's to judge (`plan.list.accepted`).
    */
   private async prepare(agentId: string): Promise<Plan> {
     const a = this.o.agents.get(agentId);
@@ -352,9 +492,8 @@ export class ChecksService {
     if (!existsSync(a.worktreePath)) throw new IpcError("The agent's worktree no longer exists.", 'conflict');
     if (WORKING.has(a.status)) throw new IpcError(`${a.title} is working. Run the checks once it stops.`, 'conflict');
     const list = await this.forProject(p.id);
-    if (!list.checks.length) throw new IpcError('This project declares no checks (.oide/checks.json).', 'conflict');
-    if (!list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
-    return { cwd: a.worktreePath, checks: list.checks, projectId: p.id };
+    if (!list.checks.length) throw new IpcError(NO_CHECKS, 'conflict');
+    return { cwd: a.worktreePath, checks: list.checks, projectId: p.id, list };
   }
 
   /**
@@ -365,9 +504,10 @@ export class ChecksService {
     if (this.disposed) throw new IpcError('oIDE is quitting', 'unavailable');
     if (this.entries.has(agentId) || this.preparing.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
     this.preparing.add(agentId);
-    let checks: ProjectCheck[];
+    let plan: Plan;
     try {
-      ({ checks } = await this.prepare(agentId));
+      plan = await this.prepare(agentId);
+      if (!plan.list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
     } finally {
       this.preparing.delete(agentId);
     }
@@ -376,8 +516,10 @@ export class ChecksService {
     const done = new Promise<void>((r) => (resolveDone = r));
     const entry: Entry = {
       agentId,
+      projectId: plan.projectId,
+      hash: plan.list.hash,
       ctrl: new AbortController(),
-      run: { state: 'queued', trigger, startedAt: this.now(), checks: checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) },
+      run: { state: 'queued', trigger, startedAt: this.now(), checks: pendingChecks(plan.checks) },
       rerunFailed: opts.rerunFailed === true,
       queuedAt: this.now(),
       done,
@@ -446,14 +588,13 @@ export class ChecksService {
    * Start what the machine has room for, in queue order. Every run needs a free slot; a run on submit
    * (the gate's) also needs the CPU under the threshold, and two of those start at least one look
    * (`machinePollMs`) apart, so the second sees the load the first added. Runs held by the machine say
-   * so and are looked at again soon.
+   * so and are looked at again soon. A run that waits for its list to be accepted takes no slot.
    */
   private pump(): void {
     if (this.disposed) return;
     const limit = this.limit();
     let cpu: number | undefined;
     let cpuRead = false;
-    let machineWait = false;
     const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
     for (let qi = 0; qi < this.queue.length; ) {
       const id = this.queue[qi]!;
@@ -462,11 +603,13 @@ export class ChecksService {
         this.queue.splice(qi, 1);
         continue;
       }
+      if (e.run.waiting === 'accept') {
+        qi++;
+        continue;
+      }
       if (this.running >= limit) {
         // Held by the busy limit (the usual one would let it go): it waits for the machine.
-        const machine = this.running < this.maxConcurrent;
-        machineWait ||= machine;
-        this.markWaiting(e, machine);
+        this.markWaiting(e, this.running < this.maxConcurrent);
         qi++;
         continue;
       }
@@ -481,7 +624,6 @@ export class ChecksService {
         }
         // Not known yet (a fresh window): wait one look rather than start on a stale reading.
         if (this.now() - this.lastGatedStart < poll || cpu === undefined || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD)) {
-          machineWait = true;
           this.markWaiting(e, true);
           qi++;
           continue;
@@ -491,7 +633,7 @@ export class ChecksService {
       this.queue.splice(qi, 1);
       this.start(e);
     }
-    if (machineWait) this.lookAgainSoon();
+    if (this.queue.length) this.lookAgainSoon();
   }
 
   private start(e: Entry): void {
@@ -513,11 +655,14 @@ export class ChecksService {
     this.publish(e);
   }
 
+  /** While runs wait: look at the machine again, and at their projects' lists (changed on main, accepted). */
   private lookAgainSoon(): void {
     if (this.machineTimer || this.disposed) return;
     this.machineTimer = setTimeout(() => {
       this.machineTimer = undefined;
+      const projects = new Set(this.queue.map((id) => this.entries.get(id)?.projectId));
       this.pump();
+      for (const id of projects) if (id) void this.forProject(id).catch(() => undefined);
     }, this.o.machinePollMs ?? MACHINE_POLL_MS);
     (this.machineTimer as { unref?: () => void }).unref?.();
   }
@@ -531,16 +676,31 @@ export class ChecksService {
    */
   async gateChecksFor(agent: { projectId: string; cwd: string | undefined; workIn?: AgentSummary['workIn'] }): Promise<GateCheck[]> {
     try {
-      if (this.disposed || !this.o.settings.get().agents.verification.checks) return [];
-      if (agent.workIn === 'artifact-folder' || agent.workIn === 'project-folder' || !agent.cwd) return [];
       const p = this.o.projects.get(agent.projectId);
-      if (!p?.trusted || samePath(p.path, agent.cwd) || !existsSync(agent.cwd)) return [];
-      const list = await this.forProject(p.id);
-      if (!list.checks.length || !list.accepted) return [];
-      return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command }));
+      if (!p?.trusted) return [];
+      return this.gateChecksOf(agent, await this.forProject(p.id));
     } catch {
       return [];
     }
+  }
+
+  /** `gateChecksFor` with the project's list already read. */
+  private gateChecksOf(agent: { projectId: string; cwd: string | undefined; workIn?: AgentSummary['workIn'] }, list: ProjectChecksInfo): GateCheck[] {
+    if (this.disposed || !this.o.settings.get().agents.verification.checks) return [];
+    if (agent.workIn === 'artifact-folder' || agent.workIn === 'project-folder' || !agent.cwd) return [];
+    const p = this.o.projects.get(agent.projectId);
+    if (!p?.trusted || samePath(p.path, agent.cwd) || !existsSync(agent.cwd)) return [];
+    if (!list.checks.length || !list.accepted) return [];
+    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command }));
+  }
+
+  /** `gateChecksFor` at a launch: what the builder's prompt will say, remembered so a later change is told (`tellBuilders`). */
+  async gateChecksAtLaunch(agentId: string, agent: { projectId: string; cwd: string | undefined; workIn?: AgentSummary['workIn'] }): Promise<GateCheck[]> {
+    // Known before the read: a list saved while it is read still reaches this builder.
+    if (!this.told.has(agentId)) this.told.set(agentId, LAUNCHING);
+    const checks = await this.gateChecksFor(agent);
+    this.told.set(agentId, promptKey(checks));
+    return checks;
   }
 
   /** `gateChecksFor` an agent oIDE knows (the gate's send-back). */
@@ -553,6 +713,11 @@ export class ChecksService {
   /** Why the agent's last run was cancelled, when a person did it or it was refused at start; else undefined. */
   endReason(agentId: string): EndReason | undefined {
     return this.lastEnd.get(agentId);
+  }
+
+  /** The list the agent's last started run used: it may have changed while the run waited. */
+  ranList(agentId: string): ProjectChecksInfo | undefined {
+    return this.lastList.get(agentId);
   }
 
   /** The failing test files of the agent's last finished run (empty when it named none). */
@@ -573,8 +738,14 @@ export class ChecksService {
       return this.finish(e, true);
     }
     if (ctrl.signal.aborted) return this.finish(e, true);
+    if (!plan.list.accepted) {
+      // Changed since it was last looked at: back to the front of the queue, to wait for the accept.
+      this.queue.unshift(agentId);
+      return this.applyList(plan.projectId, plan.list);
+    }
+    this.lastList.set(agentId, plan.list);
     const { waiting: _waiting, ...queued } = e.run;
-    e.run = { ...queued, state: 'running', startedAt: this.now(), ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}), checks: plan.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) };
+    e.run = { ...queued, state: 'running', startedAt: this.now(), ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}), checks: pendingChecks(plan.checks) };
     this.lastFailingFiles.delete(agentId);
     this.publish(e);
     const dir = this.outputDir(agentId);
@@ -900,6 +1071,7 @@ export class ChecksService {
   noteArchived(agentId: string): void {
     this.cancel(agentId);
     this.lastStatus.delete(agentId);
+    this.told.delete(agentId);
   }
 
   /** Removed: stop its run and delete its output. */
@@ -909,6 +1081,8 @@ export class ChecksService {
     this.lastStatus.delete(agentId);
     this.lastFailingFiles.delete(agentId);
     this.lastEnd.delete(agentId);
+    this.lastList.delete(agentId);
+    this.told.delete(agentId);
     if (e) await e.done;
     await rm(this.outputDir(agentId), { recursive: true, force: true }).catch(() => undefined);
   }

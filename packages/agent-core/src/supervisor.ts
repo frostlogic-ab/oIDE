@@ -86,6 +86,8 @@ const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-
 /** Peer notes held for one idle agent (sendOrHold); the oldest goes first when more arrive. */
 const RIDERS_MAX = 10;
 const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
+/** The note that the project's checks list changed (`ChecksNoticeMessage`). */
+const isChecksNotice = (m: UserMessage): boolean => m.kind === 'oide-notice' && m.notice === 'checks';
 
 /**
  * The CLI account whose "Max running" slots an agent uses. Each account is its own plan, so the limit
@@ -582,6 +584,8 @@ export class Supervisor {
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
       // Asked at every launch (a resume too): the contract says what the gate runs now. A failure says nothing.
       const agentCwd = rec.worktree.path;
+      // The prompt says the list as it is now: a note about an earlier change is not needed any more.
+      rec.riders = rec.riders.filter((m) => !isChecksNotice(m));
       const gateChecks = reviewer || planner || rec.spec.artifactId ? [] : await (async () => (await this.deps.settings.gateChecks?.(rec.spec, rec.id, agentCwd)) ?? [])().catch((): readonly GateCheck[] => []);
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
@@ -987,6 +991,8 @@ export class Supervisor {
       this.deliver(rec, msg);
       return 'now';
     }
+    // Only the newest checks list holds.
+    if (isChecksNotice(msg)) rec.riders = rec.riders.filter((m) => !isChecksNotice(m));
     if (rec.riders.length >= RIDERS_MAX) rec.riders.shift();
     rec.riders.push(msg);
     return 'held';

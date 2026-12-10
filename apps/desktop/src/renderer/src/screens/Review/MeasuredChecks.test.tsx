@@ -68,6 +68,23 @@ describe('Review › Checks oIDE ran', () => {
     expect(await screen.findByText(/look like an overloaded machine, not the code \(it took more than twice its usual time\)/)).toBeTruthy();
   });
 
+  it('a list that changes while the run waits: the open panel asks to accept it', async () => {
+    const { invoke, real } = await setupMockApp();
+    let accepted = true;
+    invoke.mockImplementation(async (command, input) => {
+      const out = await real(command, input);
+      return (command === 'checks.forProject' ? { ...(out as object), accepted } : out) as never;
+    });
+    const queued = (waiting: 'machine' | 'accept') => agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting, checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } });
+    const view = panel(queued('machine'));
+    expect(await screen.findByText(/^Checks waiting for the machine/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Checks to accept' })).toBeNull();
+    accepted = false;
+    view.rerender(<SummaryPanel agent={queued('accept')} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(await screen.findByRole('region', { name: 'Checks to accept' })).toBeTruthy();
+    expect(screen.getByText(/accept them above\. This run then starts on its own/)).toBeTruthy();
+  });
+
   it('shows the output as plain text, never as HTML', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(

@@ -228,6 +228,8 @@ export function waitsForPerson(a: AgentSummary): boolean {
   if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
   if (v === 'failed' || v === 'needs-person' || v === 'checks-missing') return true;
   if (v === 'base-failing') return false;
+  // Its check run waits until a person accepts the project's changed list (verification.md › A changed list).
+  if (a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept') return true;
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
 }
 

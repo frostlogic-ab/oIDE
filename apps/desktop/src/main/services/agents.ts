@@ -585,7 +585,7 @@ export class AgentsService {
       capturePages: () => this.capturePages?.() ?? false,
       linkedDesigns: (spec, agentId) => this.linkedDesigns?.(spec, agentId) ?? [],
       // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
-      gateChecks: async (spec, _agentId, cwd) => (this.checks ? this.checks.gateChecksFor({ projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
+      gateChecks: async (spec, agentId, cwd) => (this.checks ? this.checks.gateChecksAtLaunch(agentId, { projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
       designRules: (artifactId) => o.designRules?.(artifactId),
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;
@@ -816,15 +816,17 @@ export class AgentsService {
     // A failed verification gate (ADR 0036) and a review that needs a person (ADR 0035) are over to the user too;
     // the latter only once the gate stops checking or reviewing it (the renderer's Needs you count agrees).
     const verifying = (a: AgentSummary) => a.verification?.state === 'checking' || a.verification?.state === 'reviewing';
+    // Its check run waits until a person accepts the project's changed list.
+    const listHeld = (a: AgentSummary) => a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept';
     const waits = (a: AgentSummary) =>
       AgentsService.WAITS_ON_USER.has(a.status) ||
       isOverBudget(a) ||
       (a.status === 'ready-for-review' && needsPerson(a) && !verifying(a)) ||
-      ((a.verification?.state === 'failed' || a.verification?.state === 'checks-missing') && (a.status === 'ready-for-review' || a.status === 'done'));
-    // Agents held for one line alarm count once.
+      ((a.verification?.state === 'failed' || a.verification?.state === 'checks-missing' || listHeld(a)) && (a.status === 'ready-for-review' || a.status === 'done'));
+    // Agents held for one line alarm count once, and so do a project's runs that wait for its changed list.
     const lines = new Set<string>();
     const once = (a: AgentSummary) => {
-      const id = a.verification?.state === 'failed' ? a.verification.line?.id : undefined;
+      const id = a.verification?.state === 'failed' ? a.verification.line?.id : listHeld(a) ? `checks-list:${a.projectId}` : undefined;
       if (!id) return true;
       if (lines.has(id)) return false;
       lines.add(id);

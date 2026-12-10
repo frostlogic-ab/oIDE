@@ -23,6 +23,14 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
   const own = hasOwnWorktree(agent);
   const { info, reload } = useProjectChecks(own ? agent.projectId : undefined);
   const changed = useChangedSinceRun(agent, run);
+  // Main says the list changed (or was accepted elsewhere) while this run waits: show the list as it is now.
+  const waitsForAccept = run?.state === 'queued' && run.waiting === 'accept';
+  const wasWaiting = useRef(waitsForAccept);
+  useEffect(() => {
+    if (wasWaiting.current === waitsForAccept) return;
+    wasWaiting.current = waitsForAccept;
+    void reload();
+  }, [waitsForAccept, reload]);
   const [busy, setBusy] = useState<'run' | 'cancel' | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
@@ -111,7 +119,9 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
       {run && (
         <>
           {run.state === 'queued' &&
-            (run.waiting === 'machine' ? (
+            (run.waiting === 'accept' ? (
+              <span className="text-[12.5px] text-warn leading-[1.45]">The project's checks changed: accept them above. This run then starts on its own with the new list below.</span>
+            ) : run.waiting === 'machine' ? (
               <span className={NOTE}>Checks waiting for the machine: the CPU is busy, or agents are working, so oIDE runs one check run at a time. They start on their own.</span>
             ) : (
               <span className={NOTE}>Waiting for a free slot (oIDE runs checks for at most 2 agents at once).</span>
