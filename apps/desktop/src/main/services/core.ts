@@ -5,7 +5,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAn
 import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -1725,6 +1725,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // A fixer of a failing main merges first; any merge has main looked at again at once (the hold may end).
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
+    // Usage › Flow: where the time from Verified to merged went, on the merge's own flow event (local only).
+    onLanded: (id, landing, since) => {
+      const total = durationBucket(landingTotalMs(landing));
+      void ctx.telemetry?.service.track('local_landing_time', { total, checking: durationBucket(landing.ms.checking ?? 0), holding: durationBucket(landing.ms.holding ?? 0) });
+      try {
+        store.flow.setLanding(id, landing, since);
+      } catch (err) {
+        ctx.log.warn('landing time not recorded', err instanceof Error ? err.name : 'error');
+      }
+    },
     // Conflicts with main go to the agent as a gated round, the way keep-current sends them ("Conflicts with
     // main", set by mergeMainIntoBranch). Landing itself never conflicts: the target is in the branch first.
     // "Conflicts with main" goes through GitService so a held send is kept and tried again on the next round.

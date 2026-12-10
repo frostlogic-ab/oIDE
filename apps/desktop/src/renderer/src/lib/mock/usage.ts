@@ -72,6 +72,17 @@ export function mockUsageStats(range: UsageRange, now = Date.now(), oideVersion?
 
 const H = 3_600_000;
 
+/** Queue landings of the first project (it lands with "Merge into main"; the other one by hand). */
+function mockLandings(n: number): NonNullable<UsageFlow['projects'][number]['landings']> {
+  const min = (m: number) => Math.round(m * 60_000 * n);
+  return {
+    totalMs: { median: 18 * 60_000, p90: 52 * 60_000, n },
+    ms: { waiting: min(4), holding: min(3), updating: min(0.2), checking: min(13), merging: min(0.1), pushing: min(0.7), out: min(2) },
+    holds: { main_dirty: min(2), paused: min(1) },
+    checkRuns: Math.round(n * 1.2),
+  };
+}
+
 /** Flow numbers for the mock: weeks from the days (Monday first), plausible lead times and yield. */
 function mockFlow(dates: string[], merged: number, rand: () => number, oideVersion?: string): UsageFlow {
   const weeks: UsageFlow['weeks'] = [];
@@ -114,7 +125,7 @@ function mockFlow(dates: string[], merged: number, rand: () => number, oideVersi
   return {
     ...scaled,
     weeks,
-    projects: projects.slice(0, 2).map((p, i) => ({ ...scaled, projectId: p.id, name: p.name, shipped: Math.round(merged * (i ? 0.35 : 0.65)) })),
+    projects: projects.slice(0, 2).map((p, i) => ({ ...scaled, projectId: p.id, name: p.name, shipped: Math.round(merged * (i ? 0.35 : 0.65)), ...(i ? {} : { landings: mockLandings(Math.max(1, Math.round(merged * 0.5))) }) })),
     versions,
     checksLists: [
       { list: 'a1b2c3d4e5f6', gated: Math.round(scaled.gated * 0.75), firstPass: Math.round(scaled.firstPass * 0.8) },
