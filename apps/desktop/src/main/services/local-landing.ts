@@ -6,56 +6,59 @@ import {
   type AgentSummary,
   type LocalLandingHold,
   type LocalLandingHoldDetail,
+  type LocalLandingBehindWhy,
+  type LocalLandingCheckoutBehind,
   type LocalLandingProjectStatus,
   type LocalLandingStatus,
   type LocalLandingStep,
   landingModeOf,
   localLandingHoldDetailText,
   localLandingHoldText,
+  localLandingBehindText,
   type Settings,
 } from '@oide/protocol';
 
 /**
- * Local landing: a merge queue for Verified work (ADR 0038 amendment 2026-12-02, wiki verification.md).
+ * Local landing: a merge queue for Verified work (ADR 0038 amendments 2026-12-02 and 2026-12-10, wiki verification.md).
  *
  * Per project whose Settings › Projects › How work lands is "Merge into main", oldest Verified first, one
  * agent at a time:
  *
  * 0. the project must declare checks, accepted on this computer ("checks pass" must mean something);
- *    a push the remote refused holds the queue until main is no longer ahead of its upstream;
- * 1. the main checkout must be on the agent's base branch with no local changes (with "and push": an
- *    upstream, not behind it, nothing unpushed); else the project's queue holds;
+ * 1. the landing target (`mainCheck`): with "and push" `<remote>/<base>` as last fetched (no remote: `no_upstream`),
+ *    else the local `<base>` (held only while an operation is in progress where it is checked out). The project
+ *    folder is not on the landing path: its local changes, branch or commits hold nothing;
  * 2. the agent must still be exactly the verified work, need no person and have no card in Won't do;
- * 3. main's HEAD not in the branch yet: main is merged into the worktree, and the verification gate runs
- *    again at once on that merged tree; the queue waits. A failed check is a normal gate round (the
- *    failures go back to the agent) and the queue moves on to the next agent;
- * 4. main's HEAD in the branch and the gate Verified on it: merged into main the way the Merge button does
- *    (checked once more right before), then pushed with "and push".
+ * 3. the target not in the branch yet: it is merged into the worktree, and the verification gate runs again at
+ *    once on that merged tree; the queue waits. A failed check is a normal gate round (the failures go back to the
+ *    agent) and the queue moves on to the next agent;
+ * 4. the target in the branch and the gate Verified on it: the merge commit is built with git from the verified
+ *    tree (`land`, GitService.landCommit: `commit-tree <branch>^{tree} -p <target> -p <branch>`, checked once more
+ *    right before) and the target advanced as a fast-forward: pushed with "and push" (the remote moved meanwhile:
+ *    fetched, and treated as main moving: back to step 3), else the local branch. A checkout of `<base>` follows
+ *    with `git merge --ff-only`, best effort: with push on, refused, it stays behind and the status says so once;
+ *    with push off, refused over local changes, only that agent is skipped (`blocked_uncommitted`).
  *
  * Every step fails closed: anything that cannot be checked means nothing is merged. Pause stops the next
  * step at once; a step already running finishes.
  *
- * A hold explains itself: the status names its files (`main_dirty`) or branch (`main_not_base`) and since
- * when; main.log gets one line when it starts, when its reason or files change and when it ends (never one a
- * tick); telemetry counts it once; after `HOLD_NOTIFY_MS` with Verified work waiting a person is told once.
+ * A hold explains itself: the status names its files (`main_dirty`) and since when; main.log gets one line when it
+ * starts, when its reason or files change and when it ends (never one a tick); telemetry counts it once; after
+ * `HOLD_NOTIFY_MS` with Verified work waiting a person is told once.
  *
  * A fixer of a failing main (Fix main on its own, `fixesMain`) goes first in its project's queue; after each
  * merge `onMerged` lets main's state be looked at again at once.
  *
- * Conflicts (main into the branch, or rarely the branch into main) go to the agent on their own as a gated
- * round (`onConflicts`) when its work lands on its own (`landsOnItsOwn`: under Autopilot, or linked to a card on
- * a board with Autopilot on) or Keep branches current is on; the queue moves on, and the resolved, Verified-again
- * work is a new fingerprint the queue lands on a later pass. Else a person asks. A send held for a reason that
- * clears (a rate limit, the gate busy) is tried again by GitService's next keep-current round.
+ * Conflicts (the target into the branch) go to the agent on their own as a gated round (`onConflicts`) when its work
+ * lands on its own (`landsOnItsOwn`: under Autopilot, or linked to a card on a board with Autopilot on) or Keep
+ * branches current is on; the queue moves on, and the resolved, Verified-again work is a new fingerprint the queue
+ * lands on a later pass. Else a person asks. A send held for a reason that clears (a rate limit, the gate busy) is
+ * tried again by GitService's next keep-current round.
  *
- * Holds that need nobody's judgement clear on their own (2026-12-09):
- * - `main_behind` with "and push", the main checkout otherwise clean, on the base branch and not ahead (not
- *   diverged): main is fast-forwarded to its upstream (`git.fastForward`), at most once per upstream sha, then
- *   looked at again. Diverged, dirty or mid-merge keeps holding.
- * - Work skipped for a reason that clears (git refused a merge without conflicts, an index.lock, the gate did not
- *   start again with main merged in) is tried again when main's HEAD moves or after `RETRY_BACKOFF_MS`, at most
- *   `RETRY_MAX` tries per (agent, fingerprint); then it stays skipped and a person is told once. Conflicts, Needs a
- *   person and Won't do stay skipped until the work changes.
+ * Work skipped for a reason that clears (git refused for another reason than conflicts, an index.lock, the gate did
+ * not start again with the target merged in) is tried again when the target moves or after `RETRY_BACKOFF_MS`, at
+ * most `RETRY_MAX` tries per (agent, fingerprint); then it stays skipped and a person is told once. Conflicts, Needs a
+ * person and Won't do stay skipped until the work changes.
  */
 
 /** The agent's turn ended and nothing waits on the user. */
@@ -76,8 +79,10 @@ export type LocalLandingOutcome =
   | 'failed'
   | 'reverted'
   | 'held'
-  | 'fast_forwarded'
-  | 'retried';
+  | 'retried'
+  | 'checkout_followed'
+  | 'checkout_behind'
+  | 'remote_moved';
 
 /** Tries per (agent, fingerprint) for work skipped for a reason that clears, the first one included. */
 export const RETRY_MAX = 3;
@@ -126,7 +131,7 @@ function holdNextStep(reason: HoldReason): string {
     case 'no_checks':
       return 'Declare checks in .oide/checks.json and accept them, and the queue goes on.';
     case 'push_refused':
-      return 'Push main yourself, or choose Pull request in Settings › Projects › How work lands.';
+      return 'Choose Pull request in Settings › Projects › How work lands, or resume landing once the remote accepts the push.';
   }
 }
 
@@ -139,6 +144,8 @@ export interface LocalMergeRecord {
   pushed: boolean;
   at: number;
   reverted?: boolean;
+  /** The branch it landed on (records from before 2026-12-10 lack it: reverted in the project folder). */
+  base?: string;
 }
 
 export class LocalLandingError extends Error {
@@ -151,8 +158,22 @@ export class LocalLandingError extends Error {
   }
 }
 
-/** `ff`: `main_behind` and nothing else holds (clean, on the base branch, not ahead): a fast-forward to `sha` is safe. */
-type MainCheck = { ok: true; head: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail; ff?: { sha: string; upstream: string } };
+/** The landing target: its commit and name (`origin/main`, `main`), or why the project's queue holds. */
+type MainCheck = { ok: true; head: string; ref?: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail };
+
+/** Push on: how the checkout of the base branch followed a landing (GitService.CheckoutFollow). */
+export type CheckoutFollow = { followed: true } | { followed: false; behind: number; why: LocalLandingBehindWhy };
+
+/**
+ * `land` (GitService.landCommit): landed as `sha`; or nothing landed: `moved` (the target is no longer the one
+ * checked: the remote moved, or a person committed), `blocked` (push off: git refused to fast-forward the checkout of
+ * the base branch over these uncommitted files), `push_refused` (git's reason).
+ */
+export type LandResult =
+  | { ok: true; sha: string; pushed: boolean; checkout?: CheckoutFollow }
+  | { ok: false; reason: 'moved' }
+  | { ok: false; reason: 'blocked'; blockedBy: string[] }
+  | { ok: false; reason: 'push_refused'; error: string };
 
 export interface LocalLandingOptions {
   settings(): Settings;
@@ -188,30 +209,29 @@ export interface LocalLandingOptions {
   /** GitService.landsOnItsOwn: an Autopilot agent, or one linked to a card on a board with Autopilot on. */
   landsOnItsOwn?(a: AgentSummary): boolean;
   git: {
+    /** The landing target (GitService.landingTarget): its commit, or why the queue holds. */
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
     /** A signature of the main checkout's local state of `files` (GitService.mainFilesState). */
     filesState(projectId: string, files: string[]): Promise<string>;
-    mergeMainIn(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }>;
+    /** Merge the target (`sha`, named `ref`) into the agent's worktree (GitService.mergeMainIntoBranch). */
+    mergeMainIn(agentId: string, base: string, sha: string, ref?: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }>;
     /**
-     * GitService.mergeLocal without auto-stash; `beforeMerge` false throws (see `isChanged`). `blockedBy`: git
-     * refused, the merge would overwrite these uncommitted files in the main checkout (nothing merged). */
-    mergeIntoMain(agentId: string, beforeMerge: () => Promise<boolean>): Promise<{ ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] }>;
-    push(projectId: string): Promise<void>;
-    /**
-     * Fast-forward the main checkout to `sha`, its upstream as `mainCheck` named it (GitService.fastForwardMain,
-     * which checks again first). True when it moved; false when something changed; throws when git refused.
+     * Land the verified branch on `target` with no checkout (GitService.landCommit); `beforeMerge` false throws (see
+     * `isChanged`).
      */
-    fastForward?(projectId: string, base: string, sha: string): Promise<boolean>;
-    /** The main checkout's HEAD (a retry is due once it moves); undefined when it cannot tell. */
-    mainHead?(projectId: string): Promise<string | undefined>;
-    revert(projectId: string, sha: string, push: boolean): Promise<{ sha: string; pushed: boolean }>;
+    land(agentId: string, o: { base: string; push: boolean; target: string; beforeMerge: () => Promise<boolean> }): Promise<LandResult>;
+    /** The landing target's commit (a retry is due once it moves); undefined when it cannot tell. */
+    targetHead?(projectId: string, base: string, push: boolean): Promise<string | undefined>;
+    /** Push on: how many commits of `sha` the project folder's checkout of `base` lacks (0: caught up, or not on it). */
+    checkoutBehind?(projectId: string, base: string, sha: string): Promise<number>;
+    revert(projectId: string, sha: string, push: boolean, base?: string): Promise<{ sha: string; pushed: boolean }>;
   };
   /** Run the verification gate again now, on the merged tree (VerificationService.recheck). True when it runs. */
   reverify(agentId: string): Promise<boolean>;
   /** The verification gate is working on the agent (VerificationService.active). */
   gateActive(agentId: string): boolean;
-  /** The error `mergeIntoMain` throws when `beforeMerge` said no (GitService's LandingChanged). */
+  /** The error `land` throws when `beforeMerge` said no (GitService's LandingChanged). */
   isChanged(err: unknown): boolean;
   emit(status: LocalLandingStatus): void;
   notify(n: { level: 'info' | 'warning'; message: string; agentId?: string; revert?: { mergeId: string }; showChanges?: { projectId: string } }): void;
@@ -251,8 +271,13 @@ export class LocalLandingService {
   private readonly current = new Map<string, { agentId: string; step: LocalLandingStep; fromFp?: string }>();
   /** Per project: why its queue holds, since when, and whether a person was told. */
   private readonly holds = new Map<string, HoldRecord>();
-  /** Projects whose last push the remote refused: the queue stops there until main is pushed (or push is off). */
-  private readonly pushRefused = new Set<string>();
+  /**
+   * Projects whose last push the remote refused (nothing landed), with the target then: the queue stops there until
+   * the remote's branch moves, push is turned off or a person resumes landing.
+   */
+  private readonly pushRefused = new Map<string, string>();
+  /** Push on: the project folder's checkout of the base branch stayed behind a landing (said once, in the status). */
+  private readonly behind = new Map<string, LocalLandingCheckoutBehind & { sha: string }>();
   private readonly busy = new Set<string>();
   private readonly again = new Set<string>();
   /** When each agent was first seen Verified (the queue's order). */
@@ -262,10 +287,8 @@ export class LocalLandingService {
    * (a failed merge, the gate not starting again), once main's HEAD moves or after the backoff (`SkipRecord`).
    */
   private readonly skipped = new Map<string, SkipRecord>();
-  /** Per project: main's HEAD as last seen (a skip for a reason that clears is due once it moves). */
+  /** Per project: the landing target as last seen (a skip for a reason that clears is due once it moves). */
   private readonly lastHead = new Map<string, string>();
-  /** Per project: the upstream sha main was last fast-forwarded to (or tried): once per sha, never a loop. */
-  private readonly ffTried = new Map<string, string>();
   /**
    * Per agent: git refused to merge its verified work over files oIDE left uncommitted in the main checkout
    * (blocked_uncommitted): those files and their local state then (`git.filesState`). Tried again once the work
@@ -319,9 +342,9 @@ export class LocalLandingService {
     const on = new Set(this.projectsOn());
     for (const id of [...this.current.keys()]) if (!on.has(id)) this.current.delete(id);
     for (const id of [...this.holds.keys()]) if (!on.has(id)) this.unhold(id);
-    for (const id of [...this.pushRefused]) if (!on.has(id)) this.pushRefused.delete(id);
+    for (const id of [...this.pushRefused.keys()]) if (!on.has(id)) this.pushRefused.delete(id);
     for (const id of [...this.lastHead.keys()]) if (!on.has(id)) this.lastHead.delete(id);
-    for (const id of [...this.ffTried.keys()]) if (!on.has(id)) this.ffTried.delete(id);
+    for (const id of [...this.behind.keys()]) if (!on.has(id) || this.cfg(id).push !== true) this.behind.delete(id);
     const live = new Set(this.o.agents().map((a) => a.id));
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
     for (const id of [...this.skipped.keys()]) if (!live.has(id)) this.skipped.delete(id);
@@ -341,6 +364,7 @@ export class LocalLandingService {
           .slice(0, 100);
         const hold = this.paused ? undefined : this.holds.get(projectId);
         const holding = this.paused ? 'paused' : hold?.reason;
+        const behind = this.behind.get(projectId);
         return {
           projectId,
           push: this.cfg(projectId).push === true,
@@ -349,6 +373,7 @@ export class LocalLandingService {
           ...(holding ? { holding } : {}),
           ...(hold ? { holdingSince: hold.since } : {}),
           ...(hold?.detail ? { holdingDetail: hold.detail } : {}),
+          ...(behind ? { checkoutBehind: { branch: behind.branch, commits: behind.commits, why: behind.why } } : {}),
         };
       }),
     };
@@ -357,6 +382,8 @@ export class LocalLandingService {
   setPaused(paused: boolean): LocalLandingStatus {
     this.paused = paused;
     this.o.kv.set(PAUSED_KEY, paused);
+    // Resume tries a refused push again (a person fixed the remote's rules, or wants to see it once more).
+    if (!paused) this.pushRefused.clear();
     this.emitIfChanged();
     if (!paused) this.poke();
     return this.status();
@@ -371,7 +398,7 @@ export class LocalLandingService {
     const p = this.o.project(rec.projectId);
     if (!p) throw new LocalLandingError('That project is no longer open.', 'not_found');
     if (!p.trusted) throw new LocalLandingError('oIDE does not run git for untrusted projects.', 'forbidden');
-    const out = await this.o.git.revert(rec.projectId, rec.sha, rec.pushed);
+    const out = await this.o.git.revert(rec.projectId, rec.sha, rec.pushed, rec.base);
     this.saveMerges(this.merges().map((m) => (m.id === mergeId ? { ...m, reverted: true } : m)));
     this.o.track('reverted');
     this.poke();
@@ -467,11 +494,14 @@ export class LocalLandingService {
     // Paused: the status says so; a hold already known stays as it is (and is not told) until Resume.
     if (!this.stillOn(projectId)) return;
     if (!this.followGate(projectId)) return;
-    // Work waits to be tried again once main moves: look at main's HEAD (nothing else may move it into view).
-    if (this.o.git.mainHead && [...this.skipped.values()].some((s) => s.tries !== undefined && s.tries < RETRY_MAX)) {
-      const h = await this.o.git.mainHead(projectId).catch(() => undefined);
+    // Work waits to be tried again once the target moves: look at it (nothing else may move it into view).
+    const waiting = this.o.git.targetHead ? this.o.agents().find((a) => a.projectId === projectId && this.retryPending(a.id)) : undefined;
+    const waitBase = waiting && baseBranchOf(waiting);
+    if (waitBase && this.o.git.targetHead) {
+      const h = await this.o.git.targetHead(projectId, waitBase, this.cfg(projectId).push === true).catch(() => undefined);
       if (h) this.lastHead.set(projectId, h);
     }
+    await this.lookAtBehind(projectId);
     const passed = new Set<string>();
     for (let i = 0; i < STEPS_MAX; i++) {
       if (!this.stillOn(projectId)) return;
@@ -487,15 +517,20 @@ export class LocalLandingService {
         return;
       }
       if (!this.stillOn(projectId)) return;
-      const main = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
+      const main = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: push ? 'no_upstream' : 'main_dirty' }));
       if (!main.ok) {
-        if (main.ff && (await this.fastForward(projectId, base, push, main.ff))) continue;
-        if (this.pushRefused.has(projectId)) this.hold(projectId, 'push_refused');
-        else this.hold(projectId, main.hold === 'paused' ? 'main_dirty' : main.hold, main.detail);
+        this.hold(projectId, main.hold === 'paused' ? 'main_dirty' : main.hold, main.detail);
         return;
       }
-      // Main is safe again (a person pushed it, or turned "and push" off): the refused push is behind us.
-      this.pushRefused.delete(projectId);
+      // A refused push holds until the remote's branch moves (or push is off, or a person resumed landing).
+      const refused = this.pushRefused.get(projectId);
+      if (refused !== undefined) {
+        if (push && refused === main.head) {
+          this.hold(projectId, 'push_refused');
+          return;
+        }
+        this.pushRefused.delete(projectId);
+      }
       this.unhold(projectId);
       this.lastHead.set(projectId, main.head);
       // Refused over oIDE's uncommitted files, still as they were, for this same work: said once already, next one.
@@ -512,31 +547,25 @@ export class LocalLandingService {
         this.info('Landing tries again', { project: projectId, agent: a.id, tries: skip.tries });
         this.o.track('retried');
       }
-      const done = await this.land(projectId, a, base, main.head, push, passed);
+      const done = await this.land(projectId, a, base, main.head, main.ref ?? base, push, passed);
       if (done === 'wait') return;
     }
     this.again.add(projectId);
   }
 
-  /**
-   * Main is only behind its upstream (clean, on the base branch, not ahead): fast-forward it, once per upstream
-   * sha. True when it moved (look again); false leaves the hold as it is.
-   */
-  private async fastForward(projectId: string, base: string, push: boolean, ff: { sha: string; upstream: string }): Promise<boolean> {
-    if (!push || !this.o.git.fastForward || this.pushRefused.has(projectId) || this.ffTried.get(projectId) === ff.sha) return false;
-    this.ffTried.set(projectId, ff.sha);
-    let moved: boolean;
-    try {
-      moved = await this.o.git.fastForward(projectId, base, ff.sha);
-    } catch (err) {
-      this.o.log?.warn('local landing: fast-forward failed', errText(err));
-      return false;
-    }
-    if (!moved) return false;
-    this.info('Landing fast-forwarded main', { project: projectId, upstream: ff.upstream });
-    this.o.track('fast_forwarded');
-    this.o.notify({ level: 'info', message: `Pulled ${ff.upstream} into ${base} (fast-forward) so Verified work can land.` });
-    return true;
+  /** Work skipped for a reason that clears, with tries left. */
+  private retryPending(agentId: string): boolean {
+    const s = this.skipped.get(agentId);
+    return s?.tries !== undefined && s.tries < RETRY_MAX;
+  }
+
+  /** Push on: the project folder's checkout said to be behind looked at again; caught up (pulled), the note goes. */
+  private async lookAtBehind(projectId: string): Promise<void> {
+    const b = this.behind.get(projectId);
+    if (!b || !this.o.git.checkoutBehind) return;
+    const n = await this.o.git.checkoutBehind(projectId, b.branch, b.sha).catch(() => b.commits);
+    if (n === 0) this.behind.delete(projectId);
+    else if (n !== b.commits) this.behind.set(projectId, { ...b, commits: n });
   }
 
   /**
@@ -597,8 +626,8 @@ export class LocalLandingService {
     return true;
   }
 
-  /** One agent: keep its branch current (then wait for the gate), or merge it into main (and push). */
-  private async land(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, passed: Set<string>): Promise<'wait' | 'next'> {
+  /** One agent: keep its branch current (then wait for the gate), or land it on the target (`ref` at `head`). */
+  private async land(projectId: string, a: AgentSummary, base: string, head: string, ref: string, push: boolean, passed: Set<string>): Promise<'wait' | 'next'> {
     let fp = await this.o.verified(a.id).catch(() => undefined);
     const vfp = a.verification?.fingerprint;
     // Changed since verified: the gate's own re-verify looks at it; not this round.
@@ -609,7 +638,7 @@ export class LocalLandingService {
       const skip = this.skipped.get(a.id);
       if (!fp && vfp && skip?.fp === vfp && skip.tries !== undefined && this.stillOn(projectId)) {
         if (!(await this.o.git.branchHas(a.id, head))) {
-          const r = await this.updateBranch(projectId, a, base, head, vfp);
+          const r = await this.updateBranch(projectId, a, base, head, ref, vfp);
           if (r !== 'current') return r;
         }
         if ((await this.o.verified(a.id).catch(() => undefined)) !== vfp) return this.recheck(projectId, a, base, vfp);
@@ -635,11 +664,11 @@ export class LocalLandingService {
     }
     if (!this.stillOn(projectId)) return 'wait';
     if (!(await this.o.git.branchHas(a.id, head))) {
-      const r = await this.updateBranch(projectId, a, base, head, fp);
+      const r = await this.updateBranch(projectId, a, base, head, ref, fp);
       if (r !== 'current') return r;
-      // Main was already in the branch after all, or merging it changed nothing: merge it.
+      // The target was already in the branch after all, or merging it changed nothing: land it.
     }
-    return this.mergeIntoMain(projectId, a, base, head, push, fp, passed);
+    return this.landOnTarget(projectId, a, base, head, push, fp, passed);
   }
 
   /**
@@ -647,10 +676,10 @@ export class LocalLandingService {
    * merge (conflicts, or an error tried again later); `'current'`: main was already in the branch, or merging it left
    * the verified tree as it was.
    */
-  private async updateBranch(projectId: string, a: AgentSummary, base: string, head: string, fp: string): Promise<'wait' | 'next' | 'current'> {
+  private async updateBranch(projectId: string, a: AgentSummary, base: string, head: string, ref: string, fp: string): Promise<'wait' | 'next' | 'current'> {
     this.current.set(projectId, { agentId: a.id, step: 'updating', fromFp: fp });
     this.emitIfChanged();
-    const r = await this.o.git.mergeMainIn(a.id, base, head).catch((err: unknown) => ({ ok: false, conflicts: [] as string[], merged: false, error: errText(err) }));
+    const r = await this.o.git.mergeMainIn(a.id, base, head, ref).catch((err: unknown) => ({ ok: false, conflicts: [] as string[], merged: false, error: errText(err) }));
     if (!r.ok) {
       this.current.delete(projectId);
       if (!r.conflicts.length) {
@@ -688,18 +717,32 @@ export class LocalLandingService {
     return 'next';
   }
 
-  private async mergeIntoMain(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next'> {
+  /**
+   * Land the verified work on the target (`head`) with no checkout: the merge commit built from the verified tree,
+   * the target advanced as a fast-forward (pushed with "and push"), the checkout of `base` following.
+   */
+  private async landOnTarget(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next'> {
     this.current.set(projectId, { agentId: a.id, step: 'merging' });
     this.emitIfChanged();
-    let res: { ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] };
+    // "And push" as it is now (a person may have turned it off meanwhile): the target is the one checked for it.
+    let res: LandResult;
     try {
-      res = await this.o.git.mergeIntoMain(a.id, async () => {
-        // Right before the merge: still exactly the work the gate verified on main as it is now.
-        if (this.closed || this.cfg(projectId).on !== true) return false;
-        if ((await this.o.verified(a.id).catch(() => undefined)) !== fp) return false;
-        const now = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
-        if (!now.ok || now.head !== head) return false;
-        return this.o.git.branchHas(a.id, head);
+      res = await this.o.git.land(a.id, {
+        base,
+        push,
+        target: head,
+        beforeMerge: async () => {
+          // Right before the commit: still exactly the work the gate verified on the target as it is now.
+          if (this.closed || this.cfg(projectId).on !== true || this.cfg(projectId).push !== push) return false;
+          if ((await this.o.verified(a.id).catch(() => undefined)) !== fp) return false;
+          const now = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
+          if (!now.ok || now.head !== head) return false;
+          if (push) {
+            this.current.set(projectId, { agentId: a.id, step: 'pushing' });
+            this.emitIfChanged();
+          }
+          return this.o.git.branchHas(a.id, head);
+        },
       });
     } catch (err) {
       this.current.delete(projectId);
@@ -711,64 +754,74 @@ export class LocalLandingService {
       this.skipToRetry(projectId, a, fp, `git could not merge it into ${base}: ${errText(err)}`);
       return 'next';
     }
-    if (!res.ok || !res.sha) {
-      this.current.delete(projectId);
-      if (!res.conflicts.length && res.blockedBy?.length) {
-        // The branch changes a file oIDE left uncommitted in the main checkout (settings it saved, an artifact):
-        // git refused, nothing was merged. Only this agent waits, until its work or those files change (a person
-        // committed them, as the warning asks); the queue moves on.
+    this.current.delete(projectId);
+    if (!res.ok) {
+      if (res.reason === 'moved') {
+        // The target moved since it was checked (another clone pushed, a person committed): nothing landed. It is
+        // main moving: the next look merges the new target into the branch and the gate checks it again.
+        this.info('Landing target moved; merging it in first', { project: projectId, agent: a.id });
+        if (push) this.o.track('remote_moved');
+        return 'next';
+      }
+      if (res.reason === 'blocked') {
+        // Push off: the checkout of the base branch has uncommitted changes to files this work changes, and git
+        // refused to fast-forward over them: nothing landed. Only this agent waits, until its work or those files
+        // change (a person committed them, as the warning asks); the queue moves on.
         this.blocked.set(a.id, { fp, files: res.blockedBy, state: await this.o.git.filesState(projectId, res.blockedBy).catch(() => '') });
         passed.add(a.id);
         this.o.track('blocked_uncommitted');
         this.o.notify({ level: 'warning', message: blockedMessage(a.title, res.blockedBy), agentId: a.id });
         return 'next';
       }
-      if (!res.conflicts.length) {
-        this.skipToRetry(projectId, a, fp, `git did not merge it into ${base}`);
-        return 'next';
-      }
-      this.skipForGood(a.id, fp);
-      if (await this.sendConflicts(a, `${a.title} conflicts with ${base} (${fileList(res.conflicts)})`)) return 'next';
-      this.o.track('conflicts', { gated: false });
-      this.o.notify({ level: 'warning', message: `${a.title} conflicts with ${base} (${fileList(res.conflicts)}), so oIDE did not merge it. Nothing was changed.`, agentId: a.id });
+      // A refused push (a protected branch, no rights): nothing landed, and this project's queue stops, said once here.
+      this.pushRefused.set(projectId, head);
+      this.hold(projectId, 'push_refused');
+      this.o.track('push_failed');
+      this.o.notify({
+        level: 'warning',
+        message: `oIDE did not land ${a.title}: the push to ${base} was refused: ${res.error.replace(/[.\s]*$/, '.')} Nothing was merged. oIDE stopped landing on ${base} for this project; resume landing once the remote accepts the push. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`,
+        agentId: a.id,
+      });
       return 'next';
     }
     this.skipped.delete(a.id);
-    // Main moved: work waiting to be tried again once it does is due now.
+    // The target moved: work waiting to be tried again once it does is due now.
     this.lastHead.set(projectId, res.sha);
-    const rec: LocalMergeRecord = { id: (this.o.newId ?? randomUUID)(), projectId, agentId: a.id, sha: res.sha, pushed: false, at: this.now };
+    const rec: LocalMergeRecord = { id: (this.o.newId ?? randomUUID)(), projectId, agentId: a.id, sha: res.sha, pushed: res.pushed, at: this.now, base };
     this.saveMerges([...this.merges(), rec]);
     this.o.log?.debug('local landing: merged verified work', { agent: a.id });
-    let pushError: string | undefined;
-    // "And push" as it is now (a person may have turned it off meanwhile).
-    if (this.cfg(projectId).push === true) {
-      this.current.set(projectId, { agentId: a.id, step: 'pushing' });
-      this.emitIfChanged();
-      try {
-        await this.o.git.push(projectId);
-        rec.pushed = true;
-        this.saveMerges(this.merges().map((m) => (m.id === rec.id ? rec : m)));
-      } catch (err) {
-        pushError = errText(err);
-        // A refused push (a protected branch, no rights) stops this project's queue: said once, here.
-        this.pushRefused.add(projectId);
-        this.hold(projectId, 'push_refused');
-      }
-    }
-    this.current.delete(projectId);
-    this.o.track(pushError ? 'push_failed' : rec.pushed ? 'pushed' : 'merged');
+    this.o.track(res.pushed ? 'pushed' : 'merged');
+    if (push && res.checkout) this.noteCheckout(projectId, base, res.sha, res.checkout);
     try {
       this.o.onMerged?.(projectId, a.id);
     } catch {}
     this.o.notify({
-      level: pushError ? 'warning' : 'info',
-      message: pushError
-        ? `Merged ${a.title} into ${base}, but the push was refused: ${pushError.replace(/[.\s]*$/, '.')} oIDE stopped merging into ${base} for this project until it is pushed. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`
-        : `Merged ${a.title} into ${base}${rec.pushed ? ' and pushed it' : ''} (verified).`,
+      level: 'info',
+      message: `Merged ${a.title} into ${base}${res.pushed ? ' and pushed it' : ''} (verified).`,
       agentId: a.id,
       revert: { mergeId: rec.id },
     });
     return 'next';
+  }
+
+  /**
+   * Push on: the project folder's checkout of the base branch followed the landing, or stayed behind (git refused:
+   * local changes, its own commits, an operation in progress). Behind is no hold: the status says so, and it is said
+   * once until the checkout catches up.
+   */
+  private noteCheckout(projectId: string, base: string, sha: string, c: CheckoutFollow): void {
+    if (c.followed) {
+      this.o.track('checkout_followed');
+      this.behind.delete(projectId);
+      return;
+    }
+    this.o.track('checkout_behind');
+    const was = this.behind.get(projectId);
+    const note = { branch: base.slice(0, 250), commits: Math.max(1, c.behind), why: c.why, sha };
+    this.behind.set(projectId, note);
+    if (was) return;
+    this.info('The project folder stays behind the landed work', { project: projectId, why: c.why, commits: note.commits });
+    this.o.notify({ level: 'info', message: localLandingBehindText(note), showChanges: { projectId } });
   }
 
   /**

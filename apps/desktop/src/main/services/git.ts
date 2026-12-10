@@ -28,6 +28,19 @@ import {
   mergeKeepingBothSides,
   type KeepBothResult,
   revertMerge as gitRevertMerge,
+  behindCount,
+  buildMergeCommit,
+  checkoutOf,
+  commitTree,
+  fetchBranchOf,
+  followCheckout,
+  gitAtLeast,
+  landingRemote,
+  operationInProgress,
+  pushCommit,
+  revertTree,
+  type FollowRefusal,
+  type FollowResult,
   parseMergeTree,
   predictMerge as gitPredictMerge,
   pushState,
@@ -37,9 +50,7 @@ import {
   isSafeRef,
   isInside,
   samePath,
-  status as gitStatus,
   syncState,
-  toSyncState,
   listBranches,
   switchBranch as gitSwitchBranch,
   type DivergedPullResult,
@@ -74,7 +85,6 @@ import {
   type LocalLandingHold,
   type LocalLandingHoldDetail,
   LOCAL_LANDING_HOLD_FILES,
-  REPO_ARTIFACTS_FOLDER,
   type MergeConflictsMessage,
   type MergePrediction,
   type OverlapWarning,
@@ -229,12 +239,24 @@ const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
 export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
 /**
- * Local landing: whether the main checkout may take Verified work (`localMainCheck`). `ff` on `main_behind`
- * only: nothing else holds (clean, on the base branch, not ahead), so a fast-forward to `sha` is safe.
+ * Local landing: the target Verified work lands on (`landingTarget`): its commit and short ref name, or why the
+ * project's queue holds.
  */
-export type LocalMainCheck =
-  | { ok: true; head: string }
-  | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail; ff?: { sha: string; upstream: string } };
+export type LocalMainCheck = { ok: true; head: string; ref: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail };
+/** Why a checkout of the landing target did not follow a landing (`followCheckout`). */
+export type CheckoutFollow = { followed: true } | { followed: false; behind: number; why: FollowRefusal };
+/**
+ * `advanceTarget`: the target moved as a fast-forward (`checkout`: how its checkout followed, with push on); or not:
+ * `moved` (the target is no longer `from`: the remote moved, or a person committed), `blocked` (git refused to
+ * fast-forward the checkout over these uncommitted files), `push_refused` (git's reason).
+ */
+type TargetAdvance =
+  | { ok: true; checkout?: CheckoutFollow }
+  | { ok: false; reason: 'moved' }
+  | { ok: false; reason: 'blocked'; blockedBy: string[] }
+  | { ok: false; reason: 'push_refused'; error: string };
+/** `landCommit`: landed as `sha` (pushed with push on), or why not (nothing landed). */
+export type LandCommitResult = { ok: true; sha: string; pushed: boolean; checkout?: CheckoutFollow } | Exclude<TargetAdvance, { ok: true }>;
 /** Landing: the worktree is no longer the verified one (or the agent went back to work) right before the commit. */
 export class LandingChanged extends Error {
   constructor() {
@@ -894,16 +916,10 @@ export class GitService {
   }
 
   /**
-   * Merge the agent's branch into the main checkout (`--no-ff`); cleanup follows Settings. Local landing
-   * (ADR 0038) passes `autoStash: false` and `beforeMerge`, asked right before the merge once leftovers are
-   * committed: false throws `LandingChanged` and nothing is merged. Then the check, the commit it approved
-   * and the merge happen in one serialised section, and the merge takes that exact commit (never the branch
-   * name, which could move after the check).
+   * The Merge button: merge the agent's branch into the main checkout (`--no-ff`), with auto-stash; cleanup
+   * follows Settings. Local landing never comes here: it lands with no checkout (`landCommit`).
    */
-  async mergeLocal(
-    agentId: string,
-    opts: { autoStash?: false; beforeMerge?: () => Promise<boolean> } = {},
-  ): Promise<{ ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[]; autoStash?: { files: string[]; restored: boolean; note: string } }> {
+  async mergeLocal(agentId: string, opts: { autoStash?: false } = {}): Promise<{ ok: boolean; conflicts: string[]; sha?: string; autoStash?: { files: string[]; restored: boolean; note: string } }> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
@@ -912,20 +928,6 @@ export class GitService {
     // changes are committed first, on the agent's behalf (Oide-Agent trailer). Not under a working
     // agent: the commit would race its own git commands and catch half-written files.
     const worktree = a.worktreePath;
-    const beforeMerge = opts.beforeMerge;
-    if (beforeMerge) {
-      if (!existsSync(worktree)) throw new LandingChanged();
-      return this.serialPush(a.id, async () => {
-        await this.refuseWhileWorking(a, worktree, 'Merge');
-        await this.commitPending(a, worktree, 'uncommitted work', 'merging');
-        const wt = new Git({ cwd: worktree });
-        const pinned = await wt.revParse(branch);
-        if (!pinned || !(await beforeMerge())) throw new LandingChanged();
-        // Nothing moved while the check ran: the branch is the commit it approved, and nothing is left uncommitted.
-        if ((await wt.revParse(branch)) !== pinned || (await this.hasLocalChanges(worktree))) throw new LandingChanged();
-        return this.mergeIntoMainCheckout(a, p, pinned, { branch, worktree }, opts);
-      });
-    }
     if (existsSync(worktree)) {
       // After any Push to PR still committing or merging in the same worktree.
       await this.serialPush(a.id, async () => {
@@ -947,9 +949,6 @@ export class GitService {
     const agentId = a.id;
     // The main checkout's branch moves: running agents whose files the merge touches hear of it (landed-notice.ts).
     const r = await this.watchingBase(p, [HEAD_REF], () => gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) }), a);
-    // Local landing (no auto-stash): git refused because the merge would overwrite uncommitted files oIDE lets
-    // stay in the main checkout (its own artifacts and settings). Nothing was merged; the queue skips this one.
-    if (r.error && !r.conflicts.length && opts.autoStash === false && r.blockedBy?.length) return { ok: false, conflicts: [], blockedBy: r.blockedBy };
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
     if (r.conflicts.length) {
@@ -1211,8 +1210,17 @@ export class GitService {
     const label = (a.baseRef ?? '').replace(/^origin\//, '');
     if (!label || label === 'HEAD' || !isSafeRef(label)) return undefined;
     const git = new Git({ cwd: p.path });
+    const settings = this.o.settings.get();
+    const prOpen = a.pr && (a.pr.state === 'open' || a.pr.state === 'draft');
+    // Local landing with "and push" (ADR 0038 amendment 2026-12-10): work lands on `<remote>/<base>`, never the
+    // project folder's branch, so that is what keeping current merges in and what landed notices name.
+    if (!prOpen && landingModeOf(settings, a.projectId) === 'merge_main' && settings.agents.landing.localMerge?.[a.projectId]?.push === true) {
+      const name = await landingRemote(git, label);
+      const sha = name ? await git.revParse(`refs/remotes/${name}/${label}`) : undefined;
+      return name && sha ? { ref: `${name}/${label}`, sha, label } : undefined;
+    }
     const [local, remote] = await Promise.all([git.revParse(`refs/heads/${label}`), git.revParse(`refs/remotes/origin/${label}`)]);
-    const viaPr = (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) || landingModeOf(this.o.settings.get(), a.projectId) === 'pull_request';
+    const viaPr = prOpen || landingModeOf(settings, a.projectId) === 'pull_request';
     if (remote && (viaPr || !local)) return { ref: `origin/${label}`, sha: remote, label };
     if (local) return { ref: label, sha: local, label };
     return undefined;
@@ -1641,10 +1649,13 @@ export class GitService {
     return out.length > 0;
   }
 
-  /** Cleanup may only delete a worktree whose branch is in main and which holds no other changes. */
-  private async fullyMerged(main: string, worktree: string, branch: string): Promise<boolean> {
+  /**
+   * Cleanup may only delete a worktree whose branch is in main (`into`: the main checkout's HEAD, or the commit local
+   * landing moved the target to) and which holds no other changes.
+   */
+  private async fullyMerged(main: string, worktree: string, branch: string, into = 'HEAD'): Promise<boolean> {
     try {
-      const inMain = await new Git({ cwd: main }).test(['merge-base', '--is-ancestor', '--end-of-options', branch, 'HEAD']);
+      const inMain = await new Git({ cwd: main }).test(['merge-base', '--is-ancestor', '--end-of-options', branch, into]);
       return inMain && !(existsSync(worktree) && (await this.hasLocalChanges(worktree)));
     } catch {
       return false;
@@ -2476,58 +2487,48 @@ export class GitService {
     }
   }
 
-  // ---------------------------------------------------------------- local landing (ADR 0038, 2026-12-02)
+  // ---------------------------------------------------------------- local landing (ADR 0038, 2026-12-02; off the project folder 2026-12-10)
 
   /**
-   * Local landing: is the main checkout safe to merge Verified work into (and, with `push`, to push)? It
-   * must be on `base`, with no local changes (tracked or untracked) and no merge, revert or cherry-pick in
-   * progress. With push: an upstream, not behind it, and nothing unpushed (never a person's commits).
-   *
-   * `main_behind` with nothing else in the way (clean, on `base`, no merge in progress, not ahead: not diverged)
-   * names the upstream and its sha (`ff`): a fast-forward to it is safe (`fastForwardMain`).
+   * Local landing: what Verified work lands on (ADR 0038 amendment 2026-12-10), never the project folder's state.
+   * With push: `<remote>/<base>` as last fetched (`branch.<base>.remote`, else `origin`); no remote, or no such
+   * remote-tracking branch, holds (`no_upstream`). Without: the local `refs/heads/<base>`, held only while a merge,
+   * rebase, revert or cherry-pick is in progress in the checkout where `<base>` is checked out (`main_dirty`).
+   * `head` is the target's commit and `ref` its short name (`origin/main`, `main`), as landed notices name it.
    */
-  async localMainCheck(projectId: string, base: string, push: boolean): Promise<LocalMainCheck> {
+  async landingTarget(projectId: string, base: string, push: boolean): Promise<LocalMainCheck> {
     const p = this.project(projectId);
-    const git = new Git({ cwd: p.path });
-    const env = { GIT_OPTIONAL_LOCKS: '0' };
-    const raw = await gitStatus(p.path);
-    // oIDE's own repo artifacts (the board Autopilot moves cards on) are written here as it works: they do
-    // not hold the queue. A merge that would overwrite one is refused by git and fails closed.
-    const prefix = (await git.out(['rev-parse', '--show-prefix'], { env })).trim();
-    const own = `${prefix}${REPO_ARTIFACTS_FOLDER}`;
-    const ownArtifact = (path: string | undefined) => path === undefined || path.startsWith(own);
-    // Settings oIDE saved to `.oide/config.json`, `permissions.json` or `techniques.json` and nobody committed
-    // yet: oIDE's own while the file is exactly what it wrote (OideFilesWritten). A person's edit changes the
-    // hash and holds; `.oide/checks.json` is never exempt. Only an unstaged change or a new file: a staged one
-    // would ride into the merge commit, and a deletion or rename is never oIDE's.
-    const ownSettings = new Set([...(await this.o.store.oideWrites.ownNow(p.path))].map((rel) => `${prefix}${rel}`));
-    const ownSetting = (e: (typeof raw.entries)[number]) =>
-      !e.origPath && ownSettings.has(e.path) && (e.kind === 'untracked' || (e.kind === 'changed' && e.xy[0] === '.' && e.xy[1] === 'M'));
-    // What holds it, named (the board strip, main.log): the first paths, and how many more.
-    const dirty = raw.entries
-      .filter((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || ((!ownArtifact(e.path) || !ownArtifact(e.origPath)) && !ownSetting(e))))
-      .map((e) => e.path);
-    const dirtyDetail = (): LocalLandingHoldDetail => {
-      const files = [...new Set(dirty.map((f) => f.slice(0, 1000)))];
-      return files.length ? { files: files.slice(0, LOCAL_LANDING_HOLD_FILES), ...(files.length > LOCAL_LANDING_HOLD_FILES ? { more: files.length - LOCAL_LANDING_HOLD_FILES } : {}) } : {};
-    };
-    for (const ref of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD']) {
-      if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env })) return { ok: false, hold: 'main_dirty', detail: dirtyDetail() };
-    }
-    const st = toSyncState(raw);
-    if (!st.branch || st.branch !== base) return { ok: false, hold: 'main_not_base', detail: st.branch ? { branch: st.branch.slice(0, 250) } : {} };
-    if (dirty.length) return { ok: false, hold: 'main_dirty', detail: dirtyDetail() };
+    if (!isSafeRef(base)) return { ok: false, hold: 'main_not_base' };
+    const git = new Git({ cwd: p.path, env: { GIT_OPTIONAL_LOCKS: '0' } });
     if (push) {
-      if (!st.upstream) return { ok: false, hold: 'no_upstream' };
-      if (st.behind > 0) {
-        if (st.ahead > 0) return { ok: false, hold: 'main_behind' };
-        const sha = (await git.out(['rev-parse', '--verify', '--quiet', '@{upstream}^{commit}'], { env }).catch(() => '')).trim();
-        return { ok: false, hold: 'main_behind', ...(sha && /^[0-9a-f]{40,64}$/.test(sha) ? { ff: { sha, upstream: st.upstream.slice(0, 250) } } : {}) };
-      }
-      if (st.ahead > 0) return { ok: false, hold: 'main_ahead' };
+      const remote = await landingRemote(git, base);
+      const ref = remote ? `${remote}/${base}` : undefined;
+      const sha = ref ? await git.revParse(`refs/remotes/${ref}`) : undefined;
+      return ref && sha ? { ok: true, head: sha, ref } : { ok: false, hold: 'no_upstream' };
     }
-    const head = await git.revParse('HEAD');
-    return head ? { ok: true, head } : { ok: false, hold: 'main_not_base' };
+    const sha = await git.revParse(`refs/heads/${base}`);
+    if (!sha) return { ok: false, hold: 'main_not_base' };
+    const co = await checkoutOf(git, base).catch(() => undefined);
+    if (co && (await operationInProgress(git.at(co)))) {
+      const files = [...new Set((await git.at(co).out(['diff', '--name-only', '--diff-filter=U', '-z']).catch(() => '')).split('\0').filter(Boolean).map((f) => f.slice(0, 1000)))];
+      return { ok: false, hold: 'main_dirty', detail: files.length ? { files: files.slice(0, LOCAL_LANDING_HOLD_FILES), ...(files.length > LOCAL_LANDING_HOLD_FILES ? { more: files.length - LOCAL_LANDING_HOLD_FILES } : {}) } : {} };
+    }
+    return { ok: true, head: sha, ref: base };
+  }
+
+  /** Local landing: the landing target's commit (a retry is due once it moves); undefined when it cannot tell. */
+  async landingHead(projectId: string, base: string, push: boolean): Promise<string | undefined> {
+    if (!this.o.projects.get(projectId)) return undefined;
+    const t = await this.landingTarget(projectId, base, push).catch(() => undefined);
+    return t?.ok ? t.head : undefined;
+  }
+
+  /** Local landing, push on: how many commits of `sha` the checkout of `base` lacks (0: caught up, or checked out nowhere). */
+  async checkoutBehind(projectId: string, base: string, sha: string): Promise<number> {
+    const p = this.project(projectId);
+    if (!isSafeRef(base)) return 0;
+    const co = await checkoutOf(new Git({ cwd: p.path, env: { GIT_OPTIONAL_LOCKS: '0' } }), base).catch(() => undefined);
+    return co ? behindCount(new Git({ cwd: co }), sha) : 0;
   }
 
   /**
@@ -2547,7 +2548,7 @@ export class GitService {
     return createHash('sha256').update(list.join('\0')).update('\0\0').update(status).update('\0\0').update(blobs).digest('hex');
   }
 
-  /** Whether commit `sha` (main's HEAD) is already in the agent's branch. False when it cannot tell. */
+  /** Whether commit `sha` (the landing target) is already in the agent's branch. False when it cannot tell. */
   async branchHas(agentId: string, sha: string): Promise<boolean> {
     const a = this.o.agents.get(agentId);
     if (!a?.worktreePath || !existsSync(a.worktreePath) || !/^[0-9a-f]{40,64}$/.test(sha)) return false;
@@ -2555,13 +2556,13 @@ export class GitService {
   }
 
   /**
-   * Local landing, "keep the branch current": merge main (`sha`, the main checkout's HEAD on `base`) into the
+   * Local landing, "keep the branch current": merge main (`sha`, the landing target of `base`) into the
    * agent's worktree. Never under a working agent; leftovers are committed first for the agent, as Merge
    * does; never a rebase. A conflict aborts the merge and changes nothing in the worktree, and sets "Conflicts
-   * with main" (`baseConflict`, target the local `base`) so Ask to resolve › keep-current can send it. A clean
+   * with main" (`baseConflict`, target `ref`: the landing target's name, `main` or `origin/main`) so Ask to resolve › keep-current can send it. A clean
    * merge clears it. Serialised with Push to PR.
    */
-  mergeMainIntoBranch(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }> {
+  mergeMainIntoBranch(agentId: string, base: string, sha: string, ref = base): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }> {
     return this.serialPush(agentId, async () => {
       const a = this.agent(agentId);
       const p = this.project(a.projectId);
@@ -2584,7 +2585,7 @@ export class GitService {
         const head = await wt.revParse('HEAD');
         const f = head ? await this.mergeTree(wt, head, sha) : undefined;
         const files = (f?.conflicts && f.files.length ? f.files : r.conflicts).slice(0, 1000);
-        this.o.agents.setBaseConflict?.(a.id, { target: base, targetSha: sha, files, binary: f?.binary ?? [], submodules: f?.submodules ?? [], at: Date.now() });
+        this.o.agents.setBaseConflict?.(a.id, { target: ref, targetSha: sha, files, binary: f?.binary ?? [], submodules: f?.submodules ?? [], at: Date.now() });
       } else if (r.ok) this.o.agents.setBaseConflict?.(a.id, undefined);
       if (r.merged) await this.settleDiff(a.id);
       this.changed(a.projectId);
@@ -2593,51 +2594,122 @@ export class GitService {
   }
 
   /**
-   * Local landing: fast-forward the main checkout to `sha`, its upstream as `localMainCheck` named it (`ff`), the
-   * way Sync › Pull does with `--ff-only` but without a fetch (exactly the commit that was looked at). Checked
-   * again first, one at a time with the queue's push: still clean, on `base`, no merge in progress, only behind,
-   * and the upstream still at `sha`. False (nothing done) when anything changed; throws when git refused.
+   * Local landing: land the agent's Verified branch on the landing target (`target`, the commit `landingTarget`
+   * named) with no checkout (ADR 0038 amendment 2026-12-10). Under the agent's push queue: leftovers are committed
+   * for it, the branch commit pinned, `beforeMerge` asked (false, or anything moved since: `LandingChanged`, nothing
+   * landed), the target checked to be in the pinned commit, then `git commit-tree <pinned>^{tree} -p <target> -p
+   * <pinned>` with the message the Merge button writes: its tree is the verified tree, read back (fail closed).
+   * Then, one at a time per project, the target moves as a fast-forward (`advanceTarget`): pushed with push on,
+   * else the branch's checkout fast-forwarded or `update-ref` compare-and-swap. Then archive and keep-current as
+   * Merge does.
    */
-  fastForwardMain(projectId: string, base: string, sha: string): Promise<boolean> {
-    const p = this.project(projectId);
-    return this.serialPush(`main:${projectId}`, async () => {
-      const now = await this.localMainCheck(projectId, base, true);
-      if (now.ok || now.hold !== 'main_behind' || now.ff?.sha !== sha) return false;
-      try {
-        await new Git({ cwd: p.path }).run(['merge', '--ff-only', '--quiet', '--end-of-options', sha]);
-      } finally {
-        this.changed(projectId);
+  landCommit(agentId: string, o: { base: string; push: boolean; target: string; beforeMerge: () => Promise<boolean> }): Promise<LandCommitResult> {
+    const a = this.agent(agentId);
+    const p = this.project(a.projectId);
+    if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError(PROJECT_FOLDER, 'conflict');
+    const branch = a.branch;
+    const worktree = a.worktreePath;
+    if (!existsSync(worktree)) throw new LandingChanged();
+    return this.serialPush(a.id, async (): Promise<LandCommitResult> => {
+      await this.refuseWhileWorking(a, worktree, 'Merge');
+      await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+      const wt = new Git({ cwd: worktree });
+      const pinned = await wt.revParse(branch);
+      if (!pinned || !(await o.beforeMerge())) throw new LandingChanged();
+      // Nothing moved while the check ran: the branch is the commit it approved, and nothing is left uncommitted.
+      if ((await wt.revParse(branch)) !== pinned || (await this.hasLocalChanges(worktree))) throw new LandingChanged();
+      const git = new Git({ cwd: p.path });
+      if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', o.target, pinned]))) throw new LandingChanged();
+      const built = await buildMergeCommit(git, { target: o.target, pinned, message: [`Merge ${branch} (${a.title})`] });
+      const adv = await this.serialPush(`main:${p.id}`, () => this.advanceTarget(p, o.base, o.push, o.target, built.sha, a));
+      if (!adv.ok) return adv;
+      this.mergeConflicts.delete(a.id);
+      this.changed(p.id);
+      if (await this.fullyMerged(p.path, worktree, branch, built.sha)) {
+        // As Merge does: merged agents move to the Archived view; worktree cleanup follows Settings.
+        const cleanup = this.o.settings.get().agents.cleanup;
+        if (cleanup !== 'never') this.o.store.ui.kv.set(MERGED_KEY(a.id), Date.now());
+        await this.o.archiveMerged(a.id, { mergeCommit: built.sha, deleteWorktree: false });
+        if (cleanup === 'right-away') this.removeMergedWorktree(a.id);
       }
-      return true;
-    });
-  }
-
-  /** Local landing: the main checkout's HEAD (undefined when it cannot tell). */
-  async mainHead(projectId: string): Promise<string | undefined> {
-    const p = this.o.projects.get(projectId);
-    return p ? new Git({ cwd: p.path }).revParse('HEAD') : undefined;
-  }
-
-  /** Local landing: push the main checkout's branch to its upstream (never forced), one at a time per project. */
-  pushMain(projectId: string): Promise<void> {
-    const p = this.project(projectId);
-    return this.serialPush(`main:${projectId}`, async () => {
-      try {
-        await gitPush(p.path);
-      } finally {
-        this.changed(projectId);
-      }
+      // The target moved: the other waiting branches can be brought up to date now, not at the next fetch round.
+      void this.keepCurrent().catch((err: unknown) => this.o.ctx.log.warn('keeping branches current failed', (err as Error).message));
+      return { ok: true, sha: built.sha, pushed: o.push, ...(adv.checkout ? { checkout: adv.checkout } : {}) };
     });
   }
 
   /**
-   * Revert this merge: a revert commit of `sha` (a merge the local queue made) in the main checkout, never a
-   * reset; pushed when `push`. Refused when the main checkout has local changes or `sha` is not in its branch.
+   * Move the landing target of `base` from `from` to `sha` (a commit with `from` as its first parent), as a
+   * fast-forward only. Run under `serialPush('main:<project>')`.
+   * - push: `git push <remote> <sha>:refs/heads/<base>` (never forced). Rejected as non-fast-forward: the remote moved,
+   *   that branch is fetched (`moved`); any other refusal is `push_refused`. Then the checkout of `<base>` follows,
+   *   best effort (`followCheckout`): refused, it stays behind (`checkout.followed` false) and nothing holds.
+   * - no push: the checkout of `<base>` (main checkout or any worktree) is fast-forwarded; git refusing over local
+   *   changes is `blocked`. Checked out nowhere: `git update-ref refs/heads/<base> <sha> <from>` (compare-and-swap).
+   * Running agents hear of the move (landed notices) with the target ref's from and to.
    */
-  revertLocalMerge(projectId: string, sha: string, push: boolean): Promise<{ sha: string; pushed: boolean }> {
+  private async advanceTarget(p: Project, base: string, push: boolean, from: string, sha: string, landed?: AgentSummary): Promise<TargetAdvance> {
+    const git = new Git({ cwd: p.path });
+    const co = await checkoutOf(git, base).catch(() => undefined);
+    try {
+      if (push) {
+        const remote = await landingRemote(git, base);
+        if (!remote) return { ok: false, reason: 'push_refused', error: `${base} has no remote to push to.` };
+        const ref = `${remote}/${base}`;
+        if ((await git.revParse(`refs/remotes/${ref}`)) !== from) return { ok: false, reason: 'moved' };
+        let pushed: 'pushed' | 'moved';
+        try {
+          pushed = await this.track(() => pushCommit(git, remote, sha, base));
+        } catch (err) {
+          return { ok: false, reason: 'push_refused', error: (err as Error).message || 'git gave no reason.' };
+        }
+        if (pushed === 'moved') {
+          // The remote moved since the last fetch: fetch that one branch; the queue merges it into the branch next.
+          await this.track(() => fetchBranchOf(git, remote, base)).catch((err: unknown) => this.o.ctx.log.debug('fetching the landing target failed', (err as Error).message));
+          const now = await git.revParse(`refs/remotes/${ref}`);
+          if (now && now !== from) this.baseMoved({ projectId: p.id, ref, from, to: now });
+          return { ok: false, reason: 'moved' };
+        }
+        this.baseMoved({ projectId: p.id, ref, from, to: sha, ...(landed ? { landed } : {}) });
+        if (!co) return { ok: true };
+        const c = git.at(co);
+        const f = await followCheckout(c, sha).catch((err: unknown): FollowResult => ({ ok: false, why: 'other', error: (err as Error).message }));
+        if (f.ok) return { ok: true, checkout: { followed: true } };
+        this.o.ctx.log.debug('the checkout of the landing target did not follow', { why: f.why });
+        return { ok: true, checkout: { followed: false, behind: await behindCount(c, sha), why: f.why } };
+      }
+      if (co) {
+        const c = git.at(co);
+        if ((await c.revParse('HEAD')) !== from) return { ok: false, reason: 'moved' };
+        const f = await followCheckout(c, sha);
+        if (!f.ok) {
+          if (f.blockedBy?.length) return { ok: false, reason: 'blocked', blockedBy: f.blockedBy };
+          if ((await c.revParse('HEAD')) !== from) return { ok: false, reason: 'moved' };
+          throw new Error(f.error ?? (f.why === 'busy' ? `an operation is in progress where ${base} is checked out` : `git did not fast-forward ${base}`));
+        }
+      } else {
+        const u = await git.run(['update-ref', '-m', 'oIDE local landing', `refs/heads/${base}`, sha, from], { okExitCodes: [0, 1, 128] });
+        if (u.exitCode !== 0) return { ok: false, reason: 'moved' };
+      }
+      this.baseMoved({ projectId: p.id, ref: base, from, to: sha, ...(landed ? { landed } : {}) });
+      return { ok: true };
+    } finally {
+      this.changed(p.id);
+    }
+  }
+
+  /**
+   * Revert this merge: a revert commit of `sha` (a merge the local queue made), never a reset, on the branch it
+   * landed on; pushed when `push`. With `base` and git 2.40+ it is built with no checkout, like landing
+   * (`git merge-tree --merge-base=<sha> <tip> <sha>^1`, then `commit-tree` on the landing target, advanced as a
+   * fast-forward, the checkout following best effort), so a dirty project folder is no obstacle. Else (an older
+   * record or git) in the main checkout, which must then be clean. Conflicts refuse and change nothing.
+   */
+  revertLocalMerge(projectId: string, sha: string, push: boolean, base?: string): Promise<{ sha: string; pushed: boolean }> {
     const p = this.project(projectId);
     return this.serialPush(`main:${projectId}`, async () => {
       const git = new Git({ cwd: p.path });
+      if (base && isSafeRef(base) && (await gitAtLeast(git, 2, 40))) return this.revertOffCheckout(p, sha, push, base);
       const st = await syncState(p.path);
       if (st.dirtyFiles.length) throw new IpcError(`${p.name} has uncommitted changes in the project folder. Commit or stash them, then revert again.`, 'conflict');
       if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', sha, 'HEAD']).catch(() => false))) {
@@ -2659,6 +2731,28 @@ export class GitService {
         this.changed(projectId);
       }
     });
+  }
+
+  /** `revertLocalMerge` with no checkout (under the project's main queue). The target moving meanwhile is tried again twice. */
+  private async revertOffCheckout(p: Project, sha: string, push: boolean, base: string): Promise<{ sha: string; pushed: boolean }> {
+    const git = new Git({ cwd: p.path });
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new IpcError('Not a commit id.', 'invalid');
+    for (let i = 0; i < 3; i++) {
+      const t = await this.landingTarget(p.id, base, push);
+      if (!t.ok) throw new IpcError(`oIDE cannot revert it now: ${t.hold === 'no_upstream' ? `${base} has no remote to push to` : `a merge or rebase is in progress where ${base} is checked out`}.`, 'conflict');
+      if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', sha, t.head]))) throw new IpcError(`That merge is no longer on ${t.ref}.`, 'conflict');
+      const r = await revertTree(git, sha, t.head);
+      if ('conflicts' in r) throw new IpcError(`Reverting the merge conflicts with later commits (${r.conflicts.slice(0, 5).join(', ')}). Nothing was changed.`, 'conflict');
+      const subject = (await git.out(['log', '-1', '--format=%s', '--end-of-options', sha]).catch(() => '')).trim();
+      const c = await commitTree(git, r.tree, [t.head], [`Revert "${subject || sha.slice(0, 12)}"`, `This reverts commit ${sha}.`, 'Oide-Agent: oIDE local landing']);
+      const adv = await this.advanceTarget(p, base, push, t.head, c.sha);
+      if (adv.ok) return { sha: c.sha, pushed: push };
+      if (adv.reason === 'push_refused') throw new IpcError(`The merge was not reverted: the push was refused: ${adv.error}`, 'git_failed');
+      if (adv.reason === 'blocked') {
+        throw new IpcError(`${base} in the project folder has uncommitted changes to ${adv.blockedBy.slice(0, 5).join(', ')} that the revert changes. Commit or stash them, then revert again. Nothing was changed.`, 'conflict');
+      }
+    }
+    throw new IpcError(`${base} kept moving while oIDE reverted the merge. Nothing was changed; revert again in a moment.`, 'conflict');
   }
 
   // ---------------------------------------------------------------- auto-merge through the forge (ADR 0038)
