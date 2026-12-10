@@ -1435,32 +1435,56 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   1. who may enter: a branch agent in its own worktree, ready for review or done, no conflicts or PR fix,
      verification `verified` and the worktree still that fingerprint, no path that always needs a person, its
      card not in a closed column (Won't do), a base that is a branch (`baseBranchOf`);
-  2. the main checkout must pass `GitService.localMainCheck`, else the project's queue holds
-     (`main_dirty`, `main_not_base`, `no_upstream`, `main_behind`, `main_ahead`; `paused` for Pause;
-     `push_refused` after a refused push). Local changes under the project's `.oide/artifacts/` (oIDE's own repo
-     artifacts: the board Autopilot moves cards on, designs, docs) do not count as `main_dirty`: oIDE rewrites
-     them as it works, so a repo board held the queue for good and Autopilot work sat in Ready for review
-     (fixed 2026-12-06). They stay uncommitted (the person's to commit); a merge that would overwrite one is
-     refused by git and fails closed with a warning toast. A merge in progress or a conflicted file there still holds.
-     Settings oIDE saved to the project's `.oide/config.json`, `permissions.json` or `techniques.json` (Design
-     rules for the whole project, Paths that always need a person, Permissions, Techniques) do not count either
-     while the file is exactly what oIDE wrote: `OideFilesWritten` records the sha-256 of every such write in
-     `ui_state`, and an unstaged change or new file that still hashes to it is oIDE's own (ADR 0038 amendment
-     2026-12-09; a design-rules click held 27 Verified cards before). A person's edit changes the hash and holds;
-     `.oide/checks.json` always holds. A branch that changes one of those files is refused by git (no auto-stash):
-     that agent alone is skipped with one warning ("<title> changes .oide/config.json, which has settings oIDE
-     saved and nobody committed yet. Commit them, then it lands.") and the queue moves on. It is tried again as soon
-     as its work or those files' local state changes (`mainFilesState`: committed, discarded or edited), not when
-     other work lands, so the warning is said once;
-  3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
+  2. the landing target (`GitService.landingTarget`, ADR 0038 amendment 2026-12-10): with "And push main"
+     `<remote>/<base>` as last fetched (`branch.<base>.remote`, else `origin`; none: the queue holds, `no_upstream`),
+     else the local `refs/heads/<base>` (missing: `main_not_base`). The project folder is **not** on the landing
+     path: its local changes, the branch it is on and its own commits hold nothing. With push off the queue holds
+     (`main_dirty`, naming the conflicted files) only while a merge, rebase, revert or cherry-pick is in progress in
+     the checkout where `<base>` is checked out. `push_refused` holds after a refused push, and Pause. Before
+     2026-12-10 the main checkout itself had to be on the base branch, clean, not behind and not ahead
+     (`main_dirty`, `main_not_base`, `main_behind`, `main_ahead`), with carve-outs for oIDE's repo artifacts and the
+     settings it saved; those carve-outs are gone with the rule;
+  3. the target not in the branch: `mergeMainIntoBranch` (the target's sha, named `ref`: `main` or `origin/main`), then the gate's `recheck` at once on the merged
      tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
      also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate. When
      main brought only what the branch already had (the same edit on both sides), the merge commit leaves the
      worktree's tree, so its fingerprint, as it was: the verified tree is the merged tree, there is no recheck,
      and it goes straight to step 4 (before, the gate published nothing new and the queue warned it "could not
      check" the work again);
-  4. Verified again on the merged tree: `mergeLocal` without auto-stash and with `beforeMerge` (still the
-     verified fingerprint, main's HEAD unchanged and in the branch, main still clean), then `pushMain` with push on.
+  4. Verified again on the merged tree: `GitService.landCommit`, described next.
+- **Landing does not go through the project folder** (ADR 0038 amendment 2026-12-10). The merge commit is built
+  with git, with no checkout: under the agent's `serialPush`, leftovers are committed (`commitPending`), the branch
+  commit is pinned, `beforeMerge` is asked (still the verified fingerprint, the target unchanged and in the branch,
+  the setting unchanged), the target is checked to be an ancestor of the pinned commit, then
+  `git commit-tree <pinned>^{tree} -p <target> -p <pinned> -m "Merge <branch> (<title>)"`
+  (`buildMergeCommit` in `packages/git/src/land.ts`): since the target is already in the branch, the `--no-ff`
+  merge's tree **is** the branch's tree, the tree the gate verified, and the commit is read back (tree and parents)
+  or nothing lands. Author, committer and message are what the Merge button writes. Then, under
+  `serialPush('main:<project>')`, `advanceTarget` moves the target as a fast-forward only:
+  - **push on:** `git push <remote> <sha>:refs/heads/<base>`, never forced (`pushCommit`). Rejected as
+    non-fast-forward ("fetch first"): the remote moved since the last fetch; that one branch is fetched
+    (`fetchBranchOf`), nothing landed, and it is main moving (`remote_moved`): the next pass merges the new target
+    into the branch, the gate checks it again, and it lands. Any other refusal (a protected branch, no rights) is
+    `push_refused`: nothing landed (no Revert to offer), one warning with git's reason, and the project's queue holds
+    until the remote's branch moves, "And push main" goes off, or a person resumes landing (Pause, then Resume).
+    The checkout of `<base>` (the project folder, or any worktree on it) then **follows, best effort**
+    (`followCheckout`): with no merge, rebase, revert or cherry-pick in progress there, `git merge --ff-only <sha>`.
+    Git itself refuses when that would overwrite a local change or when local main has commits of its own; oIDE then
+    leaves the checkout exactly as it was (never a stash, reset, rebase or commit of a person's files). No hold: the
+    status carries `checkoutBehind { branch, commits, why }` and one info toast says it once ("main in the project
+    folder is 3 commits behind: your local changes touch files that landed. Pull when ready."; `why`:
+    `local_changes`, `local_commits`, `busy`, `other`); later landings go on from the remote tip, and the note goes
+    once the checkout caught up (looked at on each pass) or a later landing's checkout followed.
+  - **push off:** `<base>` checked out somewhere: fast-forwarded there the same way, and git refusing over local
+    changes to files the work changes skips only that agent (`blocked_uncommitted`, `blockedMessage`, tried again
+    once those files' state changes); the queue moves on to work that touches other files. Checked out nowhere:
+    `git update-ref refs/heads/<base> <sha> <old>` (compare-and-swap; it lost: main moved).
+  Running agents hear of it through `onBaseMoved` with the target ref's from and to (`origin/main` with push,
+  `main` without), so a sibling's change to their files still reaches them with no merge in any checkout; `landsOn`
+  (keep-current, landed notices) names the same target for these projects. Then, as Merge does: archive as merged
+  when the branch is an ancestor of the new target sha and the worktree has no local changes (`fullyMerged`),
+  `keepCurrent()`, `onMerged`, the merge record (with its `base`), toast and telemetry. The person's **Merge** button
+  in Review is unchanged: it merges into the checkout they look at, with auto-stash.
 - **When it does not merge.** Failed checks on the merged tree are a normal gate round: the `check-failure` goes
   to the agent (state `fixing`), one info toast says so, and the queue moves on; the agent comes back once it is
   Verified again. A conflict merging main in aborts that merge (the worktree as it was), sets "Conflicts with
@@ -1469,18 +1493,13 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   conflicts, is tried again (below).
 - **Holds oIDE clears on its own** (2026-12-09, ADR 0038 amendment). Two reasons work stopped landing needed nobody's
   judgement, yet waited for a click (Sync › Pull) or an app restart:
-  - **Main only behind its upstream** (with "And push main"): CI or a release PR pushed to `origin/main`. When
-    `localMainCheck` says `main_behind` and nothing else holds (clean by the same rule, oIDE's own files included;
-    on the base branch; no merge in progress; not ahead, so not diverged) it names the upstream and its sha (`ff`).
-    The queue then calls `GitService.fastForwardMain(projectId, base, sha)`, which checks again under the project's
-    push lock and runs `git merge --ff-only <sha>` in the main checkout (the commit that was looked at, no fetch),
-    then looks again at once. At most once per upstream sha (`ffTried`), never in a loop. Info toast: "Pulled
-    origin/main into main (fast-forward) so Verified work can land." Diverged, dirty or mid-merge holds as before.
+  - **Main only behind its upstream** (2026-12-09, `fastForwardMain`): removed on 2026-12-10. Landing no longer
+    needs the project folder current; the checkout following a landing (above) replaces it.
   - **Work skipped for a reason that clears**: git refused to merge main into the branch with an error rather than
     conflicts, git refused the merge into main without conflicts (an `index.lock`, a Windows `EBUSY`), or the gate
     did not start (or stepped aside) with main merged in. The skip (`SkipRecord`) counts tries per (agent,
-    fingerprint) and notes main's HEAD; it is due again once main's HEAD moves (`mainHead`, looked at while such a
-    skip waits) or after `RETRY_BACKOFF_MS` (15 minutes; the 60 s tick notices), at most `RETRY_MAX` (3) tries, the
+    fingerprint) and notes the landing target; it is due again once the target moves (`targetHead`, looked at while
+    such a skip waits) or after `RETRY_BACKOFF_MS` (15 minutes; the 60 s tick notices), at most `RETRY_MAX` (3) tries, the
     first included. A try that fails is only logged ("Landing will try again"); the third is said once: "oIDE tried
     3 times to land <title> and stopped: <last error>. Merge it from Review." A retry after the gate did not start
     merges main as it is now into the branch when it moved since (else main is already there) and asks the gate
@@ -1488,7 +1507,8 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     the gate. Conflicts keep their own rule (above), Needs a person and
     Won't do stay skipped until the work changes. In memory: a restart starts the count again.
 - **A hold says why** (2026-12-09). Verified work sat in In review for hours with nothing but a short status-bar
-  phrase to say why. Now `localMainCheck` names the cause: with `main_dirty` the first 5 offending paths
+  phrase to say why. Now the check names the cause (since 2026-12-10 only `main_dirty` of an operation in progress
+  remains of these): with `main_dirty` the first 5 offending paths
   (`LOCAL_LANDING_HOLD_FILES`) and how many more, with `main_not_base` the branch the checkout is on.
   `LocalLandingProjectStatus` carries `holdingSince` (ms; a change of reason is the same hold) and `holdingDetail`
   (`{ files?, more?, branch? }`), both optional. `LocalLandingService` writes one `info` line to `main.log` when a
@@ -1518,27 +1538,39 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   Never for untrusted projects (the queue runs only in trusted ones), never while the agent works.
 - **After a merge.** The agent is archived as merged (as by the button). An info toast "Merged <title> into
   main (and pushed it) (verified)." offers **Revert this merge** (`landing.revert { mergeId }`): main keeps the
-  last 20 merges it made (`local-landing:merges`), so the renderer names one of those, never a commit. A push
-  the remote refuses (a protected branch, no rights) stops the project's queue (`push_refused`): one warning
-  toast with git's reason, which suggests Pull request; it holds until main is no longer ahead of its upstream
-  (a person pushed) or "And push main" is off.
+  last 20 merges it made (`local-landing:merges`), so the renderer names one of those, never a commit. Revert is
+  built the same way as landing (git 2.40+ and a record that names its `base`): `git merge-tree --write-tree
+  --merge-base=<merge> <tip> <merge>^1`, `commit-tree` on the target, advanced as above with the checkout following,
+  so a dirty project folder is no obstacle; conflicts refuse and change nothing. Older git or records: the revert
+  in the project folder as before (clean checkout required). A refused push: see above.
 - **UI.** Status bar, next to Autopilot: "Landing · checking <title> with main · 2 waiting" (or merging main
   into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
-- **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed |
-  reverted | held | fast_forwarded | retried, gated? }` (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
+- **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts |
+  blocked_uncommitted | failed | reverted | held | retried | checkout_followed | checkout_behind | remote_moved,
+  gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
 - **Relation to "Keep waiting branches current with main"** (`agents.landing.keepCurrent`). That setting keeps
   every waiting branch current after each fetch round and after each local merge, the queue's included. The queue
   does not depend on it: it merges main into the one agent at its head itself (`mergeMainIntoBranch`), right before
   checking it, so the tree it merges is checked on main as it is then. Both take the agent's push queue
   (`serialPush`), so they never merge into one worktree at once; a branch keep-current already brought up to date is
   simply re-verified and then merged by the queue without a second merge of main.
-- **Tests.** `services/local-landing.test.ts` (real repositories and a bare origin another clone pushes to: a main
-  only behind is fast-forwarded, then the work merges and pushes with no click; diverged or an untracked file holds
-  with no fast-forward; with a fake git: an `index.lock` merge is tried again after the backoff or once main moves,
-  three failures stop with one toast, conflicts are not retried, a gate that did not start again is asked again
-  with main as it is now merged in first and stops after three tries, a fast-forward once per upstream sha; real repositories, the real GitService and verification gate,
-  checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
-  failing check is a gate round and the queue moves on; nothing for another mode, needs-person, Won't do or
-  changed work; holds, a repo board's own changes that do not hold, no checks; a refused push stops the queue; a pinned commit; Revert; conflicts sent to an Autopilot agent once per fingerprint while the queue moves on, the old toast when the hook says no or neither Autopilot nor Keep branches current, nothing sent with the gate off, and the full loop: the round is sent, the agent resolves and submits, the gate verifies it and the queue merges it with no click), `git.test.ts` (`mergeMainIntoBranch` sets `baseConflict` on a real conflict with the worktree unchanged; an add/add conflict kept both sets none), `settings.test.ts`,
+- **Tests.** `services/local-landing.test.ts` (real repositories and a bare origin another clone pushes to. Since
+  2026-12-10: push on, an unrelated uncommitted edit (lands, pushed, the checkout fast-forwards and keeps it), an edit
+  to a file the work changes (lands, pushed, the checkout untouched, `checkoutBehind`, no hold), the checkout on
+  another branch, a local commit on main never pushed, another clone pushing between the build and the push
+  (`remote_moved`, merged in, checked again, lands); push off, the checkout on another branch (`update-ref`), an
+  overlapping edit (`blocked_uncommitted` for that agent, the next one lands), an operation in progress holds; the
+  merge commit's tree, parents and message; the landed notice to a running agent with no merge in the checkout;
+  Revert with a dirty project folder, pushed. With a fake git: an `index.lock` merge is tried again after the backoff
+  or once the target moves, three failures stop with one toast, conflicts are not retried, a gate that did not start
+  again is asked again with the target as it is now merged in first and stops after three tries; real repositories,
+  the real GitService and verification gate, checks that read the worktree: two agents land in order with the second
+  checked on a tree holding the first; a failing check is a gate round and the queue moves on; nothing for another
+  mode, needs-person, Won't do or changed work; a repo board's own changes stay uncommitted, no checks; a refused
+  push lands nothing and stops the queue; a pinned commit; Revert; conflicts sent to an Autopilot agent once per
+  fingerprint while the queue moves on, the old toast when the hook says no or neither Autopilot nor Keep branches
+  current, nothing sent with the gate off, and the full loop: the round is sent, the agent resolves and submits, the
+  gate verifies it and the queue merges it with no click), `git.test.ts` (`mergeMainIntoBranch` sets `baseConflict`
+  on a real conflict with the worktree unchanged; an add/add conflict kept both sets none), `settings.test.ts`,
   `StatusBar.test.tsx`, `stores/ui.test.tsx`, `ProjectLanding.test.tsx`.
