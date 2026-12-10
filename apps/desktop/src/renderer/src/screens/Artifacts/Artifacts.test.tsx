@@ -183,6 +183,30 @@ describe('Artifacts screen', () => {
     expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull();
   });
 
+  it('keeps the newest artifacts.get reply when an older one comes back last', async () => {
+    // An artifact written twice in a row (created, then a file added): the load started before the
+    // second write can resolve after the load the second write's artifacts.changed started. The open
+    // Viewer would then stay on the first version (its Assets read for it: no blocks of the new page).
+    const replies: Array<(v: unknown) => void> = [];
+    const real = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, input: unknown) =>
+      command === 'artifacts.get' && (input as { id: string }).id === 'a-doc' ? new Promise((resolve) => replies.push(resolve)) : real(command, input),
+    );
+    onTestFinished(() => invoke.mockImplementation(real));
+    const at = (version: number, title: string) => ({ meta: { ...list[1]!, version, title }, content: '# Retry', uses: [], versions: [{ version, ts: now, author: 'user' }] });
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    await waitFor(() => expect(replies).toHaveLength(1));
+    emit('artifacts.changed', { id: 'a-doc', change: 'saved', version: 2 });
+    await waitFor(() => expect(replies).toHaveLength(2));
+    await act(async () => replies[1]!(at(2, 'Webhook retry design v2')));
+    expect(await screen.findByRole('heading', { name: 'Webhook retry design v2', level: 2 })).toBeTruthy();
+    // The stale v1 reply lands last: ignored.
+    await act(async () => replies[0]!(at(1, 'Webhook retry design v1')));
+    expect(screen.getByRole('heading', { name: 'Webhook retry design v2', level: 2 })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Webhook retry design v1', level: 2 })).toBeNull();
+  });
+
   it('has one way to create an artifact in the toolbar', async () => {
     render(<ArtifactsScreen />);
     await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
