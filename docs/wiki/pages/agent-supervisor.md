@@ -271,6 +271,11 @@ real overlap. `OverlapNoticeService` (`apps/desktop/src/main/services/overlap-no
 - **Landed notices**: the same `oide-notice` kind with `notice: 'landed'` tells a running agent to merge its
   base now when work that touches its files has landed there (same setting; [git-worktrees › Landed work
   reaches working agents](git-worktrees.md#landed-work-reaches-working-agents-landednoticeservice)).
+- **Checks notices**: `notice: 'checks'` (`ChecksNoticeMessage`) tells a builder that the project's checks list
+  changed since its prompt was written, with the list the gate runs now as JSON-quoted data ([verification › A
+  changed list reaches waiting work](verification.md#a-changed-list-reaches-waiting-work)). Sent with
+  `sendOrHold` (below): only the newest is kept for an idle agent, and a launch drops it, since the new prompt
+  already says the list.
 
 ## Peer notes (message_agent)
 

@@ -508,6 +508,10 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(waitsForPerson(summary('a', { status: 'ready-for-review' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'verified' } as never }))).toBe(false);
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'checking' } as never }))).toBe(false);
+    // Its check run waits for a person to accept the changed list, or just for the machine.
+    for (const [waiting, waits] of [['accept', true], ['machine', false]] as const) {
+      expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'checking' } as never, checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting, checks: [] } }))).toBe(waits);
+    }
     expect(waitsForPerson(summary('a', { status: 'stopped', verification: { state: 'failed' } as never }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'checks-missing' } as never }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'has-question' }))).toBe(true);

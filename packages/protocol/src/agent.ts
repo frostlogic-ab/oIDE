@@ -1044,10 +1044,12 @@ export const ChecksRun = z.object({
   checks: z.array(ChecksRunCheck).max(20),
   /**
    * While `queued`: `machine` when the run waits for the machine to have room (a gate run waits while the
-   * CPU is busy, and only one run goes at a time while agents are busy), not just for a free slot.
+   * CPU is busy, and only one run goes at a time while agents are busy), not just for a free slot;
+   * `accept` when the project's checks list changed and no person accepted it yet (`checks` is the new
+   * list; the run starts once it is accepted).
    */
-  waiting: z.enum(['machine']).optional(),
-  /** How long the run waited in the queue before it started. */
+  waiting: z.enum(['machine', 'accept']).optional(),
+  /** How long the run waited in the queue before it started (a wait for an accept not counted). */
   waitedMs: z.number().int().nonnegative().optional(),
   /**
    * `done` with failures that look like the machine, not the code (wiki verification.md › Overloaded
@@ -1711,10 +1713,23 @@ export const LandedNoticeMessage = z.object({
 export type LandedNoticeMessage = z.infer<typeof LandedNoticeMessage>;
 
 /**
- * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
- * notice or a peer's note. Built in main only: `agents.send` refuses them.
+ * `checks`: a person changed the project's checks list, so the gate no longer runs what this agent's prompt
+ * says. The accepted list now (empty: the gate runs none), delivered mid-turn to a working builder, held for an
+ * idle one until its next message (wiki verification.md › A changed list reaches waiting work). Names and
+ * commands come from the repository: data.
  */
-export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, PeerMessageNotice]);
+export const ChecksNoticeMessage = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('checks'),
+  checks: z.array(z.object({ name: z.string().min(1).max(100), command: z.string().min(1).max(1000) })).max(20),
+});
+export type ChecksNoticeMessage = z.infer<typeof ChecksNoticeMessage>;
+
+/**
+ * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
+ * notice, a changed checks list or a peer's note. Built in main only: `agents.send` refuses them.
+ */
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** User → agent messages, delivered as stream-json user messages. */

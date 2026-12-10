@@ -435,6 +435,21 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.get(b!.id).status).toBe(before);
   });
 
+  it('of two held notes about a changed checks list, only the newest goes out with the next message', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const [b] = await h.sup.spawn(spec());
+    await status(h, b!.id, 'has-question');
+    const note = (command: string) => ({ kind: 'oide-notice' as const, notice: 'checks' as const, checks: [{ name: 'Test', command }] });
+    expect(h.sup.sendOrHold(b!.id, note('pnpm first'))).toBe('held');
+    expect(h.sup.sendOrHold(b!.id, note('pnpm second'))).toBe('held');
+    h.sup.send(b!.id, { kind: 'text', text: 'go on' });
+    const isNote = (e: (typeof h.events)[number]) => e.agentId === b!.id && e.type === 'user-text' && e.origin === 'oide';
+    await waitFor(() => h.events.some(isNote), 10_000, 'note delivered');
+    await status(h, b!.id, 'has-question');
+    const notes = h.events.filter(isNote).map((e) => (e as { text: string }).text);
+    expect(notes).toEqual([expect.stringContaining('pnpm second')]);
+  });
+
   it('a peer note never hides an open permission prompt: it is held, and goes out once the answered turn runs on', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission' });
     const [b] = await h.sup.spawn(spec());
