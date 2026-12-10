@@ -1,4 +1,4 @@
-import { tokenSum, type FlowNumbers, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
+import { LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowLandings, type FlowNumbers, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
 import { flowDuration, formatDuration, formatTokens, plural } from '../../lib/format';
 
 export { flowDuration };
@@ -216,6 +216,56 @@ export function notBranchBars(weeks: UsageFlowWeek[]): Bar[] {
 /** A weekly chart is worth drawing with two or more weeks and data in at least one. */
 export function chartable(bars: Bar[]): boolean {
   return bars.length > 1 && bars.some((b) => !b.missing);
+}
+
+const LANDING_LABELS: Record<LandingState, string> = {
+  waiting: 'Behind others',
+  holding: 'Queue held',
+  updating: 'Merging main in',
+  checking: 'Checks',
+  merging: 'Merging',
+  pushing: 'Pushing',
+  out: 'Fixes and retries',
+};
+
+const landingDuration = (ms: number) => (ms < 60_000 ? '<1m' : flowDuration(ms));
+
+export interface LandingRow {
+  key: string;
+  name: string;
+  /** "median 18m · 90th percentile 42m · 12 landings". */
+  time: string;
+  /** "Mostly checks: 14m of 18m on average · 1.2 check runs each". */
+  mostly: string;
+  /** The states it spent time in, in the order a landing goes through them: the mean per landing, and the share of the whole. */
+  parts: Array<{ state: LandingState; label: string; value: string; percent: number }>;
+  /** "Queue held: main has local changes 3m, paused 1m". */
+  holds?: string;
+}
+
+/** Verified → merged per project whose work the landing queue merged in the range. */
+export function landingRows(f: UsageFlow): LandingRow[] {
+  return f.projects.flatMap((p) => (p.landings ? [landingRow(p.projectId ?? 'unknown', p.name, p.landings)] : []));
+}
+
+function landingRow(key: string, name: string, l: FlowLandings): LandingRow {
+  const n = l.totalMs.n;
+  const sum = LANDING_STATES.reduce((t, s) => t + (l.ms[s] ?? 0), 0);
+  const parts = LANDING_STATES.flatMap((state) => {
+    const ms = l.ms[state] ?? 0;
+    return ms > 0 ? [{ state, ms, label: LANDING_LABELS[state], value: landingDuration(ms / n), percent: (ms / sum) * 100 }] : [];
+  });
+  const most = [...parts].sort((a, b) => b.ms - a.ms)[0];
+  const runs = Math.round((l.checkRuns / n) * 10) / 10;
+  const holds = LOCAL_LANDING_HOLDS.flatMap((h) => (l.holds[h] ? [{ h, ms: l.holds[h] }] : [])).sort((a, b) => b.ms - a.ms);
+  return {
+    key,
+    name,
+    time: `median ${landingDuration(l.totalMs.median)} · 90th percentile ${landingDuration(l.totalMs.p90)} · ${plural(n, 'landing')}`,
+    mostly: `${most ? `Mostly ${most.label.toLowerCase()}: ${most.value} of ${landingDuration(sum / n)} on average · ` : ''}${runs} check ${runs === 1 ? 'run' : 'runs'} each`,
+    parts: parts.map(({ ms: _ms, ...part }) => part),
+    ...(holds.length ? { holds: `Queue held: ${holds.map(({ h, ms }) => `${localLandingHoldText(h)} ${landingDuration(ms / n)}`).join(', ')}` } : {}),
+  };
 }
 
 /** The per-project rows, when more than one project has flow. */

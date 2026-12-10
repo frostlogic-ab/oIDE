@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { FlowLanding } from '@oide/protocol';
 import { openStore, type FlowEvent } from '@oide/store';
 import { buildBoardFlow, buildUsageFlow, flowNumbers, trails } from './usage-flow';
 import { boardFlow, rangeStart, usageStats } from './usage-stats';
@@ -228,6 +229,45 @@ describe('flow numbers', () => {
       ['b', 1, undefined],
     ]);
     expect(flowNumbers(t, 0, 10).leadMs?.median).toBe(4);
+  });
+});
+
+describe('Verified → merged through the landing queue', () => {
+  const MIN = 60_000;
+  /** An agent merged `daysAgo`; `landing` only when the queue merged it. */
+  const merged = (agentId: string, projectId: string, daysAgo: number, landing?: FlowLanding): FlowEvent[] => [
+    { agentId, projectId, kind: 'started', at: now - daysAgo * DAY - H },
+    { agentId, projectId, kind: 'merged', at: now - daysAgo * DAY, ...(landing ? { landing } : {}) },
+  ];
+  const checked = (min: number): FlowLanding => ({ ms: { checking: min * MIN }, holds: {}, checkRuns: 1 });
+
+  it('median and p90 per project over the range, and where the time went', () => {
+    const events = [
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((m) => merged(`a${m}`, 'p1', 1, checked(m))),
+      ...merged('a10', 'p1', 2, { ms: { waiting: 20 * MIN, holding: 30 * MIN, checking: 10 * MIN }, holds: { main_dirty: 25 * MIN, paused: 5 * MIN }, checkRuns: 2 }),
+      // Before the range.
+      ...merged('old', 'p1', 20, checked(600)),
+      // Merged by hand or through a pull request: in the project's merges, not in its landings.
+      ...merged('hand', 'p1', 1),
+      ...merged('b1', 'p2', 1, checked(40)),
+    ];
+    const f = flow(events)!;
+    const row = (name: string) => f.projects.find((p) => p.name === name)!;
+    expect(row('alpha').shipped).toBe(11);
+    expect(row('alpha').landings).toEqual({
+      totalMs: { median: 5 * MIN, p90: 9 * MIN, n: 10 },
+      ms: { waiting: 20 * MIN, holding: 30 * MIN, checking: 55 * MIN },
+      holds: { main_dirty: 25 * MIN, paused: 5 * MIN },
+      checkRuns: 11,
+    });
+    expect(row('beta').landings).toMatchObject({ totalMs: { median: 40 * MIN, p90: 40 * MIN, n: 1 } });
+    expect(flow(events, '30d')!.projects.find((p) => p.name === 'alpha')!.landings!.totalMs).toEqual({ median: 6 * MIN, p90: 60 * MIN, n: 11 });
+  });
+
+  it('nothing without queue landings', () => {
+    const f = flow([...merged('hand', 'p1', 1), ...merged('old', 'p1', 20, checked(5))])!;
+    expect(f.projects).toHaveLength(1);
+    expect(f.projects[0]).not.toHaveProperty('landings');
   });
 });
 

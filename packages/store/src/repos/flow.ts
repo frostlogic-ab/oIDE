@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FlowChecksList, FlowEventKind, FlowOideVersion } from '@oide/protocol';
+import { FlowChecksList, FlowEventKind, FlowLanding, FlowOideVersion } from '@oide/protocol';
 import { cachedStatement, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -22,8 +22,21 @@ export const FlowEvent = z.object({
   /** Gate ends (migration 10): the oIDE version that ran the gate, and the short hash of the checks list it used. */
   oideVersion: FlowOideVersion.optional(),
   checksList: FlowChecksList.optional(),
+  /** `merged` by the landing queue (migration 12): where its time from Verified went (`setLanding`). */
+  landing: FlowLanding.optional(),
 });
 export type FlowEvent = z.infer<typeof FlowEvent>;
+
+/** A breakdown this build cannot read (another version's states) is left out; its merge still counts. */
+function toLanding(v: unknown): FlowLanding | undefined {
+  if (typeof v !== 'string') return undefined;
+  try {
+    const parsed = FlowLanding.safeParse(JSON.parse(v));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function toEvent(r: Row): FlowEvent | undefined {
   const parsed = FlowEvent.safeParse({
@@ -36,11 +49,12 @@ function toEvent(r: Row): FlowEvent | undefined {
     cardId: opt(r.card_id as string | null),
     oideVersion: opt(r.oide_version as string | null),
     checksList: opt(r.checks_list as string | null),
+    landing: toLanding(r.landing),
   });
   return parsed.success ? parsed.data : undefined;
 }
 
-const COLUMNS = 'agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list';
+const COLUMNS = 'agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing';
 
 export class FlowRepo {
   constructor(private readonly d: Database) {}
@@ -52,12 +66,22 @@ export class FlowRepo {
    */
   add(input: z.input<typeof FlowEvent>, opts: { once?: boolean } = {}): boolean {
     const e = FlowEvent.parse(input);
-    const args = [e.agentId, e.projectId, e.kind, e.at, e.value ?? null, e.boardId ?? null, e.cardId ?? null, e.oideVersion ?? null, e.checksList ?? null, e.agentId];
+    const args = [e.agentId, e.projectId, e.kind, e.at, e.value ?? null, e.boardId ?? null, e.cardId ?? null, e.oideVersion ?? null, e.checksList ?? null, e.landing ? JSON.stringify(e.landing) : null, e.agentId];
     const once = opts.once ? ' AND NOT EXISTS (SELECT 1 FROM flow_events WHERE agent_id = ? AND kind = ? AND COALESCE(card_id, \'\') = ?)' : '';
-    const sql = `INSERT INTO flow_events (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)${once}`;
+    const sql = `INSERT INTO flow_events (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)${once}`;
     const run = cachedStatement(this.d.db, sql);
     const res = opts.once ? run.run(...args, e.agentId, e.kind, e.cardId ?? '') : run.run(...args);
     return Number(res.changes) > 0;
+  }
+
+  /**
+   * The landing queue made the agent's merge: keep where its time went on that `merged` event (written when the
+   * agent was archived, before the push ended). Only one at or after `since`, when the merge began, so an earlier
+   * merge by hand never gets it. True when written.
+   */
+  setLanding(agentId: string, landing: FlowLanding, since: number): boolean {
+    const sql = "UPDATE flow_events SET landing = ? WHERE id = (SELECT id FROM flow_events WHERE agent_id = ? AND kind = 'merged' AND at >= ? ORDER BY at DESC, id DESC LIMIT 1)";
+    return Number(cachedStatement(this.d.db, sql).run(JSON.stringify(FlowLanding.parse(landing)), agentId, since).changes) > 0;
   }
 
   /** Delete an agent's events (all of them, or only these kinds). Returns how many went. */
