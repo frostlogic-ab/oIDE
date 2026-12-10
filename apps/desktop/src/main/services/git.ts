@@ -2665,10 +2665,20 @@ export class GitService {
         }
         if (pushed === 'moved') {
           // The remote moved since the last fetch: fetch that one branch; the queue merges it into the branch next.
-          await this.track(() => fetchBranchOf(git, remote, base)).catch((err: unknown) => this.o.ctx.log.debug('fetching the landing target failed', (err as Error).message));
+          let fetchError: string | undefined;
+          await this.track(() => fetchBranchOf(git, remote, base)).catch((err: unknown) => {
+            fetchError = (err as Error).message || 'git gave no reason';
+            this.o.ctx.log.debug('fetching the landing target failed', fetchError);
+          });
           const now = await git.revParse(`refs/remotes/${ref}`);
-          if (now && now !== from) this.baseMoved({ projectId: p.id, ref, from, to: now });
-          return { ok: false, reason: 'moved' };
+          if (now && now !== from) {
+            this.baseMoved({ projectId: p.id, ref, from, to: now });
+            return { ok: false, reason: 'moved' };
+          }
+          // Refused as non-fast-forward, yet the fetch shows no move (it failed, or the push URL is another repository
+          // than the fetch URL): not main moving, which would build and push again at once. An error the queue tries
+          // again later, a few times at most.
+          throw new Error(`the remote refused the push as not a fast-forward, but fetching ${ref} did not show it moved${fetchError ? ` (${fetchError.slice(0, 200)})` : ''}`);
         }
         this.baseMoved({ projectId: p.id, ref, from, to: sha, ...(landed ? { landed } : {}) });
         if (!co) return { ok: true };
@@ -2712,6 +2722,10 @@ export class GitService {
       if (base && isSafeRef(base) && (await gitAtLeast(git, 2, 40))) return this.revertOffCheckout(p, sha, push, base);
       const st = await syncState(p.path);
       if (st.dirtyFiles.length) throw new IpcError(`${p.name} has uncommitted changes in the project folder. Commit or stash them, then revert again.`, 'conflict');
+      // With push the revert goes out with whatever else the branch holds: never a person's own unpushed commits.
+      if (push && st.ahead > 0) {
+        throw new IpcError(`${st.branch || 'The branch'} in the project folder has commits that are not pushed yet, and oIDE does not publish them with the revert. Push or move them, then revert again.`, 'conflict');
+      }
       if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', sha, 'HEAD']).catch(() => false))) {
         throw new IpcError('That merge is no longer on the branch checked out in the project folder.', 'conflict');
       }

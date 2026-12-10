@@ -510,6 +510,29 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.dispose();
   });
 
+  it('push off: a rebase in progress on main in the project folder holds the queue, and main is never moved under it', async () => {
+    const t = await setup();
+    // A person rebases main onto a side branch and stops on a conflict: HEAD is detached, main still the old commit.
+    run(t.main, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(t.main, 'base.txt'), 'side\n');
+    run(t.main, 'commit', '-q', '-am', 'side');
+    run(t.main, 'checkout', '-q', 'main');
+    writeFileSync(join(t.main, 'base.txt'), 'mine\n');
+    run(t.main, 'commit', '-q', '-am', 'mine');
+    const main = run(t.main, 'rev-parse', 'main').trim();
+    expect(() => run(t.main, 'rebase', 'side')).toThrow();
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
+    expect(run(t.main, 'rev-parse', 'main').trim()).toBe(main);
+    run(t.main, 'rebase', '--abort');
+    t.landing.poke();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2']), WAIT);
+    expect(run(t.main, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
+    await t.dispose();
+  });
+
   it('acceptance: push off, the main checkout on another branch: main moves to the merge commit with update-ref, the checkout is untouched', async () => {
     const t = await setup({ agents: ['a1'] });
     const oldMain = run(t.main, 'rev-parse', 'main').trim();
@@ -765,6 +788,31 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(t.checkedTrees).toEqual([{ agent: 'a1', files: ['a1'] }]);
     expect(run(t.main, 'merge-base', '--is-ancestor', release, 'oide/a1')).toBe('');
     expect(t.notices.filter((n) => n.level === 'warning')).toEqual([]);
+    await t.dispose();
+  });
+
+  it('a push refused as non-fast-forward whose fetch shows no move (another push URL) is tried again later, never in a loop', async () => {
+    const t = await setup({ push: true, agents: ['a1'] });
+    // Pushes go to another repository whose main has a commit origin lacks: every push is refused as non-fast-forward,
+    // and fetching origin shows nothing new.
+    const elsewhere = join(t.root, 'elsewhere.git');
+    run(t.root, 'clone', '-q', '--bare', t.bare, elsewhere);
+    const other = join(t.root, 'other-push');
+    run(t.root, 'clone', '-q', elsewhere, other);
+    configure(other);
+    writeFileSync(join(other, 'theirs.txt'), 'theirs\n');
+    run(other, 'add', '-A');
+    run(other, 'commit', '-q', '-m', 'theirs');
+    run(other, 'push', '-q', 'origin', 'main');
+    run(t.main, 'config', 'remote.origin.pushurl', elsewhere);
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.logs.filter((l) => l.msg === 'Landing will try again')).toHaveLength(1);
+    expect(t.tracked).toEqual([]);
+    expect(t.held).toEqual([]);
+    expect(t.merged).toEqual([]);
+    expect(t.onOrigin('a1.txt')).toBeUndefined();
     await t.dispose();
   });
 
@@ -1049,6 +1097,23 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.dispose();
   });
 
+  it('the revert in the project folder (older git or records) refuses to push a person’s unpushed commits', async () => {
+    const t = await setup({ agents: ['a1'], push: true });
+    t.landing.start();
+    await vi.waitFor(() => expect(t.notices).toHaveLength(1), WAIT);
+    const mergeSha = run(t.bare, 'rev-parse', 'main').trim();
+    writeFileSync(join(t.main, 'mine.txt'), 'mine\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'my own commit');
+    const head = run(t.main, 'rev-parse', 'HEAD').trim();
+    // No base: the record predates landing off the project folder, so the revert runs there.
+    await expect(t.git.revertLocalMerge('p1', mergeSha, true)).rejects.toThrow(/commits that are not pushed yet/);
+    expect(run(t.main, 'rev-parse', 'HEAD').trim()).toBe(head);
+    expect(t.onOrigin('mine.txt')).toBeUndefined();
+    expect(run(t.bare, 'rev-parse', 'main').trim()).toBe(mergeSha);
+    await t.dispose();
+  });
+
   it('acceptance: Revert this merge works with the project folder dirty, and is pushed', async () => {
     const t = await setup({ agents: ['a1'], push: true });
     t.landing.start();
@@ -1227,6 +1292,14 @@ describe('LocalLandingService holds explain themselves', () => {
       expect(s.logs.at(-1)?.msg).toBe('Landing hold ended');
     });
     expect(s.notices).toEqual([]);
+  });
+
+  it('git failing to look at the target claims no hold (not no_upstream), and keeps a hold already known as it is', async () => {
+    const s = stub({ push: true, git: { mainCheck: async () => Promise.reject(new Error('fatal: Unable to create index.lock')) } });
+    await s.landing.evaluate();
+    expect(s.landing.status().projects[0]?.holding).toBeUndefined();
+    expect(s.held).toEqual([]);
+    expect(s.logs).toEqual([]);
   });
 
   // ------------------------------------------------------------ holds oIDE clears on its own (2026-12-09)

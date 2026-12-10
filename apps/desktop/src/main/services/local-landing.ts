@@ -517,7 +517,13 @@ export class LocalLandingService {
         return;
       }
       if (!this.stillOn(projectId)) return;
-      const main = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: push ? 'no_upstream' : 'main_dirty' }));
+      const main = await this.o.git.mainCheck(projectId, base, push).catch((err: unknown) => {
+        // Git could not tell (a lock, a spawn error): nothing lands this pass, and no hold is claimed for a reason it
+        // did not see; a hold already known stays as it is. The next look (an event, or the tick) asks again.
+        this.o.log?.warn('local landing: could not look at the landing target', errText(err));
+        return undefined;
+      });
+      if (!main) return;
       if (!main.ok) {
         this.hold(projectId, main.hold === 'paused' ? 'main_dirty' : main.hold, main.detail);
         return;

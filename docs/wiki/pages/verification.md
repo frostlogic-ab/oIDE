@@ -1468,7 +1468,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      else the local `refs/heads/<base>` (missing: `main_not_base`). The project folder is **not** on the landing
      path: its local changes, the branch it is on and its own commits hold nothing. With push off the queue holds
      (`main_dirty`, naming the conflicted files) only while a merge, rebase, revert or cherry-pick is in progress in
-     the checkout where `<base>` is checked out. `push_refused` holds after a refused push, and Pause. Before
+     the checkout where `<base>` is checked out (a checkout mid-rebase of `<base>` counts, though its HEAD is detached:
+    `checkoutOf` reads `rebase-merge|rebase-apply/head-name`). Git failing to look at the target claims no hold: nothing
+    lands that pass and the next look asks again. `push_refused` holds after a refused push, and Pause. Before
      2026-12-10 the main checkout itself had to be on the base branch, clean, not behind and not ahead
      (`main_dirty`, `main_not_base`, `main_behind`, `main_ahead`), with carve-outs for oIDE's repo artifacts and the
      settings it saved; those carve-outs are gone with the rule;
@@ -1493,7 +1495,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     non-fast-forward ("fetch first"): the remote moved since the last fetch; that one branch is fetched
     (`fetchBranchOf`), nothing landed, and it is main moving (`remote_moved`): the next pass merges the new target
     into the branch, the gate checks it again, and it lands. Any other refusal (a protected branch, no rights) is
-    `push_refused`: nothing landed (no Revert to offer), one warning with git's reason, and the project's queue holds
+    `push_refused`: nothing landed (no Revert to offer). A non-fast-forward rejection whose fetch shows no move (the
+    fetch failed, or `pushurl` is another repository) is neither: it is skipped to retry (backoff, three tries), never
+    pushed again at once. `push_refused`: one warning with git's reason, and the project's queue holds
     until the remote's branch moves, "And push main" goes off, or a person resumes landing (Pause, then Resume).
     The checkout of `<base>` (the project folder, or any worktree on it) then **follows, best effort**
     (`followCheckout`): with no merge, rebase, revert or cherry-pick in progress there, `git merge --ff-only <sha>`.
@@ -1570,7 +1574,8 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   built the same way as landing (git 2.40+ and a record that names its `base`): `git merge-tree --write-tree
   --merge-base=<merge> <tip> <merge>^1`, `commit-tree` on the target, advanced as above with the checkout following,
   so a dirty project folder is no obstacle; conflicts refuse and change nothing. Older git or records: the revert
-  in the project folder as before (clean checkout required). A refused push: see above.
+  in the project folder as before (clean checkout required; with push, refused while the branch has commits that are
+  not pushed, so a person's own commits never go out with it). A refused push: see above.
 - **UI.** Status bar, next to Autopilot: "Landing · checking <title> with main · 2 waiting" (or merging main
   into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.

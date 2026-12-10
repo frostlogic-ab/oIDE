@@ -185,7 +185,8 @@ holders ([reliability](reliability.md#windows)).
   this merge.
 - **Landing without a checkout** (`packages/git/src/land.ts`, ADR 0038 amendment 2026-12-10): `landingRemote(repo,
   base)` (`branch.<base>.remote`, else `origin`); `checkoutOf(repo, branch)` (the main checkout or worktree that has
-  it checked out, from `git worktree list --porcelain -z`); `operationInProgress(checkout)` (MERGE_HEAD, REVERT_HEAD,
+  it checked out, from `git worktree list --porcelain -z`, or a detached one mid-rebase of it, from
+  `rebase-merge|rebase-apply/head-name`); `operationInProgress(checkout)` (MERGE_HEAD, REVERT_HEAD,
   CHERRY_PICK_HEAD, `rebase-merge`, `rebase-apply`); `buildMergeCommit(repo, { target, pinned, message })` and
   `commitTree(repo, tree, parents, message)` (`git commit-tree`, the new commit's tree and parents read back, fail
   closed); `pushCommit(repo, remote, sha, branch)` (`git push <remote> <sha>:refs/heads/<branch>`, never forced:

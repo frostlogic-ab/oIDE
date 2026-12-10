@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { GitError, isSafeRef, toGit, type Repo } from './git.js';
 import { parseBlockedByLocalChanges } from './merge.js';
@@ -40,10 +40,32 @@ export async function landingRemote(repo: Repo, base: string): Promise<string | 
   return remotes.includes('origin') ? 'origin' : undefined;
 }
 
-/** The checkout (main checkout or any worktree) that has `branch` checked out; undefined when none does. */
+/**
+ * The checkout (main checkout or any worktree) that has `branch` checked out; undefined when none does. A checkout in
+ * the middle of rebasing `branch` counts: its HEAD is detached then (`git worktree list` names no branch), yet the
+ * rebase ends by moving `refs/heads/<branch>` from the commit it started on.
+ */
 export async function checkoutOf(repo: Repo, branch: string): Promise<string | undefined> {
-  const out = await toGit(repo).out(['worktree', 'list', '--porcelain', '-z'], { env: ENV });
-  return parseWorktreeList(out).find((w) => w.branch === branch && !w.bare && !w.prunable)?.path;
+  const git = toGit(repo);
+  const out = await git.out(['worktree', 'list', '--porcelain', '-z'], { env: ENV });
+  const list = parseWorktreeList(out).filter((w) => !w.bare && !w.prunable);
+  const on = list.find((w) => w.branch === branch);
+  if (on) return on.path;
+  for (const w of list) {
+    if (w.detached && (await rebasingBranch(git.at(w.path))) === `refs/heads/${branch}`) return w.path;
+  }
+  return undefined;
+}
+
+/** The branch a rebase in progress in `checkout` will move when it ends (`rebase-merge|rebase-apply/head-name`). */
+async function rebasingBranch(checkout: Repo): Promise<string | undefined> {
+  const git = toGit(checkout);
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    const p = (await git.out(['rev-parse', '--git-path', `${dir}/head-name`], { env: ENV }).catch(() => '')).trim();
+    const file = p && (isAbsolute(p) ? p : join(git.cwd, p));
+    if (file && existsSync(file)) return readFileSync(file, 'utf8').trim() || undefined;
+  }
+  return undefined;
 }
 
 /** A merge, rebase, revert or cherry-pick is in progress in `checkout`. */
