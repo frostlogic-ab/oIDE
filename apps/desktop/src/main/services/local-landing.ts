@@ -4,6 +4,7 @@ import {
   LOCAL_LANDING_TICK_MS,
   type AgentStatus,
   type AgentSummary,
+  type FlowLanding,
   type LocalLandingHold,
   type LocalLandingHoldDetail,
   type LocalLandingProjectStatus,
@@ -14,6 +15,7 @@ import {
   localLandingHoldText,
   type Settings,
 } from '@oide/protocol';
+import { LandingClock, type LandingPhase } from './landing-clock.js';
 
 /**
  * Local landing: a merge queue for Verified work (ADR 0038 amendment 2026-12-02, wiki verification.md).
@@ -56,6 +58,8 @@ import {
  *   start again with main merged in) is tried again when main's HEAD moves or after `RETRY_BACKOFF_MS`, at most
  *   `RETRY_MAX` tries per (agent, fingerprint); then it stays skipped and a person is told once. Conflicts, Needs a
  *   person and Won't do stay skipped until the work changes.
+ *
+ * Each landing says where its time went, from the agent's first Verified to its merge (`LandingClock`, `onLanded`).
  */
 
 /** The agent's turn ended and nothing waits on the user. */
@@ -178,6 +182,11 @@ export interface LocalLandingOptions {
   /** Verified work was merged into main (then pushed, or not). */
   onMerged?(projectId: string, agentId: string): void;
   /**
+   * The queue landed the agent's work (pushed too, with "and push"): how long it spent in each state since its
+   * first Verified. `since`: when the merge began (its `merged` flow event is not older).
+   */
+  onLanded?(agentId: string, landing: FlowLanding, since: number): void;
+  /**
    * Main and the agent's branch conflict: send the conflicts to the agent as a gated round
    * (VerificationService.conflictRound with Ask to resolve › keep-current). True when sent; false when the
    * gate is off, the account is rate-limited, the agent is not settled or is over its budget (a person then
@@ -257,6 +266,8 @@ export class LocalLandingService {
   private readonly again = new Set<string>();
   /** When each agent was first seen Verified (the queue's order). */
   private readonly firstSeen = new Map<string, number>();
+  /** Where each agent's time goes between its first Verified and its merge. */
+  private readonly clock = new LandingClock();
   /**
    * Per agent: the verified fingerprint the queue skipped, tried again once it changes; or, for a reason that clears
    * (a failed merge, the gate not starting again), once main's HEAD moves or after the backoff (`SkipRecord`).
@@ -326,6 +337,9 @@ export class LocalLandingService {
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
     for (const id of [...this.skipped.keys()]) if (!live.has(id)) this.skipped.delete(id);
     for (const id of [...this.blocked.keys()]) if (!live.has(id)) this.blocked.delete(id);
+    // The one being merged is archived before its push ends: its clock stays until it landed.
+    const landing = new Set([...this.current.values()].map((c) => c.agentId));
+    for (const id of this.clock.ids()) if (!live.has(id) && !landing.has(id)) this.clock.drop(id);
     await Promise.all([...on].map((id) => this.run(id)));
     this.emitIfChanged();
   }
@@ -681,6 +695,7 @@ export class LocalLandingService {
     this.current.set(projectId, { agentId: a.id, step: 'checking', fromFp: fp });
     this.emitIfChanged();
     if (await this.o.reverify(a.id).catch(() => false)) return 'wait';
+    this.clock.notChecked(a.id);
     this.current.delete(projectId);
     // The gate did not start again (busy, rate-limited): tried again later. The merge of main stays in the
     // branch, so the next try asks the gate again.
@@ -691,6 +706,7 @@ export class LocalLandingService {
   private async mergeIntoMain(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next'> {
     this.current.set(projectId, { agentId: a.id, step: 'merging' });
     this.emitIfChanged();
+    const mergingSince = this.now;
     let res: { ok: boolean; conflicts: string[]; sha?: string; blockedBy?: string[] };
     try {
       res = await this.o.git.mergeIntoMain(a.id, async () => {
@@ -755,7 +771,12 @@ export class LocalLandingService {
         this.hold(projectId, 'push_refused');
       }
     }
+    const landing = this.clock.finish(a.id, this.now);
+    this.firstSeen.delete(a.id);
     this.current.delete(projectId);
+    try {
+      if (landing) this.o.onLanded?.(a.id, landing, mergingSince);
+    } catch {}
     this.o.track(pushError ? 'push_failed' : rec.pushed ? 'pushed' : 'merged');
     try {
       this.o.onMerged?.(projectId, a.id);
@@ -853,8 +874,37 @@ export class LocalLandingService {
     this.o.kv.set(LOCAL_MERGES_KEY, list.slice(-MERGES_MAX));
   }
 
+  /** Every agent's clock follows the state it is in now (called wherever that can have changed). */
+  private tickClocks(): void {
+    const now = this.now;
+    const queued = new Set(this.projectsOn().flatMap((id) => this.candidates(id).map((a) => a.id)));
+    const steps = new Map([...this.current.values()].map((c) => [c.agentId, c.step]));
+    for (const id of new Set([...queued, ...steps.keys(), ...this.clock.ids()])) {
+      const step = steps.get(id);
+      const a = this.o.agent(id);
+      const phase = step ? { state: step } : a && this.idlePhase(a, queued.has(id));
+      if (phase) this.clock.enter(id, phase, now, this.firstSeen.get(id));
+    }
+  }
+
+  /** Where an agent is while the queue does not work on it; `queued`: it is in the queue. */
+  private idlePhase(a: AgentSummary, queued: boolean): LandingPhase {
+    const v = a.verification;
+    // Paused, or the project's landing turned off meanwhile: a person stopped it.
+    const off = !this.cfg(a.projectId).on || this.o.project(a.projectId)?.trusted !== true;
+    if (off ? v?.state === 'verified' : queued && this.paused) return { state: 'holding', hold: 'paused' };
+    if (queued) {
+      const hold = this.holds.get(a.projectId)?.reason ?? (this.blocked.get(a.id)?.fp === v?.fingerprint ? 'main_dirty' : undefined);
+      return hold ? { state: 'holding', hold } : { state: 'waiting' };
+    }
+    // The gate on its own: after a fix, or Keep branches current merged main in.
+    if (SETTLED.has(a.status) && (v?.state === 'checking' || v?.state === 'reviewing')) return { state: 'checking' };
+    return { state: 'out' };
+  }
+
   private emitIfChanged(): void {
     if (this.closed) return;
+    this.tickClocks();
     const st = this.status();
     const key = JSON.stringify(st);
     if (key === this.lastEmitted) return;

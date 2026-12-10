@@ -188,6 +188,23 @@ describe('Flow section', () => {
     expect(within(flow).getByRole('table', { name: 'Flow per project' })).toBeTruthy();
   });
 
+  it('shows Verified to merged only for projects the landing queue merged in, and nothing without any', async () => {
+    const full = async (range: '7d' | '30d' | '1y') => stats(range);
+    install(async (_c, { range }) => full(range));
+    const { unmount } = render(<UsageScreen />);
+    const times = await screen.findByRole('list', { name: 'Verified to merged per project' });
+    expect(within(times).getAllByText(/^median /)).toHaveLength(1);
+    expect(within(times).getByText(/Mostly checks/)).toBeTruthy();
+    unmount();
+    install(async (_c, { range }) => {
+      const s = await full(range);
+      return { ...s, flow: { ...s.flow!, projects: s.flow!.projects.map(({ landings: _l, ...p }) => p) } };
+    });
+    render(<UsageScreen />);
+    await screen.findByRole('region', { name: 'Flow' });
+    expect(screen.queryByText(/Verified to merged/)).toBeNull();
+  });
+
   it('splits gate yield by oIDE version and by checks list, and filters the numbers to one version', async () => {
     install(async (_c, input) => mockUsageStats(input.range, NOW, (input as { oideVersion?: string }).oideVersion));
     render(<UsageScreen />);
