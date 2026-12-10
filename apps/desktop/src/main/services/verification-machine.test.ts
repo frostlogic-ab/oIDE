@@ -42,6 +42,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
   const lastEnd = new Map<string, NonNullable<Result['end']>>();
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   const ends: Array<{ id: string; end: GateEnd }> = [];
+  const listHeld: string[] = [];
   let now = 1000;
 
   const publish = (id: string, patch: Partial<AgentSummary>) => {
@@ -91,6 +92,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
     // Each submit is new work (a fix changes the worktree): an unchanged one is a no-change answer.
     fingerprint: async (id) => `fp-${id}-${submits.get(id) ?? 0}`,
     notifyReady: (id, end) => void ends.push({ id, end }),
+    notifyListHeld: (id) => void listHeld.push(id),
     now: () => now,
     envRetryDelaysMs: opts.delays ?? [300, 300, 300],
   });
@@ -108,6 +110,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
     checks,
     sent,
     ends,
+    listHeld,
     submit,
     publish,
     ver: (id = 'a1') => agents.get(id)?.verification,
@@ -224,6 +227,33 @@ describe('VerificationService: overloaded machine (retries that are not a round)
     expect(h.ver()?.retry).toBeUndefined();
     await waitRetry();
     expect(h.checks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a list emptied while the run waited: the project declares no checks any more, so the pass goes on without them', async () => {
+    const h = harness();
+    h.results('a1', { state: 'cancelled', end: { why: 'refused', message: 'This project declares no checks (.oide/checks.json).' } });
+    h.checks.run.mockImplementationOnce(async (id: string) => {
+      h.checks.planned.mockResolvedValue({ run: false, reason: 'This project declares no checks (.oide/checks.json).' } as never);
+      h.publish(id, { checksRun: { state: 'cancelled', trigger: 'submit', startedAt: 1, finishedAt: 2, checks: [] } });
+      h.checks.endReason.mockReturnValue({ why: 'refused', message: 'This project declares no checks (.oide/checks.json).' });
+    });
+    await h.submit('a1');
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ends).toEqual([{ id: 'a1', end: expect.objectContaining({ outcome: 'skipped' }) }]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('runs waiting for a changed list raise one notice per project, again only after an accept', () => {
+    const h = harness({ agents: 2 });
+    h.svc.checksWaitForAccept('p1', 'a1');
+    h.svc.checksWaitForAccept('p1', 'a2');
+    expect(h.listHeld).toEqual(['a1']);
+    h.svc.checksAccepted('p1');
+    h.svc.checksWaitForAccept('p1', 'a2');
+    expect(h.listHeld).toEqual(['a1', 'a2']);
+    // Not a gate end: no card moves, nothing goes to the builder.
+    expect(h.ends).toEqual([]);
+    expect(h.sent).toEqual([]);
   });
 
   it('an agent stopped during the wait drops the gate', async () => {

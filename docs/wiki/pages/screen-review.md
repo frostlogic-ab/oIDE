@@ -164,6 +164,9 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   project folder.
 - **Changed since these checks ran** when the worktree's fingerprint differs from the one recorded
   after the run (`checks.changed`; [git-worktrees](git-worktrees.md#worktree-fingerprint)).
+- A run that waits shows why: for the machine, for a slot, or "The project's checks changed: accept them
+  above" with the new list in its rows; the accept banner then appears in the open panel
+  ([verification](verification.md#a-changed-list-reaches-waiting-work)).
 - The accept banner "This project's checks changed" lists the commands with **Accept**
   (`checks.accept`); nothing runs until it is accepted. Untrusted project: a line says checks need a
   trusted project, linking to Settings. No checks declared (trusted project): a compact `EmptyState`

@@ -33,13 +33,15 @@ export const agentWorking = (a: Pick<AgentSummary, 'status'>): boolean => a.stat
 export const hasOwnWorktree = (a: Pick<AgentSummary, 'workIn' | 'artifactId' | 'branch' | 'worktreePath'>): boolean =>
   !a.artifactId && a.workIn !== 'artifact-folder' && !worksInProjectFolder(a);
 
-export type ChecksTone = 'ok' | 'bad' | 'running' | 'muted';
+export type ChecksTone = 'ok' | 'bad' | 'warn' | 'running' | 'muted';
 
 /**
  * The Wall review tile's one line: "oIDE checks: 3 of 3 passed" (" · 1 flaky") / "1 of 3 failed" (" · looks
- * like the machine") / "running…" / "cancelled", or "Checks waiting for the machine" while a run waits for room.
+ * like the machine") / "running…" / "cancelled", "Checks waiting for the machine" while a run waits for room, or
+ * "Checks changed: accept them" while it waits for a person to accept the project's changed list.
  */
 export function checksRunLine(run: ChecksRun): { text: string; tone: ChecksTone } {
+  if (run.state === 'queued' && run.waiting === 'accept') return { text: 'Checks changed: accept them', tone: 'warn' };
   if (run.state === 'queued' && run.waiting === 'machine') return { text: 'Checks waiting for the machine', tone: 'running' };
   if (runActive(run)) return { text: 'oIDE checks: running…', tone: 'running' };
   if (run.state === 'cancelled') return { text: 'oIDE checks: cancelled', tone: 'muted' };

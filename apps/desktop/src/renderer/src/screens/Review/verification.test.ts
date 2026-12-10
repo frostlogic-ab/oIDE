@@ -8,6 +8,7 @@ const base: AgentVerification = { state: 'checks-missing', round: 0, maxRounds: 
 describe('the gate on an overloaded machine (verification.md)', () => {
   it('the steps say when the checks wait for the machine, and when they retry', () => {
     expect(verificationSteps(v({}), { state: 'queued', waiting: 'machine' })[0]).toEqual({ name: 'Checks', text: 'waiting for the machine', tone: 'muted' });
+    expect(verificationSteps(v({}), { state: 'queued', waiting: 'accept' })[0]).toEqual({ name: 'Checks', text: 'changed, accept them', tone: 'warn' });
     expect(verificationSteps(v({}), { state: 'queued' })[0]).toMatchObject({ text: 'running' });
     expect(verificationSteps(v({ checks: 'pending', retry: { attempt: 1, at: 120_000 } }), undefined, 0)[0]).toMatchObject({ text: 'retry in 2 min' });
     expect(retryIn(10, 20)).toBe('soon');
