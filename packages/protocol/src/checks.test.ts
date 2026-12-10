@@ -128,6 +128,7 @@ describe('AgentSummary.checksRun', () => {
 
   it('says when a run waits for the machine and when its failures look like the machine', () => {
     expect(ChecksRun.safeParse({ ...run, state: 'queued', waiting: 'machine', waitedMs: 1200 }).success).toBe(true);
+    expect(ChecksRun.safeParse({ ...run, state: 'queued', waiting: 'accept' }).success).toBe(true);
     expect(ChecksRun.safeParse({ ...run, waiting: 'slot' }).success).toBe(false);
     for (const environment of ['timeout', 'slow', 'load-errors']) expect(ChecksRun.safeParse({ ...run, environment }).success, environment).toBe(true);
     expect(ChecksRun.safeParse({ ...run, environment: 'cpu' }).success).toBe(false);

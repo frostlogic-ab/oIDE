@@ -152,7 +152,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
   }
 }
 
-const CHECKS_TONE: Record<ChecksTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-3', muted: 'text-ink-3' };
+const CHECKS_TONE: Record<ChecksTone, string> = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', running: 'text-ink-3', muted: 'text-ink-3' };
 
 /** "oIDE checks: 3 of 3 passed" / "1 of 3 failed" / "running…" / "cancelled": the project's checks oIDE ran (ADR 0033). */
 function ChecksLine({ run }: { run: ChecksRun }) {
@@ -160,7 +160,7 @@ function ChecksLine({ run }: { run: ChecksRun }) {
   return <span className={`truncate text-[11.5px] ${CHECKS_TONE[tone]}`}>{text}</span>;
 }
 
-const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
+const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', running: 'text-ink-2', muted: 'text-ink-3' };
 
 /** "Checks: running · Review: waiting" ("waiting for the machine", "retry in 2 min"): the gate's steps while it verifies (ADR 0036). */
 function VerificationLine({ v, run }: { v: AgentVerification; run: ChecksRun | undefined }) {
