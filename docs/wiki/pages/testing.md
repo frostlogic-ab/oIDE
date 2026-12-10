@@ -112,6 +112,10 @@ through the gate, so the suite must pass under load.
     slept 400 ms and then read the replayer's log (not even written yet under load); it waits for
     `init`. The M2 soak test read the launch record right after the last resume, but a resume shows its
     idle status as soon as the CLI is spawned, before the CLI records its argv; it waits for the record.
+- **A click on a disabled button is lost, and a longer `waitFor` after it does not help.** `fireEvent.click`
+  does nothing on a button that is still off while something loads, so wait until it is on before clicking
+  (`openPlanBuild` in `Artifacts.test.tsx` waits for Start planning). To check a test for this, delay the
+  mock's answer by 150 ms: it should still pass.
 - **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
   folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
   at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.
