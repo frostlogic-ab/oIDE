@@ -192,7 +192,9 @@ describe('Artifacts screen', () => {
     invoke.mockImplementation((command: string, input: unknown) =>
       command === 'artifacts.get' && (input as { id: string }).id === 'a-doc' ? new Promise((resolve) => replies.push(resolve)) : real(command, input),
     );
-    onTestFinished(() => invoke.mockImplementation(real));
+    onTestFinished(() => {
+      invoke.mockImplementation(real);
+    });
     const at = (version: number, title: string) => ({ meta: { ...list[1]!, version, title }, content: '# Retry', uses: [], versions: [{ version, ts: now, author: 'user' }] });
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc' } }, back: [], forward: [] });
     render(<ArtifactsScreen />);
