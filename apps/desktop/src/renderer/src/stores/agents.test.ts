@@ -106,6 +106,20 @@ describe('agent selectors (design fixtures)', () => {
       expect(countAgents(held).needsYou).toBe(countAgents(put('not-run')).needsYou - 1);
       expect(heldForChecksList(put('unreadable').find((a) => a.id === ids[0])!)).toBeUndefined();
     });
+
+    it('a check run that waits for the accept counts under Needs you only, once per project', () => {
+      const ids = ['a-webhook', 'a-docs'];
+      const project = fixtureAgents.find((a) => a.id === ids[0])!.projectId;
+      const checking: AgentVerification = { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 };
+      const put = (waiting: 'machine' | 'accept') =>
+        fixtureAgents.map((a) =>
+          ids.includes(a.id) ? { ...a, projectId: project, status: 'ready-for-review' as const, verification: checking, checksRun: { state: 'queued' as const, trigger: 'submit' as const, startedAt: 1, waiting, checks: [] } } : a,
+        );
+      const one = put('accept').find((a) => a.id === ids[0])!;
+      expect([isNeedsYou(one), isRunning(one), isReview(one)]).toEqual([true, false, false]);
+      expect(heldForChecksList(one)).toBe(project);
+      expect(countAgents(put('accept')).needsYou).toBe(countAgents(put('machine')).needsYou + 1);
+    });
   });
 
   it('J/K step with wrap-around', () => {

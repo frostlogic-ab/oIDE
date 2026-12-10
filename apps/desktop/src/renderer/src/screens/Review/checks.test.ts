@@ -26,6 +26,7 @@ describe('measured checks helpers', () => {
     expect(checksRunLine(run('cancelled', ['passed', 'cancelled'])).text).toBe('oIDE checks: cancelled');
     // Overloaded machine: waiting for room, and failures that look like the machine.
     expect(checksRunLine({ ...run('queued', ['pending']), waiting: 'machine' }).text).toBe('Checks waiting for the machine');
+    expect(checksRunLine({ ...run('queued', ['pending']), waiting: 'accept' })).toEqual({ text: 'Checks changed: accept them', tone: 'warn' });
     expect(checksRunLine({ ...run('done', ['timed-out']), environment: 'timeout' }).text).toBe('oIDE checks: 1 of 1 failed · looks like the machine');
     // A flaky check (failed, then passed on the gate's rerun) counts as passed and is named.
     expect(checksRunLine(run('done', ['passed', 'flaky', 'passed']))).toEqual({ text: 'oIDE checks: 3 of 3 passed · 1 flaky', tone: 'ok' });
