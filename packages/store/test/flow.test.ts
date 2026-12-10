@@ -21,7 +21,7 @@ describe('migration 6: flow_events', () => {
     const d = openDatabase(file);
     expect(d.version).toBeGreaterThanOrEqual(6);
     const cols = (d.db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id', 'oide_version', 'checks_list']);
+    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id', 'oide_version', 'checks_list', 'landing']);
     const fk = d.db.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;
     expect(fk).toEqual([expect.objectContaining({ table: 'agents', on_delete: 'CASCADE' })]);
     expect((d.db.prepare('SELECT COUNT(*) AS n FROM flow_events').get() as { n: number }).n).toBe(0);
@@ -40,7 +40,8 @@ describe('migration 6: flow_events', () => {
     const cols = (db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string; type: string }>).map((c) => `${c.name}:${c.type}`);
     db.close();
     // Migration 10: the oIDE version and the short checks-list hash of a gate end (versions and hashes only).
-    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT', 'oide_version:TEXT', 'checks_list:TEXT']);
+    // Migration 12: `landing`, JSON of known states and hold reasons with milliseconds (`FlowLanding`).
+    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT', 'oide_version:TEXT', 'checks_list:TEXT', 'landing:TEXT']);
   });
 });
 
@@ -99,6 +100,32 @@ describe('FlowRepo', () => {
     // Versions and hashes only: never a path, a branch or free text.
     expect(() => s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'gate_failed', at: 31, oideVersion: 'main' })).toThrow();
     expect(() => s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'gate_failed', at: 31, checksList: '/repo/.oide/checks.json' })).toThrow();
+  });
+
+  it('setLanding keeps a landing’s times on the merge it made, never on an earlier one or without one', () => {
+    const { s, p } = setup();
+    const landing = { ms: { waiting: 60_000, holding: 5000, checking: 120_000 }, holds: { main_dirty: 5000 }, checkRuns: 1 };
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 40, value: 9 });
+    expect(s.flow.setLanding('a1', landing, 41)).toBe(false);
+    expect(s.flow.forAgent('a1')[0]!.landing).toBeUndefined();
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 50 });
+    expect(s.flow.setLanding('a1', landing, 45)).toBe(true);
+    expect(s.flow.forAgent('a1').map((e) => [e.at, e.value, e.landing])).toEqual([
+      [40, 9, undefined],
+      [50, undefined, landing],
+    ]);
+    expect(s.flow.setLanding('a2', landing, 0)).toBe(false);
+    // Known states and reasons only: never a name or a path.
+    expect(() => s.flow.setLanding('a1', { ...landing, holds: { '/repo/README.md': 1 } } as never, 45)).toThrow();
+  });
+
+  it('a landing this build cannot read is left out; the merge still counts', () => {
+    const { s, p } = setup();
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 40 });
+    for (const bad of ['{"ms":{"teleporting":5},"holds":{},"checkRuns":0}', 'not json']) {
+      s.database.db.prepare('UPDATE flow_events SET landing = ?').run(bad);
+      expect(s.flow.forAgent('a1')).toEqual([{ agentId: 'a1', projectId: p.id, kind: 'merged', at: 40 }]);
+    }
   });
 
   it('rejects values that are not small whole numbers', () => {
