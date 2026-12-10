@@ -48,11 +48,16 @@ async function until(h: Harness, id: string, status: AgentSummary['status'], ms 
   );
 }
 
-/** A project whose agents commit `committed.txt` (fake-claude `commit-work`) and submit for review. */
-async function setup(h: Harness, patch: Record<string, unknown> = {}) {
+/**
+ * A project whose agents commit `committed.txt` (fake-claude `commit-work`) and submit for review.
+ * The overlap heads-up is off: two agents here change the same files on purpose, and fake-claude
+ * replays its whole scenario for every message, so a heads-up would start the work over mid-test.
+ */
+async function setup(h: Harness, patch: { agents?: Record<string, unknown> } = {}) {
   const repo = makeRepo();
   dirs.push(repo);
-  await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario commit-work' }, ...patch } });
+  const agents = { collaboration: { overlapNotices: false }, ...patch.agents };
+  await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario commit-work' }, ...patch, agents } });
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
   return { repo, project };
