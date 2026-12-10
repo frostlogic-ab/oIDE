@@ -8,5 +8,6 @@ timeout fired on a connection. Node closes idle connections after 5 s; when the 
 before the waiting request is read. In the app this would lose a permission prompt or `submit_for_review`.
 
 `OideMcpServer` now sets `keepAliveTimeout = 0` ([mcp-server](../pages/mcp-server.md#transport-and-security)). The soak
-test is unchanged. With the fix no pinned run lost a call; the heaviest ones still failed on start-up time or cycle
-count, which is the overload itself. The extension host's MCP proxy has the same default and is filed as its own card.
+test is unchanged. With the fix, 12 of 12 pinned runs passed at half of CI's cycle rate or less. Under heavier load
+some still failed on start-up time or cycle count, which is the overload itself; none of those looked at lost a call
+(one failure's output was overwritten before it was read). The extension host's MCP proxy has the same default and is filed as its own card.
