@@ -944,17 +944,17 @@ describe('ChecksService: why a run ended without finishing (endReason)', () => {
     expect(s.svc.endReason('a1')).toBeUndefined();
   });
 
-  it('a run refused at start (the list changed while it waited for the machine) says why', async () => {
+  it('a run refused at start (its worktree went away while it waited for the machine) says why', async () => {
     const f = fakeRunner();
     const m = { cpu: 0.99, cpuLoad: () => m.cpu, workingAgents: () => 0 };
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, extra: { machine: m, machinePollMs: 10 } });
     await s.accept();
     await s.svc.run('a1', 'submit');
-    writeChecks(s.project.path, [{ id: 'a', command: 'B' }]);
+    rmSync(s.worktree, { recursive: true, force: true });
     m.cpu = 0.1;
     await vi.waitFor(() => expect(s.agent.checksRun?.state).toBe('cancelled'));
     expect(f.started).toEqual([]);
-    expect(s.svc.endReason('a1')).toEqual({ why: 'refused', message: "This project's checks changed. Accept them before they run." });
+    expect(s.svc.endReason('a1')).toEqual({ why: 'refused', message: "The agent's worktree no longer exists." });
   });
 
   it('an unknown CPU load (a fresh window after a quiet spell) waits a look instead of starting', async () => {
@@ -969,6 +969,219 @@ describe('ChecksService: why a run ended without finishing (endReason)', () => {
     expect(reads).toBeGreaterThanOrEqual(2);
     f.releaseAll();
     await s.svc.idle();
+  });
+});
+
+describe('ChecksService: a changed list reaches the runs that wait', () => {
+  const OLD = [{ id: 'old', command: 'OLD' }];
+  const NEW: ProjectCheck[] = [
+    { id: 'lint', name: 'Lint', command: 'LINT', timeoutSec: 600 },
+    { id: 'test', name: 'Test', command: 'TEST', timeoutSec: 600 },
+  ];
+  const ids = (a: AgentSummary) => a.checksRun?.checks.map((c) => c.id);
+
+  /** `agents` gate runs waiting for the CPU; `poll`: how often the service looks again (long: only a save or an accept moves them). */
+  async function waiting(agents: number, poll = 60_000, extra: Partial<ChecksServiceOptions> = {}) {
+    const f = fakeRunner();
+    const m = { cpu: 0.99, cpuLoad: () => m.cpu, workingAgents: () => 0 };
+    const onAcceptNeeded = vi.fn();
+    const trackList = vi.fn();
+    const s = setup({ checks: OLD, runCommand: f.run, agents, maxConcurrent: 3, extra: { machine: m, machinePollMs: poll, onAcceptNeeded, trackList, ...extra } });
+    await s.accept();
+    trackList.mockClear();
+    for (const a of s.agentsList) await s.svc.run(a.id, 'submit');
+    for (const a of s.agentsList) expect(a.checksRun).toMatchObject({ state: 'queued', waiting: 'machine', checks: [{ id: 'old' }] });
+    return { f, m, s, onAcceptNeeded, trackList };
+  }
+
+  it('save: three runs waiting for the CPU show the new list at once, and run it when they start', async () => {
+    const { f, m, s, onAcceptNeeded, trackList } = await waiting(3, 20);
+    await s.svc.save('p1', NEW);
+    for (const a of s.agentsList) {
+      expect(ids(a)).toEqual(['lint', 'test']);
+      expect(a.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    }
+    expect(onAcceptNeeded).not.toHaveBeenCalled();
+    expect(trackList).toHaveBeenCalledExactlyOnceWith({ how: 'saved', queued: '2-5', builders: '0' });
+    m.cpu = 0.1;
+    const drain = setInterval(() => f.releaseAll(), 5);
+    await vi.waitFor(() => expect(s.agentsList.map((a) => a.checksRun?.state)).toEqual(['done', 'done', 'done']), 5000);
+    clearInterval(drain);
+    expect([...f.started].sort()).toEqual(['LINT', 'LINT', 'LINT', 'TEST', 'TEST', 'TEST']);
+    for (const a of s.agentsList) {
+      expect(a.checksRun?.checks.map((c) => c.status)).toEqual(['passed', 'passed']);
+      expect(s.svc.ranList(a.id)?.hash).toBe(checksHash(NEW));
+    }
+  });
+
+  it('edited on main while runs wait: they wait for the accept (asked once), then run the new list; none is refused', async () => {
+    const { f, m, s, onAcceptNeeded } = await waiting(3, 20);
+    writeChecks(s.project.path, NEW);
+    await vi.waitFor(() => {
+      for (const a of s.agentsList) expect(a.checksRun).toMatchObject({ state: 'queued', waiting: 'accept', checks: [{ id: 'lint' }, { id: 'test' }] });
+    });
+    // The CPU is free now, but nothing starts before a person accepts the commands.
+    m.cpu = 0.1;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(f.started).toEqual([]);
+    expect(onAcceptNeeded).toHaveBeenCalledExactlyOnceWith('p1', 'a1');
+
+    await s.accept();
+    for (const a of s.agentsList) expect(a.checksRun?.waiting).not.toBe('accept');
+    const drain = setInterval(() => f.releaseAll(), 5);
+    await vi.waitFor(() => expect(s.agentsList.map((a) => a.checksRun?.state)).toEqual(['done', 'done', 'done']), 5000);
+    clearInterval(drain);
+    expect(f.started).not.toContain('OLD');
+    expect(s.runs.map((r) => r.state)).not.toContain('cancelled');
+    for (const a of s.agentsList) expect(s.svc.endReason(a.id)).toBeUndefined();
+  });
+
+  it('accept refreshes the waiting runs without another look at the machine', async () => {
+    const { s } = await waiting(2);
+    writeChecks(s.project.path, NEW);
+    await s.accept();
+    for (const a of s.agentsList) {
+      expect(ids(a)).toEqual(['lint', 'test']);
+      expect(a.checksRun?.waiting).not.toBe('accept');
+    }
+  });
+
+  it('a list that changed just before the start is held, not refused', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: OLD, runCommand: f.run, maxConcurrent: 1, agents: 2, extra: { machinePollMs: 60_000 } });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.run('a2', 'submit');
+    await f.until(1);
+    writeChecks(s.project.path, NEW);
+    // a1 ends, a2 starts: its own read of the list finds the change.
+    f.releaseAll();
+    await vi.waitFor(() => expect(s.agentsList[1]!.checksRun).toMatchObject({ state: 'queued', waiting: 'accept', checks: [{ id: 'lint' }, { id: 'test' }] }));
+    expect(f.started).toEqual(['OLD']);
+    // It holds no slot: another list accepted, it starts at once.
+    await s.accept();
+    await f.until(2);
+    f.releaseAll();
+    await f.until(3);
+    f.releaseAll();
+    await s.svc.idle();
+    expect(f.started).toEqual(['OLD', 'LINT', 'TEST']);
+  });
+
+  it('a run in progress finishes with the list it started with', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [...OLD, { id: 'old2', command: 'OLD2' }], runCommand: f.run });
+    await s.accept();
+    const before = (await s.svc.forProject('p1')).hash;
+    await s.svc.run('a1', 'submit');
+    await f.until(1);
+    await s.svc.save('p1', NEW);
+    expect(ids(s.agent)).toEqual(['old', 'old2']);
+    f.releaseAll();
+    await f.until(2);
+    f.releaseAll();
+    await s.svc.idle();
+    expect(f.started).toEqual(['OLD', 'OLD2']);
+    expect(s.agent.checksRun).toMatchObject({ state: 'done', checks: [{ id: 'old', status: 'passed' }, { id: 'old2', status: 'passed' }] });
+    expect(s.svc.ranList('a1')?.hash).toBe(before);
+  });
+
+  it('a list put back to the accepted one releases the runs without a new accept', async () => {
+    const { s } = await waiting(1);
+    writeChecks(s.project.path, NEW);
+    await s.svc.forProject('p1');
+    expect(s.agent.checksRun?.waiting).toBe('accept');
+    writeChecks(s.project.path, OLD);
+    await s.svc.forProject('p1');
+    expect(ids(s.agent)).toEqual(['old']);
+    expect(s.agent.checksRun?.waiting).not.toBe('accept');
+  });
+
+  it('the wait for an accept counts neither as waiting for the machine nor towards the longest CPU wait', async () => {
+    let now = 1_000;
+    const { f, s } = await waiting(1, 20, { now: () => now, maxMachineWaitMs: 60_000 });
+    writeChecks(s.project.path, NEW);
+    await s.svc.forProject('p1');
+    now += 3_600_000;
+    await s.accept();
+    await new Promise((r) => setTimeout(r, 80));
+    // Still held by the busy CPU: an hour of waiting for the person did not use up its CPU wait.
+    expect(f.started).toEqual([]);
+    expect(s.agent.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    now += 61_000;
+    await f.until(1);
+    expect(s.agent.checksRun?.waitedMs).toBe(61_000);
+    s.svc.cancel('a1');
+    await s.svc.idle();
+  });
+
+  it('a file that cannot be read changes nothing for the waiting runs; an emptied list ends them', async () => {
+    const { s, f } = await waiting(1);
+    writeFileSync(join(s.project.path, '.oide', 'checks.json'), '{ half edited');
+    await s.svc.forProject('p1');
+    expect(s.agent.checksRun).toMatchObject({ state: 'queued', waiting: 'machine', checks: [{ id: 'old' }] });
+    await s.svc.save('p1', []);
+    expect(s.agent.checksRun?.state).toBe('cancelled');
+    expect(s.svc.endReason('a1')).toEqual({ why: 'refused', message: 'This project declares no checks (.oide/checks.json).' });
+    expect(f.started).toEqual([]);
+  });
+
+  it('cancelling a run that waits for the accept ends it', async () => {
+    const { s } = await waiting(1);
+    writeChecks(s.project.path, NEW);
+    await s.svc.forProject('p1');
+    expect(s.svc.cancel('a1', 'person')).toBe(true);
+    expect(s.agent.checksRun?.state).toBe('cancelled');
+    expect(s.agent.checksRun?.waiting).toBeUndefined();
+  });
+});
+
+describe('ChecksService: launched builders are told of a changed list', () => {
+  const A: ProjectCheck = { id: 'a', name: 'A', command: 'pnpm a', timeoutSec: 600 };
+  const B: ProjectCheck = { id: 'b', name: 'B', command: 'pnpm b', timeoutSec: 600 };
+  const brief = ({ id, name, command }: ProjectCheck) => ({ id, name, command });
+
+  async function launched(agents = 1) {
+    const tellBuilder = vi.fn();
+    const s = setup({ checks: [A], agents, extra: { tellBuilder } });
+    await s.accept();
+    for (const a of s.agentsList) {
+      a.status = 'running';
+      expect(await s.svc.gateChecksAtLaunch(a.id, { projectId: 'p1', cwd: a.worktreePath, workIn: a.workIn })).toEqual([brief(A)]);
+    }
+    return { s, tellBuilder };
+  }
+
+  it('save: each builder gets the new list once; a save of the same list, or of a timeout only, tells nobody', async () => {
+    const { s, tellBuilder } = await launched(2);
+    await s.svc.save('p1', [A]);
+    await s.svc.save('p1', [{ ...A, timeoutSec: 900 }]);
+    expect(tellBuilder).not.toHaveBeenCalled();
+    await s.svc.save('p1', [A, B]);
+    expect(tellBuilder.mock.calls).toEqual([
+      ['a1', [brief(A), brief(B)]],
+      ['a2', [brief(A), brief(B)]],
+    ]);
+    await s.svc.save('p1', [A, B]);
+    expect(tellBuilder).toHaveBeenCalledTimes(2);
+    await s.svc.save('p1', []);
+    expect(tellBuilder).toHaveBeenLastCalledWith('a2', []);
+  });
+
+  it('a list edited on main is told only once it is accepted', async () => {
+    const { s, tellBuilder } = await launched();
+    writeChecks(s.project.path, [B]);
+    await s.svc.forProject('p1');
+    expect(tellBuilder).not.toHaveBeenCalled();
+    await s.accept();
+    expect(tellBuilder).toHaveBeenCalledExactlyOnceWith('a1', [{ ...brief(B), name: 'B' }]);
+  });
+
+  it('not a builder that was never launched here, or that was archived', async () => {
+    const { s, tellBuilder } = await launched();
+    s.svc.noteArchived('a1');
+    await s.svc.save('p1', [B]);
+    expect(tellBuilder).not.toHaveBeenCalled();
   });
 });
 

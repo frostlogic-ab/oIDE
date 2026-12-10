@@ -222,6 +222,8 @@ not the builder's fault, so the gate no longer treats it as one.
   looked at again every 5 s and waits for the CPU at most 15 min (`MAX_MACHINE_WAIT_MS`); then only the
   slot limit holds it, so a machine that never quiets down cannot starve the gate.
 - Manual runs (a person's click) wait for a slot, not for the CPU.
+- While any run waits, the same look reads its project's checks list again, so a change reaches it
+  ([A changed list reaches waiting work](#a-changed-list-reaches-waiting-work)).
 - `ChecksRun.waitedMs` and `checks_run.waited_ms` say how long the run waited.
 
 **Classify the failure** (`check-failures.ts`, after every finished run). A failed run is
@@ -252,8 +254,8 @@ send-back. A new submit, a message from the person, Stop, or a question clears t
 
 Not the machine, so never retried (`ChecksService.endReason`): a person's **Cancel** in Review
 (`checks.cancel` → `cancel(id, 'person')`) is handed over at once ("The checks were cancelled in Review
-before they finished."), and a run **refused at start** (the list changed and is not accepted, the
-worktree is gone) ends [`checks-missing`](#checks-did-not-run-checks-missing) (`not-run`, with oIDE's
+before they finished."), and a run **refused at start** (the worktree is gone, the list cannot be
+read) ends [`checks-missing`](#checks-did-not-run-checks-missing) (`not-run`, with oIDE's
 reason), like a run that could not start. A message from the person or Stop clears the gate before the
 run ends.
 
@@ -280,7 +282,7 @@ up on all of them.
 ### Result and fingerprint
 
 - `AgentSummary.checksRun = { state: queued|running|done|cancelled, trigger: submit|manual,
-  fingerprint?, startedAt, finishedAt?, waiting?: machine, waitedMs?, environment?: timeout|slow|load-errors,
+  fingerprint?, startedAt, finishedAt?, waiting?: machine|accept, waitedMs?, environment?: timeout|slow|load-errors,
   checks: [{ id, name, status: pending|running|passed|failed|timed-out|cancelled|flaky, exitCode?,
   durationMs?, firstTry?, rerunFiles? }] }`, set through `Supervisor.setChecksRun`.
 - `fingerprint` is `worktreeFingerprint` ([git-worktrees](git-worktrees.md#worktree-fingerprint)),
@@ -701,8 +703,9 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   oIDE's run. Other techniques never change.
 - **Otherwise unchanged.** Gate checks off, an untrusted project, nothing declared, a list not accepted,
   or no own worktree: no text, and the agent runs its checks as before. The gate itself never changes.
-- **The list changes mid-work.** The gate already holds ([A changed checks list](#a-changed-checks-list));
-  no new prompt is sent; the next send-back names the list as it is then.
+- **The list changes mid-work.** The agent gets a short note with the new list once a person saved or
+  accepted it ([A changed list reaches waiting work](#a-changed-list-reaches-waiting-work)); a send-back
+  names the list as it is then.
 - No new telemetry: nothing here answers a product question the gate's own events do not.
 
 ### Checks did not run (`checks-missing`)
@@ -756,6 +759,31 @@ longer matched the one accepted on this machine, and the oIDE build running then
   fingerprint ("Its checks did not run before; oIDE runs them now."). Accepting the project's checks in
   Settings or Review (`checks.accept`, `checks.save`) runs them at once on work that waited for that
   (`VerificationService.checksAccepted`).
+
+### A changed list reaches waiting work
+
+A run can wait a long time for the CPU or a slot, and a builder works for an hour on the prompt it started
+with. A change to the list reaches both (`ChecksService`):
+
+- **Runs in the queue.** Every read of the project's list (`forProject`: a save, an accept, Review or the Wall
+  opening it, and the look every 5 s while any run waits) is applied to the project's queued runs (`applyList`):
+  `ChecksRun.checks` becomes the new list and is published, so Review and the tile show what will run. A save in
+  Settings or an accept applies it before it returns. A read that started before a newer one is dropped.
+- **Not accepted yet.** The run stays queued with `waiting: 'accept'` ("Checks changed: accept them"; the gate's
+  steps say "Checks: changed, accept them"). It takes no slot, is never refused or sent back, and starts once
+  the list is accepted (or put back to the accepted one). A start that finds the change first goes back to the
+  queue the same way. The wait for the person counts neither in `waitedMs` nor towards the 15 min for the CPU.
+  It counts under Needs you, once per project, with the same Wall banner and the same one notice per project
+  as held work (`onAcceptNeeded` → `VerificationService.checksWaitForAccept`); no board card moves.
+- **A run in progress** finishes with the list it started with. The verdict records the list that ran
+  (`ranList`), also when it changed between the gate's plan and the start.
+- **Emptied list.** Nothing is left to run: the queued run ends and the gate goes on as for a project that
+  declares no checks. A file that cannot be read (half edited) leaves waiting runs as they are.
+- **Working builders.** oIDE remembers the checks each launched builder's prompt lists (`gateChecksAtLaunch`).
+  After a save or an accept, one whose prompt says something else gets an `oide-notice` (`notice: 'checks'`,
+  [agent-supervisor](agent-supervisor.md#overlap-notices)) with the new names and commands: in its turn when
+  it works, with its next message when it is idle (never woken). A change of a timeout only tells nobody.
+- Telemetry: `checks_list_changed` ([telemetry](telemetry.md)).
 
 ### Not caused by this branch: the base comparison
 

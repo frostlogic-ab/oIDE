@@ -764,6 +764,18 @@ export const TELEMETRY_EVENTS = {
       file_reruns: CountBucket,
     }),
   }),
+  checks_list_changed: def({
+    from: 'main',
+    question:
+      "When a person saves or accepts a changed checks list, how often does work already wait at the gate (its runs take the new list over) and how many working agents are told of the new list? Never a check's name or command.",
+    props: z.object({
+      how: z.enum(['saved', 'accepted']),
+      /** Queued check runs of the project at that moment. */
+      queued: CountBucket,
+      /** Agents told because their prompt listed other checks. */
+      builders: CountBucket,
+    }),
+  }),
   pr_checks_opened: def({
     from: 'main',
     question: "Do people open a pull request's CI checks from the tile's CI indicator?",

@@ -761,6 +761,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => ctx.telemetry?.service.track('checks_run', props),
     // Usage › Flow: flaky checks per week, so a project sees its suite getting worse.
     onFlaky: (id, count) => agents.noteFlow(id, 'checks_flaky', { value: count }),
+    // The list changed while runs wait: one notice per project to accept it, and working builders get the new list.
+    onAcceptNeeded: (projectId, id) => late.verification?.checksWaitForAccept(projectId, id),
+    tellBuilder: (id, list) => void agents.supervisor.sendOrHold(id, { kind: 'oide-notice', notice: 'checks', checks: list.slice(0, 20).map((c) => ({ name: c.name.slice(0, 100), command: c.command.slice(0, 1000) })) }),
+    trackList: (props) => ctx.telemetry?.service.track('checks_list_changed', props),
     // Overloaded machine: gate runs wait for the CPU, and one run at a time while agents are busy.
     machine: {
       cpuLoad,
@@ -1478,6 +1482,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       failingFiles: (id) => checks.failingFiles(id),
       endReason: (id) => checks.endReason(id),
       gateChecks: (id) => checks.gateChecks(id),
+      ranList: (id) => {
+        const list = checks.ranList(id);
+        return list && checksPlan(list).list;
+      },
     },
     reviewer: {
       whyNot: (id) => reviewer.whyNot(id),
@@ -1538,6 +1546,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       return s ? humanPaths.verdictFor(s) : false;
     },
+    // Not a gate end: the runs go on by themselves once the list is accepted, so no card moves.
+    notifyListHeld: (id, message) => agents.notifyGateEnded(id, { outcome: 'checks-missing', message, held: { raised: true } }),
     notifyReady: (id, end) => {
       agents.notifyGateEnded(id, end);
       // Cards follow the gate: a card linked to the agent moves to In review now, with the outcome.
