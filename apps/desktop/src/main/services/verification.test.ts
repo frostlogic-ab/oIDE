@@ -1887,6 +1887,14 @@ describe('VerificationService: what produced the verdict', () => {
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'submit', producedBy: { oide: '0.42.1', checksList: LIST, reviewer: { cli: 'codex', version: '1.3.0' } } });
   });
 
+  it('a list that changed while the run waited: the verdict records the one that ran', async () => {
+    const h = harness({ planned: { run: true, list: LIST }, producedBy });
+    const ran: GateChecksList = { ...LIST, hash: 'f'.repeat(64) };
+    Object.assign(h.checks, { ranList: vi.fn(() => ran) });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'verified', producedBy: { checksList: ran } });
+  });
+
   it('checksPlan names the list it planned from: hash, source and acceptance; none for a project without checks', () => {
     const hash = LIST.hash;
     expect(checksPlan({ declared: true, checks: [1], accepted: true, errors: [], hash })).toEqual({ run: true, list: LIST });

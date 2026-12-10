@@ -3,7 +3,7 @@
  *
  * The default fixtures (./fixtures.ts) are the six agents drawn on the canvas. Add `?wall=<mode>`
  * to the dev:web URL to see the other tile states and the empty states:
- *   ?wall=states       + queued, rate-limited, error, paused, Bypass-mode and Gate failed + Needs a person tiles
+ *   ?wall=states       + queued, rate-limited, error, paused, Bypass-mode, Gate failed + Needs a person and checks-to-accept tiles
  *   ?wall=empty        projects but no agents
  *   ?wall=no-projects  nothing open yet
  * `agents.spawn` creates queued agents that start (up to Settings › Agents › Max running) and
@@ -126,6 +126,25 @@ export const stateAgents: AgentSummary[] = [
     verification: { state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', reason: 'The checks were cancelled in Review before they finished.', producedBy: { oide: '0.42.1', checksList: { hash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90', source: 'checkout', accepted: true } }, startedAt: ago(2), finishedAt: ago(1) },
     needsPerson: { count: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' }], submittedAt: ago(2) },
     createdAt: ago(25),
+  },
+  // Its check run waits: docs-site's checks list changed and is not accepted (verification.md › A changed checks list).
+  {
+    id: 'a-checks-accept',
+    projectId: 'docs-site',
+    title: 'Fix broken links in the guide',
+    status: 'ready-for-review',
+    mode: 'auto',
+    model: 'opus',
+    branch: 'docs-site/broken-links',
+    baseRef: 'main',
+    worktreePath: '/mock/worktrees/a-checks-accept',
+    activity: ['Submitted for review'],
+    contextUsed: 41_000,
+    diff: { files: 3, additions: 12, deletions: 12 },
+    review: { agentId: 'a-checks-accept', summary: 'Every link in the guide resolves again.', checks: [], submittedAt: ago(4) },
+    checksRun: { state: 'queued', trigger: 'submit', startedAt: ago(4), waiting: 'accept', checks: [{ id: 'build', name: 'Build', status: 'pending' }] },
+    verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'pending', startedAt: ago(4) },
+    createdAt: ago(40),
   },
 ].map((a) => AgentSummary.parse({ ...a, contextWindow: 200_000, usage: tokens(a.contextUsed), updatedAt: now }));
 

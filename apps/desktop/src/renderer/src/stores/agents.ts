@@ -234,6 +234,14 @@ export function useArtifactAgentsWaiting(): number {
 const settled = (a: Pick<AgentSummary, 'status'>): boolean => a.status === 'ready-for-review' || a.status === 'done';
 
 /**
+ * Its check run waits because the project's checks list changed and is not accepted on this computer: it
+ * starts on its own once a person accepts the list, so it needs you.
+ */
+export function waitsForChecksAccept(a: Pick<AgentSummary, 'status' | 'checksRun'>): boolean {
+  return a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept' && settled(a);
+}
+
+/**
  * The verification gate runs a step on the submitted work (checks or the reviewer): the tile says
  * Verifying and the agent counts under Running, not under Review.
  */
@@ -268,16 +276,16 @@ export function needsAPerson(a: AgentSummary): boolean {
  * most (or none, e.g. paused or stopped).
  */
 export function isNeedsYou(a: AgentSummary): boolean {
-  return NEEDS_YOU.has(a.status) || isGateFailed(a) || needsAPerson(a) || isOverBudget(a);
+  return NEEDS_YOU.has(a.status) || isGateFailed(a) || waitsForChecksAccept(a) || needsAPerson(a) || isOverBudget(a);
 }
 
 export function isRunning(a: AgentSummary): boolean {
-  return a.status === 'running' || a.status === 'starting' || isVerifying(a);
+  return a.status === 'running' || a.status === 'starting' || (isVerifying(a) && !waitsForChecksAccept(a));
 }
 
 /** Ready for the user's review: submitted, and the verification gate (if any) is not verifying or failed. */
 export function isReview(a: AgentSummary): boolean {
-  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a);
+  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a) && !waitsForChecksAccept(a);
 }
 
 /** The line alarm a failed gate holds this agent for, if any (its agents count once under Needs you). */
@@ -286,11 +294,12 @@ export function lineOf(a: Pick<AgentSummary, 'status' | 'verification'>): string
 }
 
 /**
- * The project whose changed checks list holds this agent's work (`checks-missing`, not accepted on this
- * computer): its agents count once under Needs you, like a line alarm. Accepting the list in Review runs
+ * The project whose changed checks list holds this agent's work (`checks-missing`, or a check run that
+ * waits, not accepted on this computer): its agents count once under Needs you, like a line alarm. Accepting the list in Review runs
  * every held gate again.
  */
-export function heldForChecksList(a: Pick<AgentSummary, 'status' | 'verification' | 'projectId'>): string | undefined {
+export function heldForChecksList(a: Pick<AgentSummary, 'status' | 'verification' | 'checksRun' | 'projectId'>): string | undefined {
+  if (waitsForChecksAccept(a)) return a.projectId;
   return isGateFailed(a) && a.verification?.state === 'checks-missing' && a.verification.missing === 'not-accepted' ? a.projectId : undefined;
 }
 
@@ -298,7 +307,7 @@ export function heldForChecksList(a: Pick<AgentSummary, 'status' | 'verification
  * Counts each line alarm, and each project's changed checks list, once: true for an agent that is not
  * held for one, and for the first agent of each `seen` has not met yet.
  */
-export function firstOfLine(a: Pick<AgentSummary, 'status' | 'verification' | 'projectId'>, seen: Set<string>): boolean {
+export function firstOfLine(a: Pick<AgentSummary, 'status' | 'verification' | 'checksRun' | 'projectId'>, seen: Set<string>): boolean {
   const held = heldForChecksList(a);
   const id = lineOf(a) ?? (held ? `checks-list:${held}` : undefined);
   if (!id) return true;
