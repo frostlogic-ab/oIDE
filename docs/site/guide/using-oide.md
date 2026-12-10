@@ -65,6 +65,6 @@ always-on, run oIDE in web mode on a server.
 
 ## Plan limits
 
-Agents beyond **Settings > Agents > Max running** (default 3, counted per Claude Code account) wait in a queue. When the CLI reports
+Agents beyond **Settings > Agents > Max running** (default 3, counted across every account and CLI on this computer) wait in a queue. When the CLI reports
 a rate limit, the tile shows "Paused by plan limit" with the reset time; oIDE never retries on its
 own. Resume it yourself when the limit resets.

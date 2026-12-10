@@ -256,7 +256,7 @@ const faq = [
   },
   {
     q: 'Can I use more than one Claude subscription?',
-    a: "Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one. Max running counts per account too, so agents on one plan never wait for another plan's slots.",
+    a: "Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one. Max running stays one limit for your computer, however many subscriptions you add.",
   },
   {
     q: 'Can my team share one oIDE?',
@@ -280,7 +280,7 @@ const faq = [
   },
   {
     q: 'How many agents can I run at once?',
-    a: "As many as your machine and your plan's limits allow. Settings › Agents › Max running (3 by default) queues the rest, counted per CLI account. The status bar shows session and weekly usage, so you can see how fast you are spending it.",
+    a: "As many as your machine and your plan's limits allow. Settings › Agents › Max running (3 by default) queues the rest, counted across every account and CLI on this computer. The status bar shows session and weekly usage, so you can see how fast you are spending it.",
   },
   {
     q: 'Does it work with local models?',
@@ -647,7 +647,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
                 <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
                 <li>Run the same goal as several parallel attempts and keep the best one.</li>
                 <li>Save the goal as a schedule: every weekday at 07:00, or every six hours. Each run is a normal agent in its own worktree.</li>
-                <li>Signed in to more than one Claude subscription? Choose which one this agent runs on. Max running counts per account, so a busy plan never holds up the others.</li>
+                <li>Signed in to more than one Claude subscription? Choose which one this agent runs on, and its usage counts against that plan.</li>
               </ul>
             </div>
             <figure class="fig">
@@ -908,7 +908,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <p>Docker Compose starts oIDE behind nginx with a password (HTTP basic auth), and everyone opens it in their browser. The agent wall, the boards, the artifacts and the reviews are shared, so you see each other's agents and can pick up where a teammate left off.</p>
               <ul class="ticks">
                 <li>Each teammate adds their own Claude Code account and signs in from a terminal inside oIDE, through Anthropic's own flow.</li>
-                <li>Choose which account each agent runs on. Max running counts per account, and the status bar shows how much of each plan is used.</li>
+                <li>Choose which account each agent runs on; the status bar shows how much of each plan is used.</li>
                 <li>Code, sessions and sign-ins stay in Docker volumes on your server. Put HTTPS in front of it before you open it to the internet.</li>
               </ul>
               <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
