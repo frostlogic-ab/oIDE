@@ -1336,6 +1336,8 @@ then shows first-pass yield **by oIDE version** and **by checks list**, and an *
 gated, so a change in yield after an update or a list change is visible. Gate ends from before have
 neither and show as "Not recorded".
 
+What happens after Verified is measured too when the landing queue merges the work: [landing time](#landing-time).
+
 ## How work lands: one choice per project
 
 [ADR 0038 amendment "One choice per project"](../../adr/0038-landing-policy.md#amendment-2026-12-02-one-choice-per-project)
@@ -1527,6 +1529,17 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed |
   reverted | held | fast_forwarded | retried, gated? }` (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
+- <a id="landing-time"></a>**Landing time.** `LandingClock` (`landing-clock.ts`) follows every agent in the queue from its first Verified
+  to its merge and gives each moment to one state: `waiting` (behind other agents), `holding` (by hold reason;
+  Pause and landing turned off meanwhile count as `paused`; work git refused over uncommitted files as
+  `main_dirty`), `updating`, `checking`, `merging`, `pushing`, and `out` (a fix or conflict round, or skipped
+  until it is tried again). The parts always add up to the whole. It also counts check runs: the ones the queue
+  asked for, and the gate's own after a fix or after Keep branches current merged main in. `onLanded` then puts
+  the breakdown on the merge's own `merged` flow event ([storage](storage.md)), shown as
+  [Verified to merged](screen-usage.md#verified-to-merged), and sends one bucketed `local_landing_time`. Only
+  merges the queue made have one. Known limit: the clock is in memory, so an agent still in the queue when oIDE
+  restarts starts again at its latest Verified; time before the queue first looks at an agent counts as the hold
+  it finds, else as `waiting`.
 - **Relation to "Keep waiting branches current with main"** (`agents.landing.keepCurrent`). That setting keeps
   every waiting branch current after each fetch round and after each local merge, the queue's included. The queue
   does not depend on it: it merges main into the one agent at its head itself (`mergeMainIntoBranch`), right before
