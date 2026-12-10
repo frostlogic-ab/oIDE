@@ -76,6 +76,16 @@ through the gate, so the suite must pass under load.
   runs), and anything else goes to `vitest run` (a filter: `pnpm test:stress --rounds 10 --hog 16
   test/integration/board-follow.test.ts`). Reports and each run's output land in a temp folder it prints.
   Run it before adding tests that start processes, touch files other services read, or wait on time.
+- **Main held by the Test check while CI was green (2026-12-10).** The card's excerpt did not name the failing
+  test. One of four full runs here failed, at 100 % CPU: `no-credentials.test.ts` hit the 20 s timeout. It read
+  1,100 source files one by one, and the first read of a just checked-out file is slow on Windows (likely
+  the virus scanner); the base check uses a fresh worktree every time ([verification](verification.md)).
+  It now overlaps its reads (18.5 s → 4.4 s and 6.8 s → 0.4 s on fresh copies). A run with only a timeout
+  should also have been `unknown`, not "main fails", but two passing tests printed expected errors that
+  look like code failures (`TypeError: boom`, `expected number to be >0`), and the excerpt started at one
+  of them. They now capture what they print and assert it. So a test that
+  provokes an error on purpose captures it (`vi.spyOn(console, 'error')`) and asserts it: the gate looks
+  for failures in the whole output, passing tests' included.
 - **Causes found and fixed (2026-12-02)**, on a 32-CPU Windows machine that other agents were using
   at the same time: 3 rounds of two runs plus 16 hog threads gave 43 failures before the fixes.
   - *Worker oversubscription*: git tests (`packages/git` repo, worktrees, pull-diverged,

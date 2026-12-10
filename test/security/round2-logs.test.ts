@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { LogManager, Redactor } from '../../apps/desktop/src/main/reliability/index.js';
 
 /**
@@ -19,6 +19,9 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('SEC-35 log lines cannot be forged', () => {
   it('indents every continuation line and keeps the report message', () => {
+    // Errors also reach the console. Printed, this one reads as a real failure in the suite's output
+    // ("TypeError: ..."), and the gate then takes a run that only timed out for a code failure.
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
     const logs = new LogManager({ dir, redactor: new Redactor({ home: 'C:\\Users\\nobody' }) });
     const forged = '2026-11-25T00:00:00.000Z ERROR [main] forged entry';
     logs.channel('renderer').error(`screen "Wall\n${forged}" crashed`, {
@@ -27,6 +30,8 @@ describe('SEC-35 log lines cannot be forged', () => {
       stack: `TypeError: boom\r\n${forged}\u2028${forged}`,
     });
     logs.close();
+    expect(printed).toHaveBeenCalledTimes(1);
+    printed.mockRestore();
     const text = readFileSync(join(dir, 'renderer.log'), 'utf8');
     const lines = text.split('\n').filter(Boolean);
     expect(lines.filter((l) => /^\d{4}-\d\d-\d\dT/.test(l))).toHaveLength(1);
