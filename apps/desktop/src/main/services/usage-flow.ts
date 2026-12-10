@@ -1,9 +1,10 @@
-import type { BoardFlow, FlowNumbers, UsageFlow, UsageFlowWeek } from '@oide/protocol';
+import { landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowLanding, type FlowLandings, type FlowNumbers, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
 import type { FlowEvent } from '@oide/store';
 
 /**
  * The Flow numbers of the Usage screen and the board header, from `flow_events` (FlowRepo): lead time,
- * working and waiting time, first-pass yield, fix rounds, outcome and tokens per merged change. Pure:
+ * working and waiting time, first-pass yield, fix rounds, outcome, tokens per merged change, and per project
+ * how long Verified work took to land through the merge queue. Pure:
  * the store is read by `usage-stats.ts`. Local only; nothing here is ever sent (wiki screen-usage.md).
  */
 
@@ -18,6 +19,8 @@ interface Trail {
   approvedAt?: number;
   mergedAt?: number;
   tokens?: number;
+  /** The landing queue made that merge: where its time from Verified went. */
+  landing?: FlowLanding;
   discardedAt?: number;
   /** Archived without a merge or a discard (done, or by hand). */
   closedAt?: number;
@@ -78,6 +81,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           if (e.kind === 'merged' && t.mergedAt === undefined) {
             t.mergedAt = e.at;
             if (e.value !== undefined) t.tokens = e.value;
+            if (e.landing) t.landing = e.landing;
           }
           break;
         case 'discarded':
@@ -187,6 +191,20 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     ...(flaky ? { flaky } : {}),
     ...(notBranch ? { notBranch } : {}),
   };
+}
+
+/** The queue landings of a set of trails over `[since, until]`: Verified → merged, and its parts summed. */
+export function landingNumbers(list: readonly Trail[], since: number, until: number): FlowLandings | undefined {
+  const landings = list.flatMap((t) => (t.landing && t.mergedAt !== undefined && t.mergedAt >= since && t.mergedAt <= until ? [t.landing] : []));
+  const totalMs = spread(landings.map(landingTotalMs));
+  if (!totalMs) return undefined;
+  const out: FlowLandings = { totalMs, ms: {}, holds: {}, checkRuns: 0 };
+  for (const l of landings) {
+    for (const s of LANDING_STATES) if (l.ms[s]) out.ms[s] = (out.ms[s] ?? 0) + l.ms[s];
+    for (const h of LOCAL_LANDING_HOLDS) if (l.holds[h]) out.holds[h] = (out.holds[h] ?? 0) + l.holds[h];
+    out.checkRuns += l.checkRuns;
+  }
+  return out;
 }
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
@@ -329,7 +347,9 @@ export function buildUsageFlow(input: UsageFlowInput): UsageFlow | undefined {
   for (const [id, l] of byProject) {
     const n = flowNumbers(l, since, input.now);
     if (!hasFlow(n)) continue;
-    projects.push(id === undefined ? { name: 'Removed or unknown project', ...n } : { projectId: id, name: names.get(id)!, ...n });
+    const landings = landingNumbers(l, since, input.now);
+    const row = { ...n, ...(landings ? { landings } : {}) };
+    projects.push(id === undefined ? { name: 'Removed or unknown project', ...row } : { projectId: id, name: names.get(id)!, ...row });
   }
   projects.sort((a, b) => b.shipped - a.shipped || b.gated - a.gated || a.name.localeCompare(b.name));
   return {
