@@ -346,4 +346,14 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 12,
+    name: 'flow events: where a landing spent its time',
+    // A `merged` event the landing queue made keeps how long the agent spent in each state from Verified to merged
+    // (`FlowLanding` as JSON: states, hold reasons, milliseconds and a count; no names or paths). NULL for every
+    // other merge and for older rows. Local, never sent.
+    up: `
+ALTER TABLE flow_events ADD COLUMN landing TEXT;
+`,
+  },
 ];

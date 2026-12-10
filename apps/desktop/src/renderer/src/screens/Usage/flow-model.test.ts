@@ -1,9 +1,43 @@
 import { describe, expect, it } from 'vitest';
 import { boardFlowLine } from '../../lib/format';
-import { chartable, flakyBars, flowDuration, flowTiles, leadBars, yieldBars } from './model';
+import { chartable, flakyBars, flowDuration, flowTiles, landingRows, leadBars, yieldBars } from './model';
 
 const H = 3_600_000;
 const none = { outcome: { merged: 0, discarded: 0, closed: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
+
+describe('Verified → merged', () => {
+  const MIN = 60_000;
+
+  it('says the median, the 90th percentile and what took most, per landing; projects without landings have no row', () => {
+    const rows = landingRows({
+      ...none,
+      weeks: [],
+      projects: [
+        {
+          ...none,
+          projectId: 'p1',
+          name: 'alpha',
+          landings: { totalMs: { median: 18 * MIN, p90: 42 * MIN, n: 2 }, ms: { holding: 6 * MIN, checking: 28 * MIN, merging: 30_000, waiting: 2 * MIN }, holds: { paused: 2 * MIN, main_dirty: 4 * MIN }, checkRuns: 3 },
+        },
+        { ...none, projectId: 'p2', name: 'beta' },
+      ],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      name: 'alpha',
+      time: 'median 18m · 90th percentile 42m · 2 landings',
+      mostly: 'Mostly checks: 14m of 18m on average · 1.5 check runs each',
+      holds: 'Queue held: main has local changes 2m, paused 1m',
+    });
+    expect(rows[0]!.parts.map((p) => [p.state, p.value])).toEqual([
+      ['waiting', '1m'],
+      ['holding', '3m'],
+      ['checking', '14m'],
+      ['merging', '<1m'],
+    ]);
+    expect(rows[0]!.parts.reduce((n, p) => n + p.percent, 0)).toBeCloseTo(100);
+  });
+});
 
 describe('flow', () => {
   it('formats lead and waiting times at a glance', () => {
