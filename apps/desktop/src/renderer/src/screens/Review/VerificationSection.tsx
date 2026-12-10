@@ -11,7 +11,7 @@ import { checksMissingLabel, gateNotApplying, mainFailsLabel, roundText, verific
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
-const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
+const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', running: 'text-ink-2', muted: 'text-ink-3' };
 
 /** States the gate ended in: the verdict, and what produced it, are final. */
 const ENDED: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'failed', 'needs-person', 'checks-missing']);
@@ -97,7 +97,7 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
         )}
         <span className="text-[12px] text-ink-3">{roundText(v)}</span>
         <ul className="list-none m-0 p-0 flex flex-col gap-1 text-[12.5px]" aria-label="Verification steps">
-          {verificationSteps(v).map((s) => (
+          {verificationSteps(v, agent.checksRun).map((s) => (
             <li key={s.name} className="flex gap-2 items-baseline">
               <span className="text-ink-2 w-[56px] shrink-0">{s.name}</span>
               <span className={STEP_TONE[s.tone]}>{s.text[0]!.toUpperCase() + s.text.slice(1)}</span>

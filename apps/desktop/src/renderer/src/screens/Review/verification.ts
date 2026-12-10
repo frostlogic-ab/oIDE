@@ -58,7 +58,7 @@ export function isGateRunning(v: Pick<AgentVerification, 'state'> | undefined): 
   return v?.state === 'checking' || v?.state === 'reviewing' || v?.state === 'fixing';
 }
 
-export type StepTone = 'ok' | 'bad' | 'running' | 'muted';
+export type StepTone = 'ok' | 'bad' | 'warn' | 'running' | 'muted';
 
 const CHECKS_STEP: Record<AgentVerification['checks'], { text: string; tone: StepTone }> = {
   pending: { text: 'waiting', tone: 'muted' },
@@ -89,7 +89,7 @@ export function retryIn(at: number, now: number): string {
 
 /**
  * The two steps of a pass with their outcome: Checks (passed…) and Review (pass, off…). With the agent's
- * check run: "waiting for the machine" while the run waits for room, "retry in 2 min" after a failure
+ * check run: "changed, accept them" while the project's changed list waits for a person, "waiting for the machine" while the run waits for room, "retry in 2 min" after a failure
  * that looked like the machine (wiki verification.md › Overloaded machine).
  */
 export function verificationSteps(
@@ -98,7 +98,9 @@ export function verificationSteps(
   now = Date.now(),
 ): Array<{ name: 'Checks' | 'Review'; text: string; tone: StepTone }> {
   const checks =
-    v.checks === 'running' && run?.state === 'queued' && run.waiting === 'machine'
+    v.checks === 'running' && run?.state === 'queued' && run.waiting === 'accept'
+      ? { text: 'changed, accept them', tone: 'warn' as const }
+      : v.checks === 'running' && run?.state === 'queued' && run.waiting === 'machine'
       ? { text: 'waiting for the machine', tone: 'muted' as const }
       : v.checks === 'pending' && v.retry
         ? { text: `retry ${retryIn(v.retry.at, now)}`, tone: 'muted' as const }
