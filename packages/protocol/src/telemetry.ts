@@ -747,6 +747,16 @@ export const TELEMETRY_EVENTS = {
       queued: CountBucket.optional(),
     }),
   }),
+  local_landing_time: def({
+    from: 'main',
+    question:
+      'How long does Verified work take to land through the merge queue (Verified to merged, and pushed), and how much of that is the checks on main merged in and how much the queue holding? One event per landing.',
+    props: z.object({
+      total: DurationBucket,
+      checking: DurationBucket,
+      holding: DurationBucket,
+    }),
+  }),
   checks_run: def({
     from: 'main',
     question:

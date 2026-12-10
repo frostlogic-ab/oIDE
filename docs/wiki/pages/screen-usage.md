@@ -47,6 +47,7 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 | **Rounds on failures not caused by the branch** | Check failures main had too, which the gate kept from the agent (`base-failing`), and check-failure rounds the agent answered with no change ([not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison)). Shown per week and per project. Absent when there were none. | `not_branch` events |
 | **Hit their budget** | Cards (agents) that went over their [budget per card](autopilot.md#budget-per-card) in the range and were paused, each counted once. Shown only when there is one. | `budget_hit` |
 | **Tokens per merged change** | Median tokens of each merged agent, subagents included, as `usage_samples` had them at the merge (stored on the `merged` event, so the 90-day sample retention does not lose it). | `merged` value |
+| **Verified to merged** | Per project whose work the landing queue merged in the range: median and 90th percentile from the agent's first Verified to its merge (and push), and where that time went ([below](#verified-to-merged)). Absent without queue landings. | `merged` with a `landing` |
 
 Charts: **Lead time per week** (median of that week's merges), **First-pass yield per week** and, when
 the range had any, **Flaky checks per week** (a week with no gate end and no flaky check is "No data") and
@@ -63,6 +64,20 @@ the card (shown once a version is recorded) filters the whole Flow card to one v
 `usage.stats { range, oideVersion }` counts only the gate ends that version ran, and only the agents it
 gated (their merges, waits and lead times), and says so under the select. The filter is not part of the
 route; the version list always offers every version in the range.
+
+### Verified to merged
+
+The part of the lead time the landing queue owns ([verification](verification.md#landing-time)). One row per
+project with queue landings in the range: "median 18m · 90th percentile 42m · 12 landings", a bar split by
+state, each state with its mean per landing under it, and a line such as "Mostly checks: 14m of 18m on average
+· 1.2 check runs each · Queue held: main has local changes 2m". The states, in bar order (a state nobody was in
+is left out): **Behind others** (`waiting`), **Queue held** (`holding`, by reason, Pause included), **Merging
+main in** (`updating`), **Checks** (`checking`), **Merging**, **Pushing**, **Fixes and retries** (`out`: back
+with the agent after failed checks or conflicts, or waiting to be tried again). The median and the 90th
+percentile are of whole landings; the parts are means, so they add up to the mean and not to the median.
+Each state keeps its colour whatever the range has; none of them is a status colour. Merges made with the
+Merge button or through a pull request count in **By project** but have no breakdown here. From
+`UsageFlow.projects[].landings` (`landingNumbers` in `usage-flow.ts`, `landingRows` in the screen's `model.ts`).
 
 **Conflict hotspots · last 30 days** lists the files that conflicted most often when oIDE merged main
 into an agent's branch (keep branches current, local landing) or a branch into main (at most 10, most
@@ -97,7 +112,8 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
   (`VerificationOptions.onEnded`; a cancelled gate records nothing).
 - `feedback_sent`: the `review.sendFeedback` handler (the user's feedback; the gate's own send-back is not one).
 - `pr_opened`: `GitService` created a pull request (Open PR, or landing on its own, ADR 0038; not one already open).
-- `merged` (with the agent's tokens) / `discarded` / `archived` (any other reason): the supervisor's `archived` event.
+- `merged` (with the agent's tokens, and `landing` when the landing queue merged it, migration 12: `FlowRepo.setLanding`
+  once the merge, and its push, are done) / `discarded` / `archived` (any other reason): the supervisor's `archived` event.
   Unarchiving deletes the agent's `discarded` / `archived` events (it is open again); a merge stays.
   A retrieval agent is left out by `AgentsService.excludeFromFlow`, which the retrieval service calls
   right after the spawn (deleting what its first summary may already have recorded).

@@ -4,12 +4,12 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type LandingState, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, flowDuration, flowProjects, flowTiles, hourBars, leadBars, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, type LandingRow, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -207,7 +207,7 @@ function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean;
 
 /**
  * Flow: what came out of the agents' work, from oIDE's local `flow_events` (lead time, waiting time,
- * first-pass yield, fix rounds, outcome, tokens per merged change). Only numbers with data show.
+ * first-pass yield, fix rounds, outcome, tokens per merged change, time in the landing queue). Only numbers with data show.
  */
 function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: ConflictHotspot[] | undefined; onVersion: (v: string | undefined) => void }) {
   const tiles = flowTiles(flow);
@@ -220,6 +220,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
   const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
   const notBranch = useMemo(() => (flow.notBranch ? notBranchBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
+  const landings = landingRows(flow);
   if (!tiles.length && flow.gated === 0 && !flow.oideVersion) {
     return hotspots?.length ? (
       <Card title="Conflict hotspots" aside="Last 30 days">
@@ -363,6 +364,13 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
         </>
       )}
 
+      {landings.length > 0 && (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Verified to merged, by the landing queue</h3>
+          <LandingTimes rows={landings} />
+        </>
+      )}
+
       {hotspots?.length ? (
         <>
           <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Conflict hotspots · last 30 days</h3>
@@ -370,6 +378,62 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
         </>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * One hue per state, always the same whatever the range has: categorical steps for the dark panel, in an order
+ * whose neighbours stay apart for colour-blind readers too. Not the status colours: no state is good or bad.
+ */
+const LANDING_COLORS: Record<LandingState, string> = {
+  waiting: '#338ced',
+  holding: '#e76624',
+  updating: '#00a888',
+  checking: '#d28e05',
+  merging: '#e24d8b',
+  pushing: '#0aac23',
+  out: '#9887ef',
+};
+
+/**
+ * How long Verified work took to merge through the landing queue, per project, and where that time went: one bar
+ * split by state, with every part named and measured under it (the bar itself carries nothing the list does not).
+ */
+function LandingTimes({ rows }: { rows: LandingRow[] }) {
+  return (
+    <ul className="m-0 p-0 list-none flex flex-col gap-4" aria-label="Verified to merged per project" data-testid="landing-times">
+      {rows.map((r) => (
+        <li key={r.key} className="min-w-0">
+          <div className="flex items-baseline gap-3 flex-wrap">
+            <span className="text-[12.5px] text-ink-2 truncate min-w-0" title={r.name}>
+              {r.name}
+            </span>
+            <span className="ml-auto text-[11.5px] font-mono text-ink-2">{r.time}</span>
+          </div>
+          {r.parts.length > 0 && (
+            <>
+              <div className="mt-1.5 h-2 flex gap-0.5 rounded-[4px] overflow-hidden" aria-hidden="true">
+                {r.parts.map((p) => (
+                  <div key={p.state} className="h-full min-w-[2px]" style={{ flexGrow: p.percent, flexBasis: 0, background: LANDING_COLORS[p.state] }} title={`${p.label}: ${p.value}`} />
+                ))}
+              </div>
+              <ul className="m-0 mt-1.5 p-0 list-none flex flex-wrap gap-x-4 gap-y-1" aria-label={`Where the time went in ${r.name}, mean per landing`}>
+                {r.parts.map((p) => (
+                  <li key={p.state} className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
+                    <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: LANDING_COLORS[p.state] }} aria-hidden="true" />
+                    {p.label} <span className="font-mono text-ink-2">{p.value}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="m-0 mt-1 text-[11.5px] text-ink-3">
+            {r.mostly}
+            {r.holds && <> · {r.holds}</>}
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }
 

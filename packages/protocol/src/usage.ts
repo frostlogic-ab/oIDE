@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, TokenUsage } from './agent.js';
+import { LocalLandingHold } from './local-landing.js';
 
 /**
  * The Usage screen (status bar › Tokens today): how you work with oIDE over a range of days.
@@ -35,7 +36,7 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   passed but touching paths that always need a person (ADR 0035, never Verified), or handed over;
  *   `value` is its send-back rounds (0 = no send-back).
  * - `feedback_sent`: the user sent review feedback. `pr_opened`: oIDE created its pull request.
- * - `merged` (`value`: the agent's tokens then) / `discarded` / `archived` (done, or archived by hand):
+ * - `merged` (`value`: the agent's tokens then; `landing`, only when the landing queue merged it: `FlowLanding`) / `discarded` / `archived` (done, or archived by hand):
  *   it left the Wall that way.
  * - `card_started`: it was linked to a board card; `card_approved`: when a person approved that card
  *   (ADR 0037), recorded at link time with the approval's own time. Both carry the board and card ids.
@@ -56,6 +57,36 @@ export const FlowOideVersion = z.string().regex(/^(?:\d{1,4}\.\d{1,4}\.\d{1,6}(?
 export const FLOW_CHECKS_HASH_LENGTH = 12;
 /** A gate end's checks list: the start of its sha256. */
 export const FlowChecksList = z.string().regex(/^[0-9a-f]{6,64}$/);
+
+/**
+ * Where an agent's time went between its first Verified and its merge by the landing queue ("Merge into main"):
+ * - `waiting`: in the queue behind other agents;
+ * - `holding`: the project's queue held (`FlowLanding.holds` says why), Pause included;
+ * - `updating`: main merged into its branch; `checking`: the gate on that merged tree;
+ * - `merging` into main, then `pushing` it;
+ * - `out`: out of the queue: fixing failed checks or conflicts, or until a merge git refused is tried again.
+ */
+export const LANDING_STATES = ['waiting', 'holding', 'updating', 'checking', 'merging', 'pushing', 'out'] as const;
+export const LandingState = z.enum(LANDING_STATES);
+export type LandingState = z.infer<typeof LandingState>;
+
+const landingParts = {
+  /** Milliseconds per state; a state it was never in is absent. Adds up to Verified → merged. */
+  ms: z.partialRecord(LandingState, Count),
+  /** The `holding` part by reason. */
+  holds: z.partialRecord(LocalLandingHold, Count),
+  /** Times the gate checked it again before it merged (0: main was already in the branch). */
+  checkRuns: Count,
+};
+
+/** One landing by the queue, kept on its `merged` flow event. Local only. */
+export const FlowLanding = z.object(landingParts);
+export type FlowLanding = z.infer<typeof FlowLanding>;
+
+/** Verified → merged (and pushed, with "and push") of one landing. */
+export function landingTotalMs(l: Pick<FlowLanding, 'ms'>): number {
+  return LANDING_STATES.reduce((n, s) => n + (l.ms[s] ?? 0), 0);
+}
 
 const Ms = z.number().nonnegative();
 const Spread = z.object({ median: Ms, p90: Ms, n: Count });
@@ -88,6 +119,10 @@ export const FlowNumbers = z.object({
 });
 export type FlowNumbers = z.infer<typeof FlowNumbers>;
 
+/** The queue landings of one project in the range: Verified → merged, and its parts summed over those landings. */
+export const FlowLandings = z.object({ totalMs: Spread, ...landingParts });
+export type FlowLandings = z.infer<typeof FlowLandings>;
+
 export const UsageFlowWeek = z.object({
   /** Local calendar day the week starts on (Monday, or the range's first day), `YYYY-MM-DD`. */
   start: z.string(),
@@ -109,7 +144,14 @@ const GateSplit = z.object({ gated: Count, firstPass: Count });
 export const UsageFlow = FlowNumbers.extend({
   weeks: z.array(UsageFlowWeek),
   /** Per project with any flow in the range, most merges first. No `projectId`: removed or unknown. */
-  projects: z.array(FlowNumbers.extend({ projectId: Id.optional(), name: z.string() })),
+  projects: z.array(
+    FlowNumbers.extend({
+      projectId: Id.optional(),
+      name: z.string(),
+      /** Merges the landing queue made in the range; absent when it made none. */
+      landings: FlowLandings.optional(),
+    }),
+  ),
   /**
    * Gate ends in the range by the oIDE version that ran them, newest version first; no `version`: gate ends
    * from before oIDE recorded it. Always over every version, so the filter can offer them all. Absent when no gate ended.
