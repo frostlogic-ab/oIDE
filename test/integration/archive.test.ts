@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
 import { setConfirmOverride } from '../../apps/desktop/src/main/security/confirm.js';
 import { cleanup, git, makeRepo, startHarness, tempDir, waitFor, type Harness } from './harness.js';
@@ -249,6 +249,8 @@ describe('archived agents (main services, fake-claude)', () => {
     const live = h.services.agents.supervisor.get(b!.id)!;
     live.contextWindow = 0;
     live.activity = ['ok', 42 as unknown as string];
+    // The error it logs says "expected number to be >0": printed, the gate reads it as a failed assertion.
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
     const list = await h.call('agents.list', undefined);
     expect(list.map((x) => x.id).sort()).toEqual([a!.id, b!.id].sort());
     const bad = list.find((x) => x.id === b!.id)!;
@@ -257,6 +259,8 @@ describe('archived agents (main services, fake-claude)', () => {
     // Unrepairable (a required field): left out, the others still listed.
     (live as { status: string }).status = 'exploded';
     expect((await h.call('agents.list', undefined)).map((x) => x.id)).toEqual([a!.id]);
+    expect(printed.mock.calls.flat().join(' ')).toContain('agent summary does not match the IPC contract');
+    printed.mockRestore();
   }, 60_000);
   it('a pull request merged on the forge archives its agent (reason merged, merge commit) and toasts; closed only shows', async () => {
     const prs = new Map<string, { state: string; number: number; url: string; mergeCommit?: string; headSha?: string }>();
