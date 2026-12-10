@@ -524,11 +524,14 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect(invoke).not.toHaveBeenCalledWith('artifacts.designChanges', expect.anything());
   });
 
+  /** Opens the dialog and waits for Start: it is off until the design's versions and last plan are read, and a click before that is lost. */
   const openPlanBuild = async () => {
     const plan = await screen.findByRole('button', { name: 'Plan the build…' });
     await waitFor(() => expect((plan as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(plan);
-    return screen.findByRole('dialog', { name: 'Plan with an agent' });
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled).toBe(false));
+    return dialog;
   };
 
   it("a design already on cards says so and plans only what's not covered by default", async () => {
@@ -718,11 +721,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     list.push(...boards);
     render(<ArtifactsScreen />);
     await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
-    const plan = await screen.findByRole('button', { name: 'Plan the build…' });
-    await waitFor(() => expect((plan as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(plan);
-
-    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    const dialog = await openPlanBuild();
     expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe(goal);
     expect(within(dialog).getByRole('group', { name: 'Context for the agent' }).textContent).toContain('Main window v2');
     expect(within(dialog).getByRole('button', { name: 'Remove Main window v2' })).toBeTruthy();
