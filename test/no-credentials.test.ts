@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -16,6 +17,12 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'release', '.
 const EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.html', '.css', '.sh', '.ps1', '.cmd', '.bat', '.py', '.yml', '.yaml', '.toml']);
 const SELF = fileURLToPath(import.meta.url);
 const MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * Files read at once. The first read of a file that was just checked out can take 15 ms on Windows (likely
+ * the virus scanner), and oIDE checks main in a fresh worktree every time: one by one, the 1,100 files took
+ * 6-18 s there and hit the test timeout on a busy machine. Overlapped they take 0.4-4 s.
+ */
+const READS_AT_ONCE = 32;
 
 // Built from parts so the patterns themselves never look like a real path in a grep.
 const DOT = '\\.';
@@ -86,18 +93,22 @@ describe('no Claude credentials in source', () => {
     expect(findCredentialReferences("const FIGMA_TOKENS_MD = ''; open('https://www.figma.com/design/x')")).toEqual([]);
   });
 
-  it('finds none under apps/, packages/, extensions/ and tools/', () => {
+  it('finds none under apps/, packages/, extensions/ and tools/', async () => {
+    const files = SCAN.flatMap((top) => [...walk(join(ROOT, top))]).filter((file) => file !== SELF);
     const hits: string[] = [];
     let scanned = 0;
-    for (const top of SCAN) {
-      for (const file of walk(join(ROOT, top))) {
-        if (file === SELF) continue;
-        if (statSync(file).size > MAX_BYTES) continue;
+    let next = 0;
+    const reader = async () => {
+      while (next < files.length) {
+        const file = files[next++]!;
+        if ((await stat(file)).size > MAX_BYTES) continue;
         scanned++;
-        const text = readFileSync(file, 'utf8');
+        const text = await readFile(file, 'utf8');
         for (const name of findCredentialReferences(text)) hits.push(`${relative(ROOT, file).split(sep).join('/')}: ${name}`);
       }
-    }
+    };
+    await Promise.all(Array.from({ length: READS_AT_ONCE }, reader));
+    hits.sort();
     expect(scanned).toBeGreaterThan(0);
     expect(hits, `Credential locations found in source (CLAUDE.md hard rule 3):\n${hits.join('\n')}`).toEqual([]);
   });
