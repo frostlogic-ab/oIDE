@@ -4,10 +4,13 @@
 line: a seeded scenario of 10 to 20 agents on the real gate, checks and batch services in real repositories, with culprits,
 pairs that fail only together, messages, stops and edits in the middle of batches, main moving once and one restart. Nine
 invariants hold after every event and at the end; a broken one names itself, the seed and the replay command. Four
-sabotage tests prove the soak notices. See [testing](../pages/testing.md#gate-batches-soak).
+sabotage tests prove the soak notices. It is left out of `pnpm test` (`vitest.config.ts`) and runs as its own step in
+CI's unit test job on all three systems: 59-61 s pinned to 4 CPUs on Windows, within a 110 s budget per test. See
+[testing](../pages/testing.md#gate-batches-soak).
 
 - **Fixed on the way**: a batch member a person messaged that submitted again before its batch had stopped ended
   `checks-missing` ("Checks are already running"). `ChecksService.run` now waits for a cancelled run that is still
-  winding down ([verification](../pages/verification.md#gate-batches)); regression test in `gate-batch.test.ts`.
+  winding down ([verification](../pages/verification.md#gate-batches)); regression test in `gate-batch.test.ts`, and the
+  soak's quick answers reach that window (seed 48 fails without the fix).
 - **Filed as cards**: the planner counts a culprit twice in its failure rate, so one failure in a young project turns
   batching off; a restart in the moment between a submit and its gate's first state loses that gate.

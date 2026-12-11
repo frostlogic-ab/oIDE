@@ -232,14 +232,22 @@ summaries; builders answer with timers) and the check command.
   the builder's failure, no `recover` after the restart, no sweep) and expect the named invariant and the seed. By hand:
   with the gate's batch guard removed from `verification.ts` and a failed batch's rows ended as each member's own, seed 52
   failed `one-member-per-send-back` on the first such batch.
-- **Running it**: CI runs seeds 48 and 18 at once (between them: few and many culprits, the run-count invariant, pairs, a
-  conflict, load, messages, stops and an edit in the middle of batches, main moving, culprits that fix, give up or keep
-  working; each restarts in the middle of a batch, which the test asserts), plus the four sabotage tests: 74-117 s pinned
-  to 4 logical CPUs on a Windows developer machine (a stand-in for the 4-vCPU Windows runner), and less on Linux and
-  macOS, where starting git is cheap. Most of the time is git (each own run takes 2-3 worktree fingerprints, each batch
-  member about 10 git commands to stack); more seeds would pass 120 s there. The restart waits for a moment when no submit
-  is still waiting for its gate to start (see below) and the group still holds two members. Like the M2 soak it lowers its
-  worker's priority (put back afterwards).
+- **Running it**: on its own, never inside `pnpm test`: `vitest.config.ts` leaves the file out unless it is named
+  (`pnpm vitest run test/gates/gate-batch-soak.test.ts`). It keeps git busy for a minute, which slowed the files beside it
+  (as the M2 soak did) and would slow the gate's own check run (`pnpm test:check`) that every agent's work waits on. CI's
+  unit test job runs it as its own step after `pnpm test`, on Windows, macOS and Linux, with `--silent=false` so each
+  seed's summary line and time are in the log. It runs seeds 48 and 18 at once (between them: few and many culprits, the
+  run-count invariant, pairs, a conflict, load, messages, stops and an edit in the middle of batches, main moving, culprits
+  that fix, give up or keep working; each restarts in the middle of a batch, which the test asserts) and the four sabotage
+  tests. Each test fails past 110 s (`BUDGET_MS`), and a seed's own deadline (100 s) comes first and names who was still
+  busy. Measured 2026-12-11: 59-61 s for the file pinned to 4 logical CPUs on a Windows developer machine (a stand-in for
+  the 4-vCPU Windows runner), seeds 31-37 s each; Linux and macOS start git faster. Most of the time is git (each own run
+  takes 2-3 worktree fingerprints, each batch member about 10 git commands to stack). Seeds asked for by hand get 300 s.
+- **Quick answers**: half the messages (drawn apart from the plan) are answered at once, an edit left uncommitted, while
+  the batch the agent was in is still stopping; a stopped check takes 50-250 ms to end, as a killed command does. Seed 48
+  submits inside that window every run (`submits while a cancelled run ends` in its line): without the fix in
+  `ChecksService.run` it fails `everyone-settles` with `checks-missing`. The restart waits for a moment when no submit
+  is still waiting for its gate to start (see below) and the group still holds two members.
   `GATE_BATCH_SEEDS=n` runs seeds 1..n, `GATE_BATCH_SEED=7,9` replays those, `GATE_BATCH_LOG=<file>` appends a summary
   line per seed (`GATE_BATCH_LOG_EVENTS=1`: every event).
 - **What it found** (2026-12-11, 96 seeds): a member that submits again right after a person's message, before its batch

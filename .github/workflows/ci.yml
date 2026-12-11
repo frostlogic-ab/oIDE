@@ -143,6 +143,11 @@ jobs:
       - name: Unit tests (Vitest)
         run: pnpm test
 
+      # On its own, after the suite (vitest.config.ts leaves it out of `pnpm test`): it keeps git busy for a minute.
+      # Each seed's summary and time are printed (`--silent=false`); a test fails past its 110 s budget.
+      - name: Gate batches soak (Vitest)
+        run: pnpm vitest run test/gates/gate-batch-soak.test.ts --silent=false
+
   e2e:
     name: E2E (${{ matrix.os }})
     needs: changes

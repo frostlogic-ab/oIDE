@@ -225,6 +225,8 @@ export class World {
   /** Submissions the gate took, and the runs of the whole list they cost (see `runsPerSubmission`). */
   submissions = 0;
   restartedMidBatch = 0;
+  /** Submits made while the agent's cancelled run had not ended yet (the window ChecksService.run waits out). */
+  submittedWhileEnding = 0;
   /** What happened in the middle of a batch, by kind. */
   readonly disturbed: string[] = [];
   readonly sent: Array<{ id: string; msg: UserMessage }> = [];
@@ -261,6 +263,8 @@ export class World {
   private lastGroup = '';
   private mainBroken = false;
   private readonly requeue = new Set<string>();
+  /** Per agent: the messages a person sent it. */
+  private readonly messaged = new Map<string, number>();
   /**
    * Submitted, and the gate has not published anything yet. A restart then loses the gate (filed as its own card: the
    * work stays "ready for review" unchecked), so the soak's restart waits for a moment when no submit is there.
@@ -363,9 +367,12 @@ export class World {
         this.stacked();
         this.groupChecked(members);
       }
+      // A killed command takes a moment to end (a process tree on Windows): what was cancelled is still ending meanwhile.
+      const exit = 50 + r() * 200;
       const stopped = new Promise<'stopped'>((done) => {
-        if (signal?.aborted) done('stopped');
-        signal?.addEventListener('abort', () => done('stopped'), { once: true });
+        const end = () => setTimeout(() => done('stopped'), exit);
+        if (signal?.aborted) end();
+        else signal?.addEventListener('abort', end, { once: true });
       });
       const took = new Promise<void>((done) => setTimeout(done, (where === 'batch' ? 60 : 10) + r() * 90))
         // A real suite takes far longer than git takes to stack a batch: what started beside one is not done before it.
@@ -493,6 +500,11 @@ export class World {
   /** The agent submits and its turn ends. */
   private submit(id: string): void {
     this.submissions++;
+    if (this.s.checks.isRunning(id)) {
+      // Its cancelled run has not ended yet (its batch still stops): the new gate run must wait for it.
+      this.submittedWhileEnding++;
+      this.note(`${id} submits while its cancelled run still ends`);
+    }
     this.starting.add(id);
     this.note(`${id} submits`);
     this.s.verification.noteSubmitted(id);
@@ -520,8 +532,20 @@ export class World {
     this.starting.delete(id);
     this.s.verification.noteUserAction(id);
     this.setStatus(id, 'running');
-    // A turn takes a while: an agent that submits again within moments of a message, before its batch has stopped, has its
-    // gate end `checks-missing` ("Checks are already running"). Filed as its own card; the soak keeps turns realistic.
+    // Most turns take a while. Some answers come at once, often before the batch the agent was in has stopped: its new run
+    // then waits for the cancelled one (ChecksService.run), never ending `checks-missing`. Drawn apart from the plan, so a
+    // seed's story stays as it was.
+    const n = (this.messaged.get(id) ?? 0) + 1;
+    this.messaged.set(id, n);
+    const quick = randomOf(`quick:${this.plan.seed}:${id}:${n}`)() < 0.5;
+    if (quick) {
+      // Its edit stays uncommitted: the batch or its own run commits it.
+      this.note(`${id} answers at once`);
+      return this.turn(id, 0, () => {
+        if (edits) this.edit(id, 'as asked');
+        this.submit(id);
+      });
+    }
     this.turn(id, 1000 + this.planned.get(id)!.submitAt / 5, () => this.workAndSubmit(id, edits ? () => this.edit(id, 'as asked') : undefined));
   }
 

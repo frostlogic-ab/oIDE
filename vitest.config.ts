@@ -23,10 +23,16 @@ class SoakLast extends BaseSequencer {
   }
 }
 
+// The gate batches soak (wiki testing.md › Gate batches soak) runs only when it is named (`pnpm vitest run
+// test/gates/gate-batch-soak.test.ts`, its own step in CI): it keeps git busy for a minute, which slows the files beside
+// it in `pnpm test` and the gate's own check run (`pnpm test:check`) that agents' work waits on, and they slow it.
+const GATE_BATCH_SOAK = 'test/gates/gate-batch-soak.test.ts';
+const soakNamed = process.argv.some((a) => a.replace(/\\/g, '/').includes('gate-batch-soak'));
+
 export default defineConfig({
   test: {
     include: ['packages/*/src/**/*.test.ts', 'packages/*/test/**/*.test.ts', 'tools/*/test/**/*.test.ts', 'apps/desktop/src/**/*.test.{ts,tsx}', 'extensions/*/src/**/*.test.ts', 'test/**/*.test.ts'],
-    exclude: ['**/node_modules/**', '**/dist/**', 'apps/desktop/e2e/**'],
+    exclude: ['**/node_modules/**', '**/dist/**', 'apps/desktop/e2e/**', ...(soakNamed ? [] : [GATE_BATCH_SOAK])],
     environment: 'node',
     setupFiles: ['./test/setup/env.ts'],
     testTimeout: 20000,
