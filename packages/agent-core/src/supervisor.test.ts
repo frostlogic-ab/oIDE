@@ -599,6 +599,23 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(setups).toBe(2);
   });
 
+  it('a setup that failed in a reused worktree runs once more in the fresh one the provider gives, and the agent works there', async () => {
+    const paths: string[] = [];
+    const fresh = tempDir('oide-wt-fresh-');
+    writeFileSync(join(fresh, 'README.md'), '# fixture\n');
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async ({ path }) => (paths.push(path), paths.length === 1 ? { ok: false, output: 'EPERM', retryIn: { path: fresh, branch: 'oide/fresh', baseRef: 'main' } } : { ok: true }),
+    });
+    const [a] = await h.sup.spawn(spec());
+    const s = await status(h, a!.id, 'needs-permission');
+    expect(paths).toHaveLength(2);
+    expect(paths[1]).toBe(fresh);
+    expect(s).toMatchObject({ worktreePath: fresh, branch: 'oide/fresh' });
+    expect(h.saved.get(a!.id)?.worktreePath).toBe(fresh);
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'error')).toBe(false);
+  });
+
   it('a prompt still pending at quit is denied with reason "quit" and remembered on the summary', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission' });
     const [a] = await h.sup.spawn(spec());
