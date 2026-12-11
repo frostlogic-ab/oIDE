@@ -61,6 +61,8 @@ interface Opts {
   fixesMain?: boolean;
   /** The gate's pre-flight (work that lands on its own). */
   preflight?: VerificationOptions['preflight'];
+  /** The check run waits in the queue or runs in a batch (ChecksService.waits). */
+  waits?: boolean;
 }
 
 /**
@@ -92,6 +94,8 @@ function harness(opts: Opts = {}) {
     ['lint', 'src/a.ts\n  1:1 error no-unused-vars\n'],
     ['test', 'still running...'],
   ]);
+  /** The worktree the checks run on as they report it; unset: the fingerprint when they started. */
+  let checkedOn: string | undefined;
   const listeners = new Set<(e: ReviewEnded) => void>();
   const mergedInFn = vi.fn(async (_id: string, _from: string, _now: string) => opts.mergedIn);
 
@@ -111,8 +115,9 @@ function harness(opts: Opts = {}) {
   const checks = {
     planned: vi.fn(async (_id: string) => planned),
     run: vi.fn(async (_id: string, _trigger: 'submit') => {
-      publish({ checksRun: { state: runState, trigger: 'submit', startedAt: 1, finishedAt: 2, checks: checkResults } });
+      publish({ checksRun: { state: runState, trigger: 'submit', startedAt: 1, finishedAt: 2, checks: checkResults, ...(v.reviewWhileChecking ? { fingerprint: checkedOn ?? fp } : {}) } });
     }),
+    waits: vi.fn((_id: string) => opts.waits ?? false),
     idle: vi.fn((_id: string) => idle ?? Promise.resolve()),
     cancel: vi.fn((_id: string) => true),
     output: vi.fn(async (_id: string, checkId: string) => ({ text: outputs.get(checkId) ?? '' })),
@@ -122,7 +127,9 @@ function harness(opts: Opts = {}) {
   };
   const reviewer = {
     whyNot: vi.fn((_id: string) => whyNot),
-    start: vi.fn(async (_id: string, _trigger: 'gate') => ({ id: 'agt-r' })),
+    start: vi.fn(async (_id: string, _trigger: 'gate', _opts?: { parallel?: boolean }): Promise<unknown> => ({ id: 'agt-r' })),
+    // A commit stands for its tree here: `commit:<fingerprint>`.
+    reviewedWork: vi.fn(async (_id: string, f: string): Promise<string | undefined> => f.replace(/^commit:/, '')),
     // Like ReviewerService.end: the ended listeners fire after the reviewer is archived (an await later).
     cancel: vi.fn(async (_id: string) => {
       await Promise.resolve();
@@ -133,7 +140,7 @@ function harness(opts: Opts = {}) {
       return () => void listeners.delete(fn);
     }),
   };
-  const sendFeedback = vi.fn((_id: string, _note: string | undefined) => true);
+  const sendFeedback = vi.fn((_id: string, _note: string | undefined, _opts?: { since?: number }) => true);
   const notifyReady = vi.fn();
   const onVerified = vi.fn();
   const track = vi.fn();
@@ -250,6 +257,7 @@ function harness(opts: Opts = {}) {
     setLimited: (l: boolean) => void (limited = l),
     setFingerprint: (f: string) => void (fp = f),
     failFingerprint: (n: number) => void (fpFails = n),
+    setCheckedOn: (f: string | undefined) => void (checkedOn = f),
     setMainOnly: (m: boolean) => void (mainOnly = m),
     setBase: (b: string[] | 'unknown' | 'nothing-ran') => void (baseFailing = b),
     failSends: () => void (sendFails = true),
@@ -2398,5 +2406,175 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     expect(h.ver()).toMatchObject({ state: 'failed' });
     expect(h.ver()?.reason).toContain('could not send the conflicts with main');
     expect(p.onOutcome).not.toHaveBeenCalledWith('a1', 'conflicts_sent');
+  });
+});
+
+describe('VerificationService: review while the checks wait (reviewWhileChecking)', () => {
+  const ON = { reviewer: true, reviewWhileChecking: true };
+  const on = (opts: Opts = {}) => harness({ verification: ON, waits: true, ...opts });
+  const judged = (result: 'pass' | 'fail', fingerprint = 'commit:fp-1', at = 1): ReviewVerdict => ({ ...verdict(result), fingerprint, at });
+
+  it('starts the reviewer while the checks wait; a pass that comes first waits for them, then Verified', async () => {
+    const h = on();
+    const release = h.holdIdle();
+    await h.submit();
+    expect(h.reviewer.start).toHaveBeenCalledExactlyOnceWith('a1', 'gate', { parallel: true });
+    expect(h.ver()).toMatchObject({ state: 'checking', checks: 'running', reviewer: 'running' });
+    h.endReview('pass', judged('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'checking', checks: 'running', reviewer: 'pass' });
+    expect(h.notifyReady).not.toHaveBeenCalled();
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', reviewer: 'pass' });
+    expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+    expect(h.reviewer.cancel).not.toHaveBeenCalled();
+  });
+
+  it('checks that pass first wait for the running reviewer', async () => {
+    const h = on();
+    const release = h.holdIdle();
+    await h.submit();
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed', reviewer: 'running' });
+    expect(h.onVerified).not.toHaveBeenCalled();
+    h.endReview('pass', judged('pass'));
+    await flush();
+    expect(h.ver()?.state).toBe('verified');
+    expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('failed checks cancel the running reviewer, and only they go back', async () => {
+    const h = on({ checks: FAILED });
+    const release = h.holdIdle();
+    await h.submit();
+    release();
+    await flush();
+    expect(h.reviewer.cancel).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(h.sent.map((m) => m.kind)).toEqual(['check-failure']);
+    expect(h.sendFeedback).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'checks', round: 1, reviewer: 'pending' });
+  });
+
+  it('a verdict given before the checks fail is not sent; the next submit gets a fresh review, and only its findings go', async () => {
+    const h = on({ checks: FAILED });
+    let release = h.holdIdle();
+    await h.submit();
+    h.endReview('fail', judged('fail'));
+    release();
+    await flush();
+    expect(h.sendFeedback).not.toHaveBeenCalled();
+    expect(h.reviewer.cancel).not.toHaveBeenCalled();
+    expect(h.sent.map((m) => m.kind)).toEqual(['check-failure']);
+    h.work();
+    h.setFingerprint('fp-2');
+    h.setChecks(PASSED);
+    release = h.holdIdle();
+    await h.submit();
+    expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    h.endReview('fail', judged('fail', 'commit:fp-2', 50));
+    release();
+    await flush();
+    expect(h.sendFeedback).toHaveBeenCalledExactlyOnceWith('a1', expect.any(String), { since: 50 });
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'review', round: 2 });
+  });
+
+  it('a verdict on other work than the checked commit does not count: a review starts again after the checks', async () => {
+    const h = on();
+    const release = h.holdIdle();
+    await h.submit();
+    h.endReview('pass', judged('pass', 'commit:fp-0'));
+    release();
+    await flush();
+    expect(h.onVerified).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed', reviewer: 'running' });
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.reviewer.start.mock.calls.map((c) => c[2])).toEqual([{ parallel: true }, undefined]);
+    h.endReview('pass', judged('pass'));
+    await flush();
+    expect(h.ver()?.state).toBe('verified');
+  });
+
+  it('work that changed after the checks passed runs the whole pass again; work that keeps changing is handed over', async () => {
+    const h = on();
+    await h.submit();
+    for (const n of [2, 3]) {
+      h.setFingerprint(`fp-${n}`);
+      h.endReview('pass', judged('pass', `commit:fp-${n - 1}`));
+      await flush();
+      expect(h.checks.run).toHaveBeenCalledTimes(n);
+      expect(h.ver()?.state).toBe('reviewing');
+    }
+    h.setFingerprint('fp-4');
+    h.endReview('pass', judged('pass', 'commit:fp-3'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'failed', reason: expect.stringMatching(/kept changing/) });
+    expect(h.onVerified).not.toHaveBeenCalled();
+  });
+
+  it('the review goes on while checks the machine failed wait to run again, and counts then', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const tick = () => vi.advanceTimersByTimeAsync(5);
+      const h = on();
+      h.setRunState('cancelled');
+      h.svc.noteSubmitted('a1');
+      h.svc.noteTurnEnded('a1');
+      await tick();
+      expect(h.ver()).toMatchObject({ state: 'checking', reviewer: 'running', retry: { attempt: 1 } });
+      h.endReview('pass', judged('pass'));
+      h.setRunState('done');
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 10);
+      expect(h.ver()?.state).toBe('verified');
+      expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+      expect(h.reviewer.cancel).not.toHaveBeenCalled();
+      h.svc.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a message from the user cancels the checks and the early reviewer, also while it is still starting', async () => {
+    const h = on();
+    h.holdIdle();
+    const d = deferred();
+    h.reviewer.start.mockImplementationOnce(() => d.promise);
+    await h.submit();
+    h.svc.noteUserAction('a1');
+    await flush();
+    expect(h.checks.cancel).toHaveBeenCalledWith('a1');
+    expect(h.reviewer.cancel).not.toHaveBeenCalled();
+    d.resolve();
+    await flush();
+    expect(h.reviewer.cancel).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(h.ver()).toBeUndefined();
+  });
+
+  it('a reviewer that could not start early is asked again after the checks', async () => {
+    const h = on();
+    h.reviewer.start.mockRejectedValueOnce(new Error('git is busy'));
+    await h.submit();
+    expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed' });
+  });
+
+  it.each([
+    ['the setting off (the default)', { verification: { reviewer: true }, waits: true }],
+    ['a run that started at once in the own worktree', { waits: false }],
+    ['the account at its plan limit', { accountLimited: true }],
+  ] as Array<[string, Opts]>)('checks, then the review: %s', async (_why, opts) => {
+    const h = on(opts);
+    const release = h.holdIdle();
+    await h.submit();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'checking', reviewer: 'pending' });
+    release();
+    await flush();
+    expect(h.reviewer.start).toHaveBeenCalledExactlyOnceWith('a1', 'gate');
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed' });
+    h.endReview('pass', judged('pass'));
+    await flush();
+    expect(h.ver()?.state).toBe('verified');
   });
 });

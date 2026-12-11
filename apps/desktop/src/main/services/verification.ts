@@ -79,6 +79,12 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  * gate runs fail in the same test files within an hour (`LineAlarms`), the work is held for one "The line
  * has a problem" under Needs you instead of a send-back to each builder. A person's Cancel in Review, or
  * a run refused at start, is not the machine: handed over as before.
+ *
+ * Review while the checks wait (`reviewWhileChecking`, opt-in, off by default): when the submission's check run waits
+ * in the queue or runs in a gate batch, step 3 starts at once (`startEarly`) and the gate keeps both results. Checks
+ * fail: the reviewer is cancelled, a verdict it already gave is not sent, and only the check failures go back. Checks
+ * pass: the verdict counts as usual, but only when it judged exactly the work the checks passed on (`verdictCounts`);
+ * otherwise the review starts again after the checks.
  */
 
 /** The agent works on a turn (or waits for a slot to): no step starts. */
@@ -132,6 +138,18 @@ export type ChecksMissing = NonNullable<AgentVerification['missing']>;
 export const CONFLICTS_NOTE = 'Main no longer merges cleanly into this branch, so oIDE asked the agent to resolve the conflicts.';
 /** What the gate's pre-flight found (telemetry `gate_preflight`). */
 export type PreflightOutcome = 'clean' | 'behind_clean' | 'conflicts_sent' | 'kept_both' | 'error';
+
+/** A review started while the checks wait (`reviewWhileChecking`). */
+interface EarlyReview {
+  /** Settles once the reviewer was started, or could not be (`failed`: the review then runs after the checks). */
+  started: Promise<void>;
+  failed?: boolean;
+  /** How it ended, when that came before the checks' answer. */
+  ended?: ReviewEnded;
+}
+
+/** Times a verdict may miss the checked work before the gate hands it over (`verdictCounts`). */
+const MISSED_VERDICTS_MAX = 2;
 
 interface Gate {
   agentId: string;
@@ -190,6 +208,14 @@ interface Gate {
   producedBy?: GateProducedBy;
   /** `keepReview`: the reviewer of the pass that is kept (its verdict stands, so it is still what judged). */
   keptReviewer?: GateProducedBy['reviewer'];
+  /** The review that started before this pass's checks answered; kept while the checks are retried on the machine's account. */
+  early?: EarlyReview;
+  /** `reviewWhileChecking` is on for this pass: a verdict counts only for the work the checks passed on. */
+  guardVerdict?: boolean;
+  /** The worktree fingerprint the checks passed on (`ChecksRun.fingerprint`; a batch: as it was pinned). */
+  checkedOn?: string;
+  /** Verdicts in a row that did not count because the work had changed. */
+  missedVerdicts?: number;
 }
 
 type FailedCheck = { id: string; name: string; status: string; exitCode?: number };
@@ -252,18 +278,24 @@ export interface VerificationOptions {
     gateChecks?(agentId: string): Promise<ReadonlyArray<{ name: string; command: string }>>;
     /** The list the agent's last run used: it may have changed since the pass was planned, while the run waited. */
     ranList?(agentId: string): GateChecksList | undefined;
+    /** The agent's run waits in the queue or runs in a gate batch: its reviewer may start now (`reviewWhileChecking`). */
+    waits?(agentId: string): boolean;
   };
   reviewer: {
     whyNot(builderId: string): string | undefined;
-    start(builderId: string, trigger: 'gate'): Promise<unknown>;
+    /** `parallel`: it starts before the checks finish, so its first message says they are still running. */
+    start(builderId: string, trigger: 'gate', opts?: { parallel?: boolean }): Promise<unknown>;
     cancel(builderId: string): Promise<void>;
+    /** The work a verdict judged (`ReviewVerdict.fingerprint`, a commit) as a worktree fingerprint (`fingerprint`, the commit's tree). */
+    reviewedWork?(builderId: string, verdictFingerprint: string): Promise<string | undefined>;
     onEnded(fn: (e: ReviewEnded) => void): () => void;
   };
   /**
    * Send the builder its unsent review comments as `review-feedback` and mark them sent: the same code
-   * as `review.sendFeedback`. Returns false when there was nothing to send.
+   * as `review.sendFeedback`. Returns false when there was nothing to send. `since`: only findings made from then on
+   * (an earlier verdict that did not count, or lost to failed checks, stays unsent).
    */
-  sendFeedback(builderId: string, note: string | undefined): boolean;
+  sendFeedback(builderId: string, note: string | undefined, opts?: { since?: number }): boolean;
   /** The worktree as it is now (GitService.workFingerprint). */
   fingerprint(agentId: string): Promise<string | undefined>;
   /**
@@ -499,6 +531,8 @@ export class VerificationService {
   private readonly line = new LineAlarms();
   /** Projects whose changed checks list already raised its one notice (cleared when it is accepted). */
   private readonly heldLists = new Set<string>();
+  /** Per agent: the early reviewer being cancelled (its worktree goes): no other review of it starts before that. */
+  private readonly stopping = new Map<string, Promise<void>>();
   private closed = false;
 
   constructor(private readonly o: VerificationOptions) {
@@ -626,6 +660,8 @@ export class VerificationService {
       this.gates.set(agentId, g);
     }
     g.token++;
+    this.stopEarly(g);
+    delete g.missedVerdicts;
     g.phase = 'submitted';
     delete g.auto;
     delete g.keepReview;
@@ -694,6 +730,7 @@ export class VerificationService {
     if (g) {
       g.token++;
       this.clearRetry(g);
+      this.stopEarly(g);
     }
     this.gates.delete(agentId);
     this.unschedule(agentId);
@@ -1088,7 +1125,11 @@ export class VerificationService {
     const v = this.settings;
     g.maxRounds = v.maxRounds;
     g.checks = 'pending';
-    g.reviewer = v.reviewer ? 'pending' : 'off';
+    g.guardVerdict = v.reviewer && v.checks && v.reviewWhileChecking === true;
+    if (!g.guardVerdict) this.stopEarly(g);
+    // A review that started before the machine failed the checks goes on while they run again.
+    if (!g.early) g.reviewer = v.reviewer ? 'pending' : 'off';
+    delete g.checkedOn;
     const sentBackChecks = g.fixing === 'checks' ? g.lastSend : undefined;
     delete g.fixing;
     delete g.reason;
@@ -1135,6 +1176,7 @@ export class VerificationService {
       this.publish(g, 'checking');
       try {
         await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks });
+        if (token === g.token) this.startEarly(g);
         await this.o.checks.idle(id);
       } catch (err) {
         if (token !== g.token) return;
@@ -1164,6 +1206,8 @@ export class VerificationService {
       g.envRetries = 0;
       if (failed.length) {
         g.checks = 'failed';
+        // Only the check failures go back: a reviewer still at work stops, and a verdict it gave is not sent.
+        this.stopEarly(g);
         // Main moved, but only checks that failed before fail again: still not the branch's doing, so
         // nothing goes back to the builder; it waits for main to move again.
         // Main's own failures (`base-failing`) are asked of the new base instead: base-failing again, or the branch's.
@@ -1176,6 +1220,7 @@ export class VerificationService {
         return this.afterFailedChecks(g, token, failed, run.fingerprint);
       }
       g.checks = 'passed';
+      if (run.fingerprint) g.checkedOn = run.fingerprint.slice(0, 100);
       // Passing now: an earlier failure of this agent no longer counts towards a line alarm.
       this.line.forget(id);
     }
@@ -1187,6 +1232,19 @@ export class VerificationService {
       g.reason = g.keepNote ?? REVIEW_KEPT_NOTE;
       if (g.keptReviewer) g.producedBy = { ...g.producedBy!, reviewer: g.keptReviewer };
       return this.finishPass(g, token);
+    }
+    if (g.early && (await this.useEarly(g, token))) return;
+    if (token !== g.token) return;
+    return this.review(g, token);
+  }
+
+  /** The reviewer's turn, after the checks. */
+  private async review(g: Gate, token: number): Promise<void> {
+    const id = g.agentId;
+    const stopping = this.stopping.get(id);
+    if (stopping) {
+      await stopping;
+      if (token !== g.token) return;
     }
     const why = this.o.reviewer.whyNot(id);
     if (why) {
@@ -1213,11 +1271,122 @@ export class VerificationService {
     // The verdict arrives through onReviewEnded.
   }
 
+  // ------------------------------------------------------------ review while the checks wait (opt-in)
+
+  /**
+   * The check run waits in the queue or runs in a batch: start the reviewer now, so both happen at once. Not when a
+   * review cannot start (`whyNot`) or the account is at its plan limit (hard rule 6): the ordinary step after the
+   * checks then says so. A reviewer that could not be started is tried once more there.
+   */
+  private startEarly(g: Gate): void {
+    const id = g.agentId;
+    if (!g.guardVerdict || g.early || g.keepReview || this.stopping.has(id) || !this.o.checks.waits?.(id)) return;
+    if (this.o.accountLimited?.(id) || this.o.agents.get(id)?.status === 'rate-limited' || this.o.reviewer.whyNot(id)) return;
+    const early: EarlyReview = { started: Promise.resolve() };
+    g.early = early;
+    g.reviewer = 'running';
+    early.started = this.o.reviewer.start(id, 'gate', { parallel: true }).then(
+      () => undefined,
+      (err: unknown) => {
+        early.failed = true;
+        this.o.log?.debug('verification gate: the reviewer could not start while the checks wait', { agent: id, error: err instanceof Error ? err.name : 'error' });
+        if (g.early !== early) return;
+        delete g.early;
+        g.reviewer = 'pending';
+        if (this.gates.get(id) === g && g.phase === 'checking') this.publish(g, 'checking');
+      },
+    );
+    this.publish(g, 'checking');
+  }
+
+  /** The early review is not needed any more: cancel it if it still runs. A verdict it gave stays on the agent, unsent. */
+  private stopEarly(g: Gate): void {
+    const early = g.early;
+    if (!early) return;
+    delete g.early;
+    g.reviewer = 'pending';
+    if (early.ended) return;
+    const id = g.agentId;
+    const stop: Promise<void> = early.started
+      .then(() => (early.failed ? undefined : this.o.reviewer.cancel(id)))
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.stopping.get(id) === stop) this.stopping.delete(id);
+      });
+    this.stopping.set(id, stop);
+  }
+
+  /** The checks passed with an early review: use its verdict, or wait for it. False when there is none after all. */
+  private async useEarly(g: Gate, token: number): Promise<boolean> {
+    const early = g.early!;
+    await early.started;
+    if (token !== g.token) return true;
+    if (g.early !== early) return false;
+    delete g.early;
+    g.phase = 'reviewing';
+    if (early.ended) this.settleReview(g, early.ended);
+    else this.publish(g, 'reviewing');
+    return true;
+  }
+
+  /**
+   * Whether a verdict is about the work the checks passed on, and that is still the agent's work. When not, it does
+   * not count: the review starts again, after the whole pass when the checked work changed too. A worktree that keeps
+   * changing is handed over.
+   */
+  private async verdictCounts(g: Gate, token: number, verdict: ReviewVerdict | undefined): Promise<boolean> {
+    const id = g.agentId;
+    const reviewed = verdict ? (await this.o.reviewer.reviewedWork?.(id, verdict.fingerprint).catch(() => undefined))?.slice(0, 100) : undefined;
+    const now = (await this.o.fingerprint(id).catch(() => undefined))?.slice(0, 100);
+    if (token !== g.token || this.gates.get(id) !== g) return false;
+    // No checks to compare with (the project stopped declaring any while the run waited): the work as it is now.
+    const checked = g.checks === 'passed' ? g.checkedOn : now;
+    if (checked !== undefined && reviewed === checked && now === checked) {
+      delete g.missedVerdicts;
+      return true;
+    }
+    g.missedVerdicts = (g.missedVerdicts ?? 0) + 1;
+    this.o.log?.debug('verification gate: a verdict on other work than the checked one does not count', { agent: id, times: g.missedVerdicts });
+    if (g.missedVerdicts > MISSED_VERDICTS_MAX) {
+      await this.fail(g, 'The work kept changing while oIDE checked and reviewed it, so no verdict was about the checked work. Submit again, or review it yourself.', 'work kept changing');
+      return false;
+    }
+    g.reviewer = 'pending';
+    if (checked !== undefined && now === checked) await this.review(g, token);
+    else await this.runPass(g);
+    return false;
+  }
+
   private onReviewEnded(e: ReviewEnded): void {
     if (e.trigger !== 'gate' || this.closed) return;
     const g = this.gates.get(e.builderId);
-    if (!g || g.phase !== 'reviewing') return;
+    if (!g) return;
+    if (g.early && !g.early.ended && (g.phase === 'checking' || g.phase === 'retrying')) {
+      // The verdict came first: the gate keeps it and waits for the checks.
+      g.early.ended = e;
+      g.reviewer = e.outcome === 'pass' || e.outcome === 'fail' ? e.outcome : 'no_verdict';
+      if (g.phase === 'checking') this.publish(g, 'checking');
+      return;
+    }
+    if (g.phase !== 'reviewing') return;
+    this.settleReview(g, e);
+  }
+
+  /** The reviewer's answer, once the checks have theirs. */
+  private settleReview(g: Gate, e: ReviewEnded): void {
     const token = g.token;
+    if (!g.guardVerdict || (e.outcome !== 'pass' && e.outcome !== 'fail')) return this.applyReview(g, token, e);
+    void this.verdictCounts(g, token, e.verdict)
+      .then((counts) => {
+        if (counts && token === g.token) this.applyReview(g, token, e);
+      })
+      .catch((err: unknown) => {
+        this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
+        void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
+      });
+  }
+
+  private applyReview(g: Gate, token: number, e: ReviewEnded): void {
     // Only a reviewer that gave a verdict judged the work: no verdict or an error is not a judgement.
     if (e.provider && g.producedBy && (e.outcome === 'pass' || e.outcome === 'fail')) {
       const version = this.o.producedBy?.cliVersion?.(e.provider);
@@ -1285,6 +1454,7 @@ export class VerificationService {
    * verdict could not make the work Verified anyway. Landing, auto-merge and PR pushes all refuse it.
    */
   private async finishMissing(g: Gate, token: number, missing: ChecksMissing, why: string): Promise<void> {
+    this.stopEarly(g);
     const fingerprint = await this.o.fingerprint(g.agentId).catch(() => undefined);
     await this.pathsChecked(g);
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
@@ -1335,6 +1505,7 @@ export class VerificationService {
   private async fail(g: Gate, reason: string, logReason: string, toast?: string, opts: { quiet?: boolean; line?: { v: NonNullable<AgentVerification['line']>; raised: boolean } } = {}): Promise<void> {
     const { quiet, line } = opts;
     if (this.gates.get(g.agentId) !== g) return;
+    this.stopEarly(g);
     // A retry after main moved that a plan limit stopped (no reviewer turn, no send-back) has not answered:
     // it keeps its failure and tries the same head again once the limit has reset.
     if (logReason === 'rate-limited' && g.auto === 'main_moved' && g.earlier) {
@@ -1478,6 +1649,7 @@ export class VerificationService {
     this.gates.delete(g.agentId);
     g.token++;
     this.clearRetry(g);
+    this.stopEarly(g);
     if (outcome) this.trackEnd(g, outcome);
     if (this.o.agents.get(g.agentId)?.verification && outcome) this.o.agents.setVerification(g.agentId, undefined);
   }
@@ -1580,6 +1752,7 @@ export class VerificationService {
 
   /** The pre-flight's conflicts with main go to the agent as this gate's round (Ask to resolve › keep-current). */
   private async sendConflicts(g: Gate, token: number, files: number): Promise<void> {
+    this.stopEarly(g);
     if (!(await this.mayAsk(g, 'conflicts')) || token !== g.token) return;
     g.phase = 'fixing';
     g.fixing = 'conflicts';
@@ -1745,7 +1918,8 @@ export class VerificationService {
     g.sawWorking = false;
     this.publish(g, 'fixing');
     try {
-      if (!this.o.sendFeedback(g.agentId, note)) throw new Error('nothing to send');
+      const sent = g.guardVerdict && verdict ? this.o.sendFeedback(g.agentId, note, { since: verdict.at }) : this.o.sendFeedback(g.agentId, note);
+      if (!sent) throw new Error('nothing to send');
     } catch (err) {
       await this.fail(g, 'oIDE could not send the review findings to the agent.', err instanceof Error ? err.message : 'send failed');
     }
