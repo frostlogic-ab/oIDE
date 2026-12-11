@@ -18,6 +18,7 @@ import type { LoadError } from './index';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectKeepBoth } from './ProjectKeepBoth';
 import { ProjectLeftovers } from './ProjectLeftovers';
+import { ProjectGateBatch } from './ProjectGateBatch';
 import { ProjectLanding } from './ProjectLanding';
 import { ProjectReadyWorktrees } from './ProjectReadyWorktrees';
 import { ProjectDesignRules } from './ProjectDesignRules';
@@ -393,6 +394,7 @@ function ProjectPanel({
           <>
             <div id={settingsAnchorId('checks', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
               <ProjectChecksEditor project={p} checks={checks} onDirtyChange={onDirtyChange} />
+              {settings && <ProjectGateBatch project={p} settings={settings} />}
             </div>
             {settings && (
               <section aria-labelledby={landingId}>

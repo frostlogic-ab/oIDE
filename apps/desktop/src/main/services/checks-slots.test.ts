@@ -142,7 +142,7 @@ describe('what feeds the planner (gate batches, ADR 0050)', { timeout: 30_000 },
     const submitted = t.now();
     await t.looks();
     expect(t.started).toEqual([]);
-    expect(t.agents.get('a1')!.checksRun).toMatchObject({ state: 'queued' });
+    expect(t.agents.get('a1')!.checksRun).toMatchObject({ state: 'queued', waiting: 'batch', waitingUntil: submitted + HOLD_MAX_MS });
     // For the UI: "waiting up to 3 min for 3 more submissions".
     expect(t.svc.gatePlan('p1')).toEqual({ state: 'hold', until: submitted + HOLD_MAX_MS, more: 3, waiting: 1, at: submitted });
     t.tick(HOLD_MAX_MS);
@@ -287,6 +287,9 @@ describe('who gets a free check slot', { timeout: 30_000 }, () => {
     await t.took(1);
     expect(t.started).toEqual(['c1']);
     expect(t.svc.gatePlan('p1')).toBeUndefined();
+    await t.looks();
+    expect(t.agents.get('a1')!.checksRun?.waiting).toBeUndefined();
+    expect(t.agents.get('a1')!.checksRun?.waitingUntil).toBeUndefined();
     // The slot is free again within the bound: held again for p1's builders.
     const end = t.started.length;
     await t.svc.cancelAndWait('c1');
