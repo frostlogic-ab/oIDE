@@ -39,6 +39,13 @@ export async function defaultInstall(dir: string): Promise<DefaultInstall | unde
   return undefined;
 }
 
+/**
+ * Set on every setup command oIDE runs (an agent's worktree, a base-check, landing or gate-batch worktree, pre-warming),
+ * so a project's install scripts can tell oIDE runs them and skip optional heavy steps, the way `OIDE_CHECK_RUN=1` marks
+ * a check run (wiki agent-supervisor.md › Setup).
+ */
+export const SETUP_ENV = { OIDE_SETUP: '1' } as const;
+
 /** The install line for `dir`, or undefined when it has no lockfile. */
 export async function defaultSetup(dir: string): Promise<string | undefined> {
   return (await defaultInstall(dir))?.command;

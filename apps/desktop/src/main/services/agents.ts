@@ -14,6 +14,7 @@ import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderR
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { runAgentSetup } from './agent-setup.js';
+import { noteAgentSetup } from './setup-times.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
@@ -330,8 +331,9 @@ export class AgentsService {
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
       },
       // .oide/setup, else the lockfile install (agent-setup.ts); trusted projects and new worktrees only.
-      runSetup: ({ path, spec, onStart, onOutput }) =>
-        runAgentSetup(
+      // Each setup that ran is timed (setup-times.ts): the project's typical setup, Usage › Flow and `agent_setup`.
+      runSetup: async ({ agentId, path, spec, onStart, onOutput }) => {
+        const r = await runAgentSetup(
           {
             project: (id) => o.projects.get(id),
             effective: (projectPath) => o.settings.forProject(projectPath, { trusted: true }),
@@ -339,7 +341,16 @@ export class AgentsService {
             log: o.ctx.log,
           },
           { path, spec, ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) },
-        ),
+        );
+        if (r.ran) {
+          const telemetry = o.ctx.telemetry?.service;
+          noteAgentSetup(
+            { kv: o.store.ui.kv, flow: (id, ms) => this.noteFlow(id, 'setup', { value: ms }), ...(telemetry ? { track: (e, p) => telemetry.track(e, p) } : {}), log: o.ctx.log },
+            { agentId, projectId: spec.projectId, ok: r.ok, ms: r.ran.ms, how: r.ran.how, at: Date.now() },
+          );
+        }
+        return r;
+      },
       remove: async ({ path, projectId }) => {
         if (isInside(this.artifactAgentsRoot, path) && !samePath(path, this.artifactAgentsRoot)) {
           await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

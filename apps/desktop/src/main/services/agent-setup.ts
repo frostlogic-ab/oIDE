@@ -1,6 +1,6 @@
 import { samePath } from '@oide/git';
-import type { AgentSpec } from '@oide/protocol';
-import { defaultInstall, type DefaultInstall } from './default-setup.js';
+import type { AgentSetupHow, AgentSpec } from '@oide/protocol';
+import { SETUP_ENV, defaultInstall, type DefaultInstall } from './default-setup.js';
 
 /**
  * What prepares a new agent worktree (wiki git-worktrees.md › Setup): the project's `.oide/setup`, else
@@ -14,10 +14,12 @@ export interface AgentSetupDeps {
   /** The project's effective settings under trust (`settings.forProject(path, { trusted: true })`). */
   effective(projectPath: string): Promise<{ setup?: string; installDependencies: boolean }>;
   /** `WorktreeManager.runSetup`. */
-  run(path: string, command: string, opts: { timeoutMs: number; onOutput: (chunk: string) => void }): Promise<{ exitCode: number | null }>;
+  run(path: string, command: string, opts: { timeoutMs: number; env: Record<string, string>; onOutput: (chunk: string) => void }): Promise<{ exitCode: number | null }>;
   /** Override for tests; default reads the lockfile in the worktree. */
   defaultInstall?: (dir: string) => Promise<DefaultInstall | undefined>;
   log?: { debug(msg: string, ...args: unknown[]): void };
+  /** Clock (tests). */
+  now?: () => number;
 }
 
 export interface AgentSetupInput {
@@ -26,6 +28,15 @@ export interface AgentSetupInput {
   /** Called once, just before a command runs, with what it is (for the tile's status line). */
   onStart?: (label?: string) => void;
   onOutput?: (line: string) => void;
+  /** How the worktree got here (setup-times.ts): a new one unless the caller says otherwise. */
+  how?: AgentSetupHow;
+}
+
+/** What `runAgentSetup` answers: `ran` only when a command ran (how long it took, and how). */
+export interface AgentSetupResult {
+  ok: boolean;
+  output?: string;
+  ran?: { ms: number; how: AgentSetupHow };
 }
 
 export const AGENT_SETUP_TIMEOUT_MS = 30 * 60_000;
@@ -46,17 +57,20 @@ export async function agentSetupCommand(deps: AgentSetupDeps, input: Pick<AgentS
 
 /**
  * `WorktreeProvider.runSetup`: runs the command from `agentSetupCommand`, streams its output line by
- * line and answers `{ ok, output }` (the last 4000 characters). A failure takes the supervisor's
- * setup-failure path, whichever command it was.
+ * line and answers `{ ok, output }` (the last 4000 characters) and, when a command ran, how long it took. The command
+ * gets `OIDE_SETUP=1` (`SETUP_ENV`). A failure takes the supervisor's setup-failure path, whichever command it was.
  */
-export async function runAgentSetup(deps: AgentSetupDeps, input: AgentSetupInput): Promise<{ ok: boolean; output?: string }> {
+export async function runAgentSetup(deps: AgentSetupDeps, input: AgentSetupInput): Promise<AgentSetupResult> {
   const setup = await agentSetupCommand(deps, input);
   if (!setup) return { ok: true };
   input.onStart?.(setup.label);
   let buf = '';
   let tail = '';
+  const now = deps.now ?? Date.now;
+  const started = now();
   const r = await deps.run(input.path, setup.command, {
     timeoutMs: AGENT_SETUP_TIMEOUT_MS,
+    env: { ...SETUP_ENV },
     onOutput: (chunk) => {
       tail = (tail + chunk).slice(-4000);
       buf += chunk;
@@ -66,5 +80,5 @@ export async function runAgentSetup(deps: AgentSetupDeps, input: AgentSetupInput
     },
   });
   if (buf.trim()) input.onOutput?.(buf);
-  return { ok: r.exitCode === 0, output: tail };
+  return { ok: r.exitCode === 0, output: tail, ran: { ms: Math.max(0, now() - started), how: input.how ?? 'fresh' } };
 }

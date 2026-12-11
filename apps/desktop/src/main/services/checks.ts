@@ -8,6 +8,7 @@ import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
+import { typicalSetup } from './setup-times.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 
@@ -283,6 +284,8 @@ export class ChecksService {
     const hash = checksHash(checks);
     const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
     const setup = p.trusted ? await this.setupInfo(p.path, eff) : undefined;
+    // How long an agent's setup typically takes here (setup-times.ts); `warm` stays absent while oIDE prepares no warm worktrees.
+    const setupTypical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -293,6 +296,7 @@ export class ChecksService {
       ...(fromRef ? { fromRef } : {}),
       declared: checks.length > 0 || errors.length > 0,
       ...(setup ? { setup } : {}),
+      ...(setupTypical ? { setupTypical } : {}),
     };
   }
 

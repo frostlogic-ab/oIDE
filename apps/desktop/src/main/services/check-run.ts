@@ -109,8 +109,8 @@ export async function runCheckFiles(run: typeof runShellCommand, cwd: string, c:
   return { ...last, durationMs: Date.now() - start, output: out.text, truncated: out.truncated };
 }
 
-/** One command in `cwd`, stopped at its timeout or when `outer` aborts. */
-export async function runCheckCommand(run: typeof runShellCommand, cwd: string, command: string, timeoutSec: number, outer: AbortSignal, opts: { tail?: Tail; timeoutMs?: number } = {}): Promise<CheckRunResult> {
+/** One command in `cwd`, stopped at its timeout or when `outer` aborts. `opts.env` adds to `CHECK_RUN_ENV` (a setup: `SETUP_ENV`). */
+export async function runCheckCommand(run: typeof runShellCommand, cwd: string, command: string, timeoutSec: number, outer: AbortSignal, opts: { tail?: Tail; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<CheckRunResult> {
   const local = new AbortController();
   let timedOut = false;
   const onAbort = () => local.abort();
@@ -124,7 +124,7 @@ export async function runCheckCommand(run: typeof runShellCommand, cwd: string, 
   let status: ChecksRunCheck['status'];
   let exitCode: number | undefined;
   try {
-    const r = await run(cwd, command, { signal: local.signal, env: CHECK_RUN_ENV, onOutput: (chunk) => tail.push(chunk) });
+    const r = await run(cwd, command, { signal: local.signal, env: { ...CHECK_RUN_ENV, ...opts.env }, onOutput: (chunk) => tail.push(chunk) });
     if (timedOut) status = 'timed-out';
     else if (outer.aborted) status = 'cancelled';
     else {

@@ -36,6 +36,8 @@ interface Trail {
   notBranch: number[];
   /** Times it went over its budget per card (each Continue gives it one more). */
   budgetHits: number[];
+  /** Its worktree setups (`setup`): when each ended, and how long it took. */
+  setups: Array<{ at: number; ms: number }>;
   boards: Set<string>;
 }
 
@@ -50,7 +52,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], boards: new Set() };
     let readyAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
@@ -100,6 +102,9 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           break;
         case 'not_branch':
           t.notBranch.push(e.at);
+          break;
+        case 'setup':
+          t.setups.push({ at: e.at, ms: e.value ?? 0 });
           break;
         case 'pr_opened':
           break;
@@ -272,7 +277,7 @@ function onVersion(list: readonly Trail[], version: string, since: number, until
 
 /**
  * Weeks of the range, Monday first (the first one starts on the range's first day): the merges and
- * gate ends and flaky checks of each, for the Flow charts.
+ * gate ends and flaky checks of each, and the time agent setups took, for the Flow charts.
  */
 function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek[] {
   const { sinceDay, today, offsetMs } = input;
@@ -282,7 +287,7 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
   const starts: number[] = [];
   for (let d = sinceDay; d <= today; d++) if (d === sinceDay || weekOf(d) === d) starts.push(d);
   const index = new Map(starts.map((d, i) => [d, i]));
-  const weeks = starts.map(() => ({ leads: [] as number[], merged: 0, gated: 0, firstPass: 0, flaky: 0, notBranch: 0 }));
+  const weeks = starts.map(() => ({ leads: [] as number[], setups: [] as number[], merged: 0, gated: 0, firstPass: 0, flaky: 0, notBranch: 0 }));
   const at = (ts: number) => {
     const d = dayOf(ts);
     if (d < sinceDay || d > today) return undefined;
@@ -311,11 +316,25 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
       const w = at(ts);
       if (w) w.notBranch++;
     }
+    for (const x of t.setups) {
+      const w = at(x.at);
+      if (w) w.setups.push(x.ms);
+    }
   }
   return starts.map((d, i) => {
     const w = weeks[i]!;
     const s = spread(w.leads);
-    return { start: dayDate(d), merged: w.merged, ...(s ? { leadMs: s.median } : {}), gated: w.gated, firstPass: w.firstPass, ...(w.flaky ? { flaky: w.flaky } : {}), ...(w.notBranch ? { notBranch: w.notBranch } : {}) };
+    const setup = spread(w.setups);
+    return {
+      start: dayDate(d),
+      merged: w.merged,
+      ...(s ? { leadMs: s.median } : {}),
+      gated: w.gated,
+      firstPass: w.firstPass,
+      ...(w.flaky ? { flaky: w.flaky } : {}),
+      ...(w.notBranch ? { notBranch: w.notBranch } : {}),
+      ...(setup ? { setup: { n: setup.n, medianMs: setup.median, totalMs: w.setups.reduce((a, b) => a + b, 0) } } : {}),
+    };
   });
 }
 
