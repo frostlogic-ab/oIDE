@@ -116,6 +116,10 @@ through the gate, so the suite must pass under load.
   MCP server's idle timeout reset a connection with a call waiting on it ([mcp-server](mcp-server.md#transport-and-security)),
   fake-claude ended the turn with `fetch failed`, and the test waited 60 s for a status that could not come. To
   reproduce load like this, pin several soak runs to a few CPUs (processor affinity); hog threads were not enough.
+- **The first Chromium start on a CI runner is slow** (2026-12-11): the first render of `design-render.test.ts` took
+  12–28 s on ubuntu-latest, the next ones 2–3 s, and once it passed the export's 30 s limit. Chromium's start now has
+  its own limit ([web-mode](web-mode.md#design-export)). To reproduce, point the renderer at a script that sleeps
+  35 s and then runs Chromium.
 - **A click on a disabled button is lost, and a longer `waitFor` after it does not help.** `fireEvent.click`
   does nothing on a button that is still off while something loads, so wait until it is on before clicking
   (`openPlanBuild` in `Artifacts.test.tsx` waits for Start planning). To check a test for this, delay the
