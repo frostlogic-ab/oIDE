@@ -131,18 +131,21 @@ describe('Codex agents (main services, replayed real Codex)', () => {
     expect(await h.fails('agents.spawn', spec(project.id, { mode: 'bypassPermissions' }))).toBe('forbidden');
   });
 
-  it('applies Max running per CLI: a full Claude Code account does not hold back a Codex agent', async () => {
+  it('applies Max running to the whole computer: a running Claude Code agent holds a Codex agent in the queue', async () => {
     const { h, project } = await setup('mcp');
     await h.call('settings.update', { patch: { agents: { maxRunning: 1 }, claude: { extraFlags: '--fake-scenario slow' } } });
     const [c] = await h.call('agents.spawn', { projectId: project.id, title: 'claude', goal: 'slow work', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
     await waitFor(async () => (await agent(h, c!.id))?.status === 'running', 'the Claude Code agent running');
     const [a] = await h.call('agents.spawn', spec(project.id));
-    await waitFor(async () => (await agent(h, a!.id))?.status === 'ready-for-review', 'the Codex agent done while the Claude Code one runs');
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await agent(h, a!.id))?.status).toBe('queued');
     expect((await agent(h, c!.id))?.status).toBe('running');
+    // The Claude Code agent stops: the one slot goes to the Codex agent, which runs to the end.
     await h.call('agents.stop', { agentId: c!.id });
+    await waitFor(async () => (await agent(h, a!.id))?.status === 'ready-for-review', 'the Codex agent done once the slot is free');
   });
 
-  it('Max running holds for the Codex sign-in on its own: a second Codex agent waits for the first', async () => {
+  it('Max running holds Codex agents too: a second Codex agent waits for the first', async () => {
     const { h, project } = await setup('cancel');
     await h.call('settings.update', { patch: { agents: { maxRunning: 1 } } });
     const [a] = await h.call('agents.spawn', spec(project.id, { goal: 'Run git status.' }));

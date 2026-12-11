@@ -90,8 +90,8 @@ const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
 const isChecksNotice = (m: UserMessage): boolean => m.kind === 'oide-notice' && m.notice === 'checks';
 
 /**
- * The CLI account whose "Max running" slots an agent uses. Each account is its own plan, so the limit
- * applies per account (two Claude Code accounts with Max running 3 run up to 6 agents, 3 on each).
+ * The CLI account an agent runs on (runningCount(account) counts one). Max running is one limit for the whole
+ * computer, not per account: two Claude Code accounts with Max running 3 run at most 3 agents together.
  * Antigravity has one sign-in (agy keeps it in the OS keyring, ADR 0030): its agents share `antigravity`. Codex has
  * one sign-in too (in its own home, ADR 0040): its agents share `codex`.
  */
@@ -413,8 +413,8 @@ export class Supervisor {
   }
 
   /**
-   * Start queued agents while their account has a free slot. Max running applies per Claude Code
-   * account: an agent waiting for a full account does not hold back one queued behind it on another.
+   * Start queued agents, first come first served, while this computer has a free slot. Max running is one limit
+   * for the whole computer, counted across every account and CLI (Claude Code accounts, Codex, Antigravity).
    * An artifact agent (restored queued, or resumed while its cancelled launch unwound) needs no slot.
    */
   private async pump(): Promise<void> {
@@ -446,7 +446,7 @@ export class Supervisor {
             this.queue.splice(i, 1);
             continue;
           }
-          if (takesRunningSlot(rec.spec) && this.runningCount(accountOf(rec)) >= max) {
+          if (takesRunningSlot(rec.spec) && this.runningCount() >= max) {
             i++;
             continue;
           }
@@ -1008,8 +1008,8 @@ export class Supervisor {
   }
 
   /**
-   * Held messages for an idle, live process: deliver them now if its account has a free running slot
-   * and no one on that account is waiting ahead, else queue the agent (its process stays up) until pump() frees a slot. Without this,
+   * Held messages for an idle, live process: deliver them now if this computer has a free running slot
+   * and no one is waiting ahead, else queue the agent (its process stays up) until pump() frees a slot. Without this,
    * replying to idle agents would run more of them than Settings › Agents › Max running allows.
    */
   private async wake(rec: AgentRecord): Promise<void> {
@@ -1029,13 +1029,12 @@ export class Supervisor {
     // Paused or queued meanwhile: the held messages go out on resume or when the queue starts it.
     if (status === 'paused' || status === 'queued') return;
     if (!rec.handle?.alive) return this.enqueueResume(rec);
-    const account = accountOf(rec);
     const waiting = this.queue.some((q) => {
       const r = this.agents.get(q.id);
-      return r?.reducer.summary.status === 'queued' && takesRunningSlot(r.spec) && accountOf(r) === account;
+      return r?.reducer.summary.status === 'queued' && takesRunningSlot(r.spec);
     });
     // An artifact agent takes no slot (ADR 0017 §1): its messages go out at once, whoever waits.
-    if (ACTIVE.has(status) || !takesRunningSlot(rec.spec) || (!waiting && this.runningCount(account) < max)) {
+    if (ACTIVE.has(status) || !takesRunningSlot(rec.spec) || (!waiting && this.runningCount() < max)) {
       this.flushHeld(rec);
       return;
     }

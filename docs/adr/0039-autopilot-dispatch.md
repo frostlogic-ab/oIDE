@@ -249,3 +249,9 @@ round-robin cursor is saved with the pace, before the spawn. Max running stays p
 two accounts runs up to twice Max running; the daily cap, the review limit and Pause stay per board or global.
 Schedules keep the account in their spec. The board's bar and the status bar's popover name the account of the
 next start; telemetry adds `pick` and a pool size bucket to `autopilot_start`, never which accounts.
+
+**Amendment 2026-12-10: Max running is one limit for the whole computer** ([ADR 0024 amendment](0024-max-running-per-account.md#amendment-2026-12-10-one-limit-for-the-whole-computer)).
+The governor's slot line no longer counts per account: `no_slot` holds every start once the agents holding a running
+slot on every account and CLI reach Max running, or while any agent is queued for one. A pool of two accounts with
+Max running 5 therefore runs at most 5 agents, not 10, whatever the pick; a pool never walks past a full account onto
+the next for a slot. Rate limit, signed out, usage ceiling and the one-start-a-minute pace stay per pool member.

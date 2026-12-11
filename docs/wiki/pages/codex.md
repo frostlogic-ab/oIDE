@@ -175,7 +175,7 @@ to be signed out (`signed_out`).
   `CODEX_REPLAY_FIXTURE`), answers `--version`, `login status` and `debug models` from the recorded outputs, and makes
   the recorded oIDE MCP tool calls for real.
 - `codex/driver.test.ts`, `translate.test.ts`, `launch.test.ts` replay recordings; `test/integration/codex.test.ts`
-  runs Codex agents through main's services (prompt answered, Stop, restart and resume, Max running per CLI);
+  runs Codex agents through main's services (prompt answered, Stop, restart and resume, Max running shared with every other agent);
   `test/conformance/real-codex.test.ts` runs the same flows against the real Codex (`OIDE_REAL_CODEX=1`; passed on
   codex 0.172.0 on 2026-12-01).
 - `real-review.jsonl` (`record.mjs review`, 2026-12-02): a Codex reviewer launched as oIDE launches one; replayed in

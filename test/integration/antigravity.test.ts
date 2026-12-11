@@ -117,14 +117,17 @@ describe('Antigravity agents (main services, replayed real agy)', () => {
     expect(await h.fails('agents.spawn', spec(project.id, { mode: 'bypassPermissions' }))).toBe('forbidden');
   });
 
-  it('applies Max running per CLI: a full Claude Code account does not hold back an Antigravity agent', async () => {
+  it('applies Max running to the whole computer: a running Claude Code agent holds an Antigravity agent in the queue', async () => {
     const { h, project } = await setup('mcp');
     await h.call('settings.update', { patch: { agents: { maxRunning: 1 }, claude: { extraFlags: '--fake-scenario slow' } } });
     const [c] = await h.call('agents.spawn', { projectId: project.id, title: 'claude', goal: 'slow work', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
     await waitFor(async () => (await agent(h, c!.id))?.status === 'running', 'the Claude Code agent running');
     const [a] = await h.call('agents.spawn', spec(project.id));
-    await waitFor(async () => (await agent(h, a!.id))?.status === 'ready-for-review', 'the Antigravity agent done while the Claude Code one runs');
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await agent(h, a!.id))?.status).toBe('queued');
     expect((await agent(h, c!.id))?.status).toBe('running');
+    // The Claude Code agent stops: the one slot goes to the Antigravity agent, which runs to the end.
     await h.call('agents.stop', { agentId: c!.id });
+    await waitFor(async () => (await agent(h, a!.id))?.status === 'ready-for-review', 'the Antigravity agent done once the slot is free');
   });
 });

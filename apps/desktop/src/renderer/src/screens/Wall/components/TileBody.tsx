@@ -204,8 +204,8 @@ function QueuedBody() {
     <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2 leading-normal opacity-80`}>
       <span>Waiting for a free slot.</span>
       <span className="text-ink-3">
-        At most {max} agents run at once{manyAccounts ? ' on each Claude Code account' : ''} (Settings › Agents). This one starts when
-        another {manyAccounts ? 'on its account ' : ''}finishes.
+        At most {max} agents run at once{manyAccounts ? ' on this computer, across every account' : ''} (Settings › Agents). This one
+        starts when another finishes.
       </span>
     </div>
   );

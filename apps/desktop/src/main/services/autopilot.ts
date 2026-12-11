@@ -55,8 +55,8 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * Eligible: the board's project is open and trusted; the card is in the queue column, approved by a
  * person and unchanged since (ADR 0037), not blocked, and no live agent is linked to it.
  *
- * The governor (hard rule 6), every line required: a free slot on the account and nobody queued on
- * it; not rate-limited (plus a two minute margin after the reset); the tightest plan window under the
+ * The governor (hard rule 6), every line required: a free running slot on this computer (Max running counts every
+ * account and CLI together) and nobody queued for one; not rate-limited (plus a two minute margin after the reset); the tightest plan window under the
  * usage ceiling; at most one start per account per minute and `startsPerDay` per board per local day;
  * fewer than `reviewWip` Autopilot agents waiting for the person; not paused. The account lines apply to each
  * member of the account pool (`agents.autopilot.pool`, ADR 0039 amendment 2026-12-09): a start goes to the member
@@ -128,8 +128,8 @@ export interface AutopilotDeps {
   /** Live agents (the Wall). */
   agents(): AgentSummary[];
   spec(id: string): AgentSpec | undefined;
-  /** Agents holding a running slot on this account key (supervisor.runningCount). */
-  runningCount(account: string): number;
+  /** Agents holding a running slot on any account: Max running is one limit for the whole computer (supervisor.runningCount()). */
+  runningCount(): number;
   /** Claude Code accounts' plan usage (AccountsService.snapshot()). */
   accounts(): AccountUsage[];
   /** The last rate-limit reset seen for an account key, even when it has passed. */
@@ -517,7 +517,7 @@ export class AutopilotService {
     for (const m of pool.members) {
       const key = poolMemberKey(m);
       const account = poolMemberAccount(m);
-      // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot and nobody queued.
+      // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot on this computer and nobody queued.
       const v = this.governor.check(account, m.provider, now);
       if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
       if (v.hold) verdicts[key] = v;

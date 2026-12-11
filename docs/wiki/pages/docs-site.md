@@ -48,8 +48,9 @@ itself). Keep new copy in that frame.
 - **Files, Source control and Max running.** Direct ends with a "Files · new" article on the image
   tools and files opened from outside projects ([screen-files](screen-files.md),
   [file-associations](file-associations.md)), drawn in CSS (`imageTools`). Source control has a tick
-  for rebase or merge on a diverged main; the Spawn tick and the subscriptions FAQ say Max running
-  counts per account (ADR 0024).
+  for rebase or merge on a diverged main; the Spawn tick and the subscriptions FAQ said Max running
+  counts per account (ADR 0024). Since the ADR 0024 amendment (2026-12-10) Max running is one limit for the whole
+  computer: the site's Landing, FAQ, guides and contributing page say so, and the Spawn tick names only the plan.
 - **Claude Code and Antigravity** (artifact version 19, after ADR 0030 and #128). The hero, the
   fourth claim (`claude` or `agy`), Spawn, How it works ("Your agent CLI", "Anthropic or Google"),
   the "You also need Claude Code or Antigravity" note, the compare row ("your own plan"), the FAQ

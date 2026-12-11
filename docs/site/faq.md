@@ -64,8 +64,8 @@ Settings > Antigravity.
 ## How many agents can I run?
 
 As many as you like in the queue; **Max running** (Settings > Agents, default 3) caps how many run at
-once on each Claude Code account: with two accounts and Max running 3, up to 6 run, 3 on each. Your Codex
-and Antigravity sign-ins each get their own slots too. Subagents add to your usage; Focus > Subagents shows their share of tokens.
+once on this computer, across every account and CLI: with two Claude Code accounts and Max running 3, at most 3
+run, whichever accounts they use. Codex and Antigravity agents count toward the same limit. Subagents add to your usage; Focus > Subagents shows their share of tokens.
 
 ## Can my team share one oIDE?
 
