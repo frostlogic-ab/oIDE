@@ -339,10 +339,15 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
         '• The work passed the verification gate, and the project’s checks passed again with main merged in (several changes may be checked together, on the tree main ends at).',
         '• The work touches no path that always needs a person, and its card is not in Won’t do.',
         '',
-        push
-          ? 'Main moves on its upstream only as a fast-forward, never a force-push. The merge is built with git, not in your project folder: nothing you change, commit or check out there holds it or is ever pushed.'
-          : 'Main moves only as a fast-forward. The merge is built with git, not in your project folder: nothing you change, commit or check out there holds it.',
-        'Your project folder follows when git can fast-forward it without touching your changes; otherwise it is left exactly as it is.',
+        ...(push
+          ? [
+              'Main moves on its upstream only as a fast-forward, never a force-push. The merge is built with git, not in your project folder: nothing you change, commit or check out there holds it or is ever pushed.',
+              'Your project folder follows when git can fast-forward it without touching your changes; otherwise it is left exactly as it is.',
+            ]
+          : [
+              'Main moves only as a fast-forward, where main is checked out (usually your project folder); git never overwrites your changes there.',
+              'An uncommitted change to a file the work changes holds that work until you commit or discard it. A merge, rebase, revert or cherry-pick in progress where main is checked out holds all landing until it ends.',
+            ]),
         '',
         'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
       ].join('\n'),

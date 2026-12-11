@@ -544,12 +544,15 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
   as last fetched with push on, the local `<base>` with push off. The target moves only as a fast-forward:
   `git push <remote> <sha>:refs/heads/<base>`, never forced, or the checkout of `<base>` fast-forwarded, or
   `update-ref` with the old value. Only the merge commit is pushed, so nothing a person commits or changes in the
-  project folder is ever published, and none of it holds the queue. No rebase, reset or force-push anywhere; a
-  push the remote refuses (other than the remote having moved) lands nothing and holds the queue.
-- The project folder follows best effort: `git merge --ff-only` only when it is on `<base>` with no operation in
-  progress; git refuses rather than overwrite a local change, and oIDE then leaves the checkout exactly as it was
-  (never a stash, reset, rebase or commit of a person's files). With push off, a refusal over files the work
-  changes skips only that agent (`blocked_uncommitted`).
+  project folder is ever published. No rebase, reset or force-push anywhere; a push the remote refuses (other than
+  the remote having moved) lands nothing and holds the queue.
+- The checkout of `<base>` moves only with `git merge --ff-only`, which refuses rather than overwrite a local change;
+  oIDE then leaves it exactly as it was (never a stash, reset, rebase or commit of a person's files).
+  - Push on: that is a best-effort follow after the push, skipped while an operation is in progress there; a refusal
+    holds nothing and the folder stays behind. Nothing in the project folder holds the queue.
+  - Push off: that fast-forward is the landing itself. A refusal over local changes to files the work changes lands
+    nothing and skips only that agent (`blocked_uncommitted`); a merge, rebase, revert or cherry-pick in progress in
+    the checkout of `<base>` holds the whole queue (`main_dirty`).
 - Changes checked together (ADR 0038 amendment 2026-12-11) follow the same rules: the accepted checks run in a detached
   worktree of oIDE's own, only in a trusted project, and every member is checked again right before the one push.
 - Undo is a revert commit. `landing.revert` takes only an id main gave one of its last 20 merges, never a
