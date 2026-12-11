@@ -21,7 +21,8 @@ import { launchChromium, type CdpEvent, type RunningChromium } from './chromium.
  *   for a host the user allowed this artifact (ADR 0032); a document elsewhere never loads. The proxy
  *   in chromium.ts is the backstop for what the protocol does not see (WebSocket, WebRTC).
  * - Load, then SETTLE_MS for fonts and images; a full-page render grows to the page's height (clamped);
- *   PNG at the CSS size (twice the pixels at `scale` 2), or a one-page PDF of that size. EXPORT_TIMEOUT_MS overall; one render at a time.
+ *   PNG at the CSS size (twice the pixels at `scale` 2), or a one-page PDF of that size.
+ *   START_TIMEOUT_MS for Chromium to start, then EXPORT_TIMEOUT_MS for the rest; one render at a time.
  */
 
 /** The origin a design page is rendered on: never resolved or connected to (`.invalid`, RFC 6761). */
@@ -31,7 +32,13 @@ export const DESIGN_ORIGIN = 'https://design.oide.invalid';
 const SETTLE_MS = 1000;
 /** After growing the page for a full-page render. */
 const RESIZE_SETTLE_MS = 300;
-/** Longest an export may take to start Chromium, load, settle and render. */
+/**
+ * Longest Chromium may take to start (to answer its first command). Its own limit, as it says nothing
+ * about the design: the first start on a machine reads Chromium (some 300 MB) from a cold disk. On CI the
+ * first export took 12-28 s, the next ones 2-3 s.
+ */
+const START_TIMEOUT_MS = 60_000;
+/** Longest an export may take, once Chromium runs, to load, settle and render (as the desktop). */
 const EXPORT_TIMEOUT_MS = 30_000;
 /** CSS pixels per inch: the PDF page is the rendered page's size. */
 const CSS_PX_PER_INCH = 96;
@@ -128,19 +135,29 @@ async function renderOnce(o: DesignRendererOptions, req: ExportRenderRequest, si
 
   let timer: NodeJS.Timeout | undefined;
   let onAbort: (() => void) | undefined;
+  let over = false;
+  let started: () => void = () => {};
   const cutOff = new Promise<Failure>((resolve) => {
-    timer = setTimeout(() => resolve(fail('timeout', `The design did not load and render within ${EXPORT_TIMEOUT_MS / 1000} seconds.`)), EXPORT_TIMEOUT_MS);
+    const limit = (ms: number, what: string) => {
+      clearTimeout(timer);
+      // Closing a Chromium that never answered fails its first command: no new timer then.
+      if (over) return;
+      timer = setTimeout(() => resolve(fail('timeout', `${what} within ${ms / 1000} seconds.`)), ms);
+    };
+    limit(START_TIMEOUT_MS, "The server's Chromium did not start");
+    started = () => limit(EXPORT_TIMEOUT_MS, 'The design did not load and render');
     onAbort = () => resolve(fail('error', 'The export was cancelled.'));
     signal?.addEventListener('abort', onAbort, { once: true });
     void browser.exited.then(() => resolve(fail('error', 'Chromium stopped while it rendered the design.')));
   });
   let outcome: ExportRenderOutcome;
   try {
-    outcome = await Promise.race([drive(o, browser, req, { id, pageUrl, hosts, csp }), cutOff]);
+    outcome = await Promise.race([drive(o, browser, req, { id, pageUrl, hosts, csp }, started), cutOff]);
   } catch (err) {
     if (!sandboxUnusable) o.log.warn('[web] rendering a design failed', err);
     outcome = fail('error', 'The design could not be rendered.');
   } finally {
+    over = true;
     clearTimeout(timer);
     if (onAbort) signal?.removeEventListener('abort', onAbort);
     await browser.dispose();
@@ -168,7 +185,7 @@ export const SANDBOX_UNUSABLE_MESSAGE =
   "The server's Chromium could not start its sandbox (unprivileged user namespaces are off: Ubuntu 23.10+ restricts them with AppArmor; or it runs as root). " +
   'Set OIDE_WEB_CHROMIUM_SANDBOX=off on the server, or allow user namespaces for Chromium.';
 
-async function drive(o: DesignRendererOptions, browser: RunningChromium, req: ExportRenderRequest, page: { id: string; pageUrl: string; hosts: string[]; csp: string }): Promise<ExportRenderOutcome> {
+async function drive(o: DesignRendererOptions, browser: RunningChromium, req: ExportRenderRequest, page: { id: string; pageUrl: string; hosts: string[]; csp: string }, started: () => void): Promise<ExportRenderOutcome> {
   const { cdp } = browser;
   let sessionId = '';
   let crashed: (f: Failure) => void = () => {};
@@ -209,7 +226,9 @@ async function drive(o: DesignRendererOptions, browser: RunningChromium, req: Ex
     else if (e.method === 'Page.javascriptDialogOpening' && e.sessionId === sessionId) void send('Page.handleJavaScriptDialog', { accept: false }).catch(() => undefined);
   };
 
+  // The first command: Chromium answers it once it has started.
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => undefined);
+  started();
   const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
   ({ sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true }));
   await Promise.all([

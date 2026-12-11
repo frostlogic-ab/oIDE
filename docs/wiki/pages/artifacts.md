@@ -671,7 +671,7 @@ files, width?, height?, fullPage?, page?, scale? }` (`handlers/artifacts.ts` →
   (`unsavedExportNote`) and choosing one asks first: **Export v7**, **Cancel**, or **Save and export** (when
   one Save covers every unsaved edit and no conflict is open; it exports only once the save went through).
 - **Progress and Show in folder**: an "Exporting <title> as PNG…" toast at once (`exportProgressMessage`;
-  sticky until the answer, as the native dialog and a render can take up to 30 s) and a spinner on the More
+  sticky until the answer, as the native dialog and a render can take up to 30 s, plus up to 60 s for Chromium to start in web mode) and a spinner on the More
   actions button. `saved` carries the file's (or folder's) full `path`; the done toast's **Show in folder**
   sends `artifacts.revealExport { path }`, which main answers only for a path it recorded when an export of
   this session wrote it (`onWritten`, at most 200 kept), else `forbidden_path`; then
