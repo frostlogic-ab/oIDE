@@ -61,8 +61,8 @@ const INSTALL = 'pnpm install --frozen-lockfile --prefer-offline';
 
 describe('LandingChecksService', { timeout: 60_000 }, () => {
   it('installs the dependencies once, keeps them between batches, and installs again when the lockfile or the setup changes', async () => {
-    let declared: string | undefined;
-    const t = setup({ setup: async () => declared });
+    const oide: { setup?: string } = {};
+    const t = setup({ setup: async () => oide.setup });
     const dir = t.service.dirOf('p1');
     expect(await t.service.check('p1', t.first, live())).toEqual({ state: 'passed' });
     expect(t.ran).toEqual([INSTALL, 'test']);
@@ -83,7 +83,7 @@ describe('LandingChecksService', { timeout: 60_000 }, () => {
     const third = t.commit({ 'pnpm-lock.yaml': 'v2\n' });
     await t.service.check('p1', third, live());
     expect(t.ran.slice(3)).toEqual([INSTALL, 'test']);
-    declared = 'make deps';
+    oide.setup = 'make deps';
     await t.service.check('p1', third, live());
     await t.service.check('p1', third, live());
     expect(t.ran.slice(5)).toEqual(['make deps', 'test', 'test']);
