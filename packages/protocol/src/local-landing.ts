@@ -3,22 +3,23 @@ import { Id } from './agent.js';
 
 /**
  * Local landing (ADR 0038 amendment 2026-12-02): with Settings › Projects › How work lands on "Merge into
- * main", a queue per project merges Verified work into the main checkout, oldest first, one at a time,
- * after checking it again with main merged in; "and push" pushes main after.
+ * main", a queue per project lands Verified work, oldest first, one at a time, after checking it again with
+ * the target merged in. Since the amendment of 2026-12-10 the merge commit is built with git, not in the
+ * project folder: the target is `<remote>/<base>` with "and push" (pushed as a fast-forward), else the local
+ * `<base>`; a checkout of `<base>` only follows with `git merge --ff-only`, best effort.
  *
  * Why a project's queue holds:
  * - `paused`: Pause in the status bar;
- * - `main_dirty`: the main checkout has local changes (tracked or untracked) or a merge in progress; oIDE's
- *   own repo artifacts (`REPO_ARTIFACTS_FOLDER`: the board Autopilot moves cards on, designs, docs) do not
- *   count, since oIDE writes them in the project folder as it works and a merge never includes them;
- * - `main_not_base`: the main checkout is not on the agents' base branch (or on a detached HEAD);
- * - `no_upstream`: push is on and main's branch has no upstream to push to;
- * - `main_behind`: push is on and main is behind its upstream (pull first);
- * - `main_ahead`: push is on and main has commits that are not pushed (a person's, or a push that failed).
+ * - `main_dirty`: push off only, while a merge, rebase, revert or cherry-pick is in progress in the checkout
+ *   where the base branch is checked out;
+ * - `main_not_base`: push off only, the base branch does not exist locally;
+ * - `no_upstream`: push is on and the base branch has no remote (`branch.<base>.remote`, else origin) to land on;
+ * - `main_behind`, `main_ahead`: no longer used (2026-12-10: the project folder is off the landing path); kept so
+ *   older statuses still parse;
  * - `no_checks`: the project declares no checks, or they are not accepted on this computer: "checks pass"
  *   would mean nothing, so nothing is merged;
- * - `push_refused`: the remote refused the last push (a protected branch, no rights); held until main is
- *   no longer ahead of its upstream (a person pushed) or the setting changes.
+ * - `push_refused`: the remote refused a push other than as non-fast-forward (a protected branch, no rights);
+ *   nothing landed; held until the remote's branch moves, the setting changes or a person resumes landing.
  */
 /**
  * Repo artifacts' folder in the project folder (`<project>/.oide/artifacts/`, forward slashes, relative to the
@@ -51,6 +52,18 @@ export const LocalLandingHoldDetail = z.object({
 });
 export type LocalLandingHoldDetail = z.infer<typeof LocalLandingHoldDetail>;
 
+/** Why a checkout of the base branch did not follow a landing (push on): git refused to fast-forward it. */
+export const LocalLandingBehindWhy = z.enum(['local_changes', 'local_commits', 'busy', 'other']);
+export type LocalLandingBehindWhy = z.infer<typeof LocalLandingBehindWhy>;
+
+/** Push on: the project folder's checkout of the base branch stayed behind the landed work (no hold). */
+export const LocalLandingCheckoutBehind = z.object({
+  branch: z.string().min(1).max(250),
+  commits: z.number().int().nonnegative(),
+  why: LocalLandingBehindWhy,
+});
+export type LocalLandingCheckoutBehind = z.infer<typeof LocalLandingCheckoutBehind>;
+
 export const LocalLandingProjectStatus = z.object({
   projectId: Id,
   push: z.boolean(),
@@ -63,6 +76,8 @@ export const LocalLandingProjectStatus = z.object({
   holdingSince: z.number().int().nonnegative().optional(),
   /** What holds it, named: `main_dirty` the first files (and how many more), `main_not_base` the branch the checkout is on. */
   holdingDetail: LocalLandingHoldDetail.optional(),
+  /** Push on: the project folder's checkout of the base branch is behind what landed (it did not fast-forward). */
+  checkoutBehind: LocalLandingCheckoutBehind.optional(),
 });
 export type LocalLandingProjectStatus = z.infer<typeof LocalLandingProjectStatus>;
 
@@ -94,7 +109,7 @@ export function localLandingHoldText(reason: LocalLandingHold): string {
     case 'no_checks':
       return 'the project has no accepted checks: oIDE merges only after they pass';
     case 'push_refused':
-      return 'the remote refused the push: push main yourself, or choose Pull request';
+      return 'the remote refused the push: choose Pull request, or resume landing once it accepts pushes';
   }
 }
 
@@ -120,4 +135,22 @@ export function localLandingHoldDetailText(reason: LocalLandingHold, detail?: Lo
 export function localLandingHoldLine(p: Pick<LocalLandingProjectStatus, 'holding' | 'holdingDetail' | 'queued'> | undefined): string | undefined {
   if (!p?.holding || p.holding === 'paused') return undefined;
   return `Landing holds: ${localLandingHoldDetailText(p.holding, p.holdingDetail)} · ${p.queued.length} waiting`;
+}
+
+/**
+ * The note for a project folder that did not follow a landing (push on, no hold): "main in the project folder is 3
+ * commits behind: your local changes touch files that landed. Pull when ready."
+ */
+export function localLandingBehindText(b: LocalLandingCheckoutBehind): string {
+  const n = `${b.commits} ${b.commits === 1 ? 'commit' : 'commits'}`;
+  switch (b.why) {
+    case 'local_changes':
+      return `${b.branch} in the project folder is ${n} behind: your local changes touch files that landed. Pull when ready.`;
+    case 'local_commits':
+      return `${b.branch} in the project folder is ${n} behind and has commits of its own. Pull when ready.`;
+    case 'busy':
+      return `${b.branch} in the project folder is ${n} behind: a merge or rebase is in progress there. Pull when ready.`;
+    case 'other':
+      return `${b.branch} in the project folder is ${n} behind. Pull when ready.`;
+  }
 }

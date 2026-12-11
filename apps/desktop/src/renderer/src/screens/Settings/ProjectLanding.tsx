@@ -134,7 +134,7 @@ export function ProjectLanding({
         <div className="pl-6">
           <Row
             title="And push main"
-            desc="After each merge, push the project folder's branch to its upstream. Only when main is not behind it and holds no commits that are not pushed yet, so your own commits are never published. Never a force-push. A push the remote refuses stops the queue."
+            desc="Land each merge on the remote's main with a plain push, never a force-push. The project folder is not on the way: it fast-forwards when your local changes allow, and your own commits there are never published. A push the remote refuses stops the queue."
           >
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={push} onChange={(v) => void savePush(v)} />}
           </Row>

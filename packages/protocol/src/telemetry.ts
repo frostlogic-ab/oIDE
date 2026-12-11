@@ -736,9 +736,9 @@ export const TELEMETRY_EVENTS = {
   local_landing: def({
     from: 'main',
     question:
-      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does a person revert a merge, how often does the queue hold (why, and with how much Verified work waiting), and how often does it clear a hold on its own (a fast-forward of a main that is only behind, a retry of work skipped for a reason that clears)?',
+      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, how often does the remote move between building the merge and pushing it, how often does the project folder follow a landing and how often does it stay behind (local changes or commits), how often does a person revert a merge, how often does the queue hold (why, and with how much Verified work waiting), and how often does it retry work skipped for a reason that clears?',
     props: z.object({
-      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held', 'fast_forwarded', 'retried']),
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'blocked_uncommitted', 'failed', 'reverted', 'held', 'retried', 'checkout_followed', 'checkout_behind', 'remote_moved']),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
       gated: z.boolean().optional(),
       /** `held` only (once per hold, when it starts): why the project's queue holds. */
