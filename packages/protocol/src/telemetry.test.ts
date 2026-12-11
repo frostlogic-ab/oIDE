@@ -97,6 +97,25 @@ describe('telemetry catalogue', () => {
     expect(validateTelemetryEvent('board_plan_started', { context: '1', source: 'design', images: '0', alongside: '0', design_changes: '0', design_since: 'none' })).toBeNull();
   });
 
+  it('gate_batch takes its outcome and buckets only, from main only: never a title, a path or check output', () => {
+    const ok = { outcome: 'culprit_found', size: '2-5', runs: '2-5', check_ms: '5-15m', held_ms: '10s-1m' };
+    expect(validateTelemetryEvent('gate_batch', { ...ok, project: 'C:\\code\\secret', title: 'Add search', output: 'FAIL src/a.test.ts' })).toEqual({ name: 'gate_batch', props: ok });
+    for (const outcome of ['passed', 'culprit_found', 'base_failing', 'together_only', 'fell_back', 'cancelled']) expect(validateTelemetryEvent('gate_batch', { ...ok, outcome })).not.toBeNull();
+    // The old outcomes and the per-part events are gone: one event per batch.
+    for (const outcome of ['failed', 'main_fails', 'unknown', 'stopped', 'too_few', 'Add search failed']) expect(validateTelemetryEvent('gate_batch', { ...ok, outcome })).toBeNull();
+    expect(validateTelemetryEvent('gate_batch', { ...ok, part: 'part' })).toEqual({ name: 'gate_batch', props: ok });
+    // Counts and times are buckets, never raw numbers or text.
+    expect(validateTelemetryEvent('gate_batch', { ...ok, size: 3 })).toBeNull();
+    expect(validateTelemetryEvent('gate_batch', { ...ok, runs: 'pnpm test' })).toBeNull();
+    expect(validateTelemetryEvent('gate_batch', { ...ok, held_ms: 90_000 })).toBeNull();
+    const { held_ms: _h, ...noHeld } = ok;
+    expect(validateTelemetryEvent('gate_batch', noHeld)).toBeNull();
+    expect(validateTelemetryEvent('gate_batch', ok, 'renderer')).toBeNull();
+    for (const [prop, schema] of Object.entries(TELEMETRY_EVENTS.gate_batch.props.shape)) {
+      expect((schema as { safeParse(v: unknown): { success: boolean } }).safeParse('Add search / C:\\Users\\x').success, `gate_batch.${prop}`).toBe(false);
+    }
+  });
+
   it('artifact_agent_started says how many live conversations of the artifact it started alongside', () => {
     expect(validateTelemetryEvent('artifact_agent_started', { kind: 'board', mode: 'auto', alongside: '1' })).toEqual({ name: 'artifact_agent_started', props: { kind: 'board', mode: 'auto', alongside: '1' } });
     expect(validateTelemetryEvent('artifact_agent_started', { kind: 'board', mode: 'auto' })).toBeNull();

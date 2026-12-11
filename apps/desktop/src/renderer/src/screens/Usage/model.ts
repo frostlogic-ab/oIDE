@@ -1,4 +1,4 @@
-import { LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowLandings, type FlowNumbers, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
+import { LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
 import { flowDuration, formatDuration, formatTokens, plural } from '../../lib/format';
 
 export { flowDuration };
@@ -157,6 +157,13 @@ export function flowTiles(f: FlowNumbers): Fact[] {
   if (f.waitingMs) out.push({ id: 'waiting', label: 'Waiting for you', value: flowDuration(f.waitingMs.median), detail: `median, ready to your feedback or merge · ${plural(f.waitingMs.n, 'wait')}` });
   if (f.gated > 0) out.push({ id: 'yield', label: 'First-pass yield', value: percent(f.firstPass, f.gated), detail: `${f.firstPass} of ${plural(f.gated, 'gated submission')} Verified in round 1` });
   if (f.budgetHits) out.push({ id: 'budget', label: 'Hit their budget', value: String(f.budgetHits), detail: `${plural(f.budgetHits, 'card')} paused over the budget per card (tokens or working time)` });
+  if (f.checkedMs) out.push({ id: 'checked', label: 'Submit to checks done', value: flowDuration(f.checkedMs.median), detail: `median · 90th percentile ${flowDuration(f.checkedMs.p90)} · ${plural(f.checkedMs.n, 'check run')}` });
+  const b = f.gateBatches;
+  if (b) {
+    const per = runsPerSubmission(b);
+    out.push({ id: 'batch-runs', label: 'Check runs per submission', value: per === undefined ? '—' : runsText(per), detail: `${plural(b.runs, 'run')} for ${plural(b.submissions, 'submission')} in ${plural(b.batches, 'gate batch', 'gate batches')}` });
+    if (b.answered) out.push({ id: 'batch-failed', label: 'Gate batches that failed', value: percent(b.failed, b.answered), detail: `${b.failed} of ${plural(b.answered, 'batch', 'batches')} that answered` });
+  }
   if (f.tokensPerMerge) out.push({ id: 'tokens', label: 'Tokens per merged change', value: formatTokens(f.tokensPerMerge.median), detail: `median of ${plural(f.tokensPerMerge.n, 'merge')}` });
   const o = f.outcome;
   if (o.merged + o.discarded + o.closed + o.open > 0) {
@@ -222,6 +229,37 @@ export function setupBars(weeks: UsageFlowWeek[]): Bar[] {
 }
 
 /** A weekly chart is worth drawing with two or more weeks and data in at least one. */
+/**
+ * Check runs per batched submission (gate batches, ADR 0050): every run a batch cost (its hunt for a culprit included) over
+ * the submissions it checked. Below 1, batching saved runs. Undefined: no submission.
+ */
+export function runsPerSubmission(b: FlowGateBatches | undefined): number | undefined {
+  return b && b.submissions > 0 ? b.runs / b.submissions : undefined;
+}
+
+/** "0.6": one decimal. */
+export function runsText(n: number): string {
+  return (Math.round(n * 10) / 10).toFixed(1);
+}
+
+/** Check runs per batched submission per week (a week without gate batches is "No data"). */
+export function batchRunBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    const per = runsPerSubmission(w.gateBatches);
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: per ?? 0, ...(per === undefined ? { missing: true } : {}) };
+  });
+}
+
+/** Gate batches that failed per week, in percent of those that answered (a week without one is "No data"). */
+export function batchFailedBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    const b = w.gateBatches;
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: b?.answered ? Math.round((b.failed / b.answered) * 100) : 0, ...(!b?.answered ? { missing: true } : {}) };
+  });
+}
+
 export function chartable(bars: Bar[]): boolean {
   return bars.length > 1 && bars.some((b) => !b.missing);
 }
@@ -249,11 +287,13 @@ export interface LandingRow {
   parts: Array<{ state: LandingState; label: string; value: string; percent: number }>;
   /** "Queue held: main has local changes 3m, paused 1m". */
   holds?: string;
+  /** "Submit to checks done: median 12m": the project's gate checks, next to its landing time. */
+  checked?: string;
 }
 
 /** Verified → merged per project whose work the landing queue merged in the range. */
 export function landingRows(f: UsageFlow): LandingRow[] {
-  return f.projects.flatMap((p) => (p.landings ? [landingRow(p.projectId ?? 'unknown', p.name, p.landings)] : []));
+  return f.projects.flatMap((p) => (p.landings ? [{ ...landingRow(p.projectId ?? 'unknown', p.name, p.landings), ...(p.checkedMs ? { checked: `Submit to checks done: median ${landingDuration(p.checkedMs.median)}` } : {}) }] : []));
 }
 
 function landingRow(key: string, name: string, l: FlowLandings): LandingRow {
