@@ -58,6 +58,47 @@ describe('Review › Checks oIDE ran', () => {
     expect(screen.getByText(/is still working\. Run the checks once it stops/)).toBeTruthy();
   });
 
+  it('a gate batch: the other members as links, the stacked commit, and whose failure it was (ADR 0050)', async () => {
+    await setupMockApp();
+    const me = useAgents.getState().byId['a-webhook']!;
+    const other = Object.values(useAgents.getState().byId).find((x) => x.id !== me.id)!;
+    const check = (status: 'passed' | 'failed' | 'running') => [{ id: 'tests', name: 'Tests', status }];
+    const done = { state: 'done' as const, trigger: 'submit' as const, startedAt: 1, finishedAt: 2 };
+    const group = () => within(screen.getByRole('group', { name: 'Checked together' }));
+
+    const passed = panel(agentWith({ checksRun: { ...done, checks: check('passed'), batch: { id: 'b1', size: 3, members: [me.id, other.id, 'gone'], sha: '0123456789ab' } } }));
+    expect(await screen.findByText('Passed together with 2 others')).toBeTruthy();
+    expect(within(group().getByRole('list', { name: 'Checked with' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual([other.title, 'An agent no longer on the Wall']);
+    expect(group().getByText('0123456')).toBeTruthy();
+    fireEvent.click(group().getByRole('link', { name: other.title }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: other.id } });
+    passed.unmount();
+
+    // Pinned on this agent: the run below had only its work.
+    const failedBatch = { id: 'b1', members: [me.id, other.id], sha: 'fedcba987654', culprits: [me.id] };
+    const pinned = panel(agentWith({ checksRun: { ...done, checks: check('failed'), failedBatch } }));
+    expect(await screen.findByText('Failed when checked on its own')).toBeTruthy();
+    expect(group().getByText(/^The run of .+ below had only this agent's work on it/)).toBeTruthy();
+    expect(group().getByRole('link', { name: other.title })).toBeTruthy();
+    expect(group().getByText('fedcba9')).toBeTruthy();
+    pinned.unmount();
+
+    // Cleared by the bisection: with whom, and whose failure it was.
+    const cleared = panel(agentWith({ checksRun: { ...done, checks: check('passed'), batch: { id: 'b2', size: 2, members: [me.id, 'gone'], sha: '1111111111' }, failedBatch: { ...failedBatch, culprits: [other.id] } } }));
+    expect(await screen.findByText(`Passed with 1 other; the failure was ${other.title}'s`)).toBeTruthy();
+    cleared.unmount();
+
+    const waiting = panel(agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'batch', waitingUntil: Date.now() + 90_000, checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));
+    expect(await screen.findByText(/^Waiting up to 2 min for more submissions, so oIDE can check them together/)).toBeTruthy();
+    expect(screen.queryByText(/Waiting for a free slot/)).toBeNull();
+    waiting.unmount();
+
+    // A run that was in no batch says nothing about one.
+    panel(agentWith({ checksRun: { ...done, checks: check('failed') } }));
+    await screen.findByRole('list', { name: 'Checks oIDE ran' });
+    expect(screen.queryByRole('group', { name: 'Checked together' })).toBeNull();
+  });
+
   it('says when a run waits for the machine, and when its failures look like the machine', async () => {
     await setupMockApp();
     const waiting = panel(agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'machine', checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));

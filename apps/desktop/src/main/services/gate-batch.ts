@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { samePath } from '@oide/git';
-import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type ChecksRunCheck, type Settings } from '@oide/protocol';
+import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type Settings } from '@oide/protocol';
 import { typicalMs } from './check-failures.js';
-import type { ChecksKv, GateBatcher, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
+import type { ChecksKv, GateBatcher, GateBatchHooks, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
 import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
 import type { LandingCheckOptions, LandingCheckResult } from './landing-checks.js';
 import { baseBranchOf } from './local-landing.js';
@@ -167,7 +167,7 @@ export class GateBatchService implements GateBatcher {
 
   // ------------------------------------------------------------------- run
 
-  async run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>> {
+  async run(projectId: string, members: readonly GateBatchMemberIn[], hooks: GateBatchHooks): Promise<Map<string, GateBatchMemberEnd>> {
     const started = this.now();
     const ends = new Map<string, GateBatchMemberEnd>();
     const alone = (m: GateBatchMemberIn, why: Extract<GateBatchMemberEnd, { end: 'alone' }>['why']) => ends.set(m.agentId, m.signal.aborted ? { end: 'cancelled' } : { end: 'alone', why });
@@ -249,6 +249,9 @@ export class GateBatchService implements GateBatcher {
           })
           .finally(() => (looking = undefined));
       };
+      // Who is in it and on which commit: shown while it runs, and kept when it fails.
+      const group = { id: randomUUID(), members: stacked.map((s) => s.m.agentId.slice(0, 100)), sha };
+      hooks.onGroup?.({ members: group.members });
       const act: Active = { stacked, look };
       this.active.add(act);
       const timer = setInterval(look, this.d.followMs ?? FOLLOW_MS);
@@ -276,7 +279,7 @@ export class GateBatchService implements GateBatcher {
       }
       if (result.state === 'passed') {
         const rows = (result.rows ?? []).slice(0, 20);
-        const batch = { id: randomUUID(), size: stacked.length, members: stacked.map((s) => s.m.agentId.slice(0, 100)), sha };
+        const batch = { ...group, size: stacked.length };
         for (const s of stacked) {
           ends.set(s.m.agentId, {
             end: 'passed',
@@ -292,6 +295,7 @@ export class GateBatchService implements GateBatcher {
         return ended();
       }
       // Failed or no answer: nothing reaches a builder; each member runs alone, where a failure is its own.
+      hooks.onGroup?.({ members: [], ...(result.state === 'failed' ? { finding: group } : {}) });
       for (const s of stacked) alone(s.m, result.state === 'failed' ? 'failed' : 'unknown');
       if (result.state === 'failed') this.noteOutcome(projectId, { size: stacked.length, failed: true });
       this.d.log?.debug('gate batch: did not pass, each runs alone', { project: projectId, size: stacked.length, state: result.state, checks: result.checks });

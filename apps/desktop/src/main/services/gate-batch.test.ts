@@ -350,6 +350,9 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.ownRuns().map((r) => r.where).filter((w, i, a) => a.indexOf(w) === i).sort()).toEqual(['a1', 'a2', 'a3']);
     expect(t.live.get('a2')!.verification?.state).toBe('fixing');
     expect(t.live.get('a1')!.checksRun?.batch).toBeUndefined();
+    // Every member's run remembers the failed batch, and whose failure it was.
+    for (const id of ['a1', 'a2', 'a3']) expect(t.live.get(id)!.checksRun?.failedBatch).toMatchObject({ members: ['a1', 'a2', 'a3'], sha: expect.any(String), culprits: ['a2'] });
+    expect(new Set(['a1', 'a2', 'a3'].map((id) => t.live.get(id)!.checksRun!.failedBatch!.id)).size).toBe(1);
     expect(t.gateBatches.history('p1').map((o) => o.size)).toEqual([3, 1, 1, 1]);
   });
 
@@ -391,6 +394,8 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await t.queued(3);
     release();
     await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
+    // While it runs, each member knows who it is checked with.
+    expect(t.live.get('a1')!.checksRun).toMatchObject({ state: 'running', together: ['a1', 'a2', 'a3'] });
     writeFileSync(join(t.live.get('a2')!.worktreePath!, 'later.txt'), 'a person edited this\n');
     t.gateBatches.noteWorktreeChanged(t.live.get('a2')!.worktreePath!);
     await vi.waitFor(() => expect(t.batchEnds[0]).toEqual({ outcome: 'stopped', size: 3 }), WAIT);
@@ -402,6 +407,21 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(trees.at(-1)).toEqual(['a1', 'a3']);
     await vi.waitFor(() => expect(t.ownRuns().map((r) => r.where)).toContain('a2'), WAIT);
     expect(t.live.get('a1')!.checksRun?.batch?.members).toEqual(['a1', 'a3']);
+    expect(t.live.get('a1')!.checksRun).not.toHaveProperty('together');
+    expect(t.live.get('a1')!.checksRun).not.toHaveProperty('failedBatch');
+  });
+
+  it('a free slot held for more submissions says so on the waiting run, until when; it goes once nothing comes', async () => {
+    const t = await setup({ agents: ['a1', 'a2'] });
+    // a2 is still working, so its submit is likely soon.
+    t.update('a1', { status: 'ready-for-review', review: { agentId: 'a1', summary: 'done', checks: [], submittedAt: Date.now() } } as Partial<AgentSummary>);
+    t.verification.noteSubmitted('a1');
+    t.verification.noteTurnEnded('a1');
+    await vi.waitFor(() => expect(t.live.get('a1')!.checksRun).toMatchObject({ state: 'queued', waiting: 'batch', waitingUntil: expect.any(Number) }), WAIT);
+    expect(t.live.get('a1')!.checksRun!.waitingUntil!).toBeGreaterThan(Date.now());
+    t.update('a2', { status: 'stopped' });
+    await verified(t, ['a1']);
+    expect(t.live.get('a1')!.checksRun).not.toHaveProperty('waitingUntil');
   });
 
   it('with gateBatch 1 the gate runs each submission alone, as before', async () => {

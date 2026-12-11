@@ -46,6 +46,8 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   out sends those members back to the queue to run alone (`alone`), and one that was stopped (a member changed)
  *   sends the others back to be batched again. The gate waits on the same `done` throughout and never sees a batch
  *   failure. A gate run is a `submit` run that says whether to rerun failed checks (the gate always does).
+ *   What people see of it (Wall, Review, the board card) travels on the run: `waiting: 'batch'` while the slot is
+ *   held, `together` while a group is checked, `failedBatch` from a batch's failure until the member's own answer.
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -184,12 +186,27 @@ export type GateBatchMemberEnd =
   /** Its own run was cancelled. */
   | { end: 'cancelled' };
 
+/** The members checked together now (empty: none), and once a batch failed, that batch while its culprit is looked for. */
+export interface GateBatchGroup {
+  members: readonly string[];
+  finding?: { id: string; members: readonly string[]; sha: string };
+}
+
+/** What a running batch tells ChecksService for the people watching. */
+export interface GateBatchHooks {
+  signal: AbortSignal;
+  /** A check's row, for every member of the group being checked. */
+  onRow(index: number, row: ChecksRunCheck): void;
+  /** The group being checked changed: stacked (some left out), or its batch failed and a part of it is checked. */
+  onGroup?(group: GateBatchGroup): void;
+}
+
 /** The gate batch service as ChecksService uses it (gate-batch.ts). */
 export interface GateBatcher {
   /** The plan for the project's next free slot, from its waiting gate runs (none of them run alone already). */
   plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number): GateBatchPlan;
   /** Check these runs together, in the slot ChecksService holds for it. `onRow`: a check's row, for every member. */
-  run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>>;
+  run(projectId: string, members: readonly GateBatchMemberIn[], hooks: GateBatchHooks): Promise<Map<string, GateBatchMemberEnd>>;
   /** A gate run alone ended with an answer: the planner's recent outcomes (size 1). */
   noteOutcome(projectId: string, outcome: { size: number; failed: boolean }): void;
 }
@@ -428,7 +445,7 @@ export class ChecksService {
       const held = e.run.waiting === 'accept';
       if (e.hash === list.hash && held === !list.accepted) continue;
       e.hash = list.hash;
-      const { waiting, ...rest } = e.run;
+      const { waiting, waitingUntil, ...rest } = e.run;
       if (!list.accepted) e.heldSince ??= this.now();
       else if (e.heldSince !== undefined) {
         // The wait for a person is not a wait for the machine: `waitedMs` and the longest CPU wait skip it.
@@ -437,7 +454,7 @@ export class ChecksService {
         released = true;
       }
       const still = list.accepted ? (held ? undefined : waiting) : ('accept' as const);
-      e.run = { ...rest, ...(still ? { waiting: still } : {}), checks: pendingChecks(list.checks) };
+      e.run = { ...rest, ...(still ? { waiting: still } : {}), ...(still === 'batch' && waitingUntil !== undefined ? { waitingUntil } : {}), checks: pendingChecks(list.checks) };
       this.publish(e);
     }
     const first = list.accepted ? undefined : this.queuedOf(projectId)[0];
@@ -659,7 +676,7 @@ export class ChecksService {
       }
       if (this.running >= limit) {
         // Held by the busy limit (the usual one would let it go): it waits for the machine.
-        this.markWaiting(e, this.running < this.maxConcurrent);
+        this.markWaiting(e, this.running < this.maxConcurrent ? 'machine' : undefined);
         qi++;
         continue;
       }
@@ -676,7 +693,7 @@ export class ChecksService {
         }
         // Not known yet (a fresh window): wait one look rather than start on a stale reading.
         if (this.now() - this.lastGatedStart < poll || cpu === undefined || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD)) {
-          this.markWaiting(e, true);
+          this.markWaiting(e, 'machine');
           qi++;
           continue;
         }
@@ -724,6 +741,7 @@ export class ChecksService {
     }
     if ('waitUntil' in plan) {
       this.holdUntil(plan.waitUntil);
+      for (const w of waiting) this.markWaiting(w, 'batch', plan.waitUntil);
       return 'hold';
     }
     if ('alone' in plan) {
@@ -766,7 +784,7 @@ export class ChecksService {
     const now = this.now();
     for (const m of members) {
       m.waitedMs = Math.max(0, now - m.queuedAt);
-      const { waiting: _waiting, ...queued } = m.run;
+      const { waiting: _waiting, waitingUntil: _until, ...queued } = m.run;
       m.run = { ...queued, state: 'running', startedAt: now, waitedMs: m.waitedMs, checks: m.run.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
       this.lastFailingFiles.delete(m.agentId);
       this.publish(m);
@@ -774,6 +792,8 @@ export class ChecksService {
     const ctrl = new AbortController();
     this.batchCtrls.add(ctrl);
     const live = (m: Entry) => this.entries.get(m.agentId) === m && !m.ctrl.signal.aborted;
+    /** Members the rows are about: all of them until the batch says who is in it. */
+    let group: ReadonlySet<string> = new Set(members.map((m) => m.agentId));
     void this.o
       .batches!.run(
         projectId,
@@ -781,7 +801,11 @@ export class ChecksService {
         {
           signal: ctrl.signal,
           onRow: (i, row) => {
-            for (const m of members) if (live(m) && i < m.run.checks.length) this.replaceCheck(m, i, row);
+            for (const m of members) if (live(m) && group.has(m.agentId) && i < m.run.checks.length) this.replaceCheck(m, i, row);
+          },
+          onGroup: (g) => {
+            group = new Set(g.members);
+            for (const m of members) if (live(m)) this.setGroup(m, g);
           },
         },
       )
@@ -824,13 +848,47 @@ export class ChecksService {
         continue;
       }
       if (!end || end.end === 'alone') m.alone = end?.why ?? 'error';
-      const { waiting: _waiting, finishedAt: _f, batch: _b, fingerprint: _fp, ...rest } = m.run;
+      const { waiting: _waiting, waitingUntil: _until, together: _t, finishedAt: _f, batch: _b, fingerprint: _fp, ...rest } = m.run;
       m.run = { ...rest, state: 'queued', checks: rest.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
       this.publish(m);
       back.push(m);
     }
     // Back to the front, oldest first: they waited their turn already.
     this.queue.unshift(...back.map((m) => m.agentId).filter((id) => !this.queue.includes(id)));
+  }
+
+  /** Who a member is checked with now, and the failed batch whose culprit is looked for (shown on the Wall and in Review). */
+  private setGroup(m: Entry, g: GateBatchGroup): void {
+    const { together: _t, ...rest } = m.run;
+    // A part of a failed batch that fails too keeps the batch it came from: one search, one answer per member.
+    const f = !rest.failedBatch && g.finding?.members.includes(m.agentId) ? g.finding : undefined;
+    m.run = {
+      ...rest,
+      ...(g.members.length > 1 && g.members.includes(m.agentId) ? { together: g.members.slice(0, 20) } : {}),
+      ...(f ? { failedBatch: { id: f.id, members: f.members.slice(0, 20), sha: f.sha, culprits: [] } } : {}),
+    };
+    this.publish(m);
+  }
+
+  /**
+   * A run of one member alone failed after its batch did: the failure is that member's. Every member's run says so,
+   * so one that passed names whose failure it was ("the failure was <title>'s").
+   */
+  private pinFailure(e: Entry): void {
+    const f = e.run.failedBatch;
+    if (!f || e.run.batch || e.run.environment || !e.run.checks.some((c) => c.status === 'failed' || c.status === 'timed-out')) return;
+    const add = (run: ChecksRun): ChecksRun | undefined =>
+      run.failedBatch?.id === f.id && !run.failedBatch.culprits.includes(e.agentId) ? { ...run, failedBatch: { ...run.failedBatch, culprits: [...run.failedBatch.culprits, e.agentId].slice(0, 20) } } : undefined;
+    e.run = add(e.run) ?? e.run;
+    for (const id of f.members) {
+      if (id === e.agentId) continue;
+      const other = this.entries.get(id);
+      const run = other?.run ?? this.o.agents.get(id)?.checksRun;
+      const next = run && add(run);
+      if (!next) continue;
+      if (other) other.run = next;
+      this.o.agents.setChecksRun(id, next);
+    }
   }
 
   /** A passed batch's output, in the member's own output folder (`checks.output` and Review read it there). */
@@ -857,11 +915,11 @@ export class ChecksService {
       });
   }
 
-  /** A queued run waits for the machine (`waiting: 'machine'`) or just for a slot. Published on change. */
-  private markWaiting(e: Entry, machine: boolean): void {
-    if ((e.run.waiting === 'machine') === machine) return;
-    const { waiting: _waiting, ...rest } = e.run;
-    e.run = machine ? { ...rest, waiting: 'machine' } : rest;
+  /** A queued run waits for the machine (`machine`), for more submissions until `until` (`batch`), or just for a slot. Published on change. */
+  private markWaiting(e: Entry, why: 'machine' | 'batch' | undefined, until?: number): void {
+    if (e.run.waiting === why && e.run.waitingUntil === until) return;
+    const { waiting: _waiting, waitingUntil: _until, ...rest } = e.run;
+    e.run = { ...rest, ...(why ? { waiting: why } : {}), ...(until !== undefined ? { waitingUntil: until } : {}) };
     this.publish(e);
   }
 
@@ -954,7 +1012,7 @@ export class ChecksService {
       return this.applyList(plan.projectId, plan.list);
     }
     this.lastList.set(agentId, plan.list);
-    const { waiting: _waiting, ...queued } = e.run;
+    const { waiting: _waiting, waitingUntil: _until, ...queued } = e.run;
     e.run = { ...queued, state: 'running', startedAt: this.now(), ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}), checks: pendingChecks(plan.checks) };
     this.lastFailingFiles.delete(agentId);
     this.publish(e);
@@ -1108,9 +1166,10 @@ export class ChecksService {
 
   private finish(e: Entry, cancelled: boolean): void {
     const checks = e.run.checks.map((c) => (c.status === 'pending' || c.status === 'running' ? { ...c, status: 'cancelled' as const } : c));
-    const { waiting: _waiting, ...rest } = e.run;
+    const { waiting: _waiting, waitingUntil: _until, together: _t, ...rest } = e.run;
     e.run = { ...rest, state: cancelled ? 'cancelled' : 'done', finishedAt: this.now(), checks };
     this.entries.delete(e.agentId);
+    if (!cancelled) this.pinFailure(e);
     if (cancelled && e.ended) this.lastEnd.set(e.agentId, e.ended);
     this.publish(e);
     const outcome = cancelled
@@ -1199,7 +1258,8 @@ export class ChecksService {
     // A run left `running` by a quit or a crash: nothing runs it any more.
     if (!e && !this.preparing.has(s.id) && (s.checksRun?.state === 'running' || s.checksRun?.state === 'queued')) {
       const checks = s.checksRun.checks.map((c) => (c.status === 'pending' || c.status === 'running' ? { ...c, status: 'cancelled' as const } : c));
-      this.o.agents.setChecksRun(s.id, { ...s.checksRun, state: 'cancelled', finishedAt: s.checksRun.finishedAt ?? Date.now(), checks });
+      const { waiting: _waiting, waitingUntil: _until, together: _t, ...rest } = s.checksRun;
+      this.o.agents.setChecksRun(s.id, { ...rest, state: 'cancelled', finishedAt: s.checksRun.finishedAt ?? Date.now(), checks });
     }
     // Stopped or failed before its turn ended: no run on submit.
     if (NOT_AFTER.has(s.status)) this.pendingSubmit.delete(s.id);

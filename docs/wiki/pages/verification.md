@@ -1088,7 +1088,7 @@ when stacked.
 
 - **Setting:** `agents.verification.gateBatch[projectId]` (`gateBatchOf`, `gateBatchCap` in
   `packages/protocol/src/settings.ts`): `auto` (cap 6) for every project not listed, or 1..10; 1 turns batching off.
-  No Settings control yet.
+  Settings › Projects › Checks › Check submitted work together ([screen-settings](screen-settings.md)).
 - **Planner:** `planGateBatch` in `apps/desktop/src/main/services/gate-batch-plan.ts`, a pure function (no fs, git,
   timers or clock). Same list hash and base only; the size follows the per-member failure rate estimated from the last
   20 outcomes (under 3 % the cap, under 10 % 4, under 20 % 3, else 1; the ADR shows the expected runs per member); a
@@ -1133,7 +1133,18 @@ when stacked.
   - Telemetry: `gate_batch { outcome, size, check_ms }` ([telemetry](telemetry.md)).
   - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, paths that need a person
     and gate; a fake check command).
-- Later cards bisect a failed batch, reuse a passed batch's answer at landing and show batches in the UI.
+- **What people see.** It travels on `checksRun`, set by `ChecksService` and worded in one place
+  (`packages/protocol/src/gate-batch.ts`):
+  - `waiting: 'batch'` and `waitingUntil` while the planner holds the slot; `together` (the members) while a group is
+    checked, from the batcher's `onGroup` hook once it is stacked; `failedBatch { id, members, sha, culprits }` from the
+    moment a batch fails, kept through the runs that look for the culprit and on the run that answers. A part of a
+    failed batch that fails too keeps the first one's `failedBatch`.
+  - A run of one member alone that fails with `failedBatch` set (and not from load) pins it: that member joins
+    `culprits` on every member's run (`pinFailure`), so one that passed can name whose failure it was.
+  - Shown on the [Wall tile](screen-wall.md), in [Review](screen-review.md#checks-oide-ran), in the
+    [status bar](desktop-shell.md) ("Checks · 3 together · 2 waiting") and as one line per batch on each member's
+    [board card](kanban-boards.md).
+- Later cards bisect a failed batch and reuse a passed batch's answer at landing.
 
 ### State
 

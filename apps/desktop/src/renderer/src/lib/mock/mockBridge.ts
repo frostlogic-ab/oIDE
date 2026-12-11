@@ -25,6 +25,7 @@ import {
   type Scope,
 } from '@oide/protocol';
 import { checksHandlers } from './checks';
+import { applyGateBatchDemo } from './gateBatch';
 import * as fx from './fixtures';
 import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo } from './focus';
 import { libraryHandlers, seedLibrarySettings } from './library';
@@ -47,6 +48,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const wallMode = wallMockMode();
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
   for (const a of seedLiveArtifactConversations(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
+  // `?checks=batch` / `?checks=batch-done`: submissions checked together (gateBatch.ts).
+  if (typeof location !== 'undefined') applyGateBatchDemo(agents, new URLSearchParams(location.search).get('checks'));
   // `?prfix=held`: a-webhook's PR conflicts with main and it is over its budget, so PR auto-fix could not send it the conflicts (Review).
   const webhook = agents.get('a-webhook');
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('prfix') === 'held' && webhook) {

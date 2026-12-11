@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Settings, TIP_IDS, type AccountUsage, type CliInfo, type OideBridge } from '@oide/protocol';
+import { Settings, TIP_IDS, type AccountUsage, type ChecksRun, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
@@ -243,6 +243,21 @@ describe('StatusBar', () => {
     useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty' }] } });
     render(<StatusBar />);
     expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · main has local changes');
+  });
+
+  it('Checks shows only while a gate batch runs: how many together, and how many runs wait (ADR 0050)', () => {
+    const before = useAgents.getState().byId;
+    const [a] = Object.values(before);
+    const run = (checksRun: Partial<ChecksRun>, id: string) => ({ ...a!, id, checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, checks: [], ...checksRun } as ChecksRun });
+    const queued = [run({}, 'q1'), run({}, 'q2')];
+    useAgents.setState({ byId: Object.fromEntries(queued.map((x) => [x.id, x])) });
+    render(<StatusBar />);
+    expect(screen.queryByTestId('gate-batch-status')).toBeNull();
+    const ids = ['g1', 'g2', 'g3'];
+    act(() => useAgents.setState({ byId: Object.fromEntries([...queued, ...ids.map((id) => run({ state: 'running', together: ids }, id))].map((x) => [x.id, x])) }));
+    expect(screen.getByTestId('gate-batch-status').textContent).toBe('Checks · 3 together · 2 waiting');
+    act(() => useAgents.setState({ byId: before }));
+    expect(screen.queryByTestId('gate-batch-status')).toBeNull();
   });
 
   describe('status.autopilot tip', () => {
