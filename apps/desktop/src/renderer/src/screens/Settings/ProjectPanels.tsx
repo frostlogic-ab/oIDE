@@ -19,6 +19,7 @@ import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectKeepBoth } from './ProjectKeepBoth';
 import { ProjectLeftovers } from './ProjectLeftovers';
 import { ProjectLanding } from './ProjectLanding';
+import { ProjectReadyWorktrees } from './ProjectReadyWorktrees';
 import { ProjectDesignRules } from './ProjectDesignRules';
 import { GroupHeading, Rd, inp, outlineBtn } from './ui';
 
@@ -426,6 +427,7 @@ function ProjectPanel({
               <ProjectKeepBoth project={p} settings={settings} />
             </div>
           )}
+          {p.trusted && settings && <ProjectReadyWorktrees project={p} settings={settings} />}
           <div id={settingsAnchorId('leftovers', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
             <ProjectLeftovers project={p} />
           </div>
