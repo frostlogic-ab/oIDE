@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { samePath } from '@oide/git';
 import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type ChecksRunCheck, type Settings } from '@oide/protocol';
-import { failingTestFiles, typicalMs } from './check-failures.js';
+import { failingTestFiles, fastCheckIds, typicalMs } from './check-failures.js';
 import type { ChecksKv, GateBatcher, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
 import { BatchHunt, rankSuspects } from './gate-batch-hunt.js';
 import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
@@ -28,8 +28,8 @@ import { baseBranchOf } from './local-landing.js';
  *   answer: each member runs alone.
  * - Failed: the batch's failed checks run on the target first (`compareMain`, cached per commit). All of them fail there
  *   too: every member ends with main's failure (`main-fails`). A member cancelled or changed meanwhile stops the batch as
- *   it does during the checks (nobody waits for the run on main, whose answer is kept for the next batch). Else a `Hunt` finds the member that broke it
- *   (gate-batch-hunt.ts): its members go back to ChecksService's queue, `plan` gives out the next group to check (one
+ *   it does during the checks (nobody waits for the run on main, whose answer is kept for the next batch).
+ *   Else a `Hunt` finds the member that broke it (gate-batch-hunt.ts): its members go back to ChecksService's queue, `plan` gives out the next group to check (one
  *   slot each) and `waits` holds the others. A group is checked here on its own stacked tree (the same target, the checks
  *   that failed first, not those main fails); one that passes is done, one that gives no answer is tried again later by
  *   the gate (`unanswered`). One member alone is its own ordinary run (`noteRun` says how it ended).
@@ -37,6 +37,9 @@ import { baseBranchOf } from './local-landing.js';
  * - Members that pass on their own and fail only together: a comment on each one's card, and a mark for their work
  *   (`landsAlone`), so local landing does not check them in a batch. Hunts are in memory: after a restart the gates run
  *   their checks again and are batched again.
+ * - Fast checks first (`fastFirst`): a gate run that may join a batch first runs only its fast checks (typical duration
+ *   at most `FAST_CHECK_MS`, check-failures.ts), alone in its own worktree. One that fails there gets its answer from that
+ *   run and never joins a batch; while they run, it counts as coming (the planner may hold a slot for it).
  * Output is untrusted text: it goes to the members' output files only, never to logs or telemetry.
  */
 
@@ -140,7 +143,23 @@ export class GateBatchService implements GateBatcher {
 
   // ------------------------------------------------------------------ plan
 
-  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number): GateBatchPlan {
+  /**
+   * The fast checks this gate run takes alone first (wiki verification.md › Fast checks first), or undefined when it
+   * runs as before: batching off or not supported, a fixer of a failing main, no fast check known, or every check fast
+   * (the run alone would be the whole list).
+   */
+  fastFirst(projectId: string, agentId: string, checkIds: readonly string[]): string[] | undefined {
+    try {
+      if (gateBatchCap(gateBatchOf(this.d.settings(), projectId)) <= 1 || this.supportedBy.get(projectId) === false) return undefined;
+      if (this.d.fixesMain?.(agentId)) return undefined;
+      const fast = fastCheckIds(checkIds, this.d.kv.get<unknown>(TYPICAL_KEY(projectId)));
+      return fast.length && fast.length < checkIds.length ? fast : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number, opts: { coming?: number } = {}): GateBatchPlan {
     const first = waiting[0];
     if (!first) return { idle: true };
     const cap = gateBatchCap(gateBatchOf(this.d.settings(), projectId));
@@ -166,7 +185,8 @@ export class GateBatchService implements GateBatcher {
         ...(this.d.fixesMain?.(w.agentId) ? { neverBatch: 'fixes-main' as const } : {}),
       };
     });
-    const buildersWorking = this.d.agents().filter((a) => a.projectId === projectId && !a.reviewOf && !a.archived && WORKING.has(a.status)).length;
+    // Submissions whose fast checks run alone now join soon too, like builders at work.
+    const buildersWorking = this.d.agents().filter((a) => a.projectId === projectId && !a.reviewOf && !a.archived && WORKING.has(a.status)).length + Math.max(0, opts.coming ?? 0);
     let cardsEligible = 0;
     try {
       cardsEligible = this.d.cardsEligible?.(projectId) ?? 0;

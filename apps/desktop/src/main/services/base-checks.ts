@@ -5,7 +5,7 @@ import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShell
 import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { failingExcerpt, failureOutput, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
 import { CHECK_RUN_ENV, waitForMachine } from './check-run.js';
-import { worktreeSetup, type DefaultInstall } from './default-setup.js';
+import { SETUP_ENV, worktreeSetup, type DefaultInstall } from './default-setup.js';
 
 /**
  * Not caused by this branch (wiki verification.md › Base comparison): when a gate check fails on an
@@ -760,7 +760,7 @@ export class BaseChecksService {
   }
 
   /** One command in the base worktree: its exit, whether it hit its timeout, and the end of its output. */
-  private async runCommand(cwd: string, command: string, timeoutMs: number, signal: AbortSignal): Promise<{ exitCode: number | null; timedOut: boolean; output: string }> {
+  private async runCommand(cwd: string, command: string, timeoutMs: number, signal: AbortSignal, env: Record<string, string> = {}): Promise<{ exitCode: number | null; timedOut: boolean; output: string }> {
     const local = new AbortController();
     let timedOut = false;
     const onAbort = () => local.abort();
@@ -773,7 +773,7 @@ export class BaseChecksService {
     try {
       const r = await this.run(cwd, command, {
         signal: local.signal,
-        env: CHECK_RUN_ENV,
+        env: { ...CHECK_RUN_ENV, ...env },
         onOutput: (chunk) => {
           output += chunk;
           if (output.length > OUTPUT_KEEP * 2) output = output.slice(-OUTPUT_KEEP);
@@ -813,7 +813,7 @@ export class BaseChecksService {
       const hadSetup = !!setup;
       if (setup) {
         await this.waitForMachine(signal);
-        const r = await this.runCommand(dir, setup.command, SETUP_TIMEOUT_MS, signal);
+        const r = await this.runCommand(dir, setup.command, SETUP_TIMEOUT_MS, signal, SETUP_ENV);
         if (r.exitCode !== 0) {
           this.o.log?.debug('base checks: the setup failed on the base', { project: projectId, lockfile: setup.lockfile, exitCode: r.exitCode, timedOut: r.timedOut });
           for (const c of checks) out.set(c.id, { r: 'unknown', why: 'setup' });

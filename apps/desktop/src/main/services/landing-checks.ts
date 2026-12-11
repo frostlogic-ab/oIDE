@@ -7,7 +7,7 @@ import { addDetachedWorktree, baseAnswer, removeDetachedWorktree, safeSegment, S
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree, CheckedTrees, CheckedTreeSource } from './checked-trees.js';
 import { removeReport, runCheckCommand, runCheckFiles, waitForMachine } from './check-run.js';
-import { lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './default-setup.js';
+import { SETUP_ENV, lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './default-setup.js';
 
 /**
  * The checks of a landing batch (ADR 0038 amendment 2026-12-11, Batches; wiki verification.md and git-worktrees.md):
@@ -310,7 +310,7 @@ export class LandingChecksService {
     if (signal.aborted) return 'failed';
     this.setups++;
     this.o.log?.debug('landing checks: preparing the landing worktree', { project: projectId, lockfile: setup.lockfile });
-    const r = await runCheckCommand(this.run, t.dir, setup.command, SETUP_TIMEOUT_MS / 1000, signal);
+    const r = await runCheckCommand(this.run, t.dir, setup.command, SETUP_TIMEOUT_MS / 1000, signal, { env: SETUP_ENV });
     if (r.status !== 'passed') {
       if (!signal.aborted) this.o.log?.debug('landing checks: the setup failed', { project: projectId, lockfile: setup.lockfile, exitCode: r.exitCode, status: r.status });
       return 'failed';

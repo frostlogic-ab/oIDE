@@ -1131,9 +1131,35 @@ when stacked.
     rate from them. A stopped batch, one with no answer, one only main's failure broke, and a part of a failed batch that
     fails (the batch counted already) are not outcomes.
   - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
-  - Telemetry: `gate_batch { outcome, part, size, check_ms }` ([telemetry](telemetry.md)).
+  - Telemetry: `gate_batch { outcome, part, size, check_ms }`, and `checks_run.fast_first` ([telemetry](telemetry.md)).
   - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, base runs, paths that need
     a person and gate; a fake check command).
+- **Fast checks first.** A batch saves most when it rarely fails, and many gate failures are cheap ones (a type error,
+  a lint error, a broken wiki link). So a gate run that may join a batch first runs only its **fast** checks, alone in
+  its own worktree; only work that passes them joins a batch.
+  - **Fast or slow, automatically:** a check is fast when its typical duration (the median of its last passing runs,
+    `checks:typical:<projectId>`, `typicalMs` in `check-failures.ts`) is at most **60 s** (`FAST_CHECK_MS`,
+    `isFastCheck`, `fastCheckIds`). A check with no typical duration yet (fewer than 3 passing runs) is slow. Nothing new
+    in `.oide/checks.json`, so the accepted list hash does not change. For oIDE itself: Typecheck (about 3 s with the
+    turbo cache), Lint and Wiki lint (about 5 s) are fast; Test (about 270 s under load) is slow.
+  - **When:** `GateBatchService.fastFirst` decides once per run, from the list it waits with: batching on (cap above 1)
+    and supported, not a fixer of a failing main, and the list splits into fast and slow checks. No fast check, or
+    every check fast (the run alone would be the whole list), or batching off: nothing changes, one run of the whole
+    list, as before.
+  - **The run alone:** the existing `ChecksService` path with the fast checks only (`checksRun.fastOnly: true`,
+    `checks` holds only them), one slot and the usual machine wait. A project's waiting runs take theirs before a batch
+    is planned, so the planner sees every run that may join; one running counts as coming (the planner may hold a slot
+    for it). A fast check that fails ends the run there and goes through the gate exactly as any failed run: flaky
+    rerun, `environment`, the base comparison, the line alarm and a `check-failure` round with its own output. That
+    submission never joins a batch, and its failure is not in the planner's history (it never reached a batch).
+  - **Passing:** the run goes back to the front of the queue with its rows kept as `checksRun.pre` and the whole list
+    pending, to be batched. **The batch still runs the whole list**: fast checks on the stacked tree are cheap and catch
+    cross-branch breaks (a type one member removes and another uses). A passed batch's members keep `pre` beside the
+    batch's rows, so Review can say "Typecheck, Lint passed alone; Test passed together with 2 others". A member that
+    runs alone after all (left out, a failed batch) runs the whole list and drops `pre`.
+  - Tests: `check-failures.test.ts` (fast or slow), `gate-batch.test.ts` › fast checks first (a fast check failing on
+    a marker file never joins a batch; a break only on the merged tree is caught by the batch; `gateBatch` 1 runs the
+    whole list).
 - <a id="gate-batch-attribution"></a>**Attribution: which member broke a failed batch**
   ([ADR 0050 amendment](../../adr/0050-gate-batches-check-several-submissions-together-on-one.md#amendment-2026-12-11-finding-the-culprit)).
   `GateBatchService` keeps a `Hunt` per failed batch; what to check next is `BatchHunt` (`gate-batch-hunt.ts`, pure).
@@ -1156,8 +1182,8 @@ when stacked.
      (`afterFailedChecks`: base comparison and line alarm as ever). Once a failure is pinned on a member, all members
      nothing is known about are checked together in one run.
   4. **Only together.** Every part of a failing group passes: each member passes the gate, its card gets one comment
-     naming the checks and the others (not when its own run failed another check), and its fingerprint is kept in `gate-batch:apart:<projectId>` so that local landing
-     (`landsAlone`) checks it one at a time while the work stays the same.
+     naming the checks and the others (not when its own run failed another check), and its fingerprint is kept in
+     `gate-batch:apart:<projectId>` so that local landing (`landsAlone`) checks it one at a time while the work stays the same.
   5. **Bound.** At most 2·⌈log2 n⌉ runs (a member's own runs of the search included); then everyone left runs
      alone. Main's run comes on top, unless its answer for that commit is known. One culprit in four takes 2 to 4 runs,
      so at most 5 with main's (the culprit is the second member of the first half).
@@ -1166,8 +1192,8 @@ when stacked.
   - **No answer for a part** (load, a timeout, a failed setup): its members' runs end with `environment` and `batch`, and
     the gate tries again later (`retryLater`, no round). The other members are still judged.
   - A member whose work changed, or whose run was cancelled, leaves the search; the others are checked together, not
-    blamed. So does one edited while it waited, when its own run then passes: that says nothing about the batch. A changed checks list, or batches turned off, ends the search and the members are planned anew. In memory:
-    after a restart the gates run their checks again.
+    blamed. So does one edited while it waited, when its own run then passes: that says nothing about the batch. A
+    changed checks list, or batches turned off, ends the search and the members are planned anew. In memory: after a restart the gates run their checks again.
   - A member's own run is on its branch as it is. If that is behind main and only breaks with newer main, the batch fails
     and the run alone passes: it reads as "only together", and landing's check on the final tree finds it.
   - Tests: `gate-batch-hunt.test.ts` (every culprit set, the bound), `gate-batch.test.ts` (run order, messages, main).

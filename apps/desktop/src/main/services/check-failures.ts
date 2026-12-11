@@ -97,6 +97,27 @@ export function typicalMs(samples: readonly number[] | undefined): number | unde
   return s[Math.floor(s.length / 2)];
 }
 
+/**
+ * Gate batches › Fast checks first (wiki verification.md): a check whose typical duration is at most this is *fast*;
+ * the gate runs those on each submission alone before it may join a batch.
+ */
+export const FAST_CHECK_MS = 60_000;
+
+/** A fast check: its typical duration is known and at most `FAST_CHECK_MS`. One with no typical duration yet is slow. */
+export function isFastCheck(samples: readonly number[] | undefined): boolean {
+  const t = typicalMs(samples);
+  return t !== undefined && t <= FAST_CHECK_MS;
+}
+
+/** The ids of the fast checks among `ids`, in order, from a project's stored samples (`checks:typical:<projectId>`). */
+export function fastCheckIds(ids: readonly string[], typical: unknown): string[] {
+  const stored = typical && typeof typical === 'object' ? (typical as Record<string, unknown>) : {};
+  return ids.filter((id) => {
+    const s = Object.hasOwn(stored, id) ? stored[id] : undefined;
+    return Array.isArray(s) && s.every((n) => typeof n === 'number' && Number.isFinite(n)) && isFastCheck(s as number[]);
+  });
+}
+
 /** Add a passing duration to a check's samples (the newest `TYPICAL_SAMPLES` stay). */
 export function addSample(samples: readonly number[] | undefined, ms: number): number[] {
   return [...(samples ?? []), Math.max(0, Math.round(ms))].slice(-TYPICAL_SAMPLES);

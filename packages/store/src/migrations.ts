@@ -356,4 +356,32 @@ CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NU
 ALTER TABLE flow_events ADD COLUMN landing TEXT;
 `,
   },
+  {
+    version: 13,
+    name: 'flow events: agent setups',
+    // `setup` (an agent's worktree setup ran; `value`: its milliseconds), for Usage › Flow's setup time per week. The
+    // table is rebuilt with its rows, columns (versions 10 and 12 included) and indexes, as in version 11.
+    up: `
+CREATE TABLE flow_events_v13 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT,
+  oide_version TEXT,
+  checks_list TEXT,
+  landing TEXT
+);
+INSERT INTO flow_events_v13 (id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing)
+  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing FROM flow_events;
+DROP TABLE flow_events;
+ALTER TABLE flow_events_v13 RENAME TO flow_events;
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
 ];

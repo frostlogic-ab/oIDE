@@ -56,6 +56,15 @@ export function flowDuration(ms: number): string {
   return `${d < 10 ? Math.round(d * 10) / 10 : Math.round(d)} d`;
 }
 
+/** "40 s", "6 min", "1 h 10 min": how long a setup takes (readiness panel, Usage › Flow). */
+export function setupDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
 /** The board header's flow line: "Last 30 days: 14 shipped · median 5 h from approval to merge". Undefined with nothing shipped. */
 export function boardFlowLine(f: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' }): string | undefined {
   if (f.shipped <= 0) return undefined;
