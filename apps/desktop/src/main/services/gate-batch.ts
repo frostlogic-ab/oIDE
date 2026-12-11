@@ -1,0 +1,339 @@
+import { randomUUID } from 'node:crypto';
+import { samePath } from '@oide/git';
+import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type ChecksRunCheck, type Settings } from '@oide/protocol';
+import { typicalMs } from './check-failures.js';
+import type { ChecksKv, GateBatcher, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
+import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
+import type { LandingCheckOptions, LandingCheckResult } from './landing-checks.js';
+import { baseBranchOf } from './local-landing.js';
+
+/**
+ * Gate batches (ADR 0050, wiki verification.md › Gate batches): several submissions waiting for their gate checks are
+ * checked together, once, on one stacked tree.
+ *
+ * - ChecksService asks `plan` when a gate run is next and a slot is free; the pure planner (`planGateBatch`) decides
+ *   from the project's waiting gate runs, its builders at work, the setting's cap and the recent outcomes kept here
+ *   (`gate-batch:history:<projectId>`, the last 20, runs alone included).
+ * - `run` (in the slot ChecksService holds): members that fix a failing main or whose submission touches paths that
+ *   always need a person (or that the package.json rule flags: `needsPerson`) are left out. The others are stacked
+ *   onto what they land on, oldest submit first (`stack`: GitService.stackForBatch commits leftovers, pins the commit
+ *   and merges it with no checkout); one that conflicts is left out. Fewer than two left: everyone runs alone.
+ * - The checks run once on the last commit, in the project's batch worktree `<userData>/gate-batches/<projectId>`
+ *   (a LandingChecksService with its own folder), every check, with the rules of every gate run.
+ * - While they run, every member is looked at (`followMs`, and at once on a worktree change or a board change): one
+ *   whose worktree changed, that works or stopped, or whose card closed stops the batch. It runs alone next; the
+ *   others are batched again without it. A member's own run cancelled (a person, the agent working, a quit) cancels it.
+ * - Passed: each member's run ends `done` with the batch's rows, its own fingerprint at pin time and `batch`. Failed,
+ *   or no answer: each member runs alone; nothing reaches a builder from a batch.
+ * Output is untrusted text: it goes to the members' output files only, never to logs or telemetry.
+ */
+
+const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+const HISTORY_KEY = (projectId: string) => `gate-batch:history:${projectId}`;
+const TYPICAL_KEY = (projectId: string) => `checks:typical:${projectId}`;
+/** How often members of a running batch are looked at. */
+export const FOLLOW_MS = 10_000;
+
+export type GateBatchOutcome = 'passed' | 'failed' | 'unknown' | 'stopped' | 'too_few';
+
+export interface GateBatchDeps {
+  settings(): Settings;
+  kv: ChecksKv;
+  agent(id: string): AgentSummary | undefined;
+  agents(): AgentSummary[];
+  /** The project's checks list (ChecksService.forProject). */
+  list(projectId: string): Promise<ProjectChecksInfo>;
+  /** The batch's one check run (a LandingChecksService built on `gate-batches`). */
+  check(projectId: string, sha: string, signal: AbortSignal, opts: LandingCheckOptions): Promise<LandingCheckResult>;
+  /** Git can stack with no checkout (GitService.canBatch). */
+  supported(projectId: string): Promise<boolean>;
+  /** What the members land on: the landing target's commit, or the base branch's tip. Undefined: no batch. */
+  target(projectId: string, base: string): Promise<string | undefined>;
+  /** GitService.stackForBatch; `still` false throws. */
+  stack(agentId: string, o: { onto: string; still: () => Promise<boolean> }): Promise<{ ok: true; pinned: string; sha: string } | { ok: false; conflicts: string[] }>;
+  /** The member's worktree fingerprint (GitService.workFingerprint). */
+  fingerprint(agentId: string): Promise<string | undefined>;
+  /** The submission touches paths that always need a person, or the package.json rule flags it (HumanPathsService.verdictFor). */
+  needsPerson(agentId: string): Promise<boolean>;
+  /** A fixer of a failing main (Fix main on its own). */
+  fixesMain?(agentId: string): boolean;
+  /** The card the agent works on sits in a closed column. */
+  cardClosed?(agentId: string): Promise<boolean>;
+  /** Autopilot cards about to start in the project (a later card feeds it; 0 when unset). */
+  cardsEligible?(projectId: string): number;
+  track?(e: { outcome: GateBatchOutcome; size: number; checkMs: number }): void;
+  log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  now?: () => number;
+  followMs?: number;
+}
+
+/** A member stacked into the running batch. */
+interface Stacked {
+  m: GateBatchMemberIn;
+  fp: string | undefined;
+  worktree: string | undefined;
+}
+
+/** A batch being checked: looked at again on a worktree or board change. */
+interface Active {
+  stacked: Stacked[];
+  look(): void;
+}
+
+export class GateBatchService implements GateBatcher {
+  private readonly active = new Set<Active>();
+  private readonly supportedBy = new Map<string, boolean>();
+
+  constructor(private readonly d: GateBatchDeps) {}
+
+  private now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
+  // ------------------------------------------------------------------ plan
+
+  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number): GateBatchPlan {
+    const first = waiting[0];
+    if (!first) return { idle: true };
+    const cap = gateBatchCap(gateBatchOf(this.d.settings(), projectId));
+    // Off: the run next in the queue goes, as before batches.
+    if (cap <= 1 || this.supportedBy.get(projectId) === false) return { alone: first.agentId };
+    const runs: WaitingGateRun[] = waiting.map((w) => {
+      const a = this.d.agent(w.agentId);
+      // No branch name to stack onto: never with others.
+      const base = (a && baseBranchOf(a)) ?? `\0${w.agentId}`;
+      return {
+        agentId: w.agentId,
+        listHash: w.hash,
+        base,
+        submittedAt: a?.review?.submittedAt ?? w.queuedAt,
+        ...(this.d.fixesMain?.(w.agentId) ? { neverBatch: 'fixes-main' as const } : {}),
+      };
+    });
+    const buildersWorking = this.d.agents().filter((a) => a.projectId === projectId && !a.reviewOf && !a.archived && WORKING.has(a.status)).length;
+    let cardsEligible = 0;
+    try {
+      cardsEligible = this.d.cardsEligible?.(projectId) ?? 0;
+    } catch {}
+    return planGateBatch({
+      waiting: runs,
+      buildersWorking,
+      cardsEligible,
+      freeSlots,
+      typicalRunMs: this.typicalRunMs(projectId),
+      recent: this.history(projectId),
+      cap,
+      now: this.now(),
+    });
+  }
+
+  /** The project's typical full run: the sum of its checks' typical durations; undefined when one is unknown. */
+  private typicalRunMs(projectId: string): number | undefined {
+    try {
+      const stored = this.d.kv.get<Record<string, number[]>>(TYPICAL_KEY(projectId));
+      if (!stored || typeof stored !== 'object') return undefined;
+      const all = Object.values(stored).map((s) => (Array.isArray(s) ? typicalMs(s) : undefined));
+      if (!all.length || all.some((t) => t === undefined)) return undefined;
+      return all.reduce<number>((n, t) => n + t!, 0);
+    } catch {
+      return undefined;
+    }
+  }
+
+  // --------------------------------------------------------------- history
+
+  /** The project's last gate check outcomes, newest last (batches and runs alone). */
+  history(projectId: string): GateCheckOutcome[] {
+    try {
+      const h = this.d.kv.get<unknown>(HISTORY_KEY(projectId));
+      if (!Array.isArray(h)) return [];
+      return h.filter((o): o is GateCheckOutcome => !!o && typeof o === 'object' && typeof (o as GateCheckOutcome).size === 'number' && typeof (o as GateCheckOutcome).failed === 'boolean');
+    } catch {
+      return [];
+    }
+  }
+
+  noteOutcome(projectId: string, outcome: { size: number; failed: boolean }): void {
+    try {
+      const next = [...this.history(projectId), { size: Math.max(1, Math.floor(outcome.size)), failed: outcome.failed, at: this.now() }].slice(-RECENT_OUTCOMES);
+      this.d.kv.set(HISTORY_KEY(projectId), next);
+    } catch (err) {
+      this.d.log?.debug('gate batch: outcome not kept', err instanceof Error ? err.name : 'error');
+    }
+  }
+
+  // ------------------------------------------------------------------- run
+
+  async run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>> {
+    const started = this.now();
+    const ends = new Map<string, GateBatchMemberEnd>();
+    const alone = (m: GateBatchMemberIn, why: Extract<GateBatchMemberEnd, { end: 'alone' }>['why']) => ends.set(m.agentId, m.signal.aborted ? { end: 'cancelled' } : { end: 'alone', why });
+    const track = (outcome: GateBatchOutcome, size: number) => {
+      try {
+        this.d.track?.({ outcome, size, checkMs: Math.max(0, this.now() - started) });
+      } catch {}
+    };
+    /** Stops the batch: the quit, a member's own run cancelled, or a member that changed. */
+    const stopper = new AbortController();
+    const stop = AbortSignal.any([hooks.signal, stopper.signal, ...members.map((m) => m.signal)]);
+    const ended = () => {
+      for (const m of members) if (!ends.has(m.agentId)) ends.set(m.agentId, m.signal.aborted || hooks.signal.aborted ? { end: 'cancelled' } : { end: 'again' });
+      return ends;
+    };
+    try {
+      if (!(await this.supported(projectId))) {
+        for (const m of members) alone(m, 'error');
+        track('too_few', members.length);
+        return ends;
+      }
+      const list = await this.d.list(projectId);
+      if (stop.aborted) return ended();
+      const ok: GateBatchMemberIn[] = [];
+      let base: string | undefined;
+      const flags = await Promise.all(members.map((m) => this.d.needsPerson(m.agentId).catch(() => true)));
+      for (const [i, m] of members.entries()) {
+        const a = this.d.agent(m.agentId);
+        const b = a && baseBranchOf(a);
+        if (!a || !b || !list.accepted || !list.checks.length || list.hash !== m.hash) alone(m, 'error');
+        else if (this.d.fixesMain?.(m.agentId)) alone(m, 'fixes-main');
+        else if (flags[i]) alone(m, 'needs-person');
+        else if (base !== undefined && b !== base) ends.set(m.agentId, { end: 'again' });
+        else {
+          base = b;
+          ok.push(m);
+        }
+      }
+      const target = ok.length >= 2 && base ? await this.d.target(projectId, base).catch(() => undefined) : undefined;
+      if (stop.aborted) return ended();
+      const stacked: Stacked[] = [];
+      let sha = target;
+      if (target) {
+        for (const m of ok) {
+          if (stop.aborted) return ended();
+          try {
+            const r = await this.d.stack(m.agentId, { onto: sha!, still: async () => !stop.aborted });
+            if (!r.ok) {
+              this.d.log?.debug('gate batch: left out, it conflicts', { project: projectId, agent: m.agentId, files: r.conflicts.length });
+              alone(m, 'conflicts');
+              continue;
+            }
+            // The member's own worktree as it was pinned: what its gate's answer is about.
+            const fp = (await this.d.fingerprint(m.agentId).catch(() => undefined))?.slice(0, 100);
+            stacked.push({ m, fp, worktree: this.d.agent(m.agentId)?.worktreePath });
+            sha = r.sha;
+          } catch (err) {
+            if (stop.aborted) return ended();
+            this.d.log?.debug('gate batch: could not stack', { project: projectId, agent: m.agentId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+            alone(m, 'error');
+          }
+        }
+      }
+      if (stacked.length < 2 || !sha) {
+        // Fewer than two together: everyone runs alone, as before batches.
+        for (const m of members) if (!ends.has(m.agentId)) alone(m, 'error');
+        track('too_few', members.length);
+        return ends;
+      }
+      if (stop.aborted) return ended();
+
+      const changed = new Set<string>();
+      let looking: Promise<void> | undefined;
+      const look = () => {
+        looking ??= this.follow(stacked)
+          .then((ids) => {
+            for (const id of ids) changed.add(id);
+            if (changed.size) stopper.abort();
+          })
+          .finally(() => (looking = undefined));
+      };
+      const act: Active = { stacked, look };
+      this.active.add(act);
+      const timer = setInterval(look, this.d.followMs ?? FOLLOW_MS);
+      (timer as { unref?: () => void }).unref?.();
+      this.d.log?.debug('gate batch: checking several submissions together', { project: projectId, size: stacked.length, agents: stacked.map((s) => s.m.agentId) });
+      let result: LandingCheckResult;
+      try {
+        result = await this.d.check(projectId, sha, stop, { all: true, onRow: (i, row) => hooks.onRow(i, row) });
+      } finally {
+        clearInterval(timer);
+        this.active.delete(act);
+      }
+      await looking;
+      // Once more at the end: the answer is about the pinned work only.
+      if (!stop.aborted) for (const id of await this.follow(stacked)) changed.add(id);
+      if (stop.aborted || changed.size || result.state === 'cancelled') {
+        for (const s of stacked) {
+          if (s.m.signal.aborted || hooks.signal.aborted) ends.set(s.m.agentId, { end: 'cancelled' });
+          else if (changed.has(s.m.agentId)) ends.set(s.m.agentId, { end: 'alone', why: 'changed' });
+          else ends.set(s.m.agentId, { end: 'again' });
+        }
+        this.d.log?.debug('gate batch: stopped', { project: projectId, size: stacked.length, changed: changed.size });
+        track('stopped', stacked.length);
+        return ended();
+      }
+      if (result.state === 'passed') {
+        const rows = (result.rows ?? []).slice(0, 20);
+        const batch = { id: randomUUID(), size: stacked.length, members: stacked.map((s) => s.m.agentId.slice(0, 100)), sha };
+        for (const s of stacked) {
+          ends.set(s.m.agentId, {
+            end: 'passed',
+            checks: rows.map((r) => r.row),
+            ...(s.fp ? { fingerprint: s.fp } : {}),
+            batch,
+            outputs: rows.map((r) => ({ checkId: r.row.id, output: r.output, ...(r.first ? { first: r.first } : {}) })),
+            list,
+          });
+        }
+        this.noteOutcome(projectId, { size: stacked.length, failed: false });
+        track('passed', stacked.length);
+        return ended();
+      }
+      // Failed or no answer: nothing reaches a builder; each member runs alone, where a failure is its own.
+      for (const s of stacked) alone(s.m, result.state === 'failed' ? 'failed' : 'unknown');
+      if (result.state === 'failed') this.noteOutcome(projectId, { size: stacked.length, failed: true });
+      this.d.log?.debug('gate batch: did not pass, each runs alone', { project: projectId, size: stacked.length, state: result.state, checks: result.checks });
+      track(result.state === 'failed' ? 'failed' : 'unknown', stacked.length);
+      return ended();
+    } catch (err) {
+      this.d.log?.warn('gate batch could not run', err instanceof Error ? err.message.slice(0, 200) : 'error');
+      for (const m of members) if (!ends.has(m.agentId)) alone(m, 'error');
+      return ends;
+    }
+  }
+
+  /** Members that can no longer be checked as they were pinned: changed, working, stopped, gone, or their card closed. */
+  private async follow(stacked: readonly Stacked[]): Promise<string[]> {
+    const out: string[] = [];
+    await Promise.all(
+      stacked.map(async (s) => {
+        const id = s.m.agentId;
+        const a = this.d.agent(id);
+        if (!a || a.archived || WORKING.has(a.status) || a.status === 'stopped') return void out.push(id);
+        const fp = (await this.d.fingerprint(id).catch(() => undefined))?.slice(0, 100);
+        if (fp === undefined || fp !== s.fp) return void out.push(id);
+        if (await (this.d.cardClosed?.(id) ?? Promise.resolve(false)).catch(() => false)) out.push(id);
+      }),
+    );
+    return out;
+  }
+
+  private async supported(projectId: string): Promise<boolean> {
+    const known = this.supportedBy.get(projectId);
+    if (known !== undefined) return known;
+    const ok = await this.d.supported(projectId).catch(() => false);
+    this.supportedBy.set(projectId, ok);
+    return ok;
+  }
+
+  // ------------------------------------------------------------ follow hooks
+
+  /** Files changed in a worktree: a running batch with a member there looks at once. */
+  noteWorktreeChanged(path: string): void {
+    for (const a of this.active) if (a.stacked.some((s) => s.worktree && samePath(s.worktree, path))) a.look();
+  }
+
+  /** A board changed (a member's card may be closed now): running batches look at once. */
+  noteCardsChanged(): void {
+    for (const a of this.active) a.look();
+  }
+}
