@@ -128,6 +128,11 @@ through the gate, so the suite must pass under load.
   it starts inherit, and the two tests that timed out, which built two repositories each, are four. Pinned to 4 CPUs
   beside the soak, those two took 5.1-5.4 s before the priority change and 1.9-2.2 s with it; the soak still ran
   about 500 cycles (531 before). A test that loads the machine on purpose does the same.
+  The lower priority was not enough: the same file timed out beside the soak again (`3adc5fb`, one test 23.8 s, usually
+  about 1 s). Without stored timings Vitest starts files by size, largest first, and these two are nearly the same size,
+  so with 2 workers they almost always ran together. On 4 CPUs or fewer the soak now starts last (`SoakLast` in
+  `vitest.config.ts`): the last files take milliseconds, so it runs alone. Larger machines keep Vitest's order, so a
+  gate run does not end with a minute of only the soak.
 - **A click on a disabled button is lost, and a longer `waitFor` after it does not help.** `fireEvent.click`
   does nothing on a button that is still off while something loads, so wait until it is on before clicking
   (`openPlanBuild` in `Artifacts.test.tsx` waits for Start planning). To check a test for this, delay the
