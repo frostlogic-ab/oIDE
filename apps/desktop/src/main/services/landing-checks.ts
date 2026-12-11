@@ -3,7 +3,7 @@ import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Git, removeTree, runShellCommand } from '@oide/git';
 import type { ChecksRunCheck, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
-import { addDetachedWorktree, baseAnswer, removeDetachedWorktree, safeSegment, SETUP_TIMEOUT_MS } from './base-checks.js';
+import { addDetachedWorktree, baseAnswer, removeDetachedWorktree, safeSegment, SETUP_TIMEOUT_MS, type BaseCheckResult } from './base-checks.js';
 import { filesToRerun } from './check-report.js';
 import { removeReport, runCheckCommand, runCheckFiles, waitForMachine } from './check-run.js';
 import { lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './default-setup.js';
@@ -26,7 +26,9 @@ import { lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './defaul
  *
  * Gate batches (ADR 0050) use a second instance with their own folder (`folder: 'gate-batches'`), no slot of their own
  * (ChecksService already holds one for the batch) and `all`: every check runs, so a failed batch knows each check that
- * failed, and `rows` carry each check's result and output for the members' Review (ChecksService keeps them).
+ * failed, and `rows` carry each check's result and output for the members' Review (ChecksService keeps them). A part of
+ * a failed batch runs the checks that failed before the others (`first`), not those main fails too (`skip`), and stops
+ * at the first failure (`stopAtFailure`).
  */
 export type LandingCheckResult =
   | { state: 'passed'; rows?: LandingCheckRow[] }
@@ -38,6 +40,8 @@ export type LandingCheckResult =
 /** One check of a run, as the gate shows it (`check(…, { all: true })`): its row and its output (untrusted text). */
 export interface LandingCheckRow {
   row: ChecksRunCheck;
+  /** What it says about the tree (`baseAnswer`): `unknown` for load, a timeout or a missing tool. */
+  answer: BaseCheckResult;
   output: { text: string; truncated: boolean };
   /** The first try's output, when its failing test files ran once more (`rerunFiles`). */
   first?: { text: string; truncated: boolean };
@@ -46,6 +50,12 @@ export interface LandingCheckRow {
 export interface LandingCheckOptions {
   /** Run every check instead of stopping at the first that does not pass (gate batches). */
   all?: boolean;
+  /** With `all`: stop at the first check that fails on the code; `rows` then holds the ones that ran. */
+  stopAtFailure?: boolean;
+  /** Ids of the checks to run before the others. */
+  first?: ReadonlySet<string>;
+  /** Ids of checks not to run at all (no row). `passed` then says nothing about them. */
+  skip?: ReadonlySet<string>;
   /** Each check's row as it starts and ends. */
   onRow?: (index: number, row: ChecksRunCheck) => void;
 }
@@ -218,7 +228,9 @@ export class LandingChecksService {
       const rows: LandingCheckRow[] = [];
       const failing: string[] = [];
       const unknown: Array<{ name: string; why: MainUnknownWhy }> = [];
-      for (const [i, c] of list.checks.entries()) {
+      const planned = [...list.checks.entries()].filter(([, c]) => !opts.skip?.has(c.id));
+      const order = [...planned.filter(([, c]) => opts.first?.has(c.id)), ...planned.filter(([, c]) => !opts.first?.has(c.id))];
+      for (const [i, c] of order) {
         opts.onRow?.(i, { id: c.id, name: c.name, status: 'running' });
         const a = await this.runCheck(t.dir, c, setup === 'done', signal);
         if (!a || signal.aborted) return { state: 'cancelled' };
@@ -226,9 +238,11 @@ export class LandingChecksService {
         opts.onRow?.(i, a.row.row);
         if (a.answer.r === 'failing') failing.push(c.name);
         if (a.answer.r === 'unknown') unknown.push({ name: c.name, why: a.answer.why ?? 'error' });
-        if (!opts.all && a.answer.r !== 'passing') break;
+        if (opts.all ? opts.stopAtFailure && a.answer.r === 'failing' : a.answer.r !== 'passing') break;
       }
-      const detail = opts.all ? { rows } : {};
+      // In the list's order, also when some ran first.
+      const at = (r: LandingCheckRow) => list.checks.findIndex((c) => c.id === r.row.id);
+      const detail = opts.all ? { rows: rows.sort((a, b) => at(a) - at(b)) } : {};
       // A check that failed on the code says more than one that gave no answer.
       if (failing.length) return { state: 'failed', checks: failing, ...detail };
       if (unknown.length) return { state: 'unknown', checks: unknown.map((u) => u.name), why: unknown[0]!.why, ...detail };
@@ -296,7 +310,7 @@ export class LandingChecksService {
     const rerunOf = r !== first && files ? { firstTry: { status: 'failed' as const, ...(first.exitCode !== undefined ? { exitCode: first.exitCode } : {}), durationMs: first.durationMs }, rerunFiles: files.slice(0, 10).map((f) => f.slice(0, 300)) } : {};
     const status = r !== first && r.status === 'passed' ? 'flaky' : r.status;
     const row: ChecksRunCheck = { id: c.id, name: c.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), ...rerunOf };
-    return { answer, row: { row, output: { text: r.output, truncated: r.truncated }, ...(r !== first ? { first: { text: first.output, truncated: first.truncated } } : {}) } };
+    return { answer, row: { row, answer: answer.r, output: { text: r.output, truncated: r.truncated }, ...(r !== first ? { first: { text: first.output, truncated: first.truncated } } : {}) } };
   }
 
   private waitForMachine(signal: AbortSignal): Promise<void> {

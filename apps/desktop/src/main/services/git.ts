@@ -20,6 +20,7 @@ import {
   log as gitLog,
   autoStashNote,
   branchSubjects,
+  changedFiles,
   composePr,
   withClosesLine,
   readPrConventions,
@@ -2667,6 +2668,13 @@ export class GitService {
     if (cleanup !== 'never') this.o.store.ui.kv.set(MERGED_KEY(a.id), Date.now());
     await this.o.archiveMerged(a.id, { mergeCommit: sha, deleteWorktree: false });
     if (cleanup === 'right-away') this.removeMergedWorktree(a.id);
+  }
+
+  /** The files the agent's work changes against its base, uncommitted and untracked ones included; empty when git cannot tell. */
+  async changedFilesOf(agentId: string): Promise<string[]> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !a.baseRef || !existsSync(a.worktreePath)) return [];
+    return changedFiles(new Git({ cwd: a.worktreePath }), a.baseRef).catch(() => []);
   }
 
   /** Landing batches need `git merge-tree --write-tree` (git 2.38+). */

@@ -1062,7 +1062,8 @@ export const ChecksRun = z.object({
   /**
    * Set when the gate checked this work together with other submissions (ADR 0050, gate batches): the rows above are
    * the batch's, run once on a tree that stacks every member's pinned commit onto what they land on. `members`: the
-   * agent ids, oldest submit first; `sha`: the stacked commit the checks ran on.
+   * agent ids, oldest submit first; `sha`: the stacked commit the checks ran on. `mainFails`: checks that failed there
+   * and fail on what the members land on too (`sha`, the target), by id: main's failure, not these members'.
    */
   batch: z
     .object({
@@ -1070,6 +1071,7 @@ export const ChecksRun = z.object({
       size: z.number().int().min(2).max(20),
       members: z.array(z.string().max(100)).max(20),
       sha: z.string().max(64),
+      mainFails: z.object({ sha: z.string().max(64), checks: z.array(z.string().max(100)).min(1).max(20) }).optional(),
     })
     .optional(),
 });

@@ -327,16 +327,17 @@ export class BaseChecksService {
   /**
    * Run `checkIds` on the merge-base of the agent's worktree with `baseRef` (each at most once per base
    * commit and check list while the answer holds). Undefined when there is nothing to compare with: an
-   * untrusted project, a list that is not accepted, no merge-base.
+   * untrusted project, a list that is not accepted, no merge-base. `sha` (a failed gate batch, ADR 0050): run them on
+   * that commit of `baseRef` instead of a merge-base; no worktree is read then.
    */
-  async compare(req: { projectId: string; worktree: string; baseRef: string; checkIds: readonly string[] }): Promise<BaseComparison | undefined> {
+  async compare(req: { projectId: string; baseRef: string; checkIds: readonly string[] } & ({ worktree: string; sha?: undefined } | { sha: string })): Promise<BaseComparison | undefined> {
     if (this.ctrl.signal.aborted) return undefined;
     const p = this.o.project(req.projectId);
-    if (!p?.trusted || !existsSync(req.worktree)) return undefined;
+    if (!p?.trusted || (req.sha === undefined && !existsSync(req.worktree))) return undefined;
     const list = await this.o.checks(req.projectId).catch(() => undefined);
     if (!list?.accepted || !list.checks.length) return undefined;
-    const sha = await this.git.mergeBase(req.worktree, req.baseRef).catch(() => undefined);
-    if (!sha) return undefined;
+    const sha = req.sha ?? (await this.git.mergeBase(req.worktree, req.baseRef).catch(() => undefined));
+    if (!sha || !SHA.test(sha)) return undefined;
     const wanted = list.checks.filter((c) => req.checkIds.includes(c.id));
     if (!wanted.length) return undefined;
     const { results } = await this.resultsAt(req.projectId, p.path, sha, list.hash, wanted);

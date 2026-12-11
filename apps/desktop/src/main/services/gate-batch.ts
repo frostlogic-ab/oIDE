@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { samePath } from '@oide/git';
 import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type ChecksRunCheck, type Settings } from '@oide/protocol';
-import { typicalMs } from './check-failures.js';
+import { failingTestFiles, typicalMs } from './check-failures.js';
 import type { ChecksKv, GateBatcher, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
+import { BatchHunt, rankSuspects } from './gate-batch-hunt.js';
 import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
-import type { LandingCheckOptions, LandingCheckResult } from './landing-checks.js';
+import type { LandingCheckOptions, LandingCheckResult, LandingCheckRow } from './landing-checks.js';
 import { baseBranchOf } from './local-landing.js';
 
 /**
@@ -23,18 +24,30 @@ import { baseBranchOf } from './local-landing.js';
  * - While they run, every member is looked at (`followMs`, and at once on a worktree change or a board change): one
  *   whose worktree changed, that works or stopped, or whose card closed stops the batch. It runs alone next; the
  *   others are batched again without it. A member's own run cancelled (a person, the agent working, a quit) cancels it.
- * - Passed: each member's run ends `done` with the batch's rows, its own fingerprint at pin time and `batch`. Failed,
- *   or no answer: each member runs alone; nothing reaches a builder from a batch.
+ * - Passed: each member's run ends `done` with the batch's rows, its own fingerprint at pin time and `batch`. No
+ *   answer: each member runs alone.
+ * - Failed: the batch's failed checks run on the target first (`compareMain`, cached per commit). All of them fail there
+ *   too: every member ends with main's failure (`main-fails`). Else a `Hunt` finds the member that broke it
+ *   (gate-batch-hunt.ts): its members go back to ChecksService's queue, `plan` gives out the next group to check (one
+ *   slot each) and `waits` holds the others. A group is checked here on its own stacked tree (the same target, the checks
+ *   that failed first, not those main fails); one that passes is done, one that gives no answer is tried again later by
+ *   the gate (`unanswered`). One member alone is its own ordinary run (`noteRun` says how it ended).
+ *   Nothing reaches a builder from a run with more than one member on its tree.
+ * - Members that pass on their own and fail only together: a comment on each one's card, and a mark for their work
+ *   (`landsAlone`), so local landing does not check them in a batch. Hunts are in memory: after a restart the gates run
+ *   their checks again and are batched again.
  * Output is untrusted text: it goes to the members' output files only, never to logs or telemetry.
  */
 
 const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 const HISTORY_KEY = (projectId: string) => `gate-batch:history:${projectId}`;
+/** Per project: agent id → the fingerprint of work that fails only together with other work (`landsAlone`). */
+const APART_KEY = (projectId: string) => `gate-batch:apart:${projectId}`;
 const TYPICAL_KEY = (projectId: string) => `checks:typical:${projectId}`;
 /** How often members of a running batch are looked at. */
 export const FOLLOW_MS = 10_000;
 
-export type GateBatchOutcome = 'passed' | 'failed' | 'unknown' | 'stopped' | 'too_few';
+export type GateBatchOutcome = 'passed' | 'failed' | 'main_fails' | 'unknown' | 'stopped' | 'too_few';
 
 export interface GateBatchDeps {
   settings(): Settings;
@@ -64,7 +77,14 @@ export interface GateBatchDeps {
   cardClosed?(agentId: string): Promise<boolean>;
   /** Autopilot cards about to start in the project (a later card feeds it; 0 when unset). */
   cardsEligible?(projectId: string): number;
-  track?(e: { outcome: GateBatchOutcome; size: number; checkMs: number }): void;
+  /** Run `checkIds` on `sha`, the commit the batch was stacked onto (BaseChecksService.compare): the ids that fail there. */
+  compareMain?(projectId: string, baseRef: string, sha: string, checkIds: string[]): Promise<string[] | undefined>;
+  /** The files the member's work changes (GitService.changedFilesOf): whom a failing test file points at. */
+  changedFiles?(agentId: string): Promise<string[]>;
+  /** An oIDE comment on the member's board card. */
+  comment?(agentId: string, text: string): void;
+  /** `part`: a group of a failed batch's members, checked to find which one broke it. */
+  track?(e: { outcome: GateBatchOutcome; part: 'whole' | 'part'; size: number; checkMs: number }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   followMs?: number;
@@ -77,14 +97,36 @@ interface Stacked {
   worktree: string | undefined;
 }
 
+/** A failed batch whose members are checked in smaller groups. */
+interface Hunt {
+  projectId: string;
+  /** The checks list it runs, and the commit every group is stacked onto. */
+  hash: string;
+  target: string;
+  search: BatchHunt;
+  /** Checks (id → name) whose failure is looked for: they pass on the target, or nobody could tell. */
+  checks: Map<string, string>;
+  /** Checks the target fails too: not run again, and their rows from the failed batch. */
+  mainFails: string[];
+  mainRows: LandingCheckRow[];
+  /** Each member's worktree as it was in the failed batch. */
+  fps: Map<string, string | undefined>;
+}
+
 /** A batch being checked: looked at again on a worktree or board change. */
 interface Active {
   stacked: Stacked[];
   look(): void;
 }
 
+/** "a", "a and b", "a, b and c". */
+function words(list: readonly string[]): string {
+  return list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
 export class GateBatchService implements GateBatcher {
   private readonly active = new Set<Active>();
+  private readonly hunts = new Set<Hunt>();
   private readonly supportedBy = new Map<string, boolean>();
 
   constructor(private readonly d: GateBatchDeps) {}
@@ -100,8 +142,16 @@ export class GateBatchService implements GateBatcher {
     if (!first) return { idle: true };
     const cap = gateBatchCap(gateBatchOf(this.d.settings(), projectId));
     // Off: the run next in the queue goes, as before batches.
-    if (cap <= 1 || this.supportedBy.get(projectId) === false) return { alone: first.agentId };
-    const runs: WaitingGateRun[] = waiting.map((w) => {
+    if (cap <= 1 || this.supportedBy.get(projectId) === false) {
+      for (const h of this.hunts) if (h.projectId === projectId) this.hunts.delete(h);
+      return { alone: first.agentId };
+    }
+    // Members of failed batches go first (they waited longest), but for a fixer of a failing main.
+    const step = waiting.some((w) => !this.huntOf(w.agentId) && this.d.fixesMain?.(w.agentId)) ? undefined : this.huntStep(projectId, waiting);
+    if (step) return step;
+    const free = waiting.filter((w) => !this.huntOf(w.agentId));
+    if (!free.length) return { idle: true };
+    const runs: WaitingGateRun[] = free.map((w) => {
       const a = this.d.agent(w.agentId);
       // No branch name to stack onto: never with others.
       const base = (a && baseBranchOf(a)) ?? `\0${w.agentId}`;
@@ -128,6 +178,86 @@ export class GateBatchService implements GateBatcher {
       cap,
       now: this.now(),
     });
+  }
+
+  private huntOf(agentId: string): Hunt | undefined {
+    for (const h of this.hunts) if (h.search.has(agentId)) return h;
+    return undefined;
+  }
+
+  /** The next group of a failed batch of this project whose members all wait in the queue. */
+  private huntStep(projectId: string, waiting: readonly QueuedGateRun[]): GateBatchPlan | undefined {
+    for (const h of [...this.hunts]) {
+      if (h.projectId !== projectId) continue;
+      const here = waiting.filter((w) => h.search.has(w.agentId));
+      if (here.some((w) => w.hash !== h.hash)) {
+        // The checks list changed meanwhile: what failed may not exist any more. Its members are batched anew.
+        this.hunts.delete(h);
+        continue;
+      }
+      if (!here.length) continue;
+      if (h.search.everyoneAlone) return { alone: here[0]!.agentId };
+      const step = h.search.next();
+      if (!step.every((id) => here.some((w) => w.agentId === id))) continue;
+      return step.length > 1 ? { take: step } : { alone: step[0]! };
+    }
+    return undefined;
+  }
+
+  waits(agentId: string, busy: boolean): boolean {
+    const h = this.huntOf(agentId);
+    if (!h || h.search.everyoneAlone) return false;
+    const step = h.search.next();
+    return !step.includes(agentId) || (busy && step.length > 1);
+  }
+
+  /** A member's own run ended: what it says about the failed batch it was in. */
+  noteRun(agentId: string, end: { state: 'passed' | 'failed' | 'environment' | 'cancelled'; failed: string[] }): void {
+    const h = this.huntOf(agentId);
+    if (!h) return;
+    // A check main fails too, or one the batch passed, is not what broke the batch (the gate handles it as ever).
+    const broke = end.state === 'failed' && end.failed.some((id) => h.checks.has(id));
+    this.answered(h, [agentId], end.state === 'cancelled' ? 'left' : end.state === 'environment' ? 'unanswered' : broke ? 'failed' : 'passed');
+  }
+
+  private answered(h: Hunt, ids: readonly string[], answer: Parameters<BatchHunt['answer']>[1]): void {
+    h.search.answer(ids, answer);
+    for (const group of h.search.together.splice(0)) this.failOnlyTogether(h, group);
+    if (!h.search.done) return;
+    if (this.hunts.delete(h)) this.d.log?.debug('gate batch: every member of a failed batch is judged', { project: h.projectId, culprits: h.search.culprits });
+  }
+
+  /** Each of these passes its checks, but not together: said on their cards, and local landing checks them one at a time. */
+  private failOnlyTogether(h: Hunt, group: readonly string[]): void {
+    this.d.log?.debug('gate batch: these submissions fail only together', { project: h.projectId, agents: group });
+    try {
+      const kept = Object.entries(this.apart(h.projectId)).filter(([id]) => this.d.agent(id) && !this.d.agent(id)!.archived);
+      const marks = group.flatMap((id) => (h.fps.get(id) ? [[id, h.fps.get(id)!] as const] : []));
+      this.d.kv.set(APART_KEY(h.projectId), Object.fromEntries([...kept, ...marks]));
+    } catch (err) {
+      this.d.log?.debug('gate batch: mark not kept', err instanceof Error ? err.name : 'error');
+    }
+    const title = (id: string) => `“${(this.d.agent(id)?.title ?? id).replace(/\s+/g, ' ').slice(0, 120)}”`;
+    for (const id of group) {
+      const others = group.filter((o) => o !== id).map(title);
+      try {
+        this.d.comment?.(id, `This work passes its checks, but ${words([...h.checks.values()])} failed when it was checked together with ${words(others)}. oIDE lands it one at a time, not checked together with other work.`);
+      } catch {}
+    }
+  }
+
+  private apart(projectId: string): Record<string, string> {
+    const v = this.d.kv.get<unknown>(APART_KEY(projectId));
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : {};
+  }
+
+  /** This verified work failed its checks only together with other work: local landing checks it one at a time. */
+  landsAlone(a: Pick<AgentSummary, 'id' | 'projectId'>, fingerprint: string): boolean {
+    try {
+      return this.apart(a.projectId)[a.id] === fingerprint;
+    } catch {
+      return false;
+    }
   }
 
   /** The project's typical full run: the sum of its checks' typical durations; undefined when one is unknown. */
@@ -170,10 +300,16 @@ export class GateBatchService implements GateBatcher {
   async run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>> {
     const started = this.now();
     const ends = new Map<string, GateBatchMemberEnd>();
-    const alone = (m: GateBatchMemberIn, why: Extract<GateBatchMemberEnd, { end: 'alone' }>['why']) => ends.set(m.agentId, m.signal.aborted ? { end: 'cancelled' } : { end: 'alone', why });
+    /** A group of a failed batch (`huntStep` gave it out), not a batch of its own. */
+    const first = members[0] && this.huntOf(members[0].agentId);
+    const hunt = first && members.every((m) => first.search.has(m.agentId)) ? first : undefined;
+    const alone = (m: GateBatchMemberIn, why: Extract<GateBatchMemberEnd, { end: 'alone' }>['why']) => {
+      ends.set(m.agentId, m.signal.aborted ? { end: 'cancelled' } : { end: 'alone', why });
+      if (hunt) this.answered(hunt, [m.agentId], 'left');
+    };
     const track = (outcome: GateBatchOutcome, size: number) => {
       try {
-        this.d.track?.({ outcome, size, checkMs: Math.max(0, this.now() - started) });
+        this.d.track?.({ outcome, part: hunt ? 'part' : 'whole', size, checkMs: Math.max(0, this.now() - started) });
       } catch {}
     };
     /** Stops the batch: the quit, a member's own run cancelled, or a member that changed. */
@@ -206,7 +342,7 @@ export class GateBatchService implements GateBatcher {
           ok.push(m);
         }
       }
-      const target = ok.length >= 2 && base ? await this.d.target(projectId, base).catch(() => undefined) : undefined;
+      const target = ok.length >= 2 && base ? (hunt?.target ?? (await this.d.target(projectId, base).catch(() => undefined))) : undefined;
       if (stop.aborted) return ended();
       const stacked: Stacked[] = [];
       let sha = target;
@@ -222,6 +358,11 @@ export class GateBatchService implements GateBatcher {
             }
             // The member's own worktree as it was pinned: what its gate's answer is about.
             const fp = (await this.d.fingerprint(m.agentId).catch(() => undefined))?.slice(0, 100);
+            if (hunt && hunt.fps.get(m.agentId) !== fp) {
+              // No longer the work that was in the failed batch.
+              alone(m, 'changed');
+              continue;
+            }
             stacked.push({ m, fp, worktree: this.d.agent(m.agentId)?.worktreePath });
             sha = r.sha;
           } catch (err) {
@@ -239,6 +380,7 @@ export class GateBatchService implements GateBatcher {
       }
       if (stop.aborted) return ended();
 
+      const onto = target!;
       const changed = new Set<string>();
       let looking: Promise<void> | undefined;
       const look = () => {
@@ -256,7 +398,11 @@ export class GateBatchService implements GateBatcher {
       this.d.log?.debug('gate batch: checking several submissions together', { project: projectId, size: stacked.length, agents: stacked.map((s) => s.m.agentId) });
       let result: LandingCheckResult;
       try {
-        result = await this.d.check(projectId, sha, stop, { all: true, onRow: (i, row) => hooks.onRow(i, row) });
+        result = await this.d.check(projectId, sha, stop, {
+          all: true,
+          ...(hunt ? { stopAtFailure: true, first: new Set(hunt.checks.keys()), skip: new Set(hunt.mainFails) } : {}),
+          onRow: (i, row) => hooks.onRow(i, row),
+        });
       } finally {
         clearInterval(timer);
         this.active.delete(act);
@@ -267,41 +413,102 @@ export class GateBatchService implements GateBatcher {
       if (stop.aborted || changed.size || result.state === 'cancelled') {
         for (const s of stacked) {
           if (s.m.signal.aborted || hooks.signal.aborted) ends.set(s.m.agentId, { end: 'cancelled' });
-          else if (changed.has(s.m.agentId)) ends.set(s.m.agentId, { end: 'alone', why: 'changed' });
+          else if (changed.has(s.m.agentId)) alone(s.m, 'changed');
           else ends.set(s.m.agentId, { end: 'again' });
         }
         this.d.log?.debug('gate batch: stopped', { project: projectId, size: stacked.length, changed: changed.size });
         track('stopped', stacked.length);
         return ended();
       }
+      const ids = stacked.map((s) => s.m.agentId);
+      const batch = { id: randomUUID(), size: stacked.length, members: ids.map((id) => id.slice(0, 100)), sha };
+      const shown = (ran: readonly LandingCheckRow[], mainFails: readonly string[]) => ({
+        // A check that did not run stays `pending` here: ChecksService shows it as cancelled.
+        checks: list.checks.slice(0, 20).map((c): ChecksRunCheck => ran.find((r) => r.row.id === c.id)?.row ?? { id: c.id, name: c.name, status: 'pending' }),
+        outputs: ran.map((r) => ({ checkId: r.row.id, output: r.output, ...(r.first ? { first: r.first } : {}) })),
+        batch: { ...batch, ...(mainFails.length ? { mainFails: { sha: onto, checks: mainFails.slice(0, 20) } } : {}) },
+        list,
+      });
+      const endAll = (end: { end: 'passed' | 'main-fails' } | { end: 'unanswered'; environment: 'timeout' | 'load-errors' }, rows: ReturnType<typeof shown>) => {
+        for (const s of stacked) ends.set(s.m.agentId, { ...end, ...rows, ...(s.fp ? { fingerprint: s.fp } : {}) });
+      };
+      const ran = result.rows ?? [];
       if (result.state === 'passed') {
-        const rows = (result.rows ?? []).slice(0, 20);
-        const batch = { id: randomUUID(), size: stacked.length, members: stacked.map((s) => s.m.agentId.slice(0, 100)), sha };
-        for (const s of stacked) {
-          ends.set(s.m.agentId, {
-            end: 'passed',
-            checks: rows.map((r) => r.row),
-            ...(s.fp ? { fingerprint: s.fp } : {}),
-            batch,
-            outputs: rows.map((r) => ({ checkId: r.row.id, output: r.output, ...(r.first ? { first: r.first } : {}) })),
-            list,
-          });
-        }
+        // What main fails was not run again: those members wait for main, like any work main's failure holds.
+        if (hunt?.mainFails.length) endAll({ end: 'main-fails' }, shown([...ran, ...hunt.mainRows], hunt.mainFails));
+        else endAll({ end: 'passed' }, shown(ran, []));
         this.noteOutcome(projectId, { size: stacked.length, failed: false });
         track('passed', stacked.length);
+        if (hunt) this.answered(hunt, ids, 'passed');
         return ended();
       }
-      // Failed or no answer: nothing reaches a builder; each member runs alone, where a failure is its own.
-      for (const s of stacked) alone(s.m, result.state === 'failed' ? 'failed' : 'unknown');
-      if (result.state === 'failed') this.noteOutcome(projectId, { size: stacked.length, failed: true });
-      this.d.log?.debug('gate batch: did not pass, each runs alone', { project: projectId, size: stacked.length, state: result.state, checks: result.checks });
-      track(result.state === 'failed' ? 'failed' : 'unknown', stacked.length);
+      if (hunt) {
+        if (result.state === 'failed') {
+          // Split again: the members go back to the queue. Not an outcome of its own: the failed batch was counted.
+          for (const r of ran) if (r.answer === 'failing') hunt.checks.set(r.row.id, r.row.name);
+          this.answered(hunt, ids, 'failed');
+          track('failed', stacked.length);
+        } else {
+          // The gate tries these again later, without a round.
+          endAll({ end: 'unanswered', environment: result.why === 'timeout' ? 'timeout' : 'load-errors' }, shown(ran, []));
+          this.answered(hunt, ids, 'unanswered');
+          track('unknown', stacked.length);
+        }
+        return ended();
+      }
+      const failing = ran.filter((r) => r.answer === 'failing').map((r) => r.row.id);
+      if (result.state !== 'failed' || !failing.length) {
+        for (const s of stacked) alone(s.m, 'unknown');
+        this.d.log?.debug('gate batch: no answer, each runs alone', { project: projectId, size: stacked.length, checks: result.checks });
+        track('unknown', stacked.length);
+        return ended();
+      }
+      // Main first: what fails on the target too is nobody's here.
+      const onMain = new Set((await this.onMain(projectId, this.d.agent(ids[0]!)?.baseRef ?? base!, onto, failing, hooks.signal)) ?? []);
+      const mainFails = failing.filter((id) => onMain.has(id));
+      const hunted = ran.filter((r) => r.answer === 'failing' && !onMain.has(r.row.id));
+      if (!hunted.length && !ran.some((r) => r.answer === 'unknown')) {
+        endAll({ end: 'main-fails' }, shown(ran, mainFails));
+        this.d.log?.debug('gate batch: main fails the same checks', { project: projectId, size: stacked.length, checks: mainFails.length });
+        track('main_fails', stacked.length);
+        return ended();
+      }
+      if (!hunted.length) {
+        // Main's failure, and a check that gave no answer: each on its own finds out.
+        for (const s of stacked) alone(s.m, 'unknown');
+        track('unknown', stacked.length);
+        return ended();
+      }
+      const files = [...new Set(hunted.flatMap((r) => [...(r.row.rerunFiles ?? []), ...failingTestFiles(r.output.text)]))];
+      const changes = await Promise.all(ids.map(async (agentId) => ({ agentId, changed: files.length ? ((await this.d.changedFiles?.(agentId).catch(() => [])) ?? []) : [] })));
+      const { order, suspect } = rankSuspects(changes, files);
+      this.hunts.add({
+        projectId,
+        hash: list.hash,
+        target: onto,
+        search: new BatchHunt(order, suspect),
+        checks: new Map(hunted.map((r) => [r.row.id, r.row.name])),
+        mainFails,
+        mainRows: ran.filter((r) => onMain.has(r.row.id)),
+        fps: new Map(stacked.map((s) => [s.m.agentId, s.fp])),
+      });
+      for (const s of stacked) ends.set(s.m.agentId, { end: 'again' });
+      this.noteOutcome(projectId, { size: stacked.length, failed: true });
+      this.d.log?.debug('gate batch: failed, looking for the member that broke it', { project: projectId, size: stacked.length, checks: hunted.map((r) => r.row.name), main: mainFails.length, suspect });
+      track('failed', stacked.length);
       return ended();
     } catch (err) {
       this.d.log?.warn('gate batch could not run', err instanceof Error ? err.message.slice(0, 200) : 'error');
       for (const m of members) if (!ends.has(m.agentId)) alone(m, 'error');
       return ends;
     }
+  }
+
+  /** Which of `checkIds` fail on the target too; undefined when nobody can tell (or oIDE quits). */
+  private async onMain(projectId: string, baseRef: string, sha: string, checkIds: string[], quit: AbortSignal): Promise<string[] | undefined> {
+    if (!this.d.compareMain || quit.aborted) return undefined;
+    const stopped = new Promise<undefined>((r) => quit.addEventListener('abort', () => r(undefined), { once: true }));
+    return Promise.race([this.d.compareMain(projectId, baseRef, sha, checkIds).catch(() => undefined), stopped]);
   }
 
   /** Members that can no longer be checked as they were pinned: changed, working, stopped, gone, or their card closed. */

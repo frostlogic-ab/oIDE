@@ -125,6 +125,17 @@ describe('LocalLandingService: batches (ADR 0038)', { timeout: 360_000 }, () => 
     await t.dispose();
   });
 
+  it('work a gate batch found to fail only together lands one at a time, never in a landing batch', async () => {
+    // a1 and a2 pass alone and fail together; a batch of them would fail here too.
+    const t = await setup({ agents: ['a1', 'a2', 'a3'], batch: 4, landsAlone: ['a1', 'a2'], batchCheck: (files) => !(files.includes('a1') && files.includes('a2')) });
+    t.landing.start();
+    await landedNotice(t, 3);
+    expect(t.batchTrees).toEqual([]);
+    expect(t.batchEnds).toEqual([]);
+    expect(t.merged).toEqual(['a1', 'a2', 'a3']);
+    await t.dispose();
+  });
+
   it('a member’s worktree changes during the check: it is cancelled, nothing lands, and the batch is built again without it', async () => {
     const held = heldCheck();
     const t = await setup({ agents: ['a1', 'a2', 'a3'], batch: 4, batchCheck: held.run });

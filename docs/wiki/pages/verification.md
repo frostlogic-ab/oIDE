@@ -1122,18 +1122,53 @@ when stacked.
     time, and its `<userData>/check-output/<agentId>/` gets the batch's output, so `checks.output` and Review work as
     for a run alone. The gate then goes on exactly as after its own run (`g.checks = 'passed'`, the reviewer or
     Verified).
-  - **Failed, no answer, or load:** nothing reaches any builder. Every member is marked to run alone (on the entry,
-    so for this submission's fingerprint) and goes back to the queue for its own run; only a member whose own run fails
-    gets a `check-failure` round. The gate waits on the same run (`checks.idle`) throughout, so a batch that did not
-    pass is never a round. `verification.ts` needs no change for this.
+  - **No answer, or load:** nothing reaches any builder. Every member is marked to run alone (on the entry, so for this
+    submission's fingerprint) and goes back to the queue for its own run.
+  - **Failed:** see [attribution](#gate-batch-attribution). The gate waits on the same run (`checks.idle`) throughout, so a
+    batch that did not pass is never a round.
   - **History:** the last 20 outcomes per project in local state (`gate-batch:history:<projectId>`, `{ size, failed,
     at }`): batches that passed or failed, and gate runs alone that answered (size 1). The planner reads its failure
-    rate from them. A stopped batch or one with no answer is not an outcome.
+    rate from them. A stopped batch, one with no answer, one only main's failure broke, and a part of a failed batch that
+    fails (the batch counted already) are not outcomes.
   - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
-  - Telemetry: `gate_batch { outcome, size, check_ms }` ([telemetry](telemetry.md)).
-  - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, paths that need a person
-    and gate; a fake check command).
-- Later cards bisect a failed batch, reuse a passed batch's answer at landing and show batches in the UI.
+  - Telemetry: `gate_batch { outcome, part, size, check_ms }` ([telemetry](telemetry.md)).
+  - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, base runs, paths that need
+    a person and gate; a fake check command).
+- <a id="gate-batch-attribution"></a>**Attribution: which member broke a failed batch**
+  ([ADR 0050 amendment](../../adr/0050-gate-batches-check-several-submissions-together-on-one.md#amendment-2026-12-11-finding-the-culprit)).
+  `GateBatchService` keeps a `Hunt` per failed batch; what to check next is `BatchHunt` (`gate-batch-hunt.ts`, pure).
+  **Nothing ever reaches a builder from a run with more than one submission on its tree**: a `check-failure` is built only
+  from a member's own ordinary run in its own worktree. In this order:
+  1. **Main.** The batch's failed checks run on the commit it was stacked onto (`BaseChecksService.compare` with `sha`,
+     cached per commit, in the batch's slot). All fail there too: every member's run ends `done` with the batch's rows and
+     `batch.mainFails { sha, checks }`, and the gate ends it `base-failing` (`afterBatch`): no round, nothing sent, main's
+     hold applies. Only some do: those are not run again, the others are looked for; a group that passes the rest then ends
+     `base-failing`, and the culprit's message names them as main's. Main gave no answer: looked for, like the branch's own.
+  2. **Suspects.** Members are ranked by how many failing test files (`rerunFiles` report, else `failingTestFiles`)
+     their changed files touch (`GitService.changedFilesOf`): the test itself or the source beside it. When exactly one
+     member touches any, it is checked alone first.
+  3. **Halves.** The first half of the group known to fail is checked, stacked on the same commit, the checks that
+     failed first, stopping at the first failure. It passes: its members are `checks: passed` and go on to the reviewer,
+     and the other half is split at once (it must hold the failure; no run is spent on saying so). It fails: that half is
+     split. One member alone is its own run, and when that fails it gets the normal `check-failure` round
+     (`afterFailedChecks`: base comparison and line alarm as ever). Once a failure is pinned on a member, all members
+     nothing is known about are checked together in one run.
+  4. **Only together.** Every part of a failing group passes: each member passes the gate, its card gets one comment
+     naming the others, and its fingerprint is kept in `gate-batch:apart:<projectId>` so that local landing
+     (`landsAlone`) checks it one at a time while the work stays the same.
+  5. **Bound.** At most 2·⌈log2 n⌉ runs (a member's own runs of the search included, main's not); then everyone left
+     runs alone. One culprit in four takes 2 to 4 runs.
+  - Each step is a run of its own in `ChecksService`'s queue: the members go back to its front, `plan` gives out the next
+    group before any new batch (a fixer of a failing main still goes first), and `waits` holds the others of the hunt.
+  - **No answer for a part** (load, a timeout, a failed setup): its members' runs end with `environment` and `batch`, and
+    the gate tries again later (`retryLater`, no round). The other members are still judged.
+  - A member whose work changed, or whose run was cancelled, leaves the search; the others are checked together, not
+    blamed. A changed checks list, or batches turned off, ends the search and the members are planned anew. In memory:
+    after a restart the gates run their checks again.
+  - A member's own run is on its branch as it is. If that is behind main and only breaks with newer main, the batch fails
+    and the run alone passes: it reads as "only together", and landing's check on the final tree finds it.
+  - Tests: `gate-batch-hunt.test.ts` (every culprit set, the bound), `gate-batch.test.ts` (run order, messages, main).
+- Later cards reuse a passed batch's answer at landing and show batches in the UI.
 
 ### State
 
@@ -1652,7 +1687,7 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
 - <a id="landing-batches"></a>**Batches** (2026-12-11, [ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-11-batches)).
   With two or more candidates, one run of the checks covers up to N of them. `LocalLandingService.startBatch` takes the
   candidates oldest first: not a fixer of a failing main, not skipped or blocked, not marked `oneByOne` for this
-  fingerprint, still exactly the verified fingerprint, and nothing `mayLand` refuses (needs a person, card closed,
+  fingerprint, not found by a [gate batch](#gate-batch-attribution) to fail only together with other work (`landsAlone`), still exactly the verified fingerprint, and nothing `mayLand` refuses (needs a person, card closed,
   pushed elsewhere). `GitService.stackForBatch` merges each onto the one before with no checkout
   ([git-worktrees](git-worktrees.md)); one that conflicts is left out (`oneByOne`). Fewer than two left, or git older
   than 2.38: one at a time.

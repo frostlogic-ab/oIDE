@@ -128,3 +128,24 @@ recent outcomes, the cap and the time. It does no I/O: no fs, git, timers or clo
 - Telemetry: none in this card (the planner is not wired in). The card that runs batches adds a bucketed
   `gate_batch { outcome, size, check_ms }`, like `local_landing_batch`, and `agents.verification.gateBatch` to the
   allow-listed setting keys once Settings can change it.
+
+## Amendment 2026-12-11: finding the culprit
+A failed batch no longer makes every member run alone. The search for what broke it
+([verification.md](../wiki/pages/verification.md#gate-batch-attribution)) goes: the failed checks on the target first;
+the one member whose changes touch the failing test files; halves, down to one member; everyone left alone past
+2·⌈log2 n⌉ runs.
+
+- **A member alone is its own ordinary run, in its own worktree**, not a stack of one. The message to a builder, the base
+  comparison and the line alarm then work unchanged, and "pinned on that member alone" holds by construction: the gate
+  refuses to send anything from a run that has `batch`.
+- **A half that passes clears the other half of needing a run of its own**, and **a pinned culprit explains the failure**:
+  everyone not yet judged is then checked together once. One culprit in n costs about log2 n + 2 runs at most. A second
+  culprit shows when that run fails, and the search goes on.
+- **All checks run on a half** (those that failed first, stopping at a failure), not only the failed ones, so "checks
+  passed" keeps its meaning above: every check, on one tree. Checks main fails too are the exception: they are not run
+  again, and a member that passes the rest ends `base-failing`.
+- **Work that fails only together passes the gate.** Nobody's work is wrong alone, and landing checks the final tree:
+  the second one to land meets the first there. A landing batch with both would fail for certain, so they land one at a
+  time while their work stays the same. A flaky check can look like this too; the cost is one landing check each.
+- The search lives in memory. A restart runs the gates' checks again, as it does for any running gate.
+- Telemetry: `gate_batch` gains `part` (whole or part) and the outcome `main_fails`.
