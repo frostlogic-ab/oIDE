@@ -224,7 +224,10 @@ describe('ChecksService: lists and acceptance', () => {
     expect((await s.svc.forProject('p1')).setupTypical).toBeUndefined();
     const kv = { get: (k: string) => s.kv.get(k), set: (k: string, v: unknown) => void s.kv.set(k, v) };
     for (const [i, min] of [5, 6, 9].entries()) recordSetup(kv, 'p1', { ms: min * 60_000, how: 'fresh', at: i });
-    expect((await s.svc.forProject('p1')).setupTypical).toEqual({ ms: 6 * 60_000, n: 3 });
+    // Warm worktrees are on by default (WORKTREE_POOL_DEFAULT); 0 for the project turns them off.
+    expect((await s.svc.forProject('p1')).setupTypical).toEqual({ ms: 6 * 60_000, n: 3, warm: true });
+    s.settings.agents.worktrees.pool = { p1: 0 };
+    expect((await s.svc.forProject('p1')).setupTypical).toEqual({ ms: 6 * 60_000, n: 3, warm: false });
     const untrusted = setup({ trusted: false });
     for (const [i, min] of [5, 6, 9].entries()) recordSetup({ get: (k) => untrusted.kv.get(k), set: (k, v) => void untrusted.kv.set(k, v) }, 'p1', { ms: min * 60_000, how: 'fresh', at: i });
     expect((await untrusted.svc.forProject('p1')).setupTypical).toBeUndefined();

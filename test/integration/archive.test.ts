@@ -43,7 +43,10 @@ async function project(h: Harness, flags: string, patch: Record<string, unknown>
   dirs.push(repo);
   await h.call('settings.update', { patch: { claude: { extraFlags: flags }, ...patch } });
   h.allowOpen(repo);
-  return { repo, project: (await h.call('projects.open', { path: repo }))! };
+  const opened = (await h.call('projects.open', { path: repo }))!;
+  // No warm worktrees (warm-worktrees.test.ts covers those): a finished agent's worktree is deleted.
+  await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [opened.id]: 0 } } } } });
+  return { repo, project: opened };
 }
 
 describe('archived agents (main services, fake-claude)', () => {

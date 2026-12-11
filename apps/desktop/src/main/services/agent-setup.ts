@@ -28,7 +28,10 @@ export interface AgentSetupInput {
   /** Called once, just before a command runs, with what it is (for the tile's status line). */
   onStart?: (label?: string) => void;
   onOutput?: (line: string) => void;
-  /** How the worktree got here (setup-times.ts): a new one unless the caller says otherwise. */
+  /**
+   * How the worktree got here, for setup-times.ts: `fresh` unless the caller says otherwise; `reused`, a finished
+   * agent's worktree with its dependencies still in place (worktree-pool.ts); `prewarmed`, one prepared ahead.
+   */
   how?: AgentSetupHow;
 }
 
@@ -63,7 +66,7 @@ export async function agentSetupCommand(deps: AgentSetupDeps, input: Pick<AgentS
 export async function runAgentSetup(deps: AgentSetupDeps, input: AgentSetupInput): Promise<AgentSetupResult> {
   const setup = await agentSetupCommand(deps, input);
   if (!setup) return { ok: true };
-  input.onStart?.(setup.label);
+  input.onStart?.(input.how === 'reused' ? 'updating dependencies (reused worktree)' : setup.label);
   let buf = '';
   let tail = '';
   const now = deps.now ?? Date.now;

@@ -500,6 +500,10 @@ oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree
 - What a check command calls (a `package.json` script, a `Makefile`) comes from the worktree, so an
   agent's own changes can run when the checks do. That is what a check measures, and the diff is what
   the person reviews; the command line itself cannot be changed by the agent.
+- A builder may start in a finished builder's worktree ([warm worktrees](git-worktrees.md#warm-worktrees)), trusted
+  projects only. Files git ignores carry over, never what belongs to the agent before it: the permissions allowed to
+  it (`.claude/settings.local.json`), other ignored agent CLI files, its attachments. oIDE's own check worktrees never
+  enter that pool.
 
 ## Auto-merge through the forge
 

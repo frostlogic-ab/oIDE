@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
-import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
+import { countBucket, worktreePoolOf, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
@@ -286,8 +286,9 @@ export class ChecksService {
     const hash = checksHash(checks);
     const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
     const setup = p.trusted ? await this.setupInfo(p.path, eff) : undefined;
-    // How long an agent's setup typically takes here (setup-times.ts); `warm` stays absent while oIDE prepares no warm worktrees.
-    const setupTypical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
+    // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
+    const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
+    const setupTypical = typical ? { ...typical, warm: worktreePoolOf(this.o.settings.get(), p.id) > 0 } : undefined;
     return {
       checks,
       trusted: p.trusted,

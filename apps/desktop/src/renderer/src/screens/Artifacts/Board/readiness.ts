@@ -280,13 +280,14 @@ const SLOW_SETUP_MS = 60_000;
 
 /**
  * How long an agent's setup typically takes here (`checks.forProject` › `setupTypical`, the median of the project's last
- * 5): "Setup takes about 6 min per agent", and, at a minute or more with warm worktrees off, the hint to turn them on.
+ * 5): "Setup takes about 6 min per agent", and, at a minute or more with warm worktrees off (`warm: false`, or an older
+ * main that does not say), the hint to turn them on.
  */
 function setupTime(checks: ChecksInfo): { line: string; hint?: string } | undefined {
   const t = checks.setupTypical;
   if (!t) return undefined;
   const line = `Setup takes about ${setupDuration(t.ms)} per agent.`;
-  return t.warm || t.ms < SLOW_SETUP_MS ? { line } : { line, hint: 'Warm worktrees would prepare the next worktree before an agent starts, so it skips most of that wait.' };
+  return t.warm || t.ms < SLOW_SETUP_MS ? { line } : { line, hint: 'Warm worktrees are off: keeping finished worktrees ready (Settings › Projects) lets the next agent skip most of that wait.' };
 }
 
 /**

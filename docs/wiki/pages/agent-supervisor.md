@@ -86,7 +86,7 @@ await sup.shutdown()
 
 Injected interfaces (`ports.ts`):
 
-- `WorktreeProvider { create({agentId, slug, spec}) → {path, branch?, baseRef?}; runSetup?(…) → {ok, output?}; remove?(…) }` (packages/git).
+- `WorktreeProvider { create({agentId, slug, spec}) → {path, branch?, baseRef?}; runSetup?(…) → {ok, output?}; remove?(…) }` (packages/git). `remove` answers `'recycled'` when the folder stays for another agent: `archive` then clears `worktreePath`.
 - `EventSink { append(event, raw?); appendRaw?(agentId, line); saveSummary?(summary, spec); removeAgent?(id) }` (packages/store).
 - `SettingsProvider { get(); cli(); techniques?(projectId); project?(projectId) → {path, trusted, rules}; extensionTools?(spec); extraMcpServers?(spec); customModel?(id); addAllowRule?(projectId, rule); resolveArtifact? }`.
 - `SecretProvider { customModelKey(id) }` (keychain; never Claude credentials).
@@ -137,7 +137,12 @@ Injected interfaces (`ports.ts`):
   status detail `Setup: running .oide/setup` or `Setup: installing dependencies (<lockfile>)`, and a
   failure ends the launch with `Setup failed: <output tail>` and status `error`. Nothing runs for an
   untrusted project, a reviewer (`reviewOf`), `project-folder` or `artifact-folder` agents, or a
-  worktree path that is the user's own checkout.
+  worktree path that is the user's own checkout. In a finished agent's worktree
+  ([warm worktrees](git-worktrees.md#warm-worktrees)) the same command runs, every time, and the detail is
+  `Setup: updating dependencies (reused worktree)`. When it fails there, the provider answers
+  `retryIn` with a fresh worktree: the agent moves to it (path, branch and base on its summary), the setup runs once
+  more and the reused worktree is deleted; a failure in the fresh one ends the launch as above. How the setup ended is
+  noted per agent: a worktree whose setup failed or was cut short is never reused.
 - `OIDE_SETUP=1`: every setup command oIDE runs gets it in its environment (`SETUP_ENV` in `default-setup.ts`):
   an agent's setup, the base-check, landing and gate-batch worktrees' setups (with `OIDE_CHECK_RUN=1` beside it), and
   pre-warming. A project's install scripts can use it to skip optional heavy steps in oIDE's worktrees, the way they

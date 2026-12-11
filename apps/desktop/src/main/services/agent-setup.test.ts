@@ -55,6 +55,15 @@ describe('runAgentSetup (what prepares a new agent worktree)', () => {
     expect(h.started).toEqual(['running .oide/setup']);
   });
 
+  it("a finished agent's worktree: the same setup runs, and its label says the dependencies are updated", async () => {
+    for (const setup of [undefined, 'make deps']) {
+      const h = harness({ files: ['pnpm-lock.yaml'], ...(setup ? { setup } : {}) });
+      await runAgentSetup(h.deps, { ...h.input(), how: 'reused' });
+      expect(h.runs.map((r) => r.command)).toEqual([setup ?? 'pnpm install --frozen-lockfile --prefer-offline']);
+      expect(h.started).toEqual(['updating dependencies (reused worktree)']);
+    }
+  });
+
   it('other lockfiles get their own frozen install', async () => {
     const h = harness({ files: ['package-lock.json'] });
     await runAgentSetup(h.deps, h.input());

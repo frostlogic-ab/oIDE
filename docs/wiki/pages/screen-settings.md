@@ -77,7 +77,10 @@ setting looks like it belongs to the neighbouring project.
   close (a toast says to save or discard first); Collapse all leaves it open too.
 - **Body**, collapsed by default: groups **Checks**, **Landing** (How work lands, with forge auto-merge or And
   push main under the option they belong to; Resolve conflicts where both sides only added lines: `agents.landing.keepBoth[projectId]`,
-  on by default, [git-worktrees](git-worktrees.md)) and **Branches and worktrees** (an untrusted project keeps
+  on by default, [git-worktrees](git-worktrees.md)) and **Branches and worktrees** (**Keep up to N ready worktrees**:
+  `agents.worktrees.pool[projectId]`, 0 to 8, 2 by default, trusted projects only, `ProjectReadyWorktrees.tsx`, with a
+  line on when a merged agent's worktree is ready under the current Clean up worktrees choice,
+  [warm worktrees](git-worktrees.md#warm-worktrees); an untrusted project keeps
   the keep-both switch here, since main does not gate it on trust). Long descriptions are one line, with the full text
   behind an info button (`InfoTip` in `ui.tsx`, the shared `Tooltip`, keyboard-reachable). Settings that
   depend on a switch (Merge method, Merge even without required checks, Hold while main is red, And push
@@ -104,6 +107,7 @@ longer knows", or "N uncommitted files" in amber), agent ("On the Wall", "Archiv
 commit (relative, full date on hover), merged ("Merged into main", "Merged (PR #N)" for a squash-merged PR
 whose head is the branch tip, or "N commits not merged" in amber), size (each folder measured after the list
 shows, one at a time, never following links; "> …" when the walk stopped at 300,000 entries). Oldest first.
+[Ready worktrees](git-worktrees.md#warm-worktrees) have no row; the summary line counts them.
 
 Rows that **cannot be deleted here** show why instead of buttons: *Agent on the Wall* (any status; remove the
 agent instead), *PR #N open* (a link to the PR), *Pushed; PR not checked* (gh missing, signed out or failing
