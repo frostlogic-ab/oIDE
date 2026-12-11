@@ -76,7 +76,8 @@ the server**, the same engine as the desktop's hidden window.
 - **A fresh browser per export, driven over a pipe.** `--headless --remote-debugging-pipe` (never a
   debugging port another local process could reach), a new temporary profile deleted afterwards, an
   allow-listed environment, downloads and permission prompts denied. A small DevTools-protocol client
-  over fds 3 and 4 (`CdpPipe`). One export at a time; 30 seconds overall.
+  over fds 3 and 4 (`CdpPipe`). One export at a time; 30 seconds overall
+  (since 2026-12-11: 60 seconds for Chromium to start, then 30 for the design).
 - **The design never touches the network.** The page opens on `https://design.oide.invalid/<page>`;
   every request to that origin is answered in-process with what `oide-artifact://<id>/…` answers
   (`resolveArtifactRequest`) and the artifact's own CSP (`cspFor(id)`, `sandbox allow-scripts`), so
