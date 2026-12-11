@@ -623,6 +623,10 @@ export class ChecksService {
    * `rerunFailed`: the verification gate's runs (when Settings › Agents allows it) run a failed check once more.
    */
   async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean } = {}): Promise<void> {
+    // A cancelled run that has not ended yet (the gate batch it was in stops first, which takes git work): the new run
+    // waits for it instead of being refused, so a quick submit after a person's message is checked, not `checks-missing`.
+    const ending = this.entries.get(agentId);
+    if (ending?.ctrl.signal.aborted) await ending.done;
     if (this.disposed) throw new IpcError('oIDE is quitting', 'unavailable');
     if (this.entries.has(agentId) || this.preparing.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
     this.preparing.add(agentId);
