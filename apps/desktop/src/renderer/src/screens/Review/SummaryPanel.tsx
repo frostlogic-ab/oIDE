@@ -6,6 +6,7 @@ import { targetName, useMergePrediction, useMergePredictions } from '../../store
 import { navigate, useRouter } from '../../stores/router';
 import { isVerifying, useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
+import { useLandingBatchLine } from '../../stores/landing';
 import { useSettings } from '../../stores/settings';
 import { hasPendingForPr, useGit, useProjectGit } from '../SourceControl/gitStore';
 import { localChangesLabel, shortBranch, syncView } from '../SourceControl/model';
@@ -443,7 +444,8 @@ export function landingNoteText(mode: LandingMode, agent: Pick<AgentSummary, 've
 function LandingNote({ agent, base }: { agent: AgentSummary; base: string }) {
   const mode = useSettings((s) => (s.settings ? landingModeOf(s.settings, agent.projectId) : 'manual'));
   const hold = useLandingHold(agent.projectId);
-  const text = landingNoteText(mode, agent, base);
+  const together = useLandingBatchLine(agent);
+  const text = mode === 'merge_main' && together ? together : landingNoteText(mode, agent, base);
   if (!text) return null;
   // Queued behind a hold of the project's merge queue: why it waits, not a bare "will merge".
   if (mode === 'merge_main' && hold?.queued.includes(agent.id)) {

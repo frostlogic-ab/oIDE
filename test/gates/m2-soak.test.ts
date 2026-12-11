@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { constants, setPriority } from 'node:os';
 import { basename, join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
@@ -143,6 +144,9 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
     `runs ${Math.round(SOAK_MS / 1000)} s of cycles without leaks or lost events`,
     { timeout: SOAK_MS + 180_000 },
     async () => {
+      // This worker and every CLI it starts (children inherit it) give way to the test files running beside
+      // them: on a 4-CPU CI runner the soak made git tests in the other worker up to 10x slower, past their limit.
+      setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
       const baseHandles = handleCounts();
       const baseProcess = processListeners();
       const recDir = tempDir('oide-soak-rec-');

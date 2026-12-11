@@ -6,6 +6,7 @@ import { useShortcutLabel } from '../../../lib/useKeymap';
 import { INTERRUPTED_PERMISSION_NOTE, isVerifying } from '../../../stores/agents';
 import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
+import { useLandingBatchLine } from '../../../stores/landing';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
@@ -108,7 +109,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
       return (
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
           <span className={verifying || agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
-          {verifying ? <VerificationLine v={verifying} run={agent.checksRun} /> : agent.checksRun && <ChecksLine run={agent.checksRun} />}
+          {verifying ? <VerificationLine v={verifying} run={agent.checksRun} /> : <LandingOrChecksLine agent={agent} />}
           <span className="flex items-center gap-2 min-w-0 text-[11.5px]">
             {agent.diff && <DiffStat mono files={agent.diff.files} additions={agent.diff.additions} deletions={agent.diff.deletions} className="text-ink-3 shrink-0" />}
             {!!agent.review?.evidence?.length && <span className="text-ink-3 shrink-0">{screenshotsLabel(agent.review.evidence.length)}</span>}
@@ -173,6 +174,20 @@ function VerificationLine({ v, run }: { v: AgentVerification; run: ChecksRun | u
           {s.name}: <span className={STEP_TONE[s.tone]}>{s.text}</span>
         </span>
       ))}
+    </span>
+  );
+}
+
+/**
+ * "Landing: being checked with main and 2 others" while the merge queue checks this work together with others (ADR
+ * 0038, Batches), in place of the checks oIDE ran before.
+ */
+function LandingOrChecksLine({ agent }: { agent: AgentSummary }) {
+  const line = useLandingBatchLine(agent);
+  if (!line) return agent.checksRun ? <ChecksLine run={agent.checksRun} /> : null;
+  return (
+    <span className="truncate text-[11.5px] text-ink-2" title={line} data-testid="landing-batch">
+      {line}
     </span>
   );
 }

@@ -3,6 +3,7 @@ import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionM
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
+import { LOCAL_LANDING_BATCH_MAX } from './local-landing.js';
 import { AutopilotPick, AutopilotPool } from './autopilot-pool.js';
 import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js';
 
@@ -445,6 +446,12 @@ export const Settings = z.object({
          */
         localMerge: z.record(Id, LocalMergeProject).default({}),
         /**
+         * "Merge into main"'s "Check up to N Verified changes together", per project id (ADR 0038 amendment
+         * 2026-12-11, Batches; `landingBatchOf`): 1 is one at a time; `LANDING_BATCH_DEFAULT` for every project not
+         * listed. Local settings only: never read from `.oide/` or a board.
+         */
+        batch: z.record(Id, z.number().int().min(1).max(LOCAL_LANDING_BATCH_MAX)).default({}),
+        /**
          * Settings › Projects › Resolve conflicts where both sides only added lines, per project id (ADR 0038
          * amendment 2026-12-02): when keeping a branch current or local landing merges main in and every
          * conflicted hunk is add/add, oIDE keeps both sides and runs the gate, with no agent turn. On for every
@@ -452,7 +459,7 @@ export const Settings = z.object({
          */
         keepBoth: z.record(Id, z.boolean()).default({}),
       })
-      .default({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, keepBoth: {} }),
+      .default({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, batch: {}, keepBoth: {} }),
     /**
      * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
      * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
@@ -879,6 +886,14 @@ type LandingSettings = { agents: { landing: { mode?: Record<string, LandingMode>
 /** Settings › Projects › How work lands for one project: `manual` unless a person chose otherwise on this computer. */
 export function landingModeOf(s: LandingSettings, projectId: string): LandingMode {
   return s.agents.landing.mode?.[projectId] ?? 'manual';
+}
+
+/** "Check up to N Verified changes together" for a project that never chose. */
+export const LANDING_BATCH_DEFAULT = 4;
+
+/** How many Verified changes the merge queue checks together in one project (1: one at a time). */
+export function landingBatchOf(s: { agents: { landing: { batch?: Record<string, number> } } }, projectId: string): number {
+  return Math.min(LOCAL_LANDING_BATCH_MAX, Math.max(1, s.agents.landing.batch?.[projectId] ?? LANDING_BATCH_DEFAULT));
 }
 
 /**

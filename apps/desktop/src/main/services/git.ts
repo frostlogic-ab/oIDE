@@ -36,6 +36,7 @@ import {
   followCheckout,
   gitAtLeast,
   landingRemote,
+  stackMergeCommit,
   operationInProgress,
   pushCommit,
   revertTree,
@@ -257,6 +258,14 @@ type TargetAdvance =
   | { ok: false; reason: 'push_refused'; error: string };
 /** `landCommit`: landed as `sha` (pushed with push on), or why not (nothing landed). */
 export type LandCommitResult = { ok: true; sha: string; pushed: boolean; checkout?: CheckoutFollow } | Exclude<TargetAdvance, { ok: true }>;
+/** One agent of a landing batch (ADR 0038, Batches): its pinned branch commit, and its merge commit in the chain. */
+export interface BatchMember {
+  agentId: string;
+  pinned: string;
+  sha: string;
+}
+/** `landBatch`: the whole chain landed, each member with its own merge commit; or nothing did. */
+export type LandBatchResult = { ok: true; pushed: boolean; checkout?: CheckoutFollow } | Exclude<TargetAdvance, { ok: true }>;
 /** Landing: the worktree is no longer the verified one (or the agent went back to work) right before the commit. */
 export class LandingChanged extends Error {
   constructor() {
@@ -465,6 +474,11 @@ export class GitService {
   private keepAgain = false;
   /** Agents whose branch got main merged in (or its conflicts sent): pushed to their open PR once Verified again. */
   private readonly keptCurrent = new Set<string>();
+  /**
+   * The agent's work is being checked, or landed, together with others (set by core to the local merge queue): keep
+   * branches current, PR auto-fix and conflict rounds leave it alone until that is over.
+   */
+  inLandingBatch: ((agentId: string) => boolean) | undefined;
   /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
   private readonly landingAgain = new Set<string>();
@@ -1196,6 +1210,7 @@ export class GitService {
     // Its work went to a PR opened before it: that PR's branch is not this one, nothing here lands.
     if (a.pushedTo) return false;
     if (a.mergeConflict || a.prFix || this.autoFixBusy.has(a.id) || this.landingBusy.has(a.id) || this.autoMergeBusy.has(a.id)) return false;
+    if (this.inLandingBatch?.(a.id)) return false;
     const v = a.verification?.state;
     if (v === 'checking' || v === 'reviewing' || v === 'fixing') return false;
     return !(a.pr && (a.pr.state === 'merged' || a.pr.state === 'closed'));
@@ -1274,7 +1289,7 @@ export class GitService {
     if (this.closed) return false;
     const a = this.o.agents.get(agentId);
     const bc = a?.baseConflict;
-    if (!a || !bc) return false;
+    if (!a || !bc || this.inLandingBatch?.(agentId)) return false;
     const isPr = opts.isPr ?? (!!a.pr && (a.pr.state === 'open' || a.pr.state === 'draft'));
     if (isPr && this.prConflictsSent(a)) return false;
     const r: BaseConflictSend = this.onBaseConflict ? await this.onBaseConflict(agentId).catch((): BaseConflictSend => 'send_failed') : false;
@@ -2043,6 +2058,8 @@ export class GitService {
       const hold = (reason: PrFixHeldReason) => void (!st.handled.includes(key) && st.streak[kind] < MAX_AUTO_FIXES && (held = reason));
       // A fix on its way, or the agent works (it is looked at again once it stops): nothing is stuck.
       if (now.prFix || this.autoFixBusy.has(a.id) || WORKING.has(now.status)) return;
+      // Being checked to land with others: looked at again once that is over.
+      if (this.inLandingBatch?.(a.id)) return;
       // Over its budget per card (ADR 0039): it waits for the person; oIDE sends it nothing.
       if (budgetHeld(now)) return hold('budget');
       // Resolving conflicts oIDE sent it (not stale: dropped above when it is).
@@ -2623,23 +2640,105 @@ export class GitService {
       const built = await buildMergeCommit(git, { target: o.target, pinned, message: [`Merge ${branch} (${a.title})`] });
       const adv = await this.serialPush(`main:${p.id}`, () => this.advanceTarget(p, o.base, o.push, o.target, built.sha, a));
       if (!adv.ok) return adv;
-      this.mergeConflicts.delete(a.id);
       this.changed(p.id);
-      if (await this.fullyMerged(p.path, worktree, branch, built.sha)) {
-        // As Merge does: merged agents move to the Archived view; worktree cleanup follows Settings.
-        const cleanup = this.o.settings.get().agents.cleanup;
-        if (cleanup !== 'never') this.o.store.ui.kv.set(MERGED_KEY(a.id), Date.now());
-        await this.o.archiveMerged(a.id, { mergeCommit: built.sha, deleteWorktree: false });
-        if (cleanup === 'right-away') this.removeMergedWorktree(a.id);
-      }
+      await this.archiveLanded(a, p, worktree, branch, built.sha);
       // The target moved: the other waiting branches can be brought up to date now, not at the next fetch round.
       void this.keepCurrent().catch((err: unknown) => this.o.ctx.log.warn('keeping branches current failed', (err as Error).message));
       return { ok: true, sha: built.sha, pushed: o.push, ...(adv.checkout ? { checkout: adv.checkout } : {}) };
     });
   }
 
+  /** The agent's branch landed as merge commit `sha`: archived as merged, as Merge does, when nothing of it is left behind. */
+  private async archiveLanded(a: AgentSummary, p: Project, worktree: string, branch: string, sha: string): Promise<void> {
+    this.mergeConflicts.delete(a.id);
+    if (!(await this.fullyMerged(p.path, worktree, branch, sha))) return;
+    // As Merge does: merged agents move to the Archived view; worktree cleanup follows Settings.
+    const cleanup = this.o.settings.get().agents.cleanup;
+    if (cleanup !== 'never') this.o.store.ui.kv.set(MERGED_KEY(a.id), Date.now());
+    await this.o.archiveMerged(a.id, { mergeCommit: sha, deleteWorktree: false });
+    if (cleanup === 'right-away') this.removeMergedWorktree(a.id);
+  }
+
+  /** Landing batches need `git merge-tree --write-tree` (git 2.38+). */
+  canBatch(projectId: string): Promise<boolean> {
+    const p = this.o.projects.get(projectId);
+    return p ? gitAtLeast(new Git({ cwd: p.path }), 2, 38) : Promise.resolve(false);
+  }
+
   /**
-   * Move the landing target of `base` from `from` to `sha` (a commit with `from` as its first parent), as a
+   * One link of a landing batch (ADR 0038 amendment 2026-12-11, Batches), with no checkout and no ref moved: under the
+   * agent's push queue, leftovers are committed for it, the branch commit is pinned, `still` asked (false, or a branch
+   * that moved: `LandingChanged`), then that commit is merged onto `onto` with `git merge-tree` and committed as the
+   * queue's merge commits are (same message, author and parents). `conflicts`: it does not merge cleanly there.
+   */
+  stackForBatch(agentId: string, o: { onto: string; still: () => Promise<boolean> }): Promise<{ ok: true; pinned: string; sha: string } | { ok: false; conflicts: string[] }> {
+    const a = this.agent(agentId);
+    const p = this.project(a.projectId);
+    if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError(PROJECT_FOLDER, 'conflict');
+    const branch = a.branch;
+    const worktree = a.worktreePath;
+    if (!existsSync(worktree)) throw new LandingChanged();
+    return this.serialPush(a.id, async () => {
+      await this.refuseWhileWorking(a, worktree, 'Merge');
+      await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+      const pinned = await new Git({ cwd: worktree }).revParse(branch);
+      if (!pinned || !(await o.still()) || !(await this.isPinned(worktree, branch, pinned))) throw new LandingChanged();
+      const r = await stackMergeCommit(new Git({ cwd: p.path }), { onto: o.onto, pinned, message: [`Merge ${branch} (${a.title})`] });
+      return 'conflicts' in r ? { ok: false, conflicts: r.conflicts } : { ok: true, pinned, sha: r.sha };
+    });
+  }
+
+  /** The branch is still the commit approved, with nothing uncommitted beside it. */
+  private async isPinned(worktree: string, branch: string, pinned: string): Promise<boolean> {
+    return existsSync(worktree) && (await new Git({ cwd: worktree }).revParse(branch)) === pinned && !(await this.hasLocalChanges(worktree));
+  }
+
+  /**
+   * Land a batch whose last commit passed the project's checks: with every member's push queue held, each is still its
+   * pinned commit and `beforeMerge` says yes (else `LandingChanged`, nothing landed), then the target moves once, from
+   * `target` to the last member's merge commit (`advanceTarget`: one push, or one fast-forward), the checkout following
+   * once. Each member is archived as merged with its own merge commit.
+   */
+  landBatch(projectId: string, o: { base: string; push: boolean; target: string; members: readonly BatchMember[]; beforeMerge: () => Promise<boolean> }): Promise<LandBatchResult> {
+    const p = this.project(projectId);
+    const members = o.members.map((m) => ({ ...m, a: this.agent(m.agentId) }));
+    const tip = members[members.length - 1]?.sha;
+    if (!tip || members.some(({ a }) => a.projectId !== projectId || !a.branch || !a.worktreePath || samePath(a.worktreePath, p.path))) throw new LandingChanged();
+    const pinned = async () => {
+      for (const { a, pinned } of members) {
+        const now = this.o.agents.get(a.id);
+        if (!now || WORKING.has(now.status) || !(await this.isPinned(a.worktreePath!, a.branch!, pinned))) return false;
+      }
+      return true;
+    };
+    const land = async (): Promise<LandBatchResult> => {
+      if (!(await pinned()) || !(await o.beforeMerge()) || !(await pinned())) throw new LandingChanged();
+      const git = new Git({ cwd: p.path });
+      if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', o.target, tip]))) throw new LandingChanged();
+      let from = o.target;
+      const steps = members.map(({ a, sha }) => {
+        const step = { from, to: sha, landed: a };
+        from = sha;
+        return step;
+      });
+      const adv = await this.serialPush(`main:${p.id}`, () => this.advanceTarget(p, o.base, o.push, o.target, tip, steps));
+      if (!adv.ok) return adv;
+      this.changed(p.id);
+      for (const { a, sha } of members) {
+        // Landed already: one that cannot be archived now does not keep the others on the Wall.
+        await this.archiveLanded(a, p, a.worktreePath!, a.branch!, sha).catch((err: unknown) => this.o.ctx.log.warn('could not archive landed work', { agent: a.id, error: (err as Error).message }));
+      }
+      void this.keepCurrent().catch((err: unknown) => this.o.ctx.log.warn('keeping branches current failed', (err as Error).message));
+      return { ok: true, pushed: o.push, ...(adv.checkout ? { checkout: adv.checkout } : {}) };
+    };
+    // Always taken in the same order, so two callers never wait on each other.
+    const ids = members.map((m) => m.agentId).sort();
+    const holding = ids.reduceRight<() => Promise<LandBatchResult>>((next, id) => () => this.serialPush(id, next), land);
+    return this.track(holding);
+  }
+
+  /**
+   * Move the landing target of `base` from `from` to `sha` (a commit with `from` among its first parents), as a
    * fast-forward only. Run under `serialPush('main:<project>')`.
    * - push: `git push <remote> <sha>:refs/heads/<base>` (never forced). Rejected as non-fast-forward: the remote moved,
    *   that branch is fetched (`moved`); any other refusal is `push_refused`. Then the checkout of `<base>` follows,
@@ -2648,8 +2747,13 @@ export class GitService {
    *   changes is `blocked`. Checked out nowhere: `git update-ref refs/heads/<base> <sha> <from>` (compare-and-swap).
    * Running agents hear of the move (landed notices) with the target ref's from and to.
    */
-  private async advanceTarget(p: Project, base: string, push: boolean, from: string, sha: string, landed?: AgentSummary): Promise<TargetAdvance> {
+  private async advanceTarget(p: Project, base: string, push: boolean, from: string, sha: string, landed?: AgentSummary | ReadonlyArray<{ from: string; to: string; landed: AgentSummary }>): Promise<TargetAdvance> {
     const git = new Git({ cwd: p.path });
+    // A batch moves the ref once; each member's part is told as a move of its own, so a notice names whose work it was.
+    const told = (ref: string) => {
+      if (Array.isArray(landed)) for (const s of landed as ReadonlyArray<{ from: string; to: string; landed: AgentSummary }>) this.baseMoved({ projectId: p.id, ref, ...s });
+      else this.baseMoved({ projectId: p.id, ref, from, to: sha, ...(landed ? { landed: landed as AgentSummary } : {}) });
+    };
     const co = await checkoutOf(git, base).catch(() => undefined);
     try {
       if (push) {
@@ -2680,7 +2784,7 @@ export class GitService {
           // again later, a few times at most.
           throw new Error(`the remote refused the push as not a fast-forward, but fetching ${ref} did not show it moved${fetchError ? ` (${fetchError.slice(0, 200)})` : ''}`);
         }
-        this.baseMoved({ projectId: p.id, ref, from, to: sha, ...(landed ? { landed } : {}) });
+        told(ref);
         if (!co) return { ok: true };
         const c = git.at(co);
         const f = await followCheckout(c, sha).catch((err: unknown): FollowResult => ({ ok: false, why: 'other', error: (err as Error).message }));
@@ -2701,7 +2805,7 @@ export class GitService {
         const u = await git.run(['update-ref', '-m', 'oIDE local landing', `refs/heads/${base}`, sha, from], { okExitCodes: [0, 1, 128] });
         if (u.exitCode !== 0) return { ok: false, reason: 'moved' };
       }
-      this.baseMoved({ projectId: p.id, ref: base, from, to: sha, ...(landed ? { landed } : {}) });
+      told(base);
       return { ok: true };
     } finally {
       this.changed(p.id);

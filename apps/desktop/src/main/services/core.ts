@@ -32,6 +32,7 @@ import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
+import { LandingChecksService } from './landing-checks.js';
 import { cpuLoadSampler } from './machine-load.js';
 import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
 import { LocalLandingService } from './local-landing.js';
@@ -489,6 +490,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       late.boardFollow?.artifactChanged(id, info);
       // Board changes reach the running agent: a card that reads differently from what its agent got.
       late.cardChanges?.boardChanged(id, info);
+      late.localLanding?.noteCardsChanged();
       // A board with Autopilot on changed (a card moved, approved, edited), or the list did.
       if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
       if (id && info?.change === 'deleted') late.autopilot?.forget(id);
@@ -807,6 +809,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Throwaway base worktrees a quit or a crash left behind.
   void baseChecks.sweep(projects.list().map((p) => ({ id: p.id, path: p.path }))).catch((err: unknown) => ctx.log.warn('sweeping base worktrees failed', (err as Error).message));
+  // A landing batch's checks (ADR 0038, Batches): once on the commit main would end at, in oIDE's own landing worktree.
+  const landingChecks = new LandingChecksService({
+    userDataDir: ctx.userDataDir,
+    deleteTree: (p, o) => treeDeleter.deleteTree(p, o),
+    project: (id) => projects.get(id),
+    checks: (projectId) => checks.forProject(projectId),
+    setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies !== false,
+    slot: (signal) => checks.takeSlot(signal),
+    rerunFailed: () => settings.get().agents.verification.rerunFailedChecks,
+    machine: { cpuLoad },
+    log: ctx.log,
+  });
+  void landingChecks.sweep(projects.list().map((p) => ({ id: p.id, path: p.path }))).catch((err: unknown) => ctx.log.warn('sweeping landing worktrees failed', (err as Error).message));
   const extensions = new ExtensionsService({
     ctx,
     store,
@@ -1760,6 +1776,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return verification.active(id);
     },
     gateActive: (id) => verification.active(id),
+    // Several Verified changes checked together (ADR 0038, Batches).
+    batch: {
+      supported: (projectId) => git.canBatch(projectId),
+      stack: (id, o) => git.stackForBatch(id, o),
+      check: (projectId, sha, signal) => landingChecks.check(projectId, sha, signal),
+      land: (projectId, o) => git.landBatch(projectId, o),
+      retain: (ids) => landingChecks.retain(ids),
+      track: (e) => void ctx.telemetry?.service.track('local_landing_batch', { outcome: e.outcome, size: countBucket(e.size), check_ms: durationBucket(e.checkMs) }),
+    },
     isChanged: (err) => err instanceof LandingChanged,
     emit: (status) => void ctx.emit('landing.changed', status),
     notify: (n) => void ctx.emit('notify', n),
@@ -1773,6 +1798,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.localLanding = localLanding;
+  git.inLandingBatch = (id) => localLanding.inBatch(id);
   // The queue moves on when an agent's status or gate state changes, a setting or a project's trust changes,
   // or the project folder changes (a person committed or stashed what held it back).
   const landingSeen = new Map<string, string>();
@@ -1789,8 +1815,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('removed', (id) => landingSeen.delete(id));
   settings.onChange(() => localLanding.poke());
   projects.onTrustChanged(() => localLanding.poke());
+  // A project that is removed takes its landing worktree with it.
+  projects.onRemoved((p) => void landingChecks.release(p.id));
   git.onCheckoutChange((path) => {
     if (projects.list().some((p) => samePath(p.path, path))) localLanding.poke();
+    else localLanding.noteWorktreeChanged(path);
   });
   const thumbnails = new ArtifactThumbnails({
     artifacts,
@@ -2046,6 +2075,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.
       await checks.dispose().catch(() => undefined);
       await baseChecks.dispose().catch(() => undefined);
+      await landingChecks.dispose().catch(() => undefined);
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.

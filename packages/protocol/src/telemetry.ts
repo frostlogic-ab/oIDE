@@ -288,6 +288,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.landing.autoMerge',
   'agents.landing.keepCurrent',
   'agents.landing.localMerge',
+  'agents.landing.batch',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -745,6 +746,17 @@ export const TELEMETRY_EVENTS = {
       reason: z.enum(LOCAL_LANDING_HOLDS).optional(),
       /** `held` only: how many Verified agents wait in the project's queue. */
       queued: CountBucket.optional(),
+    }),
+  }),
+  local_landing_batch: def({
+    from: 'main',
+    question:
+      'When the merge queue checks several Verified changes together, how often does the batch land, fail its checks, get abandoned (a member changed, a person or git stopped it) or find the remote moved; how many changes are in it, and how long does the check take? One event per batch.',
+    props: z.object({
+      outcome: z.enum(['landed', 'failed', 'abandoned', 'remote_moved']),
+      size: CountBucket,
+      /** From the batch being built to its answer (waiting for the machine included), or to when it was dropped. */
+      check_ms: DurationBucket,
     }),
   }),
   local_landing_time: def({

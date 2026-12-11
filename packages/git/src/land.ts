@@ -108,6 +108,21 @@ export async function commitTree(repo: Repo, tree: string, parents: string[], me
 }
 
 /**
+ * One link of a batch's chain (ADR 0038, Batches): `pinned` merged onto `onto` with no checkout (`git merge-tree
+ * --write-tree`, git 2.38+), then committed with parents `onto` and `pinned`, read back as `commitTree` does.
+ * `conflicts`: they do not merge cleanly; nothing was made.
+ */
+export async function stackMergeCommit(repo: Repo, o: { onto: string; pinned: string; message: string[] }): Promise<{ sha: string; tree: string } | { conflicts: string[] }> {
+  const git = toGit(repo);
+  if (!SHA.test(o.onto) || !SHA.test(o.pinned)) throw new Error('Not a commit id.');
+  const r = await git.run(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', o.onto, o.pinned], { okExitCodes: [0, 1], env: ENV });
+  const [tree, ...files] = (r.stdout.split('\0\0')[0] ?? '').split('\0').filter(Boolean);
+  if (r.exitCode === 1) return { conflicts: [...new Set(files)].sort() };
+  if (!tree || !SHA.test(tree)) throw new Error('git merge-tree gave no tree.');
+  return commitTree(git, tree, [o.onto, o.pinned], o.message);
+}
+
+/**
  * Push `sha` to `refs/heads/<branch>` on `remote`, never forced: the remote takes it only as a fast-forward.
  * `moved`: rejected as non-fast-forward (the remote moved since the last fetch). Throws on any other refusal
  * (a protected branch, no rights, offline) with git's reason.

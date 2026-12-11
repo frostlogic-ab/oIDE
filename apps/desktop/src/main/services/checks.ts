@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
 import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
-import { filesToRerun, rerunCommand } from './check-report.js';
+import { filesToRerun } from './check-report.js';
+import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 
 /**
@@ -22,7 +23,8 @@ import { defaultInstall, type DefaultInstall } from './default-setup.js';
  *   main's checks run on it. The agent's own copy is never read; changing it needs a person (ADR 0035).
  * - They run unattended with the user's rights, so they run only while the list's hash equals the
  *   one a person accepted on this machine (kept in oIDE's local state, never in the repo).
- * - One run per agent, at most `maxConcurrent` in the app; the rest wait (`queued`).
+ * - One run per agent, at most `maxConcurrent` in the app; the rest wait (`queued`). A landing batch's check takes
+ *   one of the same slots (`takeSlot`, landing-checks.ts).
  * - Flaky checks: a run the verification gate starts (`rerunFailed`) runs the checks that failed or
  *   timed out once more, right away and in the same slot, when the worktree did not change during the
  *   run. One that passes then ends `flaky` (counts as passed); both outputs are kept. Manual runs never rerun.
@@ -47,23 +49,11 @@ import { defaultInstall, type DefaultInstall } from './default-setup.js';
 const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 /** Statuses a submitted agent may be in when the run on submit starts. */
 const NOT_AFTER: ReadonlySet<AgentStatus> = new Set(['stopped', 'error']);
-export const CHECK_OUTPUT_MAX_BYTES = 64 * 1024;
 const ACCEPTED_KEY = (projectId: string) => `checks:accepted:${projectId}`;
 /** Per project: the last passing durations of each check (`check-failures.ts` › typicalMs). */
 const TYPICAL_KEY = (projectId: string) => `checks:typical:${projectId}`;
-/** A gate run waits while the CPU is busier than this (0..1, all cores). */
-export const CPU_THRESHOLD = 0.85;
 /** This many agents working on a turn make the machine busy: one run at a time. */
 export const BUSY_AGENTS = 2;
-/** How often a run waiting for the machine looks again. */
-export const MACHINE_POLL_MS = 5_000;
-/** A gate run waits for the CPU at most this long; then only the slot limit holds it. */
-export const MAX_MACHINE_WAIT_MS = 15 * 60_000;
-/**
- * Set on every check command, so a project's test runner can tell it runs beside working agents (and
- * maybe a second run): oIDE's own vitest.config.ts uses fewer workers then (wiki testing.md).
- */
-export const CHECK_RUN_ENV = { OIDE_CHECK_RUN: '1' } as const;
 
 export interface ChecksKv {
   get<T = unknown>(key: string): T | undefined;
@@ -154,8 +144,6 @@ export type EndReason = { why: 'person' } | { why: 'refused'; message: string };
 /** What a run runs: the worktree, the project's checks, and the project (typical durations). */
 type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string; list: ProjectChecksInfo };
 
-type RunResult ={ status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean };
-
 interface Entry {
   agentId: string;
   projectId: string;
@@ -201,49 +189,6 @@ function promptKey(checks: readonly GateCheck[]): string {
   return JSON.stringify(checks.map((c) => [c.name, c.command]));
 }
 
-// CSI (incl. private modes), OSC (to BEL or ST), and two-character escapes.
-// eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
-
-/** Plain text for the output viewer: no escape codes, `\r` progress lines collapsed to their last state. */
-export function cleanOutput(raw: string): string {
-  return raw
-    .replace(ANSI, '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((l) => (l.includes('\r') ? l.slice(l.lastIndexOf('\r') + 1) : l))
-    .join('\n')
-    .replace(CONTROL, '');
-}
-
-/** The last `max` bytes of `text` (UTF-8), without a broken character at the start. */
-export function tailBytes(text: string, max = CHECK_OUTPUT_MAX_BYTES): { text: string; truncated: boolean } {
-  const buf = Buffer.from(text, 'utf8');
-  if (buf.length <= max) return { text, truncated: false };
-  return { text: buf.subarray(buf.length - max).toString('utf8').replace(/^�+/, ''), truncated: true };
-}
-
-/** Keeps the end of a stream: never more than about twice the limit in memory. */
-class Tail {
-  private s = '';
-  private dropped = false;
-  constructor(private readonly keep: number) {}
-  push(chunk: string): void {
-    this.s += chunk;
-    if (this.s.length > this.keep * 2) {
-      this.s = this.s.slice(-this.keep);
-      this.dropped = true;
-    }
-  }
-  result(): { text: string; truncated: boolean } {
-    // Keep extra characters for escape codes that cleaning removes.
-    const r = tailBytes(cleanOutput(this.s));
-    return { text: r.text, truncated: r.truncated || this.dropped };
-  }
-}
-
 function safeSegment(id: string): string {
   return id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100) || 'x';
 }
@@ -251,6 +196,8 @@ function safeSegment(id: string): string {
 export class ChecksService {
   private readonly entries = new Map<string, Entry>();
   private readonly queue: string[] = [];
+  /** Landing batches waiting for a slot (`takeSlot`): served before the queue, a pass lands several agents at once. */
+  private readonly slotWaiters: Array<(release: (() => void) | undefined) => void> = [];
   private running = 0;
   /**
    * Agents that submitted for review: `submitted` until the turn's `result`, then `turn-ended` until
@@ -585,6 +532,42 @@ export class ChecksService {
   }
 
   /**
+   * One of the slots checks run in, for a landing batch's check (landing-checks.ts): it counts toward the same limit,
+   * one at a time while agents are busy. Resolves with what gives the slot back once there is room; undefined when
+   * `signal` aborted first or oIDE quits.
+   */
+  takeSlot(signal: AbortSignal): Promise<(() => void) | undefined> {
+    if (this.disposed || signal.aborted) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const take = (release: (() => void) | undefined) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(release);
+      };
+      const onAbort = () => {
+        const i = this.slotWaiters.indexOf(take);
+        if (i >= 0) this.slotWaiters.splice(i, 1);
+        take(undefined);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.slotWaiters.push(take);
+      this.pump();
+    });
+  }
+
+  private giveSlot(take: (release: () => void) => void): void {
+    this.running++;
+    // A gate run right after it waits a look, to see the load it adds.
+    this.lastGatedStart = this.now();
+    let given = false;
+    take(() => {
+      if (given) return;
+      given = true;
+      this.running--;
+      this.pump();
+    });
+  }
+
+  /**
    * Start what the machine has room for, in queue order. Every run needs a free slot; a run on submit
    * (the gate's) also needs the CPU under the threshold, and two of those start at least one look
    * (`machinePollMs`) apart, so the second sees the load the first added. Runs held by the machine say
@@ -593,6 +576,7 @@ export class ChecksService {
   private pump(): void {
     if (this.disposed) return;
     const limit = this.limit();
+    while (this.slotWaiters.length && this.running < limit) this.giveSlot(this.slotWaiters.shift()!);
     let cpu: number | undefined;
     let cpuRead = false;
     const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
@@ -633,7 +617,7 @@ export class ChecksService {
       this.queue.splice(qi, 1);
       this.start(e);
     }
-    if (this.queue.length) this.lookAgainSoon();
+    if (this.queue.length || this.slotWaiters.length) this.lookAgainSoon();
   }
 
   private start(e: Entry): void {
@@ -756,7 +740,7 @@ export class ChecksService {
     const reports = new Set<number>();
     if (e.rerunFailed) {
       for (const [i, c] of plan.checks.entries()) {
-        if (c.rerunFiles && (await this.removeReport(plan.cwd, c.rerunFiles.report))) reports.add(i);
+        if (c.rerunFiles && (await removeReport(plan.cwd, c.rerunFiles.report))) reports.add(i);
       }
     }
     // A rerun needs proof that the worktree stayed the same: its fingerprint before and after the first pass.
@@ -767,7 +751,7 @@ export class ChecksService {
       const c = plan.checks[i]!;
       if (ctrl.signal.aborted) break;
       this.setCheck(e, i, { status: 'running' });
-      const r = await this.runOne(plan.cwd, c.command, c.timeoutSec, ctrl.signal);
+      const r = await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
       await this.writeOutput(agentId, c.id, r);
       this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}) });
       if (c.rerunFiles && reports.has(i) && r.status === 'failed') {
@@ -853,7 +837,7 @@ export class ChecksService {
       const list = c.rerunFiles ? files.get(i) : undefined;
       const byFiles = list ? { rerunFiles: list } : {};
       this.replaceCheck(e, i, { id: prev.id, name: prev.name, status: 'running', firstTry, ...byFiles });
-      const r = c.rerunFiles && list ? await this.runFiles(plan.cwd, c, c.rerunFiles.command, list, ctrl.signal) : await this.runOne(plan.cwd, c.command, c.timeoutSec, ctrl.signal);
+      const r = c.rerunFiles && list ? await runCheckFiles(this.runCommand, plan.cwd, c, c.rerunFiles.command, list, ctrl.signal) : await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
       await this.writeOutput(agentId, c.id, r);
       const status = r.status === 'passed' ? 'flaky' : r.status;
       this.replaceCheck(e, i, { id: prev.id, name: prev.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), firstTry, ...byFiles });
@@ -883,77 +867,6 @@ export class ChecksService {
   private async writeOutput(agentId: string, checkId: string, r: { output: string; truncated: boolean }): Promise<void> {
     await writeFile(this.outputFile(agentId, checkId), r.output, 'utf8').catch(() => undefined);
     if (r.truncated) await writeFile(this.truncatedMarker(agentId, checkId), '', 'utf8').catch(() => undefined);
-  }
-
-  /**
-   * Remove a check's report before its first try. False when it could not be removed (then it is not
-   * read). The schema allows plain relative paths only; checked again here.
-   */
-  private async removeReport(cwd: string, report: string): Promise<boolean> {
-    const path = resolve(cwd, report);
-    const rel = relative(resolve(cwd), path);
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
-    try {
-      await rm(path, { force: true });
-      return !existsSync(path);
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * The rerun of a check by its failing test files: `template` once per file, one at a time, within the
-   * check's timeout for all of them together; it stops at the first file that fails again. One output
-   * for all, each part headed with its file.
-   */
-  private async runFiles(cwd: string, c: ProjectCheck, template: string, list: readonly string[], outer: AbortSignal): Promise<RunResult> {
-    const tail = new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
-    const start = Date.now();
-    const deadline = start + c.timeoutSec * 1000;
-    let last: RunResult = { status: 'passed', durationMs: 0, output: '', truncated: false };
-    for (const [n, file] of list.entries()) {
-      tail.push(`${n ? '\n' : ''}[oIDE] Running failing file ${n + 1} of ${list.length} again on its own: ${file}\n`);
-      last = await this.runOne(cwd, rerunCommand(template, file), c.timeoutSec, outer, { tail, timeoutMs: Math.max(1, deadline - Date.now()) });
-      if (last.status !== 'passed') {
-        if (last.status === 'failed' && n < list.length - 1) tail.push(`\n[oIDE] ${file} failed again: the files after it did not run.\n`);
-        break;
-      }
-    }
-    const out = tail.result();
-    return { ...last, durationMs: Date.now() - start, output: out.text, truncated: out.truncated };
-  }
-
-  private async runOne(cwd: string, command: string, timeoutSec: number, outer: AbortSignal, opts: { tail?: Tail; timeoutMs?: number } = {}): Promise<RunResult> {
-    const local = new AbortController();
-    let timedOut = false;
-    const onAbort = () => local.abort();
-    outer.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      local.abort();
-    }, opts.timeoutMs ?? timeoutSec * 1000);
-    const tail = opts.tail ?? new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
-    const start = Date.now();
-    let status: ChecksRunCheck['status'];
-    let exitCode: number | undefined;
-    try {
-      const r = await this.runCommand(cwd, command, { signal: local.signal, env: CHECK_RUN_ENV, onOutput: (chunk) => tail.push(chunk) });
-      if (timedOut) status = 'timed-out';
-      else if (outer.aborted) status = 'cancelled';
-      else {
-        exitCode = r.exitCode ?? undefined;
-        status = r.exitCode === 0 ? 'passed' : 'failed';
-      }
-      if (timedOut) tail.push(`\n[oIDE] Stopped after ${timeoutSec} s (the check's timeout).\n`);
-    } catch (err) {
-      status = 'failed';
-      tail.push(`\n[oIDE] The command could not start: ${err instanceof Error ? err.message : String(err)}\n`);
-    } finally {
-      clearTimeout(timer);
-      outer.removeEventListener('abort', onAbort);
-    }
-    const out = tail.result();
-    return { status, ...(exitCode !== undefined ? { exitCode } : {}), durationMs: Date.now() - start, output: out.text, truncated: out.truncated };
   }
 
   private setCheck(e: Entry, i: number, patch: Partial<ChecksRunCheck>): void {
@@ -1090,6 +1003,7 @@ export class ChecksService {
   /** Quit: cancel every run and wait (bounded) for the commands to end. */
   async dispose(): Promise<void> {
     this.disposed = true;
+    for (const take of this.slotWaiters.splice(0)) take(undefined);
     this.pendingSubmit.clear();
     if (this.machineTimer) clearTimeout(this.machineTimer);
     this.machineTimer = undefined;

@@ -62,7 +62,7 @@ export const FlowChecksList = z.string().regex(/^[0-9a-f]{6,64}$/);
  * Where an agent's time went between its first Verified and its merge by the landing queue ("Merge into main"):
  * - `waiting`: in the queue behind other agents;
  * - `holding`: the project's queue held (`FlowLanding.holds` says why), Pause included;
- * - `updating`: main merged into its branch; `checking`: the gate on that merged tree;
+ * - `updating`: main merged into its branch; `checking`: the gate on that merged tree, or the checks of a batch it is in;
  * - `merging` into main, then `pushing` it;
  * - `out`: out of the queue: fixing failed checks or conflicts, or until a merge git refused is tried again.
  */
@@ -75,7 +75,7 @@ const landingParts = {
   ms: z.partialRecord(LandingState, Count),
   /** The `holding` part by reason. */
   holds: z.partialRecord(LocalLandingHold, Count),
-  /** Times the gate checked it again before it merged (0: main was already in the branch). */
+  /** Times it was checked again before it merged, by the gate or in a batch (0: main was already in the branch). */
   checkRuns: Count,
 };
 

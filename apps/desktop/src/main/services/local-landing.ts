@@ -12,6 +12,7 @@ import {
   type LocalLandingProjectStatus,
   type LocalLandingStatus,
   type LocalLandingStep,
+  landingBatchOf,
   landingModeOf,
   localLandingHoldDetailText,
   localLandingHoldText,
@@ -19,6 +20,7 @@ import {
   type Settings,
 } from '@oide/protocol';
 import { LandingClock, type LandingPhase } from './landing-clock.js';
+import type { LandingCheckResult } from './landing-checks.js';
 
 /**
  * Local landing: a merge queue for Verified work (ADR 0038 amendments 2026-12-02 and 2026-12-10, wiki verification.md).
@@ -61,6 +63,16 @@ import { LandingClock, type LandingPhase } from './landing-clock.js';
  * not start again with the target merged in) is tried again when the target moves or after `RETRY_BACKOFF_MS`, at
  * most `RETRY_MAX` tries per (agent, fingerprint); then it stays skipped and a person is told once. Conflicts, Needs a
  * person and Won't do stay skipped until the work changes.
+ *
+ * **Batches** (ADR 0038 amendment 2026-12-11, `o.batch`; Settings › Check up to N Verified changes together): with two
+ * or more candidates, steps 3 and 4 run once for several. Each candidate, oldest first, is merged onto the one before
+ * with no checkout (`stackForBatch`; one that conflicts is left out), and the project's checks run once on the last
+ * commit, in the project's landing worktree (landing-checks.ts). They pass: every member is looked at again and the
+ * target advances once to that commit; each member has its own merge commit, record and toast. They fail, or give no
+ * answer: nothing lands, and each member goes one at a time (`oneByOne`) until its work changes, so its own gate round
+ * finds what broke. While the check runs the queue waits, its members are landing (`inBatch`), and a member that is no
+ * longer eligible, or a target that moved, cancels it at once; the next pass builds a new one. Paused, the check
+ * finishes but nothing is advanced. A fixer of a failing main is never in a batch.
  *
  * Each landing says where its time went, from the agent's first Verified to its merge (`LandingClock`, `onLanded`).
  */
@@ -179,6 +191,48 @@ export type LandResult =
   | { ok: false; reason: 'blocked'; blockedBy: string[] }
   | { ok: false; reason: 'push_refused'; error: string };
 
+/** One agent of a batch: the fingerprint it was Verified on, its pinned branch commit and its merge commit. */
+export interface LandingBatchMember {
+  agentId: string;
+  fp: string;
+  pinned: string;
+  sha: string;
+}
+
+/** What checking several Verified changes together needs (ADR 0038, Batches). */
+export interface LandingBatchDeps {
+  /** Git is new enough to merge with no checkout (`GitService.canBatch`). */
+  supported(projectId: string): Promise<boolean>;
+  /** Merge the agent's branch onto `onto` with no checkout (GitService.stackForBatch); `still` false throws. */
+  stack(agentId: string, o: { onto: string; still: () => Promise<boolean> }): Promise<{ ok: true; pinned: string; sha: string } | { ok: false; conflicts: string[] }>;
+  /** Run the project's checks once on `sha` (LandingChecksService.check). */
+  check(projectId: string, sha: string, signal: AbortSignal): Promise<LandingCheckResult>;
+  /** Advance the target to the last member's commit (GitService.landBatch); `beforeMerge` false throws. */
+  land(
+    projectId: string,
+    o: { base: string; push: boolean; target: string; members: readonly LandingBatchMember[]; beforeMerge: () => Promise<boolean> },
+  ): Promise<{ ok: true; pushed: boolean; checkout?: CheckoutFollow } | Exclude<LandResult, { ok: true }>>;
+  /** The projects that may check batches now: the landing worktree of any other goes. */
+  retain(projectIds: ReadonlySet<string>): void;
+  track(e: { outcome: LandingBatchOutcome; size: number; checkMs: number }): void;
+}
+export type LandingBatchOutcome = 'landed' | 'failed' | 'abandoned' | 'remote_moved';
+
+/** A batch being checked, or landed. */
+interface Batch {
+  base: string;
+  push: boolean;
+  /** The landing target the chain was built on. */
+  target: string;
+  members: Array<LandingBatchMember & { a: AgentSummary }>;
+  step: 'batch-checking' | 'merging' | 'pushing';
+  ctrl: AbortController;
+  startedAt: number;
+  /** Set once the checks answered. */
+  result?: LandingCheckResult;
+  checkMs?: number;
+}
+
 export interface LocalLandingOptions {
   settings(): Settings;
   kv: { get<T>(key: string): T | undefined; set(key: string, value: unknown): void };
@@ -236,6 +290,8 @@ export interface LocalLandingOptions {
     checkoutBehind?(projectId: string, base: string, sha: string): Promise<number>;
     revert(projectId: string, sha: string, push: boolean, base?: string): Promise<{ sha: string; pushed: boolean }>;
   };
+  /** Check several Verified changes together (absent: always one at a time). */
+  batch?: LandingBatchDeps;
   /** Run the verification gate again now, on the merged tree (VerificationService.recheck). True when it runs. */
   reverify(agentId: string): Promise<boolean>;
   /** The verification gate is working on the agent (VerificationService.active). */
@@ -307,6 +363,15 @@ export class LocalLandingService {
    * own fingerprint never shows; other work landing changes neither, so the warning is said once.
    */
   private readonly blocked = new Map<string, { fp: string; files: string[]; state: string }>();
+  /** Per project: the batch being checked or landed. */
+  private readonly batches = new Map<string, Batch>();
+  /** Per project: the agents a batch is being built from right now. */
+  private readonly building = new Map<string, Set<string>>();
+  /**
+   * Per agent: the verified fingerprint that lands one at a time: its batch did not pass, it conflicts with the others,
+   * or the queue already had the gate check it with main merged in. It may join a batch again once its work changes.
+   */
+  private readonly oneByOne = new Map<string, string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private pokeQueued = false;
   private lastEmitted = '';
@@ -334,6 +399,7 @@ export class LocalLandingService {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    for (const b of this.batches.values()) b.ctrl.abort();
     await Promise.allSettled([...this.inflight]);
   }
 
@@ -352,6 +418,9 @@ export class LocalLandingService {
     if (this.closed) return;
     const on = new Set(this.projectsOn());
     for (const id of [...this.current.keys()]) if (!on.has(id)) this.current.delete(id);
+    // One being landed right now looks at the settings itself, right before the target moves.
+    for (const [id, b] of [...this.batches]) if (!on.has(id) && b.step === 'batch-checking') this.dropBatch(id, b, 'abandoned');
+    this.o.batch?.retain(new Set([...on].filter((id) => landingBatchOf(this.o.settings(), id) > 1)));
     for (const id of [...this.holds.keys()]) if (!on.has(id)) this.unhold(id);
     for (const id of [...this.pushRefused.keys()]) if (!on.has(id)) this.pushRefused.delete(id);
     for (const id of [...this.lastHead.keys()]) if (!on.has(id)) this.lastHead.delete(id);
@@ -360,8 +429,9 @@ export class LocalLandingService {
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
     for (const id of [...this.skipped.keys()]) if (!live.has(id)) this.skipped.delete(id);
     for (const id of [...this.blocked.keys()]) if (!live.has(id)) this.blocked.delete(id);
+    for (const id of [...this.oneByOne.keys()]) if (!live.has(id)) this.oneByOne.delete(id);
     // The one being merged is archived before its push ends: its clock stays until it landed.
-    const landing = new Set([...this.current.values()].map((c) => c.agentId));
+    const landing = new Set([...[...this.current.values()].map((c) => c.agentId), ...[...this.batches.values()].flatMap((b) => b.members.map((m) => m.agentId))]);
     for (const id of this.clock.ids()) if (!live.has(id) && !landing.has(id)) this.clock.drop(id);
     await Promise.all([...on].map((id) => this.run(id)));
     this.emitIfChanged();
@@ -371,9 +441,11 @@ export class LocalLandingService {
     return {
       paused: this.paused,
       projects: this.projectsOn().map((projectId): LocalLandingProjectStatus => {
-        const cur = this.current.get(projectId);
+        const batch = this.batches.get(projectId);
+        const together = batch?.members.map((m) => m.agentId);
+        const cur = batch ? { agentId: batch.members[0]!.agentId, step: batch.step } : this.current.get(projectId);
         const queued = this.candidates(projectId)
-          .filter((a) => a.id !== cur?.agentId)
+          .filter((a) => a.id !== cur?.agentId && !together?.includes(a.id))
           .map((a) => a.id)
           .slice(0, 100);
         const hold = this.paused ? undefined : this.holds.get(projectId);
@@ -383,6 +455,7 @@ export class LocalLandingService {
           projectId,
           push: this.cfg(projectId).push === true,
           ...(cur ? { current: { agentId: cur.agentId, step: cur.step } } : {}),
+          ...(together ? { batch: together } : {}),
           queued,
           ...(holding ? { holding } : {}),
           ...(hold ? { holdingSince: hold.since } : {}),
@@ -434,17 +507,22 @@ export class LocalLandingService {
       .map(([id]) => id);
   }
 
+  /** The agent is Verified work at rest, in a worktree of its own, that oIDE is doing nothing else with. */
+  private mayEnter(a: AgentSummary): boolean {
+    const p = this.o.project(a.projectId);
+    const v = a.verification;
+    if (!p || a.archived || !a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) return false;
+    return SETTLED.has(a.status) && !a.mergeConflict && !a.prFix && !a.pushedTo && v?.state === 'verified' && !!v.fingerprint && !!baseBranchOf(a);
+  }
+
   /** Verified agents of the project that may enter the queue, oldest first. */
   private candidates(projectId: string, passed?: ReadonlySet<string>): AgentSummary[] {
-    const p = this.o.project(projectId);
-    if (!p) return [];
     const out: AgentSummary[] = [];
     for (const a of this.o.agents()) {
-      const v = a.verification;
-      if (a.projectId !== projectId || a.archived || !a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) continue;
-      if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix || a.pushedTo || v?.state !== 'verified' || !v.fingerprint) continue;
+      if (a.projectId !== projectId || !this.mayEnter(a) || passed?.has(a.id)) continue;
+      const v = a.verification!;
       const skip = this.skipped.get(a.id);
-      if (!baseBranchOf(a) || (skip?.fp === v.fingerprint && !this.retryDue(projectId, skip)) || passed?.has(a.id)) continue;
+      if (skip && skip.fp === v.fingerprint && !this.retryDue(projectId, skip)) continue;
       if (!this.firstSeen.has(a.id)) this.firstSeen.set(a.id, v.finishedAt ?? this.now);
       out.push(a);
     }
@@ -505,6 +583,8 @@ export class LocalLandingService {
   }
 
   private async step(projectId: string): Promise<void> {
+    // Paused too: a batch whose member changed is cancelled at once; nothing is advanced.
+    if (this.batches.has(projectId) && !(await this.followBatch(projectId))) return;
     // Paused: the status says so; a hold already known stays as it is (and is not told) until Resume.
     if (!this.stillOn(projectId)) return;
     if (!this.followGate(projectId)) return;
@@ -560,6 +640,10 @@ export class LocalLandingService {
         continue;
       }
       this.blocked.delete(a.id);
+      if (this.o.batch && this.batchable(a, base)) {
+        if (await this.startBatch(this.o.batch, projectId, base, main.head, push, passed)) return;
+        if (!this.stillOn(projectId)) return;
+      }
       const skip = this.skipped.get(a.id);
       if (skip && skip.fp === a.verification?.fingerprint && skip.tries !== undefined) {
         // A retry: not due again until main moves once more or the backoff runs out, whatever this try does.
@@ -611,7 +695,11 @@ export class LocalLandingService {
     if (v?.state === 'verified' && v.fingerprint === cur.fromFp && this.o.gateActive(a.id)) return false;
     this.current.delete(projectId);
     // Verified again on the merged tree: it is a candidate again (still the oldest).
-    if (v?.state === 'verified' && v.fingerprint !== cur.fromFp) return true;
+    if (v?.state === 'verified' && v.fingerprint !== cur.fromFp) {
+      // Checked with main merged in on its own already: it lands on its own.
+      if (v.fingerprint) this.oneByOne.set(a.id, v.fingerprint);
+      return true;
+    }
     if (v?.state === 'fixing' || v?.state === 'failed') {
       this.o.track('checks_failed');
       this.o.notify({
@@ -646,6 +734,17 @@ export class LocalLandingService {
     return true;
   }
 
+  /** Nothing keeps the verified work off main: a path that needs a person, a closed card, another pull request. Else skipped until it changes. */
+  private async mayLand(a: AgentSummary, fp: string): Promise<boolean> {
+    // Pushed to a PR opened before it (asked to fix that one): the summary may not say so yet.
+    const no =
+      (await this.o.needsPerson(a.id).catch(() => true)) ||
+      (await this.o.cardClosed(a.id).catch(() => true)) ||
+      (this.o.pushedElsewhere ? await this.o.pushedElsewhere(a.id).catch(() => true) : false);
+    if (no) this.skipForGood(a.id, fp);
+    return !no;
+  }
+
   /** One agent: keep its branch current (then wait for the gate), or land it on the target (`ref` at `head`). */
   private async land(projectId: string, a: AgentSummary, base: string, head: string, ref: string, push: boolean, passed: Set<string>): Promise<'wait' | 'next'> {
     let fp = await this.o.verified(a.id).catch(() => undefined);
@@ -669,19 +768,7 @@ export class LocalLandingService {
         return 'next';
       }
     }
-    if (await this.o.needsPerson(a.id).catch(() => true)) {
-      this.skipForGood(a.id, fp);
-      return 'next';
-    }
-    if (await this.o.cardClosed(a.id).catch(() => true)) {
-      this.skipForGood(a.id, fp);
-      return 'next';
-    }
-    // Pushed to a PR opened before it (asked to fix that one): the summary may not say so yet.
-    if (this.o.pushedElsewhere && (await this.o.pushedElsewhere(a.id).catch(() => true))) {
-      this.skipForGood(a.id, fp);
-      return 'next';
-    }
+    if (!(await this.mayLand(a, fp))) return 'next';
     if (!this.stillOn(projectId)) return 'wait';
     if (!(await this.o.git.branchHas(a.id, head))) {
       const r = await this.updateBranch(projectId, a, base, head, ref, fp);
@@ -795,40 +882,259 @@ export class LocalLandingService {
         this.o.notify({ level: 'warning', message: blockedMessage(a.title, res.blockedBy), agentId: a.id });
         return 'next';
       }
-      // A refused push (a protected branch, no rights): nothing landed, and this project's queue stops, said once here.
-      this.pushRefused.set(projectId, head);
-      this.hold(projectId, 'push_refused');
-      this.o.track('push_failed');
-      this.o.notify({
-        level: 'warning',
-        message: `oIDE did not land ${a.title}: the push to ${base} was refused: ${res.error.replace(/[.\s]*$/, '.')} Nothing was merged. oIDE stopped landing on ${base} for this project; resume landing once the remote accepts the push. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`,
-        agentId: a.id,
-      });
+      this.refusedPush(projectId, base, head, a.title, res.error, a.id);
       return 'next';
     }
+    if (push && res.checkout) this.noteCheckout(projectId, base, res.sha, res.checkout);
+    this.noteLanded(projectId, a, base, res.sha, res.pushed, mergingSince);
+    return 'next';
+  }
+
+  /** A refused push (a protected branch, no rights): nothing landed, and this project's queue stops, said once here. */
+  private refusedPush(projectId: string, base: string, head: string, what: string, error: string, agentId: string): void {
+    this.pushRefused.set(projectId, head);
+    this.hold(projectId, 'push_refused');
+    this.o.track('push_failed');
+    this.o.notify({
+      level: 'warning',
+      message: `oIDE did not land ${what}: the push to ${base} was refused: ${error.replace(/[.\s]*$/, '.')} Nothing was merged. oIDE stopped landing on ${base} for this project; resume landing once the remote accepts the push. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`,
+      agentId,
+    });
+  }
+
+  /** The agent's work landed as merge commit `sha`: its record (Revert this merge), its times and its toast. */
+  private noteLanded(projectId: string, a: AgentSummary, base: string, sha: string, pushed: boolean, since: number, others = 0): void {
     this.skipped.delete(a.id);
+    this.oneByOne.delete(a.id);
     // The target moved: work waiting to be tried again once it does is due now.
-    this.lastHead.set(projectId, res.sha);
-    const rec: LocalMergeRecord = { id: (this.o.newId ?? randomUUID)(), projectId, agentId: a.id, sha: res.sha, pushed: res.pushed, at: this.now, base };
+    this.lastHead.set(projectId, sha);
+    const rec: LocalMergeRecord = { id: (this.o.newId ?? randomUUID)(), projectId, agentId: a.id, sha, pushed, at: this.now, base };
     this.saveMerges([...this.merges(), rec]);
     this.o.log?.debug('local landing: merged verified work', { agent: a.id });
     const landing = this.clock.finish(a.id, this.now);
     this.firstSeen.delete(a.id);
     try {
-      if (landing) this.o.onLanded?.(a.id, landing, mergingSince);
+      if (landing) this.o.onLanded?.(a.id, landing, since);
     } catch {}
-    this.o.track(res.pushed ? 'pushed' : 'merged');
-    if (push && res.checkout) this.noteCheckout(projectId, base, res.sha, res.checkout);
+    this.o.track(pushed ? 'pushed' : 'merged');
     try {
       this.o.onMerged?.(projectId, a.id);
     } catch {}
     this.o.notify({
       level: 'info',
-      message: `Merged ${a.title} into ${base}${res.pushed ? ' and pushed it' : ''} (verified).`,
+      message: `Merged ${a.title} into ${base}${pushed ? ' and pushed it' : ''} (${others ? `checked together with ${others} ${others === 1 ? 'other' : 'others'}` : 'verified'}).`,
       agentId: a.id,
       revert: { mergeId: rec.id },
     });
-    return 'next';
+  }
+
+  // ---------------------------------------------------------------- batches (ADR 0038, Batches)
+
+  /**
+   * The agent's work is being checked or landed together with others: keep branches current, PR auto-fix and conflict
+   * rounds leave it alone (GitService.inLandingBatch).
+   */
+  inBatch(agentId: string): boolean {
+    for (const b of this.batches.values()) if (b.members.some((m) => m.agentId === agentId)) return true;
+    for (const ids of this.building.values()) if (ids.has(agentId)) return true;
+    return false;
+  }
+
+  /** Files changed in a worktree: looked at again when the agent there is in a batch. */
+  noteWorktreeChanged(path: string): void {
+    for (const b of this.batches.values()) {
+      if (!b.members.some((m) => m.a.worktreePath && samePath(m.a.worktreePath, path))) continue;
+      this.poke();
+      return;
+    }
+  }
+
+  /** A board changed (a member's card may be in Won't do now): looked at again while a batch is being checked. */
+  noteCardsChanged(): void {
+    if (this.batches.size) this.poke();
+  }
+
+  /** The agent may be checked together with others: no fixer, not skipped or blocked before, not `oneByOne`. */
+  private batchable(a: AgentSummary, base: string): boolean {
+    const fp = a.verification?.fingerprint;
+    return baseBranchOf(a) === base && !this.o.fixesMain?.(a.id) && this.skipped.get(a.id)?.fp !== fp && this.blocked.get(a.id)?.fp !== fp && this.oneByOne.get(a.id) !== fp;
+  }
+
+  /**
+   * Build a batch on the landing target (`head`) from the candidates, oldest first, and start its check. False when
+   * fewer than two can be checked together: the oldest goes one at a time.
+   */
+  private async startBatch(deps: LandingBatchDeps, projectId: string, base: string, head: string, push: boolean, passed: ReadonlySet<string>): Promise<boolean> {
+    const size = landingBatchOf(this.o.settings(), projectId);
+    if (size < 2) return false;
+    const list = this.candidates(projectId, passed).filter((a) => this.batchable(a, base));
+    if (list.length < 2 || !(await deps.supported(projectId).catch(() => false))) return false;
+    const members: Batch['members'] = [];
+    const ids = new Set<string>();
+    this.building.set(projectId, ids);
+    try {
+      for (const a of list) {
+        if (members.length >= size) break;
+        if (!this.stillOn(projectId)) return false;
+        const fp = a.verification!.fingerprint!;
+        const still = async () => (await this.o.verified(a.id).catch(() => undefined)) === fp;
+        // Changed since verified: the gate's own re-verify looks at it.
+        if (!(await still()) || !(await this.mayLand(a, fp))) continue;
+        ids.add(a.id);
+        try {
+          const r = await deps.stack(a.id, { onto: members[members.length - 1]?.sha ?? head, still });
+          if (r.ok) {
+            members.push({ agentId: a.id, fp, pinned: r.pinned, sha: r.sha, a });
+            continue;
+          }
+          // It conflicts with main or the ones before it: one at a time later, where conflicts reach the agent.
+          this.oneByOne.set(a.id, fp);
+          this.info('Left out of a landing batch: it conflicts', { project: projectId, agent: a.id, files: r.conflicts.length });
+        } catch (err) {
+          if (!this.o.isChanged(err)) this.o.log?.warn('local landing: could not add work to a batch', errText(err));
+        }
+        ids.delete(a.id);
+      }
+      if (members.length < 2 || !this.stillOn(projectId)) return false;
+      const b: Batch = { base, push, target: head, members, step: 'batch-checking', ctrl: new AbortController(), startedAt: this.now };
+      this.batches.set(projectId, b);
+      this.info('Landing checks several changes together', { project: projectId, size: members.length, agents: members.map((m) => m.agentId) });
+      const done = deps
+        .check(projectId, members[members.length - 1]!.sha, b.ctrl.signal)
+        .catch((): LandingCheckResult => ({ state: 'unknown', checks: [], why: 'error' }))
+        .then((result) => {
+          b.result = result;
+          b.checkMs = this.now - b.startedAt;
+          if (this.batches.get(projectId) === b) this.poke();
+        })
+        .finally(() => this.inflight.delete(done));
+      this.inflight.add(done);
+    } finally {
+      this.building.delete(projectId);
+    }
+    this.emitIfChanged();
+    return true;
+  }
+
+  /** The project's batch is over without landing: its check stops, and it is counted once. */
+  private dropBatch(projectId: string, b: Batch, outcome: Exclude<LandingBatchOutcome, 'landed'>): void {
+    if (this.batches.get(projectId) !== b) return;
+    this.batches.delete(projectId);
+    b.ctrl.abort();
+    this.trackBatch(b, outcome);
+  }
+
+  private trackBatch(b: Batch, outcome: LandingBatchOutcome): void {
+    this.o.batch?.track({ outcome, size: b.members.length, checkMs: Math.max(0, b.checkMs ?? this.now - b.startedAt) });
+  }
+
+  /** Every member of a batch that did not land together goes one at a time until its work changes. */
+  private toOneByOne(b: Batch): void {
+    for (const m of b.members) this.oneByOne.set(m.agentId, m.fp);
+  }
+
+  /**
+   * Why the batch cannot land as it was built: a member is no longer the verified work at rest (`abandoned`), or the
+   * target moved. `last`: also what `mayLand` asks, right before landing; a target git cannot name then counts as changed.
+   */
+  private async batchChanged(projectId: string, b: Batch, last = false): Promise<'abandoned' | 'remote_moved' | undefined> {
+    const cfg = this.cfg(projectId);
+    if (!cfg.on || cfg.push !== b.push || landingBatchOf(this.o.settings(), projectId) < 2) return 'abandoned';
+    const same = (m: LandingBatchMember) => {
+      const a = this.o.agent(m.agentId);
+      return !!a && this.mayEnter(a) && a.verification?.fingerprint === m.fp && baseBranchOf(a) === b.base;
+    };
+    if (!b.members.every(same)) return 'abandoned';
+    const ok = await Promise.all(
+      b.members.map(async (m) => {
+        if ((await this.o.verified(m.agentId).catch(() => undefined)) !== m.fp) return false;
+        return last ? this.mayLand(m.a, m.fp) : !(await this.o.cardClosed(m.agentId).catch(() => true));
+      }),
+    );
+    if (ok.includes(false) || !b.members.every(same)) return 'abandoned';
+    const main = await this.o.git.mainCheck(projectId, b.base, b.push).catch(() => undefined);
+    if (main?.ok && main.head !== b.target) return 'remote_moved';
+    return last && !main?.ok ? 'abandoned' : undefined;
+  }
+
+  /**
+   * The project's batch, if any. True when the queue may go on: there is none, or it ended (landed, failed, or a member
+   * or the target changed). False while its check runs, or it waits for Resume.
+   */
+  private async followBatch(projectId: string): Promise<boolean> {
+    const b = this.batches.get(projectId);
+    if (!b) return true;
+    if (this.closed) return false;
+    const why = await this.batchChanged(projectId, b);
+    if (this.batches.get(projectId) !== b) return true;
+    if (why) {
+      this.info(why === 'remote_moved' ? 'Landing batch dropped: the target moved' : 'Landing batch dropped: one of its changes is no longer ready to land', { project: projectId, size: b.members.length });
+      this.dropBatch(projectId, b, why);
+      return true;
+    }
+    if (!b.result || this.paused) return false;
+    if (b.result.state === 'passed') return this.landBatch(projectId, b);
+    if (b.result.state === 'cancelled') {
+      // Not by this queue: the landing worktree went (a setting), or oIDE quits.
+      this.dropBatch(projectId, b, 'abandoned');
+      return true;
+    }
+    this.info('Landing batch did not pass its checks: one at a time', { project: projectId, size: b.members.length, checks: b.result.checks, ...(b.result.state === 'unknown' ? { unknown: b.result.why } : {}) });
+    this.toOneByOne(b);
+    this.dropBatch(projectId, b, 'failed');
+    return true;
+  }
+
+  /** The batch passed: look at every member and the target once more, then advance the target to its last commit. */
+  private async landBatch(projectId: string, b: Batch): Promise<boolean> {
+    const since = this.now;
+    b.step = 'merging';
+    this.emitIfChanged();
+    let res: Awaited<ReturnType<LandingBatchDeps['land']>>;
+    try {
+      res = await this.o.batch!.land(projectId, {
+        base: b.base,
+        push: b.push,
+        target: b.target,
+        members: b.members,
+        beforeMerge: async () => {
+          if (!this.stillOn(projectId) || (await this.batchChanged(projectId, b, true))) return false;
+          if (b.push) {
+            b.step = 'pushing';
+            this.emitIfChanged();
+          }
+          return this.stillOn(projectId);
+        },
+      });
+    } catch (err) {
+      b.step = 'batch-checking';
+      // Paused meanwhile: the answer is kept, and looked at again on Resume.
+      if (this.o.isChanged(err) && this.paused) return false;
+      const why = this.o.isChanged(err) ? await this.batchChanged(projectId, b, true) : undefined;
+      // Git refused, or nothing to see changed: a batch built again would end the same way after another full check.
+      if (!why && this.stillOn(projectId)) this.toOneByOne(b);
+      this.info('Landing batch not landed', { project: projectId, size: b.members.length, ...(this.o.isChanged(err) ? {} : { error: errText(err) }) });
+      this.dropBatch(projectId, b, why ?? 'abandoned');
+      return true;
+    }
+    if (!res.ok) {
+      if (res.reason === 'moved') {
+        this.info('Landing target moved; the batch is built again on it', { project: projectId, size: b.members.length });
+        this.o.track('remote_moved');
+        this.dropBatch(projectId, b, 'remote_moved');
+        return true;
+      }
+      this.dropBatch(projectId, b, 'abandoned');
+      // Push off, a person's uncommitted changes are in the way of one of them: on their own only that one waits.
+      if (res.reason === 'blocked') this.toOneByOne(b);
+      else this.refusedPush(projectId, b.base, b.target, `${b.members.length} changes checked together`, res.error, b.members[0]!.agentId);
+      return true;
+    }
+    if (res.checkout) this.noteCheckout(projectId, b.base, b.members[b.members.length - 1]!.sha, res.checkout);
+    for (const m of b.members) this.noteLanded(projectId, m.a, b.base, m.sha, res.pushed, since, b.members.length - 1);
+    this.trackBatch(b, 'landed');
+    this.batches.delete(projectId);
+    return true;
   }
 
   /**
@@ -937,11 +1243,12 @@ export class LocalLandingService {
   private tickClocks(): void {
     const now = this.now;
     const queued = new Set(this.projectsOn().flatMap((id) => this.candidates(id).map((a) => a.id)));
-    const steps = new Map([...this.current.values()].map((c) => [c.agentId, c.step]));
+    const steps = new Map([...this.current.values()].map((c): [string, LocalLandingStep] => [c.agentId, c.step]));
+    for (const b of this.batches.values()) for (const m of b.members) steps.set(m.agentId, b.step);
     for (const id of new Set([...queued, ...steps.keys(), ...this.clock.ids()])) {
       const step = steps.get(id);
       const a = this.o.agent(id);
-      const phase = step ? { state: step } : a && this.idlePhase(a, queued.has(id));
+      const phase = step ? { state: step === 'batch-checking' ? ('checking' as const) : step } : a && this.idlePhase(a, queued.has(id));
       if (phase) this.clock.enter(id, phase, now, this.firstSeen.get(id));
     }
   }

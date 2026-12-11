@@ -235,6 +235,11 @@ describe('StatusBar', () => {
     expect(paused.textContent).toContain('Landing paused · 1 waiting');
     expect(within(paused).getByRole('button', { name: 'Resume landing' })).toBeTruthy();
     cleanup();
+    // Several Verified changes checked together: how many, whatever the bar's width.
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: true, current: { agentId: 'x1', step: 'batch-checking' }, batch: ['x1', 'x2', 'x3'], queued: [a!, b!] }] } });
+    render(<StatusBar />);
+    expect(screen.getByTestId('landing-status').textContent).toBe('Landing · checking 3 together · 2 waiting');
+    cleanup();
     useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty' }] } });
     render(<StatusBar />);
     expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · main has local changes');

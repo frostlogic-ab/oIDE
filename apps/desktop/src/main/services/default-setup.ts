@@ -1,4 +1,5 @@
-import { stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -41,4 +42,36 @@ export async function defaultInstall(dir: string): Promise<DefaultInstall | unde
 /** The install line for `dir`, or undefined when it has no lockfile. */
 export async function defaultSetup(dir: string): Promise<string | undefined> {
   return (await defaultInstall(dir))?.command;
+}
+
+/** What chooses how a worktree oIDE makes for checks gets its dependencies. */
+export interface WorktreeSetupSource {
+  /** The project's `.oide/setup` command (trusted projects), if any. */
+  setup(projectPath: string): Promise<string | undefined>;
+  /** Whether a project without a setup gets its dependencies installed from the lockfile. Absent: on. */
+  installDependencies?(projectPath: string): Promise<boolean>;
+  /** The install line for the worktree's lockfile (default `defaultInstall`; tests). */
+  defaultSetup?: (dir: string) => Promise<DefaultInstall | undefined>;
+}
+
+/**
+ * What prepares worktree `dir`: the project's `.oide/setup`, else (unless the project turned it off) the install line
+ * for the lockfile at `dir`'s root, else nothing.
+ */
+export async function worktreeSetup(o: WorktreeSetupSource, projectPath: string, dir: string): Promise<{ command: string; lockfile?: string } | undefined> {
+  const declared = await o.setup(projectPath).catch(() => undefined);
+  if (declared) return { command: declared };
+  const on = o.installDependencies ? await o.installDependencies(projectPath).catch(() => true) : true;
+  if (!on) return undefined;
+  return (o.defaultSetup ?? defaultInstall)(dir).catch(() => undefined);
+}
+
+/** A hash of the lockfiles at `dir`'s root (names and contents): it changes when the dependencies do. */
+export async function lockfilesHash(dir: string): Promise<string> {
+  const h = createHash('sha256');
+  for (const { lockfile } of LOCKFILES) {
+    const body = await readFile(join(dir, lockfile)).catch(() => undefined);
+    if (body) h.update(`${lockfile}\0${body.length}\0`).update(body);
+  }
+  return h.digest('hex');
 }

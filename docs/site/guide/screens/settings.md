@@ -60,7 +60,7 @@ For each trusted project, **How work lands** says what oIDE does once an agent's
 | --- | --- |
 | **Manual** (default) | Nothing lands without a click: you open the pull request or merge from Review. |
 | **Pull request** | Opens the agent's pull request, or pushes to the one already open. Your forge's CI and your team's rules take over. Under it: **Ask the forge to merge verified pull requests**. Needs the GitHub CLI and a remote. |
-| **Merge into main** | No pull request. oIDE merges main into the work, runs your project's checks on that merged tree, and merges it into main and pushes only if they pass. Needs declared checks; the first time, oIDE asks you to confirm. |
+| **Merge into main** | No pull request. oIDE merges main into the work, runs your project's checks on that merged tree, and merges it into main and pushes only if they pass. Under it: **And push main**, and **Check up to N Verified changes together** (4; 1 is one at a time). Needs declared checks; the first time, oIDE asks you to confirm. |
 
 The choice is kept on this computer; nothing in the repository can change it. See
 [Worktrees and review](/guide/worktrees-and-review#how-work-lands).
