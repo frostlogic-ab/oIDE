@@ -690,6 +690,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
+  // What main's tip needs installed; undefined is nothing, and a commit that cannot be read is an error, not nothing.
+  const mainNeeds = async (projectId: string): Promise<string | undefined> => {
+    const p = projects.require(projectId);
+    const sha = await worktrees.baseCommit(p.path);
+    if (!sha) throw new Error("The default branch's commit could not be read.");
+    return setupKeyAt(p.path, sha, await settings.forProject(p.path, { trusted: true }));
+  };
   // Warm worktrees: finished builders' worktrees kept, with their dependencies, for the project's next ones.
   const pool = new WorktreePool({
     kv: store.ui.kv,
@@ -709,6 +716,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       );
       return { ok: r.ok, ...(key ? { key } : {}) };
     },
+    mainNeeds,
     track: (event, prewarmed) => ctx.telemetry?.service.track('worktree_pool', { event, ...(prewarmed !== undefined ? { prewarmed } : {}) }),
     onChange: (status) => {
       ctx.emit('git.readyWorktreesChanged', status);
@@ -1230,10 +1238,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const queued = agents.supervisor.list().filter((a) => a.status === 'queued' && takesRunningSlot(agents.supervisor.spec(a.id) ?? a)).length;
       return settings.get().agents.maxRunning - agents.supervisor.runningCount() - queued;
     },
-    setupKey: async (p) => {
-      const sha = await worktrees.baseCommit(p.path);
-      return sha ? setupKeyAt(p.path, sha, await settings.forProject(p.path, { trusted: true })) : undefined;
-    },
+    setupKey: (p) => mainNeeds(p.id),
     cpuLoad,
     log: ctx.log,
   });

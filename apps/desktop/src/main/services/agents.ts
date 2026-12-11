@@ -27,7 +27,7 @@ import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
-import { isBuilder, type WorktreePool } from './worktree-pool.js';
+import { UNKNOWN_SETUP_KEY, isBuilder, type WorktreePool } from './worktree-pool.js';
 
 /** Claude Code's edit tools, and Antigravity's (`edit_file` / `write_file`, path in `Path`). */
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_file', 'write_file']);
@@ -362,7 +362,7 @@ export class AgentsService {
         }
         if (note) {
           const p = o.projects.get(spec.projectId);
-          const key = p?.trusted ? await deps.effective(p.path).then((eff) => setupKeyAt(path, 'HEAD', eff)).catch(() => undefined) : undefined;
+          const key = p?.trusted ? await deps.effective(p.path).then((eff) => setupKeyAt(path, 'HEAD', eff)).catch(() => UNKNOWN_SETUP_KEY) : undefined;
           note.noteSetup(agentId, 'done', key);
         }
         return r;

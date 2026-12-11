@@ -32,7 +32,7 @@ export const PooledWorktree = z.object({
   path: z.string().min(1),
   /** When it became ready: the oldest is taken first. */
   at: z.number(),
-  /** What its dependencies were last installed for (`setupKeyAt`); absent when nothing ran. */
+  /** What its dependencies were last installed for (`setupKeyAt`, or `UNKNOWN_SETUP_KEY`); absent when nothing ran. */
   setupKey: z.string().optional(),
   /** The agent branch to delete with it: an agent took it and its setup failed there (`reject`). */
   branch: z.string().optional(),
@@ -47,6 +47,12 @@ export type PooledWorktree = z.infer<typeof PooledWorktree>;
 
 /** How an agent's setup ended. `running` outlives a quit in the middle of it: the folder may be half installed. */
 const SetupNote = z.object({ state: z.enum(['running', 'failed', 'done', 'throwaway']), key: z.string().optional() });
+
+/**
+ * The setup key of a worktree whose dependencies nobody can tell: never the key of a commit, so it is refreshed, or
+ * deleted when main needs nothing (`dropInstalled`).
+ */
+export const UNKNOWN_SETUP_KEY = 'unknown';
 
 const POOL_KEY = 'worktreePool';
 const setupKeyOf = (agentId: string): string => `worktreeSetup:${agentId}`;
@@ -70,6 +76,8 @@ export interface WorktreePoolOptions {
   drop(projectPath: string, path: string, deleteBranch: boolean): Promise<void>;
   /** Run the project's setup in a worktree no agent is in, as an agent's setup runs; `key`: what it installed for. */
   setup(projectId: string, path: string, signal: AbortSignal): Promise<{ ok: boolean; key?: string }>;
+  /** What main's tip needs installed (`setupKeyAt`): undefined is nothing. Rejects when it could not be read. */
+  mainNeeds(projectId: string): Promise<string | undefined>;
   /** `prewarmed` with `reused` and `reuse_failed`. */
   track?(event: PoolEvent, prewarmed?: boolean): void;
   /** How many worktrees of a project are ready, or whether one is being prepared, changed. */
@@ -168,6 +176,7 @@ export class WorktreePool {
     if (!p || samePath(a.path, p.path) || this.has(a.path) || !this.hasRoom(a.projectId) || !this.inRoot(a.projectId, p.path, a.path) || !existsSync(a.path)) return false;
     const note = SetupNote.safeParse(this.o.kv.get(setupKeyOf(a.agentId)));
     if (note.success && note.data.state !== 'done') return false;
+    const setupKey = note.success ? note.data.key : UNKNOWN_SETUP_KEY;
     this.busy.set(key, { projectId: a.projectId, path: a.path, filling: true });
     try {
       const kept = await this.o.afterPushes(a.agentId, async () => {
@@ -177,7 +186,7 @@ export class WorktreePool {
       });
       // The setting, or the project, may have changed meanwhile.
       if (!kept || this.o.project(a.projectId)?.path !== p.path || this.ready(a.projectId).length >= this.limit(a.projectId)) return false;
-      this.entries.push({ projectId: a.projectId, projectPath: p.path, path: a.path, at: this.now(), ...(note.success && note.data.key ? { setupKey: note.data.key } : {}) });
+      this.entries.push({ projectId: a.projectId, projectPath: p.path, path: a.path, at: this.now(), ...(setupKey ? { setupKey } : {}) });
       this.save();
       this.forgetAgent(a.agentId);
       this.o.track?.('kept');
@@ -189,6 +198,8 @@ export class WorktreePool {
       return false;
     } finally {
       this.busy.delete(key);
+      // It may have filled the pool: one stopped half way has no place any more.
+      this.trim();
       this.changed(a.projectId);
     }
   }
@@ -199,6 +210,12 @@ export class WorktreePool {
    */
   async take(opts: CreateWorktreeOptions): Promise<CreatedWorktree | undefined> {
     if (this.limit(opts.projectId) === 0) return undefined;
+    // Main may have dropped its lockfile since the pre-warmer looked: no setup would take the old dependencies out.
+    if (this.ready(opts.projectId).some((x) => x.setupKey)) {
+      const unread = Symbol('unread');
+      const needs = await this.o.mainNeeds(opts.projectId).catch(() => unread);
+      if (needs === undefined) this.dropInstalled(opts.projectId);
+    }
     this.forget(this.ready(opts.projectId).filter((e) => !existsSync(e.path)));
     const e = this.ready(opts.projectId).find((x) => this.inRoot(opts.projectId, opts.projectPath, x.path) && samePath(x.projectPath, opts.projectPath));
     if (!e) return undefined;
@@ -245,6 +262,17 @@ export class WorktreePool {
   /** The project has worktrees in the pool that main may have left behind (`prepare`). */
   holds(projectId: string): boolean {
     return this.entries.some((e) => e.projectId === projectId && !e.leaving);
+  }
+
+  /**
+   * Main needs nothing installed any more (its lockfile is gone, or the install was turned off): delete what has
+   * dependencies in it. Emptying keeps ignored files, and no setup runs that would take them out.
+   */
+  dropInstalled(projectId: string): void {
+    const gone = [...this.ready(projectId).filter((e) => e.setupKey), ...this.halves(projectId)];
+    for (const e of gone) this.delete(e);
+    if (gone.length) this.o.log?.debug('main needs nothing installed; deleting the ready worktrees that have dependencies', { project: projectId, worktrees: gone.length });
+    this.changed(projectId);
   }
 
   /**
@@ -298,14 +326,14 @@ export class WorktreePool {
       const r = signal.aborted ? { ok: false } : await this.o.setup(projectId, wt.path, signal);
       if (signal.aborted) return this.stopped(wt, signal);
       if (!r.ok) throw new Error('the setup failed');
-      // The limit, the project or the worktree location may have changed meanwhile.
-      if (!this.wants(projectId) || !this.fits(wt)) {
+      // The limit, the project or the worktree location may have changed meanwhile, or main needs nothing any more (no
+      // setup ran, and what was installed for an earlier main is still there).
+      if (!r.key || !this.wants(projectId) || !this.fits(wt)) {
         this.delete(wt);
         return 'none';
       }
       delete wt.preparing;
-      delete wt.setupKey;
-      if (r.key) wt.setupKey = r.key;
+      wt.setupKey = r.key;
       wt.at = this.now();
       this.save();
       this.o.track?.(wt.prewarmed && job.kind !== 'refresh' ? 'prepared' : 'refreshed');
@@ -330,8 +358,9 @@ export class WorktreePool {
 
   private stopped(wt: PooledWorktree | undefined, signal: AbortSignal): 'stopped' {
     if (signal.reason !== 'quit') this.o.track?.('prepare_stopped');
-    // Stopped for a busy machine or a quit, it stays on the list as half made (`nextJob`, `restore`).
-    if (wt && signal.reason === 'gone') this.delete(wt);
+    // Stopped for a busy machine or a quit, it stays on the list as half made (`nextJob`, `restore`),
+    // unless the pool filled up meanwhile.
+    if (wt && signal.reason !== 'quit' && (signal.reason === 'gone' || !this.wants(wt.projectId))) this.delete(wt);
     return 'stopped';
   }
 

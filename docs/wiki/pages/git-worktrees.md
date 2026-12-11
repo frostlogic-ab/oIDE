@@ -139,14 +139,18 @@ make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopil
   command, time limit and trust rule as an agent's (`runAgentSetup`).
 - **A refresh** of a ready one whose setup key is not that of main's tip, whatever the cards say:
   `WorktreeManager.refresh` (main checked out, ignored files kept) and the setup again. If that fails, it is deleted.
-- A project with nothing to install (no `.oide/setup`, no lockfile) gets none.
+- **Main needs nothing installed** (no `.oide/setup`, and no lockfile at the root or the install turned off): none is
+  made, and ready ones with dependencies in them are deleted at once (`dropInstalled`), whatever the CPU does: no setup
+  would take the old `node_modules` out. `take` asks the same before it hands one out. A commit git could not read is
+  not "nothing": nothing is deleted until the next look. A worktree whose setup key could not be read is stored as
+  `UNKNOWN_SETUP_KEY`, so it is refreshed or deleted, never taken for one with nothing in it.
 - **When.** One at a time per project, started only while the CPU is under the checks' threshold (`cpuLoadSampler`,
   `CPU_THRESHOLD`; not known yet counts as busy). It looks when Autopilot's status, the pool, a setting, a project's
   trust or main changes, and every minute; while work waits for the CPU, at the CPU only, every 5 seconds.
 - **Stopping.** At once when the machine gets busy (the CPU is looked at every 5 seconds), the project is removed or loses its
   trust, or the pool is turned off or full (a finished agent's worktree wins over one being made). The setup itself can
   be what makes the machine busy: a stopped one keeps its folder, is not ready, and is gone on with after 1 minute,
-  then 2, 4, up to 30. The same waits follow a failure, unless main's dependencies change first.
+  then 2, 4, up to 30 (or deleted, once the pool is full without it). The same waits follow a failure, unless main's dependencies change first.
 - **Never half made.** The entry is stored as `preparing` before git makes or touches the folder and until its setup
   passed. `take` never sees it. A quit stops the setup and leaves the folder; the next start deletes it (`restore`).
 - **Status.** `git.readyWorktrees` and the event `git.readyWorktreesChanged` (`ReadyWorktrees`): "2 worktrees ready",

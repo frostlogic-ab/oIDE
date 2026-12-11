@@ -35,7 +35,7 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
   const worktrees = join(root, 'worktrees');
   const projectPath = join(root, 'repo');
   mkdirSync(projectPath);
-  const state = { trusted: true, open: true, size: opts.size ?? 2, eligible: opts.eligible ?? 3, paused: false, slots: opts.slots ?? 2, cpu: 0.1 as number | undefined, main: 'k1', refreshError: undefined as Error | undefined };
+  const state = { trusted: true, open: true, size: opts.size ?? 2, eligible: opts.eligible ?? 3, paused: false, slots: opts.slots ?? 2, cpu: 0.1 as number | undefined, main: 'k1', refreshError: undefined as Error | undefined, unreadable: false, onRefresh: undefined as (() => void) | undefined };
   const store = new Map<string, string>();
   const setups: Setup[] = [];
   const events: string[] = [];
@@ -43,6 +43,10 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
   const dropped: string[] = [];
   const flush = async () => void (await vi.advanceTimersByTimeAsync(0));
   let n = 0;
+  const mainNeeds = async () => {
+    if (state.unreadable) throw new Error('git failed');
+    return state.main || undefined;
+  };
   const start = () => {
     const pool: WorktreePool = new WorktreePool({
       kv: { get: (k) => (store.has(k) ? JSON.parse(store.get(k)!) : undefined), set: (k, v) => void store.set(k, JSON.stringify(v)), delete: (k) => store.delete(k) },
@@ -59,6 +63,7 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
         },
         refresh: async () => {
           if (state.refreshError) throw state.refreshError;
+          state.onRefresh?.();
         },
       },
       settings: () => ({ agents: { worktreeLocation: 'app-data', worktrees: { pool: { p1: state.size } } } }) as unknown as Settings,
@@ -70,8 +75,9 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
         new Promise((resolve) => {
           const key = state.main;
           signal.addEventListener('abort', () => resolve({ ok: false }));
-          setups.push({ path, signal, end: async (ok) => (resolve({ ok, key }), await flush()) });
+          setups.push({ path, signal, end: async (ok) => (resolve({ ok, ...(key ? { key } : {}) }), await flush()) });
         }),
+      mainNeeds,
       track: (e, prewarmed) => void events.push(prewarmed ? `${e} prewarmed` : e),
       onChange: (s: ReadyWorktrees) => {
         statuses.push(`${s.ready}${s.preparing ? ' +' : ''}`);
@@ -83,7 +89,7 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
       projects: () => (state.open ? [{ id: 'p1', path: projectPath, trusted: state.trusted }] : []),
       autopilot: async () => ({ paused: state.paused, boards: [{ boardId: 'b1', projectId: 'p1', enabled: true, eligible: state.eligible, waiting: 0, unapproved: 0, running: 0, startsToday: 0 } as AutopilotBoardStatus, { boardId: 'b2', projectId: 'other', enabled: true, eligible: 9 } as AutopilotBoardStatus] }),
       freeSlots: () => state.slots,
-      setupKey: async () => state.main || undefined,
+      setupKey: mainNeeds,
       cpuLoad: () => state.cpu,
     });
     open.push(prewarmer);
@@ -229,6 +235,79 @@ describe('pre-warming', () => {
     expect(h.pool.ready('p1').map((e) => e.setupKey)).toEqual(['k2', 'k2']);
     expect(h.setups).toHaveLength(4);
     expect(h.events.slice(2)).toEqual(['refreshed', 'refreshed']);
+  });
+
+  it('main has no lockfile any more: ready worktrees with its dependencies are deleted, also on a busy machine', async () => {
+    const h = harness();
+    await soon();
+    await h.setups[0]!.end(true);
+    await soon();
+    await h.setups[1]!.end(true);
+    // One an agent left for which nothing was installed: nothing in it to take out.
+    h.state.size = 3;
+    h.state.eligible = 0;
+    h.pool.noteSetup('bare', 'done');
+    const bare = join(h.worktrees, 'bare');
+    mkdirSync(bare, { recursive: true });
+    expect(await h.pool.put({ agentId: 'bare', projectId: 'p1', path: bare, discarded: false })).toBe(true);
+
+    // Not known is not nothing.
+    h.state.cpu = 0.95;
+    h.state.main = '';
+    h.state.unreadable = true;
+    await soon(5 * 60_000);
+    expect(h.dropped).toEqual([]);
+    expect(h.pool.ready('p1')).toHaveLength(3);
+
+    h.state.unreadable = false;
+    await soon(61_000);
+    expect(h.dropped).toEqual(h.setups.map((s) => s.path));
+    expect(h.pool.ready('p1').map((e) => e.path)).toEqual([bare]);
+    expect(h.setups).toHaveLength(2);
+  });
+
+  it('main lost its lockfile just before an agent starts: it does not get the old dependencies', async () => {
+    const h = harness({ size: 1 });
+    await soon();
+    await h.setups[0]!.end(true);
+    h.state.main = '';
+    expect(await h.take()).toBeUndefined();
+    await h.pool.idle();
+    expect(h.dropped).toEqual([h.setups[0]!.path]);
+  });
+
+  it('main loses its lockfile during a refresh: the worktree is deleted, not kept as if nothing were in it', async () => {
+    const h = harness({ size: 1 });
+    await soon();
+    await h.setups[0]!.end(true);
+    h.state.main = 'k2';
+    // The look saw k2; by the checkout main has none.
+    h.state.onRefresh = () => void (h.state.main = '');
+    h.prewarmer.poke();
+    await soon();
+    await h.setups[1]!.end(true);
+    expect(h.pool.ready('p1')).toEqual([]);
+    expect(h.dropped).toEqual([h.setups[0]!.path]);
+  });
+
+  it('a refresh stopped half way goes when a finished agent’s worktree fills the pool', async () => {
+    const h = harness();
+    await soon();
+    await h.setups[0]!.end(true);
+    await soon();
+    await h.setups[1]!.end(true);
+    h.state.main = 'k2';
+    await soon(61_000);
+    h.state.cpu = 0.95;
+    await soon(5_000);
+    expect(h.pool.paths('p1')).toHaveLength(2);
+    expect(h.pool.ready('p1')).toHaveLength(1);
+    const done = join(h.worktrees, 'done');
+    mkdirSync(done, { recursive: true });
+    expect(await h.pool.put({ agentId: 'a', projectId: 'p1', path: done, discarded: false })).toBe(true);
+    await h.pool.idle();
+    expect(h.dropped).toEqual([h.setups[2]!.path]);
+    expect(h.pool.paths('p1')).toEqual([h.setups[1]!.path, done]);
   });
 
   it('main moves again during a refresh: the worktree is refreshed once more', async () => {

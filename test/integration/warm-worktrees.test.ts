@@ -29,11 +29,11 @@ async function harness(opts: Parameters<typeof startHarness>[0] = {}): Promise<H
   return h;
 }
 
-async function project(h: Harness, opts: { setup?: string; agents?: Record<string, unknown> } = {}): Promise<{ repo: string; p: Project }> {
+async function project(h: Harness, opts: { /** null: no `.oide/setup`, so the lockfile install. */ setup?: string | null; agents?: Record<string, unknown> } = {}): Promise<{ repo: string; p: Project }> {
   const repo = makeRepo();
   dirs.push(repo);
   write(repo, '.gitignore', 'node_modules/\n.claude/settings.local.json\n');
-  write(repo, '.oide/config.json', JSON.stringify({ version: 1, setup: opts.setup ?? SETUP }));
+  write(repo, '.oide/config.json', JSON.stringify({ version: 1, ...(opts.setup === null ? {} : { setup: opts.setup ?? SETUP }) }));
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'setup');
   await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario basic' }, agents: { cleanup: 'right-away', ...opts.agents } } });
@@ -312,6 +312,29 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     await h.services.agents.remove(r2!.id, true);
     expect(existsSync(second.worktreePath!)).toBe(false);
     expect(ready()).toHaveLength(1);
+  });
+
+  it('main loses its lockfile: a ready worktree goes with the dependencies installed for it, and the next agent has none of them', async () => {
+    const h = await harness();
+    const { repo, p } = await project(h, { setup: null });
+    write(repo, 'package.json', JSON.stringify({ name: 'x', version: '1.0.0' }));
+    write(repo, 'package-lock.json', JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'x', version: '1.0.0' } } }));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'lockfile');
+    const a = await start(h, p, 'A');
+    write(a.worktreePath!, 'node_modules/old.txt', 'installed');
+    await mergeAndArchive(h, a);
+    expect(h.services.pool.ready(p.id)).toMatchObject([{ setupKey: expect.stringContaining('npm ci|') }]);
+
+    mkdirSync(join(repo, 'web'));
+    git(repo, 'mv', 'package-lock.json', 'web/package-lock.json');
+    git(repo, 'commit', '-q', '-m', 'the lockfile moves');
+    const b = await start(h, p, 'B');
+    expect(same(b.worktreePath, a.worktreePath)).toBe(false);
+    expect(existsSync(join(b.worktreePath!, 'node_modules'))).toBe(false);
+    await h.services.pool.idle();
+    expect(existsSync(a.worktreePath!)).toBe(false);
+    expect(h.services.pool.paths(p.id)).toEqual([]);
   });
 
   it('prepares worktrees ahead for the cards Autopilot will start: the next start takes one, and a lockfile change on main refreshes the rest', async () => {

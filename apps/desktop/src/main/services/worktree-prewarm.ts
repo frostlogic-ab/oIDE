@@ -14,15 +14,16 @@ import type { PrepareStop, WorktreePool } from './worktree-pool.js';
  *   the project leaving oIDE or its trust, and the pool turned off stop it at once (`recheck`, and a look at the CPU
  *   every `MACHINE_POLL_MS`). A setup can be what makes the machine busy, so a stopped one is gone on with later, after
  *   a wait that doubles each time; the same wait follows a failure, unless main's dependencies change first.
- * - Nothing to install (no `.oide/setup`, no lockfile): nothing is prepared.
+ * - Main needs nothing installed (no `.oide/setup`, no lockfile): nothing is prepared, and ready ones with dependencies
+ *   of an earlier main are deleted at once. When git could not say, nothing happens until the next look.
  */
 export interface PrewarmOptions {
-  pool: Pick<WorktreePool, 'prepare' | 'nextJob' | 'wants' | 'holds'>;
+  pool: Pick<WorktreePool, 'prepare' | 'nextJob' | 'wants' | 'holds' | 'dropInstalled'>;
   projects(): ReadonlyArray<{ id: string; path: string; trusted: boolean }>;
   autopilot(): Promise<Pick<AutopilotStatus, 'paused' | 'boards'>>;
   /** Max running, less the agents that hold or wait for a slot. */
   freeSlots(): number;
-  /** What main's tip needs installed (`setupKeyAt`); undefined: nothing. */
+  /** What main's tip needs installed (`setupKeyAt`): undefined is nothing. Rejects when it could not be read. */
   setupKey(project: { id: string; path: string }): Promise<string | undefined>;
   cpuLoad(): number | undefined;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
@@ -131,9 +132,19 @@ export class WorktreePrewarmer {
       const eligible = autopilot.paused ? 0 : autopilot.boards.reduce((n, b) => n + (b.enabled && b.projectId === p.id ? b.eligible : 0), 0);
       const want = Math.min(eligible, Math.max(0, this.o.freeSlots()));
       if (!(want > 0 && this.o.pool.wants(p.id)) && !this.o.pool.holds(p.id)) continue;
-      const key = await this.o.setupKey(p).catch(() => undefined);
+      let key: string | undefined;
+      try {
+        key = await this.o.setupKey(p);
+      } catch (err) {
+        this.o.log?.debug('what main needs installed could not be read', { project: p.id, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+        continue;
+      }
       if (this.disposed) return;
-      if (!key || !this.o.pool.nextJob(p.id, want, key)) continue;
+      if (!key) {
+        this.o.pool.dropInstalled(p.id);
+        continue;
+      }
+      if (!this.o.pool.nextJob(p.id, want, key)) continue;
       const held = this.held.get(p.id);
       if (held && held.key !== key) this.held.delete(p.id);
       else if (held && this.now() < held.until) continue;

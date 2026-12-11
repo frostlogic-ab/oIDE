@@ -44,6 +44,7 @@ function harness(opts: { size?: number } = {}) {
       afterPushes: (_id, fn) => fn(),
       drop: async (_p, path, deleteBranch) => void (dropped.push(deleteBranch ? `${path} + branch` : path), rmSync(path, { recursive: true, force: true })),
       setup: async () => ({ ok: true }),
+      mainNeeds: async () => 'k1',
       track: (e) => void events.push(e),
       now: () => ++now,
     });

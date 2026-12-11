@@ -12,6 +12,8 @@ dependencies are not those of main's tip is set up again.
   folder, is gone on with later, and waits longer each time.
 - The entry is stored as `preparing` before git makes the folder: a quit or a crash never leaves a half-made worktree to
   hand out; the next start deletes it.
+- Main can also stop having a lockfile. Then no setup runs, so nothing would take the old dependencies out: ready
+  worktrees that have some are deleted, by the pre-warmer and again when an agent takes one.
 - Nothing is prepared while Autopilot is paused, nor for a project with nothing to install.
 
 Pages: [git-worktrees](../pages/git-worktrees.md#pre-warming), [autopilot](../pages/autopilot.md),
