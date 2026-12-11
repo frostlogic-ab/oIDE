@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worktreeFingerprint } from '@oide/git';
 import { openStore } from '@oide/store';
-import type { AgentSummary, ProjectCheck, Settings, UserMessage } from '@oide/protocol';
+import { gateBatchResult, gateBatchStepText, type AgentSummary, type ProjectCheck, type Settings, type UserMessage } from '@oide/protocol';
 import { BaseChecksService } from './base-checks.js';
 import { checksHash, ChecksService } from './checks.js';
 import { GateBatchService, type GateBatchOutcome } from './gate-batch.js';
@@ -46,10 +46,15 @@ interface Opts {
   /** Whether the fake check fails, from where it ran (`batch`, `main` or the agent id), the agents' files it saw and its command and folder. */
   fails?: (where: string, files: string[], command: string, cwd: string) => boolean;
   /** What it prints when it fails, after the tree it ran on (default an assertion). */
-  output?: (where: string, files: string[]) => string;
+  output?: (where: string, files: string[], nth: number) => string;
   fixers?: string[];
-  /** Waits before the gate tries a run with no answer again (default: none, so it hands over). */
+  /** Waits before the gate tries a run with no answer again (default: 50 ms, once). */
   retryMs?: number[];
+  /**
+   * Main gives the batch no answer, and the gate's own comparison after a run alone says these fail there too
+   * (`unknown`: it cannot tell either). Unset: the fake checks really run on main.
+   */
+  mainFails?: string[] | 'unknown';
   /** The checks' passing durations already known (`checks:typical:p1`). */
   typical?: Record<string, number[]>;
 }
@@ -145,7 +150,8 @@ async function setup(opts: Opts = {}) {
     }
     if (o?.signal?.aborted) return { exitCode: 1, signal: null };
     const fail = opts.fails?.(w, seen, command, cwd) ?? false;
-    o?.onOutput?.(fail ? `tree: ${w} ${seen.join('+')}\n${opts.output?.(w, seen) ?? 'AssertionError: expected true to be false'}\n` : 'ok\n', 'stdout');
+    const nth = runs.filter((r) => r.where === w).length;
+    o?.onOutput?.(fail ? `tree: ${w} ${seen.join('+')}\n${opts.output?.(w, seen, nth) ?? 'AssertionError: expected true to be false'}\n` : 'ok\n', 'stdout');
     return { exitCode: fail ? 1 : 0, signal: null };
   };
 
@@ -198,6 +204,7 @@ async function setup(opts: Opts = {}) {
     },
     fixesMain: (id) => (opts.fixers ?? []).includes(id),
     compareMain: async (projectId, baseRef, sha, checkIds) => {
+      if (opts.mainFails) return undefined;
       const r = await base.compare({ projectId, baseRef, sha, checkIds });
       return r && Object.keys(r.results).filter((k) => r.results[k] === 'failing');
     },
@@ -258,18 +265,21 @@ async function setup(opts: Opts = {}) {
         const list = checks.ranList(id);
         return list && checksPlan(list).list;
       },
+      settleFailure: (id, whose) => checks.settleFailure(id, whose),
     },
     reviewer: { whyNot: () => undefined, start: async (id) => void reviews.push(id), cancel: async () => {}, onEnded: () => () => {} },
     sendFeedback: () => true,
     base: {
       compare: async (id, checkIds) => {
+        if (opts.mainFails === 'unknown') return undefined;
+        if (opts.mainFails) return { sha: 'b'.repeat(40), failing: checkIds.filter((i) => opts.mainFails!.includes(i)) };
         const s = live.get(id)!;
         const r = await base.compare({ projectId: 'p1', worktree: s.worktreePath!, baseRef: s.baseRef!, checkIds });
         const ids = Object.keys(r?.results ?? {});
         return r && { sha: r.sha, failing: ids.filter((k) => r.results[k] === 'failing'), unknown: ids.filter((k) => r.results[k] === 'unknown') };
       },
     },
-    envRetryDelaysMs: opts.retryMs ?? [],
+    envRetryDelaysMs: opts.retryMs ?? [50],
     // As core wires it: the fingerprint a Verified state keeps is the worktree's tree id.
     fingerprint: async (id) => worktreeFingerprint(live.get(id)!.worktreePath!),
     notifyReady: (id, end) => void ready.push({ id, end }),
@@ -390,7 +400,65 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.ownRuns().map((r) => r.where).filter((w, i, a) => a.indexOf(w) === i).sort()).toEqual(['a1', 'a2', 'a3']);
     expect(t.live.get('a2')!.verification?.state).toBe('fixing');
     expect(t.live.get('a1')!.checksRun?.batch).toBeUndefined();
+    // Every member's run remembers the failed batch, and whose failure it was.
+    for (const id of ['a1', 'a2', 'a3']) expect(t.live.get(id)!.checksRun?.failedBatch).toMatchObject({ members: ['a1', 'a2', 'a3'], sha: expect.any(String), culprits: ['a2'] });
+    expect(new Set(['a1', 'a2', 'a3'].map((id) => t.live.get(id)!.checksRun!.failedBatch!.id)).size).toBe(1);
+    expect(t.live.get('a2')!.checksRun!.failedBatch!.failure).toBe('own');
+    expect(t.live.get('a1')!.checksRun!.failedBatch).not.toHaveProperty('failure');
     expect(t.gateBatches.history('p1').map((o) => o.size)).toEqual([3, 1, 1, 1]);
+  });
+
+  it('a batch whose solo failures are main’s too pins nobody: each run says so, and a member that passes blames no one', async () => {
+    // a3 fixes what main fails.
+    const t = await setup({ fails: (where, files) => where === 'batch' || !files.includes('a3'), mainFails: ['lint', 'test'] });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await vi.waitFor(() => expect(['a1', 'a2', 'a3'].map((id) => t.state(id))).toEqual(['base-failing', 'base-failing', 'verified']), WAIT);
+    expect(t.checkFailures()).toEqual([]);
+    for (const id of ['a1', 'a2', 'a3']) expect(t.live.get(id)!.checksRun!.failedBatch!.culprits).toEqual([]);
+    const result = (id: string) => gateBatchResult(t.live.get(id)!.checksRun, id);
+    expect([result('a1'), result('a2'), result('a3')]).toEqual([{ kind: 'failed', whose: 'main' }, { kind: 'failed', whose: 'main' }, { kind: 'cleared', with: 0, culprits: [] }]);
+  });
+
+  it('oIDE cannot run the checks on main: the failure is sent back as before, but pinned on nobody', async () => {
+    const t = await setup({ fails: (_where, files) => files.includes('a2'), mainFails: 'unknown' });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
+    expect(t.live.get('a2')!.checksRun!.failedBatch).toMatchObject({ failure: 'unknown', culprits: [] });
+  });
+
+  it('a solo run that failed because of the machine: its retry still looks for the culprit, alone, and pins it', async () => {
+    // a2's first run on its own (both checks) fails with locked files only; the retry shows the real failure.
+    const t = await setup({ fails: (_where, files) => files.includes('a2'), output: (where, _files, nth) => (where === 'a2' && nth <= 2 ? 'Error: EPERM: operation not permitted, unlink\n' : 'AssertionError: expected true to be false\n') });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    const seen = new Set<string>();
+    await vi.waitFor(() => {
+      const r = t.live.get('a2')!.checksRun;
+      if (r?.environment) seen.add('environment');
+      else if (seen.size && (r?.state === 'queued' || r?.state === 'running')) seen.add(gateBatchStepText(r) ?? 'plain');
+      expect(t.checkFailures()).toEqual(['a2']);
+    }, { ...WAIT, interval: 1 });
+    expect([...seen].filter((x) => x === 'plain')).toEqual([]);
+    expect(t.batchRuns()).toHaveLength(2);
+    expect(t.ownRuns().filter((r) => r.where === 'a2').length).toBeGreaterThanOrEqual(4);
+    for (const id of ['a1', 'a2', 'a3']) expect(t.live.get(id)!.checksRun!.failedBatch!.culprits).toEqual(['a2']);
+    expect(t.live.get('a2')!.checksRun!.failedBatch!.failure).toBe('own');
+    // A new submission is a new story: nothing of the old batch on its run.
+    t.update('a2', { status: 'running' });
+    t.commit('a2', 'more.txt', 'fixed\n');
+    t.verification.noteSubmitted('a2');
+    t.update('a2', { status: 'ready-for-review', review: { agentId: 'a2', summary: 'again', checks: [], submittedAt: Date.now() } } as Partial<AgentSummary>);
+    t.verification.noteTurnEnded('a2');
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2', 'a2']), WAIT);
+    expect(t.live.get('a2')!.checksRun).not.toHaveProperty('failedBatch');
   });
 
   it('a member that conflicts, touches .oide/**, changes a check script or fixes main is never batched and runs alone', async () => {
@@ -431,6 +499,8 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await t.queued(3);
     release();
     await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
+    // While it runs, each member knows who it is checked with.
+    expect(t.live.get('a1')!.checksRun).toMatchObject({ state: 'running', together: ['a1', 'a2', 'a3'] });
     writeFileSync(join(t.live.get('a2')!.worktreePath!, 'later.txt'), 'a person edited this\n');
     t.gateBatches.noteWorktreeChanged(t.live.get('a2')!.worktreePath!);
     await vi.waitFor(() => expect(t.batchEnds[0]).toEqual({ outcome: 'stopped', size: 3 }), WAIT);
@@ -442,6 +512,21 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(trees.at(-1)).toEqual(['a1', 'a3']);
     await vi.waitFor(() => expect(t.ownRuns().map((r) => r.where)).toContain('a2'), WAIT);
     expect(t.live.get('a1')!.checksRun?.batch?.members).toEqual(['a1', 'a3']);
+    expect(t.live.get('a1')!.checksRun).not.toHaveProperty('together');
+    expect(t.live.get('a1')!.checksRun).not.toHaveProperty('failedBatch');
+  });
+
+  it('a free slot held for more submissions says so on the waiting run, until when; it goes once nothing comes', async () => {
+    const t = await setup({ agents: ['a1', 'a2'] });
+    // a2 is still working, so its submit is likely soon.
+    t.update('a1', { status: 'ready-for-review', review: { agentId: 'a1', summary: 'done', checks: [], submittedAt: Date.now() } } as Partial<AgentSummary>);
+    t.verification.noteSubmitted('a1');
+    t.verification.noteTurnEnded('a1');
+    await vi.waitFor(() => expect(t.live.get('a1')!.checksRun).toMatchObject({ state: 'queued', waiting: 'batch', waitingUntil: expect.any(Number) }), WAIT);
+    expect(t.live.get('a1')!.checksRun!.waitingUntil!).toBeGreaterThan(Date.now());
+    t.update('a2', { status: 'stopped' });
+    await verified(t, ['a1']);
+    expect(t.live.get('a1')!.checksRun).not.toHaveProperty('waitingUntil');
   });
 
   it('with gateBatch 1 the gate runs each submission alone, as before', async () => {
@@ -597,6 +682,9 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expectOwnFailuresOnly(t);
     expect(t.live.get('a1')!.checksRun!.batch).toMatchObject({ size: 2, members: ['a1', 'a2'] });
     expect(t.live.get('a3')!.checksRun!.batch).toBeUndefined();
+    // The half that passed, and the one that passed alone, can name whose failure it was.
+    expect(gateBatchResult(t.live.get('a1')!.checksRun, 'a1')).toEqual({ kind: 'cleared', with: 1, culprits: ['a3'] });
+    expect(gateBatchResult(t.live.get('a4')!.checksRun, 'a4')).toEqual({ kind: 'cleared', with: 0, culprits: ['a3'] });
     expect(t.comments).toEqual([]);
     // The failed half is the same failure as the batch: the planner's rate counts it once.
     expect(t.gateBatches.history('p1').map((o) => [o.size, o.failed])).toEqual([[4, true], [2, false], [1, true], [1, false]]);
@@ -621,6 +709,8 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     for (const id of ['a1', 'a2', 'a3']) {
       expect(t.live.get(id)!.verification).toMatchObject({ round: 0, checks: 'base-failing', base: { sha: target, failing: ['pnpm test'] }, mainRetry: { cause: 'base-failing' } });
       expect(t.live.get(id)!.checksRun).toMatchObject({ state: 'done', batch: { size: 3, mainFails: { sha: target, checks: ['test'] } } });
+      // Nobody's failure is looked for, so the next run may join a batch as ever.
+      expect(t.live.get(id)!.checksRun).not.toHaveProperty('failedBatch');
     }
     // Autopilot's hold on main, as for any base comparison.
     expect(t.base.mainFailing('p1')).toMatchObject({ sha: target, checks: [{ id: 'test' }] });

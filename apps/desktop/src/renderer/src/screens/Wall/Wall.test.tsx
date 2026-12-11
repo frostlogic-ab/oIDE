@@ -176,6 +176,27 @@ describe('Wall tiles', () => {
     expect(within(tile('a-webhook')).getByText('waiting for the machine')).toBeTruthy();
   });
 
+  it('a tile of a gate batch says who it is checked with, that it waits for more, or that the culprit is looked for (ADR 0050)', () => {
+    const a = useAgents.getState().byId['a-webhook']!;
+    const { batch: _b, ...run } = a.checksRun!;
+    const set = (checksRun: Partial<NonNullable<typeof a.checksRun>>) =>
+      act(() => useAgents.getState().applySummary({ ...a, status: 'ready-for-review', verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'pending', startedAt: 1 }, checksRun: { ...run, ...checksRun } }));
+    const line = () => within(tile('a-webhook')).getByTestId('verification-steps').textContent;
+    render(<WallScreen />);
+    set({ state: 'running', together: [a.id, 'b', 'c', 'd'] });
+    expect(line()).toBe('Checks: together with 3 others · Review: waiting');
+    set({ state: 'queued', waiting: 'batch', waitingUntil: Date.now() + 115_000 });
+    expect(line()).toBe('Checks: waiting up to 2 min for more submissions · Review: waiting');
+    // Bisecting: queued for a smaller group, or checked in one.
+    const failedBatch = { id: 'b1', members: [a.id, 'b', 'c', 'd'], sha: 'abcdef0', culprits: [] };
+    set({ state: 'queued', failedBatch });
+    expect(line()).toBe('Checks: finding which change failed · Review: waiting');
+    set({ state: 'running', together: [a.id, 'b'], failedBatch });
+    expect(line()).toBe('Checks: finding which change failed · Review: waiting');
+    set({ state: 'running' });
+    expect(line()).toBe('Checks: running · Review: waiting');
+  });
+
   it('shows rate-limited and error states', () => {
     const a = structuredClone(agents[0]!);
     useAgents.getState().applySummary({ ...a, id: 'a-rl', status: 'rate-limited', rateLimitResetAt: Date.now() + 3_600_000, createdAt: a.createdAt + 1 });

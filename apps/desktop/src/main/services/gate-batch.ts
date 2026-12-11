@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { samePath } from '@oide/git';
 import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type ChecksRunCheck, type Settings } from '@oide/protocol';
 import { failingTestFiles, fastCheckIds, typicalMs } from './check-failures.js';
-import type { ChecksKv, GateBatcher, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
+import type { ChecksKv, GateBatcher, GateBatchHooks, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
 import { BatchHunt, rankSuspects } from './gate-batch-hunt.js';
 import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
 import type { LandingCheckOptions, LandingCheckResult, LandingCheckRow } from './landing-checks.js';
@@ -325,7 +325,7 @@ export class GateBatchService implements GateBatcher {
 
   // ------------------------------------------------------------------- run
 
-  async run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>> {
+  async run(projectId: string, members: readonly GateBatchMemberIn[], hooks: GateBatchHooks): Promise<Map<string, GateBatchMemberEnd>> {
     const started = this.now();
     const ends = new Map<string, GateBatchMemberEnd>();
     /** A group of a failed batch (`huntStep` gave it out), not a batch of its own. */
@@ -420,6 +420,9 @@ export class GateBatchService implements GateBatcher {
           })
           .finally(() => (looking = undefined));
       };
+      // Who is in it and on which commit: shown while it runs, and kept when it fails.
+      const group = { id: randomUUID(), members: stacked.map((s) => s.m.agentId.slice(0, 100)), sha };
+      hooks.onGroup?.({ members: group.members });
       const act: Active = { stacked, look };
       this.active.add(act);
       const timer = setInterval(look, this.d.followMs ?? FOLLOW_MS);
@@ -453,7 +456,7 @@ export class GateBatchService implements GateBatcher {
       });
       if ((await moved()) || result.state === 'cancelled') return stopped();
       const ids = stacked.map((s) => s.m.agentId);
-      const batch = { id: randomUUID(), size: stacked.length, members: ids.map((id) => id.slice(0, 100)), sha };
+      const batch = { ...group, size: stacked.length };
       const shown = (ran: readonly LandingCheckRow[], mainFails: readonly string[]) => ({
         // A check that did not run stays `pending` here: ChecksService shows it as cancelled.
         checks: list.checks.slice(0, 20).map((c): ChecksRunCheck => ran.find((r) => r.row.id === c.id)?.row ?? { id: c.id, name: c.name, status: 'pending' }),
@@ -527,6 +530,8 @@ export class GateBatchService implements GateBatcher {
         fps: new Map(stacked.map((s) => [s.m.agentId, s.fp])),
         ownFailure: new Set(),
       });
+      // Said only now: a failure that is main's alone is nobody's to look for.
+      hooks.onGroup?.({ members: [], finding: group });
       for (const s of stacked) ends.set(s.m.agentId, { end: 'again' });
       this.noteOutcome(projectId, { size: stacked.length, failed: true });
       this.d.log?.debug('gate batch: failed, looking for the member that broke it', { project: projectId, size: stacked.length, checks: hunted.map((r) => r.row.name), main: mainFails.length, suspect });

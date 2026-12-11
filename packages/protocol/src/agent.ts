@@ -1046,9 +1046,12 @@ export const ChecksRun = z.object({
    * While `queued`: `machine` when the run waits for the machine to have room (a gate run waits while the
    * CPU is busy, and only one run goes at a time while agents are busy), not just for a free slot;
    * `accept` when the project's checks list changed and no person accepted it yet (`checks` is the new
-   * list; the run starts once it is accepted).
+   * list; the run starts once it is accepted); `batch` when a free slot is held a moment so more submissions can be
+   * checked with it (ADR 0050, the planner's hold), until `waitingUntil` at the latest.
    */
-  waiting: z.enum(['machine', 'accept']).optional(),
+  waiting: z.enum(['machine', 'accept', 'batch']).optional(),
+  /** With `waiting: 'batch'`: when the hold ends (ms since the epoch). */
+  waitingUntil: z.number().optional(),
   /** How long the run waited in the queue before it started (a wait for an accept not counted). */
   waitedMs: z.number().int().nonnegative().optional(),
   /**
@@ -1072,6 +1075,27 @@ export const ChecksRun = z.object({
       members: z.array(z.string().max(100)).max(20),
       sha: z.string().max(64),
       mainFails: z.object({ sha: z.string().max(64), checks: z.array(z.string().max(100)).min(1).max(20) }).optional(),
+    })
+    .optional(),
+  /**
+   * Only while `running`: the agents being checked together right now, this one included (ADR 0050). The rows above
+   * are theirs together; `batch` records it once that run passed.
+   */
+  together: z.array(z.string().max(100)).min(2).max(20).optional(),
+  /**
+   * This work was in a gate batch whose checks failed, and this run is (part of) finding which member broke it: the
+   * batch's members and stacked commit. `culprits`: the members the gate pinned a failure on afterwards, as far as
+   * known. With `batch` too, this work was cleared in a smaller group; without it, the run was this work's alone.
+   * `failure`: this run failed alone, and whose failure the gate found it to be after running the checks on main: this
+   * work's `own`, `main`'s, or `unknown` (it could not tell). Unset while it has not decided.
+   */
+  failedBatch: z
+    .object({
+      id: z.string().min(1).max(64),
+      members: z.array(z.string().max(100)).max(20),
+      sha: z.string().max(64),
+      culprits: z.array(z.string().max(100)).max(20).default([]),
+      failure: z.enum(['own', 'main', 'unknown']).optional(),
     })
     .optional(),
   /**

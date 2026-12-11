@@ -1629,6 +1629,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       output: (id, checkId) => checks.output(id, checkId),
       failingFiles: (id) => checks.failingFiles(id),
       endReason: (id) => checks.endReason(id),
+      settleFailure: (id, whose) => checks.settleFailure(id, whose),
       gateChecks: (id) => checks.gateChecks(id),
       ranList: (id) => {
         const list = checks.ranList(id);

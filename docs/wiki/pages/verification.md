@@ -1088,7 +1088,7 @@ when stacked.
 
 - **Setting:** `agents.verification.gateBatch[projectId]` (`gateBatchOf`, `gateBatchCap` in
   `packages/protocol/src/settings.ts`): `auto` (cap 6) for every project not listed, or 1..10; 1 turns batching off.
-  No Settings control yet.
+  Settings › Projects › Checks › Check submitted work together ([screen-settings](screen-settings.md)).
 - **Planner:** `planGateBatch` in `apps/desktop/src/main/services/gate-batch-plan.ts`, a pure function (no fs, git,
   timers or clock). Same list hash and base only; the size follows the per-member failure rate estimated from the last
   20 outcomes (under 3 % the cap, under 10 % 4, under 20 % 3, else 1; the ADR shows the expected runs per member); a
@@ -1193,11 +1193,28 @@ when stacked.
     the gate tries again later (`retryLater`, no round). The other members are still judged.
   - A member whose work changed, or whose run was cancelled, leaves the search; the others are checked together, not
     blamed. So does one edited while it waited, when its own run then passes: that says nothing about the batch. A
-    changed checks list, or batches turned off, ends the search and the members are planned anew. In memory: after a restart the gates run their checks again.
+    changed checks list, or batches turned off, ends the search and the members are planned anew. In memory: after a
+    restart the gates run their checks again.
   - A member's own run is on its branch as it is. If that is behind main and only breaks with newer main, the batch fails
     and the run alone passes: it reads as "only together", and landing's check on the final tree finds it.
   - Tests: `gate-batch-hunt.test.ts` (every culprit set, the bound), `gate-batch.test.ts` (run order, messages, main).
-- A passed batch's answer is [reused at landing](#checked-trees). A later card shows batches in the UI.
+- **What people see.** It travels on `checksRun`, set by `ChecksService` and worded in one place
+  (`packages/protocol/src/gate-batch.ts`):
+  - `waiting: 'batch'` and `waitingUntil` while the planner holds the slot; `together` (the members) while a group is
+    checked, from the batcher's `onGroup` hook once it is stacked; `failedBatch { id, members, sha, culprits }` from the
+    moment the search for the member that broke it starts (not for a batch only main's failure broke), kept through the runs that look for the culprit and on the run that answers. A part of a
+    failed batch that fails too keeps the first one's `failedBatch`.
+  - A run of one member alone that fails with `failedBatch` set pins nothing by itself. The gate says whose failure it
+    is once it ran the failed checks on main (`settleFailure` → `failedBatch.failure`): `own` (a check of its own passes
+    on main and no line alarm), `main` (`base-failing`) or `unknown`. Only `own` puts the member in `culprits` on every
+    member's run, so one that passed can name whose failure it was. Until then Review says oIDE is finding out, and the
+    card gets no line.
+  - A run that gave no answer (load, a quit, or the gate had not said whose failure it was) hands its `failedBatch` to
+    the gate's next run of the same submission, which runs alone (`unansweredBatch`).
+  - Shown on the [Wall tile](screen-wall.md), in [Review](screen-review.md#checks-oide-ran), in the
+    [status bar](desktop-shell.md) ("Checks · 3 together · 2 waiting") and as one line per batch on each member's
+    [board card](kanban-boards.md).
+- A passed batch's answer is [reused at landing](#checked-trees).
 
 ### State
 
