@@ -35,11 +35,16 @@ function harness(opts: { size?: number } = {}) {
           if (state.adoptError) throw state.adoptError;
           return { path: o.path, branch: `oide/${o.agentSlug}`, slug: o.agentSlug, baseRef: 'main', baseSha: 'abc' };
         },
+        // Pre-warming: worktree-prewarm.test.ts.
+        prepare: async () => '',
+        refresh: async () => {},
       },
       settings: () => ({ agents: { worktreeLocation: 'app-data', worktrees: { pool: { p1: state.size } } } }) as unknown as Settings,
       project: () => (state.open ? { path: projectPath, trusted: state.trusted } : undefined),
       afterPushes: (_id, fn) => fn(),
       drop: async (_p, path, deleteBranch) => void (dropped.push(deleteBranch ? `${path} + branch` : path), rmSync(path, { recursive: true, force: true })),
+      setup: async () => ({ ok: true }),
+      mainNeeds: async () => 'k1',
       track: (e) => void events.push(e),
       now: () => ++now,
     });
@@ -186,6 +191,22 @@ describe('WorktreePool', () => {
     await next.idle();
     expect(next.ready('p1').map((e) => e.path)).toEqual([join(h.root, 'worktrees', 'c')]);
     expect(h.dropped).toEqual([join(h.root, 'worktrees', 'b')]);
+  });
+
+  it('a delete that ends after the store closed writes nothing, and the next start ends it', async () => {
+    const h = harness();
+    await h.put('a');
+    h.state.size = 0;
+    h.pool.trim();
+    const stored = h.store.get('worktreePool');
+    expect(JSON.parse(stored!)).toMatchObject([{ leaving: true }]);
+    h.pool.close();
+    await h.pool.idle();
+    expect(h.store.get('worktreePool')).toBe(stored);
+    const next = h.make();
+    next.restore();
+    await next.idle();
+    expect(next.paths('p1')).toEqual([]);
   });
 
   it('a project no longer trusted takes none, leaves none and keeps none', async () => {

@@ -13,11 +13,11 @@ import { isLockedFileError, isRetryableDeleteError, lockedFolderMessage, type Cl
 import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
-import { agentSetupCommand, runAgentSetup, type AgentSetupDeps } from './agent-setup.js';
+import { runAgentSetup, type AgentSetupDeps } from './agent-setup.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
-import { lockfilesHash } from './default-setup.js';
+import { setupKeyAt } from './default-setup.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
 import type { VerificationService } from './verification.js';
@@ -27,7 +27,7 @@ import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
-import { isBuilder, type WorktreePool } from './worktree-pool.js';
+import { UNKNOWN_SETUP_KEY, isBuilder, type WorktreePool } from './worktree-pool.js';
 
 /** Claude Code's edit tools, and Antigravity's (`edit_file` / `write_file`, path in `Path`). */
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_file', 'write_file']);
@@ -361,9 +361,8 @@ export class AgentsService {
           return { ...r, ...(retryIn ? { retryIn } : {}) };
         }
         if (note) {
-          const key = await agentSetupCommand(deps, { path, spec })
-            .then(async (s) => (s ? `${s.command}|${await lockfilesHash(path)}` : undefined))
-            .catch(() => undefined);
+          const p = o.projects.get(spec.projectId);
+          const key = p?.trusted ? await deps.effective(p.path).then((eff) => setupKeyAt(path, 'HEAD', eff)).catch(() => UNKNOWN_SETUP_KEY) : undefined;
           note.noteSetup(agentId, 'done', key);
         }
         return r;
