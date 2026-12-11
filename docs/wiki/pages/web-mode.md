@@ -70,6 +70,10 @@ a design never reaches the server's ports or network. Copy as image and Save fil
 desktop-only. Without Chromium the Export items are hidden. Details:
 [artifacts › Export](artifacts.md#export).
 
+**Time limits.** Chromium has 60 s to start (to answer its first command), then the design has 30 s to load
+and render, as on the desktop. They are separate because the first start on a machine reads Chromium from a
+cold disk: with one 30 s limit, that first export could fail with "The design did not load and render".
+
 **Chromium's sandbox on Linux.** Chromium sandboxes itself with unprivileged user namespaces. Ubuntu
 23.10 and later (24.04 included) restrict those with AppArmor, Docker's default seccomp profile refuses
 them, and Chromium will not sandbox as root. There it exits at start ("No usable sandbox!") and Export

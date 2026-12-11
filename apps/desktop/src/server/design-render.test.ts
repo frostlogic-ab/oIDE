@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { artifactCsp } from '../main/services/artifact-network.js';
 import { CdpError, CdpPipe, chromiumArgs, chromiumEnv, findChromium, type launchChromium } from './chromium.js';
 import { chromiumSandboxUnusable, createDesignRenderer, DESIGN_ORIGIN, designPageUrl, routeRequest, SANDBOX_UNUSABLE_MESSAGE, type ResolvedFile } from './design-render.js';
@@ -131,6 +131,75 @@ describe('a Chromium that exits at start', () => {
     expect(chromiumSandboxUnusable(NO_SANDBOX)).toBe(true);
     expect(chromiumSandboxUnusable('[0:ERROR:zygote_host_impl_linux.cc(100)] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.')).toBe(true);
     expect(chromiumSandboxUnusable('DevTools listening on pipe')).toBe(false);
+  });
+});
+
+describe('the time limits: one for Chromium to start, one for the design', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  /** A launcher whose Chromium answers its first command after `startMs`; the page loads only if `loads`. */
+  const slow = (startMs: number, loads: boolean): typeof launchChromium => async () => {
+    const toChromium = new PassThrough();
+    const fromChromium = new PassThrough();
+    const cdp = new CdpPipe(toChromium, fromChromium);
+    const say = (m: unknown) => void fromChromium.write(`${JSON.stringify(m)} `);
+    const results: Record<string, unknown> = {
+      'Target.createTarget': { targetId: 't1' },
+      'Target.attachToTarget': { sessionId: 's1' },
+      'Page.captureScreenshot': { data: Buffer.from('png').toString('base64') },
+    };
+    let first = true;
+    toChromium.setEncoding('utf8');
+    toChromium.on('data', (chunk: string) => {
+      for (const raw of chunk.split(' ').filter(Boolean)) {
+        const { id, method } = JSON.parse(raw) as { id: number; method: string };
+        const answer = () => {
+          say({ id, result: results[method] ?? {} });
+          if (method === 'Page.navigate' && loads) say({ method: 'Page.loadEventFired', params: {}, sessionId: 's1' });
+        };
+        if (first) setTimeout(answer, startMs);
+        else answer();
+        first = false;
+      }
+    });
+    return { cdp, exited: new Promise(() => undefined), dispose: async () => cdp.close(new CdpError('Chromium was closed.')) };
+  };
+  const render = (launch: typeof launchChromium) =>
+    createDesignRenderer({
+      chromiumPath: '/usr/bin/chromium',
+      noSandbox: false,
+      resolve: async () => ({ body: '<p>hi</p>', mime: 'text/html' }),
+      csp: () => artifactCsp(),
+      hosts: () => [],
+      log: silent,
+      launch,
+    })({ url: 'oide-artifact://a1/index.html', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 });
+
+  it('a cold start of 40 s does not use up the time of the design', async () => {
+    vi.useFakeTimers();
+    const out = render(slow(40_000, true));
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(await out).toEqual({ ok: true, data: Buffer.from('png') });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a Chromium that does not start in 60 s is named as the reason, and no timer is left', async () => {
+    vi.useFakeTimers();
+    const out = render(slow(3_600_000, true));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await out).toEqual({ ok: false, reason: 'timeout', message: "The server's Chromium did not start within 60 seconds." });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1); // only the fake Chromium's own, still to answer
+  });
+
+  it('a design that never loads is still cut off 30 s after Chromium started', async () => {
+    vi.useFakeTimers();
+    let settled = false;
+    const out = render(slow(10_000, false)).finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await out).toEqual({ ok: false, reason: 'timeout', message: 'The design did not load and render within 30 seconds.' });
   });
 });
 
