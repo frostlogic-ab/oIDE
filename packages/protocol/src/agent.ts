@@ -1059,6 +1059,19 @@ export const ChecksRun = z.object({
    * sending it to the builder.
    */
   environment: z.enum(['timeout', 'slow', 'load-errors']).optional(),
+  /**
+   * Set when the gate checked this work together with other submissions (ADR 0050, gate batches): the rows above are
+   * the batch's, run once on a tree that stacks every member's pinned commit onto what they land on. `members`: the
+   * agent ids, oldest submit first; `sha`: the stacked commit the checks ran on.
+   */
+  batch: z
+    .object({
+      id: z.string().min(1).max(64),
+      size: z.number().int().min(2).max(20),
+      members: z.array(z.string().max(100)).max(20),
+      sha: z.string().max(64),
+    })
+    .optional(),
 });
 export type ChecksRun = z.infer<typeof ChecksRun>;
 

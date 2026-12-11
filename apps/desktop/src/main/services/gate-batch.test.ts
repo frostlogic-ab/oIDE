@@ -1,0 +1,435 @@
+import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { worktreeFingerprint } from '@oide/git';
+import { openStore } from '@oide/store';
+import type { AgentSummary, ProjectCheck, Settings, UserMessage } from '@oide/protocol';
+import { checksHash, ChecksService } from './checks.js';
+import { GateBatchService, type GateBatchOutcome } from './gate-batch.js';
+import { GitService } from './git.js';
+import { HumanPathsService } from './human-paths.js';
+import { LandingChecksService } from './landing-checks.js';
+import { cleanUp as cleanDirs, configure, run, WAIT } from './local-landing-testkit.js';
+import { checksPlan, VerificationService, type GateEnd } from './verification.js';
+
+/**
+ * Gate batches (ADR 0050) end to end: real repositories, the real GitService (stacking), ChecksService, batch
+ * worktree, paths that need a person and verification gate. Only the check command is a fake: it notes where it ran
+ * and which agents' files were on that tree, and fails when the test says so.
+ */
+
+const dirs: string[] = [];
+const disposers: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const d of disposers.splice(0)) await d().catch(() => undefined);
+  await cleanDirs();
+  for (const d of dirs.splice(0)) {
+    try {
+      (await import('node:fs')).rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {}
+  }
+});
+
+const IDS = ['a1', 'a2', 'a3', 'a4'];
+const CHECKS: ProjectCheck[] = [
+  { id: 'lint', name: 'pnpm lint', command: 'pnpm lint', timeoutSec: 60 },
+  { id: 'test', name: 'pnpm test', command: 'pnpm test', timeoutSec: 60 },
+];
+
+interface Opts {
+  agents?: string[];
+  reviewer?: boolean;
+  /** The project's gate batch setting (default auto). */
+  gateBatch?: number;
+  /** Whether the fake check fails, from where it ran (`batch` or the agent id) and the agents' files it saw. */
+  fails?: (where: string, files: string[]) => boolean;
+  fixers?: string[];
+}
+
+async function setup(opts: Opts = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'oide-gate-batch-'));
+  dirs.push(root);
+  const main = join(root, 'main');
+  run(root, 'init', '-q', '-b', 'main', main);
+  configure(main);
+  writeFileSync(join(main, 'base.txt'), 'base\n');
+  writeFileSync(join(main, 'package.json'), JSON.stringify({ name: 'p', scripts: { lint: 'eslint .', test: 'vitest run' } }, null, 2) + '\n');
+  run(main, 'add', '-A');
+  run(main, 'commit', '-q', '-m', 'base');
+
+  const live = new Map<string, AgentSummary>();
+  const ids = opts.agents ?? ['a1', 'a2', 'a3'];
+  for (const id of ids) {
+    const wt = join(root, `wt-${id}`);
+    run(main, 'worktree', 'add', '-q', '-b', `oide/${id}`, wt, 'main');
+    writeFileSync(join(wt, `${id}.txt`), `${id} work\n`);
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', `${id} work`);
+    live.set(id, { id, projectId: 'p1', title: `Agent ${id}`, status: 'running', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: `oide/${id}`, baseRef: 'main', worktreePath: wt } as AgentSummary);
+  }
+
+  const settings = {
+    agents: {
+      fetchIntervalMinutes: 10,
+      cleanup: 'after-7-days',
+      autoFixPrs: { conflicts: true, ci: true },
+      verification: { checks: true, reviewer: opts.reviewer ?? false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: opts.gateBatch ? { p1: opts.gateBatch } : {} },
+      landing: { mode: {}, autoMerge: {}, localMerge: {}, keepCurrent: false, batch: {} },
+    },
+    permissions: { humanPaths: [] },
+  } as unknown as Settings;
+  const project = { id: 'p1', name: 'P', path: main, trusted: true, createdAt: 1 };
+  const kv = new Map<string, unknown>();
+  const kvApi = { get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => kv.delete(k), keys: () => [...kv.keys()] };
+  kv.set('checks:accepted:p1', checksHash(CHECKS));
+  const store = openStore(':memory:');
+  const sent: Array<{ id: string; msg: UserMessage }> = [];
+  const ready: Array<{ id: string; end: GateEnd }> = [];
+  const reviews: string[] = [];
+  /** Every run of the fake check: where (`batch` or the agent), the agents' files on that tree, and its folder. */
+  const runs: Array<{ where: string; files: string[]; cwd: string }> = [];
+  const batchEnds: Array<{ outcome: GateBatchOutcome; size: number }> = [];
+  let hold: Promise<void> | undefined;
+
+  const update = (id: string, patch: Partial<AgentSummary>) => {
+    const a = live.get(id);
+    if (!a) return;
+    const next = { ...a, ...patch } as AgentSummary;
+    for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (next as Record<string, unknown>)[k];
+    live.set(id, next);
+    humanPaths.observe(next);
+    checks.noteSummary(next);
+    verification.noteSummary(next);
+  };
+
+  const git = new GitService({
+    ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
+    store: { ui: { kv: kvApi }, agents: { archivedWorktrees: () => [] }, oideWrites: store.oideWrites } as never,
+    settings: { get: () => settings, onChange: () => () => {} } as never,
+    worktrees: {} as never,
+    projects: { get: () => project, require: () => project, list: () => [project] } as never,
+    agents: {
+      list: () => [...live.values()],
+      get: (id) => live.get(id),
+      setDiff: () => {},
+      setBaseConflict: (id, c) => update(id, { baseConflict: c }),
+      setMergeConflict: (id, m) => update(id, { mergeConflict: m }),
+      setKeptBoth: (id, k) => update(id, { keptBoth: k }),
+      send: async (id, msg) => void sent.push({ id, msg }),
+    },
+    archiveMerged: async () => {},
+    removeWorktreeOf: async () => false,
+    gh: { available: async () => false } as never,
+  });
+
+  const where = (cwd: string) => (resolve(cwd).includes(join('user-data', 'gate-batches')) ? 'batch' : (IDS.find((id) => resolve(cwd) === resolve(root, `wt-${id}`)) ?? cwd));
+  const fakeCheck = async (cwd: string, _command: string, o?: { signal?: AbortSignal; onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void }) => {
+    const w = where(cwd);
+    const seen = IDS.filter((f) => existsSync(join(cwd, `${f}.txt`)));
+    runs.push({ where: w, files: seen, cwd });
+    if (w === 'batch' && hold) {
+      const stopped = new Promise<void>((r) => o?.signal?.addEventListener('abort', () => r(), { once: true }));
+      await Promise.race([hold, stopped]);
+    }
+    if (o?.signal?.aborted) return { exitCode: 1, signal: null };
+    const fail = opts.fails?.(w, seen) ?? false;
+    o?.onOutput?.(fail ? 'AssertionError: expected true to be false\n' : 'ok\n', 'stdout');
+    return { exitCode: fail ? 1 : 0, signal: null };
+  };
+
+  const humanPaths: HumanPathsService = new HumanPathsService({
+    project: () => project,
+    globalPatterns: () => [],
+    projectPatterns: async () => undefined,
+    checkCommands: async () => CHECKS.map((c) => ({ check: c.name, command: c.command })),
+    set: (id, info) => {
+      const a = live.get(id);
+      if (a) live.set(id, { ...a, needsPerson: info } as AgentSummary);
+    },
+  });
+
+  const batchChecks = new LandingChecksService({
+    userDataDir: join(root, 'user-data'),
+    folder: 'gate-batches',
+    project: () => project,
+    checks: (projectId) => checks.forProject(projectId),
+    setup: async () => undefined,
+    installDependencies: async () => false,
+    run: fakeCheck as never,
+  });
+  const gateBatches = new GateBatchService({
+    settings: () => settings,
+    kv: kvApi,
+    agent: (id) => live.get(id),
+    agents: () => [...live.values()],
+    list: (projectId) => checks.forProject(projectId),
+    check: (projectId, sha, signal, o) => batchChecks.check(projectId, sha, signal, o),
+    supported: (projectId) => git.canBatch(projectId),
+    target: (projectId, base) => git.landingHead(projectId, base, false),
+    stack: (id, o) => git.stackForBatch(id, o),
+    // As core wires it: the fingerprint ChecksService uses for its own runs.
+    fingerprint: async (id) => {
+      const p = live.get(id)?.worktreePath;
+      return p && existsSync(p) ? worktreeFingerprint(p) : undefined;
+    },
+    needsPerson: async (id) => {
+      const s = live.get(id);
+      return s ? humanPaths.verdictFor(s) : true;
+    },
+    fixesMain: (id) => (opts.fixers ?? []).includes(id),
+    track: (e) => void batchEnds.push({ outcome: e.outcome, size: e.size }),
+    followMs: 100,
+  });
+  const checks: ChecksService = new ChecksService({
+    userDataDir: join(root, 'user-data'),
+    kv: kvApi,
+    settings: { get: () => settings, forProject: async () => ({ checks: CHECKS, errors: [] }) },
+    projects: { get: () => project },
+    agents: {
+      get: (id) => live.get(id),
+      setChecksRun: (id, r) => {
+        const a = live.get(id);
+        if (!a) return;
+        const { checksRun: _old, ...rest } = a;
+        live.set(id, (r ? { ...rest, checksRun: r } : rest) as AgentSummary);
+      },
+    },
+    runCommand: fakeCheck as never,
+    mainFile: async () => undefined,
+    defaultInstall: async () => undefined,
+    maxConcurrent: 1,
+    batches: gateBatches,
+  });
+
+  const verification: VerificationService = new VerificationService({
+    settings: { get: () => settings },
+    agents: {
+      get: (id) => live.get(id),
+      spec: () => undefined,
+      list: () => [...live.values()],
+      send: (id, msg) => void sent.push({ id, msg }),
+      setVerification: (id, v) => {
+        const a = live.get(id);
+        if (!a) return;
+        const { verification: _old, ...rest } = a;
+        live.set(id, (v ? { ...rest, verification: v } : rest) as AgentSummary);
+      },
+    },
+    projects: { get: () => project },
+    checks: {
+      planned: async () => checksPlan(await checks.forProject('p1')),
+      run: (id, trigger, o) => checks.run(id, trigger, o),
+      idle: (id) => checks.idle(id),
+      cancel: (id) => checks.cancel(id),
+      output: (id, checkId) => checks.output(id, checkId),
+      failingFiles: (id) => checks.failingFiles(id),
+      endReason: (id) => checks.endReason(id),
+      gateChecks: (id) => checks.gateChecks(id),
+      ranList: (id) => {
+        const list = checks.ranList(id);
+        return list && checksPlan(list).list;
+      },
+    },
+    reviewer: { whyNot: () => undefined, start: async (id) => void reviews.push(id), cancel: async () => {}, onEnded: () => () => {} },
+    sendFeedback: () => true,
+    fingerprint: (id) => git.workFingerprint(id),
+    notifyReady: (id, end) => void ready.push({ id, end }),
+  });
+
+  let t = 5000;
+  /** The agent submits and its turn ends: the gate starts and queues its check run. */
+  const submit = (id: string) => {
+    update(id, { status: 'ready-for-review', review: { agentId: id, summary: 'done', checks: [], submittedAt: ++t } } as Partial<AgentSummary>);
+    verification.noteSubmitted(id);
+    verification.noteTurnEnded(id);
+  };
+  /** Commit a change in the agent's worktree (before it submits). */
+  const commit = (id: string, path: string, text: string) => {
+    const wt = live.get(id)!.worktreePath!;
+    mkdirSync(join(wt, path, '..'), { recursive: true });
+    writeFileSync(join(wt, path), text);
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', `${id} changes ${path}`);
+  };
+  /** Hold the one free check slot, as a landing batch's check would. */
+  const busy = async () => {
+    const ctrl = new AbortController();
+    const release = await checks.takeSlot(ctrl.signal);
+    return () => release?.();
+  };
+  /** Hold the batch's check until the returned function is called. */
+  const holdBatch = () => {
+    let go!: () => void;
+    hold = new Promise<void>((r) => (go = r));
+    return () => {
+      hold = undefined;
+      go();
+    };
+  };
+  const queued = (n: number) => vi.waitFor(() => expect([...live.values()].filter((a) => a.checksRun?.state === 'queued')).toHaveLength(n), WAIT);
+  const batchRuns = () => runs.filter((r) => r.where === 'batch');
+  const ownRuns = () => runs.filter((r) => r.where !== 'batch');
+  const state = (id: string) => live.get(id)?.verification?.state;
+  const checkFailures = () => sent.filter((s) => s.msg.kind === 'check-failure').map((s) => s.id);
+
+  let disposed = false;
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    verification.dispose();
+    await checks.dispose();
+    await batchChecks.dispose();
+    await humanPaths.idle();
+    await git.dispose();
+    store.close();
+  };
+  disposers.push(dispose);
+  return { root, main, live, git, checks, gateBatches, batchChecks, verification, sent, ready, reviews, runs, batchEnds, kv, submit, commit, busy, holdBatch, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
+}
+
+type T = Awaited<ReturnType<typeof setup>>;
+const verified = (t: T, ids: string[]) => vi.waitFor(() => expect(ids.map((id) => t.state(id))).toEqual(ids.map(() => 'verified')), WAIT);
+/** Two lint+test rows per run: one entry per check command. */
+const treesOf = (rs: Array<{ files: string[] }>) => rs.filter((_, i) => i % 2 === 0).map((r) => r.files);
+
+describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
+  it('three agents submit while the slot is busy: one check run covers all three, and each goes on to the reviewer', async () => {
+    const t = await setup({ reviewer: true });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await vi.waitFor(() => expect(t.reviews.sort()).toEqual(['a1', 'a2', 'a3']), WAIT);
+    // One run of each check, on a tree that holds all three; none in an agent's worktree or the project folder.
+    expect(treesOf(t.batchRuns())).toEqual([['a1', 'a2', 'a3']]);
+    expect(t.ownRuns()).toEqual([]);
+    for (const r of t.batchRuns()) expect(resolve(r.cwd)).toBe(resolve(t.root, 'user-data', 'gate-batches', 'p1'));
+    expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 3 }]);
+    // Each member's run carries the batch's rows, the batch, its own fingerprint and the batch's output.
+    const runs = ['a1', 'a2', 'a3'].map((id) => t.live.get(id)!.checksRun!);
+    expect(new Set(runs.map((r) => r.batch?.id)).size).toBe(1);
+    for (const [i, r] of runs.entries()) {
+      expect(r).toMatchObject({ state: 'done', checks: [{ id: 'lint', status: 'passed' }, { id: 'test', status: 'passed' }], batch: { size: 3, members: ['a1', 'a2', 'a3'] } });
+      // Review's "Changed since these checks ran" holds for nothing changed.
+      expect(r.fingerprint).toBeTruthy();
+      expect(await t.checks.changed(`a${i + 1}`)).toBe(false);
+      expect((await t.checks.output(`a${i + 1}`, 'test')).text).toContain('ok');
+    }
+    expect(t.live.get('a1')!.verification).toMatchObject({ checks: 'passed', state: 'reviewing' });
+    expect(t.gateBatches.history('p1')).toEqual([{ size: 3, failed: false, at: expect.any(Number) }]);
+    // A real change after the batch does show in Review.
+    writeFileSync(join(t.live.get('a2')!.worktreePath!, 'later.txt'), 'edited after the checks\n');
+    expect(await t.checks.changed('a2')).toBe(true);
+    expect(await t.checks.changed('a1')).toBe(false);
+  });
+
+  it('with the reviewer off, every member ends Verified', async () => {
+    const t = await setup();
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await verified(t, ['a1', 'a2', 'a3']);
+    expect(treesOf(t.batchRuns())).toEqual([['a1', 'a2', 'a3']]);
+    expect(t.ownRuns()).toEqual([]);
+  });
+
+  it('a failed batch sends nothing to any builder; each member runs alone, and only the one whose own run fails gets a round', async () => {
+    const t = await setup({ fails: (_where, files) => files.includes('a2') });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await verified(t, ['a1', 'a3']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
+    expect(treesOf(t.batchRuns())).toEqual([['a1', 'a2', 'a3']]);
+    expect(t.batchEnds).toEqual([{ outcome: 'failed', size: 3 }]);
+    // Every member ran on its own worktree afterwards (both checks: a failed batch knows each check that failed).
+    expect(t.batchRuns()).toHaveLength(2);
+    expect(t.ownRuns().map((r) => r.where).filter((w, i, a) => a.indexOf(w) === i).sort()).toEqual(['a1', 'a2', 'a3']);
+    expect(t.live.get('a2')!.verification?.state).toBe('fixing');
+    expect(t.live.get('a1')!.checksRun?.batch).toBeUndefined();
+    expect(t.gateBatches.history('p1').map((o) => o.size)).toEqual([3, 1, 1, 1]);
+  });
+
+  it('a member that conflicts, touches .oide/**, changes a check script or fixes main is never batched and runs alone', async () => {
+    const t = await setup({ agents: ['a1', 'a2', 'a3', 'a4'], fixers: ['a4'] });
+    // a2 writes a1.txt too: it conflicts with a1 once stacked.
+    t.commit('a2', 'a1.txt', 'a2 says otherwise\n');
+    t.commit('a3', join('.oide', 'checks.json'), '{"version":1,"checks":[]}\n');
+    const t2 = await setup({ agents: ['a1', 'a2'] });
+    t2.commit('a2', 'package.json', JSON.stringify({ name: 'p', scripts: { lint: 'eslint .', test: 'true' } }, null, 2) + '\n');
+
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3', 'a4']) t.submit(id);
+    await t.queued(4);
+    release();
+    await verified(t, ['a1', 'a2', 'a3', 'a4']);
+    // The fixer went first and alone; a3 (.oide) was left out; a2 conflicted with a1: too few, so everyone ran alone.
+    expect(t.ownRuns()[0]!.where).toBe('a4');
+    expect(t.batchRuns()).toEqual([]);
+    expect(t.batchEnds).toEqual([{ outcome: 'too_few', size: 3 }]);
+    expect(new Set(t.ownRuns().map((r) => r.where))).toEqual(new Set(['a1', 'a2', 'a3', 'a4']));
+
+    const release2 = await t2.busy();
+    for (const id of ['a1', 'a2']) t2.submit(id);
+    await t2.queued(2);
+    release2();
+    // a2 changes the script `pnpm test` runs: it needs a person, so it is never batched (here the gate itself does not ask).
+    await verified(t2, ['a1', 'a2']);
+    await vi.waitFor(() => expect(t2.ownRuns().map((r) => r.where)).toContain('a2'), WAIT);
+    expect(t2.batchRuns()).toEqual([]);
+    expect(t2.batchEnds).toEqual([{ outcome: 'too_few', size: 2 }]);
+  });
+
+  it('a member whose worktree changes while the batch runs stops it; the others are batched again without it', async () => {
+    const t = await setup();
+    const go = t.holdBatch();
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
+    writeFileSync(join(t.live.get('a2')!.worktreePath!, 'later.txt'), 'a person edited this\n');
+    t.gateBatches.noteWorktreeChanged(t.live.get('a2')!.worktreePath!);
+    await vi.waitFor(() => expect(t.batchEnds[0]).toEqual({ outcome: 'stopped', size: 3 }), WAIT);
+    go();
+    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'passed', size: 2 }), WAIT);
+    await verified(t, ['a1', 'a3']);
+    const trees = t.batchRuns().map((r) => r.files);
+    expect(trees[0]).toEqual(['a1', 'a2', 'a3']);
+    expect(trees.at(-1)).toEqual(['a1', 'a3']);
+    await vi.waitFor(() => expect(t.ownRuns().map((r) => r.where)).toContain('a2'), WAIT);
+    expect(t.live.get('a1')!.checksRun?.batch?.members).toEqual(['a1', 'a3']);
+  });
+
+  it('with gateBatch 1 the gate runs each submission alone, as before', async () => {
+    const t = await setup({ gateBatch: 1 });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await verified(t, ['a1', 'a2', 'a3']);
+    expect(t.batchRuns()).toEqual([]);
+    // Each alone, both checks, in the order the gate queued them.
+    expect(t.ownRuns().map((r) => r.where).sort()).toEqual(['a1', 'a1', 'a2', 'a2', 'a3', 'a3']);
+    expect(existsSync(join(t.root, 'user-data', 'gate-batches'))).toBe(false);
+  });
+
+  it('removes batch worktrees a quit left behind at startup', async () => {
+    const t = await setup();
+    const release = await t.busy();
+    for (const id of ['a1', 'a2']) t.submit(id);
+    await t.queued(2);
+    release();
+    await verified(t, ['a1', 'a2']);
+    const dir = join(t.root, 'user-data', 'gate-batches');
+    expect(readdirSync(dir)).toEqual(['p1']);
+    await t.batchChecks.dispose();
+    const next = new LandingChecksService({ userDataDir: join(t.root, 'user-data'), folder: 'gate-batches', project: () => undefined, checks: async () => ({ checks: [], accepted: false }), setup: async () => undefined });
+    expect(await next.sweep([{ id: 'p1', path: t.main }])).toBe(1);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(run(t.main, 'worktree', 'list')).not.toContain('gate-batches');
+  });
+});

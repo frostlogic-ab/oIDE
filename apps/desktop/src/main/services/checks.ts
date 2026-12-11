@@ -10,6 +10,7 @@ import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedChe
 import { filesToRerun } from './check-report.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
+import type { GateBatchPlan } from './gate-batch-plan.js';
 
 /**
  * Measured checks (ADR 0033, wiki verification.md): oIDE runs the project's own check commands
@@ -39,6 +40,12 @@ import { defaultInstall, type DefaultInstall } from './default-setup.js';
  *   the look every few seconds while runs wait) is applied to its queued runs (`applyList`), so they show and
  *   run the new one. While that list is not accepted they wait (`waiting: 'accept'`) and start once it is. A
  *   run that started keeps its list. Working builders whose prompt lists other checks are told (`tellBuilders`).
+ * - Gate batches (ADR 0050, `batches`, gate-batch.ts): when a gate run is next and a slot is free, the batcher may take
+ *   it with the project's other waiting gate runs and check them together on one stacked tree, in one slot. A batch
+ *   that passes ends each member's run `done` with the batch's rows; one that fails, gives no answer or leaves a member
+ *   out sends those members back to the queue to run alone (`alone`), and one that was stopped (a member changed)
+ *   sends the others back to be batched again. The gate waits on the same `done` throughout and never sees a batch
+ *   failure. A gate run is a `submit` run that says whether to rerun failed checks (the gate always does).
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -98,6 +105,8 @@ export interface ChecksServiceOptions {
   defaultInstall?: (dir: string) => Promise<DefaultInstall | undefined>;
   mainFile?: typeof readFileOnDefaultBranch;
   fingerprint?: (cwd: string) => Promise<string>;
+  /** Gate batches (ADR 0050, gate-batch.ts). Unset: every gate run runs alone, as before. */
+  batches?: GateBatcher;
   /** Runs at once in the app (default 2). */
   maxConcurrent?: number;
   /**
@@ -141,6 +150,50 @@ export interface ProjectChecksInfo {
  */
 export type EndReason = { why: 'person' } | { why: 'refused'; message: string };
 
+/** A queued gate run the batcher may check together with others (ADR 0050). */
+export interface QueuedGateRun {
+  agentId: string;
+  /** The hash of the list it will run. */
+  hash: string;
+  /** When it joined the queue (ms). */
+  queuedAt: number;
+}
+
+/** One member handed to a batch: its run is cancelled (a person, the agent working again, a quit) when `signal` aborts. */
+export interface GateBatchMemberIn {
+  agentId: string;
+  hash: string;
+  signal: AbortSignal;
+}
+
+/** How a batch ended for one member. */
+export type GateBatchMemberEnd =
+  /** The batch passed: the member's run ends `done` with these rows, its output files and the list that ran. */
+  | {
+      end: 'passed';
+      checks: ChecksRunCheck[];
+      fingerprint?: string;
+      batch: NonNullable<ChecksRun['batch']>;
+      outputs: Array<{ checkId: string; output: { text: string; truncated: boolean }; first?: { text: string; truncated: boolean } }>;
+      list: ProjectChecksInfo;
+    }
+  /** It runs alone next (left out, the batch failed or gave no answer, or its work changed during the run). */
+  | { end: 'alone'; why: 'fixes-main' | 'needs-person' | 'conflicts' | 'failed' | 'unknown' | 'changed' | 'error' }
+  /** The batch was stopped by another member: back to the queue, to be batched again. */
+  | { end: 'again' }
+  /** Its own run was cancelled. */
+  | { end: 'cancelled' };
+
+/** The gate batch service as ChecksService uses it (gate-batch.ts). */
+export interface GateBatcher {
+  /** The plan for the project's next free slot, from its waiting gate runs (none of them run alone already). */
+  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number): GateBatchPlan;
+  /** Check these runs together, in the slot ChecksService holds for it. `onRow`: a check's row, for every member. */
+  run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>>;
+  /** A gate run alone ended with an answer: the planner's recent outcomes (size 1). */
+  noteOutcome(projectId: string, outcome: { size: number; failed: boolean }): void;
+}
+
 /** What a run runs: the worktree, the project's checks, and the project (typical durations). */
 type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string; list: ProjectChecksInfo };
 
@@ -160,6 +213,10 @@ interface Entry {
   /** When it joined the queue (`waited_ms`, and the longest wait for the CPU). */
   queuedAt: number;
   waitedMs?: number;
+  /** A gate run (ADR 0050: it may join a batch): a `submit` run that says whether to rerun failed checks. */
+  gate: boolean;
+  /** Why it runs alone now (ADR 0050): left out of a batch, or its batch did not pass. */
+  alone?: string;
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -199,6 +256,12 @@ export class ChecksService {
   /** Landing batches waiting for a slot (`takeSlot`): served before the queue, a pass lands several agents at once. */
   private readonly slotWaiters: Array<(release: (() => void) | undefined) => void> = [];
   private running = 0;
+  /** Projects with a gate batch running (one at a time per project: they share its batch worktree). */
+  private readonly batching = new Set<string>();
+  /** Gate batches running: aborted on quit. */
+  private readonly batchCtrls = new Set<AbortController>();
+  /** A free slot held for more gate runs to join a batch (ADR 0050): looked at again then. */
+  private holdTimer: { at: number; timer: ReturnType<typeof setTimeout> } | undefined;
   /**
    * Agents that submitted for review: `submitted` until the turn's `result`, then `turn-ended` until
    * the summary shows it no longer working, when the run on submit starts.
@@ -469,6 +532,7 @@ export class ChecksService {
       run: { state: 'queued', trigger, startedAt: this.now(), checks: pendingChecks(plan.checks) },
       rerunFailed: opts.rerunFailed === true,
       queuedAt: this.now(),
+      gate: trigger === 'submit' && opts.rerunFailed !== undefined,
       done,
       resolveDone,
     };
@@ -580,6 +644,8 @@ export class ChecksService {
     let cpu: number | undefined;
     let cpuRead = false;
     const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
+    /** Projects whose gate runs hold a free slot for more members this pass (ADR 0050). */
+    const holding = new Set<string>();
     for (let qi = 0; qi < this.queue.length; ) {
       const id = this.queue[qi]!;
       const e = this.entries.get(id);
@@ -587,7 +653,7 @@ export class ChecksService {
         this.queue.splice(qi, 1);
         continue;
       }
-      if (e.run.waiting === 'accept') {
+      if (e.run.waiting === 'accept' || holding.has(e.projectId)) {
         qi++;
         continue;
       }
@@ -597,6 +663,8 @@ export class ChecksService {
         qi++;
         continue;
       }
+      const before = this.lastGatedStart;
+      let gated = false;
       if (e.run.trigger === 'submit' && this.o.machine && this.now() - e.queuedAt < (this.o.maxMachineWaitMs ?? MAX_MACHINE_WAIT_MS)) {
         if (!cpuRead) {
           cpuRead = true;
@@ -613,11 +681,169 @@ export class ChecksService {
           continue;
         }
         this.lastGatedStart = this.now();
+        gated = true;
+      }
+      const batched = this.batchStep(e, limit);
+      if (batched === 'hold') {
+        // Nothing started: the next gate run need not wait a look for load this one did not add.
+        if (gated) this.lastGatedStart = before;
+        holding.add(e.projectId);
+        qi++;
+        continue;
+      }
+      if (batched === 'started') {
+        // Several runs left the queue: look at it again from the start.
+        qi = 0;
+        continue;
       }
       this.queue.splice(qi, 1);
       this.start(e);
     }
     if (this.queue.length || this.slotWaiters.length) this.lookAgainSoon();
+  }
+
+  /**
+   * Gate batches (ADR 0050): the gate run `e` is next and a slot is free. `started`: a batch (or another run of its
+   * project the planner put first) left the queue; `hold`: the free slot waits for more members; `alone`: `e` starts
+   * on its own, as before.
+   */
+  private batchStep(e: Entry, limit: number): 'started' | 'hold' | 'alone' {
+    const b = this.o.batches;
+    if (!b || !e.gate || e.alone !== undefined || this.batching.has(e.projectId)) return 'alone';
+    const waiting = this.queuedOf(e.projectId).filter((w) => w.gate && w.alone === undefined && w.run.waiting !== 'accept');
+    let plan: GateBatchPlan;
+    try {
+      plan = b.plan(
+        e.projectId,
+        waiting.map((w) => ({ agentId: w.agentId, hash: w.hash, queuedAt: w.queuedAt })),
+        Math.max(0, limit - this.running),
+      );
+    } catch (err) {
+      this.o.log?.warn('gate batch plan failed', err instanceof Error ? err.name : 'error');
+      return 'alone';
+    }
+    if ('waitUntil' in plan) {
+      this.holdUntil(plan.waitUntil);
+      return 'hold';
+    }
+    if ('alone' in plan) {
+      if (plan.alone === e.agentId) return 'alone';
+      // The planner puts another run first (a fixer of a failing main).
+      const other = this.entries.get(plan.alone);
+      const qi = this.queue.indexOf(plan.alone);
+      if (!other || qi < 0) return 'alone';
+      this.queue.splice(qi, 1);
+      this.start(other);
+      return 'started';
+    }
+    if (!('take' in plan) || plan.take.length < 2) return 'alone';
+    const members = plan.take.map((id) => this.entries.get(id)).filter((m): m is Entry => !!m && this.queue.includes(m.agentId));
+    if (members.length < 2) return 'alone';
+    for (const m of members) this.queue.splice(this.queue.indexOf(m.agentId), 1);
+    this.startBatch(e.projectId, members);
+    return 'started';
+  }
+
+  /** Look at the queue again at `at`, when a held slot's wait ends. */
+  private holdUntil(at: number): void {
+    if (this.disposed || (this.holdTimer && this.holdTimer.at <= at)) return;
+    if (this.holdTimer) clearTimeout(this.holdTimer.timer);
+    const timer = setTimeout(
+      () => {
+        this.holdTimer = undefined;
+        this.pump();
+      },
+      Math.max(0, at - this.now()),
+    );
+    (timer as { unref?: () => void }).unref?.();
+    this.holdTimer = { at, timer };
+  }
+
+  /** Check `members` together in one slot (ADR 0050); each ends, runs alone next, or is batched again. */
+  private startBatch(projectId: string, members: Entry[]): void {
+    this.running++;
+    this.batching.add(projectId);
+    const now = this.now();
+    for (const m of members) {
+      m.waitedMs = Math.max(0, now - m.queuedAt);
+      const { waiting: _waiting, ...queued } = m.run;
+      m.run = { ...queued, state: 'running', startedAt: now, waitedMs: m.waitedMs, checks: m.run.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
+      this.lastFailingFiles.delete(m.agentId);
+      this.publish(m);
+    }
+    const ctrl = new AbortController();
+    this.batchCtrls.add(ctrl);
+    const live = (m: Entry) => this.entries.get(m.agentId) === m && !m.ctrl.signal.aborted;
+    void this.o
+      .batches!.run(
+        projectId,
+        members.map((m) => ({ agentId: m.agentId, hash: m.hash, signal: m.ctrl.signal })),
+        {
+          signal: ctrl.signal,
+          onRow: (i, row) => {
+            for (const m of members) if (live(m) && i < m.run.checks.length) this.replaceCheck(m, i, row);
+          },
+        },
+      )
+      .catch((err: unknown) => {
+        this.o.log?.warn('gate batch failed', err instanceof Error ? err.name : 'error');
+        return new Map<string, GateBatchMemberEnd>();
+      })
+      .then((ends) => this.endBatch(projectId, members, ends))
+      .catch((err: unknown) => this.o.log?.warn('gate batch did not end cleanly', err instanceof Error ? err.name : 'error'))
+      .finally(() => {
+        this.batchCtrls.delete(ctrl);
+        this.running--;
+        this.batching.delete(projectId);
+        this.pump();
+      });
+  }
+
+  /** Each member of a finished batch: `done` with its rows, or back to the queue (alone, or to be batched again). */
+  private async endBatch(projectId: string, members: Entry[], ends: ReadonlyMap<string, GateBatchMemberEnd>): Promise<void> {
+    const back: Entry[] = [];
+    let judged = false;
+    for (const m of members) {
+      if (this.entries.get(m.agentId) !== m) continue;
+      const end = ends.get(m.agentId);
+      if (this.disposed || m.ctrl.signal.aborted || end?.end === 'cancelled') {
+        this.finish(m, true);
+        continue;
+      }
+      if (end?.end === 'passed') {
+        this.lastList.set(m.agentId, end.list);
+        await this.writeBatchOutput(m.agentId, end.outputs);
+        m.run = { ...m.run, checks: end.checks, batch: end.batch, ...(end.fingerprint ? { fingerprint: end.fingerprint } : {}) };
+        if (!judged) {
+          // Once per batch: its passing durations are the project's typical ones too.
+          judged = true;
+          await this.judge(m, { cwd: '', checks: end.list.checks, projectId, list: end.list }, new Map());
+        }
+        // Cancelled while its output was written: the run ends cancelled.
+        this.finish(m, m.ctrl.signal.aborted);
+        continue;
+      }
+      if (!end || end.end === 'alone') m.alone = end?.why ?? 'error';
+      const { waiting: _waiting, finishedAt: _f, batch: _b, fingerprint: _fp, ...rest } = m.run;
+      m.run = { ...rest, state: 'queued', checks: rest.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
+      this.publish(m);
+      back.push(m);
+    }
+    // Back to the front, oldest first: they waited their turn already.
+    this.queue.unshift(...back.map((m) => m.agentId).filter((id) => !this.queue.includes(id)));
+  }
+
+  /** A passed batch's output, in the member's own output folder (`checks.output` and Review read it there). */
+  private async writeBatchOutput(agentId: string, outputs: Extract<GateBatchMemberEnd, { end: 'passed' }>['outputs']): Promise<void> {
+    const dir = this.outputDir(agentId);
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    await mkdir(dir, { recursive: true }).catch(() => undefined);
+    for (const o of outputs) {
+      await this.writeOutput(agentId, o.checkId, o.output);
+      if (!o.first) continue;
+      await writeFile(this.outputFile(agentId, o.checkId, 'first'), o.first.text, 'utf8').catch(() => undefined);
+      if (o.first.truncated) await writeFile(this.truncatedMarker(agentId, o.checkId, 'first'), '', 'utf8').catch(() => undefined);
+    }
   }
 
   private start(e: Entry): void {
@@ -864,8 +1090,8 @@ export class ChecksService {
     }
   }
 
-  private async writeOutput(agentId: string, checkId: string, r: { output: string; truncated: boolean }): Promise<void> {
-    await writeFile(this.outputFile(agentId, checkId), r.output, 'utf8').catch(() => undefined);
+  private async writeOutput(agentId: string, checkId: string, r: { output: string; truncated: boolean } | { text: string; truncated: boolean }): Promise<void> {
+    await writeFile(this.outputFile(agentId, checkId), 'output' in r ? r.output : r.text, 'utf8').catch(() => undefined);
     if (r.truncated) await writeFile(this.truncatedMarker(agentId, checkId), '', 'utf8').catch(() => undefined);
   }
 
@@ -913,6 +1139,12 @@ export class ChecksService {
     if (flaky) {
       try {
         this.o.onFlaky?.(e.agentId, flaky);
+      } catch {}
+    }
+    // A gate run alone that answered: the planner's failure rate (a batch counts itself, once).
+    if (e.gate && !e.run.batch && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
+      try {
+        this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed' });
       } catch {}
     }
     e.resolveDone();
@@ -1007,6 +1239,9 @@ export class ChecksService {
     this.pendingSubmit.clear();
     if (this.machineTimer) clearTimeout(this.machineTimer);
     this.machineTimer = undefined;
+    if (this.holdTimer) clearTimeout(this.holdTimer.timer);
+    this.holdTimer = undefined;
+    for (const c of this.batchCtrls) c.abort();
     const all = [...this.entries.values()];
     for (const e of all) this.cancel(e.agentId);
     await Promise.race([Promise.all(all.map((e) => e.done)), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
