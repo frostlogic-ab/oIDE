@@ -2157,6 +2157,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await extensions.dispose().catch(() => undefined);
       // Before the store closes: its throttled push reads tokens today from the database.
       accounts.dispose();
+      pool.close();
       store.close();
     },
   };

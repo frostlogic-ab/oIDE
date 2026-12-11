@@ -41,7 +41,7 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
   const events: string[] = [];
   const statuses: string[] = [];
   const dropped: string[] = [];
-  const flush = () => vi.advanceTimersByTimeAsync(0);
+  const flush = async () => void (await vi.advanceTimersByTimeAsync(0));
   let n = 0;
   const start = () => {
     const pool: WorktreePool = new WorktreePool({

@@ -29,13 +29,13 @@ export function ProjectReadyWorktrees({ project, settings }: { project: Project;
       title="Keep up to N ready worktrees"
       desc={
         <>
-          {`When an agent is finished, oIDE keeps its worktree, emptied but with its installed dependencies, for the next agent of this project. While Autopilot has cards to start and the computer is quiet, it prepares new ones too. 0 turns it off.${size > 0 ? WHEN[settings.agents.cleanup] : ''}`}
+          {`When an agent is finished, oIDE keeps its worktree, emptied but with its installed dependencies, for the next agent of this project. 0 turns it off.${size > 0 ? WHEN[settings.agents.cleanup] : ''}`}
           <span role="status" className="block text-ink-2">
             {now}
           </span>
         </>
       }
-      info="Where oIDE would delete a merged agent's worktree, or one you discard with nothing uncommitted in it, it puts the folder back on the default branch and deletes every changed and untracked file instead. Files git ignores, such as node_modules or .venv, stay, so the next agent's setup only updates them. The setup always runs. When the dependencies on the default branch change, oIDE updates the ready worktrees in the background. Each ready worktree takes disk space; lowering the number deletes the extra ones. On this computer only."
+      info="Where oIDE would delete a merged agent's worktree, or one you discard with nothing uncommitted in it, it puts the folder back on the default branch and deletes every changed and untracked file instead. Files git ignores, such as node_modules or .venv, stay, so the next agent's setup only updates them. The setup always runs. While Autopilot has cards to start and the computer is quiet, oIDE also prepares new ones in the background, and it updates the ready ones when the dependencies on the default branch change. Each ready worktree takes disk space; lowering the number deletes the extra ones. On this computer only."
     >
       {({ titleId, descId }) => (
         <select aria-labelledby={titleId} aria-describedby={descId} className={cn(inp, 'w-[74px]')} disabled={busy} value={size} onChange={(e) => void save(Number(e.target.value))}>

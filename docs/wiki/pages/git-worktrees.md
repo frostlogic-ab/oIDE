@@ -111,8 +111,9 @@ emptied, for the project's next builder: the setup then only updates what is the
   default 2, 0 is off; `worktreePoolOf`). Lowering it, untrusting or removing the project, or moving the worktree
   location deletes the extra ones, oldest first (`trim`, `removeProject`), through the folder-delete helper.
 - **State**: `ui_state` key `worktreePool`: project, path, when, and the setup key it was installed for
-  (`<command>|<lockfilesHash>`). It survives a restart; at start, entries whose folder is gone are dropped and an
-  interrupted delete is finished. `orphans` callers and the leftovers list leave these folders out (the list counts
+  (`setupKeyAt`, `default-setup.ts`: the setup command and a hash of the lockfiles committed at that commit, read with
+  `git ls-tree`, so line endings never matter). It survives a restart; at start, entries whose folder is gone are
+  dropped, an interrupted delete is finished and an interrupted preparation (`preparing`) is deleted. `orphans` callers and the leftovers list leave these folders out (the list counts
   them: "2 ready for the next agents").
 - **One owner**: the archived agent forgets the path (`remove` answers `'recycled'`, the summary and the
   `worktree_path` column are cleared), so nothing reads or deletes the next agent's folder through it. It shows
@@ -125,6 +126,34 @@ clean them in its `.oide/setup`. What belongs to the agent itself does not carry
 (attachments), `.mcp.json`, `CLAUDE.local.md` and `AGENTS.override.md` at the root (`AGENT_LOCAL_PATHS`). Gate checks
 must never run in a pooled worktree that the gate owns: they run in the builder's own worktree, or in oIDE's own check
 worktrees, which never enter the pool.
+
+#### Pre-warming
+
+Recycling helps only once an agent has finished. `WorktreePrewarmer` (`services/worktree-prewarm.ts`) also has the pool
+make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopilot starts finds its dependencies there.
+
+- **A new one**, while a trusted project has fewer ready worktrees than the least of: the eligible cards of its boards
+  with Autopilot on (`AutopilotService.status()`, `eligible`; none while Autopilot is paused), the free Max running
+  slots (less the agents queued for one), and the project's Keep up to N. `WorktreeManager.prepare`: detached on the
+  default branch, in the project's worktree folder (`ready`, `ready-2`, ...). Then the project's setup, the same
+  command, time limit and trust rule as an agent's (`runAgentSetup`).
+- **A refresh** of a ready one whose setup key is not that of main's tip, whatever the cards say:
+  `WorktreeManager.refresh` (main checked out, ignored files kept) and the setup again. If that fails, it is deleted.
+- A project with nothing to install (no `.oide/setup`, no lockfile) gets none.
+- **When.** One at a time per project, started only while the CPU is under the checks' threshold (`cpuLoadSampler`,
+  `CPU_THRESHOLD`; not known yet counts as busy). It looks when Autopilot's status, the pool, a setting, a project's
+  trust or main changes, and every minute; while work waits for the CPU, at the CPU only, every 5 seconds.
+- **Stopping.** At once when the machine gets busy (the CPU is looked at every 5 seconds), the project is removed or loses its
+  trust, or the pool is turned off or full (a finished agent's worktree wins over one being made). The setup itself can
+  be what makes the machine busy: a stopped one keeps its folder, is not ready, and is gone on with after 1 minute,
+  then 2, 4, up to 30. The same waits follow a failure, unless main's dependencies change first.
+- **Never half made.** The entry is stored as `preparing` before git makes or touches the folder and until its setup
+  passed. `take` never sees it. A quit stops the setup and leaves the folder; the next start deletes it (`restore`).
+- **Status.** `git.readyWorktrees` and the event `git.readyWorktreesChanged` (`ReadyWorktrees`): "2 worktrees ready",
+  "Preparing a worktree…" in Settings › Projects and under Project in Autopilot readiness (`readyWorktreesText`).
+
+Tests: `worktree-prewarm.test.ts` (the real pool, a fake Autopilot status and setup), `recycle.test.ts` (git),
+`test/integration/warm-worktrees.test.ts` (the real Autopilot).
 
 ### Leftover agent branches and worktrees
 

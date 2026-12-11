@@ -87,6 +87,8 @@ export class WorktreePool {
   private entries: PooledWorktree[];
   /** `restore` ran: before it the projects are not known, and `trim` would delete everything. */
   private restored = false;
+  /** Quitting: the store closes. */
+  private closed = false;
   /** Folders being emptied, taken or deleted now, by path key: oIDE's own, not leftovers, and not to be taken. */
   private readonly busy = new Map<string, { projectId: string; path: string; filling: boolean }>();
   /** Path keys of the folders being deleted, and the deletes. */
@@ -379,6 +381,11 @@ export class WorktreePool {
     this.told.delete(projectId);
   }
 
+  /** Quit: nothing is stored any more. A delete that is still running is on the list as `leaving`: the next start ends it. */
+  close(): void {
+    this.closed = true;
+  }
+
   /** Resolves when the deletes started so far have ended (project removal, quit, tests). */
   async idle(): Promise<void> {
     while (this.deleting.size) await Promise.allSettled([...this.deleting]);
@@ -431,6 +438,7 @@ export class WorktreePool {
   }
 
   private save(): void {
+    if (this.closed) return;
     if (this.entries.length) this.o.kv.set(POOL_KEY, this.entries);
     else this.o.kv.delete(POOL_KEY);
   }

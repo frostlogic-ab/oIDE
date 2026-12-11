@@ -192,6 +192,22 @@ describe('WorktreePool', () => {
     expect(h.dropped).toEqual([join(h.root, 'worktrees', 'b')]);
   });
 
+  it('a delete that ends after the store closed writes nothing, and the next start ends it', async () => {
+    const h = harness();
+    await h.put('a');
+    h.state.size = 0;
+    h.pool.trim();
+    const stored = h.store.get('worktreePool');
+    expect(JSON.parse(stored!)).toMatchObject([{ leaving: true }]);
+    h.pool.close();
+    await h.pool.idle();
+    expect(h.store.get('worktreePool')).toBe(stored);
+    const next = h.make();
+    next.restore();
+    await next.idle();
+    expect(next.paths('p1')).toEqual([]);
+  });
+
   it('a project no longer trusted takes none, leaves none and keeps none', async () => {
     const h = harness();
     await h.put('a');

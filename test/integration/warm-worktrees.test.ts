@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary, Project } from '../../packages/protocol/src/index.js';
 import { samePath } from '../../packages/git/src/index.js';
@@ -312,5 +312,68 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     await h.services.agents.remove(r2!.id, true);
     expect(existsSync(second.worktreePath!)).toBe(false);
     expect(ready()).toHaveLength(1);
+  });
+
+  it('prepares worktrees ahead for the cards Autopilot will start: the next start takes one, and a lockfile change on main refreshes the rest', async () => {
+    const clock = { now: Date.now() };
+    let h = await harness({ autopilotNow: () => clock.now });
+    // Once the flag file is there, a setup says where it runs and does not end.
+    const hang = join(h.userData, 'hang-setup');
+    const js = `'${hang.split(sep).join('/')}'`;
+    const setup = SETUP.replace("const f=", `if(fs.existsSync(${js})){fs.writeFileSync(${js}+'.seen',process.cwd());setTimeout(()=>{},60000)}const f=`);
+    const { repo, p } = await project(h, { setup, agents: { maxRunning: 3 } });
+    write(repo, 'yarn.lock', 'one\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'lockfile');
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    await h.call('artifacts.boardApply', { id: board.id, ops: ['One', 'Two', 'Three', 'Four'].map((title) => ({ op: 'add_card' as const, title, column: 'Approved', body: 'hi' })) });
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+
+    // The first card starts at once, in a worktree of its own. The others wait for the pace, with two slots free.
+    const ready = () => h.services.pool.ready(p.id);
+    await waitFor(() => ready().length === 2, 'two worktrees prepared');
+    expect(await h.call('git.readyWorktrees', { projectId: p.id })).toEqual({ projectId: p.id, ready: 2, preparing: false });
+    const [first, second] = ready().map((e) => e.path) as [string, string];
+    expect([runs(first), runs(second)]).toEqual([1, 1]);
+    expect(git(first, 'branch', '--show-current')).toBe('');
+    expect(git(first, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+    expect((await h.call('git.leftovers', { projectId: p.id })).rows.filter((r) => r.path && samePath(r.path, first))).toEqual([]);
+
+    const before = new Set((await h.call('agents.list', undefined)).map((a) => a.id));
+    clock.now += 61_000;
+    await h.services.autopilot.evaluate();
+    const next = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => !before.has(a.id) && a.worktreePath), 'the next Autopilot agent');
+    expect(same(next.worktreePath, first)).toBe(true);
+    await waitFor(() => setupLabels(h, next.id).length > 0, 'its setup');
+    expect(setupLabels(h, next.id)).toEqual(['Setup: updating dependencies (reused worktree)']);
+
+    const key = ready().find((e) => samePath(e.path, second))!.setupKey;
+    write(repo, 'yarn.lock', 'two\n');
+    git(repo, 'commit', '-qam', 'a new dependency');
+    h.services.git.changed(p.id);
+    await h.call('settings.update', { patch: { agents: { maxRunning: 2 } } });
+    await waitFor(() => ready().some((e) => samePath(e.path, second) && e.setupKey !== key), 'the ready worktree refreshed');
+    expect(readFileSync(join(second, 'yarn.lock'), 'utf8').trim()).toBe('two');
+    expect(runs(second)).toBe(2);
+
+    // Quit in the middle of a preparation: what it left is deleted at the next start, never handed out.
+    writeFileSync(hang, '');
+    write(repo, 'yarn.lock', 'three\n');
+    git(repo, 'commit', '-qam', 'another dependency');
+    h.services.git.changed(p.id);
+    await h.call('settings.update', { patch: { agents: { maxRunning: 3 } } });
+    await waitFor(() => existsSync(`${hang}.seen`), 'a setup that does not end');
+    expect(h.services.pool.status(p.id).preparing).toBe(true);
+    await h.call('autopilot.pause', { paused: true });
+    const { userData } = h;
+    await open.pop()!.close();
+    const half = readFileSync(`${hang}.seen`, 'utf8');
+    expect(existsSync(half)).toBe(true);
+    h = await harness({ userData, autopilotNow: () => clock.now });
+    expect(ready().some((e) => samePath(e.path, half))).toBe(false);
+    await h.services.pool.idle();
+    expect(existsSync(half)).toBe(false);
+    expect(h.services.pool.paths(p.id).some((x) => samePath(x, half))).toBe(false);
+    expect(h.emitErrors).toEqual([]);
   });
 });
