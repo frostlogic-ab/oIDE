@@ -6,8 +6,8 @@ import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
  * agent for the next card a person approved into the board's queue column whenever the governor
  * allows it. The governor's lines, each of which can hold a start back:
  *
- * - `no_slot`: the account has no free running slot (Max running), an agent on it is still queued,
- *   or it started an agent less than a minute ago (pace);
+ * - `no_slot`: this computer has no free running slot (Max running, one limit across every account and CLI),
+ *   an agent is still queued for one, or the account started an agent less than a minute ago (pace);
  * - `rate_limited`: the account is rate-limited, or its reset was less than two minutes ago;
  * - `signed_out`: the account's CLI reported that it is not signed in (every start would fail);
  * - `usage_ceiling`: the account's tightest plan window is at or above Settings › Agents › Autopilot's ceiling;

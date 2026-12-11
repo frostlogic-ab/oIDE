@@ -18,7 +18,8 @@ Related pages:
   It builds the launch with `buildLaunch` or `buildAntigravityLaunch`. Each CLI has its own
   `SettingsProvider` port (`cli()` for Claude Code, `providerCli('antigravity')` for agy).
 - **Max running.** `accountOf()` returns the Claude Code account, or `antigravity` for every Antigravity agent.
-  Max running therefore applies to each CLI account on its own (extends ADR 0024).
+  Max running is one limit for the whole computer: Antigravity agents count toward it with every other agent
+  (ADR 0024 amendment 2026-12-10).
 
 ## Finding agy
 

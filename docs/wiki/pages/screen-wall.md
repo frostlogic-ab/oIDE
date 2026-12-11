@@ -42,7 +42,7 @@ The 92px body depends on `tileBodyKind(agent)`:
 | question | `lastMessage` | inline reply box → `agents.send` text; paste a screenshot, drop files, the paperclip (Attach file) or the pencil ([Sketch](screen-artifacts.md#sketch)) to add attachments, shown as one compact chip row above the input (see [screen-focus](screen-focus.md#attachments)) |
 | review | `review.summary` + diff stat | Review diff (→ Review) · Open PR (`git.openPr` then `shell.openExternal`; hidden when `git.prAvailable` says no) · with an open/draft PR: View PR #n + Push (`git.pushToPr`: follow-up commits and leftover files go to that PR; shown only when the worktree has some; see [Review](screen-review.md)). The buttons live in `components/ReviewActions.tsx`, shared with the suggestions above the Focus composer ([screen-focus](screen-focus.md)) |
 | artifact-review | Never on a tile: an artifact agent is not on the Wall. Focus's suggested actions still use the kind (Open artifact, Commit) | none |
-| queued | "Waiting for a free slot", max running from Settings ("on each Claude Code account" once there is a second account) | Open |
+| queued | "Waiting for a free slot", max running from Settings ("on this computer, across every account" once there is a second account: one limit for the whole computer, ADR 0024 amendment 2026-12-10); it starts when any other agent finishes | Open |
 | rate-limited | reset time; "oIDE does not retry on its own" | "Resets 4:00 PM" · Resume (manual only) · Open |
 | error | "The claude process exited with code N" + last error line | Resume (`agents.resume`, respawns with `--resume`) · Open |
 

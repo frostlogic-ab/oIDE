@@ -543,7 +543,7 @@ export class ScheduleService {
 function heldText(hold: GovernorHold): string {
   switch (hold) {
     case 'no_slot':
-      return 'no free slot on the account';
+      return 'no free slot on this computer';
     case 'rate_limited':
       return 'the plan is rate-limited';
     case 'usage_ceiling':
