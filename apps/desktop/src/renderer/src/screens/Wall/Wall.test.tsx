@@ -6,6 +6,7 @@ import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
+import { useLanding } from '../../stores/landing';
 import { useProjects } from '../../stores/projects';
 import { useNewProject } from '../../stores/newProject';
 import { useRouter } from '../../stores/router';
@@ -128,6 +129,18 @@ describe('Wall tiles', () => {
     expect(within(tile('a-webhook')).getByText('oIDE checks: running…')).toBeTruthy();
     act(() => useAgents.getState().applySummary({ ...a, checksRun: undefined }));
     expect(within(tile('a-webhook')).queryByText(/oIDE checks/)).toBeNull();
+  });
+
+  it('a tile says its work is being checked with main and others while it is in a landing batch', () => {
+    const a = useAgents.getState().byId['a-webhook']!;
+    const project = { projectId: a.projectId, push: true, queued: [] };
+    useLanding.setState({ status: { paused: false, projects: [{ ...project, current: { agentId: a.id, step: 'batch-checking' }, batch: [a.id, 'other'] }] } });
+    render(<WallScreen />);
+    expect(within(tile('a-webhook')).getByText('Landing: being checked with main and 1 other')).toBeTruthy();
+    expect(within(tile('a-webhook')).queryByText(/oIDE checks/)).toBeNull();
+    act(() => useLanding.setState({ status: { paused: false, projects: [project] } }));
+    expect(within(tile('a-webhook')).queryByTestId('landing-batch')).toBeNull();
+    expect(within(tile('a-webhook')).getByText(/oIDE checks/)).toBeTruthy();
   });
 
   it('one banner for the line: agents held for the same failures show once, with their names and files', () => {

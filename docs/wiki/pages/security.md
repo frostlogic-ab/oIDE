@@ -536,7 +536,7 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
 - Off by default, per project, in local settings only (`agents.landing.localMerge[projectId]`); nothing in a
   repository or on a board turns it on. Trusted projects only. A native confirmation in main the first time
   per project (`localmerge-confirmed:<projectId>`, written by main only) and every time push goes on.
-- Only work the gate Verified **on main merged in**, still exactly that fingerprint, with no path that always
+- Only work the gate Verified and whose checks passed **on main merged in** (on its own, or on the tree of its batch), still exactly that fingerprint, with no path that always
   needs a person and no card in Won't do. The merge takes the branch commit pinned before the last check, in
   the same serialised section (a branch that moved, or anything uncommitted, means no merge).
 - Never into a main checkout with local changes, on another branch, or mid-merge; with push never when main is
@@ -547,6 +547,8 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
   oIDE recorded writing (main only, in `ui_state`; a hand edit holds again, fail closed). `.oide/checks.json`
   is never exempt. The merge runs without auto-stash, so git refuses to overwrite either, and that agent is
   skipped with a warning until a person commits those files (ADR 0038 amendment 2026-12-09).
+- Changes checked together (ADR 0038 amendment 2026-12-11) follow the same rules: the accepted checks run in a detached
+  worktree of oIDE's own, only in a trusted project, and every member is checked again right before the one push.
 - Undo is a revert commit. `landing.revert` takes only an id main gave one of its last 20 merges, never a
   commit from the renderer.
 - Pause in the status bar stops the next step at once.

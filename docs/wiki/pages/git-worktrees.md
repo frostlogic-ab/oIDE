@@ -193,7 +193,9 @@ holders ([reliability](reliability.md#windows)).
   `moved` on a non-fast-forward rejection, throws with git's reason otherwise; the remote-tracking ref follows);
   `fetchBranchOf`; `followCheckout(checkout, sha)` (`git merge --ff-only`, nothing changed when git refuses:
   `local_changes` with `blockedBy`, `local_commits`, `busy`, `other`); `behindCount`; `gitAtLeast`; `revertTree(repo,
-  merge, tip)` (`git merge-tree --write-tree --merge-base=<merge> <tip> <merge>^1`, git 2.40+).
+  merge, tip)` (`git merge-tree --write-tree --merge-base=<merge> <tip> <merge>^1`, git 2.40+); `stackMergeCommit(repo,
+  { onto, pinned, message })` (one link of a landing batch: `git merge-tree --write-tree <onto> <pinned>`, then
+  `commitTree` with those two parents; `conflicts` instead when they do not merge cleanly; git 2.38+).
 - **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work);
   used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#local-landing-a-merge-queue-for-verified-work)):
   `landingTarget(projectId, base, push)` names what work lands on: `<remote>/<base>` with push (`no_upstream`
@@ -221,6 +223,23 @@ holders ([reliability](reliability.md#windows)).
   sha, push, base?)`: with `base` and git 2.40+ built like landing (`revertTree`, `commitTree` on the target,
   `advanceTarget`), so local changes in the project folder are no obstacle; else in the checked-out branch (refused
   with local changes or when the merge is not in it; pushes the revert when the merge was pushed).
+- <a id="landing-batches"></a>**Landing batches in `GitService`** ([ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-11-batches),
+  [verification](verification.md#landing-batches)): `canBatch(projectId)` (git 2.38+); `stackForBatch(agentId, { onto,
+  still })`, under the agent's `serialPush`: leftovers committed, the branch commit pinned, `still` asked, then
+  `stackMergeCommit` with the message a queue merge has; `landBatch(projectId, { base, push, target, members,
+  beforeMerge })`: every member's `serialPush` held (always taken in the same order), each still its pinned commit with
+  nothing uncommitted, then one `advanceTarget` to the last commit. `onBaseMoved` hears one move per member, so a
+  landed notice names whose work it was. `inLandingBatch` (set by core) makes `waitingToLand`, PR auto-fix and
+  `sendBaseConflict` leave the members alone.
+- <a id="the-landing-worktree"></a>**The landing worktree** (`LandingChecksService`, `landing-checks.ts`):
+  `<userData>/landing-checks/<projectId>`, detached, oIDE's own, one per project with "Merge into main" and batches on.
+  Made with `git worktree add --detach` at the first batch and kept: each run does `git checkout --detach --force <sha>`
+  and `git clean -ffd` (untracked files; ignored ones such as `node_modules` stay), and makes it anew when that fails.
+  `.oide/setup`, else the lockfile's install line (`worktreeSetup`, shared with the base worktrees), runs on first use
+  and when its command or a root lockfile's content (`lockfilesHash`) changed since. One check at a time per project.
+  Deleted (with `git worktree prune`) when the project leaves Merge into main, sets N to 1, loses trust or is removed
+  (`retain`, `release`); one left by a quit is swept at startup, and checks wait for that. It is under neither
+  worktree root, so it is never listed as an orphan.
 - **Which landing path** (`landingModeOf`, per project): `autoOpenPr` acts only for "Pull request", the merge
   queue only for "Merge into main", and `autoMergePr` asks the forge only while `forgeAutoMergeOn` (its switch
   on and the project not on "Merge into main"). The code paths are the same as before the landing mode; only the

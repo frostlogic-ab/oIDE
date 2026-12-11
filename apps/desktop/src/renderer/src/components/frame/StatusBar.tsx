@@ -158,6 +158,7 @@ export function StatusBar() {
 const LANDING_STEP: Record<LocalLandingStep, (title: string) => string> = {
   updating: (t) => `merging main into ${t}`,
   checking: (t) => `checking ${t} with main`,
+  'batch-checking': (t) => `checking ${t}`,
   merging: (t) => `merging ${t}`,
   pushing: (t) => `pushing ${t}`,
 };
@@ -170,27 +171,29 @@ const LANDING_SHORT = 'hidden @max-[1600px]/status:inline';
  * "Landing · merging <title> · 2 waiting" with Pause / Resume (ADR 0038 amendment 2026-12-02), shown only
  * while a project has "Merge Verified work into main on this machine" on. Pause stops the queue's next step
  * at once; a merge or push already running finishes. On a bar under 1600px the line drops the title
- * ("Landing · checking · 2 waiting"), and it truncates when space is shorter still; the tooltip has the full line.
+ * ("Landing · checking · 2 waiting"; a batch reads "Landing · checking 3 together · 2 waiting" at any width), and it truncates when space is shorter still; the tooltip has the full line.
  */
 export function LandingStatus() {
   const status = useLanding((s) => s.status);
   const byId = useAgents((s) => s.byId);
   if (!status.projects.length) return null;
   const paused = status.paused;
-  const cur = status.projects.find((p) => p.current)?.current;
+  const working = status.projects.find((p) => p.current);
+  const cur = working?.current;
+  const batch = working?.batch;
   const waiting = status.projects.reduce((n, p) => n + p.queued.length, 0);
   const hold = status.projects.find((p) => p.holding && p.holding !== 'paused')?.holding;
-  const title = cur ? (byId[cur.agentId]?.title ?? 'an agent') : '';
+  const title = batch ? `${batch.length} together` : cur ? (byId[cur.agentId]?.title ?? 'an agent') : '';
   const line = (step?: string) =>
     [paused ? 'Landing paused' : 'Landing', ...(step ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [localLandingHoldText(hold)] : [])].join(' · ');
   const full = line(cur ? LANDING_STEP[cur.step](title) : undefined);
-  const short = cur ? line(cur.step) : full;
+  const short = cur && !batch ? line(cur.step) : full;
   const tip = (
     <>
       <span className="block">{full}</span>
       <span className="block mt-1 font-normal">
         Merges Verified work into main on this machine for {plural(status.projects.length, 'project')}, oldest first, after checking it again with main
-        merged in.{hold && !paused ? ` Holding: ${localLandingHoldText(hold)}.` : ''}
+        merged in, several changes together when it can.{hold && !paused ? ` Holding: ${localLandingHoldText(hold)}.` : ''}
       </span>
     </>
   );

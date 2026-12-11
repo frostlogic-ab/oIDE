@@ -1,12 +1,12 @@
 import { useEffect, useId, useState } from 'react';
-import { landingModeOf, localLandingHoldText, type LandingMode, type Project, type Settings } from '@oide/protocol';
+import { LOCAL_LANDING_BATCH_MAX, landingBatchOf, landingModeOf, localLandingHoldText, type LandingMode, type Project, type Settings } from '@oide/protocol';
 import { Toggle, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { useLanding } from '../../stores/landing';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
 import type { ProjectChecksState } from './ProjectChecksEditor';
-import { Rd, Row, savePatch } from './ui';
+import { Rd, Row, inp, savePatch } from './ui';
 
 /** Why "Merge into main" cannot be chosen for a project without declared checks (main refuses it too). */
 export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only after they pass.';
@@ -26,7 +26,7 @@ export const LANDING_OPTIONS: ReadonlyArray<{ value: LandingMode; label: string;
   {
     value: 'merge_main',
     label: 'Merge into main',
-    desc: "No pull request. When work is Verified, oIDE merges main into it, runs the project's checks on that merged tree, and merges it into main and pushes only if they pass and the work is unchanged. Oldest first, one at a time.",
+    desc: "No pull request. When work is Verified, oIDE merges main into it, runs the project's checks on that merged tree, and merges it into main and pushes only if they pass and the work is unchanged. Oldest first, several together when you allow it.",
   },
 ];
 
@@ -50,6 +50,7 @@ export function ProjectLanding({
 }) {
   const mode = landingModeOf(settings, project.id);
   const push = settings.agents.landing.localMerge[project.id]?.push === true;
+  const batch = landingBatchOf(settings, project.id);
   const forgeOn = settings.agents.landing.autoMerge[project.id]?.on === true;
   const [busy, setBusy] = useState(false);
   const own = useProjectChecks(project.trusted && !shared ? project.id : undefined, project.trusted);
@@ -75,6 +76,11 @@ export function ProjectLanding({
   const savePush = async (v: boolean) => {
     setBusy(true);
     await savePatch({ agents: { landing: { localMerge: { [project.id]: { push: v } } } } });
+    setBusy(false);
+  };
+  const saveBatch = async (n: number) => {
+    setBusy(true);
+    await savePatch({ agents: { landing: { batch: { [project.id]: n } } } });
     setBusy(false);
   };
 
@@ -137,6 +143,20 @@ export function ProjectLanding({
             desc="Land each merge on the remote's main with a plain push, never a force-push. The project folder is not on the way: it fast-forwards when your local changes allow, and your own commits there are never published. A push the remote refuses stops the queue."
           >
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={push} onChange={(v) => void savePush(v)} />}
+          </Row>
+          <Row
+            title="Check up to N Verified changes together"
+            desc="Waiting changes are merged on top of each other in a worktree of oIDE's own, the checks run once on the result, and all of them land when it passes. When it fails nothing lands, and each goes one at a time, so the one that broke it is found. 1 is always one at a time."
+          >
+            {({ titleId, descId }) => (
+              <select aria-labelledby={titleId} aria-describedby={descId} className={cn(inp, 'w-[74px]')} disabled={busy} value={batch} onChange={(e) => void saveBatch(Number(e.target.value))}>
+                {Array.from({ length: LOCAL_LANDING_BATCH_MAX }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            )}
           </Row>
           {(hold || noChecks) && (
             <div className="py-3 border-b border-line-6 flex flex-col gap-1" aria-live="polite">

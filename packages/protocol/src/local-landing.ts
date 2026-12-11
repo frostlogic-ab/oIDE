@@ -32,8 +32,11 @@ export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no
 export const LocalLandingHold = z.enum(LOCAL_LANDING_HOLDS);
 export type LocalLandingHold = z.infer<typeof LocalLandingHold>;
 
-/** What the queue does with its current agent: merge main in, wait for the gate's checks, merge into main, push. */
-export const LocalLandingStep = z.enum(['updating', 'checking', 'merging', 'pushing']);
+/**
+ * What the queue does now: with its current agent, merge main in, wait for the gate's checks, merge into main, push.
+ * `batch-checking`: the project's checks run once on a tree with several Verified agents (`batch`).
+ */
+export const LocalLandingStep = z.enum(['updating', 'checking', 'batch-checking', 'merging', 'pushing']);
 export type LocalLandingStep = z.infer<typeof LocalLandingStep>;
 
 /** Safety-net evaluation interval (ms); everything else is event-driven. */
@@ -41,6 +44,9 @@ export const LOCAL_LANDING_TICK_MS = 60_000;
 
 /** The files of a `main_dirty` hold named in the status (the first ones; `more` counts the rest). */
 export const LOCAL_LANDING_HOLD_FILES = 5;
+
+/** Settings › How work lands › Check up to N Verified changes together: at most this many (1: one at a time). */
+export const LOCAL_LANDING_BATCH_MAX = 10;
 
 export const LocalLandingHoldDetail = z.object({
   /** `main_dirty`: the first local changes of the main checkout (paths relative to the repository). */
@@ -69,7 +75,9 @@ export const LocalLandingProjectStatus = z.object({
   push: z.boolean(),
   /** The agent the queue works on now, and the step. */
   current: z.object({ agentId: Id, step: LocalLandingStep }).optional(),
-  /** Verified agents waiting their turn, oldest first (the current one not included). */
+  /** The agents being checked (then landed) together, in the order they land; `current` is the first (ADR 0038, Batches). */
+  batch: z.array(Id).min(2).max(LOCAL_LANDING_BATCH_MAX).optional(),
+  /** Verified agents waiting their turn, oldest first (the current one, or the batch, not included). */
   queued: z.array(Id).max(100),
   holding: LocalLandingHold.optional(),
   /** When the hold began (ms since epoch); a change of reason is the same hold. Not set while paused alone. */
@@ -135,6 +143,17 @@ export function localLandingHoldDetailText(reason: LocalLandingHold, detail?: Lo
 export function localLandingHoldLine(p: Pick<LocalLandingProjectStatus, 'holding' | 'holdingDetail' | 'queued'> | undefined): string | undefined {
   if (!p?.holding || p.holding === 'paused') return undefined;
   return `Landing holds: ${localLandingHoldDetailText(p.holding, p.holdingDetail)} · ${p.queued.length} waiting`;
+}
+
+/**
+ * The Wall tile's and Review's line for an agent checked together with others (ADR 0038, Batches): "Landing: being
+ * checked with main and 2 others". Undefined when it is in no batch.
+ */
+export function localLandingBatchLine(p: Pick<LocalLandingProjectStatus, 'batch' | 'current'> | undefined, agentId: string): string | undefined {
+  if (!p?.batch?.includes(agentId)) return undefined;
+  const n = p.batch.length - 1;
+  const others = `${n} ${n === 1 ? 'other' : 'others'}`;
+  return p.current?.step === 'merging' || p.current?.step === 'pushing' ? `Landing: merging together with ${others}` : `Landing: being checked with main and ${others}`;
 }
 
 /**

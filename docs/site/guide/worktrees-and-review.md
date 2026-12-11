@@ -143,11 +143,14 @@ nothing in the repository can change it):
   request itself (the same as clicking Open PR), or pushes to the one already open. The toast offers View,
   Review says "Opened by oIDE after verification", and if `gh` refuses you get one warning and the Open PR
   button stays.
-- **Merge into main**: no pull request. One at a time, oldest first, oIDE merges main into the Verified
+- **Merge into main**: no pull request. Oldest first, oIDE merges main into the Verified
   work, runs your project's checks on that merged tree, and merges it into main and pushes only if they pass
   and the work is still exactly what was verified. It needs declared checks, never force-pushes or rebases,
   and each merge's notice offers **Revert this merge** (a revert commit). If the remote refuses the push (a
   protected branch), oIDE stops merging for that project, tells you why once, and suggests Pull request.
+  With several Verified changes waiting, oIDE checks up to four of them together in a worktree of its own and
+  lands them all when the checks pass; when they fail nothing lands and each goes one at a time. **Check up to
+  N Verified changes together** sets how many; 1 is always one at a time.
 
 In every mode: never for work that failed, needs a person or changed since it was verified, never for a
 card in Won't do, never in an untrusted project. Review's summary says which applies: "Will land as a pull

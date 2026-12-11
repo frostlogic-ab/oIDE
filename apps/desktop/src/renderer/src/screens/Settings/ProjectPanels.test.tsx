@@ -200,7 +200,7 @@ describe('Settings › Projects: one panel per project', () => {
       openPr: 'never' as const,
       autoMerge: {},
       localMerge: {},
-      keepBoth: {},
+      batch: {}, keepBoth: {},
       keepCurrent: false,
     };
     const am = { a: { on: true, method: 'squash' as const, withoutRequiredChecks: false, holdWhileMainRed: true } };

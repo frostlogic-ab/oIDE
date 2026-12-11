@@ -402,6 +402,20 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
     expect(screen.getByTestId('landing-note').textContent).toMatch(/^Will merge into .+ once checks pass$/);
   });
 
+  it('says it is being checked with main and the others while it is in a landing batch', async () => {
+    await setupMockApp();
+    await useSettings.getState().load();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const s = useSettings.getState().settings!;
+    act(() => {
+      useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } });
+      useLanding.setState({ status: { paused: false, projects: [{ projectId: agent.projectId, push: true, current: { agentId: 'x', step: 'batch-checking' }, batch: ['x', agent.id, 'y'], queued: [] }] } });
+    });
+    render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.getByTestId('landing-note').textContent).toBe('Landing: being checked with main and 2 others');
+    act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
+  });
+
   it('says why a queued agent waits while the project’s queue holds, with Show changes', async () => {
     await setupMockApp();
     await useSettings.getState().load();

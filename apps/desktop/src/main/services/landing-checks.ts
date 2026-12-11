@@ -1,0 +1,282 @@
+import { existsSync } from 'node:fs';
+import { mkdir, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Git, removeTree, runShellCommand } from '@oide/git';
+import type { MainUnknownWhy, ProjectCheck } from '@oide/protocol';
+import { addDetachedWorktree, baseAnswer, removeDetachedWorktree, safeSegment, SETUP_TIMEOUT_MS } from './base-checks.js';
+import { filesToRerun } from './check-report.js';
+import { removeReport, runCheckCommand, runCheckFiles, waitForMachine } from './check-run.js';
+import { lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './default-setup.js';
+
+/**
+ * The checks of a landing batch (ADR 0038 amendment 2026-12-11, Batches; wiki verification.md and git-worktrees.md):
+ * the project's accepted checks, once, on the commit main would end at.
+ *
+ * - They run in the project's **landing worktree**, `<userData>/landing-checks/<projectId>`: detached, oIDE's own, never
+ *   an agent's, kept between batches so its dependencies stay warm. Before each run `git checkout --detach --force <sha>`
+ *   and `git clean -ffd` (untracked files only: ignored ones such as `node_modules` stay). The project's `.oide/setup`,
+ *   else the lockfile's install line, runs on first use and whenever it or a lockfile changed since it last ran there.
+ * - The rules of the gate's and the base's runs: trusted projects only; only the list in the main checkout that a person
+ *   accepted here; `CHECK_RUN_ENV`; each command waits while the CPU is busy; a timeout, load symptoms or a missing
+ *   dependency is `unknown` (`baseAnswer`); a check with `rerunFiles` runs its failing test files once more.
+ * - One check at a time per project, and it takes one of the gate's slots (`slot`), so an overloaded machine runs no
+ *   more at once than before. It stops at the first check that does not pass: nothing lands then.
+ * - The worktree goes when the project leaves Merge into main (`retain`), and one left by the last run at startup (`sweep`).
+ * Output is untrusted text, matched in memory and never kept; only check names are logged.
+ */
+export type LandingCheckResult =
+  | { state: 'passed' }
+  /** `checks`: the names of the checks that failed (or, `unknown`, gave no answer, `why`). */
+  | { state: 'failed'; checks: string[] }
+  | { state: 'unknown'; checks: string[]; why: MainUnknownWhy }
+  | { state: 'cancelled' };
+
+export interface LandingChecksGit {
+  /** `git worktree add --detach <path> <sha>`. */
+  add(projectPath: string, path: string, sha: string): Promise<void>;
+  /** The kept worktree on `sha`, with no change or untracked file left over (ignored files stay). */
+  checkout(path: string, sha: string): Promise<void>;
+  /** Delete the folder and `git worktree prune`. */
+  remove(projectPath: string, path: string): Promise<void>;
+}
+
+export interface LandingChecksOptions extends WorktreeSetupSource {
+  userDataDir: string;
+  project(id: string): { path: string; trusted: boolean } | undefined;
+  /** The project's checks from its main checkout, and whether a person accepted that list here. */
+  checks(projectId: string): Promise<{ checks: ProjectCheck[]; accepted: boolean }>;
+  /** One of the gate's check slots (ChecksService.takeSlot); undefined when `signal` aborted or oIDE quits. */
+  slot?(signal: AbortSignal): Promise<(() => void) | undefined>;
+  /** Settings › Agents › Run failed checks once more (default on). */
+  rerunFailed?(): boolean;
+  machine?: { cpuLoad(): number | undefined };
+  deleteTree?: (path: string, opts: { retries: number; delayMs: number }) => Promise<void>;
+  git?: LandingChecksGit;
+  run?: typeof runShellCommand;
+  log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  /** Tests. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** A project's landing worktree. */
+interface Tree {
+  projectPath: string;
+  dir: string;
+  /** Aborted when the worktree has to go (`retain`, `dispose`). */
+  ctrl: AbortController;
+  /** The last run there has ended. */
+  chain: Promise<unknown>;
+  /** The worktree was made by this process and is thought to be whole. */
+  made: boolean;
+  /** What the setup last ran for (its command and the lockfiles' hash), and whether it left a `node_modules`. */
+  installed?: { key: string; modules: boolean };
+}
+
+export class LandingChecksService {
+  private readonly trees = new Map<string, Tree>();
+  /** Landing worktrees being deleted: a check asked for meanwhile waits, then makes a new one. */
+  private readonly leaving = new Map<string, Promise<unknown>>();
+  private swept: Promise<unknown> = Promise.resolve();
+  private closed = false;
+  private readonly git: LandingChecksGit;
+  private readonly run: typeof runShellCommand;
+  private readonly deleteTree: NonNullable<LandingChecksOptions['deleteTree']>;
+  /** Setups run (tests, logs). */
+  setups = 0;
+
+  constructor(private readonly o: LandingChecksOptions) {
+    this.run = o.run ?? runShellCommand;
+    this.deleteTree = o.deleteTree ?? ((p, opts) => removeTree(p, opts));
+    this.git = o.git ?? {
+      add: addDetachedWorktree,
+      async checkout(path, sha) {
+        const git = new Git({ cwd: path });
+        await git.run(['checkout', '--quiet', '--detach', '--force', sha], { timeoutMs: 10 * 60_000 });
+        await git.run(['clean', '-ffdq'], { timeoutMs: 10 * 60_000 });
+      },
+      remove: (projectPath, path) => removeDetachedWorktree(projectPath, path, this.deleteTree),
+    };
+  }
+
+  get root(): string {
+    return join(this.o.userDataDir, 'landing-checks');
+  }
+
+  /** The project's landing worktree folder. */
+  dirOf(projectId: string): string {
+    return join(this.root, safeSegment(projectId));
+  }
+
+  /** Run the project's checks once on `sha`, after any earlier run there ended. Never throws. */
+  check(projectId: string, sha: string, signal: AbortSignal): Promise<LandingCheckResult> {
+    const p = this.o.project(projectId);
+    if (this.closed || !p?.trusted) return Promise.resolve({ state: 'cancelled' });
+    let t = this.trees.get(projectId);
+    if (!t) this.trees.set(projectId, (t = { projectPath: p.path, dir: this.dirOf(projectId), ctrl: new AbortController(), chain: this.leaving.get(projectId) ?? Promise.resolve(), made: false }));
+    const tree = t;
+    const both = AbortSignal.any([signal, tree.ctrl.signal]);
+    return this.enqueue(tree, () => this.checkNow(projectId, tree, sha, both)).catch((err: unknown): LandingCheckResult => {
+      if (both.aborted) return { state: 'cancelled' };
+      this.o.log?.warn('landing checks could not run', { project: projectId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      return { state: 'unknown', checks: [], why: 'error' };
+    });
+  }
+
+  /** Landing worktrees of projects not in `on` go (their running check is stopped first). */
+  retain(on: ReadonlySet<string>): void {
+    for (const id of [...this.trees.keys()]) if (!on.has(id)) void this.release(id);
+  }
+
+  /** Stop the project's check and delete its landing worktree. */
+  release(projectId: string): Promise<unknown> {
+    const t = this.trees.get(projectId);
+    if (!t) return this.leaving.get(projectId) ?? Promise.resolve();
+    this.trees.delete(projectId);
+    t.ctrl.abort();
+    const gone = t.chain
+      .then(() => this.git.remove(t.projectPath, t.dir))
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.leaving.get(projectId) === gone) this.leaving.delete(projectId);
+        this.o.log?.debug('landing checks: removed the landing worktree', { project: projectId });
+      });
+    this.leaving.set(projectId, gone);
+    return gone;
+  }
+
+  /**
+   * Startup: landing worktrees the last run left are deleted, then `git worktree prune` in each known project. Checks
+   * asked for meanwhile wait for it.
+   */
+  sweep(projects: ReadonlyArray<{ id: string; path: string }>): Promise<number> {
+    const run = (async () => {
+      const folders = await readdir(this.root).catch(() => [] as string[]);
+      const paths = new Map(projects.map((p) => [safeSegment(p.id), p.path]));
+      for (const f of folders) {
+        const dir = join(this.root, f);
+        const projectPath = paths.get(f);
+        if (projectPath) await this.git.remove(projectPath, dir).catch(() => undefined);
+        else await this.deleteTree(dir, { retries: 5, delayMs: 300 }).catch(() => undefined);
+      }
+      if (folders.length) this.o.log?.debug('landing checks: removed leftover landing worktrees', { removed: folders.length });
+      return folders.length;
+    })();
+    this.swept = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Quit: stop the running checks. The worktrees stay until the next start's sweep. */
+  async dispose(): Promise<void> {
+    this.closed = true;
+    const all = [...this.trees.values()];
+    for (const t of all) t.ctrl.abort();
+    await Promise.race([Promise.all([...all.map((t) => t.chain), ...this.leaving.values()]), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
+  }
+
+  private enqueue<T>(t: Tree, fn: () => Promise<T>): Promise<T> {
+    const run = t.chain.then(fn);
+    t.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async checkNow(projectId: string, t: Tree, sha: string, signal: AbortSignal): Promise<LandingCheckResult> {
+    await this.swept;
+    if (signal.aborted) return { state: 'cancelled' };
+    const release = this.o.slot ? await this.o.slot(signal) : () => undefined;
+    if (!release) return { state: 'cancelled' };
+    try {
+      if (signal.aborted || !this.o.project(projectId)?.trusted) return { state: 'cancelled' };
+      const list = await this.o.checks(projectId);
+      if (!list.accepted || !list.checks.length) return { state: 'unknown', checks: [], why: 'error' };
+      await this.ready(projectId, t, sha);
+      if (signal.aborted) return { state: 'cancelled' };
+      const setup = await this.install(projectId, t, signal);
+      if (signal.aborted) return { state: 'cancelled' };
+      if (setup === 'failed') return { state: 'unknown', checks: [], why: 'setup' };
+      for (const c of list.checks) {
+        const a = await this.runCheck(t.dir, c, setup === 'done', signal);
+        if (!a || signal.aborted) return { state: 'cancelled' };
+        if (a.r === 'failing') return { state: 'failed', checks: [c.name] };
+        if (a.r === 'unknown') return { state: 'unknown', checks: [c.name], why: a.why ?? 'error' };
+      }
+      return { state: 'passed' };
+    } finally {
+      release();
+    }
+  }
+
+  /** The landing worktree on `sha`: the kept one when it can be put there, else made anew. */
+  private async ready(projectId: string, t: Tree, sha: string): Promise<void> {
+    if (t.made && existsSync(join(t.dir, '.git'))) {
+      try {
+        return await this.git.checkout(t.dir, sha);
+      } catch (err) {
+        this.o.log?.debug('landing checks: the landing worktree is made anew', { project: projectId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      }
+    }
+    t.made = false;
+    delete t.installed;
+    await this.git.remove(t.projectPath, t.dir);
+    await mkdir(this.root, { recursive: true });
+    await this.git.add(t.projectPath, t.dir, sha);
+    t.made = true;
+  }
+
+  /** The dependencies, when the setup or a lockfile changed since they were last installed there. */
+  private async install(projectId: string, t: Tree, signal: AbortSignal): Promise<'done' | 'none' | 'failed'> {
+    const setup = await worktreeSetup(this.o, t.projectPath, t.dir);
+    if (!setup) return 'none';
+    const key = `${setup.command}|${await lockfilesHash(t.dir)}`;
+    const modules = () => existsSync(join(t.dir, 'node_modules'));
+    // `node_modules` that git does not ignore went with the clean: installed again.
+    if (t.installed?.key === key && (!t.installed.modules || modules())) return 'done';
+    delete t.installed;
+    await this.waitForMachine(signal);
+    if (signal.aborted) return 'failed';
+    this.setups++;
+    this.o.log?.debug('landing checks: preparing the landing worktree', { project: projectId, lockfile: setup.lockfile });
+    const r = await runCheckCommand(this.run, t.dir, setup.command, SETUP_TIMEOUT_MS / 1000, signal);
+    if (r.status !== 'passed') {
+      if (!signal.aborted) this.o.log?.debug('landing checks: the setup failed', { project: projectId, lockfile: setup.lockfile, exitCode: r.exitCode, status: r.status });
+      return 'failed';
+    }
+    t.installed = { key, modules: modules() };
+    return 'done';
+  }
+
+  /** One check, its failing test files once more when its report names them; undefined when stopped. */
+  private async runCheck(dir: string, c: ProjectCheck, hadSetup: boolean, signal: AbortSignal): Promise<ReturnType<typeof baseAnswer> | undefined> {
+    await this.waitForMachine(signal);
+    if (signal.aborted) return undefined;
+    const rerun = c.rerunFiles && (this.o.rerunFailed?.() ?? true) ? c.rerunFiles : undefined;
+    // A report left by an earlier batch must never name this run's failures.
+    const fresh = rerun ? await removeReport(dir, rerun.report) : false;
+    let r = await runCheckCommand(this.run, dir, c.command, c.timeoutSec, signal);
+    if (rerun && fresh && r.status === 'failed' && !signal.aborted) {
+      const files = await filesToRerun(dir, rerun.report);
+      if (files) r = await runCheckFiles(this.run, dir, c, rerun.command, files, signal);
+    }
+    if (signal.aborted) return undefined;
+    return baseAnswer({ exitCode: r.exitCode ?? null, timedOut: r.status === 'timed-out', output: r.output }, { setup: hadSetup });
+  }
+
+  private waitForMachine(signal: AbortSignal): Promise<void> {
+    const sleep = this.o.sleep ?? ((ms: number) => abortableSleep(ms, signal));
+    return waitForMachine({ ...(this.o.machine ? { machine: this.o.machine } : {}), signal, now: this.o.now ?? Date.now, sleep });
+  }
+}
+
+/** `ms`, or less when `signal` aborts. */
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    (timer as { unref?: () => void }).unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
