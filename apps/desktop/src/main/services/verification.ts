@@ -210,6 +210,8 @@ interface Gate {
   keptReviewer?: GateProducedBy['reviewer'];
   /** The review that started before this pass's checks answered; kept while the checks are retried on the machine's account. */
   early?: EarlyReview;
+  /** A reviewer was started early in this pass: at most one (a start that failed is tried once more after the checks). */
+  earlyTried?: boolean;
   /** `reviewWhileChecking` is on for this pass: a verdict counts only for the work the checks passed on. */
   guardVerdict?: boolean;
   /** The worktree fingerprint the checks passed on (`ChecksRun.fingerprint`; a batch: as it was pinned). */
@@ -697,6 +699,8 @@ export class VerificationService {
     // The builder works again: its reviewer stops (ReviewerService), which says nothing about the work. The ordinary
     // review runs after the checks instead. A verdict already given stays: it counts only if the work is the same.
     if (g.early && WORKING.has(s.status) && (!g.early.ended || g.early.ended.outcome === 'cancelled')) this.stopEarly(g);
+    // The run may start to wait only later: its fast checks ran alone first (ADR 0050), then it joins a batch.
+    if (g.phase === 'checking' && g.checks === 'running') return this.startEarly(g);
     if (g.phase === 'turn-ended') return this.maybeStart(s);
     if (g.phase === 'submitted' && (s.status === 'stopped' || s.status === 'error')) return this.drop(g, 'cancelled');
     // Waiting to run the checks again: an agent that stopped or asked something no longer waits for them.
@@ -1133,6 +1137,7 @@ export class VerificationService {
     // A review that started before the machine failed the checks goes on while they run again.
     if (!g.early) g.reviewer = v.reviewer ? 'pending' : 'off';
     delete g.checkedOn;
+    delete g.earlyTried;
     const sentBackChecks = g.fixing === 'checks' ? g.lastSend : undefined;
     delete g.fixing;
     delete g.reason;
@@ -1283,10 +1288,11 @@ export class VerificationService {
    */
   private startEarly(g: Gate): void {
     const id = g.agentId;
-    if (!g.guardVerdict || g.early || g.keepReview || this.stopping.has(id) || !this.o.checks.waits?.(id)) return;
+    if (!g.guardVerdict || g.early || g.earlyTried || g.keepReview || this.stopping.has(id) || !this.o.checks.waits?.(id)) return;
     if (this.o.accountLimited?.(id) || this.o.agents.get(id)?.status === 'rate-limited' || this.o.reviewer.whyNot(id)) return;
     const early: EarlyReview = { started: Promise.resolve() };
     g.early = early;
+    g.earlyTried = true;
     g.reviewer = 'running';
     early.started = this.o.reviewer.start(id, 'gate', { parallel: true }).then(
       () => undefined,

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runShellCommand } from '@oide/git';
 import type { ProjectCheck } from '@oide/protocol';
 import { LandingChecksService, type LandingChecksOptions } from './landing-checks.js';
 
@@ -87,6 +88,19 @@ describe('LandingChecksService', { timeout: 60_000 }, () => {
     await t.service.check('p1', third, live());
     await t.service.check('p1', third, live());
     expect(t.ran.slice(5)).toEqual(['make deps', 'test', 'test']);
+  });
+
+  it('the setup command sees OIDE_SETUP=1 in the landing worktree (a real shell); the checks do not', async () => {
+    const printSetup = `node -e "console.log('setup=' + process.env.OIDE_SETUP)"`;
+    const printCheck = `node -e "console.log('check=' + process.env.OIDE_SETUP + ' run=' + process.env.OIDE_CHECK_RUN)"`;
+    const printed: string[] = [];
+    const t = setup({
+      setup: async () => printSetup,
+      checks: [{ id: 'test', name: 'Test', command: printCheck, timeoutSec: 60 }],
+      run: (dir, command, opts) => runShellCommand(dir, command, { ...opts, onOutput: (c) => void printed.push(c.trim()) }),
+    });
+    expect(await t.service.check('p1', t.first, live())).toEqual({ state: 'passed' });
+    expect(printed.filter(Boolean)).toEqual(['setup=1', 'check=undefined run=1']);
   });
 
   it('a failed setup is no answer, and is tried again next time', async () => {

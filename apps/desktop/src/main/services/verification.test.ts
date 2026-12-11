@@ -96,6 +96,7 @@ function harness(opts: Opts = {}) {
   ]);
   /** The worktree the checks run on as they report it; unset: the fingerprint when they started. */
   let checkedOn: string | undefined;
+  let waits = opts.waits ?? false;
   const listeners = new Set<(e: ReviewEnded) => void>();
   const mergedInFn = vi.fn(async (_id: string, _from: string, _now: string) => opts.mergedIn);
 
@@ -117,7 +118,7 @@ function harness(opts: Opts = {}) {
     run: vi.fn(async (_id: string, _trigger: 'submit') => {
       publish({ checksRun: { state: runState, trigger: 'submit', startedAt: 1, finishedAt: 2, checks: checkResults, ...(v.reviewWhileChecking ? { fingerprint: checkedOn ?? fp } : {}) } });
     }),
-    waits: vi.fn((_id: string) => opts.waits ?? false),
+    waits: vi.fn((_id: string) => waits),
     idle: vi.fn((_id: string) => idle ?? Promise.resolve()),
     cancel: vi.fn((_id: string) => true),
     output: vi.fn(async (_id: string, checkId: string) => ({ text: outputs.get(checkId) ?? '' })),
@@ -257,6 +258,7 @@ function harness(opts: Opts = {}) {
     setLimited: (l: boolean) => void (limited = l),
     setFingerprint: (f: string) => void (fp = f),
     failFingerprint: (n: number) => void (fpFails = n),
+    setWaits: (w: boolean) => void (waits = w),
     setCheckedOn: (f: string | undefined) => void (checkedOn = f),
     setMainOnly: (m: boolean) => void (mainOnly = m),
     setBase: (b: string[] | 'unknown' | 'nothing-ran') => void (baseFailing = b),
@@ -2619,6 +2621,26 @@ describe('VerificationService: review while the checks wait (reviewWhileChecking
     d.resolve();
     await flush();
     expect(h.ver()).toBeUndefined();
+  });
+
+  it('a run that starts to wait only later (its fast checks ran alone first) gets its reviewer then, once', async () => {
+    const h = on({ waits: false });
+    const release = h.holdIdle();
+    await h.submit();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    h.setWaits(true);
+    h.reviewer.start.mockRejectedValueOnce(new Error('git is busy'));
+    h.publish({});
+    await flush();
+    expect(h.reviewer.start).toHaveBeenCalledExactlyOnceWith('a1', 'gate', { parallel: true });
+    // It could not start: no second early try on the next update of the run, only the ordinary one after the checks.
+    h.publish({});
+    await flush();
+    expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+    release();
+    await flush();
+    expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed' });
   });
 
   it('a reviewer that could not start early is asked again after the checks', async () => {

@@ -656,7 +656,8 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 **Review while the checks wait** (`agents.verification.reviewWhileChecking`, off by default; off, the order is always
 checks, then review). When the submission's check run waits in the queue or runs in a [gate batch](#gate-batches)
 (`ChecksService.waits`), the gate starts step 3 at once (`startEarly`) and keeps both results. A run that starts at once
-in the agent's own worktree is reviewed after it, as before. It trades tokens (reviewing work the checks may send
+in the agent's own worktree is reviewed after it, as before; one whose fast checks start there first gets its reviewer
+once they passed and it waits for a batch. It trades tokens (reviewing work the checks may send
 back) and the reviewer's sight of the measured checks for time to Verified.
 
 - **Start:** the same `whyNot`; at a plan limit it never starts early, and the ordinary step 3 decides after the
@@ -1155,7 +1156,33 @@ when stacked.
     at }`): batches that passed or failed, and gate runs alone that answered (size 1). The planner reads its failure
     rate from them. A stopped batch or one with no answer is not an outcome.
   - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
-  - Telemetry: `gate_batch { outcome, size, check_ms }` ([telemetry](telemetry.md)).
+  - Telemetry: `gate_batch { outcome, size, check_ms }`, and `checks_run.fast_first` ([telemetry](telemetry.md)).
+- **Fast checks first.** A batch saves most when it rarely fails, and many gate failures are cheap ones (a type error,
+  a lint error, a broken wiki link). So a gate run that may join a batch first runs only its **fast** checks, alone in
+  its own worktree; only work that passes them joins a batch.
+  - **Fast or slow, automatically:** a check is fast when its typical duration (the median of its last passing runs,
+    `checks:typical:<projectId>`, `typicalMs` in `check-failures.ts`) is at most **60 s** (`FAST_CHECK_MS`,
+    `isFastCheck`, `fastCheckIds`). A check with no typical duration yet (fewer than 3 passing runs) is slow. Nothing new
+    in `.oide/checks.json`, so the accepted list hash does not change. For oIDE itself: Typecheck (about 3 s with the
+    turbo cache), Lint and Wiki lint (about 5 s) are fast; Test (about 270 s under load) is slow.
+  - **When:** `GateBatchService.fastFirst` decides once per run, from the list it waits with: batching on (cap above 1)
+    and supported, not a fixer of a failing main, and the list splits into fast and slow checks. No fast check, or
+    every check fast (the run alone would be the whole list), or batching off: nothing changes, one run of the whole
+    list, as before.
+  - **The run alone:** the existing `ChecksService` path with the fast checks only (`checksRun.fastOnly: true`,
+    `checks` holds only them), one slot and the usual machine wait. A project's waiting runs take theirs before a batch
+    is planned, so the planner sees every run that may join; one running counts as coming (the planner may hold a slot
+    for it). A fast check that fails ends the run there and goes through the gate exactly as any failed run: flaky
+    rerun, `environment`, the base comparison, the line alarm and a `check-failure` round with its own output. That
+    submission never joins a batch, and its failure is not in the planner's history (it never reached a batch).
+  - **Passing:** the run goes back to the front of the queue with its rows kept as `checksRun.pre` and the whole list
+    pending, to be batched. **The batch still runs the whole list**: fast checks on the stacked tree are cheap and catch
+    cross-branch breaks (a type one member removes and another uses). A passed batch's members keep `pre` beside the
+    batch's rows, so Review can say "Typecheck, Lint passed alone; Test passed together with 2 others". A member that
+    runs alone after all (left out, a failed batch) runs the whole list and drops `pre`.
+  - Tests: `check-failures.test.ts` (fast or slow), `gate-batch.test.ts` › fast checks first (a fast check failing on
+    a marker file never joins a batch; a break only on the merged tree is caught by the batch; `gateBatch` 1 runs the
+    whole list).
   - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, paths that need a person
     and gate; a fake check command).
 - Later cards bisect a failed batch, reuse a passed batch's answer at landing and show batches in the UI.

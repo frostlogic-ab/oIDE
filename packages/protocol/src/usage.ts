@@ -46,8 +46,9 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   main too and kept them from the agent (`base-failing`), or the agent answered a check-failure round
  *   with no change. `value` is 1.
  * - `budget_hit`: it went over its budget per card and oIDE paused it (`value`: 0 tokens, 1 working time).
+ * - `setup`: its worktree setup ran (`.oide/setup` or the lockfile install); `value` is how long it took, in milliseconds.
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
@@ -135,6 +136,8 @@ export const UsageFlowWeek = z.object({
   flaky: Count.optional(),
   /** Rounds on failures not caused by the branch that week (absent when none). */
   notBranch: Count.optional(),
+  /** Agent setups that ran that week (`setup` events): how many, their median and their sum (absent when none). */
+  setup: z.object({ n: Count, medianMs: Ms, totalMs: Ms }).optional(),
 });
 export type UsageFlowWeek = z.infer<typeof UsageFlowWeek>;
 

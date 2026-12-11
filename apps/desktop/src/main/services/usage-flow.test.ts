@@ -315,6 +315,25 @@ describe('rounds not caused by the branch in the flow', () => {
   });
 });
 
+describe('agent setup time in the flow', () => {
+  it('per week: how many setups ran, their median and their sum; a week without one has no field', () => {
+    const MIN = 60_000;
+    const events = [
+      ...trail('a1', 'p1', now - 20 * DAY, [['started', 0], ['setup', 0.1, 4 * MIN]]),
+      ...trail('a2', 'p1', now - 2 * DAY, [['started', 0], ['setup', 0.1, 6 * MIN]]),
+      ...trail('a3', 'p2', now - 2 * DAY, [['started', 0], ['setup', 0.1, 10 * MIN]]),
+      ...trail('a4', 'p2', now - 2 * DAY, [['started', 0], ['setup', 0.1, 2 * MIN]]),
+    ];
+    const f = flow(events, '30d')!;
+    const withSetup = f.weeks.filter((w) => w.setup);
+    expect(withSetup.map((w) => w.setup)).toEqual([
+      { n: 1, medianMs: 4 * MIN, totalMs: 4 * MIN },
+      { n: 3, medianMs: 6 * MIN, totalMs: 18 * MIN },
+    ]);
+    expect(f.weeks.filter((w) => !w.setup).every((w) => !('setup' in w))).toBe(true);
+  });
+});
+
 describe('flaky checks in the flow', () => {
   it('counts flaky checks per week, overall and per project', () => {
     const events = [

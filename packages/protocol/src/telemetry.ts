@@ -9,7 +9,7 @@ import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuItem } from './menu.js';
-import { TIP_IDS, TipId } from './settings.js';
+import { AgentSetupHow, TIP_IDS, TipId } from './settings.js';
 
 /**
  * Opt-in usage analytics and error reports (docs/wiki/pages/telemetry.md, ADR 0011).
@@ -500,6 +500,17 @@ export const TELEMETRY_EVENTS = {
       card: z.boolean(),
     }),
   }),
+  agent_setup: def({
+    from: 'main',
+    question:
+      "How long does a new agent's worktree setup take, how often does it fail, and how much do reused or prewarmed worktrees save? (Never the command, a path or its output.)",
+    props: z.object({
+      /** How long the setup command ran. */
+      ms: DurationBucket,
+      how: AgentSetupHow,
+      outcome: z.enum(['ok', 'failed']),
+    }),
+  }),
   agent_titled: def({
     from: 'main',
     question: 'Do agents asked to name their task do so, and how soon after they start?',
@@ -787,7 +798,7 @@ export const TELEMETRY_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), and how many reruns ran only the failing test files instead of the whole check?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, and how often the fast checks run alone before a gate batch stop bad work from joining it?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       /** `environment`: it failed, but like the machine, not the code (timeouts, far slower than usual, load errors only). */
@@ -799,6 +810,11 @@ export const TELEMETRY_EVENTS = {
       flaky: CountBucket,
       /** Checks the gate reran by their failing test files only (`rerunFiles`), not as a whole. */
       file_reruns: CountBucket,
+      /**
+       * Gate batches › Fast checks first: `ended` the run ended in its fast checks alone (one failed, or it was cancelled
+       * there); `passed` its fast checks passed alone first, then the whole list ran (in a batch or alone). Unset otherwise.
+       */
+      fast_first: z.enum(['ended', 'passed']).optional(),
     }),
   }),
   checks_list_changed: def({
