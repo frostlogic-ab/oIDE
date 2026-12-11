@@ -240,6 +240,12 @@ holders ([reliability](reliability.md#windows)).
   Deleted (with `git worktree prune`) when the project leaves Merge into main, sets N to 1, loses trust or is removed
   (`retain`, `release`); one left by a quit is swept at startup, and checks wait for that. It is under neither
   worktree root, so it is never listed as an orphan.
+- <a id="the-gate-batch-worktree"></a>**The gate batch worktree** (a second `LandingChecksService` with `folder:
+  'gate-batches'`, [ADR 0050](../../adr/0050-gate-batches-check-several-submissions-together-on-one.md),
+  [verification](verification.md#gate-batches)): `<userData>/gate-batches/<projectId>`, detached and oIDE's own, made at
+  the project's first gate batch and kept warm the same way as the landing worktree (checkout, clean, setup when it or a
+  lockfile changed). The gate's batch checks run there, never in an agent's worktree or the project folder. Swept at
+  startup, deleted with the project. It is under neither worktree root, so it is never listed as an orphan.
 - **Which landing path** (`landingModeOf`, per project): `autoOpenPr` acts only for "Pull request", the merge
   queue only for "Merge into main", and `autoMergePr` asks the forge only while `forgeAutoMergeOn` (its switch
   on and the project not on "Merge into main"). The code paths are the same as before the landing mode; only the
