@@ -59,15 +59,17 @@ function setup(ids: string[], o: { push?: boolean } = {}) {
         unchecked.add(id);
         return { ok: true, conflicts: [], merged: true };
       },
-      mergeIntoMain: async (id, beforeMerge) => {
-        if (!(await beforeMerge())) throw new Error('changed');
+      // As GitService.landCommit: leftovers committed and the branch pinned (merging), the last check, then the
+      // commit built and, with push, pushed (the queue shows pushing from the last check on).
+      land: async (id, o) => {
         now += g.merge * MIN;
+        if (!(await o.beforeMerge())) throw new Error('changed');
+        if (o.push) now += g.push * MIN;
         g.head++;
         g.duringMerge();
         archiveMerged(id);
-        return { ok: true, conflicts: [], sha: sha(g.head) };
+        return { ok: true, sha: sha(g.head), pushed: o.push };
       },
-      push: async () => void (now += g.push * MIN),
       revert: async () => ({ sha: sha(9), pushed: false }),
     },
     reverify: async (id) => {

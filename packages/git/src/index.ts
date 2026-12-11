@@ -9,6 +9,7 @@ export * from './diff.js';
 export * from './changes.js';
 export * from './log.js';
 export * from './merge.js';
+export * from './land.js';
 export * from './worktrees.js';
 export * from './remove-tree.js';
 export * from './leftovers.js';

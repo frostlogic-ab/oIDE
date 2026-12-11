@@ -1736,7 +1736,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       }
     },
     // Conflicts with main go to the agent as a gated round, the way keep-current sends them ("Conflicts with
-    // main", set by mergeMainIntoBranch); the rare conflict of the final merge goes as Merge's own conflicts.
+    // main", set by mergeMainIntoBranch). Landing itself never conflicts: the target is in the branch first.
     // "Conflicts with main" goes through GitService so a held send is kept and tried again on the next round.
     onConflicts: (id) => (agents.supervisor.get(id)?.baseConflict ? git.sendBaseConflict(id, { isPr: false }) : verification.conflictRound(id, () => git.askToResolve(id, 'merge'))),
     landsOnItsOwn: (a) => git.landsOnItsOwn(a),
@@ -1746,15 +1746,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return c.trusted && c.checks.length > 0 && c.accepted && c.errors.length === 0;
     },
     git: {
-      mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
+      mainCheck: (projectId, base, push) => git.landingTarget(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
       filesState: (projectId, files) => git.mainFilesState(projectId, files),
-      mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
-      mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
-      push: (projectId) => git.pushMain(projectId),
-      fastForward: (projectId, base, sha) => git.fastForwardMain(projectId, base, sha),
-      mainHead: (projectId) => git.mainHead(projectId),
-      revert: (projectId, sha, push) => git.revertLocalMerge(projectId, sha, push),
+      mergeMainIn: (id, base, sha, ref) => git.mergeMainIntoBranch(id, base, sha, ref),
+      land: (id, o) => git.landCommit(id, o),
+      targetHead: (projectId, base, push) => git.landingHead(projectId, base, push),
+      checkoutBehind: (projectId, base, sha) => git.checkoutBehind(projectId, base, sha),
+      revert: (projectId, sha, push, base) => git.revertLocalMerge(projectId, sha, push, base),
     },
     reverify: async (id) => {
       await verification.recheck(id);

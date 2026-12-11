@@ -479,3 +479,51 @@ for an app restart.
 - The person hears about a transient failure later (after the third try, up to about 30 minutes) instead of at once.
 - The retry count lives in memory: a restart starts it again (as the skip list always did).
 - Telemetry: `local_landing { outcome: fast_forwarded | retried }`.
+
+## Amendment (2026-12-10): landing does not go through the project folder
+
+### Context
+Local landing merged Verified work with `git merge --no-ff` inside the project folder, then pushed that checkout's
+branch. The person's own working copy sat on the landing path, and anything in it stopped the whole project's queue:
+`main_dirty`, `main_not_base`, `main_behind`, `main_ahead`. Four amendments so far carved out special cases (repo
+artifacts, settings oIDE wrote, a fast-forward when behind, retries). Yet the queue already makes sure the target's
+tip is in the branch before it merges (step 3), so the `--no-ff` merge's tree is the branch's own tree, the tree the
+gate verified: the commit can be made with no checkout at all.
+
+### Decision
+- **The landing target.** With "And push main": `<remote>/<base>` as last fetched (`branch.<base>.remote`, else
+  `origin`); none: `no_upstream`. Without: the local `refs/heads/<base>`. Merging main into the branch (step 3) and
+  Keep branches current for these projects use this target, not the project folder's HEAD.
+- **The merge commit is built with git.** Under the agent's push queue: leftovers committed, the branch commit pinned,
+  the last check, the target an ancestor of the pinned commit, then `git commit-tree <pinned>^{tree} -p <target> -p
+  <pinned>` with the message Merge writes (`Merge <branch> (<title>)`), so main's history looks as before. The new
+  commit's tree and parents are read back (fail closed).
+- **The target advances as a fast-forward only.** Push on: `git push <remote> <sha>:refs/heads/<base>`, never forced.
+  Rejected as non-fast-forward: the remote moved; that branch is fetched and it is main moving (merged into the branch,
+  checked again, then it lands), not `push_refused`. Any other refusal is `push_refused`: nothing landed, the queue
+  holds until the remote's branch moves, push is turned off, or a person resumes landing. Push off: the checkout of
+  `<base>` (the project folder or any worktree) is fast-forwarded; checked out nowhere, `git update-ref` with the old
+  value (compare-and-swap).
+- **The project folder follows, best effort.** On `<base>`, with no merge, rebase, revert or cherry-pick in progress:
+  `git merge --ff-only <sha>`. Git refuses when that would overwrite a local change or local main has commits of its
+  own; oIDE then leaves the checkout exactly as it was (never a stash, reset, rebase or commit of a person's files).
+  Push on, refused: no hold, the status says once that the project folder is behind. Push off, refused over local
+  changes to files the work changes: only that agent is skipped (`blocked_uncommitted`); the queue moves on.
+- **Holds that remain:** `no_checks`, `no_upstream`, `push_refused`, Pause, and with push off `main_dirty` only while
+  an operation is in progress in the checkout where `<base>` is checked out (`main_not_base` only when `<base>` does
+  not exist locally). Gone: `main_dirty` for local changes, `main_not_base` for another branch, `main_behind`,
+  `main_ahead`, and the carve-outs for oIDE's own files; the fast-forward of a main only behind (amendment of
+  2026-12-09) is replaced by the checkout following.
+- **Revert this merge** is built the same way (git 2.40+: `git merge-tree --write-tree --merge-base=<merge> <tip>
+  <merge>^1`, then `commit-tree` on the target, advanced and followed as above). Older git or records: the revert in
+  the project folder as before.
+- The person's **Merge** button in Review does not change: it merges into the checkout they look at, with auto-stash.
+- Landed notices hear of the target ref's move (`origin/main` or `main`), with no merge in any checkout.
+
+### Consequences
+- A person can work in the project folder (edit, switch branches, commit) while the factory lands work: nothing
+  they do there holds the queue, and nothing of theirs is ever pushed.
+- The project folder may lag behind `origin/<base>`; it is said once and the person pulls when ready.
+- A refused push no longer leaves an unpushed merge in the project folder: nothing lands, so there is nothing to
+  revert.
+- Telemetry: `local_landing { outcome: checkout_followed | checkout_behind | remote_moved }`; `fast_forwarded` removed.

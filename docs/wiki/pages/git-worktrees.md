@@ -183,30 +183,44 @@ holders ([reliability](reliability.md#windows)).
   merge commit with a new commit (`git revert -m 1 --no-commit`, then a commit `Revert "<subject>"` with the
   trailers), never a reset; a conflict runs `revert --abort` and changes nothing. Local landing's Revert
   this merge.
+- **Landing without a checkout** (`packages/git/src/land.ts`, ADR 0038 amendment 2026-12-10): `landingRemote(repo,
+  base)` (`branch.<base>.remote`, else `origin`); `checkoutOf(repo, branch)` (the main checkout or worktree that has
+  it checked out, from `git worktree list --porcelain -z`, or a detached one mid-rebase of it, from
+  `rebase-merge|rebase-apply/head-name`); `operationInProgress(checkout)` (MERGE_HEAD, REVERT_HEAD,
+  CHERRY_PICK_HEAD, `rebase-merge`, `rebase-apply`); `buildMergeCommit(repo, { target, pinned, message })` and
+  `commitTree(repo, tree, parents, message)` (`git commit-tree`, the new commit's tree and parents read back, fail
+  closed); `pushCommit(repo, remote, sha, branch)` (`git push <remote> <sha>:refs/heads/<branch>`, never forced:
+  `moved` on a non-fast-forward rejection, throws with git's reason otherwise; the remote-tracking ref follows);
+  `fetchBranchOf`; `followCheckout(checkout, sha)` (`git merge --ff-only`, nothing changed when git refuses:
+  `local_changes` with `blockedBy`, `local_commits`, `busy`, `other`); `behindCount`; `gitAtLeast`; `revertTree(repo,
+  merge, tip)` (`git merge-tree --write-tree --merge-base=<merge> <tip> <merge>^1`, git 2.40+).
 - **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work);
-  used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#how-work-lands-one-choice-per-project)):
-  `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
-  local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
-  behind, nothing unpushed) or names the hold. `main_behind` with nothing else holding (not ahead: not diverged)
-  carries `ff: { sha, upstream }`, the upstream's sha as last fetched; `fastForwardMain(projectId, base, sha)` then
-  checks again under the project's push lock and runs `git merge --ff-only <sha>` in the main checkout (Sync ›
-  Pull's `--ff-only` without a fetch), and `mainHead(projectId)` reads its HEAD (2026-12-09). oIDE's own files may be uncommitted: anything under
-  `.oide/artifacts/`, and `.oide/config.json`, `permissions.json` or `techniques.json` as an unstaged change or a
-  new file whose content still hashes to what oIDE last wrote there (`store.oideWrites.ownNow`, recorded by
-  `OideFilesWritten.write` on every settings save; ADR 0038 amendment 2026-12-09). `.oide/checks.json` never is.
-  With `autoStash: false` a merge git refuses over such files returns `blockedBy` (the files) instead of throwing,
-  so the queue skips that agent alone; `mainFilesState(projectId, files)` (a hash of those files' status and content
-  in the main checkout) tells the queue when to try it again (a person committed them); `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
-  agent's `serialPush`, leftovers committed first, `mergeRefInto`; a conflict keep-both did not resolve aborts the
-  merge and sets the agent's `baseConflict` (target the local `base`, `targetSha` main's HEAD, files, binary and
-  submodules from `merge-tree`) as `mergeLandsOn` does, so Ask to resolve › keep-current, by a person or the
-  gate's conflict round under Autopilot, can send it; a clean merge clears it); `mergeLocal(agentId, { autoStash: false,
-  beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
-  serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
-  meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never
-  forced, one at a time per project; a refusal stops that project's queue with git's reason, `push_refused`) and
-  `revertLocalMerge` (refused with local changes or when the merge is not in the checked-out branch; pushes the
-  revert when the merge was pushed).
+  used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#local-landing-a-merge-queue-for-verified-work)):
+  `landingTarget(projectId, base, push)` names what work lands on: `<remote>/<base>` with push (`no_upstream`
+  without a remote or that remote-tracking branch), else the local `<base>` (`main_dirty` only while an operation is
+  in progress where it is checked out). The project folder's own state holds nothing any more (before 2026-12-10:
+  `localMainCheck`, `fastForwardMain`, `mainHead` and `pushMain`, with carve-outs for oIDE's own files; removed).
+  `landingHead` reads the target's sha for retries, `checkoutBehind(projectId, base, sha)` how far the checkout of
+  `base` is behind a landing. `landCommit(agentId, { base, push, target, beforeMerge })`, under the agent's
+  `serialPush`: leftovers committed, the branch commit pinned, `beforeMerge` asked (false, or the branch moved or
+  anything left uncommitted: `LandingChanged`), the target an ancestor of the pinned commit, then `buildMergeCommit`
+  with the message Merge writes (`Merge <branch> (<title>)`); then `advanceTarget` under `serialPush('main:<project>')`:
+  with push `pushCommit` (`moved`: the branch fetched, nothing landed; other refusals `push_refused`) and the checkout
+  of `base` following best effort (`checkout: { followed } | { followed: false, behind, why }`); without push the
+  checkout of `base` fast-forwarded (`blocked` with git's files when it refuses over local changes) or, checked out
+  nowhere, `update-ref refs/heads/<base> <sha> <old>`. Every move goes to `onBaseMoved` with the target ref (`landed`:
+  the agent). Then archive (`fullyMerged` against the new sha) and `keepCurrent()`. `landsOn` names
+  `<remote>/<base>` for these projects with push on, so keep-current merges in, and landed notices name, the landing
+  target. `mainFilesState(projectId, files)` (a hash of those files' status and content in the main checkout) tells
+  the queue when to try a `blocked` agent again; `branchHas(agentId, sha)`; `mergeMainIntoBranch(agentId, base, sha,
+  ref)` (under the agent's `serialPush`, leftovers committed first, `mergeRefInto`; a conflict keep-both did not
+  resolve aborts the merge and sets the agent's `baseConflict` (target `ref`, the landing target's name: `main`, or
+  `origin/main` with push; `targetSha` its sha; files, binary and submodules from `merge-tree`) as `mergeLandsOn`
+  does, so Ask to resolve › keep-current, by a person or the gate's conflict round under Autopilot, can send it; a
+  clean merge clears it); `mergeLocal(agentId)` is the Merge button only (auto-stash); `revertLocalMerge(projectId,
+  sha, push, base?)`: with `base` and git 2.40+ built like landing (`revertTree`, `commitTree` on the target,
+  `advanceTarget`), so local changes in the project folder are no obstacle; else in the checked-out branch (refused
+  with local changes or when the merge is not in it; pushes the revert when the merge was pushed).
 - **Which landing path** (`landingModeOf`, per project): `autoOpenPr` acts only for "Pull request", the merge
   queue only for "Merge into main", and `autoMergePr` asks the forge only while `forgeAutoMergeOn` (its switch
   on and the project not on "Merge into main"). The code paths are the same as before the landing mode; only the
@@ -425,9 +439,10 @@ away, while its own diff is small and its context is fresh, so `services/landed-
 
 - **When.** The branch agents land on moves. `GitService.watchingBase` reads the watched refs
   (`git for-each-ref`) before and after: the main checkout's branch around a local merge
-  (`mergeIntoMainCheckout`: Merge in Review and [local landing](autopilot.md)), and every `origin/*`
+  (`mergeIntoMainCheckout`: Merge in Review), and every `origin/*`
   around a fetch (the background fetch round and Fetch), pull, push and a diverged pull; `fetchBranch`
-  (Autopilot's hold on main) reports its own move. Every moved ref goes to `onBaseMoved` as
+  (Autopilot's hold on main) reports its own move, and so does [local landing](verification.md#local-landing-a-merge-queue-for-verified-work)
+  (`advanceTarget`: the target ref's from and to, with no merge in any checkout). Every moved ref goes to `onBaseMoved` as
   `{ projectId, ref: 'main' | 'origin/main', from, to, landed? }` (`landed`: the agent oIDE just merged).
   Without the hook nothing extra runs.
 - **Who.** Trusted project, Settings › Agents › Tell agents when they change the same files on
