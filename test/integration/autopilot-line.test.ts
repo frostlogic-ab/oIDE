@@ -327,7 +327,8 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
     // 8. The flow trail, lead time from the approval, first-pass yield 0 of 1 (two send-backs).
     await waitFor(() => kinds(h, id).includes('merged'), 'the merged flow event');
     const trail = h.services.store.flow.forAgent(id);
-    expect(trail.map((e) => e.kind).sort()).toEqual(['card_approved', 'card_started', 'gate_verified', 'merged', 'pr_opened', 'started', 'submitted', 'submitted', 'submitted'].sort());
+    // One `checks_done` per gate run that answered: two send-backs and the pass.
+    expect(trail.map((e) => e.kind).sort()).toEqual(['card_approved', 'card_started', 'checks_done', 'checks_done', 'checks_done', 'gate_verified', 'merged', 'pr_opened', 'started', 'submitted', 'submitted', 'submitted'].sort());
     expect(trail.filter((e) => e.kind === 'card_approved')).toEqual([expect.objectContaining({ boardId: board.id, cardId, at: approval.at })]);
     expect(trail.find((e) => e.kind === 'gate_verified')!.value).toBe(2);
     // Each step after the one before it.
