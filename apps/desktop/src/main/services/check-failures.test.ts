@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSample, classifyFailure, failingExcerpt, failingTestFiles, failureOutput, hasCodeFailure, hasLoadSymptom, typicalMs, type FailedCheck } from './check-failures.js';
+import { addSample, classifyFailure, failingExcerpt, FAST_CHECK_MS, fastCheckIds, isFastCheck, failingTestFiles, failureOutput, hasCodeFailure, hasLoadSymptom, typicalMs, type FailedCheck } from './check-failures.js';
 
 const failed = (output: string, extra: { status?: 'failed' | 'timed-out'; durationMs?: number; typicalMs?: number; firstTryMs?: number } = {}): FailedCheck => ({
   check: { id: 'test', status: extra.status ?? 'failed', ...(extra.durationMs !== undefined ? { durationMs: extra.durationMs } : {}) },
@@ -63,6 +63,30 @@ describe('typical durations', () => {
     let s: number[] = [];
     for (const ms of [1, 2, 3, 4, 5, 6, 7]) s = addSample(s, ms);
     expect(s).toEqual([3, 4, 5, 6, 7]);
+  });
+});
+
+describe('fast checks (gate batches: fast checks first)', () => {
+  it('a check with no typical duration yet is slow', () => {
+    expect(isFastCheck(undefined)).toBe(false);
+    expect(isFastCheck([])).toBe(false);
+    // Two passing runs are not enough to know its typical duration.
+    expect(isFastCheck([500, 500])).toBe(false);
+    expect(fastCheckIds(['typecheck', 'test'], {})).toEqual([]);
+    expect(fastCheckIds(['typecheck', 'test'], undefined)).toEqual([]);
+    expect(fastCheckIds(['typecheck', 'test'], { typecheck: [3000, 2900] })).toEqual([]);
+  });
+
+  it('fast up to 60 s typical, slow above; in the list order', () => {
+    expect(isFastCheck([FAST_CHECK_MS, FAST_CHECK_MS, FAST_CHECK_MS])).toBe(true);
+    expect(isFastCheck([FAST_CHECK_MS + 1, FAST_CHECK_MS + 1, 1000])).toBe(false);
+    const typical = { test: [270_000, 250_000, 260_000], wiki: [5000, 5200, 4800], typecheck: [3000, 2900, 3100], gone: [1, 1, 1] };
+    expect(fastCheckIds(['typecheck', 'lint', 'test', 'wiki'], typical)).toEqual(['typecheck', 'wiki']);
+  });
+
+  it('ignores stored values that are not durations', () => {
+    expect(fastCheckIds(['a', 'b', 'toString'], { a: 'x', b: [1, 'y', 2] })).toEqual([]);
+    expect(fastCheckIds(['a'], 'nope')).toEqual([]);
   });
 });
 

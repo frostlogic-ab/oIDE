@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boardFlowLine } from '../../lib/format';
-import { chartable, flakyBars, flowDuration, flowTiles, landingRows, leadBars, yieldBars } from './model';
+import { chartable, flakyBars, flowDuration, flowTiles, landingRows, leadBars, setupBars, yieldBars } from './model';
 
 const H = 3_600_000;
 const none = { outcome: { merged: 0, discarded: 0, closed: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
@@ -121,5 +121,20 @@ describe('flaky checks per week', () => {
       [0, true],
     ]);
     expect(chartable(flakyBars(weeks))).toBe(true);
+  });
+});
+
+describe('setup time per week', () => {
+  it('sums the setups of each week; a week without one has no data', () => {
+    const weeks = [
+      { start: '2026-11-02', merged: 1, gated: 2, firstPass: 1, setup: { n: 2, medianMs: 5 * 60_000, totalMs: 10 * 60_000 } },
+      { start: '2026-11-09', merged: 0, gated: 3, firstPass: 3 },
+    ];
+    expect(setupBars(weeks).map((b) => [b.value, !!b.missing])).toEqual([
+      [10 * 60_000, false],
+      [0, true],
+    ]);
+    expect(chartable(setupBars(weeks))).toBe(true);
+    expect(chartable(setupBars([weeks[1]!, weeks[1]!]))).toBe(false);
   });
 });

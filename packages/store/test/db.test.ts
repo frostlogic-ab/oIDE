@@ -84,6 +84,25 @@ describe('openDatabase', () => {
     d.close();
   });
 
+  it('migration 13 rebuilds flow_events for setup, keeping its rows and the landing column', () => {
+    const dir = tempDir();
+    const file = join(dir, 'oide.db');
+    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version < 13) });
+    old.db.prepare("INSERT INTO projects (id, name, path, path_key, trusted, created_at) VALUES ('p1', 'a', '/a', '/a', 1, 1)").run();
+    old.db.prepare("INSERT INTO agents (id, project_id, title, status, spec, summary, created_at, updated_at) VALUES ('a1', 'p1', 't', 'done', '{}', '{}', 1, 1)").run();
+    old.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at, value, landing) VALUES ('a1', 'p1', 'merged', 5, 2, '{\"ms\":{},\"holds\":{},\"checkRuns\":0}')").run();
+    expect(() => old.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at) VALUES ('a1', 'p1', 'setup', 6)").run()).toThrow();
+    old.close();
+    const d = openDatabase(file);
+    expect(d.db.prepare('SELECT id, kind, at, value, landing FROM flow_events').all()).toEqual([{ id: 1, kind: 'merged', at: 5, value: 2, landing: '{"ms":{},"holds":{},"checkRuns":0}' }]);
+    d.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at, value) VALUES ('a1', 'p1', 'setup', 6, 360000)").run();
+    const indexes = (d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'flow_events' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);
+    expect(indexes).toEqual(['flow_events_agent', 'flow_events_at', 'flow_events_board']);
+    d.db.prepare("DELETE FROM agents WHERE id = 'a1'").run();
+    expect((d.db.prepare('SELECT COUNT(*) AS n FROM flow_events').get() as { n: number }).n).toBe(0);
+    d.close();
+  });
+
   it('rolls back a failing migration and refuses newer databases', () => {
     const dir = tempDir();
     const file = join(dir, 'oide.db');

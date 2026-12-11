@@ -1096,6 +1096,17 @@ export const ChecksRun = z.object({
       failure: z.enum(['own', 'main', 'unknown']).optional(),
     })
     .optional(),
+  /**
+   * Gate batches › Fast checks first (wiki verification.md): the run is the gate's fast checks alone, on this work's own
+   * worktree, before it may join a batch; `checks` holds only them. Set while they run, and on a run that ended there
+   * (one failed: that is the gate's answer, and the slow checks never ran).
+   */
+  fastOnly: z.literal(true).optional(),
+  /**
+   * The fast checks that passed on this work alone before it joined a batch (Review: "Typecheck, Lint passed alone").
+   * `checks` are then the batch's rows: the whole list again, on the stacked tree. Dropped when it runs alone.
+   */
+  pre: z.array(ChecksRunCheck).max(20).optional(),
 });
 export type ChecksRun = z.infer<typeof ChecksRun>;
 

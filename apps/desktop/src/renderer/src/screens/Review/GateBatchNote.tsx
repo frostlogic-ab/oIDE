@@ -27,6 +27,8 @@ export function GateBatchNote({ agent, run }: { agent: AgentSummary; run: Checks
   const titleOf = (id: string) => byId[id]?.title;
   if (run.state === 'queued' && run.waiting === 'batch' && step && !run.failedBatch)
     return <span className={NOTE}>{step[0]!.toUpperCase() + step.slice(1)}, so oIDE can check them together in one run. It starts on its own.</span>;
+  // Fast checks first: one failed alone, so this work never joined a batch and the slow checks did not run.
+  if (run.fastOnly && run.state === 'done') return <span className={NOTE}>Only the fast checks ran, on this agent's work alone. The others run once these pass.</span>;
   if (!step && !result) return null;
   const whose = result?.kind === 'failed' ? result.whose : undefined;
   const others = (ids: readonly string[] | undefined) => (ids ?? []).filter((id) => id !== agent.id);
@@ -42,6 +44,7 @@ export function GateBatchNote({ agent, run }: { agent: AgentSummary; run: Checks
           The run of {clock(run.startedAt)} below had only this agent's work on it{WHOSE[whose]}
         </span>
       )}
+      {!!run.pre?.length && (run.together || run.batch) && <span className={NOTE}>{run.pre.map((c) => c.name).join(', ')} passed on this agent's work alone first. The rows below are from all of it together.</span>}
       {now.length > 0 && (
         <Members label={run.batch ? 'Checked with' : 'Together with'} ids={now} titleOf={titleOf}>
           {run.batch && <Commit sha={run.batch.sha} />}

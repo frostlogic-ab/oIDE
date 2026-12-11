@@ -66,10 +66,11 @@ describe('Review › Checks oIDE ran', () => {
     const done = { state: 'done' as const, trigger: 'submit' as const, startedAt: 1, finishedAt: 2 };
     const group = () => within(screen.getByRole('group', { name: 'Checked together' }));
 
-    const passed = panel(agentWith({ checksRun: { ...done, checks: check('passed'), batch: { id: 'b1', size: 3, members: [me.id, other.id, 'gone'], sha: '0123456789ab' } } }));
+    const passed = panel(agentWith({ checksRun: { ...done, checks: check('passed'), pre: [{ id: 'lint', name: 'Lint', status: 'passed' }], batch: { id: 'b1', size: 3, members: [me.id, other.id, 'gone'], sha: '0123456789ab' } } }));
     expect(await screen.findByText('Passed together with 2 others')).toBeTruthy();
     expect(within(group().getByRole('list', { name: 'Checked with' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual([other.title, 'An agent no longer on the Wall']);
     expect(group().getByText('0123456')).toBeTruthy();
+    expect(group().getByText(/^Lint passed on this agent's work alone first\./)).toBeTruthy();
     fireEvent.click(group().getByRole('link', { name: other.title }));
     expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: other.id } });
     passed.unmount();
@@ -109,6 +110,12 @@ describe('Review › Checks oIDE ran', () => {
     const accept = panel(agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'accept', failedBatch: { ...undecided, culprits: [] }, checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));
     expect(await screen.findByText(/^The project's checks changed: accept them above/)).toBeTruthy();
     accept.unmount();
+
+    // Stopped by its fast checks alone: why the others have no row.
+    const fast = panel(agentWith({ checksRun: { ...done, fastOnly: true, checks: check('failed') } }));
+    expect(await screen.findByText(/^Only the fast checks ran, on this agent's work alone\./)).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Checked together' })).toBeNull();
+    fast.unmount();
 
     // A run that was in no batch says nothing about one.
     panel(agentWith({ checksRun: { ...done, checks: check('failed') } }));

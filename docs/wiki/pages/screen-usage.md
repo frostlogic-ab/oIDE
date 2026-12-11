@@ -51,7 +51,9 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 
 Charts: **Lead time per week** (median of that week's merges), **First-pass yield per week** and, when
 the range had any, **Flaky checks per week** (a week with no gate end and no flaky check is "No data") and
-**Rounds on failures not caused by the branch per week** (the same "No data" rule),
+**Rounds on failures not caused by the branch per week** (the same "No data" rule), and **Setup time per week**:
+the time agents spent in their worktree setup that week (the sum of its `setup` events; `UsageFlowWeek.setup` also
+keeps how many ran and their median; a week without one is "No data"; [agent-supervisor › Setup](agent-supervisor.md#lifecycle-and-queue)),
 weeks starting Monday (the first one on the range's first day), drawn when the range has two or more
 weeks and one has data. **By project** lists merges, median lead time and yield per project (and flaky
 checks and rounds not the branch's, when the range had any) when more than one project has flow; a removed project folds into one row.

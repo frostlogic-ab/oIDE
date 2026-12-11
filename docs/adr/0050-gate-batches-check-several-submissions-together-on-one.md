@@ -128,3 +128,9 @@ recent outcomes, the cap and the time. It does no I/O: no fs, git, timers or clo
 - Telemetry: none in this card (the planner is not wired in). The card that runs batches adds a bucketed
   `gate_batch { outcome, size, check_ms }`, like `local_landing_batch`, and `agents.verification.gateBatch` to the
   allow-listed setting keys once Settings can change it.
+
+## Amendment 2026-12-11: fast checks first
+
+A gate run that may join a batch first runs only its fast checks (typical duration at most 60 s; unknown counts as
+slow), alone in its own worktree; only work that passes them joins a batch, which still runs the whole list. Batches
+then fail less often and can grow. Wiki: [verification.md › Gate batches](../wiki/pages/verification.md#gate-batches).
