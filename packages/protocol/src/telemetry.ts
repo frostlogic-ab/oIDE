@@ -9,7 +9,7 @@ import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuItem } from './menu.js';
-import { TIP_IDS, TipId } from './settings.js';
+import { AgentSetupHow, TIP_IDS, TipId } from './settings.js';
 
 /**
  * Opt-in usage analytics and error reports (docs/wiki/pages/telemetry.md, ADR 0011).
@@ -497,6 +497,17 @@ export const TELEMETRY_EVENTS = {
       mode: PermissionMode.optional(),
       /** The agent asked to link the new agent to a board card. */
       card: z.boolean(),
+    }),
+  }),
+  agent_setup: def({
+    from: 'main',
+    question:
+      "How long does a new agent's worktree setup take, how often does it fail, and how much do reused or prewarmed worktrees save? (Never the command, a path or its output.)",
+    props: z.object({
+      /** How long the setup command ran. */
+      ms: DurationBucket,
+      how: AgentSetupHow,
+      outcome: z.enum(['ok', 'failed']),
     }),
   }),
   agent_titled: def({

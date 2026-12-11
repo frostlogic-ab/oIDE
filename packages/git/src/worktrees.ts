@@ -469,7 +469,7 @@ export class WorktreeManager {
   }
 
   /** Run the project's setup command in a worktree, streaming output. The caller checks workspace trust. */
-  runSetup(worktreePath: string, command: string, opts: { onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<StreamResult> {
+  runSetup(worktreePath: string, command: string, opts: { onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void; signal?: AbortSignal; timeoutMs?: number; env?: Record<string, string | undefined> } = {}): Promise<StreamResult> {
     return runShellCommand(worktreePath, command, opts);
   }
 

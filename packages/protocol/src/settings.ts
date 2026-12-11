@@ -760,6 +760,26 @@ export const ProjectSetupInfo = z.discriminatedUnion('kind', [
 export type ProjectSetupInfo = z.infer<typeof ProjectSetupInfo>;
 
 /**
+ * How an agent's worktree got its dependencies when its setup ran (wiki agent-supervisor.md › Setup): `fresh`, a new
+ * worktree; `reused`, a worktree that already had them (a recycled one); `prewarmed`, one oIDE prepared ahead of the agent.
+ */
+export const AGENT_SETUP_HOWS = ['fresh', 'reused', 'prewarmed'] as const;
+export const AgentSetupHow = z.enum(AGENT_SETUP_HOWS);
+export type AgentSetupHow = z.infer<typeof AgentSetupHow>;
+
+/**
+ * The typical agent setup of a project (`checks.forProject` › `setupTypical`, kept by main's setup-times.ts in local
+ * state `setup:typical:<projectId>`): the median of its last 5 successful setups, how many there were, and whether
+ * oIDE prepares warm worktrees for the project (absent while that does not exist: off).
+ */
+export const SetupTypical = z.object({
+  ms: z.number().int().nonnegative(),
+  n: z.number().int().min(1).max(5),
+  warm: z.boolean().optional(),
+});
+export type SetupTypical = z.infer<typeof SetupTypical>;
+
+/**
  * `<repo>/.oide/checks.json`. Its own file, not a field of `config.json`: an older build strips
  * fields it does not know when it rewrites a file. Read only from the project's main checkout, and
  * run only while a person accepted this exact list on this machine.

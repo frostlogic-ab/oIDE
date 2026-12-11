@@ -3,12 +3,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
-import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
+import { countBucket, worktreePoolOf, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
+import { typicalSetup } from './setup-times.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
@@ -149,6 +150,8 @@ export interface ProjectChecksInfo {
   declared: boolean;
   /** How a fresh worktree gets its dependencies (trusted projects only): the readiness panel warns on none. */
   setup?: ProjectSetupInfo;
+  /** How long an agent's setup typically takes in this project (setup-times.ts; trusted projects with one recorded). */
+  setupTypical?: SetupTypical;
 }
 
 /**
@@ -355,6 +358,9 @@ export class ChecksService {
     const hash = checksHash(checks);
     const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
     const setup = p.trusted ? await this.setupInfo(p.path, eff) : undefined;
+    // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
+    const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
+    const setupTypical = typical ? { ...typical, warm: worktreePoolOf(this.o.settings.get(), p.id) > 0 } : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -365,6 +371,7 @@ export class ChecksService {
       ...(fromRef ? { fromRef } : {}),
       declared: checks.length > 0 || errors.length > 0,
       ...(setup ? { setup } : {}),
+      ...(setupTypical ? { setupTypical } : {}),
     };
   }
 

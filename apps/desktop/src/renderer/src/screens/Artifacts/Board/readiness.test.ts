@@ -120,6 +120,22 @@ describe('readinessStations (autopilot.md › Setup)', () => {
       expect(accepted({ kind: 'none', reason: 'opted-out' }).detail).toContain('installDependencies');
     });
 
+    it('with recorded setups: how long one typically takes, and warm worktrees suggested while they are off and it is slow', () => {
+      const timed = (setupTypical: NonNullable<ReadinessInput['checks']>['setupTypical'], setup: NonNullable<ReadinessInput['checks']>['setup'] = { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install' }) =>
+        byId(readinessStations(input({ checks: { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'abc', exists: true, errors: [], setup, setupTypical } })), 'checks');
+      const slow = timed({ ms: 6 * 60_000, n: 3 });
+      expect(slow).toMatchObject({ state: 'ready', text: 'Worktrees install with `pnpm install` (from pnpm-lock.yaml). Setup takes about 6 min per agent.', detail: '1 check accepted: Tests' });
+      expect(slow.hint).toMatch(/^Warm worktrees/);
+      expect(timed({ ms: 6 * 60_000, n: 3 }, { kind: 'declared', command: 'make deps' }).text).toBe('Setup: `make deps`. Setup takes about 6 min per agent.');
+      // Warm worktrees on, or a quick setup: no hint.
+      expect(timed({ ms: 6 * 60_000, n: 5, warm: true }).hint).toBeUndefined();
+      const quick = timed({ ms: 40_000, n: 1 });
+      expect(quick.text).toContain('Setup takes about 40 s per agent.');
+      expect(quick.hint).toBeUndefined();
+      // No setup recorded yet: as before.
+      expect(timed(undefined).text).toBe('Worktrees install with `pnpm install` (from pnpm-lock.yaml)');
+    });
+
     it('declared but not accepted still asks to Accept first, whatever the setup', () => {
       const s = readinessStations(input({ checks: { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'abc', exists: true, errors: [], setup: { kind: 'none', reason: 'no-lockfile' } } }));
       expect(byId(s, 'checks')).toMatchObject({ state: 'missing', action: { do: { kind: 'accept-checks' } } });
