@@ -42,9 +42,11 @@ interface Opts {
   reviewer?: boolean;
   /** The project's gate batch setting (default auto). */
   gateBatch?: number;
-  /** Whether the fake check fails, from where it ran (`batch` or the agent id) and the agents' files it saw. */
-  fails?: (where: string, files: string[]) => boolean;
+  /** Whether the fake check fails, from where it ran (`batch` or the agent id), the agents' files it saw, its command and folder. */
+  fails?: (where: string, files: string[], command: string, cwd: string) => boolean;
   fixers?: string[];
+  /** The checks' passing durations already known (`checks:typical:p1`). */
+  typical?: Record<string, number[]>;
 }
 
 async function setup(opts: Opts = {}) {
@@ -83,12 +85,13 @@ async function setup(opts: Opts = {}) {
   const kv = new Map<string, unknown>();
   const kvApi = { get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => kv.delete(k), keys: () => [...kv.keys()] };
   kv.set('checks:accepted:p1', checksHash(CHECKS));
+  if (opts.typical) kv.set('checks:typical:p1', opts.typical);
   const store = openStore(':memory:');
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   const ready: Array<{ id: string; end: GateEnd }> = [];
   const reviews: string[] = [];
   /** Every run of the fake check: where (`batch` or the agent), the agents' files on that tree, and its folder. */
-  const runs: Array<{ where: string; files: string[]; cwd: string }> = [];
+  const runs: Array<{ where: string; files: string[]; cwd: string; command: string }> = [];
   const batchEnds: Array<{ outcome: GateBatchOutcome; size: number }> = [];
   let hold: Promise<void> | undefined;
 
@@ -124,16 +127,16 @@ async function setup(opts: Opts = {}) {
   });
 
   const where = (cwd: string) => (resolve(cwd).includes(join('user-data', 'gate-batches')) ? 'batch' : (IDS.find((id) => resolve(cwd) === resolve(root, `wt-${id}`)) ?? cwd));
-  const fakeCheck = async (cwd: string, _command: string, o?: { signal?: AbortSignal; onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void }) => {
+  const fakeCheck = async (cwd: string, command: string, o?: { signal?: AbortSignal; onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void }) => {
     const w = where(cwd);
     const seen = IDS.filter((f) => existsSync(join(cwd, `${f}.txt`)));
-    runs.push({ where: w, files: seen, cwd });
+    runs.push({ where: w, files: seen, cwd, command });
     if (w === 'batch' && hold) {
       const stopped = new Promise<void>((r) => o?.signal?.addEventListener('abort', () => r(), { once: true }));
       await Promise.race([hold, stopped]);
     }
     if (o?.signal?.aborted) return { exitCode: 1, signal: null };
-    const fail = opts.fails?.(w, seen) ?? false;
+    const fail = opts.fails?.(w, seen, command, cwd) ?? false;
     o?.onOutput?.(fail ? 'AssertionError: expected true to be false\n' : 'ok\n', 'stdout');
     return { exitCode: fail ? 1 : 0, signal: null };
   };
@@ -415,6 +418,88 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     // Each alone, both checks, in the order the gate queued them.
     expect(t.ownRuns().map((r) => r.where).sort()).toEqual(['a1', 'a1', 'a2', 'a2', 'a3', 'a3']);
     expect(existsSync(join(t.root, 'user-data', 'gate-batches'))).toBe(false);
+  });
+
+  describe('fast checks first', () => {
+    /** `lint` typically takes 1 s (fast), `test` 2 minutes (slow). */
+    const TYPICAL = { lint: [1000, 1000, 1000], test: [120_000, 120_000, 120_000] };
+    const lintRuns = (rs: Array<{ command: string; where: string; files: string[] }>) => rs.filter((r) => r.command === 'pnpm lint');
+    const testRuns = (rs: Array<{ command: string; where: string; files: string[] }>) => rs.filter((r) => r.command === 'pnpm test');
+
+    it('a submission whose fast check fails never joins a batch and gets its check-failure round from its own run', async () => {
+      // The fast check fails on a marker file (a type error); the slow one never fails.
+      const t = await setup({ typical: TYPICAL, fails: (_w, _files, command, cwd) => command === 'pnpm lint' && existsSync(join(cwd, 'type-error.txt')) });
+      t.commit('a2', 'type-error.txt', 'const n: number = "nope";\n');
+      const release = await t.busy();
+      for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+      await t.queued(3);
+      release();
+      await verified(t, ['a1', 'a3']);
+      await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
+      expect(t.live.get('a2')!.verification?.state).toBe('fixing');
+      // a2's answer is its own run of the fast check (run once more, as every gate failure): the slow one never ran for it.
+      expect(t.live.get('a2')!.checksRun).toMatchObject({ state: 'done', fastOnly: true, checks: [{ id: 'lint', status: 'failed' }] });
+      expect(t.live.get('a2')!.checksRun!.checks).toHaveLength(1);
+      expect(t.ownRuns().filter((r) => r.where === 'a2').map((r) => r.command)).toEqual(['pnpm lint', 'pnpm lint']);
+      // Each submission ran only the fast check alone; the slow one ran once, in the batch, which never held a2.
+      expect(testRuns(t.ownRuns())).toEqual([]);
+      expect(lintRuns(t.ownRuns()).map((r) => r.where).sort()).toEqual(['a1', 'a2', 'a2', 'a3']);
+      expect(t.batchRuns().map((r) => r.files)).toEqual([
+        ['a1', 'a3'],
+        ['a1', 'a3'],
+      ]);
+      // The batch still runs the whole list, fast checks included.
+      expect(t.batchRuns().map((r) => r.command)).toEqual(['pnpm lint', 'pnpm test']);
+      expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 2 }]);
+      // The members show the rows that passed alone and the batch's rows apart.
+      for (const id of ['a1', 'a3']) {
+        const r = t.live.get(id)!.checksRun!;
+        expect(r).toMatchObject({ state: 'done', pre: [{ id: 'lint', status: 'passed' }], checks: [{ id: 'lint', status: 'passed' }, { id: 'test', status: 'passed' }], batch: { size: 2, members: ['a1', 'a3'] } });
+        expect(r.fastOnly).toBeUndefined();
+      }
+      // Work stopped by its fast checks says nothing about how often batches fail.
+      expect(t.gateBatches.history('p1')).toEqual([{ size: 2, failed: false, at: expect.any(Number) }]);
+    });
+
+    it('a break that only shows on the merged tree is caught by the batch, which runs the fast checks again', async () => {
+      // Each passes alone; together (a1 removes what a2 uses) the fast check fails.
+      const t = await setup({ agents: ['a1', 'a2'], typical: TYPICAL, fails: (where, files, command) => where === 'batch' && command === 'pnpm lint' && files.includes('a1') && files.includes('a2') });
+      const release = await t.busy();
+      for (const id of ['a1', 'a2']) t.submit(id);
+      await t.queued(2);
+      release();
+      await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'failed', size: 2 }]), WAIT);
+      expect(lintRuns(t.batchRuns()).map((r) => r.files)).toEqual([['a1', 'a2']]);
+      // Nothing reached a builder from the batch: each runs the whole list alone next, as after any failed batch.
+      await verified(t, ['a1', 'a2']);
+      expect(t.checkFailures()).toEqual([]);
+      for (const id of ['a1', 'a2']) {
+        expect(t.ownRuns().filter((r) => r.where === id).map((r) => r.command)).toEqual(['pnpm lint', 'pnpm lint', 'pnpm test']);
+        const r = t.live.get(id)!.checksRun!;
+        expect(r.checks.map((c) => c.id)).toEqual(['lint', 'test']);
+        expect(r.pre).toBeUndefined();
+        expect(r.batch).toBeUndefined();
+      }
+    });
+
+    it('with gateBatch 1, or a fixer of a failing main, the run is the whole list in one go', async () => {
+      const t = await setup({ gateBatch: 1, typical: TYPICAL });
+      const release = await t.busy();
+      for (const id of ['a1', 'a2']) t.submit(id);
+      await t.queued(2);
+      release();
+      await verified(t, ['a1', 'a2']);
+      expect(t.ownRuns().map((r) => `${r.where} ${r.command}`)).toEqual(['a1 pnpm lint', 'a1 pnpm test', 'a2 pnpm lint', 'a2 pnpm test']);
+      expect(t.live.get('a1')!.checksRun!.fastOnly).toBeUndefined();
+      expect(t.live.get('a1')!.checksRun!.pre).toBeUndefined();
+      expect(t.gateBatches.fastFirst('p1', 'a1', ['lint', 'test'])).toBeUndefined();
+
+      const t2 = await setup({ typical: TYPICAL, fixers: ['a1'] });
+      expect(t2.gateBatches.fastFirst('p1', 'a1', ['lint', 'test'])).toBeUndefined();
+      expect(t2.gateBatches.fastFirst('p1', 'a2', ['lint', 'test'])).toEqual(['lint']);
+      // Every check fast: the fast checks alone would be the whole list, so it batches as before.
+      expect(t2.gateBatches.fastFirst('p1', 'a2', ['lint'])).toBeUndefined();
+    });
   });
 
   it('removes batch worktrees a quit left behind at startup', async () => {
