@@ -94,11 +94,20 @@ function useLibrary() {
 
 function useDetail(id: string | undefined) {
   const [detail, setDetail] = useState<Detail | null>(null);
+  /**
+   * Loads overlap (an artifact written twice in a row: each `artifacts.changed` starts one) and main
+   * reads files for each, so an older load can resolve last: only the latest one is applied. Else the
+   * open Viewer stays on the older version (its Assets read for it, missing a page written since).
+   */
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     if (!id) return setDetail(null);
     try {
-      setDetail(await oide.invoke('artifacts.get', { id }));
+      const got = await oide.invoke('artifacts.get', { id });
+      if (mine === seq.current) setDetail(got);
     } catch (err) {
+      if (mine !== seq.current) return;
       if (!isNotImplemented(err)) toast(`Couldn't load the artifact: ${ipcErrorMessage(err)}`, 'error');
       setDetail(null);
     }
