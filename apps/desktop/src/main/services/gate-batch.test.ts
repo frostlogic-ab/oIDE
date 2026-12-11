@@ -79,6 +79,7 @@ async function setup(opts: Opts = {}) {
 
   const settings = {
     agents: {
+      maxRunning: 3,
       fetchIntervalMinutes: 10,
       cleanup: 'after-7-days',
       autoFixPrs: { conflicts: true, ci: true },
@@ -181,6 +182,7 @@ async function setup(opts: Opts = {}) {
     kv: kvApi,
     agent: (id) => live.get(id),
     agents: () => [...live.values()],
+    agentsRunning: () => [...live.values()].filter((a) => a.status === 'running').length,
     list: (projectId) => checks.forProject(projectId),
     check: (projectId, sha, signal, o) => batchChecks.check(projectId, sha, signal, o),
     supported: (projectId) => git.canBatch(projectId),

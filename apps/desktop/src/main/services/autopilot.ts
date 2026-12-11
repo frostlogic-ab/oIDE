@@ -377,15 +377,19 @@ export class AutopilotService {
     // A plain read never starts anything: before the first evaluation it looks without dispatching.
     if (fresh) await this.evaluate();
     else if (!this.evaluated) await this.evaluateOnce(false).catch((err: unknown) => this.d.log?.('autopilot status failed', err));
-    // The switch and Pause as they are now (an evaluation still in flight may predate them).
-    const on = new Set(this.state.boards);
-    const boards = this.last.boards.filter((b) => on.has(b.boardId)).map((b) => ({ ...b, enabled: true }));
-    const out: AutopilotStatus = { paused: this.state.paused, boards };
-    if (!boardId || boards.some((b) => b.boardId === boardId)) return out;
+    const out = this.current();
+    if (!boardId || out.boards.some((b) => b.boardId === boardId)) return out;
     const meta = this.d.metaOf(boardId);
     if (!meta || meta.kind !== 'board') return out;
-    const ev = await this.evalBoard(meta, on.has(boardId));
-    return { ...out, boards: [...boards, ev.status] };
+    const ev = await this.evalBoard(meta, this.state.boards.includes(boardId));
+    return { ...out, boards: [...out.boards, ev.status] };
+  }
+
+  /** The last evaluated state of every board with Autopilot on, without looking again (no boards before the first evaluation). */
+  current(): AutopilotStatus {
+    // The switch and Pause as they are now (an evaluation still in flight may predate them).
+    const on = new Set(this.state.boards);
+    return { paused: this.state.paused, boards: this.last.boards.filter((b) => on.has(b.boardId)).map((b) => ({ ...b, enabled: true })) };
   }
 
   /**
