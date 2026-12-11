@@ -27,7 +27,7 @@ const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary =>
 const DIFF: FileDiff[] = [{ path: 'src/login.ts', status: 'modified', additions: 2, deletions: 1, binary: false, patch: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n' }];
 
 /** A fake agent service: agents are summaries whose status the test drives. */
-function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; designs?: ReviewerOptions['designs']; resolution?: ReviewerOptions['git']['resolution'] } = {}) {
+function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; /** Each spawn waits for this first. */ beforeSpawn?: (n: number) => Promise<void>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; designs?: ReviewerOptions['designs']; resolution?: ReviewerOptions['git']['resolution'] } = {}) {
   const agents = new Map<string, AgentSummary>();
   const specs = new Map<string, AgentSpec>();
   const spawned: AgentSpecInput[] = [];
@@ -51,6 +51,7 @@ function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spe
   const port: ReviewerAgents = {
     spawn: async (spec) => {
       spawned.push(spec);
+      await opts.beforeSpawn?.(spawned.length);
       const s = summary({ id: `agt-r${spawned.length}`, title: spec.title, status: 'queued', reviewOf: spec.reviewOf!, ...(spec.provider ? { provider: spec.provider } : {}) });
       agents.set(s.id, s);
       specs.set(s.id, spec as AgentSpec);
@@ -837,6 +838,52 @@ describe('Cross-vendor review: which CLI reviews', () => {
     expect(ended).toEqual(['cancelled']);
     expect(h.spawned).toHaveLength(1);
     expect(h.notes).toEqual([]);
+    expect(h.svc.whyNot('agt-b')).toBeUndefined();
+  });
+
+  it('Cancel while a review, or the fallback review, is being started: its reviewer is archived, and the gate hears cancelled', async () => {
+    for (const held of [1, 2]) {
+      let go!: () => void;
+      const gate = new Promise<void>((r) => (go = r));
+      const h = harness({ reviewerCli: 'antigravity', beforeSpawn: (n) => (n === held ? gate : Promise.resolve()) });
+      await h.svc.recover();
+      const ended: string[] = [];
+      h.svc.onEnded((e) => void ended.push(e.outcome));
+      const started = h.svc.start('agt-b', 'gate', { parallel: true }).then(
+        () => 'started',
+        (err: Error) => err.message,
+      );
+      await tick();
+      if (held === 2) {
+        h.setStatus('agt-r1', 'error');
+        await tick();
+        await tick();
+      }
+      expect(h.spawned).toHaveLength(held);
+      let cancelled = false;
+      const cancel = h.svc.cancel('agt-b').then(() => void (cancelled = true));
+      await tick();
+      // Not done while the reviewer may still come up.
+      expect(cancelled).toBe(false);
+      go();
+      await cancel;
+      expect(h.cleaned).toContain(`agt-r${held}`);
+      expect(h.agents.has(`agt-r${held}`)).toBe(false);
+      expect(h.svc.whyNot('agt-b')).toBeUndefined();
+      expect(h.notes).toEqual([]);
+      expect(h.tracked.at(-1)).toMatchObject({ name: 'review_agent_run', outcome: 'cancelled' });
+      // A first start says so to its caller; a fallback's end goes to the listeners.
+      expect(await started).toBe(held === 1 ? 'The review was cancelled before it started.' : 'started');
+      expect(ended).toEqual(held === 1 ? [] : ['cancelled']);
+    }
+  });
+
+  it('Cancel of a review that is already ending waits until its reviewer is gone', async () => {
+    const h = harness();
+    await h.svc.recover();
+    const r = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r.id, 'stopped');
+    await h.svc.cancel('agt-b');
     expect(h.svc.whyNot('agt-b')).toBeUndefined();
   });
 

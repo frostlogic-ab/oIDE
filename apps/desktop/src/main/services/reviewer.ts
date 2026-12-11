@@ -169,6 +169,8 @@ interface Review {
   resolution?: { files: string[]; featureReviewedAt: string; criteria?: ReviewVerdict['criteria'] };
   nudged: boolean;
   ending: boolean;
+  /** While `ending`: settles once the reviewer is archived and its worktree is gone. */
+  ended?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -180,6 +182,9 @@ const BUILDER_CANCELS: ReadonlySet<AgentStatus> = new Set(['queued', 'starting',
 const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'done']);
 /** The reviewer is still working on its turn. */
 const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
+
+/** A review cancelled while it was being started (commit, design renders, spawn): nothing is left running. */
+const CANCELLED_AT_START = 'The review was cancelled before it started.';
 
 export const NUDGE =
   'You ended your turn without a verdict. Call mcp__oide__submit_verdict exactly once now (verdict, summary, findings, criteria when the review has acceptance criteria, and design when your first message attached design renders), then end your turn. Do nothing else.';
@@ -467,10 +472,10 @@ export function placeFindings(findings: ReviewVerdictInput['findings'], diff: Fi
 export class ReviewerService {
   private readonly byBuilder = new Map<string, Review>();
   private readonly byReviewer = new Map<string, Review>();
-  /** Builders whose review is being started (commit, spawn): a second click waits for nothing. */
-  private readonly starting = new Set<string>();
+  /** Builders whose review is being started (commit, spawn): a second click waits for nothing, and Cancel stops it. */
+  private readonly starting = new Map<string, { cancelled: boolean; settled: Promise<void> }>();
   /** Builders whose cross-vendor reviewer could not run and whose fallback review is being started: Cancel stops it. */
-  private readonly fallingBack = new Map<string, { cancelled: boolean }>();
+  private readonly fallingBack = new Map<string, { cancelled: boolean; settled?: Promise<void> }>();
   private readonly unsubscribe: Array<() => void> = [];
   private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict; provider: AgentProvider }) => void>();
   private closed = false;
@@ -556,7 +561,12 @@ export class ReviewerService {
     let parallel = opts.parallel === true;
     const reason = this.whyNot(builderId);
     if (reason) throw new IpcError(reason, this.o.agents.get(builderId) ? 'conflict' : 'not_found');
-    this.starting.add(builderId);
+    let settle!: () => void;
+    const pending = { cancelled: false, settled: new Promise<void>((r) => (settle = r)) };
+    this.starting.set(builderId, pending);
+    const stillWanted = () => {
+      if (pending.cancelled) throw new IpcError(CANCELLED_AT_START, 'conflict');
+    };
     let choice: { provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string } | undefined;
     try {
       await this.o.git.commitForReview(builderId);
@@ -584,6 +594,7 @@ export class ReviewerService {
       // A Codex reviewer uses Settings › Codex › Model (the project's default for Codex).
       const chosen = (cli.provider === 'antigravity' ? this.o.reviewerAgyModel?.() : cli.provider === 'claude' ? this.o.reviewerModel?.() : undefined)?.trim();
       const lead = chosen ? { model: chosen } : strategy.lead;
+      stillWanted();
       const [reviewer] = await this.o.agents.spawn({
         projectId: builder.projectId,
         ...(cli.provider !== 'claude' ? { provider: cli.provider } : {}),
@@ -607,6 +618,10 @@ export class ReviewerService {
         reviewOf: builderId,
       });
       if (!reviewer) throw new IpcError('The reviewer agent could not be started.', 'internal');
+      if (pending.cancelled) {
+        await this.o.agents.cleanup(reviewer.id).catch((err) => this.o.log?.warn('could not archive the reviewer', err));
+        stillWanted();
+      }
       const review: Review = {
         builderId,
         reviewerId: reviewer.id,
@@ -641,7 +656,7 @@ export class ReviewerService {
     } catch (err) {
       this.o.track?.('review_agent_run', {
         trigger,
-        outcome: 'error',
+        outcome: pending.cancelled ? 'cancelled' : 'error',
         findings: countBucket(0),
         criteria: countBucket(0),
         unmet: countBucket(0),
@@ -654,6 +669,7 @@ export class ReviewerService {
       throw err;
     } finally {
       this.starting.delete(builderId);
+      settle();
     }
   }
 
@@ -809,12 +825,17 @@ export class ReviewerService {
     return { result, findings: input.findings.length, comments: comments.length, inSummary: placed.inSummary.length };
   }
 
-  /** Cancel the running review of a builder (its reviewer is archived, nothing is recorded). */
+  /**
+   * Cancel the review of a builder, whether it runs, is being started or falls back to another CLI (its reviewer is
+   * archived, nothing is recorded). Resolves once nothing of it is left, so another review can start.
+   */
   async cancel(builderId: string): Promise<void> {
-    const pending = this.fallingBack.get(builderId);
-    if (pending) pending.cancelled = true;
+    const fallback = this.fallingBack.get(builderId);
+    const starting = this.starting.get(builderId);
     const review = this.byBuilder.get(builderId);
-    if (review) await this.end(review, review.verdict?.result ?? 'cancelled');
+    if (fallback) fallback.cancelled = true;
+    if (starting) starting.cancelled = true;
+    await Promise.all([fallback?.settled, starting?.settled, review && this.end(review, review.verdict?.result ?? 'cancelled')]);
   }
 
   private requireReview(reviewerId: string): Review {
@@ -886,7 +907,8 @@ export class ReviewerService {
   private async fallBack(review: Review, status: 'error' | 'rate-limited'): Promise<void> {
     if (review.ending) return;
     const name = CLI_NAME[review.provider];
-    const pending = { cancelled: false };
+    let settle!: () => void;
+    const pending = { cancelled: false, settled: new Promise<void>((r) => (settle = r)) };
     this.fallingBack.set(review.builderId, pending);
     try {
       // `fallback`: no toast and no `onEnded` (the verification gate waits for the fallback review's end).
@@ -914,6 +936,10 @@ export class ReviewerService {
       try {
         await this.start(review.builderId, review.trigger, { parallel: review.parallel, forced: { provider: target, fallbackReason: reasonText(reasons) } });
       } catch (err) {
+        if ((err as Error).message === CANCELLED_AT_START) {
+          this.emitEnded(review, 'cancelled');
+          return;
+        }
         this.o.log?.warn('could not start the fallback review', err);
         const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
         this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[target]} could not start it either: ${(err as Error).message}`, review.builderId);
@@ -921,6 +947,7 @@ export class ReviewerService {
       }
     } finally {
       if (this.fallingBack.get(review.builderId) === pending) this.fallingBack.delete(review.builderId);
+      settle();
     }
   }
 
@@ -935,9 +962,13 @@ export class ReviewerService {
   }
 
   /** The review is over: count it, tell the user when there is no verdict, archive the reviewer and delete its worktree. */
-  private async end(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean } = {}): Promise<void> {
-    if (review.ending) return;
+  private end(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean } = {}): Promise<void> {
+    if (review.ending) return review.ended ?? Promise.resolve();
     review.ending = true;
+    return (review.ended = this.finish(review, outcome, opts));
+  }
+
+  private async finish(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean }): Promise<void> {
     if (review.timer) clearTimeout(review.timer);
     this.o.track?.('review_agent_run', {
       trigger: review.trigger,

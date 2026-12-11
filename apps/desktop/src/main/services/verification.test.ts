@@ -2513,6 +2513,77 @@ describe('VerificationService: review while the checks wait (reviewWhileChecking
     expect(h.onVerified).not.toHaveBeenCalled();
   });
 
+  it('a verdict on the worktree as it is now does not count when the checks passed on other content (a batch pinned it before)', async () => {
+    const h = on();
+    h.setCheckedOn('fp-0');
+    const release = h.holdIdle();
+    await h.submit();
+    // The reviewer read fp-1, which is the worktree now; the checks passed on fp-0.
+    h.endReview('pass', judged('pass'));
+    h.setCheckedOn(undefined);
+    release();
+    await flush();
+    expect(h.onVerified).not.toHaveBeenCalled();
+    // The checks never saw this work: the whole pass runs again, on it.
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed' });
+    h.endReview('pass', judged('pass'));
+    await flush();
+    expect(h.ver()?.state).toBe('verified');
+  });
+
+  it('a builder that works again by itself stops the early review; a review after the retried checks decides', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const h = on();
+      const release = h.holdIdle();
+      h.svc.noteSubmitted('a1');
+      h.svc.noteTurnEnded('a1');
+      await vi.advanceTimersByTimeAsync(5);
+      expect(h.ver()).toMatchObject({ state: 'checking', reviewer: 'running' });
+      // ChecksService cancels the run, ReviewerService the review (its end comes later).
+      h.setStatus('running');
+      h.publish({ checksRun: { ...h.agent().checksRun!, state: 'cancelled' } });
+      release();
+      await vi.advanceTimersByTimeAsync(5);
+      expect(h.ver()).toMatchObject({ state: 'checking', reviewer: 'pending', retry: { attempt: 1 } });
+      h.setStatus('ready-for-review');
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 10);
+      expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+      h.endReview('pass', judged('pass'));
+      await vi.advanceTimersByTimeAsync(5);
+      expect(h.ver()?.state).toBe('verified');
+      h.svc.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a verdict that comes while a due retry waits for the agent is kept', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const h = on();
+      h.setRunState('cancelled');
+      h.svc.noteSubmitted('a1');
+      h.svc.noteTurnEnded('a1');
+      await vi.advanceTimersByTimeAsync(5);
+      // The retry is due, but the agent is rate-limited: the gate waits in between.
+      h.setStatus('rate-limited');
+      h.setRunState('done');
+      await vi.advanceTimersByTimeAsync(2 * 60_000 + 10);
+      expect(h.checks.run).toHaveBeenCalledTimes(1);
+      h.endReview('pass', judged('pass'));
+      h.setStatus('ready-for-review');
+      await vi.advanceTimersByTimeAsync(5);
+      expect(h.ver()?.state).toBe('verified');
+      expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+      h.svc.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the review goes on while checks the machine failed wait to run again, and counts then', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -2544,10 +2615,9 @@ describe('VerificationService: review while the checks wait (reviewWhileChecking
     h.svc.noteUserAction('a1');
     await flush();
     expect(h.checks.cancel).toHaveBeenCalledWith('a1');
-    expect(h.reviewer.cancel).not.toHaveBeenCalled();
+    expect(h.reviewer.cancel).toHaveBeenCalledExactlyOnceWith('a1');
     d.resolve();
     await flush();
-    expect(h.reviewer.cancel).toHaveBeenCalledExactlyOnceWith('a1');
     expect(h.ver()).toBeUndefined();
   });
 

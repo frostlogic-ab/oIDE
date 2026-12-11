@@ -694,6 +694,9 @@ export class VerificationService {
     if (this.closed) return;
     const g = this.gates.get(s.id);
     if (!g) return this.watchVerified(s);
+    // The builder works again: its reviewer stops (ReviewerService), which says nothing about the work. The ordinary
+    // review runs after the checks instead. A verdict already given stays: it counts only if the work is the same.
+    if (g.early && WORKING.has(s.status) && (!g.early.ended || g.early.ended.outcome === 'cancelled')) this.stopEarly(g);
     if (g.phase === 'turn-ended') return this.maybeStart(s);
     if (g.phase === 'submitted' && (s.status === 'stopped' || s.status === 'error')) return this.drop(g, 'cancelled');
     // Waiting to run the checks again: an agent that stopped or asked something no longer waits for them.
@@ -1307,8 +1310,8 @@ export class VerificationService {
     g.reviewer = 'pending';
     if (early.ended) return;
     const id = g.agentId;
-    const stop: Promise<void> = early.started
-      .then(() => (early.failed ? undefined : this.o.reviewer.cancel(id)))
+    // Also one that is still being started: `cancel` covers it and resolves once nothing of it is left.
+    const stop: Promise<void> = (early.failed ? Promise.resolve() : this.o.reviewer.cancel(id))
       .catch(() => undefined)
       .finally(() => {
         if (this.stopping.get(id) === stop) this.stopping.delete(id);
@@ -1361,8 +1364,9 @@ export class VerificationService {
     if (e.trigger !== 'gate' || this.closed) return;
     const g = this.gates.get(e.builderId);
     if (!g) return;
-    if (g.early && !g.early.ended && (g.phase === 'checking' || g.phase === 'retrying')) {
-      // The verdict came first: the gate keeps it and waits for the checks.
+    if (g.early && g.phase !== 'reviewing') {
+      // The verdict came first: the gate keeps it and waits for the checks (a retry that waits to start included).
+      if (g.early.ended) return;
       g.early.ended = e;
       g.reviewer = e.outcome === 'pass' || e.outcome === 'fail' ? e.outcome : 'no_verdict';
       if (g.phase === 'checking') this.publish(g, 'checking');

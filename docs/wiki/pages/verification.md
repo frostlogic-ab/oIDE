@@ -564,7 +564,8 @@ verdict records `criteriaChanged` (the card changed since the builder received i
 4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
    `no_verdict` and a warning toast "The review of … ended without a verdict."
 5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a
-   verdict was already given). An error in the reviewer ends it as `error` with an error toast, except a
+   verdict was already given). `ReviewerService.cancel` also stops one that is still being started or is
+   falling back to another CLI, and resolves once nothing of it is left. An error in the reviewer ends it as `error` with an error toast, except a
    cross-vendor reviewer's error or used-up quota, which hands the review to the builder's CLI once.
 6. After a restart, a reviewer still on the Wall is archived (`ReviewerService.recover`); reviewers are
    not resumed. A reviewer's turn ending never raises a notification.
@@ -665,7 +666,8 @@ back) and the reviewer's sight of the measured checks for time to Verified.
   check failures go back. A verdict it already gave stays on the agent (`reviewVerdict`, its findings as unsent
   comments), but the gate never sends it: the next submit gets a fresh review, and a later send-back takes only the
   findings made since its own verdict (`sendFeedback`'s `since`). Checks the machine failed run again later, and the
-  review goes on meanwhile.
+  review goes on meanwhile. An agent that works again by itself stops its early review; an ordinary one follows the
+  retried checks.
 - **Checks pass:** the gate uses the verdict, or waits for it (`reviewing`).
 - **The work must be the same.** With the setting on, a verdict counts only when the commit it judged
   (`ReviewVerdict.fingerprint`, its tree from `GitService.reviewedTree`) holds exactly the content the checks passed on
