@@ -120,6 +120,12 @@ through the gate, so the suite must pass under load.
   12–28 s on ubuntu-latest, the next ones 2–3 s, and once it passed the export's 30 s limit. Chromium's start now has
   its own limit ([web-mode](web-mode.md#design-export)). To reproduce, point the renderer at a script that sleeps
   35 s and then runs Chromium.
+- **The M2 soak starved the test file beside it** (2026-12-11): on windows-latest (4 CPUs, 2 workers)
+  `base-merge.test.ts` took 85-93 s instead of 40 s in four of the five runs read where `m2-soak.test.ts` was in the
+  other worker, and twice one of its tests hit the 20 s timeout. The soak now lowers its own priority, which the CLIs
+  it starts inherit, and the two tests that timed out, which built two repositories each, are four. Pinned to 4 CPUs
+  beside the soak, those two took 5.1-5.4 s before the priority change and 1.9-2.2 s with it; the soak still ran
+  about 500 cycles (531 before). A test that loads the machine on purpose does the same.
 - **A click on a disabled button is lost, and a longer `waitFor` after it does not help.** `fireEvent.click`
   does nothing on a button that is still off while something loads, so wait until it is on before clicking
   (`openPlanBuild` in `Artifacts.test.tsx` waits for Start planning). To check a test for this, delay the
