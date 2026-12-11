@@ -10,6 +10,19 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.5.1](https://github.com/frostlogic-ab/oIDE/compare/v1.5.0...v1.5.1) (2026-12-11)
+
+
+### Fixed
+
+* **agents:** Max running is one limit for the whole computer ([13ffcac](https://github.com/frostlogic-ab/oIDE/commit/13ffcacf5447cc4ca2238245bfcfef92974f7c33))
+* **artifacts:** apply only the latest artifact load, so the Viewer never sticks on an older version ([268f7f0](https://github.com/frostlogic-ab/oIDE/commit/268f7f08e70d92735e123caaaea4e108e191a914))
+* **autopilot:** a run waiting for the changed checks list waits for the person ([215d284](https://github.com/frostlogic-ab/oIDE/commit/215d284637dbc83cd57ab20e6133620a59ee8c2a))
+* **checks:** a changed checks list reaches queued runs and working builders ([cee4126](https://github.com/frostlogic-ab/oIDE/commit/cee4126d74c4941eb66ad7f1defc17d58ddd5da5))
+* **mcp-server:** never close an idle connection, so a stall cannot drop an agent's call ([a4dacbd](https://github.com/frostlogic-ab/oIDE/commit/a4dacbde4f29e157a45f005a56daa71425c42bfe))
+* **wall:** the queued tile says Max running is one limit across every account ([25fbe1c](https://github.com/frostlogic-ab/oIDE/commit/25fbe1c7ce7c2e181126aad410593b6efa6176a4))
+* **web:** give Chromium's start its own time limit, so a cold start cannot fail an export ([efda94c](https://github.com/frostlogic-ab/oIDE/commit/efda94c692b499985c66db73f5b35af210385c7b))
+
 ## [1.5.0](https://github.com/frostlogic-ab/oIDE/compare/v1.4.0...v1.5.0) (2026-12-09)
 
 
