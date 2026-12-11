@@ -78,7 +78,7 @@ async function setup(opts: Opts = {}) {
     },
     permissions: { humanPaths: [] },
   } as unknown as Settings;
-  const project = { id: 'p1', name: 'P', path: main, trusted: true };
+  const project = { id: 'p1', name: 'P', path: main, trusted: true, createdAt: 1 };
   const kv = new Map<string, unknown>();
   const kvApi = { get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => kv.delete(k), keys: () => [...kv.keys()] };
   kv.set('checks:accepted:p1', checksHash(CHECKS));
