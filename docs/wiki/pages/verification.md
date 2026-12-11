@@ -1075,7 +1075,8 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   ("gate failed work comes back when main moves") and `keep-current.test.ts` (real repositories: a failed
   agent merged up and Verified with the setting off, once per head; own failures untouched; conflicts).
 
-### Gate batches (decided, not yet wired in)
+<a id="gate-batches"></a><a id="gate-batches-decided-not-yet-wired-in"></a>
+### Gate batches
 
 [ADR 0050](../../adr/0050-gate-batches-check-several-submissions-together-on-one.md). Instead of one full run per
 submission, the gate may check several waiting submissions together on one tree: their pinned commits stacked onto
@@ -1094,7 +1095,45 @@ when stacked.
   free slot is held for more members only while builders work or Autopilot cards are eligible, at most
   min(typical run / 4, 3 min) after the oldest submitted; one waiting run with nothing coming starts alone. Tests:
   `gate-batch-plan.test.ts`.
-- Later cards run the batch in an oIDE-owned worktree and bisect a failed one.
+- **Running a batch** (`GateBatchService`, `apps/desktop/src/main/services/gate-batch.ts`, wired in `core.ts`). A gate
+  run is a `submit` run that says whether to rerun failed checks (the gate always does). When one is next in
+  `ChecksService`'s queue and a slot is free, `ChecksService` asks the planner with the project's other waiting gate
+  runs (not those already marked to run alone). `take`: those runs leave the queue and run as one batch in **one** slot;
+  `waitUntil`: the project's gate runs hold the free slot until then (another project's run may still take it);
+  `alone`: that run goes on its own as before (a fixer first). One batch at a time per project.
+  - **Left out** (they run alone, as before): fixers of a failing main; submissions that `HumanPathsService.verdictFor`
+    flags (paths that always need a person, or the package.json rule); a list hash that no longer matches; members
+    that conflict when stacked. The rest are stacked onto what they land on, oldest submit first, with
+    `GitService.stackForBatch` (leftovers committed, the commit pinned, `git merge-tree`, no checkout): the landing
+    target with Merge into main (`landingHead`, the remote's with push on), else the local base branch. Fewer than two
+    stacked: everyone runs alone (`too_few`).
+  - **Where:** a second `LandingChecksService` with its own folder,
+    [`<userData>/gate-batches/<projectId>`](git-worktrees.md#the-gate-batch-worktree), with `all: true` so **every**
+    check runs and a failed batch knows each check that failed. Same rules as every gate run: trusted projects, the
+    accepted list from the main checkout, `CHECK_RUN_ENV`, wait for the machine, failing test files rerun once
+    (`rerunFiles`), `baseAnswer` for load and missing tools. It never runs in an agent's worktree or the project folder.
+  - **While it runs**, every member is looked at every 10 s, and at once on a worktree change (`noteWorktreeChanged`)
+    or a board change (`noteCardsChanged`): one whose worktree fingerprint moved since it was pinned, that works again,
+    stopped or was archived, or whose card closed, stops the batch. That member runs alone next; the others go back to
+    the front of the queue and the next pass batches them again without it. A member's own run cancelled (a person in
+    Review, the agent working again) cancels it and stops the batch; quit cancels everything.
+  - **Passed:** each member's `checksRun` ends `done` with the batch's rows plus `batch: { id, size, members, sha }`
+    (`ChecksRun` in `packages/protocol/src/agent.ts`), `fingerprint` is the member's own worktree fingerprint at pin
+    time, and its `<userData>/check-output/<agentId>/` gets the batch's output, so `checks.output` and Review work as
+    for a run alone. The gate then goes on exactly as after its own run (`g.checks = 'passed'`, the reviewer or
+    Verified).
+  - **Failed, no answer, or load:** nothing reaches any builder. Every member is marked to run alone (on the entry,
+    so for this submission's fingerprint) and goes back to the queue for its own run; only a member whose own run fails
+    gets a `check-failure` round. The gate waits on the same run (`checks.idle`) throughout, so a batch that did not
+    pass is never a round. `verification.ts` needs no change for this.
+  - **History:** the last 20 outcomes per project in local state (`gate-batch:history:<projectId>`, `{ size, failed,
+    at }`): batches that passed or failed, and gate runs alone that answered (size 1). The planner reads its failure
+    rate from them. A stopped batch or one with no answer is not an outcome.
+  - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
+  - Telemetry: `gate_batch { outcome, size, check_ms }` ([telemetry](telemetry.md)).
+  - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, paths that need a person
+    and gate; a fake check command).
+- Later cards bisect a failed batch, reuse a passed batch's answer at landing and show batches in the UI.
 
 ### State
 

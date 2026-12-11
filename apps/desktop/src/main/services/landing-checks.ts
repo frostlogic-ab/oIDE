@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Git, removeTree, runShellCommand } from '@oide/git';
-import type { MainUnknownWhy, ProjectCheck } from '@oide/protocol';
+import type { ChecksRunCheck, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { addDetachedWorktree, baseAnswer, removeDetachedWorktree, safeSegment, SETUP_TIMEOUT_MS } from './base-checks.js';
 import { filesToRerun } from './check-report.js';
 import { removeReport, runCheckCommand, runCheckFiles, waitForMachine } from './check-run.js';
@@ -23,13 +23,32 @@ import { SETUP_ENV, lockfilesHash, worktreeSetup, type WorktreeSetupSource } fro
  *   more at once than before. It stops at the first check that does not pass: nothing lands then.
  * - The worktree goes when the project leaves Merge into main (`retain`), and one left by the last run at startup (`sweep`).
  * Output is untrusted text, matched in memory and never kept; only check names are logged.
+ *
+ * Gate batches (ADR 0050) use a second instance with their own folder (`folder: 'gate-batches'`), no slot of their own
+ * (ChecksService already holds one for the batch) and `all`: every check runs, so a failed batch knows each check that
+ * failed, and `rows` carry each check's result and output for the members' Review (ChecksService keeps them).
  */
 export type LandingCheckResult =
-  | { state: 'passed' }
+  | { state: 'passed'; rows?: LandingCheckRow[] }
   /** `checks`: the names of the checks that failed (or, `unknown`, gave no answer, `why`). */
-  | { state: 'failed'; checks: string[] }
-  | { state: 'unknown'; checks: string[]; why: MainUnknownWhy }
+  | { state: 'failed'; checks: string[]; rows?: LandingCheckRow[] }
+  | { state: 'unknown'; checks: string[]; why: MainUnknownWhy; rows?: LandingCheckRow[] }
   | { state: 'cancelled' };
+
+/** One check of a run, as the gate shows it (`check(…, { all: true })`): its row and its output (untrusted text). */
+export interface LandingCheckRow {
+  row: ChecksRunCheck;
+  output: { text: string; truncated: boolean };
+  /** The first try's output, when its failing test files ran once more (`rerunFiles`). */
+  first?: { text: string; truncated: boolean };
+}
+
+export interface LandingCheckOptions {
+  /** Run every check instead of stopping at the first that does not pass (gate batches). */
+  all?: boolean;
+  /** Each check's row as it starts and ends. */
+  onRow?: (index: number, row: ChecksRunCheck) => void;
+}
 
 export interface LandingChecksGit {
   /** `git worktree add --detach <path> <sha>`. */
@@ -42,6 +61,8 @@ export interface LandingChecksGit {
 
 export interface LandingChecksOptions extends WorktreeSetupSource {
   userDataDir: string;
+  /** The folder under `<userData>` its worktrees live in (default `landing-checks`; gate batches: `gate-batches`). */
+  folder?: string;
   project(id: string): { path: string; trusted: boolean } | undefined;
   /** The project's checks from its main checkout, and whether a person accepted that list here. */
   checks(projectId: string): Promise<{ checks: ProjectCheck[]; accepted: boolean }>;
@@ -100,7 +121,7 @@ export class LandingChecksService {
   }
 
   get root(): string {
-    return join(this.o.userDataDir, 'landing-checks');
+    return join(this.o.userDataDir, this.o.folder ?? 'landing-checks');
   }
 
   /** The project's landing worktree folder. */
@@ -109,14 +130,14 @@ export class LandingChecksService {
   }
 
   /** Run the project's checks once on `sha`, after any earlier run there ended. Never throws. */
-  check(projectId: string, sha: string, signal: AbortSignal): Promise<LandingCheckResult> {
+  check(projectId: string, sha: string, signal: AbortSignal, opts: LandingCheckOptions = {}): Promise<LandingCheckResult> {
     const p = this.o.project(projectId);
     if (this.closed || !p?.trusted) return Promise.resolve({ state: 'cancelled' });
     let t = this.trees.get(projectId);
     if (!t) this.trees.set(projectId, (t = { projectPath: p.path, dir: this.dirOf(projectId), ctrl: new AbortController(), chain: this.leaving.get(projectId) ?? Promise.resolve(), made: false }));
     const tree = t;
     const both = AbortSignal.any([signal, tree.ctrl.signal]);
-    return this.enqueue(tree, () => this.checkNow(projectId, tree, sha, both)).catch((err: unknown): LandingCheckResult => {
+    return this.enqueue(tree, () => this.checkNow(projectId, tree, sha, both, opts)).catch((err: unknown): LandingCheckResult => {
       if (both.aborted) return { state: 'cancelled' };
       this.o.log?.warn('landing checks could not run', { project: projectId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
       return { state: 'unknown', checks: [], why: 'error' };
@@ -180,7 +201,7 @@ export class LandingChecksService {
     return run;
   }
 
-  private async checkNow(projectId: string, t: Tree, sha: string, signal: AbortSignal): Promise<LandingCheckResult> {
+  private async checkNow(projectId: string, t: Tree, sha: string, signal: AbortSignal, opts: LandingCheckOptions): Promise<LandingCheckResult> {
     await this.swept;
     if (signal.aborted) return { state: 'cancelled' };
     const release = this.o.slot ? await this.o.slot(signal) : () => undefined;
@@ -194,13 +215,24 @@ export class LandingChecksService {
       const setup = await this.install(projectId, t, signal);
       if (signal.aborted) return { state: 'cancelled' };
       if (setup === 'failed') return { state: 'unknown', checks: [], why: 'setup' };
-      for (const c of list.checks) {
+      const rows: LandingCheckRow[] = [];
+      const failing: string[] = [];
+      const unknown: Array<{ name: string; why: MainUnknownWhy }> = [];
+      for (const [i, c] of list.checks.entries()) {
+        opts.onRow?.(i, { id: c.id, name: c.name, status: 'running' });
         const a = await this.runCheck(t.dir, c, setup === 'done', signal);
         if (!a || signal.aborted) return { state: 'cancelled' };
-        if (a.r === 'failing') return { state: 'failed', checks: [c.name] };
-        if (a.r === 'unknown') return { state: 'unknown', checks: [c.name], why: a.why ?? 'error' };
+        rows.push(a.row);
+        opts.onRow?.(i, a.row.row);
+        if (a.answer.r === 'failing') failing.push(c.name);
+        if (a.answer.r === 'unknown') unknown.push({ name: c.name, why: a.answer.why ?? 'error' });
+        if (!opts.all && a.answer.r !== 'passing') break;
       }
-      return { state: 'passed' };
+      const detail = opts.all ? { rows } : {};
+      // A check that failed on the code says more than one that gave no answer.
+      if (failing.length) return { state: 'failed', checks: failing, ...detail };
+      if (unknown.length) return { state: 'unknown', checks: unknown.map((u) => u.name), why: unknown[0]!.why, ...detail };
+      return { state: 'passed', ...detail };
     } finally {
       release();
     }
@@ -246,19 +278,25 @@ export class LandingChecksService {
   }
 
   /** One check, its failing test files once more when its report names them; undefined when stopped. */
-  private async runCheck(dir: string, c: ProjectCheck, hadSetup: boolean, signal: AbortSignal): Promise<ReturnType<typeof baseAnswer> | undefined> {
+  private async runCheck(dir: string, c: ProjectCheck, hadSetup: boolean, signal: AbortSignal): Promise<{ answer: ReturnType<typeof baseAnswer>; row: LandingCheckRow } | undefined> {
     await this.waitForMachine(signal);
     if (signal.aborted) return undefined;
     const rerun = c.rerunFiles && (this.o.rerunFailed?.() ?? true) ? c.rerunFiles : undefined;
     // A report left by an earlier batch must never name this run's failures.
     const fresh = rerun ? await removeReport(dir, rerun.report) : false;
-    let r = await runCheckCommand(this.run, dir, c.command, c.timeoutSec, signal);
+    const first = await runCheckCommand(this.run, dir, c.command, c.timeoutSec, signal);
+    let r = first;
+    let files: string[] | undefined;
     if (rerun && fresh && r.status === 'failed' && !signal.aborted) {
-      const files = await filesToRerun(dir, rerun.report);
+      files = await filesToRerun(dir, rerun.report);
       if (files) r = await runCheckFiles(this.run, dir, c, rerun.command, files, signal);
     }
     if (signal.aborted) return undefined;
-    return baseAnswer({ exitCode: r.exitCode ?? null, timedOut: r.status === 'timed-out', output: r.output }, { setup: hadSetup });
+    const answer = baseAnswer({ exitCode: r.exitCode ?? null, timedOut: r.status === 'timed-out', output: r.output }, { setup: hadSetup });
+    const rerunOf = r !== first && files ? { firstTry: { status: 'failed' as const, ...(first.exitCode !== undefined ? { exitCode: first.exitCode } : {}), durationMs: first.durationMs }, rerunFiles: files.slice(0, 10).map((f) => f.slice(0, 300)) } : {};
+    const status = r !== first && r.status === 'passed' ? 'flaky' : r.status;
+    const row: ChecksRunCheck = { id: c.id, name: c.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), ...rerunOf };
+    return { answer, row: { row, output: { text: r.output, truncated: r.truncated }, ...(r !== first ? { first: { text: first.output, truncated: first.truncated } } : {}) } };
   }
 
   private waitForMachine(signal: AbortSignal): Promise<void> {
