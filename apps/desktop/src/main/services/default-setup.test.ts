@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultInstall, defaultSetup } from './default-setup.js';
+import { Git } from '@oide/git';
+import { defaultInstall, defaultSetup, setupKeyAt } from './default-setup.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -52,5 +53,40 @@ describe('defaultSetup: the install line from the lockfile', () => {
     const dir = worktree(['pnpm-lock.yaml']);
     await defaultSetup(dir);
     expect(readFileSync(join(dir, 'pnpm-lock.yaml'), 'utf8')).toBe('pnpm-lock.yaml\n');
+  });
+});
+
+describe('setupKeyAt: what a commit needs installed', () => {
+  it('changes with the command and the committed lockfiles only, and is the same for a checkout with other line endings', async () => {
+    const dir = worktree(['yarn.lock', 'a.txt']);
+    const git = new Git({ cwd: dir });
+    const commit = async () => {
+      await git.run(['add', '-A']);
+      await git.run(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x']);
+      return (await git.revParse('HEAD'))!;
+    };
+    await git.run(['init', '-q']);
+    await git.run(['config', 'core.autocrlf', 'true']);
+    const install = { installDependencies: true };
+    const first = await commit();
+    const key = await setupKeyAt(dir, first, install);
+    expect(key).toMatch(/^yarn install --frozen-lockfile\|[0-9a-f]{64}$/);
+    expect(await setupKeyAt(dir, first, { ...install, setup: 'make deps' })).toMatch(/^make deps\|/);
+    expect(await setupKeyAt(dir, first, { installDependencies: false })).toBeUndefined();
+
+    writeFileSync(join(dir, 'a.txt'), 'other\n');
+    writeFileSync(join(dir, 'yarn.lock'), 'yarn.lock\r\n');
+    expect(await setupKeyAt(dir, await commit(), install)).toBe(key);
+    writeFileSync(join(dir, 'yarn.lock'), 'a new dependency\n');
+    const changed = await setupKeyAt(dir, await commit(), install);
+    expect(changed).not.toBe(key);
+    // Yarn 2+: another install line.
+    writeFileSync(join(dir, '.yarnrc.yml'), '');
+    expect(await setupKeyAt(dir, await commit(), install)).toBe(changed!.replace('--frozen-lockfile', '--immutable'));
+    rmSync(join(dir, 'yarn.lock'));
+    const none = await commit();
+    expect(await setupKeyAt(dir, none, install)).toBeUndefined();
+    // An earlier commit keeps its own.
+    expect(await setupKeyAt(dir, first, install)).toBe(key);
   });
 });

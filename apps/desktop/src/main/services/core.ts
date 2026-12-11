@@ -5,7 +5,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAn
 import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -15,6 +15,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { designRulesRef } from './design-rules.js';
+import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
 import { MainFixService } from './main-fix.js';
@@ -34,6 +35,7 @@ import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
+import { setupKeyAt } from './default-setup.js';
 import { cpuLoadSampler } from './machine-load.js';
 import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
 import { LocalLandingService } from './local-landing.js';
@@ -62,6 +64,7 @@ import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { WorktreePool } from './worktree-pool.js';
+import { WorktreePrewarmer } from './worktree-prewarm.js';
 
 /** ui_state key of the fingerprint an agent's work was last Verified on (VerificationService.verifiedStore). */
 const VERIFIED_KEY = 'gate:verified:';
@@ -465,7 +468,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer } = {};
   // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
   // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
   const treeDeleter = new TreeDeleter({
@@ -689,6 +692,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
+  // What main's tip needs installed; undefined is nothing, and a commit that cannot be read is an error, not nothing.
+  const mainNeeds = async (projectId: string): Promise<string | undefined> => {
+    const p = projects.require(projectId);
+    const sha = await worktrees.baseCommit(p.path);
+    if (!sha) throw new Error("The default branch's commit could not be read.");
+    return setupKeyAt(p.path, sha, await settings.forProject(p.path, { trusted: true }));
+  };
   // Warm worktrees: finished builders' worktrees kept, with their dependencies, for the project's next ones.
   const pool = new WorktreePool({
     kv: store.ui.kv,
@@ -697,7 +707,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     project: (id) => projects.get(id),
     afterPushes: (id, fn) => git.afterPushes(id, fn),
     drop: (projectPath, path, deleteBranch) => agents.deleteWorktreeFolder(projectPath, path, deleteBranch),
-    track: (event) => ctx.telemetry?.service.track('worktree_pool', { event }),
+    // Made ready ahead of time: the same command, time limit and trust rule as an agent's setup.
+    setup: async (projectId, path, signal) => {
+      const p = projects.require(projectId);
+      const effective = (projectPath: string) => settings.forProject(projectPath, { trusted: true });
+      const key = await setupKeyAt(path, 'HEAD', await effective(p.path));
+      const r = await runAgentSetup(
+        { project: (id) => projects.get(id), effective, run: (dir, command, o) => worktrees.runSetup(dir, command, { ...o, signal }), log: ctx.log },
+        { path, spec: { projectId, workIn: 'worktree-from-main' } },
+      );
+      return { ok: r.ok, ...(key ? { key } : {}) };
+    },
+    mainNeeds,
+    track: (event, prewarmed) => ctx.telemetry?.service.track('worktree_pool', { event, ...(prewarmed !== undefined ? { prewarmed } : {}) }),
+    onChange: (status) => {
+      ctx.emit('git.readyWorktreesChanged', status);
+      late.prewarmer?.poke();
+    },
     log: ctx.log,
   });
   const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
@@ -752,7 +778,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
     // Landed work reaches working agents: a moved base goes to the landed notice (created with the agents, below).
-    onBaseMoved: (move) => void late.landedNotices?.baseMoved(move),
+    onBaseMoved: (move) => {
+      void late.landedNotices?.baseMoved(move);
+      // Main's dependencies may have changed: ready worktrees are refreshed.
+      late.prewarmer?.poke();
+    },
     archiveMerged: async (id, o) => {
       const projectId = agents.supervisor.get(id)?.projectId;
       await agents.archiveAgent(id, { reason: 'merged', ...o });
@@ -1238,7 +1268,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         ].join('\n'),
         confirmLabel: 'Switch Autopilot on',
       }),
-    emit: (status) => void ctx.emit('autopilot.changed', status),
+    emit: (status) => {
+      void ctx.emit('autopilot.changed', status);
+      late.prewarmer?.poke();
+    },
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
@@ -1246,6 +1279,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
   });
   late.autopilot = autopilot;
+  // Warm worktrees, ahead of time: prepared in the background for the cards Autopilot will start (git-worktrees.md › Pre-warming).
+  const prewarmer = new WorktreePrewarmer({
+    pool,
+    projects: () => projects.list(),
+    autopilot: () => autopilot.status(),
+    freeSlots: () => {
+      const queued = agents.supervisor.list().filter((a) => a.status === 'queued' && takesRunningSlot(agents.supervisor.spec(a.id) ?? a)).length;
+      return settings.get().agents.maxRunning - agents.supervisor.runningCount() - queued;
+    },
+    setupKey: (p) => mainNeeds(p.id),
+    cpuLoad,
+    log: ctx.log,
+  });
+  late.prewarmer = prewarmer;
   // Fix main on its own (autopilot.md): main failing a check adds a fixer card that Autopilot starts despite the hold.
   const mainFix = new MainFixService({
     settings: () => settings.get(),
@@ -1959,9 +2006,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     await artifacts.rescan([{ id: p.id, path: p.path }]).catch((err) => ctx.log.warn('artifact rescan failed', err));
   });
   // Settings › Projects › Keep up to N ready worktrees, or the worktree location: what no longer fits goes.
-  settings.onChange(() => pool.trim());
+  settings.onChange(() => {
+    pool.trim();
+    prewarmer.poke();
+  });
   projects.onTrustChanged(async (p) => {
     pool.trim();
+    prewarmer.poke();
     await lsp.recheck();
     if (!p.trusted) return git.unwatchProject(p.id);
     git.watch(p.path, p.id);
@@ -1973,6 +2024,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     const deleteFiles = opts?.deleteFiles ?? false;
     for (const a of agents.list().filter((x) => x.projectId === p.id)) await agents.purge(a.id, deleteFiles).catch(() => undefined);
     // oIDE's own, with no agent in them: they go either way.
+    await prewarmer.stopProject(p.id);
     await pool.removeProject(p.id);
     if (deleteFiles) {
       // The worktree folders are gone: drop their now empty parents (rmdir fails on anything left).
@@ -2044,6 +2096,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   void git.sweepMerged().catch((err) => ctx.log.warn('merged worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
+  prewarmer.start();
   localLanding.start();
   // Times that passed while oIDE was closed are missed (never caught up).
   void schedules.start();
@@ -2135,6 +2188,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       treeDeleter.dispose();
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
+      const prewarmStopped = prewarmer.dispose();
       mainFix.dispose();
       schedules.dispose();
       await localLanding.dispose();
@@ -2156,6 +2210,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await baseChecks.dispose().catch(() => undefined);
       await landingChecks.dispose().catch(() => undefined);
       await gateBatchChecks.dispose().catch(() => undefined);
+      await prewarmStopped.catch(() => undefined);
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.
@@ -2164,6 +2219,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await extensions.dispose().catch(() => undefined);
       // Before the store closes: its throttled push reads tokens today from the database.
       accounts.dispose();
+      pool.close();
       store.close();
     },
   };

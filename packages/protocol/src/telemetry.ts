@@ -849,8 +849,8 @@ export const TELEMETRY_EVENTS = {
   worktree_pool: def({
     from: 'main',
     question:
-      "Do warm worktrees pay off: how many finished agents' worktrees are kept ready, how many new agents start in one, and how often can one not be kept or used (the agent then gets a fresh worktree)?",
-    props: z.object({ event: z.enum(['kept', 'keep_failed', 'reused', 'reuse_failed']) }),
+      "Do warm worktrees pay off: how many finished agents' worktrees are kept ready, how many new agents start in one, and how often can one not be kept or used (the agent then gets a fresh worktree)? Does preparing them ahead pay off: how many are prepared, refreshed, failed or stopped, and how many prepared ones does an agent take (prewarmed)?",
+    props: z.object({ event: z.enum(['kept', 'keep_failed', 'reused', 'reuse_failed', 'prepared', 'refreshed', 'prepare_failed', 'prepare_stopped']), /** With `reused` and `reuse_failed`: oIDE had prepared it, no agent worked in it before. */ prewarmed: z.boolean().optional() }),
   }),
   agent_mode_changed: def({
     from: 'main',
