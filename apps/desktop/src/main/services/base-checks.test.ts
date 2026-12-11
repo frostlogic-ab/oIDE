@@ -188,6 +188,48 @@ describe('baseAnswer: a type error that only says a dependency is not installed'
   });
 });
 
+describe('baseAnswer: what passing tests print is not the failure', () => {
+  // The shape of the `pnpm test:check` logs of 45eb72e: passing tests log expected errors, one test timed out.
+  const passingNoise = [
+    ' RUN  v3.2.4 C:/repo',
+    '',
+    'stderr | test/security/round2-logs.test.ts > logs > keeps the stack out of the log',
+    'TypeError: boom',
+    '    at test/security/round2-logs.test.ts:12:11',
+    '',
+    'stderr | test/integration/archive.test.ts > archive > rejects a bad usage line',
+    'contextWindow: Too small: expected number to be >0',
+    "Cannot find module 'optional-native-thing'",
+    '',
+    ' ✓ test/security/round2-logs.test.ts (4 tests) 30ms',
+    ' ✓ test/integration/archive.test.ts (9 tests) 120ms',
+    ' ❯ test/integration/slow.test.ts (2 tests | 1 failed) 20040ms',
+  ].join('\n');
+  const report = (body: string) =>
+    [passingNoise, '', '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯', '', ' FAIL  test/integration/slow.test.ts > slow > loads', body, '', '⎯⎯⎯⎯⎯⎯[1/1]⎯', '', ' Test Files  1 failed | 2 passed (3)', '      Tests  1 failed | 14 passed (15)'].join('\n');
+
+  it('a run whose only failure is a test timeout is the machine, not main failing', () => {
+    const out = report('Error: Test timed out in 20000ms.\nIf this is a long-running test, pass a timeout value as the last argument.');
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: out })).toEqual({ r: 'unknown', why: 'machine' });
+  });
+
+  it('a real assertion in the failure report still fails, and with colours on', () => {
+    const out = report('AssertionError: expected 2 to be 3');
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: out })).toEqual({ r: 'failing' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: out.replace('Failed Tests 1', '\x1b[1m\x1b[41m Failed Tests 1 \x1b[49m\x1b[22m') })).toEqual({ r: 'failing' });
+  });
+
+  it('a failure report of a plain error with a setup fails; without one it says nothing', () => {
+    const out = report('Error: something went wrong in loads');
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: out })).toEqual({ r: 'failing' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: out }, { setup: false })).toEqual({ r: 'unknown', why: 'no_setup' });
+  });
+
+  it('output without a runner failure report is read whole, as before', () => {
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: `${passingNoise}\nError: Test timed out in 20000ms.` })).toEqual({ r: 'failing' });
+  });
+});
+
 describe('BaseChecksService', () => {
   it('runs the failed checks once on the merge-base: failing and passing per check', async () => {
     const h = harness();
