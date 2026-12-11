@@ -132,7 +132,8 @@ describe('WorktreeManager.recycle / adopt (warm worktrees)', () => {
     commitAll(t.repo, 'main bumps lib');
     await expect(t.adopt(plain.path, 'next')).rejects.toThrow(/still has changes/);
     expect(sh(t.repo, 'branch', '--list', 'oide/next').trim()).toBe('');
-  });
+    // Submodule clones start dozens of git processes: past 20 s beside the rest of the suite on Windows.
+  }, 60_000);
 
   it('adopt refuses a folder that is gone or has a branch checked out, and leaves no branch behind', async () => {
     const t = setup();
