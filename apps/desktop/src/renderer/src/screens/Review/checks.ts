@@ -3,7 +3,7 @@
  * agent's worktree. Pure helpers shared by Review › Checks oIDE ran, the Wall review tile and
  * Settings › Projects › Checks.
  */
-import type { AgentSummary, ChecksRun, ChecksRunCheck, ProjectScript } from '@oide/protocol';
+import { gateBatchStepText, type AgentSummary, type ChecksRun, type ChecksRunCheck, type ProjectScript } from '@oide/protocol';
 import { worksInProjectFolder } from '../Wall/logic';
 
 /** "0.4 s", "12.4 s", "3 min 05 s". */
@@ -38,9 +38,12 @@ export type ChecksTone = 'ok' | 'bad' | 'warn' | 'running' | 'muted';
 /**
  * The Wall review tile's one line: "oIDE checks: 3 of 3 passed" (" · 1 flaky") / "1 of 3 failed" (" · looks
  * like the machine") / "running…" / "cancelled", "Checks waiting for the machine" while a run waits for room, or
- * "Checks changed: accept them" while it waits for a person to accept the project's changed list.
+ * "Checks changed: accept them" while it waits for a person to accept the project's changed list. In a gate batch
+ * (ADR 0050): "Checks: together with 3 others", "Checks: finding which change failed".
  */
 export function checksRunLine(run: ChecksRun): { text: string; tone: ChecksTone } {
+  const batch = gateBatchStepText(run);
+  if (batch) return { text: `Checks: ${batch}`, tone: 'running' };
   if (run.state === 'queued' && run.waiting === 'accept') return { text: 'Checks changed: accept them', tone: 'warn' };
   if (run.state === 'queued' && run.waiting === 'machine') return { text: 'Checks waiting for the machine', tone: 'running' };
   if (runActive(run)) return { text: 'oIDE checks: running…', tone: 'running' };

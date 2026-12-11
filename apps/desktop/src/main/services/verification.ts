@@ -282,6 +282,8 @@ export interface VerificationOptions {
     ranList?(agentId: string): GateChecksList | undefined;
     /** The agent's run waits in the queue or runs in a gate batch: its reviewer may start now (`reviewWhileChecking`). */
     waits?(agentId: string): boolean;
+    /** Whose failure the agent's last run showed, as far as the gate found out (shown when it was in a failed gate batch, ADR 0050). */
+    settleFailure?(agentId: string, whose: 'own' | 'main' | 'unknown'): void;
   };
   reviewer: {
     whyNot(builderId: string): string | undefined;
@@ -1223,6 +1225,7 @@ export class VerificationService {
         if (e && e.checks.length && failed.every((c) => e.checks.includes(c.id.slice(0, 100)))) {
           g.retryAs = { cause: e.cause, checks: e.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
           const short = g.mainSha ? ` (${g.mainSha.slice(0, 7)})` : '';
+          this.settleFailure(id, 'unknown');
           return this.fail(g, `Main moved${short}, but the same checks still fail. oIDE checks it again when main moves.`, 'same checks fail after main moved', undefined, { quiet: true });
         }
         return this.afterFailedChecks(g, token, failed, run.fingerprint);
@@ -1821,6 +1824,8 @@ export class VerificationService {
     if (!own.length) return this.endBaseFailing(g, token, fingerprint);
     // The branch's own failures, shared with other agents in the same test files: the line alarm holds them.
     const alarm = this.noteLineFailure(g);
+    // Pinned on this work only when a check of its own is known to pass on main, and no other agent fails the same way.
+    this.settleFailure(g.agentId, !alarm && cmp && own.some((c) => !cmp.unknown?.includes(c.id)) ? 'own' : 'unknown');
     if (alarm) return this.holdForLine(g, alarm);
     return this.sendBackChecks(g, token, own, fingerprint, onMain);
   }
@@ -1865,6 +1870,7 @@ export class VerificationService {
     // Like every gate end: the guarded paths are known before it is shown (ADR 0035).
     await this.pathsChecked(g);
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
+    this.settleFailure(g.agentId, 'main');
     this.gates.delete(g.agentId);
     g.token++;
     g.checks = 'base-failing';
@@ -1882,6 +1888,14 @@ export class VerificationService {
     const a = this.o.agents.get(g.agentId);
     // Said once: a gate oIDE started itself that finds main still failing stays quiet.
     this.o.notifyReady(g.agentId, { outcome: 'base-failing', message: `${a?.title ?? 'This work'}: main fails ${what} too, so nothing went back to the agent. It waits for main.`, ...(g.auto ? { again: true } : {}) });
+  }
+
+  private settleFailure(agentId: string, whose: 'own' | 'main' | 'unknown'): void {
+    try {
+      this.o.checks.settleFailure?.(agentId, whose);
+    } catch (err) {
+      this.o.log?.debug('failure not settled', agentId, err instanceof Error ? err.name : 'error');
+    }
   }
 
   private notBranch(agentId: string): void {

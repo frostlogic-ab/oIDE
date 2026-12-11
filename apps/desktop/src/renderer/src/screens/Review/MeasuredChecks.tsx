@@ -6,6 +6,7 @@ import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { OnceTip } from '../../components/OnceTip';
 import { agentWorking, checkFinished, formatDuration, hasOwnWorktree, runActive } from './checks';
+import { GateBatchNote } from './GateBatchNote';
 import { ChecksAcceptBanner, useProjectChecks } from './ProjectChecks';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
@@ -121,11 +122,12 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
           {run.state === 'queued' &&
             (run.waiting === 'accept' ? (
               <span className="text-[12.5px] text-warn leading-[1.45]">The project's checks changed: accept them above. This run then starts on its own with the new list below.</span>
-            ) : run.waiting === 'machine' ? (
+            ) : run.failedBatch || run.waiting === 'batch' ? null : run.waiting === 'machine' ? (
               <span className={NOTE}>Checks waiting for the machine: the CPU is busy, or agents are working, so oIDE runs one check run at a time. They start on their own.</span>
             ) : (
               <span className={NOTE}>Waiting for a free slot (oIDE runs checks for at most 2 agents at once).</span>
             ))}
+          <GateBatchNote agent={agent} run={run} />
           {run.state === 'cancelled' && <span className={NOTE}>This run was cancelled.</span>}
           {run.state === 'done' && run.environment && (
             <span className={NOTE}>

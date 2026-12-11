@@ -18,6 +18,7 @@ import { useCodex } from '../../stores/codex';
 import { useSettings } from '../../stores/settings';
 import { OnceTip } from '../OnceTip';
 import { AutopilotStatus } from './AutopilotStatus';
+import { GateBatchStatus } from './GateBatchStatus';
 import { AgentClis } from './CliStatus';
 
 /**
@@ -101,6 +102,7 @@ export function StatusBar() {
         </span>
       </div>
       <AutopilotStatus />
+      <GateBatchStatus />
       <LandingStatus />
       <div role="group" aria-label="Usage" className="h-[22px] flex items-center gap-1 shrink-0">
         {/* Plan meter only from the CLI's own rate_limit_event utilization (never a guessed %). */}
