@@ -489,7 +489,9 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
       await t.queued(2);
       release();
       await verified(t, ['a1', 'a2']);
-      expect(t.ownRuns().map((r) => `${r.where} ${r.command}`)).toEqual(['a1 pnpm lint', 'a1 pnpm test', 'a2 pnpm lint', 'a2 pnpm test']);
+      // Each alone, both checks in one run (the order the gate queued them in is not fixed).
+      for (const id of ['a1', 'a2']) expect(t.ownRuns().filter((r) => r.where === id).map((r) => r.command)).toEqual(['pnpm lint', 'pnpm test']);
+      expect(t.ownRuns()).toHaveLength(4);
       expect(t.live.get('a1')!.checksRun!.fastOnly).toBeUndefined();
       expect(t.live.get('a1')!.checksRun!.pre).toBeUndefined();
       expect(t.gateBatches.fastFirst('p1', 'a1', ['lint', 'test'])).toBeUndefined();
