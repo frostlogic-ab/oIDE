@@ -13,6 +13,7 @@ const input = (over: Partial<GateBatchPlanInput>): GateBatchPlanInput => ({
   waiting: [],
   buildersWorking: 0,
   cardsEligible: 0,
+  agentSlots: 3,
   freeSlots: 1,
   typicalRunMs: 20 * MIN,
   recent: passes(20),
@@ -74,9 +75,18 @@ describe('planGateBatch (ADR 0050)', () => {
     const waiting = [run('a', 1 * MIN), run('b', 0)];
     expect(planGateBatch(input({ waiting }))).toEqual({ take: ['a', 'b'] });
     const bound = holdBoundMs(20 * MIN);
-    expect(planGateBatch(input({ waiting, buildersWorking: 1 }))).toEqual({ waitUntil: T0 - 1 * MIN + bound });
-    expect(planGateBatch(input({ waiting, cardsEligible: 2 }))).toEqual({ waitUntil: T0 - 1 * MIN + bound });
-    expect(planGateBatch(input({ waiting: [run('a', 0)], buildersWorking: 1 }))).toEqual({ waitUntil: T0 + bound });
+    expect(planGateBatch(input({ waiting, buildersWorking: 1 }))).toEqual({ waitUntil: T0 - 1 * MIN + bound, more: 1 });
+    expect(planGateBatch(input({ waiting, cardsEligible: 2 }))).toEqual({ waitUntil: T0 - 1 * MIN + bound, more: 2 });
+    expect(planGateBatch(input({ waiting: [run('a', 0)], buildersWorking: 1 }))).toEqual({ waitUntil: T0 + bound, more: 1 });
+    // It waits for no more than the batch has room for.
+    expect(planGateBatch(input({ waiting, buildersWorking: 9, cap: 4 }))).toMatchObject({ more: 2 });
+  });
+
+  it('counts a card only while an agent slot is left for it', () => {
+    const waiting = [run('a', 0), run('b', 0)];
+    expect(planGateBatch(input({ waiting, cardsEligible: 3, agentSlots: 0 }))).toEqual({ take: ['a', 'b'] });
+    expect(planGateBatch(input({ waiting, cardsEligible: 3, agentSlots: 1 }))).toMatchObject({ more: 1 });
+    expect(planGateBatch(input({ waiting, cardsEligible: 3, agentSlots: 0, buildersWorking: 2 }))).toMatchObject({ more: 2 });
   });
 
   it('never holds longer than min(typical run / 4, 3 min) after the oldest submission', () => {
@@ -85,12 +95,12 @@ describe('planGateBatch (ADR 0050)', () => {
     expect(holdBoundMs(undefined)).toBe(HOLD_MAX_MS);
     // Typical run of 8 min: the bound is 2 min.
     const waiting = [run('a', 2 * MIN - 1), run('b', 0)];
-    expect(planGateBatch(input({ waiting, buildersWorking: 3, typicalRunMs: 8 * MIN }))).toEqual({ waitUntil: T0 + 1 });
+    expect(planGateBatch(input({ waiting, buildersWorking: 3, typicalRunMs: 8 * MIN }))).toEqual({ waitUntil: T0 + 1, more: 3 });
     // The oldest waited the whole bound: no more holding.
     expect(planGateBatch(input({ waiting, buildersWorking: 3, typicalRunMs: 8 * MIN, now: T0 + 1 }))).toEqual({ take: ['a', 'b'] });
     expect(planGateBatch(input({ waiting: [run('a', 3 * MIN)], cardsEligible: 5, typicalRunMs: 60 * MIN }))).toEqual({ alone: 'a' });
     // Long runs still hold at most 3 min.
-    expect(planGateBatch(input({ waiting: [run('a', 0)], cardsEligible: 1, typicalRunMs: 60 * MIN }))).toEqual({ waitUntil: T0 + HOLD_MAX_MS });
+    expect(planGateBatch(input({ waiting: [run('a', 0)], cardsEligible: 1, typicalRunMs: 60 * MIN }))).toEqual({ waitUntil: T0 + HOLD_MAX_MS, more: 1 });
   });
 
   it('respects the cap, and 1 turns batching off', () => {

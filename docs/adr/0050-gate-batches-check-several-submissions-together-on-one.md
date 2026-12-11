@@ -128,3 +128,18 @@ recent outcomes, the cap and the time. It does no I/O: no fs, git, timers or clo
 - Telemetry: none in this card (the planner is not wired in). The card that runs batches adds a bucketed
   `gate_batch { outcome, size, check_ms }`, like `local_landing_batch`, and `agents.verification.gateBatch` to the
   allow-listed setting keys once Settings can change it.
+
+## Amendment 2026-12-11: the whole computer feeds the planner, and slots take turns
+Check slots, the CPU and Max running are shared by every project, so the planner and the slot order look at all of them.
+
+- **Coming submissions** are the project's builders on a turn plus its Autopilot cards, on any board, that may start
+  soon, counted only up to the **agent slots** left for them: a new planner input, Max running less the agents running and less
+  the cards of other projects about to start. Cards elsewhere therefore never make a project wait; they shorten what it
+  can expect. A board that is paused or held (other than for a slot) has no cards coming. The hold bound does not change. A hold now says how many
+  submissions it waits for (`more`).
+- **Slot order:** landing batches, then a ready gate batch, then single runs. Strictly applied, a project with steady
+  batches would starve another project's single run for good, so **projects take turns first**: one that had a slot while
+  others waited comes after those that did not, and batch before single decides among the rest. Within a project a batch does not
+  pass its single runs twice in a row, for the same reason (members of a failed batch run alone).
+- **A held slot is never reserved.** Any run that is ready takes it at the next look; the holding runs then wait for the
+  next slot, and the bound still counts from the oldest submission.
