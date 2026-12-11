@@ -46,6 +46,11 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   });
   router.register('git.pruneOrphans', ({ projectId }) => g.pruneOrphans(projectId));
   // Settings › Projects › Agent branches and worktrees: read-only list; deletes only what a person picked.
+  // Warm worktrees: Settings › Projects and Autopilot readiness say how many are ready.
+  router.register('git.readyWorktrees', ({ projectId }) => {
+    s.projects.require(projectId);
+    return s.pool.status(projectId);
+  });
   router.register('git.leftovers', ({ projectId }) => g.leftovers.list(projectId));
   router.register('git.leftoverSize', async ({ projectId, path }) => {
     try {
