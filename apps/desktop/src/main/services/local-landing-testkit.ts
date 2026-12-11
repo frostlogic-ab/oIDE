@@ -294,6 +294,7 @@ export async function setup(opts: Opts = {}) {
     kv: { ...kvApi, delete: (k: string) => kv.delete(k) },
     agent: (id) => live.get(id),
     agents: () => [...live.values()],
+    agentsRunning: () => [...live.values()].filter((a) => a.status === 'running').length,
     list: async () => listInfo(),
     check: (projectId, sha, signal, o) => gateChecks.check(projectId, sha, signal, o),
     supported: (projectId) => git.canBatch(projectId),
