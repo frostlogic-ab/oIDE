@@ -83,9 +83,11 @@ through the gate, so the suite must pass under load.
   It now overlaps its reads (18.5 s → 4.4 s and 6.8 s → 0.4 s on fresh copies). A run with only a timeout
   should also have been `unknown`, not "main fails", but two passing tests printed expected errors that
   look like code failures (`TypeError: boom`, `expected number to be >0`), and the excerpt started at one
-  of them. They now capture what they print and assert it. So a test that
-  provokes an error on purpose captures it (`vi.spyOn(console, 'error')`) and asserts it: the gate looks
-  for failures in the whole output, passing tests' included.
+  of them. They now capture what they print and assert it. Since 2026-12-11 the gate and the base comparison
+  read only the runner's failure report (`Failed Tests`, `Failed Suites`, `Unhandled Errors`) when Vitest
+  printed one ([verification](verification.md), `failureOutput`), so such lines no longer count. Still, a
+  test that provokes an error on purpose captures it (`vi.spyOn(console, 'error')`) and asserts it: output
+  without a failure report (a crashed run, another runner) is read whole.
 - **Causes found and fixed (2026-12-02)**, on a 32-CPU Windows machine that other agents were using
   at the same time: 3 rounds of two runs plus 16 hog threads gave 43 failures before the fixes.
   - *Worker oversubscription*: git tests (`packages/git` repo, worktrees, pull-diverged,

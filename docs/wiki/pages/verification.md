@@ -242,6 +242,15 @@ not the builder's fault, so the gate no longer treats it as one.
 A real assertion failure is never `environment`, however busy the machine: it goes back as before.
 `checks_run.outcome` is `environment` for such a run.
 
+**Only the failing part of the output counts** (`failureOutput`). When the test runner printed its own
+failure report (Vitest's `⎯⎯ Failed Tests N ⎯⎯`, `Failed Suites N`, `Unhandled Errors` or
+`Source Errors` banner, Jest's "Summary of all failing tests"), code failures and load symptoms are looked
+for from there to the end of the output only. What passing tests printed before it (an expected
+`TypeError: boom` in a log, a validation message that says "expected number to be >0") no longer turns a
+run whose only failure is a test timeout into a code failure. Output without such a report (lint,
+typecheck, another runner) is read whole, as before. The same rule holds for the base comparison and the
+fixer card's excerpt below.
+
 **Retry later, never a round** (`VerificationService`). A gate run that was cancelled while the gate
 still held it (the agent started working again, a quit) or that is `environment` is run again **later**: after 2, then 5, then 15 min
 (`ENV_RETRY_DELAYS_MS`, at most 3 times). Meanwhile the verification stays `checking` with
@@ -806,7 +815,7 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   another request is already running waits for that run: 8 agents on the same main cost one base run. A
   check passes on the base when it exits 0 and fails there when it exits otherwise with no sign of load.
   A timeout, output with only load symptoms (EPERM, a test timeout, a worker that could not start: the
-  same rules as [Overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)), or a base run that could not run at all (the
+  same rules as [Overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm), read in the runner's failure report only when it printed one), or a base run that could not run at all (the
   worktree, the setup) is "unknown": the failure counts as the branch's, as before. A tool or module that
   is not installed in the base worktree (exit 127, "command not found", "Cannot find module", pnpm's
   "node_modules missing") is "unknown" too. So is a type error that only says types or modules are not
@@ -864,7 +873,8 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   it, so it never ends `base-failing`; for that card the failing check must pass on its branch. A no-change
   answer hands it over saying so.
 - **For the fixer card.** A base run keeps, in memory only, the first 4 KB of the failing part of a check's
-  output (`failingExcerpt`: from the line before the first assertion or error, colours and control characters
+  output (`failingExcerpt`: from the test runner's failure report when it printed one, so the failing tests
+  are named first, else from the line before the first assertion or error; colours and control characters
   removed) until the fixer card takes it (`takeExcerpt`, once; at most 20 kept), and the last commit each check
   passed on (`lastPassing`), for the merges listed on the card. Nothing else of the output is kept.
 - **After a merge.** Any merge into main (local landing's `onMerged`, the Merge button or a PR merged on the
