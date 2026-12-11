@@ -64,6 +64,17 @@ describe('Settings › Projects › How work lands', () => {
     await waitFor(() => expect(screen.getByText('The queue is holding: the remote refused the push: choose Pull request, or resume landing once it accepts pushes.')).toBeTruthy());
   });
 
+  it('Merge into main: how many Verified changes are checked together, 4 unless chosen, saved for this project only', async () => {
+    const { invoke, p } = await app();
+    const s = withMode(useSettings.getState().settings!, p.id, 'merge_main');
+    render(<ProjectLanding project={p} settings={s} />);
+    const select = screen.getByRole('combobox', { name: 'Check up to N Verified changes together' }) as HTMLSelectElement;
+    expect(select.value).toBe('4');
+    expect([...select.options].map((o) => o.value)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    fireEvent.change(select, { target: { value: '1' } });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { landing: { batch: { [p.id]: 1 } } } } }));
+  });
+
   it('a forge switch left on from before stays visible under Manual, so it can be turned off', async () => {
     const { p } = await app();
     const s = useSettings.getState().settings!;

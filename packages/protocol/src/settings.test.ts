@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LANDING_MODES, Settings, forgeAutoMergeOn, landingModeOf, migrateLandingModes } from './settings.js';
+import { LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, forgeAutoMergeOn, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
 
 const base = { claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} };
 
@@ -32,7 +32,7 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
 
 describe('Settings › agents.landing (Open pull requests on their own, ADR 0038)', () => {
   it('is off by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(base).agents.landing).toEqual({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, keepBoth: {} });
+    expect(Settings.parse(base).agents.landing).toEqual({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, batch: {}, keepBoth: {} });
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.autoMerge).toEqual({});
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.localMerge).toEqual({});
   });
@@ -42,6 +42,14 @@ describe('Settings › agents.landing (Open pull requests on their own, ADR 0038
     expect(s.agents.landing.keepBoth).toEqual({ p1: false });
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.keepBoth).toEqual({});
     expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { keepBoth: { p1: 'off' } } } }).success).toBe(false);
+  });
+
+  it('local landing: how many Verified changes are checked together, per project, 4 unless chosen', () => {
+    expect(landingBatchOf(Settings.parse(base), 'p1')).toBe(LANDING_BATCH_DEFAULT);
+    expect(LANDING_BATCH_DEFAULT).toBe(4);
+    const s = Settings.parse({ ...base, agents: { notifications: {}, landing: { batch: { p1: 1 } } } });
+    expect([landingBatchOf(s, 'p1'), landingBatchOf(s, 'p2')]).toEqual([1, 4]);
+    for (const bad of [0, 1.5, 11, '4']) expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { batch: { p1: bad } } } }).success).toBe(false);
   });
 
   it('local landing: per project, merge and push both off by default', () => {
