@@ -8,6 +8,7 @@ import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
+import type { CheckedTree } from './checked-trees.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
@@ -51,6 +52,10 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   usual machine wait (`fastOnly` on its run). One that fails ends the run there, with flaky reruns and `environment`
  *   as ever: the gate's answer, and it never joins a batch. All passing: back to the front of the queue, its rows kept as
  *   `pre`, to join a batch (which runs the whole list again) or run the whole list alone.
+ * - Never check the same tree twice (checked-trees.ts): a gate run whose worktree is a tree a gate batch or a landing
+ *   batch already passed with this list and setup (`passedBefore`; main fixers never) does not run: it ends `done` with
+ *   those rows, each output saying so. That is the landing queue's recheck of work with main merged in, when main is
+ *   what the batch stacked it onto.
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -113,6 +118,8 @@ export interface ChecksServiceOptions {
   fingerprint?: (cwd: string) => Promise<string>;
   /** Gate batches (ADR 0050, gate-batch.ts). Unset: every gate run runs alone, as before. */
   batches?: GateBatcher;
+  /** A kept passed answer for this list on worktree tree `tree` (checked-trees.ts): the gate run need not run. */
+  passedBefore?: (e: { agentId: string; projectId: string; tree: string; checks: readonly ProjectCheck[] }) => Promise<CheckedTree | undefined>;
   /** Runs at once in the app (default 2). */
   maxConcurrent?: number;
   /**
@@ -239,6 +246,8 @@ interface Entry {
   fastPassed?: boolean;
   /** How long it waited before its fast checks started (`waited_ms` adds the wait after them). */
   waitedBefore?: number;
+  /** It ended on a kept answer for its tree (`passedBefore`): nothing ran. */
+  reused?: boolean;
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -1024,6 +1033,8 @@ export class ChecksService {
       this.queue.unshift(agentId);
       return this.applyList(plan.projectId, plan.list);
     }
+    // A tree that already passed the whole list: its kept answer, no fast checks alone either.
+    if (e.gate && (await this.reuse(e, plan))) return;
     if (e.fastRunning) {
       // Fast checks first: only them. The list changed meanwhile so none (or all) of them are left: the whole run, as before.
       const ids = new Set(e.fast?.ids ?? []);
@@ -1089,6 +1100,44 @@ export class ChecksService {
     }
     e.fastRunning = false;
     this.finish(e, ctrl.signal.aborted);
+  }
+
+  /**
+   * Never check the same tree twice: the gate run `e` ends on the answer kept for its worktree's tree, when there is one
+   * (`passedBefore`). True when it ended so.
+   */
+  private async reuse(e: Entry, plan: Plan): Promise<boolean> {
+    if (!this.o.passedBefore) return false;
+    const fp = await this.fingerprintSafe(e.agentId, plan.cwd);
+    if (!fp || e.ctrl.signal.aborted) return false;
+    const hit = await this.o.passedBefore({ agentId: e.agentId, projectId: plan.projectId, tree: fp, checks: plan.checks }).catch(() => undefined);
+    if (!hit || e.ctrl.signal.aborted || this.entries.get(e.agentId) !== e) return false;
+    const durations = new Map(hit.checks.map((c) => [c.id, c.durationMs]));
+    e.fastRunning = false;
+    const { waiting: _waiting, pre: _pre, fastOnly: _fastOnly, ...queued } = e.run;
+    e.run = {
+      ...queued,
+      state: 'running',
+      startedAt: this.now(),
+      ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}),
+      fingerprint: fp.slice(0, 100),
+      checks: plan.checks.map((c) => {
+        const ms = durations.get(c.id);
+        return { id: c.id, name: c.name, status: 'passed' as const, ...(ms !== undefined ? { durationMs: ms } : {}) };
+      }),
+    };
+    e.reused = true;
+    this.lastFailingFiles.delete(e.agentId);
+    const dir = this.outputDir(e.agentId);
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    await mkdir(dir, { recursive: true }).catch(() => undefined);
+    const by = hit.source === 'gate-batch' ? 'a gate batch' : 'a landing batch';
+    const text = `oIDE did not run this check again: this exact tree already passed every check of this list in ${by} (${new Date(hit.at).toISOString()}), with the same setup and lockfiles.
+`;
+    for (const c of plan.checks) await this.writeOutput(e.agentId, c.id, { output: text, truncated: false });
+    this.o.log?.debug('checks: this tree already passed its checks', { agent: e.agentId, source: hit.source });
+    this.finish(e, e.ctrl.signal.aborted);
+    return true;
   }
 
   /**
@@ -1238,7 +1287,7 @@ export class ChecksService {
     }
     // A gate run alone that answered: the planner's failure rate (a batch counts itself, once). Work stopped by its fast
     // checks alone never reaches a batch, so it says nothing about how often batches fail.
-    if (e.gate && !e.run.batch && !e.run.fastOnly && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
+    if (e.gate && !e.run.batch && !e.reused && !e.run.fastOnly && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
       try {
         this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed' });
       } catch {}

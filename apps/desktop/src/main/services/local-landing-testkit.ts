@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worktreeFingerprint } from '@oide/git';
 import { openStore } from '@oide/store';
-import type { AgentSummary, AgentVerification, ChecksRunCheck, LocalLandingStatus, Settings, UserMessage } from '@oide/protocol';
+import type { AgentSummary, AgentVerification, ChecksRunCheck, LocalLandingStatus, ProjectCheck, Settings, UserMessage } from '@oide/protocol';
+import { CheckedTrees } from './checked-trees.js';
+import { checksHash, type GateBatchMemberEnd } from './checks.js';
+import { GateBatchService } from './gate-batch.js';
 import { GitService, LandingChanged } from './git.js';
 import { LandedNoticeService, type BaseMove } from './landed-notice.js';
 import { LandingChecksService } from './landing-checks.js';
@@ -81,6 +84,11 @@ export interface Opts {
   batchCheck?: (files: string[], dir: string) => boolean | Promise<boolean>;
   /** Running agents (not in the queue), each with an uncommitted edit of `file` in its own worktree. */
   running?: Array<{ id: string; file: string }>;
+  /**
+   * Never check the same tree twice (checked-trees.ts): gate batches (`gateBatch`, their own worktree and fake check,
+   * counted in `gateTrees`) and landing batches keep their passed answers in one store, and landing reuses them.
+   */
+  trees?: boolean;
 }
 
 export async function setup(opts: Opts = {}) {
@@ -261,11 +269,55 @@ export async function setup(opts: Opts = {}) {
   let beforeLand = opts.beforeLand;
   /** Batches: the trees checked, how each batch ended, and the pushes or fast-forwards made for them. */
   const batchTrees: string[][] = [];
-  const batchEnds: Array<{ outcome: LandingBatchOutcome; size: number }> = [];
+  const batchEnds: Array<{ outcome: LandingBatchOutcome; size: number; reused?: true }> = [];
+  /** The project's accepted checks (`setChecks` changes them, as a person accepting a new list would). */
+  let checksList: ProjectCheck[] = [{ id: 'test', name: 'pnpm test', command: 'pnpm test', timeoutSec: 60 }];
+  const setChecks = (list: ProjectCheck[]) => void (checksList = list);
+  const listInfo = () => ({ checks: checksList, accepted: true, trusted: true, hash: checksHash(checksList), exists: true, errors: [], declared: true });
+  const trees = opts.trees ? new CheckedTrees({ kv: kvApi, project: () => project, setup: async () => undefined }) : undefined;
+  /** Gate batches: the trees their one check ran on (the agents' files there). */
+  const gateTrees: string[][] = [];
+  const gateChecks = new LandingChecksService({
+    userDataDir: join(root, 'user-data'),
+    folder: 'gate-batches',
+    project: () => project,
+    checks: async () => listInfo(),
+    setup: async () => undefined,
+    run: async (dir) => {
+      gateTrees.push(files(dir));
+      return { exitCode: 0, signal: null };
+    },
+    ...(trees ? { trees: { store: trees, source: 'gate-batch' as const } } : {}),
+  });
+  const gateBatches = new GateBatchService({
+    settings: () => settings,
+    kv: { ...kvApi, delete: (k: string) => kv.delete(k) },
+    agent: (id) => live.get(id),
+    agents: () => [...live.values()],
+    list: async () => listInfo(),
+    check: (projectId, sha, signal, o) => gateChecks.check(projectId, sha, signal, o),
+    supported: (projectId) => git.canBatch(projectId),
+    target: (projectId, base) => git.landingHead(projectId, base, opts.push ?? false),
+    stack: (id, o) => git.stackForBatch(id, o),
+    fingerprint: async (id) => {
+      const wt = live.get(id)?.worktreePath;
+      return wt && existsSync(wt) ? worktreeFingerprint(wt) : undefined;
+    },
+    needsPerson: async (id) => (opts.needsPerson ?? []).includes(id),
+    fixesMain: (id) => (opts.fixers ?? []).includes(id),
+  });
+  /** Check these agents' submissions together, as ChecksService hands a gate batch to GateBatchService. */
+  const gateBatch = (ids: string[]): Promise<Map<string, GateBatchMemberEnd>> =>
+    gateBatches.run(
+      'p1',
+      ids.map((agentId) => ({ agentId, hash: checksHash(checksList), signal: new AbortController().signal })),
+      { signal: new AbortController().signal, onRow: () => {} },
+    );
   const landingChecks = new LandingChecksService({
     userDataDir: join(root, 'user-data'),
     project: () => project,
-    checks: async () => ({ checks: [{ id: 'test', name: 'pnpm test', command: 'pnpm test', timeoutSec: 60 }], accepted: true }),
+    checks: async () => listInfo(),
+    ...(trees ? { trees: { store: trees, source: 'landing-batch' as const } } : {}),
     setup: async () => undefined,
     run: async (dir, _command, o) => {
       const seen = files(dir);
@@ -322,6 +374,7 @@ export async function setup(opts: Opts = {}) {
             supported: (projectId) => git.canBatch(projectId),
             stack: (id, o) => git.stackForBatch(id, o),
             check: (projectId, sha, signal) => landingChecks.check(projectId, sha, signal),
+            ...(trees ? { passedBefore: (projectId: string, sha: string) => landingChecks.passedBefore(projectId, sha) } : {}),
             land: (projectId, o) =>
               git.landBatch(projectId, {
                 ...o,
@@ -334,7 +387,7 @@ export async function setup(opts: Opts = {}) {
                 },
               }),
             retain: (ids) => landingChecks.retain(ids),
-            track: (e) => void batchEnds.push({ outcome: e.outcome, size: e.size }),
+            track: (e) => void batchEnds.push({ outcome: e.outcome, size: e.size, ...(e.reused ? { reused: true } : {}) }),
           } satisfies LandingBatchDeps,
         }
       : {}),
@@ -374,6 +427,7 @@ export async function setup(opts: Opts = {}) {
     disposed = true;
     await landing.dispose();
     await landingChecks.dispose();
+    await gateChecks.dispose();
     landedNotices.dispose();
     verification.dispose();
     await git.dispose();
@@ -381,7 +435,7 @@ export async function setup(opts: Opts = {}) {
   };
   disposers.push(dispose);
   const settleNotices = async () => (await Promise.all(noticesPending.splice(0))).reduce((n, x) => n + x, 0);
-  return { root, main, bare, store, project, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, held, checkout, logs, sent, checkedTrees, statuses, mainLog, originLog, onOrigin, mergedHook, update, dispose, moves, landedSent, settleNotices, landingChecks, batchTrees, batchEnds };
+  return { root, main, bare, store, project, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, held, checkout, logs, sent, checkedTrees, statuses, mainLog, originLog, onOrigin, mergedHook, update, dispose, moves, landedSent, settleNotices, landingChecks, batchTrees, batchEnds, gateBatch, gateTrees, setChecks, trees };
 }
 
 /** `id` also writes a1.txt, differently: merging main (once a1 landed) into it conflicts. Its Verified fingerprint follows. */

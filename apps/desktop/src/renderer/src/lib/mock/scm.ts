@@ -866,6 +866,7 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
       emit('agents.summary', summary);
       return [summary];
     },
+    'git.readyWorktrees': ({ projectId }) => ({ projectId, ready: 2, preparing: false }),
     'git.leftovers': ({ projectId }) => ({ base: 'main', prs: 'checked' as const, roots: [`${WT_ROOT}/${projectId}`], rows: state.leftovers[projectId] ?? [] }),
     'git.leftoverSize': ({ path }) => {
       let h = 0;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Settings } from '@oide/protocol';
+import type { EventName, ReadyWorktrees, Settings } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
@@ -28,6 +28,27 @@ describe('Settings › Projects › Keep up to N ready worktrees', () => {
     view.rerender(<ProjectReadyWorktrees project={p} settings={withAgents(s, { worktrees: { pool: { [p.id]: 0 } } })} />);
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('0');
     expect(screen.queryByText(/Clean up worktrees/)).toBeNull();
+  });
+
+  it('says how many are ready, and follows main', async () => {
+    const { bridge } = await setupMockApp();
+    await useSettings.getState().load();
+    const p = useProjects.getState().list[0]!;
+    const listeners = new Set<(s: ReadyWorktrees) => void>();
+    const on = bridge.on.bind(bridge);
+    bridge.on = ((event: EventName, fn: (s: unknown) => void) => {
+      if (event !== 'git.readyWorktreesChanged') return on(event, fn);
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    }) as typeof bridge.on;
+    render(<ProjectReadyWorktrees project={p} settings={useSettings.getState().settings!} />);
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status.textContent).toBe('2 worktrees ready'));
+    const tell = (s: ReadyWorktrees) => act(() => listeners.forEach((fn) => fn(s)));
+    tell({ projectId: 'another', ready: 0, preparing: true });
+    expect(status.textContent).toBe('2 worktrees ready');
+    tell({ projectId: p.id, ready: 0, preparing: true });
+    expect(status.textContent).toBe('Preparing a worktree…');
   });
 
   it('the branches and worktrees summary counts the ready ones apart', () => {
