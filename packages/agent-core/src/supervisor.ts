@@ -1542,6 +1542,8 @@ export class Supervisor {
       try {
         const r = await this.deps.worktrees.remove({ agentId, path: rec.worktree.path, projectId: rec.spec.projectId, ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}) });
         worktreeRemoved = r !== false;
+        // The folder is the next agent's now: nothing may read or delete it through this one.
+        if (r === 'recycled') delete rec.reducer.summary.worktreePath;
       } catch (err) {
         // Archive anyway: the folder stays (it is not an orphan) and the user can delete it later.
         this.deps.log?.('worktree removal failed while archiving', err);

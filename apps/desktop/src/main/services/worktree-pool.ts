@@ -1,0 +1,257 @@
+import { existsSync } from 'node:fs';
+import { WorktreeInUseError, isInside, pathKey, samePath, uncommittedCount, type CreateWorktreeOptions, type CreatedWorktree, type WorktreeManager } from '@oide/git';
+import { Id, worktreePoolOf, type AgentSpec, type Settings } from '@oide/protocol';
+import { z } from 'zod';
+
+/**
+ * Warm worktrees (wiki git-worktrees.md › Warm worktrees): where a finished builder's worktree would be
+ * deleted, it is emptied and kept for the project's next builder, with its ignored files (`node_modules`, `.venv`), so
+ * the next setup is an incremental install instead of one from nothing.
+ *
+ * - Into the pool (`put`): a builder archived as merged, or discarded with nothing uncommitted, whose setup did not
+ *   fail, while the project keeps fewer than Settings › Projects › "Keep up to N ready worktrees". Under the agent's
+ *   push queue: `WorktreeManager.recycle`. Anything that does not fit, or fails, is deleted as before.
+ * - Out of it (`take`): the oldest one, for a new builder of a trusted project (`WorktreeManager.adopt`). It leaves
+ *   the list before git touches it; when git refuses, it is deleted and the agent gets a fresh worktree.
+ * - Never reviewers, artifact agents, agents in the project folder, throwaway agents, or oIDE's check worktrees
+ *   (those are not made through the agents' `WorktreeProvider` at all, and lie outside oIDE's agent worktree folders).
+ * - The list is local state (`ui_state`), so it outlives a restart. `trim` deletes what is over the limit: the setting
+ *   went down, the project is no longer trusted or open, or the worktree location changed.
+ *
+ * The folder belongs to one owner at a time: the agent that left it forgets its path (`'recycled'`, ports.ts).
+ */
+export const PooledWorktree = z.object({
+  projectId: Id,
+  /** For git, also once the project is gone from oIDE. */
+  projectPath: z.string().min(1),
+  path: z.string().min(1),
+  /** When it became ready: the oldest is taken first. */
+  at: z.number(),
+  /** What its dependencies were last installed for (`<setup command>|<lockfilesHash>`); absent when nothing ran. */
+  setupKey: z.string().optional(),
+  /** Being deleted: a quit in the middle of it is finished at the next start, never used half deleted. */
+  leaving: z.literal(true).optional(),
+});
+export type PooledWorktree = z.infer<typeof PooledWorktree>;
+
+/** How an agent's setup ended. `running` outlives a quit in the middle of it: the folder may be half installed. */
+const SetupNote = z.object({ state: z.enum(['running', 'failed', 'done']), key: z.string().optional() });
+
+const POOL_KEY = 'worktreePool';
+const setupKeyOf = (agentId: string): string => `worktreeSetup:${agentId}`;
+
+export interface WorktreePoolOptions {
+  kv: { get(key: string): unknown; set(key: string, value: unknown): void; delete(key: string): unknown };
+  worktrees: Pick<WorktreeManager, 'recycle' | 'adopt' | 'list' | 'root'>;
+  settings(): Settings;
+  project(id: string): { path: string; trusted: boolean } | undefined;
+  /** Run `fn` after the agent's pushes and merges (`GitService.afterPushes`). */
+  afterPushes<T>(agentId: string, fn: () => Promise<T>): Promise<T>;
+  /** Delete a worktree folder (the folder-delete helper, ADR 0045; a held one is retried in the background). */
+  drop(projectPath: string, path: string): Promise<void>;
+  track?(event: 'kept' | 'keep_failed' | 'reused' | 'reuse_failed'): void;
+  log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  now?: () => number;
+}
+
+/** A builder: the only kind of agent whose worktree goes into or comes out of the pool. */
+export function isBuilder(spec: Pick<AgentSpec, 'workIn' | 'reviewOf' | 'artifactId' | 'boardPlan'>): boolean {
+  return (spec.workIn === 'worktree-from-main' || spec.workIn === 'worktree-from-current') && spec.reviewOf === undefined && spec.artifactId === undefined && !spec.boardPlan;
+}
+
+export class WorktreePool {
+  private entries: PooledWorktree[];
+  /** `restore` ran: before it the projects are not known, and `trim` would delete everything. */
+  private restored = false;
+  /** Folders being emptied, taken or deleted now, by path key: oIDE's own, not leftovers, and not to be taken. */
+  private readonly busy = new Map<string, { projectId: string; path: string; filling: boolean }>();
+  /** Path keys of the folders being deleted, and the deletes. */
+  private readonly leaving = new Set<string>();
+  private readonly deleting = new Set<Promise<void>>();
+
+  constructor(private readonly o: WorktreePoolOptions) {
+    const saved = z.array(z.unknown()).safeParse(o.kv.get(POOL_KEY));
+    this.entries = (saved.success ? saved.data : []).flatMap((e) => {
+      const p = PooledWorktree.safeParse(e);
+      return p.success ? [p.data] : [];
+    });
+  }
+
+  /** At start: entries whose folder is gone are dropped, then what is over the limit is deleted. */
+  restore(): void {
+    this.restored = true;
+    this.forget(this.entries.filter((e) => !existsSync(e.path)));
+    for (const e of this.entries.filter((x) => x.leaving)) this.delete(e);
+    this.trim();
+  }
+
+  /** The folders the pool holds for a project (also ones being emptied or deleted): never leftovers. */
+  paths(projectId: string): string[] {
+    const held = [...this.busy.values()].filter((b) => b.projectId === projectId).map((b) => b.path);
+    return [...this.entries.filter((e) => e.projectId === projectId && !held.some((h) => samePath(h, e.path))).map((e) => e.path), ...held];
+  }
+
+  /** The folders ready for the project's next agents, oldest first. */
+  ready(projectId: string): PooledWorktree[] {
+    return this.entries.filter((e) => e.projectId === projectId && !e.leaving && !this.busy.has(pathKey(e.path)));
+  }
+
+  has(path: string): boolean {
+    return this.busy.has(pathKey(path)) || this.entries.some((e) => samePath(e.path, path));
+  }
+
+  /* ------------------------------------------------------------- setup notes */
+
+  noteSetup(agentId: string, state: 'running' | 'failed' | 'done', key?: string): void {
+    this.o.kv.set(setupKeyOf(agentId), { state, ...(key ? { key } : {}) });
+  }
+
+  forgetAgent(agentId: string): void {
+    this.o.kv.delete(setupKeyOf(agentId));
+  }
+
+  /* ---------------------------------------------------------------- in, out */
+
+  /**
+   * Keep a finished builder's worktree. False: it was not kept, and the caller deletes it as before. `discarded`: the
+   * person threw the work away, so it is kept only with nothing uncommitted in it (a merged one has nothing to lose).
+   */
+  async put(a: { agentId: string; projectId: string; path: string; branch?: string; discarded: boolean }): Promise<boolean> {
+    const p = this.o.project(a.projectId);
+    const key = pathKey(a.path);
+    if (!p || samePath(a.path, p.path) || this.has(a.path) || !this.hasRoom(a.projectId) || !this.inRoot(a.projectId, p.path, a.path) || !existsSync(a.path)) return false;
+    const note = SetupNote.safeParse(this.o.kv.get(setupKeyOf(a.agentId)));
+    if (note.success && note.data.state !== 'done') return false;
+    this.busy.set(key, { projectId: a.projectId, path: a.path, filling: true });
+    try {
+      const kept = await this.o.afterPushes(a.agentId, async () => {
+        if (a.discarded && (await uncommittedCount(a.path)) > 0) return false;
+        await this.o.worktrees.recycle(p.path, a.path, a.branch ? { branch: a.branch } : {});
+        return true;
+      });
+      // The setting, or the project, may have changed meanwhile.
+      if (!kept || this.o.project(a.projectId)?.path !== p.path || this.ready(a.projectId).length >= this.limit(a.projectId)) return false;
+      this.entries.push({ projectId: a.projectId, projectPath: p.path, path: a.path, at: (this.o.now ?? Date.now)(), ...(note.success && note.data.key ? { setupKey: note.data.key } : {}) });
+      this.save();
+      this.forgetAgent(a.agentId);
+      this.o.track?.('kept');
+      this.o.log?.debug('worktree kept ready for the next agent', { project: a.projectId, ready: this.ready(a.projectId).length + 1 });
+      return true;
+    } catch (err) {
+      this.o.track?.('keep_failed');
+      this.o.log?.debug('worktree not kept; deleting it', { project: a.projectId, error: message(err) });
+      return false;
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /**
+   * The project's oldest ready worktree with the new agent's branch in it, or undefined: the caller makes a fresh one.
+   * One that git refuses is deleted.
+   */
+  async take(opts: CreateWorktreeOptions): Promise<CreatedWorktree | undefined> {
+    if (this.limit(opts.projectId) === 0) return undefined;
+    this.forget(this.ready(opts.projectId).filter((e) => !existsSync(e.path)));
+    const e = this.ready(opts.projectId).find((x) => this.inRoot(opts.projectId, opts.projectPath, x.path) && samePath(x.projectPath, opts.projectPath));
+    if (!e) return undefined;
+    const key = pathKey(e.path);
+    this.busy.set(key, { projectId: e.projectId, path: e.path, filling: false });
+    // Off the list first: a quit from here on must not offer an agent's folder to another one.
+    this.forget([e]);
+    try {
+      const wt = await this.o.worktrees.adopt({ ...opts, path: e.path });
+      this.o.track?.('reused');
+      this.o.log?.debug('agent starts in a ready worktree', { project: e.projectId, setupKey: e.setupKey ? 'known' : 'none' });
+      return wt;
+    } catch (err) {
+      this.o.track?.('reuse_failed');
+      this.o.log?.warn('a ready worktree could not be used; making a fresh one', { project: e.projectId, error: message(err) });
+      // Someone checked a branch out there: theirs now. It shows under Agent branches and worktrees.
+      if (!(err instanceof WorktreeInUseError)) this.delete(e);
+      return undefined;
+    } finally {
+      if (!this.leaving.has(key)) this.busy.delete(key);
+    }
+  }
+
+  /* ----------------------------------------------------------------- limits */
+
+  /** Delete what is over a project's limit, the oldest first (the newest have the newest dependencies). */
+  trim(): void {
+    if (!this.restored) return;
+    for (const projectId of new Set(this.entries.map((e) => e.projectId))) {
+      const p = this.o.project(projectId);
+      const limit = this.limit(projectId);
+      const ready = this.ready(projectId);
+      const fits = ready.filter((e) => p && samePath(e.projectPath, p.path) && this.inRoot(projectId, p.path, e.path));
+      const keep = new Set(limit > 0 ? fits.slice(-limit) : []);
+      for (const e of ready) if (!keep.has(e)) this.delete(e);
+    }
+  }
+
+  /** The project leaves oIDE: all of its ready worktrees go. Resolves once their folders are gone. */
+  async removeProject(projectId: string): Promise<void> {
+    for (const e of this.ready(projectId)) this.delete(e);
+    await this.idle();
+  }
+
+  /** Resolves when the deletes started so far have ended (project removal, quit, tests). */
+  async idle(): Promise<void> {
+    while (this.deleting.size) await Promise.allSettled([...this.deleting]);
+  }
+
+  private delete(e: PooledWorktree): void {
+    const key = pathKey(e.path);
+    this.leaving.add(key);
+    this.busy.set(key, { projectId: e.projectId, path: e.path, filling: false });
+    if (this.entries.includes(e)) {
+      e.leaving = true;
+      this.save();
+    }
+    const run = (async () => {
+      const entry = existsSync(e.projectPath) ? (await this.o.worktrees.list(e.projectPath).catch(() => [])).find((w) => samePath(w.path, e.path)) : undefined;
+      if (entry?.branch) return this.o.log?.warn('a ready worktree has a branch checked out; left alone', { project: e.projectId });
+      if (existsSync(e.path)) await this.o.drop(e.projectPath, e.path);
+    })()
+      .catch((err: unknown) => this.o.log?.warn('a ready worktree could not be deleted', { project: e.projectId, error: message(err) }))
+      .finally(() => {
+        this.forget([e]);
+        this.leaving.delete(key);
+        this.busy.delete(key);
+        this.deleting.delete(run);
+      });
+    this.deleting.add(run);
+  }
+
+  private limit(projectId: string): number {
+    return this.o.project(projectId)?.trusted ? worktreePoolOf(this.o.settings(), projectId) : 0;
+  }
+
+  private hasRoom(projectId: string): boolean {
+    const filling = [...this.busy.values()].filter((b) => b.filling && b.projectId === projectId).length;
+    return this.ready(projectId).length + filling < this.limit(projectId);
+  }
+
+  /** Inside the folder new worktrees of the project go to now (Settings › Agents › Worktree location). */
+  private inRoot(projectId: string, projectPath: string, path: string): boolean {
+    const root = this.o.worktrees.root(projectId, projectPath, this.o.settings().agents.worktreeLocation);
+    return isInside(root, path) && !samePath(root, path);
+  }
+
+  private forget(gone: readonly PooledWorktree[]): void {
+    if (!gone.length) return;
+    const before = this.entries.length;
+    this.entries = this.entries.filter((e) => !gone.some((g) => samePath(g.path, e.path)));
+    if (this.entries.length !== before) this.save();
+  }
+
+  private save(): void {
+    if (this.entries.length) this.o.kv.set(POOL_KEY, this.entries);
+    else this.o.kv.delete(POOL_KEY);
+  }
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message.slice(0, 200) : 'error';
+}

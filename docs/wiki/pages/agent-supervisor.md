@@ -86,7 +86,7 @@ await sup.shutdown()
 
 Injected interfaces (`ports.ts`):
 
-- `WorktreeProvider { create({agentId, slug, spec}) → {path, branch?, baseRef?}; runSetup?(…) → {ok, output?}; remove?(…) }` (packages/git).
+- `WorktreeProvider { create({agentId, slug, spec}) → {path, branch?, baseRef?}; runSetup?(…) → {ok, output?}; remove?(…) }` (packages/git). `remove` answers `'recycled'` when the folder stays for another agent: `archive` then clears `worktreePath`.
 - `EventSink { append(event, raw?); appendRaw?(agentId, line); saveSummary?(summary, spec); removeAgent?(id) }` (packages/store).
 - `SettingsProvider { get(); cli(); techniques?(projectId); project?(projectId) → {path, trusted, rules}; extensionTools?(spec); extraMcpServers?(spec); customModel?(id); addAllowRule?(projectId, rule); resolveArtifact? }`.
 - `SecretProvider { customModelKey(id) }` (keychain; never Claude credentials).
@@ -137,7 +137,10 @@ Injected interfaces (`ports.ts`):
   status detail `Setup: running .oide/setup` or `Setup: installing dependencies (<lockfile>)`, and a
   failure ends the launch with `Setup failed: <output tail>` and status `error`. Nothing runs for an
   untrusted project, a reviewer (`reviewOf`), `project-folder` or `artifact-folder` agents, or a
-  worktree path that is the user's own checkout.
+  worktree path that is the user's own checkout. In a finished agent's worktree
+  ([warm worktrees](git-worktrees.md#warm-worktrees)) the same command runs, every time, and the detail is
+  `Setup: updating dependencies (reused worktree)`. How the setup ended is noted per agent: a worktree whose setup
+  failed or was cut short is never reused.
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
 - Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.

@@ -7,6 +7,10 @@ import { LOCAL_LANDING_BATCH_MAX } from './local-landing.js';
 import { AutopilotPick, AutopilotPool } from './autopilot-pool.js';
 import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js';
 
+/** Settings › Projects › Keep up to N ready worktrees (warm worktrees, `worktreePoolOf`): the most, and the default. */
+export const WORKTREE_POOL_MAX = 8;
+export const WORKTREE_POOL_DEFAULT = 2;
+
 export const Technique = z.object({
   id: Id,
   name: z.string(),
@@ -340,6 +344,13 @@ export const Settings = z.object({
     maxRunning: z.number().int().min(1).max(32).default(3),
     worktreeLocation: z.enum(['app-data', 'sibling']).default('app-data'),
     cleanup: z.enum(['after-7-days', 'right-away', 'never']).default('after-7-days'),
+    /**
+     * Warm worktrees (git-worktrees.md › Warm worktrees). `pool`: Settings › Projects › "Keep up to N ready
+     * worktrees", per project id (`worktreePoolOf`): where a finished agent's worktree would be deleted, it is emptied
+     * and kept for the project's next agent, with its installed dependencies. 0 turns it off;
+     * `WORKTREE_POOL_DEFAULT` for every project not listed. Local settings only: never read from `.oide/`.
+     */
+    worktrees: z.object({ pool: z.record(Id, z.number().int().min(0).max(WORKTREE_POOL_MAX)).default({}) }).default({ pool: {} }),
     /**
      * Agents may start other agents with `mcp__oide__agents_start` (ADR 0027): in their own project,
      * queued behind Max running, never in Bypass, at most AGENT_START_LIMITS.live at a time each.
@@ -876,6 +887,13 @@ export function isValidPermissionRule(rule: string): boolean {
 /** Characters allowed in an exact command we suggest for "Always in <project>". */
 export function isSafeSuggestedSpecifier(spec: string): boolean {
   return spec.length > 0 && spec.length <= 200 && !/[(),"'`*:\r\n]/.test(spec);
+}
+
+/* ---------------------------------------------------------- warm worktrees */
+
+/** How many ready worktrees one project keeps: 0 is off. */
+export function worktreePoolOf(s: { agents: { worktrees?: { pool?: Record<string, number> } } }, projectId: string): number {
+  return Math.min(WORKTREE_POOL_MAX, Math.max(0, s.agents.worktrees?.pool?.[projectId] ?? WORKTREE_POOL_DEFAULT));
 }
 
 /* ---------------------------------------------------------- landing mode */

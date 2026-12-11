@@ -39,9 +39,10 @@ export interface WorktreeProvider {
   runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string }>;
   /**
    * `git worktree remove` + branch delete, used by `remove(agentId, { deleteWorktree: true })` and
-   * `archive`. Resolves `false` when it left the folder alone (the project folder itself).
+   * `archive`. Resolves `false` when it left the folder alone (the project folder itself), and `'recycled'`
+   * when the folder stays for another agent (warm worktrees): this agent must forget its path.
    */
-  remove?(input: { agentId: string; path: string; branch?: string; projectId: string }): Promise<void | boolean>;
+  remove?(input: { agentId: string; path: string; branch?: string; projectId: string }): Promise<void | boolean | 'recycled'>;
 }
 
 export interface EventSink {

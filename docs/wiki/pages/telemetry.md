@@ -185,6 +185,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `chat_link_opened` | main | `asked` (the site was off the allow-list, so main showed Open link? and the person confirmed), from `shell.openLink`; nothing when declined | Do people follow links from the chat to the system browser, and how often to a site off the allow-list? Never the URL or its host. |
 | `worktree_delete_failed` | main | `holder` [docker, editor, terminal, node, unknown] | How often can a worktree folder not be deleted, and what kind of program holds it? Never the program's name or any path. |
 | `worktree_delete_retried_ok` | main | `attempts` (count bucket) | Does the background retry finish removing those folders, and after how many tries? |
+| `worktree_pool` | main | `event` [kept, keep_failed, reused, reuse_failed], from `WorktreePool` ([git-worktrees](git-worktrees.md#warm-worktrees)) | Do warm worktrees pay off: how many finished agents' worktrees are kept ready, how many agents start in one, and how often can one not be kept or used? Never a path, project or setup command. |
 | `agent_mode_changed` | main | `from` [permission modes, unknown], `to` [permission modes] | Do people change an agent's permission mode after it started (Focus header menu, Shift+Tab), and between which modes? |
 | `compact_requested` | main | none | Do people compact context by hand? |
 | `slash_command_used` | main | `command` [built-in CLI commands, other] | Which built-in slash commands are used? Skills, plugin and MCP commands are `other`. |
