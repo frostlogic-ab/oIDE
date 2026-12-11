@@ -51,12 +51,43 @@ const LOAD_SYMPTOM: readonly RegExp[] = [
   /\bexceeded timeout of \d+\s*ms\b/i,
 ];
 
-export function hasCodeFailure(output: string): boolean {
-  return CODE_FAILURE.some((r) => r.test(output));
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
+
+/** Plain text: ANSI colours and control characters removed, `\n` line ends. */
+function plain(output: string): string {
+  return output.replace(ANSI, '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
 }
 
+/**
+ * Where a test runner's own failure report starts: Vitest's banners (`⎯⎯⎯ Failed Tests 2 ⎯⎯⎯`,
+ * `Failed Suites N`, `Unhandled Errors`, `Source Errors`) and Jest's "Summary of all failing tests".
+ */
+const FAILURE_REPORT = /^(?:(?=[^\n]*⎯)[ \t⎯]*(?:Failed (?:Tests|Suites) \d+|Unhandled Errors?|Source Errors)[ \t⎯]*|[ \t]*Summary of all failing tests[ \t]*)$/m;
+
+/**
+ * The part of a check's output that says why it failed (plain text): from the test runner's failure report
+ * to the end when it printed one, else the whole output (a lint, a typecheck, a runner oIDE does not know).
+ * What passing tests printed before it (an expected `TypeError: boom` in a log) is not the failure.
+ */
+export function failureOutput(output: string): string {
+  const clean = plain(output);
+  const m = FAILURE_REPORT.exec(clean);
+  return m ? clean.slice(m.index) : clean;
+}
+
+/** A code failure (an assertion, a type error, lint errors) in the failing part of the output (`failureOutput`). */
+export function hasCodeFailure(output: string): boolean {
+  const out = failureOutput(output);
+  return CODE_FAILURE.some((r) => r.test(out));
+}
+
+/** A load symptom in the failing part of the output (`failureOutput`). */
 export function hasLoadSymptom(output: string): boolean {
-  return LOAD_SYMPTOM.some((r) => r.test(output));
+  const out = failureOutput(output);
+  return LOAD_SYMPTOM.some((r) => r.test(out));
 }
 
 /** The median of the last passing durations, when there are enough of them. */
@@ -122,21 +153,19 @@ export function failingTestFiles(output: string, max = 20): string[] {
 /** How much of a failing check's output a fixer card quotes (Fix main on its own). */
 export const FAILING_EXCERPT_MAX = 4 * 1024;
 
-// eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
-
 /** The first sign of the failure in a check's output (an assertion, a type error, a failed test or a plain error). */
 const FAILURE_START: readonly RegExp[] = [...CODE_FAILURE, /^\s*(?:FAIL|×|✗|✖)\s/m, /\b(?:ERR!|Error:|error:|ERROR\b|failed\b|Failed\b)/];
 
 /**
  * The failing part of a check's output, for oIDE's fixer card: control characters and ANSI colours removed,
- * from the line before the first sign of the failure, at most `max` characters (else the end of the output).
- * Untrusted text: only ever quoted in a code block on that card.
+ * from the test runner's failure report when it printed one (`failureOutput`: what passing tests printed
+ * is skipped), else from the line before the first sign of the failure, at most `max` characters (else the
+ * end of the output). Untrusted text: only ever quoted in a code block on that card.
  */
 export function failingExcerpt(output: string, max = FAILING_EXCERPT_MAX): string {
-  const clean = output.replace(ANSI, '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
+  const clean = plain(output);
+  const report = FAILURE_REPORT.exec(clean);
+  if (report) return clean.slice(report.index, report.index + max).trim();
   let at = -1;
   for (const r of FAILURE_START) {
     const m = r.exec(clean);
