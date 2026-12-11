@@ -50,6 +50,8 @@ let designCardsFail = false;
 const linkCard = (cardId: string, cardTitle: string, column: string, done: boolean, boardId = 'b-new', boardTitle = 'Sprint board'): DesignCardLink => ({ boardId, boardTitle, cardId, cardTitle, column, done });
 /** A kanban board's content (the default board when unset). */
 let boardContent: string | null = null;
+/** Boards whose read waits for a test to answer it, with the content the read then returns. */
+const heldBoards = new Map<string, Promise<string>>();
 /** Plan the build's Changes since: the design's current version and kept versions, and its last plan (per test). */
 let designHistory: { version: number; versions: ArtifactVersion[] } | null = null;
 let designPlanned: DesignPlanned | null = null;
@@ -66,6 +68,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'artifacts.get': {
       const m = list.find((a) => a.id === (input as { id: string }).id)!;
       if (m.id === 'a-design' && designHistory) return { meta: { ...m, version: designHistory.version }, content: '<p>hi</p>', uses: [], versions: designHistory.versions };
+      const held = heldBoards.get(m.id);
+      if (held) return { meta: m, content: await held, uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
       const content = m.kind === 'doc' ? '# Retry\n\n<script>alert(1)</script>Backoff' : m.kind === 'whiteboard' ? '{"elements":[]}' : m.kind === 'board' ? (boardContent ?? serializeBoard(defaultBoard())) : '<p>hi</p>';
       return { meta: m, content, uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
     }
@@ -407,6 +411,7 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     designHistory = null;
     designPlanned = null;
     boardContent = null;
+    heldBoards.clear();
     designCards = [];
     designCounts = null;
     designCardsFail = false;
@@ -779,6 +784,56 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     expect(useArtifactFeedback.getState().panelOpen).toBe(true);
     expect(useAgents.getState().byId.planner).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull();
+  });
+
+  it('Start waits until the board just picked is read, keeping the goal, and then plans on that board', async () => {
+    list.push(...boards);
+    designHistory = nine();
+    let answer!: (content: string) => void;
+    heldBoards.set('b-old', new Promise((resolve) => (answer = resolve)));
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
+    const select = within(dialog).getByLabelText('Board') as HTMLSelectElement;
+    const since = within(dialog).getByLabelText('Changes since') as HTMLSelectElement;
+    const goalField = within(dialog).getByLabelText('Goal') as HTMLTextAreaElement;
+
+    // Picked, not read yet: Start, its shortcut and the version guessed from the previous board wait.
+    fireEvent.change(select, { target: { value: 'b-old' } });
+    expect(select.value).toBe('b-old');
+    expect(within(dialog).getByText('Reading the board…')).toBeTruthy();
+    expect(start.disabled).toBe(true);
+    expect(since.disabled).toBe(true);
+    fireEvent.change(goalField, { target: { value: 'Start with the header.' } });
+    fireEvent.click(start);
+    fireEvent.keyDown(goalField, { key: 'Enter', ctrlKey: true });
+    expect(invoke.mock.calls.some((c) => c[0] === 'artifacts.planBoard')).toBe(false);
+
+    // Back on the board already read: nothing to wait for. Then the slow one again.
+    fireEvent.change(select, { target: { value: 'b-new' } });
+    expect(start.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: 'b-old' } });
+    expect(start.disabled).toBe(true);
+
+    // Read: a card there was planned from v4, so Changes since follows that board.
+    const { board } = applyBoardOps(defaultBoard(), [{ op: 'add_card', title: 'Header', designs: ['a-design'] }], { author: 'user' });
+    await act(async () => answer(serializeBoard({ ...board, cards: board.cards.map((c) => ({ ...c, createdAt: now - 5.5 * hour })) })));
+    await waitFor(() => expect(start.disabled).toBe(false));
+    expect(within(dialog).getByText('The board the cards go to.')).toBeTruthy();
+    expect(since.disabled).toBe(false);
+    expect(since.value).toBe('4');
+    expect(goalField.value).toBe('Start with the header.');
+    expect(within(dialog).getByRole('button', { name: 'Remove Main window v2' })).toBeTruthy();
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'artifacts.planBoard',
+        expect.objectContaining({ id: 'b-old', goal: 'Start with the header.', designSince: [{ id: 'a-design', version: 4 }], designSinceChoice: 'cards' }),
+      ),
+    );
+    expect(invoke.mock.calls.filter((c) => c[0] === 'artifacts.planBoard')).toHaveLength(1);
+    await waitFor(() => expect(useArtifactFeedback.getState().conversation['b-old']).toBe('planner'));
   });
 
   it('is disabled with the reason when the project has no board, and New board creates one and opens the dialog on it', async () => {

@@ -1083,6 +1083,11 @@ part of the design, so the cards it adds show it in their **Designs** row and th
 lists them. On success the board opens (`navigate('artifacts', { artifactId, open: true })`) with its
 Agent panel on the planning agent, and a toast says the cards link the design.
 
+Picking another board reads it first (`artifacts.get`): until then the select's hint says "Reading the
+board…" and **Start planning**, Ctrl+Enter and Changes since wait (`PlanDialog`'s `boardLoading`), so the
+plan never goes to the board the person moved away from. The goal and context stay as they are and stay
+editable.
+
 **Changes since** (`Board/DesignSinceField.tsx`, model in `Board/designSince.ts`): planning a design again,
 the person should not have to remember which version the last build came from. For each design chip in
 the context, a select labelled **Changes since** (with several designs, "Changes since in <title>") sits

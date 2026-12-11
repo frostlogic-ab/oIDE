@@ -52,6 +52,11 @@ export interface PlanDialogProps {
   /** Above the goal: which board the cards go to (a design's Plan the build…). */
   boardField?: ReactNode;
   /**
+   * The board just picked in `boardField` is still being read, so `meta` and `board` are the previous
+   * one's: Start (and Changes since, guessed from the board) waits; the goal and context stay editable.
+   */
+  boardLoading?: boolean;
+  /**
    * The goal for the first design in the context and its Changes since (`since` null: the whole
    * design), shown while the person has not edited the goal (a design's Plan the build…).
    */
@@ -71,7 +76,7 @@ export interface PlanDialogProps {
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
 
-export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, designGoal, notice, covered, onClose, onStarted }: PlanDialogProps) {
+export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, boardLoading = false, designGoal, notice, covered, onClose, onStarted }: PlanDialogProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const [context, setContext] = useState<ContextChip[]>(() => [...initialContext]);
   // Changes since: the person's pick per design (missing: the default, which follows the board).
@@ -95,7 +100,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
   const coveredInContext = !!covered && context.some((c) => c.kind === 'artifact' && c.id === covered.design.id);
   // "Plan only what's not covered" without the design in the context: the brief would not list its cards.
   const coveredLost = covered?.mode === 'missing' && !coveredInContext;
-  const canStart = !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy && !sinceDesigns.loading && !coveredLost;
+  const canStart = !boardLoading && !!column && !!meta.projectId && !full && goal.trim() !== '' && !busy && !atts.busy && !sinceDesigns.loading && !coveredLost;
 
   const start = async () => {
     if (!canStart) return;
@@ -200,7 +205,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             def={d.def}
             value={d.since}
             named={designs.length > 1}
-            disabled={busy}
+            disabled={busy || boardLoading}
             onChange={(v) => setPicked((p) => ({ ...p, [d.design.id]: v }))}
           />
         ))}
