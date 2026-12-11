@@ -26,6 +26,8 @@ const LOCKFILES: Array<{ lockfile: string; command: (has: HasFile) => Promise<st
   { lockfile: 'bun.lock', command: async () => 'bun install --frozen-lockfile' },
   { lockfile: 'bun.lockb', command: async () => 'bun install --frozen-lockfile' },
 ];
+/** The lockfiles the install line is chosen by, and `.yarnrc.yml`, which changes Yarn's (checked-trees.ts keys on them). */
+export const SETUP_FILES: readonly string[] = [...LOCKFILES.map((l) => l.lockfile), '.yarnrc.yml'];
 
 async function isFile(p: string): Promise<boolean> {
   try {

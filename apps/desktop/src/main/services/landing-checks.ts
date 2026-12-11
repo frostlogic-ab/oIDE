@@ -5,6 +5,7 @@ import { Git, removeTree, runShellCommand } from '@oide/git';
 import type { ChecksRunCheck, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { addDetachedWorktree, baseAnswer, removeDetachedWorktree, safeSegment, SETUP_TIMEOUT_MS } from './base-checks.js';
 import { filesToRerun } from './check-report.js';
+import type { CheckedTree, CheckedTrees, CheckedTreeSource } from './checked-trees.js';
 import { removeReport, runCheckCommand, runCheckFiles, waitForMachine } from './check-run.js';
 import { lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './default-setup.js';
 
@@ -27,6 +28,9 @@ import { lockfilesHash, worktreeSetup, type WorktreeSetupSource } from './defaul
  * Gate batches (ADR 0050) use a second instance with their own folder (`folder: 'gate-batches'`), no slot of their own
  * (ChecksService already holds one for the batch) and `all`: every check runs, so a failed batch knows each check that
  * failed, and `rows` carry each check's result and output for the members' Review (ChecksService keeps them).
+ *
+ * Both instances keep a run that passed every check on its first try in `trees` (checked-trees.ts), by the tree of the
+ * commit checked; `passedBefore` is what the landing queue asks before it runs a batch's checks.
  */
 export type LandingCheckResult =
   | { state: 'passed'; rows?: LandingCheckRow[] }
@@ -75,6 +79,8 @@ export interface LandingChecksOptions extends WorktreeSetupSource {
   git?: LandingChecksGit;
   run?: typeof runShellCommand;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  /** Passed answers are kept here, as `source` (checked-trees.ts). Unset: none kept or reused. */
+  trees?: { store: CheckedTrees; source: CheckedTreeSource };
   /** Tests. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -142,6 +148,23 @@ export class LandingChecksService {
       this.o.log?.warn('landing checks could not run', { project: projectId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
       return { state: 'unknown', checks: [], why: 'error' };
     });
+  }
+
+  /**
+   * The passed answer kept for the project's accepted checks on the tree of `sha` (a gate batch's or a landing batch's),
+   * if any: the checks need not run again. Never throws.
+   */
+  async passedBefore(projectId: string, sha: string): Promise<CheckedTree | undefined> {
+    const trees = this.o.trees?.store;
+    const p = this.o.project(projectId);
+    if (!trees || this.closed || !p?.trusted) return undefined;
+    try {
+      const list = await this.o.checks(projectId);
+      if (!list.accepted || !list.checks.length) return undefined;
+      return await trees.find(projectId, sha, list.checks);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Landing worktrees of projects not in `on` go (their running check is stopped first). */
@@ -232,6 +255,11 @@ export class LandingChecksService {
       // A check that failed on the code says more than one that gave no answer.
       if (failing.length) return { state: 'failed', checks: failing, ...detail };
       if (unknown.length) return { state: 'unknown', checks: unknown.map((u) => u.name), why: unknown[0]!.why, ...detail };
+      // Every check ran and passed on its first try (`record` refuses anything else): this tree need not run again.
+      if (this.o.trees && !signal.aborted) {
+        const { store, source } = this.o.trees;
+        await store.record(projectId, sha, list.checks, source, rows.map((r) => r.row)).catch(() => false);
+      }
       return { state: 'passed', ...detail };
     } finally {
       release();
