@@ -79,7 +79,8 @@ setting looks like it belongs to the neighbouring project.
   push main under the option they belong to; Resolve conflicts where both sides only added lines: `agents.landing.keepBoth[projectId]`,
   on by default, [git-worktrees](git-worktrees.md)) and **Branches and worktrees** (**Keep up to N ready worktrees**:
   `agents.worktrees.pool[projectId]`, 0 to 8, 2 by default, trusted projects only, `ProjectReadyWorktrees.tsx`, with a
-  line on when a merged agent's worktree is ready under the current Clean up worktrees choice,
+  line on when a merged agent's worktree is ready under the current Clean up worktrees choice and a live one,
+  "2 worktrees ready" or "Preparing a worktree…",
   [warm worktrees](git-worktrees.md#warm-worktrees); an untrusted project keeps
   the keep-both switch here, since main does not gate it on trust). Long descriptions are one line, with the full text
   behind an info button (`InfoTip` in `ui.tsx`, the shared `Tooltip`, keyboard-reachable). Settings that
