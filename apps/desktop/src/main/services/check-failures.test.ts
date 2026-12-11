@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSample, classifyFailure, failingTestFiles, hasCodeFailure, hasLoadSymptom, typicalMs, type FailedCheck } from './check-failures.js';
+import { addSample, classifyFailure, failingExcerpt, failingTestFiles, failureOutput, hasCodeFailure, hasLoadSymptom, typicalMs, type FailedCheck } from './check-failures.js';
 
 const failed = (output: string, extra: { status?: 'failed' | 'timed-out'; durationMs?: number; typicalMs?: number; firstTryMs?: number } = {}): FailedCheck => ({
   check: { id: 'test', status: extra.status ?? 'failed', ...(extra.durationMs !== undefined ? { durationMs: extra.durationMs } : {}) },
@@ -85,5 +85,54 @@ describe('failingTestFiles', () => {
     expect(hasLoadSymptom('boom')).toBe(false);
     expect(hasCodeFailure('AssertionError: expected true to be false')).toBe(true);
     expect(hasCodeFailure('Error: Test timed out in 5000ms')).toBe(false);
+  });
+});
+
+describe('the failing part of the output: what passing tests print is not the failure', () => {
+  const noise = [
+    'stderr | test/security/round2-logs.test.ts > logs > keeps the stack out of the log',
+    'TypeError: boom',
+    '    at test/security/round2-logs.test.ts:12:11',
+    '',
+    'stderr | test/integration/archive.test.ts > archive > rejects a bad usage line',
+    'contextWindow: Too small: expected number to be >0',
+    'Error: EPERM: operation not permitted, rename',
+    '',
+    ' ✓ test/security/round2-logs.test.ts (4 tests) 30ms',
+    ' ❯ test/integration/slow.test.ts (2 tests | 1 failed) 20040ms',
+  ].join('\n');
+  const vitest = (body: string) => `${noise}\n\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n\n FAIL  test/integration/slow.test.ts > slow > loads\n${body}\n\n Test Files  1 failed | 1 passed (2)`;
+
+  it('starts at the runner failure report (Vitest banners, Jest summary), else is the whole output', () => {
+    expect(failureOutput(vitest('Error: Test timed out in 20000ms.'))).toMatch(/^⎯+ Failed Tests 1 ⎯+\n\n FAIL {2}test\/integration\/slow\.test\.ts/);
+    expect(failureOutput(`${noise}\n⎯⎯⎯ Failed Suites 2 ⎯⎯⎯\nx`)).toBe('⎯⎯⎯ Failed Suites 2 ⎯⎯⎯\nx');
+    expect(failureOutput(`${noise}\n⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯\nx`)).toBe('⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯\nx');
+    expect(failureOutput(`${noise}\nSummary of all failing tests\nFAIL src/a.test.ts`)).toBe('Summary of all failing tests\nFAIL src/a.test.ts');
+    expect(failureOutput('src/a.ts(1,1): error TS2322: nope')).toBe('src/a.ts(1,1): error TS2322: nope');
+    // A test name that says "Failed Tests" is not the banner.
+    expect(failureOutput(' ✓ prints Failed Tests 1 when one fails')).toBe(' ✓ prints Failed Tests 1 when one fails');
+  });
+
+  it('a test timeout next to passing tests’ printed errors is load, at the gate too', () => {
+    const out = vitest('Error: Test timed out in 20000ms.');
+    expect(hasCodeFailure(out)).toBe(false);
+    expect(classifyFailure([failed(out)])).toBe('load-errors');
+    expect(classifyFailure([failed(vitest('AssertionError: expected 2 to be 3'))])).toBeUndefined();
+  });
+
+  it('a plain failure next to a passing test that printed EPERM is not load', () => {
+    expect(hasLoadSymptom(vitest('Error: the list is empty'))).toBe(false);
+    expect(classifyFailure([failed(vitest('Error: the list is empty'))])).toBeUndefined();
+  });
+
+  it('the fixer card quotes the failure report, not what passing tests printed', () => {
+    const out = `${'x'.repeat(10_000)}\n${vitest('AssertionError: expected 2 to be 3')}`;
+    const ex = failingExcerpt(out);
+    expect(ex.startsWith('⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1')).toBe(true);
+    expect(ex).toContain('FAIL  test/integration/slow.test.ts > slow > loads');
+    expect(ex).not.toContain('TypeError: boom');
+    expect(failingExcerpt(`\x1b[31m${vitest('Error: x')}\x1b[39m`)).toContain('FAIL  test/integration/slow.test.ts');
+    // Without a report: from the line before the first sign of the failure, as before.
+    expect(failingExcerpt('a\nb\nAssertionError: expected 1 to be 2\nc')).toBe('b\nAssertionError: expected 1 to be 2\nc');
   });
 });

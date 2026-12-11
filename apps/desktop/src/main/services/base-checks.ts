@@ -3,7 +3,7 @@ import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
 import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
-import { failingExcerpt, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
+import { failingExcerpt, failureOutput, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
 import { CHECK_RUN_ENV, waitForMachine } from './check-run.js';
 import { SETUP_ENV, worktreeSetup, type DefaultInstall } from './default-setup.js';
 
@@ -225,10 +225,12 @@ export function baseAnswer(r: { exitCode: number | null; timedOut: boolean; outp
   if (r.exitCode === 0) return { r: 'passing' };
   // Without node_modules every error may be the missing dependencies', a type error included.
   if (NO_NODE_MODULES.some((x) => x.test(r.output))) return { r: 'unknown', why: 'missing_tool' };
-  const deps = withoutDependencyTypeErrors(r.output);
+  // Only the failing part: what passing tests printed (an expected error in a log) says nothing.
+  const failure = failureOutput(r.output);
+  const deps = withoutDependencyTypeErrors(failure);
   const code = hasCodeFailure(deps.rest);
-  if (r.exitCode === 127 || ((deps.found || hasMissingDependency(r.output)) && !code)) return { r: 'unknown', why: 'missing_tool' };
-  if (hasLoadSymptom(r.output) && !code) return { r: 'unknown', why: 'machine' };
+  if (r.exitCode === 127 || ((deps.found || hasMissingDependency(failure)) && !code)) return { r: 'unknown', why: 'missing_tool' };
+  if (hasLoadSymptom(failure) && !code) return { r: 'unknown', why: 'machine' };
   // No setup: a failure that is not recognisably the code's may be the missing dependencies.
   if (!opts.setup && !code) return { r: 'unknown', why: 'no_setup' };
   return { r: 'failing' };

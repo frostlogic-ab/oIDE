@@ -220,7 +220,8 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
   (Priority P0 when the board has a Priority select): **Fix main: Build fails on 9f5b307**. Its body: the failing
   checks with their commands, the commit, the merges since the check last passed (`git log --first-parent`, from
   the last commit `BaseChecksService` saw it pass on), the first 4 KB of the failing part of the output (from the
-  line before the first assertion or error, colours removed, in a code fence; kept in memory only until this card
+  test runner's failure report, `Failed Tests`, when it printed one, else from the line before the first
+  assertion or error; colours removed, in a code fence; kept in memory only until this card
   takes it), and acceptance criteria "Build passes on `main`" and "No other declared check breaks". Checks oIDE
   could not run on main (the machine, the setup) start no fixer.
 - **Approved by the setting**, not by a move: the card panel says "Approved by setting: Fix main on its own". The
