@@ -107,6 +107,16 @@ describe('OideMcpServer', () => {
     expect(await raw(port, '/mcp/agent-1', ok)).toBe(404);
   });
 
+  it('never times out an idle connection: a stalled main process would reset a call already waiting on it', async () => {
+    const { reg } = await setup();
+    const res = await fetch(reg.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) });
+    await res.text();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('connection')).toBe('keep-alive');
+    // Node announces its idle timeout here (`timeout=5` by default), and nothing when there is none.
+    expect(res.headers.get('keep-alive')).toBeNull();
+  });
+
   it('unregisterAgent deletes the whole <app-data>/agents/<id>/ folder (m5)', async () => {
     const { server, reg } = await setup();
     const dir = join(reg.mcpConfigPath, '..');

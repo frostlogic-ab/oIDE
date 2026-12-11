@@ -679,6 +679,10 @@ export class OideMcpServer {
   async start(): Promise<{ port: number }> {
     if (this.http) return { port: this.port };
     const http = createServer((req, res) => void this.handle(req, res));
+    // Never close an idle connection: Node's 5 s default loses calls. When this process stalls past it, Node runs
+    // the idle timer before it reads the socket, and resets a connection whose next request already waits there
+    // (the CLI sees ECONNRESET on a permission prompt or submit_for_review). Clients are local and close their own.
+    http.keepAliveTimeout = 0;
     await new Promise<void>((resolve, reject) => {
       http.once('error', reject);
       http.listen(this.opts.port ?? 0, '127.0.0.1', () => resolve());
