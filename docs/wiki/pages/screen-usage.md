@@ -47,6 +47,9 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 | **Rounds on failures not caused by the branch** | Check failures main had too, which the gate kept from the agent (`base-failing`), and check-failure rounds the agent answered with no change ([not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison)). Shown per week and per project. Absent when there were none. | `not_branch` events |
 | **Hit their budget** | Cards (agents) that went over their [budget per card](autopilot.md#budget-per-card) in the range and were paused, each counted once. Shown only when there is one. | `budget_hit` |
 | **Tokens per merged change** | Median tokens of each merged agent, subagents included, as `usage_samples` had them at the merge (stored on the `merged` event, so the 90-day sample retention does not lose it). | `merged` value |
+| **Submit to checks done** | Median and 90th percentile from each submit to the end of the gate's checks run that answered it (alone or in a gate batch): how long work waits before its reviewer can start. Shown per project too, next to its landing time. | `submitted` → `checks_done` |
+| **Check runs per submission** | Gate batches ([verification › Gate batches](verification.md#gate-batches)) that ended in the range: every check run they cost (the hunt for a culprit included, and one run alone per member of a batch that fell back) over the submissions they checked. Below 1.0, batching saved runs. A cancelled batch counts its runs but not its members (they are batched again). Per week and per project. | `gate_batch` `{ size, runs }` |
+| **Gate batches that failed** | Of the gate batches that answered in the range (not cancelled, not fallen back): how many failed (culprit found, main failing too, or failing only together). Per week and per project. | `gate_batch` `outcome` |
 | **Verified to merged** | Per project whose work the landing queue merged in the range: median and 90th percentile from the agent's first Verified to its merge (and push), and where that time went ([below](#verified-to-merged)). Absent without queue landings. | `merged` with a `landing` |
 
 Charts: **Lead time per week** (median of that week's merges), **First-pass yield per week** and, when
@@ -54,9 +57,11 @@ the range had any, **Flaky checks per week** (a week with no gate end and no fla
 **Rounds on failures not caused by the branch per week** (the same "No data" rule), and **Setup time per week**:
 the time agents spent in their worktree setup that week (the sum of its `setup` events; `UsageFlowWeek.setup` also
 keeps how many ran and their median; a week without one is "No data"; [agent-supervisor › Setup](agent-supervisor.md#lifecycle-and-queue)),
+and, when the range had gate batches, **Check runs per submission per week** and **Gate batches that failed per week**
+(a week without a batch, or without one that answered, is "No data"; `UsageFlowWeek.gateBatches`),
 weeks starting Monday (the first one on the range's first day), drawn when the range has two or more
 weeks and one has data. **By project** lists merges, median lead time and yield per project (and flaky
-checks and rounds not the branch's, when the range had any) when more than one project has flow; a removed project folds into one row.
+checks, rounds not the branch's, submit to checks done and gate batches ("0.6 runs each · 1 of 4 failed"), when the range had any) when more than one project has flow; a removed project folds into one row.
 
 **What produced the gates.** Gate ends record the oIDE version that ran them and the checks list they used
 ([verification](verification.md#what-produced-the-verdict-producedby)). **By oIDE version** lists gated
@@ -72,7 +77,8 @@ route; the version list always offers every version in the range.
 The part of the lead time the landing queue owns ([verification](verification.md#landing-time)). One row per
 project with queue landings in the range: "median 18m · 90th percentile 42m · 12 landings", a bar split by
 state, each state with its mean per landing under it, and a line such as "Mostly checks: 14m of 18m on average
-· 1.2 check runs each · Queue held: main has local changes 2m". The states, in bar order (a state nobody was in
+· 1.2 check runs each · Queue held: main has local changes 2m · Submit to checks done: median 12m" (the last part from
+the project's `checkedMs`, when it has one). The states, in bar order (a state nobody was in
 is left out): **Behind others** (`waiting`), **Queue held** (`holding`, by reason, Pause included), **Merging
 main in** (`updating`), **Checks** (`checking`), **Merging**, **Pushing**, **Fixes and retries** (`out`: back
 with the agent after failed checks or conflicts, or waiting to be tried again). The median and the 90th

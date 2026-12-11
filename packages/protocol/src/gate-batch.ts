@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { ChecksRun } from './agent.js';
 
 /**
@@ -6,6 +7,19 @@ import type { ChecksRun } from './agent.js';
  */
 
 type BatchRun = Pick<ChecksRun, 'state' | 'checks' | 'waiting' | 'waitingUntil' | 'batch' | 'together' | 'failedBatch' | 'environment'>;
+
+/**
+ * How a finished gate batch ended, once its hunt for the member that broke it is over (telemetry `gate_batch`, the
+ * `gate_batch` flow event): `passed` together; failed, and the hunt pinned it on a member (`culprit_found`); every check
+ * that failed fails on what the work lands on too (`base_failing`); failed, and its members pass on their own and fail only
+ * together (`together_only`); no answer, too few to stack or a hunt that ended without one, so its members ran alone
+ * (`fell_back`); stopped by a member that changed, worked again or was cancelled, or by a quit (`cancelled`).
+ */
+export const GATE_BATCH_ENDS = ['passed', 'culprit_found', 'base_failing', 'together_only', 'fell_back', 'cancelled'] as const;
+export const GateBatchEnd = z.enum(GATE_BATCH_ENDS);
+export type GateBatchEnd = z.infer<typeof GateBatchEnd>;
+/** The ends that are a failed batch: its checks failed together. */
+export const GATE_BATCH_FAILED: readonly GateBatchEnd[] = ['culprit_found', 'base_failing', 'together_only'];
 
 const others = (n: number) => `${n} ${n === 1 ? 'other' : 'others'}`;
 

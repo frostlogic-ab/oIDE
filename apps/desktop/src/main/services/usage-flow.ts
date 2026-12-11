@@ -1,10 +1,11 @@
-import { landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowLanding, type FlowLandings, type FlowNumbers, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
+import { GATE_BATCH_FAILED, landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowGateBatch, type FlowGateBatches, type FlowLanding, type FlowLandings, type FlowNumbers, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
 import type { FlowEvent } from '@oide/store';
 
 /**
  * The Flow numbers of the Usage screen and the board header, from `flow_events` (FlowRepo): lead time,
- * working and waiting time, first-pass yield, fix rounds, outcome, tokens per merged change, and per project
- * how long Verified work took to land through the merge queue. Pure:
+ * working and waiting time, first-pass yield, fix rounds, outcome, tokens per merged change, submit → checks done,
+ * what gate batches cost (check runs per submission, how often they failed), and per project how long Verified work
+ * took to land through the merge queue. Pure:
  * the store is read by `usage-stats.ts`. Local only; nothing here is ever sent (wiki screen-usage.md).
  */
 
@@ -38,6 +39,10 @@ interface Trail {
   budgetHits: number[];
   /** Its worktree setups (`setup`): when each ended, and how long it took. */
   setups: Array<{ at: number; ms: number }>;
+  /** Its gate checks runs that answered (`checks_done`): when, and how long since the submit before it. */
+  checked: Array<{ at: number; ms: number }>;
+  /** Gate batches it was the first member of (`gate_batch`). */
+  batches: Array<FlowGateBatch & { at: number }>;
   boards: Set<string>;
 }
 
@@ -52,8 +57,10 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], checked: [], batches: [], boards: new Set() };
     let readyAt: number | undefined;
+    /** The last submit no gate checks run answered yet. */
+    let submitAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
         case 'started':
@@ -68,6 +75,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           break;
         case 'submitted':
           readyAt = e.at;
+          submitAt = e.at;
           if (t.mergedAt === undefined) t.lastSubmitAt = e.at;
           break;
         case 'gate_verified':
@@ -106,6 +114,14 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'setup':
           t.setups.push({ at: e.at, ms: e.value ?? 0 });
           break;
+        case 'checks_done':
+          // A run after its answer (a rerun by hand on the same submission) is not the submit's wait.
+          if (submitAt !== undefined && e.at >= submitAt) t.checked.push({ at: e.at, ms: e.at - submitAt });
+          submitAt = undefined;
+          break;
+        case 'gate_batch':
+          if (e.gateBatch) t.batches.push({ ...e.gateBatch, at: e.at });
+          break;
         case 'pr_opened':
           break;
       }
@@ -125,6 +141,18 @@ function spread(values: number[]): { median: number; p90: number; n: number } | 
   const s = [...values].sort((a, b) => a - b);
   return { median: rank(s, 0.5), p90: rank(s, 0.9), n: s.length };
 }
+
+/** Gate batches summed: runs per submission counts the runs of every batch, and the submissions of those not cancelled (their members are batched again). */
+function addBatch(n: FlowGateBatches, b: FlowGateBatch): void {
+  n.batches++;
+  n.runs += b.runs;
+  if (b.outcome !== 'cancelled') n.submissions += b.size;
+  if (b.outcome === 'cancelled' || b.outcome === 'fell_back') return;
+  n.answered++;
+  if (GATE_BATCH_FAILED.includes(b.outcome)) n.failed++;
+}
+
+const noBatches = (): FlowGateBatches => ({ batches: 0, submissions: 0, runs: 0, answered: 0, failed: 0 });
 
 /** Lead time of a merged trail: from the person's approval, or (without a card) from its start. */
 function leadOf(t: Trail): { ms: number; fromApproval: boolean } | undefined {
@@ -150,7 +178,11 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   let flaky = 0;
   let notBranch = 0;
   let budgetHits = 0;
+  const checked: number[] = [];
+  const batches = noBatches();
   for (const t of list) {
+    for (const c of t.checked) if (inRange(c.at)) checked.push(c.ms);
+    for (const b of t.batches) if (inRange(b.at)) addBatch(batches, b);
     if (t.budgetHits.some(inRange)) budgetHits++;
     if (inRange(t.startedAt)) {
       if (t.mergedAt !== undefined) outcome.merged++;
@@ -182,6 +214,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   const workingSpread = spread(working);
   const waitingSpread = spread(waiting);
   const tokenSpread = spread(tokens);
+  const checkedSpread = spread(checked);
   return {
     outcome,
     shipped,
@@ -195,6 +228,8 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     ...(tokenSpread ? { tokensPerMerge: { median: tokenSpread.median, n: tokenSpread.n } } : {}),
     ...(flaky ? { flaky } : {}),
     ...(notBranch ? { notBranch } : {}),
+    ...(checkedSpread ? { checkedMs: checkedSpread } : {}),
+    ...(batches.batches ? { gateBatches: batches } : {}),
   };
 }
 
@@ -214,7 +249,7 @@ export function landingNumbers(list: readonly Trail[], since: number, until: num
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
-  return n.shipped > 0 || n.gated > 0 || !!n.flaky || !!n.notBranch || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
+  return n.shipped > 0 || n.gated > 0 || !!n.gateBatches || !!n.checkedMs || !!n.flaky || !!n.notBranch || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
 }
 
 /** `YYYY-MM-DD` of a local day number. */
@@ -287,7 +322,7 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
   const starts: number[] = [];
   for (let d = sinceDay; d <= today; d++) if (d === sinceDay || weekOf(d) === d) starts.push(d);
   const index = new Map(starts.map((d, i) => [d, i]));
-  const weeks = starts.map(() => ({ leads: [] as number[], setups: [] as number[], merged: 0, gated: 0, firstPass: 0, flaky: 0, notBranch: 0 }));
+  const weeks = starts.map(() => ({ leads: [] as number[], setups: [] as number[], merged: 0, gated: 0, firstPass: 0, flaky: 0, notBranch: 0, batches: noBatches() }));
   const at = (ts: number) => {
     const d = dayOf(ts);
     if (d < sinceDay || d > today) return undefined;
@@ -320,6 +355,10 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
       const w = at(x.at);
       if (w) w.setups.push(x.ms);
     }
+    for (const b of t.batches) {
+      const w = at(b.at);
+      if (w) addBatch(w.batches, b);
+    }
   }
   return starts.map((d, i) => {
     const w = weeks[i]!;
@@ -334,6 +373,7 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
       ...(w.flaky ? { flaky: w.flaky } : {}),
       ...(w.notBranch ? { notBranch: w.notBranch } : {}),
       ...(setup ? { setup: { n: setup.n, medianMs: setup.median, totalMs: w.setups.reduce((a, b) => a + b, 0) } } : {}),
+      ...(w.batches.batches ? { gateBatches: w.batches } : {}),
     };
   });
 }

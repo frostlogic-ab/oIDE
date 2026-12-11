@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { Git, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -1407,7 +1407,7 @@ export class AgentsService {
    * titles, goals or paths). Only branch work counts: reviewers and artifact agents are left out.
    * Local only: no telemetry event carries any of it. Never throws.
    */
-  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string; oideVersion?: string; checksList?: string } = {}, opts: { once?: boolean } = {}): void {
+  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string; oideVersion?: string; checksList?: string; gateBatch?: FlowGateBatch } = {}, opts: { once?: boolean } = {}): void {
     try {
       const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
       if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder' || spec.workIn === 'project-folder') return;
@@ -1424,6 +1424,7 @@ export class AgentsService {
           ...(extra.cardId ? { cardId: extra.cardId } : {}),
           ...(extra.oideVersion ? { oideVersion: extra.oideVersion } : {}),
           ...(extra.checksList ? { checksList: extra.checksList } : {}),
+          ...(extra.gateBatch ? { gateBatch: extra.gateBatch } : {}),
         },
         opts,
       );

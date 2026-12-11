@@ -7,7 +7,7 @@ import { openStore } from '@oide/store';
 import { gateBatchResult, gateBatchStepText, type AgentSummary, type ProjectCheck, type Settings, type UserMessage } from '@oide/protocol';
 import { BaseChecksService } from './base-checks.js';
 import { checksHash, ChecksService } from './checks.js';
-import { GateBatchService, type GateBatchOutcome } from './gate-batch.js';
+import { GateBatchService, type GateBatchEnded } from './gate-batch.js';
 import { GitService } from './git.js';
 import { HumanPathsService } from './human-paths.js';
 import { LandingChecksService } from './landing-checks.js';
@@ -116,7 +116,10 @@ async function setup(opts: Opts = {}) {
   const comments: Array<{ id: string; text: string }> = [];
   /** For each `check-failure` sent: how many submissions the run it was built from had on its tree. */
   const sentFrom: number[] = [];
-  const batchEnds: Array<{ outcome: GateBatchOutcome; size: number }> = [];
+  const batchEnds: Array<Pick<GateBatchEnded, 'outcome' | 'size' | 'runs'>> = [];
+  const batchEnded: GateBatchEnded[] = [];
+  /** Gate runs that answered (`checks_done` flow events), by agent. */
+  const checksDone: string[] = [];
   let hold: { until: Promise<void>; when: (where: string, files: string[]) => boolean } | undefined;
 
   const update = (id: string, patch: Partial<AgentSummary>) => {
@@ -222,7 +225,10 @@ async function setup(opts: Opts = {}) {
     },
     changedFiles: (id) => git.changedFilesOf(id),
     comment: (id, text) => void comments.push({ id, text }),
-    track: (e) => void batchEnds.push({ outcome: e.outcome, size: e.size }),
+    ended: (e) => {
+      batchEnded.push(e);
+      batchEnds.push({ outcome: e.outcome, size: e.size, runs: e.runs });
+    },
     followMs: 100,
   });
   const checks: ChecksService = new ChecksService({
@@ -241,6 +247,7 @@ async function setup(opts: Opts = {}) {
         verification.noteSummary(live.get(id)!);
       },
     },
+    onGateChecksDone: (id) => void checksDone.push(id),
     runCommand: fakeCheck as never,
     mainFile: async () => undefined,
     defaultInstall: async () => undefined,
@@ -366,7 +373,7 @@ async function setup(opts: Opts = {}) {
     store.close();
   };
   disposers.push(dispose);
-  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runAtReview, cancelled, pass, runs, batchEnds, kv, submit, commit, busy, holdBatch, holdRuns, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
+  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runAtReview, cancelled, pass, runs, batchEnds, batchEnded, checksDone, kv, submit, commit, busy, holdBatch, holdRuns, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
 }
 
 type T = Awaited<ReturnType<typeof setup>>;
@@ -386,7 +393,12 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(treesOf(t.batchRuns())).toEqual([['a1', 'a2', 'a3']]);
     expect(t.ownRuns()).toEqual([]);
     for (const r of t.batchRuns()) expect(resolve(r.cwd)).toBe(resolve(t.root, 'user-data', 'gate-batches', 'p1'));
-    expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 3 }]);
+    expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 3, runs: 1 }]);
+    // Usage › Flow: on the first member, and the batch's members had waited for the slot.
+    expect(t.batchEnded[0]).toMatchObject({ projectId: 'p1', agentId: 'a1' });
+    expect(t.batchEnded[0]!.heldMs).toBeGreaterThan(0);
+    // Each member's checks are done once (submit → checks done).
+    expect([...t.checksDone].sort()).toEqual(['a1', 'a2', 'a3']);
     // Each member's run carries the batch's rows, the batch, its own fingerprint and the batch's output.
     const runs = ['a1', 'a2', 'a3'].map((id) => t.live.get(id)!.checksRun!);
     expect(new Set(runs.map((r) => r.batch?.id)).size).toBe(1);
@@ -425,7 +437,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await verified(t, ['a1', 'a3']);
     await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
     expect(treesOf(t.batchRuns())).toEqual([['a1', 'a2', 'a3']]);
-    expect(t.batchEnds).toEqual([{ outcome: 'failed', size: 3 }]);
+    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 3, runs: 0 }]), WAIT);
     // Every member ran on its own worktree afterwards (both checks: a failed batch knows each check that failed).
     expect(t.batchRuns()).toHaveLength(2);
     expect(t.ownRuns().map((r) => r.where).filter((w, i, a) => a.indexOf(w) === i).sort()).toEqual(['a1', 'a2', 'a3']);
@@ -508,7 +520,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     // The fixer went first and alone; a3 (.oide) was left out; a2 conflicted with a1: too few, so everyone ran alone.
     expect(t.ownRuns()[0]!.where).toBe('a4');
     expect(t.batchRuns()).toEqual([]);
-    expect(t.batchEnds).toEqual([{ outcome: 'too_few', size: 3 }]);
+    expect(t.batchEnds).toEqual([{ outcome: 'fell_back', size: 3, runs: 3 }]);
     expect(new Set(t.ownRuns().map((r) => r.where))).toEqual(new Set(['a1', 'a2', 'a3', 'a4']));
 
     const release2 = await t2.busy();
@@ -519,7 +531,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await verified(t2, ['a1', 'a2']);
     await vi.waitFor(() => expect(t2.ownRuns().map((r) => r.where)).toContain('a2'), WAIT);
     expect(t2.batchRuns()).toEqual([]);
-    expect(t2.batchEnds).toEqual([{ outcome: 'too_few', size: 2 }]);
+    expect(t2.batchEnds).toEqual([{ outcome: 'fell_back', size: 2, runs: 2 }]);
   });
 
   it('a member whose worktree changes while the batch runs stops it; the others are batched again without it', async () => {
@@ -534,9 +546,9 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.live.get('a1')!.checksRun).toMatchObject({ state: 'running', together: ['a1', 'a2', 'a3'] });
     writeFileSync(join(t.live.get('a2')!.worktreePath!, 'later.txt'), 'a person edited this\n');
     t.gateBatches.noteWorktreeChanged(t.live.get('a2')!.worktreePath!);
-    await vi.waitFor(() => expect(t.batchEnds[0]).toEqual({ outcome: 'stopped', size: 3 }), WAIT);
+    await vi.waitFor(() => expect(t.batchEnds[0]).toEqual({ outcome: 'cancelled', size: 3, runs: 1 }), WAIT);
     go();
-    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'passed', size: 2 }), WAIT);
+    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'passed', size: 2, runs: 1 }), WAIT);
     await verified(t, ['a1', 'a3']);
     const trees = t.batchRuns().map((r) => r.files);
     expect(trees[0]).toEqual(['a1', 'a2', 'a3']);
@@ -581,7 +593,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await vi.waitFor(() => expect(t.state('a2')).toBe('reviewing'), WAIT);
     t.pass('a2');
     await verified(t, ['a1', 'a2']);
-    expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 2 }]);
+    expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 2, runs: 1 }]);
     expect(t.reviews).toHaveLength(2);
     expect(t.checks.waits('a1')).toBe(false);
   });
@@ -673,7 +685,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
       ]);
       // The batch still runs the whole list, fast checks included.
       expect(t.batchRuns().map((r) => r.command)).toEqual(['pnpm lint', 'pnpm test']);
-      expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 2 }]);
+      expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 2, runs: 1 }]);
       // The members show the rows that passed alone and the batch's rows apart.
       for (const id of ['a1', 'a3']) {
         const r = t.live.get(id)!.checksRun!;
@@ -691,7 +703,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
       for (const id of ['a1', 'a2']) t.submit(id);
       await t.queued(2);
       release();
-      await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'failed', size: 2 }]), WAIT);
+      await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'together_only', size: 2, runs: 0 }]), WAIT);
       expect(lintRuns(t.batchRuns()).map((r) => r.files)).toEqual([['a1', 'a2']]);
       // Nothing reached a builder from the batch: each runs the whole list alone next, as after any failed batch.
       await verified(t, ['a1', 'a2']);
@@ -789,6 +801,9 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.comments).toEqual([]);
     // The failed half is the same failure as the batch: the planner's rate counts it once.
     expect(t.gateBatches.history('p1').map((o) => [o.size, o.failed])).toEqual([[4, true], [2, false], [1, true], [1, false]]);
+    // Measured once, when the hunt is over: the batch's run, the half's and two runs alone (main's is not a submission's).
+    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 4, runs: 4 }]), WAIT);
+    expect(t.batchEnded[0]).toMatchObject({ projectId: 'p1', agentId: 'a1', checkMs: expect.any(Number), heldMs: expect.any(Number) });
   });
 
   it('two culprits: each gets its own round, and the others pass', async () => {
@@ -815,7 +830,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     }
     // Autopilot's hold on main, as for any base comparison.
     expect(t.base.mainFailing('p1')).toMatchObject({ sha: target, checks: [{ id: 'test' }] });
-    expect(t.batchEnds).toEqual([{ outcome: 'main_fails', size: 3 }]);
+    expect(t.batchEnds).toEqual([{ outcome: 'base_failing', size: 3, runs: 1 }]);
     expect(t.gateBatches.history('p1')).toEqual([]);
   });
 
@@ -852,6 +867,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await verified(t, IDS);
     expect(t.sent).toEqual([]);
     expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a1:a1', 'a2:a2', 'batch:a3+a4']);
+    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'together_only', size: 4, runs: 5 }]), WAIT);
     expect(t.comments.map((c) => c.id)).toEqual(['a1', 'a2']);
     expect(t.comments[0]!.text).toMatch(/^pnpm lint and pnpm test pass for this work, but failed /);
     expect(t.comments[0]!.text).toContain('checked together with “Agent a2”.');
@@ -894,6 +910,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
     expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a1:a1', 'a2:a2', 'batch:a3+a4']);
     expect(t.sent).toHaveLength(1);
+    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 4, runs: 5 }]), WAIT);
     expectOwnFailuresOnly(t);
   });
 
@@ -911,7 +928,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     t.submit('a1');
     await vi.waitFor(() => expect(t.live.get('a1')!.checksRun?.state).toBe('queued'), WAIT);
     // The others were batched again without it, and wait for the same run on main.
-    await vi.waitFor(() => expect(t.batchEnds.filter((e) => e.outcome === 'stopped')).toEqual([{ outcome: 'stopped', size: 4 }]), WAIT);
+    await vi.waitFor(() => expect(t.batchEnds.filter((e) => e.outcome === 'cancelled')).toEqual([{ outcome: 'cancelled', size: 4, runs: 1 }]), WAIT);
     go();
     await verified(t, ['a1', 'a2', 'a4']);
     await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
@@ -937,7 +954,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     const wt = t.live.get('a2')!.worktreePath!;
     writeFileSync(join(wt, 'later.txt'), 'a person edited this\n');
     t.gateBatches.noteWorktreeChanged(wt);
-    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'stopped', size: 2 }), WAIT);
+    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'cancelled', size: 2, runs: 1 }), WAIT);
     go();
     await verified(t, ['a1', 'a2', 'a4']);
     await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);

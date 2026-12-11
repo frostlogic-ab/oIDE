@@ -1190,7 +1190,14 @@ when stacked.
     rate from them. A stopped batch, one with no answer, one only main's failure broke, and a part of a failed batch that
     fails (the batch counted already) are not outcomes.
   - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
-  - Telemetry: `gate_batch { outcome, part, size, check_ms }`, and `checks_run.fast_first` ([telemetry](telemetry.md)).
+  - **Measured** (2026-12-11): once per batch, when it is over (`GateBatchDeps.ended`): telemetry `gate_batch { outcome,
+    size, runs, check_ms, held_ms }` (outcome `passed`, `culprit_found`, `base_failing`, `together_only`, `fell_back` or
+    `cancelled`; `GATE_BATCH_ENDS`), and a `gate_batch` flow event on its first member with `{ size, runs, outcome }`.
+    `runs` counts the check runs spent on it: its own, each group's and each member's own run during the hunt (`noteRun`),
+    and one run alone per member when it falls back. A failed batch is measured when its hunt is over (a hunt dropped
+    because the checks list changed or batching was turned off ends `fell_back`; a restart loses it). Usage › Flow shows
+    check runs per submission and the share of batches that failed, per week and per project ([screen-usage](screen-usage.md#flow)).
+  - Telemetry: `gate_batch` (above), and `checks_run.fast_first` ([telemetry](telemetry.md)).
   - Tests: `gate-batch.test.ts` (real repositories, GitService, ChecksService, batch worktree, base runs, paths that need
     a person and gate; a fake check command).
 - **Fast checks first.** A batch saves most when it rarely fails, and many gate failures are cheap ones (a type error,

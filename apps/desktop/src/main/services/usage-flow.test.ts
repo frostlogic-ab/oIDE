@@ -437,3 +437,70 @@ describe('flow numbers by oIDE version and by checks list', () => {
     expect(f.checksLists).toBeUndefined();
   });
 });
+
+describe('gate batches and submit → checks done in the flow', () => {
+  const batch = (agentId: string, projectId: string, at: number, size: number, runs: number, outcome: NonNullable<FlowEvent['gateBatch']>['outcome']): FlowEvent => ({ agentId, projectId, kind: 'gate_batch', at, gateBatch: { size, runs, outcome } });
+
+  it('per week and per project: check runs per submission and how many batches failed, of those that answered', () => {
+    const events = [
+      // Last week, p1: a batch of 4 that passed in one run, and one of 3 whose culprit cost 4 runs more.
+      ...trail('a1', 'p1', now - 9 * DAY, [['started', 0], ['submitted', 1]]),
+      batch('a1', 'p1', now - 9 * DAY + 2 * H, 4, 1, 'passed'),
+      batch('a1', 'p1', now - 9 * DAY + 5 * H, 3, 5, 'culprit_found'),
+      // This week, p1: main fails what failed (one run), and a stopped batch (its members are batched again).
+      ...trail('a2', 'p1', now - 2 * DAY, [['started', 0], ['submitted', 1]]),
+      batch('a2', 'p1', now - 2 * DAY + 2 * H, 2, 1, 'base_failing'),
+      batch('a2', 'p1', now - 2 * DAY + 3 * H, 2, 1, 'cancelled'),
+      // This week, p2: no answer, so each of 2 ran alone too.
+      ...trail('a3', 'p2', now - 1 * DAY, [['started', 0], ['submitted', 1]]),
+      batch('a3', 'p2', now - 1 * DAY + 2 * H, 2, 3, 'fell_back'),
+    ];
+    const f = flow(events, '30d')!;
+    expect(f.gateBatches).toEqual({ batches: 5, submissions: 11, runs: 11, answered: 3, failed: 2 });
+    const weeks = f.weeks.filter((w) => w.gateBatches);
+    expect(weeks.map((w) => w.gateBatches)).toEqual([
+      { batches: 2, submissions: 7, runs: 6, answered: 2, failed: 1 },
+      { batches: 3, submissions: 4, runs: 5, answered: 1, failed: 1 },
+    ]);
+    expect(f.weeks.filter((w) => !w.gateBatches).every((w) => !('gateBatches' in w))).toBe(true);
+    expect(f.projects.map((p) => [p.name, p.gateBatches])).toEqual([
+      ['alpha', { batches: 4, submissions: 9, runs: 8, answered: 3, failed: 2 }],
+      ['beta', { batches: 1, submissions: 2, runs: 3, answered: 0, failed: 0 }],
+    ]);
+    // Out of a 7-day range: only this week's.
+    expect(flow(events, '7d')!.gateBatches).toEqual({ batches: 3, submissions: 4, runs: 5, answered: 1, failed: 1 });
+  });
+
+  it('submit → checks done: from each submit to the gate checks run that answered it, overall and per project', () => {
+    const events = [
+      ...trail('a1', 'p1', now - 2 * DAY, [['started', 0], ['submitted', 1], ['checks_done', 1.5], ['gate_failed', 2, 1], ['submitted', 4], ['checks_done', 5], ['gate_verified', 5.5, 1]]),
+      // A checks run with no submit before it (a rerun after the answer) is no submit's wait.
+      ...trail('a2', 'p2', now - 2 * DAY, [['started', 0], ['submitted', 1], ['checks_done', 3], ['checks_done', 4], ['gate_verified', 4.5, 0]]),
+    ];
+    const f = flow(events)!;
+    expect(f.checkedMs).toEqual({ median: H, p90: 2 * H, n: 3 });
+    expect(f.projects.map((p) => [p.name, p.checkedMs?.median])).toEqual([
+      ['alpha', 0.5 * H],
+      ['beta', 2 * H],
+    ]);
+    expect(flow(trail('a3', 'p1', now - DAY, [['started', 0], ['submitted', 1]]))!.checkedMs).toBeUndefined();
+  });
+
+  it('the store keeps a gate batch on its first member and reads it back', () => {
+    const at = new Date(2026, 11, 10, 15).getTime();
+    const s = openStore(':memory:');
+    const p = s.projects.open('/code/a', { name: 'alpha' });
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: { projectId: p.id, title: 'Fix it', goal: 'Make it green', strategy: { kind: 'single' as const, lead: { model: 'opus' } } }, status: 'ready-for-review' });
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'submitted', at: at - 3 * H });
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'checks_done', at: at - 2 * H })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'gate_batch', at: at - H, gateBatch: { size: 3, runs: 1, outcome: 'passed' } })).toBe(true);
+    expect(s.flow.forAgent('a1').map((e) => [e.kind, e.gateBatch])).toEqual([
+      ['submitted', undefined],
+      ['checks_done', undefined],
+      ['gate_batch', { size: 3, runs: 1, outcome: 'passed' }],
+    ]);
+    const stats = usageStats(s, '7d', at).flow!;
+    expect(stats.gateBatches).toEqual({ batches: 1, submissions: 3, runs: 1, answered: 1, failed: 0 });
+    expect(stats.checkedMs).toEqual({ median: H, p90: H, n: 1 });
+  });
+});

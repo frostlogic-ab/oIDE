@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GateBatchEnd } from './gate-batch.js';
 import { LOCAL_LANDING_HOLDS } from './local-landing.js';
 import { AgentProvider, ArchiveReason, BaseConflictHeldReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from './artifacts.js';
@@ -778,14 +779,16 @@ export const TELEMETRY_EVENTS = {
   gate_batch: def({
     from: 'main',
     question:
-      'When the verification gate checks several submissions together (ADR 0050), how often does the batch pass, fail, fail only where main fails too, give no answer, get stopped (a member changed or stopped) or end with too few members to stack; how many are in it, and how long does its check take? One event per batch, and one per smaller group checked to find which member broke it.',
+      'Does checking several submissions together (ADR 0050) pay off: how often does a gate batch pass, fail and have its culprit found, fail where main fails too, fail only together, fall back to everyone alone or get cancelled; how many submissions are in it, how many check runs did it cost (the hunt for a culprit included), how long from taking its slot to its last answer, and how long had its members waited before it started? One event per batch, once its hunt is over.',
     props: z.object({
-      outcome: z.enum(['passed', 'failed', 'main_fails', 'unknown', 'stopped', 'too_few']),
-      /** A batch of waiting submissions, or a part of a failed one. */
-      part: z.enum(['whole', 'part']),
+      outcome: GateBatchEnd,
       size: CountBucket,
-      /** From the batch taking its slot to its answer (stacking and waiting for the machine included), or to when it ended. */
+      /** Check runs it cost: its own, each smaller group's and each member's own run while its culprit was looked for. */
+      runs: CountBucket,
+      /** From the batch taking its slot to its last member's answer (the hunt included), or to when it ended. */
       check_ms: DurationBucket,
+      /** The longest wait of its members in the gate queue before it started (held for more submissions, or a slot). */
+      held_ms: DurationBucket,
     }),
   }),
   local_landing_time: def({

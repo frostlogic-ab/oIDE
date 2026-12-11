@@ -384,4 +384,34 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 14,
+    name: 'flow events: gate checks done and gate batches',
+    // `checks_done` (a gate's checks run ended with an answer: submit → checks done) and `gate_batch` (a gate batch
+    // ended; its `gate_batch` column holds `FlowGateBatch` as JSON), for Usage › Flow. The table is rebuilt with its
+    // rows, columns and indexes, as in version 13.
+    up: `
+CREATE TABLE flow_events_v14 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT,
+  oide_version TEXT,
+  checks_list TEXT,
+  landing TEXT,
+  gate_batch TEXT
+);
+INSERT INTO flow_events_v14 (id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing)
+  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing FROM flow_events;
+DROP TABLE flow_events;
+ALTER TABLE flow_events_v14 RENAME TO flow_events;
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
 ];

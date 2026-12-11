@@ -862,7 +862,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       if (s && git.landing?.commentOnCard) void git.landing.commentOnCard(s, text).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
     },
-    track: (e) => void ctx.telemetry?.service.track('gate_batch', { outcome: e.outcome, part: e.part, size: countBucket(e.size), check_ms: durationBucket(e.checkMs) }),
+    // Does batching pay off: telemetry (buckets only) and Usage › Flow (runs per submission, failed batches).
+    ended: (e) => {
+      void ctx.telemetry?.service.track('gate_batch', { outcome: e.outcome, size: countBucket(e.size), runs: countBucket(e.runs), check_ms: durationBucket(e.checkMs), held_ms: durationBucket(e.heldMs) });
+      if (e.size >= 2 && e.agentId) agents.noteFlow(e.agentId, 'gate_batch', { gateBatch: { size: Math.min(1000, e.size), runs: Math.min(10_000, e.runs), outcome: e.outcome } });
+    },
     log: ctx.log,
   });
   const checks = new ChecksService({
@@ -877,6 +881,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => ctx.telemetry?.service.track('checks_run', props),
     // Usage › Flow: flaky checks per week, so a project sees its suite getting worse.
     onFlaky: (id, count) => agents.noteFlow(id, 'checks_flaky', { value: count }),
+    // Usage › Flow: submit → the gate's checks done, next to the landing time.
+    onGateChecksDone: (id) => agents.noteFlow(id, 'checks_done'),
     // The list changed while runs wait: one notice per project to accept it, and working builders get the new list.
     onAcceptNeeded: (projectId, id) => late.verification?.checksWaitForAccept(projectId, id),
     tellBuilder: (id, list) => void agents.supervisor.sendOrHold(id, { kind: 'oide-notice', notice: 'checks', checks: list.slice(0, 20).map((c) => ({ name: c.name.slice(0, 100), command: c.command.slice(0, 1000) })) }),
