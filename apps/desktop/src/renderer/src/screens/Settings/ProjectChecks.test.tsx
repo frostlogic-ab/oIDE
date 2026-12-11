@@ -128,9 +128,23 @@ describe('Settings › Agents › checks on submit', () => {
     expect(screen.getByText(/Then the work is handed to you/)).toBeTruthy();
     fireEvent.change(rounds, { target: { value: '1' } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { maxRounds: 1 } } } }));
-    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {} });
+    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {}, reviewWhileChecking: false });
     rerender(<AgentsSection settings={useSettings.getState().settings!} />);
     expect(screen.getByText('round')).toBeTruthy();
+  });
+
+  it('"Review while the checks wait" is off by default, needs the checks and the reviewer, and saves as a patch', async () => {
+    const { invoke } = await setupMockApp();
+    await useSettings.getState().load();
+    const { rerender } = render(<AgentsSection settings={useSettings.getState().settings!} />);
+    const toggle = () => screen.getByRole('switch', { name: 'Review while the checks wait' }) as HTMLButtonElement;
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    expect(toggle().disabled).toBe(true);
+    await useSettings.getState().update({ agents: { verification: { reviewer: true } } });
+    rerender(<AgentsSection settings={useSettings.getState().settings!} />);
+    expect(toggle().disabled).toBe(false);
+    fireEvent.click(toggle());
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { reviewWhileChecking: true } } } }));
   });
 
   it('"Rerun a failed check once" is on by default, saves as a patch, and is off-limits while checks are off', async () => {

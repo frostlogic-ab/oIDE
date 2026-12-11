@@ -381,3 +381,18 @@ rebase or merge main in before comparing (changes the builder's branch without a
   moves it is merged in and checked again like other Gate failed work that was not the branch's; the base
   comparison on the new base then says `base-failing` again or hands real failures back. A no-change answer
   that hands over carries `mainRetry` (cause `no-change`) the same way.
+
+## Amendment (2026-12-11): the reviewer may start while the checks wait (opt-in)
+The reviewer starts only after the checks pass, so time to Verified is checks plus review. With gate batches
+([ADR 0050](0050-gate-batches-check-several-submissions-together-on-one.md)) the checks may wait longer, while a reviewer
+barely uses the local CPU. Decision: `agents.verification.reviewWhileChecking`, **off by default** (off, nothing above
+changes). On, a submission whose check run waits in the queue or runs in a batch gets its reviewer at once.
+
+- Verified still needs both. Failed checks cancel the reviewer, and only they go back to the builder; a verdict already
+  given is kept on the agent but never sent.
+- A verdict counts only for the exact content the checks passed on. Otherwise the review, or the whole pass when the
+  checked work changed, runs again; work that keeps changing is handed over.
+- Plan limits (hard rule 6) are unchanged: at a limit no reviewer starts early.
+
+Off by default because it spends tokens on work the checks may send back, and the reviewer no longer sees the measured
+checks in its first message (it is told they are still running).

@@ -15,9 +15,10 @@ export interface FeedbackDeps {
  * verification gate (ADR 0036) both go through here. Returns false when there is nothing to send.
  * Delivery comes first, so a failed delivery leaves the comments unsent.
  */
-export function sendReviewFeedback(deps: FeedbackDeps, agentId: string, note?: string, opts: { onlyReviewer?: boolean } = {}): boolean {
+export function sendReviewFeedback(deps: FeedbackDeps, agentId: string, note?: string, opts: { onlyReviewer?: boolean; since?: number } = {}): boolean {
   // The gate sends a reviewer's findings only: comments a person is still drafting stay theirs to send.
-  const pending = deps.review.comments(agentId).filter((c) => !c.sent && (!opts.onlyReviewer || c.author === 'reviewer'));
+  // `since`: not the findings of an earlier verdict that did not count (`reviewWhileChecking`); they stay unsent.
+  const pending = deps.review.comments(agentId).filter((c) => !c.sent && (!opts.onlyReviewer || c.author === 'reviewer') && (opts.since === undefined || c.createdAt >= opts.since));
   const verdict = deps.verdict?.(agentId);
   const unmet = verdict && !verdict.criteriaSent ? unmetCriteria(verdict) : [];
   const design = verdict && !verdict.designSent ? designMismatch(verdict) : [];

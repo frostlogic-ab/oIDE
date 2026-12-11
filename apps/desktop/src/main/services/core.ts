@@ -1628,19 +1628,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         const list = checks.ranList(id);
         return list && checksPlan(list).list;
       },
+      waits: (id) => checks.waits(id),
     },
     reviewer: {
       whyNot: (id) => reviewer.whyNot(id),
-      start: (id, trigger) => reviewer.start(id, trigger),
+      start: (id, trigger, opts) => reviewer.start(id, trigger, opts),
       cancel: (id) => reviewer.cancel(id),
       onEnded: (fn) => reviewer.onEnded(fn),
+      reviewedWork: (id, fingerprint) => git.reviewedTree(id, fingerprint),
     },
     // Every verdict records the oIDE version that ran the gate and the reviewer CLI's detected version.
     producedBy: {
       oideVersion: appVersionValue(ctx.appVersion),
       cliVersion: (provider) => shortCliVersion((provider === 'antigravity' ? agy : provider === 'codex' ? codex : cli).current().version),
     },
-    sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review, verdict: (agentId) => agents.supervisor.get(agentId)?.reviewVerdict, setVerdict: (agentId, v) => agents.supervisor.setReviewVerdict(agentId, v) }, id, note, { onlyReviewer: true }),
+    sendFeedback: (id, note, opts) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review, verdict: (agentId) => agents.supervisor.get(agentId)?.reviewVerdict, setVerdict: (agentId, v) => agents.supervisor.setReviewVerdict(agentId, v) }, id, note, { onlyReviewer: true, ...opts }),
     // The worktree's content (tracked edits and untracked files; a commit of the same content keeps it).
     fingerprint: async (id) => {
       const wt = agents.supervisor.get(id)?.worktreePath;

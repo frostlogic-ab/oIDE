@@ -403,6 +403,20 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
       <Row
+        title="Review while the checks wait"
+        desc="When a submission's checks wait in the queue or run together with others, the reviewer starts right away instead of after them. Work gets to Verified sooner, but some of your plan goes to reviewing work the checks then send back."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.verification.reviewWhileChecking}
+            disabled={!a.verification.checks || !a.verification.reviewer}
+            onChange={(on) => void savePatch({ agents: { verification: { reviewWhileChecking: on } } })}
+          />
+        )}
+      </Row>
+      <Row
         title="Reviewer"
         desc="Which agent CLI gives the independent review (Review › Request a review, and the reviewer above). When the chosen CLI is not found, signed out or out of quota, the CLI that did the work reviews it, and the verdict says why. A reviewer reads your code with that CLI's vendor."
       >
