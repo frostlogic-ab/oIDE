@@ -263,6 +263,14 @@ export type LandingMode = z.infer<typeof LandingMode>;
 export const ReviewerCli = z.enum(['other', 'same', 'claude', 'antigravity', 'codex']);
 export type ReviewerCli = z.infer<typeof ReviewerCli>;
 
+/** The most submissions a gate batch may hold, whatever the setting says (ADR 0050). */
+export const GATE_BATCH_MAX = 10;
+/** The most submissions an `auto` gate batch holds (ADR 0050). */
+export const GATE_BATCH_AUTO_CAP = 6;
+/** How many submissions the gate may check together in one project: `auto`, or at most N (1: one at a time). */
+export const GateBatch = z.union([z.literal('auto'), z.number().int().min(1).max(GATE_BATCH_MAX)]);
+export type GateBatch = z.infer<typeof GateBatch>;
+
 /**
  * The order `other` tries the other vendors' CLIs in (the builder's own CLI is skipped). The default keeps the
  * two-vendor behaviour: Antigravity reviews a Claude Code builder, Claude Code an Antigravity or a Codex one.
@@ -411,6 +419,9 @@ export const Settings = z.object({
      * Settings › Codex › Model.
      * `rerunFailedChecks`: in a gate run, the checks that failed or timed out run once more on the same
      * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
+     * `gateBatch`, per project id (ADR 0050, `gateBatchOf`): how many submissions the gate may check together on one
+     * stacked tree. `auto` (every project not listed) lets oIDE pick up to `GATE_BATCH_AUTO_CAP` from the recent
+     * failure rate; a number 1..10 is the most it takes, still shrunk by that rate; 1 turns batching off.
      */
     verification: z
       .object({
@@ -422,8 +433,9 @@ export const Settings = z.object({
         reviewerOrder: z.array(AgentProvider).max(AgentProvider.options.length).optional(),
         reviewerAgyModel: z.string().max(200).optional(),
         rerunFailedChecks: z.boolean().default(true),
+        gateBatch: z.record(Id, GateBatch).default({}),
       })
-      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true }),
+      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {} }),
     /**
      * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. Local settings only:
      * nothing in a repository can switch any of it on.
@@ -912,6 +924,18 @@ export const LANDING_BATCH_DEFAULT = 4;
 /** How many Verified changes the merge queue checks together in one project (1: one at a time). */
 export function landingBatchOf(s: { agents: { landing: { batch?: Record<string, number> } } }, projectId: string): number {
   return Math.min(LOCAL_LANDING_BATCH_MAX, Math.max(1, s.agents.landing.batch?.[projectId] ?? LANDING_BATCH_DEFAULT));
+}
+
+/* ------------------------------------------------------------ gate batches */
+
+/** The gate batch setting of one project: `auto` unless a person chose a number on this computer. */
+export function gateBatchOf(s: { agents: { verification: { gateBatch?: Record<string, GateBatch> } } }, projectId: string): GateBatch {
+  return s.agents.verification.gateBatch?.[projectId] ?? 'auto';
+}
+
+/** The most members a gate batch may take under a setting: `GATE_BATCH_AUTO_CAP` for `auto`; 1 means no batches. */
+export function gateBatchCap(v: GateBatch): number {
+  return v === 'auto' ? GATE_BATCH_AUTO_CAP : Math.min(GATE_BATCH_MAX, Math.max(1, Math.floor(v)));
 }
 
 /**
