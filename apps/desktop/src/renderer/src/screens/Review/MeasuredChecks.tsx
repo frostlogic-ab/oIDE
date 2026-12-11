@@ -120,11 +120,9 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
       {run && (
         <>
           {run.state === 'queued' &&
-            !run.failedBatch &&
-            run.waiting !== 'batch' &&
             (run.waiting === 'accept' ? (
               <span className="text-[12.5px] text-warn leading-[1.45]">The project's checks changed: accept them above. This run then starts on its own with the new list below.</span>
-            ) : run.waiting === 'machine' ? (
+            ) : run.failedBatch || run.waiting === 'batch' ? null : run.waiting === 'machine' ? (
               <span className={NOTE}>Checks waiting for the machine: the CPU is busy, or agents are working, so oIDE runs one check run at a time. They start on their own.</span>
             ) : (
               <span className={NOTE}>Waiting for a free slot (oIDE runs checks for at most 2 agents at once).</span>

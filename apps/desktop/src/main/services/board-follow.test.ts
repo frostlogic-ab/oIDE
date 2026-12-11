@@ -686,10 +686,15 @@ describe('BoardFollowService: gate batches (ADR 0050)', () => {
     // The culprit list growing later is the same batch.
     await t.emit(s(run({ batch: batch('b2', ['a1', 'a3']), failedBatch: { ...failedBatch, culprits: ['a2', 'a9'] } })));
     expect(texts(t)).toEqual(["Checks passed with 1 other, after the batch it was in failed; the failure was Add search's"]);
-    // The next batch failed because of this one.
-    await t.emit(s(run({ checks: rows('failed'), failedBatch: { ...failedBatch, id: 'b3', culprits: ['a1'] } })));
-    expect(texts(t).at(-1)).toBe('Checks failed on this work alone, after the batch it was in failed');
-    expect(texts(t)).toHaveLength(2);
+    // The next batch failed and so did this work alone: nothing until the gate compared with main.
+    const b3 = { ...failedBatch, id: 'b3' };
+    await t.emit(s(run({ checks: rows('failed'), failedBatch: b3 })));
+    expect(texts(t)).toHaveLength(1);
+    await t.emit(s(run({ checks: rows('failed'), failedBatch: { ...b3, culprits: ['a1'], failure: 'own' } })));
+    expect(texts(t).slice(1)).toEqual(['Checks failed on this work alone, after the batch it was in failed; the failure is its own']);
+    // Main's failure is never called this work's.
+    await t.emit(s(run({ checks: rows('failed'), failedBatch: { ...failedBatch, id: 'b4', failure: 'main' } })));
+    expect(texts(t).slice(2)).toEqual(["Checks failed on this work alone, after the batch it was in failed; main fails them too, so the failure is main's"]);
   });
 
   it('a run in no batch, and one that ended before oIDE started, add nothing', async () => {

@@ -1139,8 +1139,13 @@ when stacked.
     checked, from the batcher's `onGroup` hook once it is stacked; `failedBatch { id, members, sha, culprits }` from the
     moment a batch fails, kept through the runs that look for the culprit and on the run that answers. A part of a
     failed batch that fails too keeps the first one's `failedBatch`.
-  - A run of one member alone that fails with `failedBatch` set (and not from load) pins it: that member joins
-    `culprits` on every member's run (`pinFailure`), so one that passed can name whose failure it was.
+  - A run of one member alone that fails with `failedBatch` set pins nothing by itself. The gate says whose failure it
+    is once it ran the failed checks on main (`settleFailure` → `failedBatch.failure`): `own` (a check of its own passes
+    on main and no line alarm), `main` (`base-failing`) or `unknown`. Only `own` puts the member in `culprits` on every
+    member's run, so one that passed can name whose failure it was. Until then Review says oIDE is finding out, and the
+    card gets no line.
+  - A run that gave no answer (load, a quit, or the gate had not said whose failure it was) hands its `failedBatch` to
+    the gate's next run of the same submission, which runs alone (`unansweredBatch`).
   - Shown on the [Wall tile](screen-wall.md), in [Review](screen-review.md#checks-oide-ran), in the
     [status bar](desktop-shell.md) ("Checks · 3 together · 2 waiting") and as one line per batch on each member's
     [board card](kanban-boards.md).

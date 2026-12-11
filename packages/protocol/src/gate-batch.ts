@@ -27,22 +27,23 @@ export function gateBatchStepText(run: Pick<BatchRun, 'state' | 'waiting' | 'wai
 
 /**
  * How a finished run that was part of a gate batch ended for its agent. `together`: passed with the other members.
- * `cleared`: its batch failed, and it passed since (`with` others in a smaller group, 0 when alone). `pinned`: its batch
- * failed, and so did the run of this work alone. Undefined: in no batch, not finished, or no answer (the machine).
+ * `cleared`: its batch failed, and it passed since (`with` others in a smaller group, 0 when alone). `failed`: its batch
+ * failed, and so did the run of this work alone; `whose` failure that is, the gate says once it compared with main
+ * (`pending` until then: only `own` is pinned on this work). Undefined: in no batch, not finished, or no answer (the machine).
  */
-export type GateBatchResult = { kind: 'together'; with: number } | { kind: 'cleared'; with: number; culprits: string[] } | { kind: 'pinned' };
+export type GateBatchResult = { kind: 'together'; with: number } | { kind: 'cleared'; with: number; culprits: string[] } | { kind: 'failed'; whose: 'own' | 'main' | 'unknown' | 'pending' };
 
 export function gateBatchResult(run: BatchRun | undefined, agentId: string): GateBatchResult | undefined {
   if (!run || run.state !== 'done' || run.environment || (!run.batch && !run.failedBatch)) return undefined;
   const passed = run.checks.every((c) => c.status === 'passed' || c.status === 'flaky');
-  // A batch that failed never ends a member's run: a failure here is this work's own.
-  if (!passed) return run.failedBatch && !run.batch && run.checks.some((c) => c.status === 'failed' || c.status === 'timed-out') ? { kind: 'pinned' } : undefined;
+  // A batch that failed never ends a member's run: a failure here is from a run of this work alone.
+  if (!passed) return run.failedBatch && !run.batch && run.checks.some((c) => c.status === 'failed' || c.status === 'timed-out') ? { kind: 'failed', whose: run.failedBatch.failure ?? 'pending' } : undefined;
   const size = run.batch ? run.batch.size - 1 : 0;
   if (!run.failedBatch) return { kind: 'together', with: size };
   return { kind: 'cleared', with: size, culprits: run.failedBatch.culprits.filter((id) => id !== agentId) };
 }
 
-/** "; the failure was Add search's" / "; the failures were A's and B's"; empty while no member's own run failed. */
+/** "; the failure was Add search's" / "; the failures were A's and B's"; empty while none is pinned on a member. */
 function culpritText(culprits: readonly string[], titleOf: (id: string) => string | undefined): string {
   if (!culprits.length) return '';
   const names = culprits.map((id) => `${titleOf(id)?.replace(/\s+/g, ' ').trim().slice(0, 120) || 'another agent'}'s`);
@@ -50,17 +51,23 @@ function culpritText(culprits: readonly string[], titleOf: (id: string) => strin
   return `; the failures were ${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-/** Review's line for a finished run: "Passed together with 2 others", "Passed with 1 other; the failure was Add search's", "Failed when checked on its own". */
+/** Review's line for a finished run: "Passed together with 2 others", "Passed with 1 other; the failure was Add search's", "Failed when checked on its own", "Failed when checked on its own, and main fails too". */
 export function gateBatchResultText(o: GateBatchResult, titleOf: (id: string) => string | undefined): string {
   if (o.kind === 'together') return `Passed together with ${others(o.with)}`;
-  if (o.kind === 'pinned') return 'Failed when checked on its own';
+  if (o.kind === 'failed') return `Failed when checked on its own${o.whose === 'main' ? ', and main fails too' : ''}`;
   return `${o.with ? `Passed with ${others(o.with)}` : 'Passed when checked on its own'}${culpritText(o.culprits, titleOf)}`;
 }
 
-/** The one line on each member's board card, by oIDE: "Checks passed together with 2 others". */
-export function gateBatchCardLine(o: GateBatchResult, titleOf: (id: string) => string | undefined): string {
+/**
+ * The one line on each member's board card, by oIDE: "Checks passed together with 2 others". Undefined while the gate
+ * has not said whose failure it is: a line is written once, so never a guess.
+ */
+export function gateBatchCardLine(o: GateBatchResult, titleOf: (id: string) => string | undefined): string | undefined {
   if (o.kind === 'together') return `Checks passed together with ${others(o.with)}`;
-  if (o.kind === 'pinned') return 'Checks failed on this work alone, after the batch it was in failed';
+  if (o.kind === 'failed') {
+    if (o.whose === 'pending') return undefined;
+    return `Checks failed on this work alone, after the batch it was in failed${o.whose === 'own' ? '; the failure is its own' : o.whose === 'main' ? "; main fails them too, so the failure is main's" : ''}`;
+  }
   return `${o.with ? `Checks passed with ${others(o.with)}` : 'Checks passed on this work alone'}, after the batch it was in failed${culpritText(o.culprits, titleOf)}`;
 }
 

@@ -19,7 +19,7 @@ describe('gate batch words (ADR 0050)', () => {
     for (const r of [undefined, run({ batch }), run({ state: 'queued', waiting: 'machine' }), run({ state: 'running' })]) expect(gateBatchStepText(r)).toBeUndefined();
   });
 
-  it('the result: together, cleared, pinned; a batch run that failed pins nobody', () => {
+  it('the result: together, cleared, failed and whose failure it is; a batch run that failed pins nobody', () => {
     const text = (r: ChecksRun) => {
       const o = gateBatchResult(r, 'a');
       return o && [gateBatchResultText(o, titleOf), gateBatchCardLine(o, titleOf)];
@@ -28,9 +28,15 @@ describe('gate batch words (ADR 0050)', () => {
     expect(text(run({ batch, failedBatch }))).toEqual(["Passed with 1 other; the failure was Add search's", "Checks passed with 1 other, after the batch it was in failed; the failure was Add search's"]);
     expect(text(run({ failedBatch: { ...failedBatch, culprits: [] } }))).toEqual(['Passed when checked on its own', 'Checks passed on this work alone, after the batch it was in failed']);
     expect(text(run({ failedBatch: { ...failedBatch, culprits: ['b', 'c'] } }))![0]).toBe("Passed when checked on its own; the failures were another agent's and Add search's");
-    expect(text(run({ checks: [row('failed')], failedBatch }))).toEqual(['Failed when checked on its own', 'Checks failed on this work alone, after the batch it was in failed']);
+    const failed = (failure?: 'own' | 'main' | 'unknown') => run({ checks: [row('failed')], failedBatch: { ...failedBatch, ...(failure ? { failure } : {}) } });
+    const line = 'Checks failed on this work alone, after the batch it was in failed';
+    expect(text(failed('own'))).toEqual(['Failed when checked on its own', `${line}; the failure is its own`]);
+    expect(text(failed('main'))).toEqual(['Failed when checked on its own, and main fails too', `${line}; main fails them too, so the failure is main's`]);
+    expect(text(failed('unknown'))).toEqual(['Failed when checked on its own', line]);
+    // The gate has not compared with main yet: no line for the card.
+    expect(text(failed())).toEqual(['Failed when checked on its own', undefined]);
     for (const r of [run({}), run({ checks: [row('failed')] }), run({ checks: [row('failed')], batch, failedBatch }), run({ checks: [row('failed')], failedBatch, environment: 'slow' }), run({ state: 'cancelled', batch })]) expect(text(r)).toBeUndefined();
-    for (const r of [run({ batch }), run({ batch, failedBatch }), run({ failedBatch }), run({ checks: [row('failed')], failedBatch })]) expect(isGateBatchCardLine(text(r)![1]!)).toBe(true);
+    for (const r of [run({ batch }), run({ batch, failedBatch }), run({ failedBatch }), failed('own'), failed('main'), failed('unknown')]) expect(isGateBatchCardLine(text(r)![1]!)).toBe(true);
     expect(isGateBatchCardLine('Checks did not run: merge main')).toBe(false);
     expect([gateBatchKey(run({ batch, failedBatch })), gateBatchKey(run({ batch })), gateBatchKey(run({}))]).toEqual(['b1', 'b2', undefined]);
   });

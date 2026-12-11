@@ -5,12 +5,20 @@ import { navigate } from '../../stores/router';
 
 const NOTE = 'text-[12.5px] text-ink-3 leading-[1.45]';
 
+/** What the gate found out about a failure of this work alone, after the sentence that names the run. */
+const WHOSE = {
+  own: ', and main does not fail the same way, so the failure is its own.',
+  main: ". Main fails the same checks, so the failure is main's, not this agent's.",
+  unknown: '. Whose failure it is, is not settled: see Verification.',
+  pending: '. oIDE is finding out whether main fails the same checks.',
+} as const;
+
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
 /**
  * Review › Checks oIDE ran, for a run that is part of a gate batch (ADR 0050): what is going on or how it ended for
- * this agent ("Passed together with 2 others", "Failed when checked on its own", "Passed with 1 other; the failure was
- * Add search's"), the other members as links, and the stacked commit the checks ran on. Nothing for any other run.
+ * this agent ("Passed together with 2 others", "Failed when checked on its own" and whose failure the gate found it to be,
+ * "Passed with 1 other; the failure was Add search's"), the other members as links, and the stacked commit the checks ran on. Nothing for any other run.
  */
 export function GateBatchNote({ agent, run }: { agent: AgentSummary; run: ChecksRun }) {
   const byId = useAgents((s) => s.byId);
@@ -20,16 +28,20 @@ export function GateBatchNote({ agent, run }: { agent: AgentSummary; run: Checks
   if (run.state === 'queued' && run.waiting === 'batch' && step && !run.failedBatch)
     return <span className={NOTE}>{step[0]!.toUpperCase() + step.slice(1)}, so oIDE can check them together in one run. It starts on its own.</span>;
   if (!step && !result) return null;
-  const pinned = result?.kind === 'pinned';
+  const whose = result?.kind === 'failed' ? result.whose : undefined;
   const others = (ids: readonly string[] | undefined) => (ids ?? []).filter((id) => id !== agent.id);
   const now = others(run.batch?.members ?? run.together);
   const before = others(run.failedBatch?.members);
   return (
     <div role="group" aria-label="Checked together" className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 text-[12.5px] leading-[1.45] text-ink-2" data-testid="gate-batch">
-      <span className={pinned ? 'text-bad' : result ? 'text-ink' : undefined}>
+      <span className={whose === 'own' ? 'text-bad' : result ? 'text-ink' : undefined}>
         {result ? gateBatchResultText(result, titleOf) : run.failedBatch ? 'Finding which change failed' : `Being checked ${step}`}
       </span>
-      {pinned && <span className={NOTE}>The run of {clock(run.startedAt)} below had only this agent's work on it, so the failure is its own.</span>}
+      {whose && (
+        <span className={NOTE}>
+          The run of {clock(run.startedAt)} below had only this agent's work on it{WHOSE[whose]}
+        </span>
+      )}
       {now.length > 0 && (
         <Members label={run.batch ? 'Checked with' : 'Together with'} ids={now} titleOf={titleOf}>
           {run.batch && <Commit sha={run.batch.sha} />}

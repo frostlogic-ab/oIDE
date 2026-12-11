@@ -170,7 +170,8 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 - **Checked together** (`GateBatchNote.tsx`, words in `packages/protocol/src/gate-batch.ts`): a run that was part of a
   [gate batch](verification.md#gate-batches) has a card above its rows with how it ended for this agent: "Passed together
   with 2 others"; "Failed when checked on its own" with the time of the run below, whose rows and output are this work's
-  alone; or, cleared after its batch failed, "Passed with 1 other; the failure was <title>'s" ("Passed when checked on
+  alone, and whose failure the gate found it to be: its own (red), main's ("…, and main fails too"), not settled, or
+  still being compared with main; or, cleared after its batch failed, "Passed with 1 other; the failure was <title>'s" ("Passed when checked on
   its own" when alone). Under it the other members as links to their agents ("An agent no longer on the Wall" for one
   that left) and the stacked commit, for the group that passed and for the batch that failed. While it goes on: "Being
   checked together with 2 others", "Finding which change failed", or "Waiting up to 2 min for more submissions…". Dev

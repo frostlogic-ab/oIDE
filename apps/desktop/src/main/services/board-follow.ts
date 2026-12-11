@@ -561,8 +561,11 @@ export class BoardFollowService {
     const result = gateBatchResult(run, s.id);
     const key = run && gateBatchKey(run);
     if (!result || !key || key === rec.batch || (run?.finishedAt ?? 0) < this.startedAt) return rec;
+    // No line yet: the gate has not said whose failure it is. Its answer is a new summary.
+    const line = gateBatchCardLine(result, (id) => this.deps.agent(id)?.title);
+    if (!line) return rec;
     const next = { ...rec, batch: key };
-    this.step(s.id, next, 'batch', { line: gateBatchCardLine(result, (id) => this.deps.agent(id)?.title) });
+    this.step(s.id, next, 'batch', { line });
     return next;
   }
 

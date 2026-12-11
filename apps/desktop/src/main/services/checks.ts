@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
-import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
+import { countBucket, gateBatchResult, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
@@ -47,7 +47,8 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   sends the others back to be batched again. The gate waits on the same `done` throughout and never sees a batch
  *   failure. A gate run is a `submit` run that says whether to rerun failed checks (the gate always does).
  *   What people see of it (Wall, Review, the board card) travels on the run: `waiting: 'batch'` while the slot is
- *   held, `together` while a group is checked, `failedBatch` from a batch's failure until the member's own answer.
+ *   held, `together` while a group is checked, `failedBatch` from a batch's failure until the member's own answer
+ *   (retries of that answer included). Whose failure it was is the gate's to say (`settleFailure`).
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -541,15 +542,18 @@ export class ChecksService {
     if (this.entries.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
     let resolveDone!: () => void;
     const done = new Promise<void>((r) => (resolveDone = r));
+    const gate = trigger === 'submit' && opts.rerunFailed !== undefined;
+    const failedBatch = gate ? this.unansweredBatch(agentId) : undefined;
     const entry: Entry = {
       agentId,
       projectId: plan.projectId,
       hash: plan.list.hash,
       ctrl: new AbortController(),
-      run: { state: 'queued', trigger, startedAt: this.now(), checks: pendingChecks(plan.checks) },
+      run: { state: 'queued', trigger, startedAt: this.now(), checks: pendingChecks(plan.checks), ...(failedBatch ? { failedBatch } : {}) },
       rerunFailed: opts.rerunFailed === true,
       queuedAt: this.now(),
-      gate: trigger === 'submit' && opts.rerunFailed !== undefined,
+      gate,
+      ...(failedBatch ? { alone: 'failed' } : {}),
       done,
       resolveDone,
     };
@@ -871,21 +875,39 @@ export class ChecksService {
   }
 
   /**
-   * A run of one member alone failed after its batch did: the failure is that member's. Every member's run says so,
-   * so one that passed names whose failure it was ("the failure was <title>'s").
+   * The failed batch an earlier run of this submission was in, when that run gave no answer about this work (the
+   * machine, a quit, or the gate had not said whose failure it was): the gate's retry is still looking for the culprit,
+   * on its own.
    */
-  private pinFailure(e: Entry): void {
-    const f = e.run.failedBatch;
-    if (!f || e.run.batch || e.run.environment || !e.run.checks.some((c) => c.status === 'failed' || c.status === 'timed-out')) return;
-    const add = (run: ChecksRun): ChecksRun | undefined =>
-      run.failedBatch?.id === f.id && !run.failedBatch.culprits.includes(e.agentId) ? { ...run, failedBatch: { ...run.failedBatch, culprits: [...run.failedBatch.culprits, e.agentId].slice(0, 20) } } : undefined;
-    e.run = add(e.run) ?? e.run;
+  private unansweredBatch(agentId: string): ChecksRun['failedBatch'] {
+    const a = this.o.agents.get(agentId);
+    const prev = a?.checksRun;
+    if (!prev?.failedBatch || prev.trigger !== 'submit' || prev.startedAt < (a?.review?.submittedAt ?? 0)) return undefined;
+    const result = gateBatchResult(prev, agentId);
+    return !result || (result.kind === 'failed' && result.whose === 'pending') ? prev.failedBatch : undefined;
+  }
+
+  /**
+   * The gate says whose failure the agent's last run alone showed, once it compared with main. Only its `own` is pinned
+   * on it: that member then joins `culprits` on every member's run, so one that passed names whose failure it was
+   * ("the failure was <title>'s"); any other answer takes it out again. Nothing for a run that was in no failed batch.
+   */
+  settleFailure(agentId: string, whose: 'own' | 'main' | 'unknown'): void {
+    const run = this.o.agents.get(agentId)?.checksRun;
+    const f = run?.failedBatch;
+    if (!f || this.entries.has(agentId) || gateBatchResult(run, agentId)?.kind !== 'failed') return;
+    const settle = (r: ChecksRun): ChecksRun => {
+      const others = r.failedBatch!.culprits.filter((id) => id !== agentId);
+      return { ...r, failedBatch: { ...r.failedBatch!, culprits: whose === 'own' ? [...others, agentId].slice(0, 20) : others } };
+    };
+    const mine = settle(run);
+    this.o.agents.setChecksRun(agentId, { ...mine, failedBatch: { ...mine.failedBatch!, failure: whose } });
     for (const id of f.members) {
-      if (id === e.agentId) continue;
+      if (id === agentId) continue;
       const other = this.entries.get(id);
-      const run = other?.run ?? this.o.agents.get(id)?.checksRun;
-      const next = run && add(run);
-      if (!next) continue;
+      const r = other?.run ?? this.o.agents.get(id)?.checksRun;
+      if (r?.failedBatch?.id !== f.id || r.failedBatch.culprits.includes(agentId) === (whose === 'own')) continue;
+      const next = settle(r);
       if (other) other.run = next;
       this.o.agents.setChecksRun(id, next);
     }
@@ -1169,7 +1191,6 @@ export class ChecksService {
     const { waiting: _waiting, waitingUntil: _until, together: _t, ...rest } = e.run;
     e.run = { ...rest, state: cancelled ? 'cancelled' : 'done', finishedAt: this.now(), checks };
     this.entries.delete(e.agentId);
-    if (!cancelled) this.pinFailure(e);
     if (cancelled && e.ended) this.lastEnd.set(e.agentId, e.ended);
     this.publish(e);
     const outcome = cancelled

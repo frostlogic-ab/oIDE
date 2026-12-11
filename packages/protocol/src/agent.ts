@@ -1082,8 +1082,10 @@ export const ChecksRun = z.object({
   together: z.array(z.string().max(100)).min(2).max(20).optional(),
   /**
    * This work was in a gate batch whose checks failed, and this run is (part of) finding which member broke it: the
-   * batch's members and stacked commit. `culprits`: the members whose own run failed afterwards, as far as known.
-   * With `batch` too, this work was cleared in a smaller group; without it, the run was this work's alone.
+   * batch's members and stacked commit. `culprits`: the members the gate pinned a failure on afterwards, as far as
+   * known. With `batch` too, this work was cleared in a smaller group; without it, the run was this work's alone.
+   * `failure`: this run failed alone, and whose failure the gate found it to be after running the checks on main: this
+   * work's `own`, `main`'s, or `unknown` (it could not tell). Unset while it has not decided.
    */
   failedBatch: z
     .object({
@@ -1091,6 +1093,7 @@ export const ChecksRun = z.object({
       members: z.array(z.string().max(100)).max(20),
       sha: z.string().max(64),
       culprits: z.array(z.string().max(100)).max(20).default([]),
+      failure: z.enum(['own', 'main', 'unknown']).optional(),
     })
     .optional(),
 });

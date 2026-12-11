@@ -6,7 +6,8 @@ Card "Show gate batches: Wall tile, Review, board card line and the project sett
 key). `checksRun` carries what a person needs to see: `waiting: 'batch'` with `waitingUntil`, `together`, and
 `failedBatch` with its `culprits`; the words live in `packages/protocol/src/gate-batch.ts`. The Wall tile's checks step,
 Review's "Checked together" card (members as links, stacked commit, whose failure it was), the status bar's "Checks · 3
-together · 2 waiting" and one oIDE line per batch on each member's card read it. Until the bisection card lands, "finding
+together · 2 waiting" and one oIDE line per batch on each member's card read it. A failure is pinned on a member only
+once the gate compared it with main (`settleFailure`). Until the bisection card lands, "finding
 which change failed" covers the members' runs alone after a failed batch. Pages:
 [verification](../pages/verification.md#gate-batches), [screen-wall](../pages/screen-wall.md),
 [screen-review](../pages/screen-review.md), [screen-settings](../pages/screen-settings.md),

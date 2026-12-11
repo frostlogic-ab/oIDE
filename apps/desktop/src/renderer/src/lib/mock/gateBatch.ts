@@ -48,7 +48,14 @@ export function applyGateBatchDemo(agents: Map<string, AgentSummary>, kind: stri
   for (const id of passed) put(id, { state: 'done', checks: rows('passed'), batch: { id: 'demo-passed', size: 2, members: passed, sha } });
   const members = ids.slice(2, 5);
   const failedBatch = { id: 'demo-failed', members, sha, culprits: members.slice(0, 1) };
-  put(members[0], { state: 'done', checks: rows('failed'), failedBatch }, true);
+  put(members[0], { state: 'done', checks: rows('failed'), failedBatch: { ...failedBatch, failure: 'own' } }, true);
+  // Another failed batch: main fails the same check, so nobody's work is to blame.
+  const onMain = ids[5] === undefined ? undefined : agents.get(ids[5]);
+  if (onMain) {
+    put(onMain.id, { state: 'done', checks: rows('failed'), failedBatch: { id: 'demo-main', members: [onMain.id, ...passed], sha, culprits: [], failure: 'main' } });
+    const a = agents.get(onMain.id)!;
+    agents.set(a.id, { ...a, verification: { ...a.verification!, state: 'base-failing', checks: 'base-failing', reviewer: 'pending', base: { sha: 'b'.repeat(40), failing: ['Test'] }, reason: 'Main fails Test too, so this failure is not this branch’s. Nothing went back to the agent and no round was used.' } });
+  }
   const cleared = members.slice(1);
   for (const id of cleared) put(id, { state: 'done', checks: rows('passed'), failedBatch, batch: { id: 'demo-half', size: 2, members: cleared, sha: `b${sha.slice(1)}` } });
 }
