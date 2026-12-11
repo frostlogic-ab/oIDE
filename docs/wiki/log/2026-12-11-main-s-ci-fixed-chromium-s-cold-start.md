@@ -8,5 +8,4 @@ CI on `dde0aaf` failed on two tests that its merge (tests and docs only) did not
   60 s to start and then the design its 30 s ([web-mode](../pages/web-mode.md#design-export)). With a Chromium that
   starts after 35 s, the old code fails with CI's message and the new code renders. The test is unchanged.
 - **Windows, M2 soak**: the same time-out as on `62ba6d3`, put down to the same cause, the MCP server's idle timeout
-  ([log](2026-12-10-main-s-ci-fixed-the-mcp-server-dropped.md)). That fix had not reached `main` yet; its branch is
-  merged into this one unchanged.
+  ([log](2026-12-10-main-s-ci-fixed-the-mcp-server-dropped.md)). That fix landed on `main` (`bf3ef28`) after this run.
