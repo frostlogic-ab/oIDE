@@ -262,5 +262,7 @@ export const AgentLeftovers = z.object({
   /** The folders oIDE keeps this project's worktrees in. */
   roots: z.array(z.string()),
   rows: z.array(AgentLeftover),
+  /** Ready worktrees oIDE keeps for the next agents (git-worktrees.md › Warm worktrees): not leftovers, never in `rows`. */
+  ready: z.number().int().nonnegative().optional(),
 });
 export type AgentLeftovers = z.infer<typeof AgentLeftovers>;

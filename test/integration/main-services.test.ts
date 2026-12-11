@@ -64,6 +64,8 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     h.allowOpen(repo);
     const project = (await h.call('projects.open', { path: repo }))!;
     expect(project.trusted).toBe(true);
+    // No warm worktrees (warm-worktrees.test.ts covers those): the merged agent's worktree is deleted.
+    await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [project.id]: 0 } } } } });
     expect(h.eventsOf('projects.changed').at(-1)?.map((p) => p.id)).toContain(project.id);
     expect((await h.call('projects.open', { path: join(repo) }))!.id).toBe(project.id);
     expect(await h.call('scope.set', { scope: project.id })).toBe(project.id);

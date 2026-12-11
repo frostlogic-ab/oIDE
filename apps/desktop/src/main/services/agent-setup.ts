@@ -23,6 +23,8 @@ export interface AgentSetupDeps {
 export interface AgentSetupInput {
   path: string;
   spec: Pick<AgentSpec, 'projectId' | 'workIn' | 'reviewOf'>;
+  /** `reused`: a finished agent's worktree, its dependencies still in place (worktree-pool.ts). */
+  how?: 'fresh' | 'reused';
   /** Called once, just before a command runs, with what it is (for the tile's status line). */
   onStart?: (label?: string) => void;
   onOutput?: (line: string) => void;
@@ -52,7 +54,7 @@ export async function agentSetupCommand(deps: AgentSetupDeps, input: Pick<AgentS
 export async function runAgentSetup(deps: AgentSetupDeps, input: AgentSetupInput): Promise<{ ok: boolean; output?: string }> {
   const setup = await agentSetupCommand(deps, input);
   if (!setup) return { ok: true };
-  input.onStart?.(setup.label);
+  input.onStart?.(input.how === 'reused' ? 'updating dependencies (reused worktree)' : setup.label);
   let buf = '';
   let tail = '';
   const r = await deps.run(input.path, setup.command, {
