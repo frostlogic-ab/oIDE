@@ -364,7 +364,8 @@ gate will check on its next submit:
   the project's Settings › Projects › How work lands on "Pull request" does oIDE open the PR itself once
   Verified ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
   verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`). Under the buttons, one
-  quiet line names the project's landing mode (`landingNoteText`): "Will land as a pull request" (with "once
+  quiet line names the project's landing mode (`landingNoteText`; "Landing: being checked with main and 2 others" while
+  the merge queue checks it in a [batch](verification.md#landing-batches)): "Will land as a pull request" (with "once
   Verified" before it is), "Will merge into <base> once checks pass", or "Needs a person: oIDE will not land
   it on its own."; nothing under Manual ([verification](verification.md#how-work-lands-one-choice-per-project)).
 - With Settings › Agents › "Keep waiting branches current with main" on, a branch that main no longer

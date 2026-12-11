@@ -527,3 +527,49 @@ gate verified: the commit can be made with no checkout at all.
 - A refused push no longer leaves an unpushed merge in the project folder: nothing lands, so there is nothing to
   revert.
 - Telemetry: `local_landing { outcome: checkout_followed | checkout_behind | remote_moved }`; `fast_forwarded` removed.
+
+## Amendment (2026-12-11): Batches
+
+### Context
+The queue lands one agent at a time, and each landing pays a full run of the project's checks: main is merged into the
+branch, the gate's checks run, main moves, and the next agent in line starts over. Throughput is one landing per checks
+run however many Verified changes wait. Merge queues at scale check several changes together once. Since the amendment
+of 2026-12-10 the queue builds its merge commits with git and no checkout, so a chain of them costs nothing to build.
+
+### Decision
+- **The setting.** Settings › Projects › How work lands › Merge into main › "Check up to N Verified changes together"
+  (`agents.landing.batch[projectId]`, 1 to 10, default 4). 1 is one at a time, as before. Local only, never read from
+  the repository. It needs no confirmation of its own: it changes how the checks run, not what may land.
+- **Who is in a batch.** With two or more candidates under the queue's own rules, oldest first, up to N. Never a fixer
+  of a failing main (it lands alone and first), nor work that already failed in a batch, or was left out of one, with
+  the same fingerprint. With one candidate, or a git older than 2.38, the one-at-a-time path runs unchanged.
+- **The chain.** On the landing target's tip T0, each member's pinned branch commit is merged onto the one before with
+  `git merge-tree --write-tree` and committed with `git commit-tree` (parents: the commit before, then the branch), with
+  the message and author a queue merge has. One that conflicts is left out and goes one at a time later, where its
+  conflicts reach the agent as before. No ref moves and nothing is checked out in any agent's worktree.
+- **One check, on the last commit**, in a landing worktree of oIDE's own (`<userData>/landing-checks/<projectId>`), kept
+  between batches so its dependencies stay warm. The rules of the gate's and the base's runs apply: trusted projects,
+  the accepted list from the main checkout, the machine's capacity, and load symptoms or a missing dependency are no
+  answer rather than a pass.
+- **It passes:** every member is looked at again (still its verified fingerprint and pinned commit, needs no person, its
+  card not closed) and the target must still be T0. Then the target advances once, to the last commit: one push, or one
+  fast-forward. Each member is archived with its own merge commit, record and toast, so Revert this merge works for each.
+- **It fails, or gives no answer:** nothing lands, and each member goes one at a time until its work changes. The change
+  that broke the batch is found by its own gate round; a failure that only two changes together cause shows on the
+  second one, once the first landed. The batch is not bisected.
+- **While it runs**, the members are landing: Keep branches current, PR auto-fix and conflict rounds leave them alone. A
+  member that stops being eligible, or a target that moves, stops the check at once, and the next pass builds a new
+  batch. Pause lets the check finish and advances nothing until Resume.
+
+### What Verified means for a batch
+- The project's checks passed **on the tree main ends at**. The merge commits in between are not checked one by one:
+  main's history has commits on which nobody ran the checks (a bisect may stop on one that fails).
+- Each agent's reviewer verdict stands: since the reviewer looked, only main and other Verified work came in, with no
+  conflict, as when the gate verifies again with only main merged in (ADR 0036).
+- A person's **Revert this merge** of one member builds a tree nobody checked, as it already did.
+
+### Consequences
+- N waiting changes cost one run of the checks instead of N when they work together, and N + 1 when they do not.
+- A project that merges into main keeps one more worktree on disk, with its dependencies, until it leaves that mode (or
+  the setting is 1). One left by a quit is deleted at the next start.
+- Telemetry: `local_landing_batch { outcome: landed | failed | abandoned | remote_moved, size, check_ms }`, bucketed.

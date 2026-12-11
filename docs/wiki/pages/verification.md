@@ -216,7 +216,7 @@ not the builder's fault, so the gate no longer treats it as one.
   spell with the last busy seconds, so the sampler starts a fresh window instead and the run waits one
   more look.
 - While 2 or more agents work on a turn (`BUSY_AGENTS`: status running or starting), only **one** run
-  goes at a time instead of 2.
+  goes at a time instead of 2. A [landing batch's](#landing-batches) check takes one of these slots too (`takeSlot`).
 - A run held by either waits in `queued` with `ChecksRun.waiting: 'machine'`; the Wall tile says
   "Checks waiting for the machine" (or "Checks: waiting for the machine" in the gate's steps). It is
   looked at again every 5 s and waits for the CPU at most 15 min (`MAX_MACHINE_WAIT_MS`); then only the
@@ -1451,15 +1451,16 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
 
 - **Setting.** Settings › Projects › How work lands › **Merge into main** (`agents.landing.mode[projectId] =
   'merge_main'`; [above](#how-work-lands-one-choice-per-project)), with "And push main" under it
-  (`agents.landing.localMerge[projectId].push`, on when the mode is chosen). Local only, trusted projects with
+  (`agents.landing.localMerge[projectId].push`, on when the mode is chosen) and "Check up to N Verified changes
+  together" (`agents.landing.batch[projectId]`, 1 to 10, default 4; `landingBatchOf`; [batches](#landing-batches)). Local only, trusted projects with
   declared checks only. Main asks in a native dialog the first time it is chosen for a project
   (`localmerge-confirmed:<projectId>` in `ui_state`) and every time push goes on later. Landing does not also open
   pull requests for that project (`onVerified` in core pokes the queue instead of `autoOpenPr`), and the forge's
   auto-merge does not apply there.
 - **Service.** `LocalLandingService` (`apps/desktop/src/main/services/local-landing.ts`), event-driven (agent
   summaries whose status, gate state or fingerprint moved, `onVerified`, settings, trust, a change in the
-  project folder) with a 60 s safety tick. Per project, oldest Verified first (first seen Verified), one agent at
-  a time:
+  project folder) with a 60 s safety tick. Per project, oldest Verified first (first seen Verified), several together
+  when they can be ([batches](#landing-batches)), else one agent at a time:
   0. the project declares checks and they are accepted on this computer (`hasChecks`; else the queue holds,
      `no_checks`): "checks pass" means the project's own checks pass on the merged tree, run by oIDE;
   1. who may enter: a branch agent in its own worktree, ready for review or done, no conflicts or PR fix,
@@ -1578,16 +1579,45 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   so a dirty project folder is no obstacle; conflicts refuse and change nothing. Older git or records: the revert
   in the project folder as before (clean checkout required; with push, refused while the branch has commits that are
   not pushed, so a person's own commits never go out with it). A refused push: see above.
+- <a id="landing-batches"></a>**Batches** (2026-12-11, [ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-11-batches)).
+  With two or more candidates, one run of the checks covers up to N of them. `LocalLandingService.startBatch` takes the
+  candidates oldest first: not a fixer of a failing main, not skipped or blocked, not marked `oneByOne` for this
+  fingerprint, still exactly the verified fingerprint, and nothing `mayLand` refuses (needs a person, card closed,
+  pushed elsewhere). `GitService.stackForBatch` merges each onto the one before with no checkout
+  ([git-worktrees](git-worktrees.md)); one that conflicts is left out (`oneByOne`). Fewer than two left, or git older
+  than 2.38: one at a time.
+  - **The check.** `LandingChecksService.check` (`landing-checks.ts`) runs the accepted list once on the last commit, in
+    the project's landing worktree. It takes one of the gate's slots (`ChecksService.takeSlot`, before the waiting
+    runs), waits for the CPU before each command like a base run, reruns the failing test files of a check with
+    `rerunFiles` once, and reads an exit with `baseAnswer` (a timeout, load symptoms, a missing tool or a failed setup
+    is `unknown`). It stops at the first check that does not pass. `check-run.ts` holds what the gate's, the base's and
+    these runs share.
+  - **Passed.** `GitService.landBatch`, with every member's push queue held: each is still its pinned commit with
+    nothing uncommitted, `batchChanged` finds nothing (fingerprints, `mayLand`, the settings, the target still the one
+    the chain was built on), then one push or fast-forward to the last commit. Each member gets its own merge commit,
+    archive, merge record and toast ("Merged <title> into main and pushed it (checked together with 2 others).").
+  - **Failed, or no answer.** Nothing lands; main.log names the check ("Landing batch did not pass its checks: one at a
+    time"); every member is `oneByOne` for its fingerprint and goes steps 3 and 4 on its own. So is work the queue
+    already had checked with main merged in. With push off, uncommitted changes in the way of one member do the same.
+  - **Meanwhile** `followBatch` looks again on every event: a member that changed, works again or whose card closed
+    (`noteWorktreeChanged`, `noteCardsChanged`), or a target that moved, stops the check at once and the next pass
+    builds a new batch. `inBatch` (`GitService.inLandingBatch`) keeps keep-current, PR auto-fix and conflict rounds off
+    the members. Paused: the answer is kept, and lands on Resume after the same last look.
+  - **What Verified means here.** The checks passed on the tree main ends at; the merge commits in between are not
+    checked one by one. Each reviewer verdict stands: only main and other Verified work came in, as with re-verify.
+  - In memory: a restart drops a running batch and builds it again.
 - **UI.** Status bar, next to Autopilot: "Landing · checking <title> with main · 2 waiting" (or merging main
-  into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
+  into, merging, pushing; a batch: "Landing · checking 3 together · 2 waiting", step `batch-checking` with the member
+  ids in `batch`), and the Wall tile and Review say "Landing: being checked with main and 2 others"
+  (`localLandingBatchLine`); the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts |
   blocked_uncommitted | failed | reverted | held | retried | checkout_followed | checkout_behind | remote_moved,
-  gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
+  gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round); `local_landing_batch { outcome, size, check_ms }` once per batch; and the setting keys `agents.landing.localMerge` and `agents.landing.batch` ([telemetry](telemetry.md)).
 - <a id="landing-time"></a>**Landing time.** `LandingClock` (`landing-clock.ts`) follows every agent in the queue from its first Verified
   to its merge and gives each moment to one state: `waiting` (behind other agents), `holding` (by hold reason;
   Pause and landing turned off meanwhile count as `paused`; work git refused over uncommitted files as
-  `main_dirty`), `updating`, `checking`, `merging`, `pushing`, and `out` (a fix or conflict round, or skipped
+  `main_dirty`), `updating`, `checking` (a batch's check included), `merging`, `pushing`, and `out` (a fix or conflict round, or skipped
   until it is tried again). The parts always add up to the whole. It also counts check runs: the ones the queue
   asked for, and the gate's own after a fix or after Keep branches current merged main in. `onLanded` then puts
   the breakdown on the merge's own `merged` flow event ([storage](storage.md)), shown as
