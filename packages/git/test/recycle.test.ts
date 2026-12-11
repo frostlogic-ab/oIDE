@@ -156,4 +156,32 @@ describe('WorktreeManager.recycle / adopt (warm worktrees)', () => {
     await t.wm.recycle(t.repo, a.path, { branch: a.branch });
     expect(sh(t.repo, 'branch', '--list', a.branch).trim()).toBe('');
   });
+
+  it('prepare makes a detached worktree on main that an agent takes; refresh puts it on main again and keeps ignored files', async () => {
+    const t = setup();
+    const told: Array<[string, boolean]> = [];
+    const onPath = (p: string) => void told.push([p, existsSync(p)]);
+    const opts = { projectPath: t.repo, projectId: 'p1' };
+    const [one, two] = [await t.wm.prepare(opts, onPath), await t.wm.prepare(opts, onPath)];
+    // Told before there is a folder: a quit in between leaves one the caller knows.
+    expect(told).toEqual([[one, false], [two, false]]);
+    expect(samePath(one, two)).toBe(false);
+    expect((await t.wm.list(t.repo)).find((w) => samePath(w.path, one))).toMatchObject({ detached: true, head: await t.wm.baseCommit(t.repo) });
+
+    write(one, 'node_modules/marker.txt', 'installed');
+    write(one, 'a.txt', 'changed by the setup\n');
+    write(t.repo, 'b.txt', 'b\n');
+    const tip = commitAll(t.repo, 'main moves');
+    expect(await t.wm.baseCommit(t.repo)).toBe(tip);
+    await t.wm.refresh(t.repo, one);
+    expect(sh(one, 'rev-parse', 'HEAD').trim()).toBe(tip);
+    expect(sh(one, 'status', '--porcelain').trim()).toBe('');
+    expect(existsSync(join(one, 'node_modules/marker.txt'))).toBe(true);
+    expect(await t.adopt(one, 'next')).toMatchObject({ branch: 'oide/next', baseSha: tip });
+
+    // A branch a person checked out there is theirs: never deleted by a refresh.
+    sh(two, 'switch', '-q', '-c', 'mine');
+    await expect(t.wm.refresh(t.repo, two)).rejects.toBeInstanceOf(WorktreeInUseError);
+    expect(sh(t.repo, 'branch', '--list', 'mine').trim()).not.toBe('');
+  });
 });

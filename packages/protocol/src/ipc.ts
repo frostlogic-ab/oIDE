@@ -12,6 +12,7 @@ import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
+import { ReadyWorktrees } from './ready-worktrees.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
@@ -425,6 +426,8 @@ export const Commands = {
    * cannot be deleted (live agent, open PR). Never changes anything.
    */
   'git.leftovers': cmd(z.object({ projectId: Id }), AgentLeftovers),
+  /** Warm worktrees: how many are ready for the project's next agents, and whether one is being prepared. */
+  'git.readyWorktrees': cmd(z.object({ projectId: Id }), ReadyWorktrees),
   /** Bytes on disk of one row's worktree folder (walked without following links; `capped` = stopped early). Only folders the list shows. */
   'git.leftoverSize': cmd(
     z.object({ projectId: Id, path: z.string().min(1).max(4096) }),
@@ -1389,6 +1392,8 @@ export const Events = {
   /** Progress of the running `projects.clone`. */
   'projects.cloneProgress': CloneProgress,
   'git.changed': z.object({ projectId: Id }),
+  /** A project's ready worktrees changed: one was kept, taken, deleted, or its preparation started or ended. */
+  'git.readyWorktreesChanged': ReadyWorktrees,
   /** An agent's review comments changed in main (a reviewer agent's findings arrived). */
   'review.commentsChanged': z.object({ agentId: Id }),
   'settings.changed': Settings,

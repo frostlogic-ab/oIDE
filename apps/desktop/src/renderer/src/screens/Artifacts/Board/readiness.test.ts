@@ -50,6 +50,12 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(readyCount(s)).toEqual({ ready: 10, total: 11 });
   });
 
+  it('Project says how many worktrees are ready for the next agents, or that one is being prepared', () => {
+    const detail = (ready: number, preparing: boolean) => byId(readinessStations(input({ readyWorktrees: { projectId: 'p1', ready, preparing } })), 'project').detail;
+    expect([detail(2, false), detail(1, false), detail(0, true), detail(1, true), detail(0, false)]).toEqual(['2 worktrees ready', '1 worktree ready', 'Preparing a worktree…', '1 worktree ready · Preparing a worktree…', undefined]);
+    expect(byId(readinessStations(input({ project: { trusted: false }, readyWorktrees: { projectId: 'p1', ready: 2, preparing: false } })), 'project').detail).toBeUndefined();
+  });
+
   it('an untrusted project: Trust this project…, and the stations that need trust wait for it', () => {
     const s = readinessStations(input({ project: { trusted: false } }));
     expect(byId(s, 'project')).toMatchObject({ state: 'missing', action: { label: 'Trust this project…', do: { kind: 'trust' } } });

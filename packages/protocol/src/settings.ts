@@ -355,7 +355,8 @@ export const Settings = z.object({
     /**
      * Warm worktrees (git-worktrees.md › Warm worktrees). `pool`: Settings › Projects › "Keep up to N ready
      * worktrees", per project id (`worktreePoolOf`): where a finished agent's worktree would be deleted, it is emptied
-     * and kept for the project's next agent, with its installed dependencies. 0 turns it off;
+     * and kept for the project's next agent, with its installed dependencies; oIDE also prepares some ahead for the
+     * cards Autopilot will start (pre-warming). 0 turns it off;
      * `WORKTREE_POOL_DEFAULT` for every project not listed. Local settings only: never read from `.oide/`.
      */
     worktrees: z.object({ pool: z.record(Id, z.number().int().min(0).max(WORKTREE_POOL_MAX)).default({}) }).default({ pool: {} }),

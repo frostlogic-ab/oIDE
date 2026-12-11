@@ -190,6 +190,48 @@ export class WorktreeManager {
     return this.lockedCreate(opts.projectPath, () => this.createUnlocked(opts));
   }
 
+  /**
+   * A worktree for no agent yet (warm worktrees, pre-warming): detached on the default branch, in the project's
+   * worktree folder, as `recycle` leaves one. `onPath` is told the folder before anything is made there, so a quit in
+   * the middle of it leaves a folder the caller knows.
+   */
+  prepare(opts: Pick<CreateWorktreeOptions, 'projectPath' | 'projectId' | 'location'>, onPath?: (path: string) => void): Promise<string> {
+    return this.lockedCreate(opts.projectPath, async () => {
+      const git = this.git(opts.projectPath);
+      const base = await this.resolveBase(git, 'main');
+      const sha = isSafeRef(base) ? await git.revParse(base) : undefined;
+      if (!sha) throw new Error(`Unknown base ref: ${base}`);
+      const root = this.root(opts.projectId, opts.projectPath, opts.location);
+      const registered = (await this.list(opts.projectPath)).map((w) => pathKey(w.path));
+      let path = join(root, 'ready');
+      for (let n = 2; existsSync(path) || registered.includes(pathKey(path)); n++) {
+        if (n > 999) throw new Error('Could not find a free worktree name.');
+        path = join(root, `ready-${n}`);
+      }
+      onPath?.(path);
+      await mkdir(dirname(path), { recursive: true });
+      await git.run(['worktree', 'add', '--detach', '--', path, sha], { timeoutMs: 10 * 60_000 });
+      return path;
+    });
+  }
+
+  /**
+   * Put a worktree no agent is in (`prepare`, `recycle`) on the default branch's tip again; ignored files stay. Throws
+   * as `recycle` does, and `WorktreeInUseError` when a branch is checked out there (it is someone's, and stays).
+   */
+  async refresh(projectPath: string, worktreePath: string): Promise<void> {
+    const entry = (await this.list(projectPath)).find((w) => samePath(w.path, worktreePath));
+    if (entry && !entry.main && !entry.detached) throw new WorktreeInUseError('The worktree has a branch checked out.');
+    await this.recycle(projectPath, worktreePath);
+  }
+
+  /** The commit a new agent's worktree starts from by default: the default branch's tip. */
+  async baseCommit(projectPath: string): Promise<string | undefined> {
+    const git = this.git(projectPath);
+    const base = await this.resolveBase(git, 'main');
+    return isSafeRef(base) ? git.revParse(base) : undefined;
+  }
+
   private async lockedCreate<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
     const key = pathKey(projectPath);
     const prev = this.createLocks.get(key) ?? Promise.resolve();
