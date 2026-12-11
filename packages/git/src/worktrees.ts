@@ -51,6 +51,21 @@ export interface CreateWorktreeOptions {
   avoidBranches?: readonly string[];
 }
 
+export interface AdoptWorktreeOptions extends CreateWorktreeOptions {
+  /** The recycled worktree (`recycle`) to put the new branch in. */
+  path: string;
+}
+
+/**
+ * Ignored files that never go from one agent to the next in a recycled worktree: what an agent CLI, or oIDE for it,
+ * keeps in the folder for its agent (permission rules in `.claude/settings.local.json`, local instructions, attached
+ * files). Tracked files under these paths are the project's and stay; its setup makes anything else again.
+ */
+export const AGENT_LOCAL_PATHS = ['.claude', '.codex', '.gemini', '.agents', '.oide', '.mcp.json', 'CLAUDE.local.md', 'AGENTS.override.md'] as const;
+
+/** A recycled worktree that is not as `recycle` left it: a person or a program checked a branch out in it. */
+export class WorktreeInUseError extends Error {}
+
 export interface CreatedWorktree {
   path: string;
   /** `oide/<slug>` */
@@ -171,10 +186,14 @@ export class WorktreeManager {
     return defaultBranch(this.git(projectPath));
   }
 
-  async create(opts: CreateWorktreeOptions): Promise<CreatedWorktree> {
-    const key = pathKey(opts.projectPath);
+  create(opts: CreateWorktreeOptions): Promise<CreatedWorktree> {
+    return this.lockedCreate(opts.projectPath, () => this.createUnlocked(opts));
+  }
+
+  private async lockedCreate<T>(projectPath: string, fn: () => Promise<T>): Promise<T> {
+    const key = pathKey(projectPath);
     const prev = this.createLocks.get(key) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(() => this.createUnlocked(opts));
+    const run = prev.catch(() => undefined).then(fn);
     this.createLocks.set(key, run);
     try {
       return await run;
@@ -184,6 +203,15 @@ export class WorktreeManager {
   }
 
   private async createUnlocked(opts: CreateWorktreeOptions): Promise<CreatedWorktree> {
+    const { git, root, slug, branch, baseRef, baseSha } = await this.nextBranch(opts);
+    const path = join(root, slug);
+    await mkdir(dirname(path), { recursive: true });
+    await git.run(['worktree', 'add', '-b', branch, '--', path, baseRef], { timeoutMs: 10 * 60_000 });
+    return { path, branch, slug, baseRef, baseSha };
+  }
+
+  /** The base to start from, and a free `oide/<slug>` for it (the folder of that name is free too). */
+  private async nextBranch(opts: CreateWorktreeOptions): Promise<{ git: Git; root: string; slug: string; branch: string; baseRef: string; baseSha: string }> {
     const git = this.git(opts.projectPath);
     if (!(await git.revParse('HEAD'))) throw new Error('The project has no commits yet. Make a first commit before starting an agent in a worktree.');
     const baseRef = await this.resolveBase(git, opts.base);
@@ -202,12 +230,82 @@ export class WorktreeManager {
       slug = `${base}-${n}`;
       if (n > 999) throw new Error('Could not find a free worktree name.');
     }
-    const path = join(root, slug);
-    const branch = BRANCH_PREFIX + slug;
-    await mkdir(dirname(path), { recursive: true });
     if (!isSafeRef(baseRef)) throw new Error(`Invalid base ref: ${baseRef}`);
-    await git.run(['worktree', 'add', '-b', branch, '--', path, baseRef], { timeoutMs: 10 * 60_000 });
-    return { path, branch, slug, baseRef, baseSha };
+    return { git, root, slug, branch: BRANCH_PREFIX + slug, baseRef, baseSha };
+  }
+
+  /**
+   * Empty a finished agent's worktree for the next one instead of deleting it: `git checkout --detach --force` on the
+   * default branch, `git clean -ffd` (ignored files such as `node_modules` and `.venv` stay), the agent's own ignored
+   * files (`AGENT_LOCAL_PATHS`) deleted, then its branch (`branch`: its name when the worktree is already detached).
+   *
+   * Throws when the worktree cannot be handed on: not one of this repository's, the main checkout, locked, in the
+   * middle of a rebase or bisect, or with files git was told not to look at (`skip-worktree`, `assume-unchanged`: a
+   * change in one would go to the next agent unseen). The branch goes as soon as nothing has it checked out, also when
+   * a later step fails, so the caller can fall back to `remove`.
+   */
+  async recycle(projectPath: string, worktreePath: string, opts: { branch?: string } = {}): Promise<void> {
+    const git = this.git(projectPath);
+    const entry = (await this.list(projectPath)).find((w) => samePath(w.path, worktreePath));
+    if (!entry || entry.main || entry.bare || !existsSync(entry.path)) throw new Error('Not a worktree that can be recycled.');
+    if (entry.locked) throw new Error('The worktree is locked.');
+    const wt = this.git(entry.path);
+    if (await this.midOperation(wt)) throw new Error('The worktree is in the middle of a rebase or bisect.');
+    const hidden = await wt.out(['ls-files', '-v', '-z']);
+    if (hidden.split('\0').some((l) => /^[a-zS]/.test(l))) throw new Error('The worktree has files git does not look at.');
+    const base = await this.resolveBase(git, 'main');
+    if (!isSafeRef(base)) throw new Error(`Invalid base ref: ${base}`);
+    await wt.run(['checkout', '--quiet', '--detach', '--force', base], { timeoutMs: 10 * 60_000 });
+    try {
+      await wt.run(['clean', '-ffdq'], { timeoutMs: 10 * 60_000 });
+      await this.dropAgentLocal(wt, entry.path);
+    } finally {
+      const branch = entry.branch ?? (opts.branch?.startsWith(BRANCH_PREFIX) ? opts.branch : undefined);
+      if (branch) await git.run(['branch', '-D', branch], { okExitCodes: [0, 1] });
+    }
+  }
+
+  /**
+   * Put a new agent's branch in a recycled worktree: the same base and unique-slug rules as `create`, and no tracked
+   * change or untracked file of whoever was there before (also files the base's `.gitignore` does not ignore). Throws
+   * when git refuses; `WorktreeInUseError` when a branch is checked out there, which is not how `recycle` left it.
+   */
+  adopt(opts: AdoptWorktreeOptions): Promise<CreatedWorktree> {
+    return this.lockedCreate(opts.projectPath, async () => {
+      const entry = (await this.list(opts.projectPath)).find((w) => samePath(w.path, opts.path));
+      if (!entry || entry.main || entry.locked || !existsSync(entry.path)) throw new Error('The recycled worktree is no longer there.');
+      if (!entry.detached) throw new WorktreeInUseError('The recycled worktree has a branch checked out.');
+      const { slug, branch, baseRef, baseSha } = await this.nextBranch(opts);
+      const wt = this.git(entry.path);
+      await wt.run(['checkout', '--quiet', '--detach', '--force', baseSha], { timeoutMs: 10 * 60_000 });
+      await wt.run(['clean', '-ffdq'], { timeoutMs: 10 * 60_000 });
+      // Last, so a failure before it leaves no branch behind.
+      await wt.run(['switch', '--quiet', '-c', branch, baseRef], { timeoutMs: 10 * 60_000 });
+      return { path: entry.path, branch, slug, baseRef, baseSha };
+    });
+  }
+
+  /** A rebase, `git am` or bisect has started in this worktree (a merge or cherry-pick ends with `checkout --force`). */
+  private async midOperation(wt: Git): Promise<boolean> {
+    const out = await wt.out(['rev-parse', '--path-format=absolute', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply', '--git-path', 'BISECT_LOG']);
+    return out
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .some((p) => existsSync(fromGitPath(p)));
+  }
+
+  /** Delete the ignored files under `AGENT_LOCAL_PATHS` (never a tracked one, never following a junction). */
+  private async dropAgentLocal(wt: Git, root: string): Promise<void> {
+    const out = await wt.out(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', ...AGENT_LOCAL_PATHS]);
+    for (const rel of out.split('\0').filter(Boolean)) {
+      const p = join(root, rel);
+      if (samePath(p, root) || !isInside(root, p)) continue;
+      await this.deleteFolder(p, { retries: 3, delayMs: 200 });
+    }
+  }
+
+  private deleteFolder(path: string, opts: { retries: number; delayMs: number }): Promise<void> {
+    return this.deleteTree ? this.deleteTree(path, opts) : removeTree(path, { ...opts, sleep: this.sleep });
   }
 
   private async resolveBase(git: Git, base: WorktreeBase): Promise<string> {
@@ -252,7 +350,7 @@ export class WorktreeManager {
     if (entry?.main) throw new Error('Refusing to remove the main checkout.');
     const retries = opts.retries ?? 5;
     const delay = opts.delayMs ?? 300;
-    const del = (p: string) => (this.deleteTree ? this.deleteTree(p, { retries, delayMs: delay }) : removeTree(p, { retries, delayMs: delay, sleep: this.sleep }));
+    const del = (p: string) => this.deleteFolder(p, { retries, delayMs: delay });
     if (entry) {
       if (existsSync(entry.path)) {
         if (!opts.force) await this.assertRemovable(entry);
