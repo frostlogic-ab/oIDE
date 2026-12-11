@@ -338,8 +338,16 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
       detail: [
         '• The work passed the verification gate, and the project’s checks passed again with main merged in (several changes may be checked together, on the tree main ends at).',
         '• The work touches no path that always needs a person, and its card is not in Won’t do.',
-        '• The project folder is on the agents’ base branch and has no local changes.',
-        ...(push ? ['• Main is not behind its upstream and holds no commits of yours that are not pushed yet. Never a force-push.'] : []),
+        '',
+        ...(push
+          ? [
+              'Main moves on its upstream only as a fast-forward, never a force-push. The merge is built with git, not in your project folder: nothing you change, commit or check out there holds it or is ever pushed.',
+              'Your project folder follows when git can fast-forward it without touching your changes; otherwise it is left exactly as it is.',
+            ]
+          : [
+              'Main moves only as a fast-forward, where main is checked out (usually your project folder); git never overwrites your changes there.',
+              'An uncommitted change to a file the work changes holds that work until you commit or discard it. A merge, rebase, revert or cherry-pick in progress where main is checked out holds all landing until it ends.',
+            ]),
         '',
         'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
       ].join('\n'),
@@ -358,8 +366,8 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
     if (!p?.trusted) throw new IpcError('How work lands can only be set for a trusted project.', 'forbidden');
     const ok = await confirmNative(ctx, {
       title: `Also push main in ${safeDialogText(p.name)} after each merge?`,
-      message: 'After each merge, oIDE pushes the project folder’s branch to its upstream with your own git sign-in.',
-      detail: 'Only when main is not behind its upstream and holds no commits that are not pushed yet, so oIDE never publishes your own unpushed commits. Never a force-push. A push the remote refuses stops the queue until you push yourself.',
+      message: 'After each merge, oIDE pushes the merge to main on its upstream with your own git sign-in.',
+      detail: 'Only as a fast-forward of the upstream’s main, never a force-push, and never from your project folder, so nothing of yours there is published. If the upstream moved, its new main is merged into the work and checked again first. A push the remote refuses for another reason lands nothing and stops the queue until the upstream’s main moves, you turn push off, or you resume landing.',
       confirmLabel: 'Push after each merge',
       danger: true,
     });
