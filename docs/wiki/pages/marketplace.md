@@ -101,7 +101,9 @@ no `Origin` or a loopback one, and the `x-oide-agent-secret` header matching a s
 It strips the agent's own `authorization`, cookies and the secret, adds the server's auth headers
 from `TokenSource` (header token, or OAuth bearer refreshed shortly before expiry), retries once
 after a refresh on 401, and streams the response (JSON or SSE) back with `mcp-session-id`
-intact. Tokens never leave main. `revokeAgent` when the agent ends.
+intact. Tokens never leave main. `revokeAgent` when the agent ends. Its server sets `keepAliveTimeout = 0`
+(as `OideMcpServer` does): Node's 5 s default reset a kept-alive connection whose next call already
+waited on it when the extension host stalled, and the agent's tool call failed with ECONNRESET.
 
 Each agent's secret is issued with an empty server list, and `ExtensionsService.agentConfig` then
 calls `setAgentServers(agentId, …)` with exactly the remote servers in that agent's config (SEC-10),
