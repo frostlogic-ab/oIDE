@@ -3,12 +3,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
-import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
+import { countBucket, worktreePoolOf, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
+import { typicalSetup } from './setup-times.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
@@ -50,6 +51,11 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   out sends those members back to the queue to run alone (`alone`), and one that was stopped (a member changed)
  *   sends the others back to be batched again. The gate waits on the same `done` throughout and never sees a batch
  *   failure. A gate run is a `submit` run that says whether to rerun failed checks (the gate always does).
+ * - Fast checks first (`fastFirst`, wiki verification.md): a gate run that may join a batch first runs only its fast
+ *   checks (typical duration at most 60 s; one with none yet is slow), alone in its own worktree, in a slot and with the
+ *   usual machine wait (`fastOnly` on its run). One that fails ends the run there, with flaky reruns and `environment`
+ *   as ever: the gate's answer, and it never joins a batch. All passing: back to the front of the queue, its rows kept as
+ *   `pre`, to join a batch (which runs the whole list again) or run the whole list alone.
  * - Never check the same tree twice (checked-trees.ts): a gate run whose worktree is a tree a gate batch or a landing
  *   batch already passed with this list and setup (`passedBefore`; main fixers never) does not run: it ends `done` with
  *   those rows, each output saying so. That is the landing queue's recheck of work with main merged in, when main is
@@ -97,6 +103,7 @@ export interface ChecksServiceOptions {
     checks: ReturnType<typeof countBucket>;
     flaky: ReturnType<typeof countBucket>;
     file_reruns: ReturnType<typeof countBucket>;
+    fast_first?: 'ended' | 'passed';
   }) => void;
   /** Queued runs wait because the project's list changed and is not accepted: once per project and list. */
   onAcceptNeeded?: (projectId: string, agentId: string) => void;
@@ -152,6 +159,8 @@ export interface ProjectChecksInfo {
   declared: boolean;
   /** How a fresh worktree gets its dependencies (trusted projects only): the readiness panel warns on none. */
   setup?: ProjectSetupInfo;
+  /** How long an agent's setup typically takes in this project (setup-times.ts; trusted projects with one recorded). */
+  setupTypical?: SetupTypical;
 }
 
 /**
@@ -196,8 +205,16 @@ export type GateBatchMemberEnd =
 
 /** The gate batch service as ChecksService uses it (gate-batch.ts). */
 export interface GateBatcher {
-  /** The plan for the project's next free slot, from its waiting gate runs (none of them run alone already). */
-  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number): GateBatchPlan;
+  /**
+   * The plan for the project's next free slot, from its waiting gate runs (none of them run alone already). `coming`:
+   * the project's gate runs whose fast checks run alone first, now or next: they may join soon.
+   */
+  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number, opts?: { coming?: number }): GateBatchPlan;
+  /**
+   * Fast checks first (wiki verification.md): the ids of the checks (of `checkIds`, the run's list) this gate run takes
+   * alone, in its own worktree, before it may join a batch. Undefined: none, it may join one at once (as before).
+   */
+  fastFirst?(projectId: string, agentId: string, checkIds: readonly string[]): string[] | undefined;
   /** Check these runs together, in the slot ChecksService holds for it. `onRow`: a check's row, for every member. */
   run(projectId: string, members: readonly GateBatchMemberIn[], hooks: { signal: AbortSignal; onRow(index: number, row: ChecksRunCheck): void }): Promise<Map<string, GateBatchMemberEnd>>;
   /** A gate run alone ended with an answer: the planner's recent outcomes (size 1). */
@@ -221,6 +238,8 @@ interface Ready {
   projectId: string;
   /** Two or more: a gate batch. One: a run on its own. */
   entries: Entry[];
+  /** The run takes only its fast checks now, before it may join a batch. */
+  fast?: boolean;
   /** It passed the CPU check: the next gate run waits a look, to see the load this one adds. */
   gated: boolean;
 }
@@ -248,6 +267,14 @@ interface Entry {
   gate: boolean;
   /** Why it runs alone now (ADR 0050): left out of a batch, or its batch did not pass. */
   alone?: string;
+  /** Fast checks first: the checks it takes alone before it may join a batch; null none (decided once, `fastOf`). */
+  fast?: { ids: string[] } | null;
+  /** Its fast checks run alone now (`execute` runs only them). */
+  fastRunning?: boolean;
+  /** Its fast checks passed alone: it may join a batch. */
+  fastPassed?: boolean;
+  /** How long it waited before its fast checks started (`waited_ms` adds the wait after them). */
+  waitedBefore?: number;
   /** It ended on a kept answer for its tree (`passedBefore`): nothing ran. */
   reused?: boolean;
   done: Promise<void>;
@@ -386,6 +413,9 @@ export class ChecksService {
     const hash = checksHash(checks);
     const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
     const setup = p.trusted ? await this.setupInfo(p.path, eff) : undefined;
+    // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
+    const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
+    const setupTypical = typical ? { ...typical, warm: worktreePoolOf(this.o.settings.get(), p.id) > 0 } : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -396,6 +426,7 @@ export class ChecksService {
       ...(fromRef ? { fromRef } : {}),
       declared: checks.length > 0 || errors.length > 0,
       ...(setup ? { setup } : {}),
+      ...(setupTypical ? { setupTypical } : {}),
     };
   }
 
@@ -736,10 +767,14 @@ export class ChecksService {
    * What the project would start in a free slot: the gate batch its planner takes, else its first run in queue order.
    * Undefined when the CPU holds everything, or the planner holds the slot for more members (noted in `holds`). A batch
    * goes before the project's runs that go alone (a manual run, a member of a batch that failed), but not twice in a row.
+   * Fast checks first: the project's waiting gate runs take theirs before a batch is planned (seconds each), also while a
+   * slot is held, so the batch is planned from every run that may join it.
    */
   private readyOf(projectId: string, waiting: readonly Entry[], limit: number, cpu: CpuCheck, holds: Map<string, number>): Ready | undefined {
-    const joins = (e: Entry) => !!this.o.batches && e.gate && e.alone === undefined && !this.batching.has(projectId);
+    const joins = (e: Entry) => !!this.o.batches && e.gate && e.alone === undefined && !this.batching.has(projectId) && !this.fastDue(e);
     const may = waiting.filter((e) => cpu(e) !== 'holds');
+    const fast = may.find((e) => this.fastDue(e));
+    if (fast) return { projectId, entries: [fast], fast: true, gated: cpu(fast) === 'ok' };
     const single = may.find((e) => !joins(e));
     const asks = may.find(joins);
     if (asks) {
@@ -754,11 +789,14 @@ export class ChecksService {
   }
 
   /**
-   * Who gets the free slot. Projects take turns: one that had a slot while others waited comes after those that did
+   * Who gets the free slot. A run's fast checks go first, in queue order: they take seconds, batches wait for them, and
+   * they cost a project no turn. Then projects take turns: one that had a slot while others waited comes after those that did
    * not, until each had one. Among the rest a gate batch goes first (it clears more agents per run), then the project
    * served longest ago, then queue order.
    */
   private nextUp(ready: readonly Ready[]): Ready | undefined {
+    const fast = ready.find((r) => r.fast);
+    if (fast) return fast;
     const servedAt = (r: Ready) => this.turns.get(r.projectId)?.at ?? 0;
     let due = ready.filter((r) => servedAt(r) <= this.round);
     if (!due.length) {
@@ -771,6 +809,10 @@ export class ChecksService {
   private startReady(r: Ready): void {
     if (r.gated) this.lastGatedStart = this.now();
     for (const e of r.entries) this.queue.splice(this.queue.indexOf(e.agentId), 1);
+    if (r.fast) {
+      r.entries[0]!.fastRunning = true;
+      return this.start(r.entries[0]!);
+    }
     this.turns.set(r.projectId, { at: ++this.turn, batch: r.entries.length > 1 });
     // Nobody else waits: this turn costs no other project theirs.
     if (!this.waitingByProject().some(([id]) => id !== r.projectId)) this.round = this.turn;
@@ -785,12 +827,15 @@ export class ChecksService {
    */
   private planBatch(e: Entry, waiting: readonly Entry[], limit: number): { start: Entry[] } | { until: number } {
     const at = this.now();
+    // Submissions on their fast checks now, or about to take them, join soon.
+    const coming = [...this.entries.values()].filter((x) => x.projectId === e.projectId && (x.fastRunning || (this.queue.includes(x.agentId) && this.fastDue(x)))).length;
     let plan: GateBatchPlan = { alone: e.agentId };
     try {
       plan = this.o.batches!.plan(
         e.projectId,
         waiting.map((w) => ({ agentId: w.agentId, hash: w.hash, queuedAt: w.queuedAt })),
         Math.max(0, limit - this.running),
+        { coming },
       );
     } catch (err) {
       this.o.log?.warn('gate batch plan failed', err instanceof Error ? err.name : 'error');
@@ -816,6 +861,41 @@ export class ChecksService {
     return p?.state === 'hold' && !this.queuedOf(projectId).some((e) => e.gate) ? undefined : p;
   }
 
+  /**
+   * Fast checks first (wiki verification.md): the checks this gate run takes alone before it may join a batch, asked of
+   * the batcher once (from the list it waits with); null when none.
+   */
+  private fastOf(e: Entry): { ids: string[] } | null {
+    if (e.fast !== undefined) return e.fast;
+    const b = this.o.batches;
+    if (!b?.fastFirst || !e.gate) return (e.fast = null);
+    let ids: string[] | undefined;
+    try {
+      ids = b.fastFirst(e.projectId, e.agentId, e.run.checks.map((c) => c.id));
+    } catch (err) {
+      this.o.log?.debug('fast checks not chosen', err instanceof Error ? err.name : 'error');
+    }
+    return (e.fast = ids?.length ? { ids } : null);
+  }
+
+  /** The gate run still has to take its fast checks alone before it may join a batch. */
+  private fastDue(e: Entry): boolean {
+    return !!this.o.batches && e.gate && e.alone === undefined && !e.fastPassed && !e.fastRunning && this.fastOf(e) !== null;
+  }
+
+  /** Its fast checks passed alone: back to the front of the queue (it waited its turn), to join a batch or run alone. */
+  private fastPassed(e: Entry, list: ProjectChecksInfo): void {
+    e.fastRunning = false;
+    e.fastPassed = true;
+    e.waitedBefore = e.waitedMs ?? 0;
+    // A fresh wait: the machine wait and `waited_ms` count from here.
+    e.queuedAt = this.now();
+    const { fastOnly: _f, finishedAt: _fin, fingerprint: _fp, environment: _env, waitedMs: _w, ...rest } = e.run;
+    e.run = { ...rest, state: 'queued', pre: e.run.checks.slice(0, 20), checks: pendingChecks(list.checks) };
+    this.publish(e);
+    if (!this.queue.includes(e.agentId)) this.queue.unshift(e.agentId);
+  }
+
   /** Look at the queue again at `at`, when a held slot's wait ends. */
   private holdUntil(at: number): void {
     if (this.disposed || (this.holdTimer && this.holdTimer.at <= at)) return;
@@ -837,7 +917,7 @@ export class ChecksService {
     this.batching.add(projectId);
     const now = this.now();
     for (const m of members) {
-      m.waitedMs = Math.max(0, now - m.queuedAt);
+      m.waitedMs = (m.waitedBefore ?? 0) + Math.max(0, now - m.queuedAt);
       const { waiting: _waiting, ...queued } = m.run;
       m.run = { ...queued, state: 'running', startedAt: now, waitedMs: m.waitedMs, checks: m.run.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
       this.lastFailingFiles.delete(m.agentId);
@@ -920,7 +1000,7 @@ export class ChecksService {
 
   private start(e: Entry): void {
     this.running++;
-    e.waitedMs = Math.max(0, this.now() - e.queuedAt);
+    e.waitedMs = (e.fastRunning ? 0 : (e.waitedBefore ?? 0)) + Math.max(0, this.now() - e.queuedAt);
     void this.execute(e)
       .catch((err) => this.o.log?.warn('checks run failed', err instanceof Error ? err.name : 'error'))
       .finally(() => {
@@ -1022,13 +1102,32 @@ export class ChecksService {
     if (ctrl.signal.aborted) return this.finish(e, true);
     if (!plan.list.accepted) {
       // Changed since it was last looked at: back to the front of the queue, to wait for the accept.
+      e.fastRunning = false;
       this.queue.unshift(agentId);
       return this.applyList(plan.projectId, plan.list);
     }
-    this.lastList.set(agentId, plan.list);
+    // A tree that already passed the whole list: its kept answer, no fast checks alone either.
     if (e.gate && (await this.reuse(e, plan))) return;
-    const { waiting: _waiting, ...queued } = e.run;
-    e.run = { ...queued, state: 'running', startedAt: this.now(), ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}), checks: pendingChecks(plan.checks) };
+    if (e.fastRunning) {
+      // Fast checks first: only them. The list changed meanwhile so none (or all) of them are left: the whole run, as before.
+      const ids = new Set(e.fast?.ids ?? []);
+      const fast = plan.checks.filter((c) => ids.has(c.id));
+      if (fast.length && fast.length < plan.checks.length) plan = { ...plan, checks: fast };
+      else {
+        e.fastRunning = false;
+        e.fast = null;
+      }
+    }
+    this.lastList.set(agentId, plan.list);
+    const { waiting: _waiting, pre: _pre, fastOnly: _fastOnly, ...queued } = e.run;
+    e.run = {
+      ...queued,
+      state: 'running',
+      startedAt: this.now(),
+      ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}),
+      ...(e.fastRunning ? { fastOnly: true as const } : {}),
+      checks: pendingChecks(plan.checks),
+    };
     this.lastFailingFiles.delete(agentId);
     this.publish(e);
     const dir = this.outputDir(agentId);
@@ -1068,6 +1167,11 @@ export class ChecksService {
     }
     if (fp !== undefined) e.run = { ...e.run, fingerprint: fp };
     if (!ctrl.signal.aborted) await this.judge(e, plan, files);
+    // Fast checks first, and every one passed: it may join a batch now. One failed: that is the gate's answer.
+    if (e.fastRunning && !ctrl.signal.aborted && !e.run.environment && e.run.checks.every((c) => c.status === 'passed' || c.status === 'flaky')) {
+      return this.fastPassed(e, plan.list);
+    }
+    e.fastRunning = false;
     this.finish(e, ctrl.signal.aborted);
   }
 
@@ -1082,7 +1186,8 @@ export class ChecksService {
     const hit = await this.o.passedBefore({ agentId: e.agentId, projectId: plan.projectId, tree: fp, checks: plan.checks }).catch(() => undefined);
     if (!hit || e.ctrl.signal.aborted || this.entries.get(e.agentId) !== e) return false;
     const durations = new Map(hit.checks.map((c) => [c.id, c.durationMs]));
-    const { waiting: _waiting, ...queued } = e.run;
+    e.fastRunning = false;
+    const { waiting: _waiting, pre: _pre, fastOnly: _fastOnly, ...queued } = e.run;
     e.run = {
       ...queued,
       state: 'running',
@@ -1134,7 +1239,8 @@ export class ChecksService {
     if (environment) e.run = { ...e.run, environment };
     if (files.size) this.lastFailingFiles.set(e.agentId, [...files].sort().slice(0, 20));
     // Whole-check passes only: a flaky pass or a rerun by files says nothing about the usual time.
-    const ids = new Set(plan.checks.map((c) => c.id));
+    // The whole list: a run of the fast checks alone keeps the others' samples.
+    const ids = new Set(plan.list.checks.map((c) => c.id));
     let changed = false;
     for (const c of e.run.checks) {
       if (c.status !== 'passed' || c.durationMs === undefined || !ids.has(c.id)) continue;
@@ -1244,6 +1350,7 @@ export class ChecksService {
         checks: countBucket(checks.length),
         flaky: countBucket(flaky),
         file_reruns: countBucket(fileReruns),
+        ...(e.run.fastOnly ? { fast_first: 'ended' as const } : e.fastPassed ? { fast_first: 'passed' as const } : {}),
       });
     } catch {}
     if (flaky) {
@@ -1251,8 +1358,9 @@ export class ChecksService {
         this.o.onFlaky?.(e.agentId, flaky);
       } catch {}
     }
-    // A gate run alone that answered: the planner's failure rate (a batch counts itself, once).
-    if (e.gate && !e.run.batch && !e.reused && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
+    // A gate run alone that answered: the planner's failure rate (a batch counts itself, once). Work stopped by its fast
+    // checks alone never reaches a batch, so it says nothing about how often batches fail.
+    if (e.gate && !e.run.batch && !e.reused && !e.run.fastOnly && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
       try {
         this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed' });
       } catch {}

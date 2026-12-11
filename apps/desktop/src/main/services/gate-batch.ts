@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { samePath } from '@oide/git';
 import { gateBatchCap, gateBatchOf, type AgentSummary, type AutopilotStatus, type ChecksRunCheck, type Settings } from '@oide/protocol';
-import { typicalMs } from './check-failures.js';
+import { fastCheckIds, typicalMs } from './check-failures.js';
 import type { ChecksKv, GateBatcher, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
 import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
 import { gateSignals, WORKING } from './gate-batch-signals.js';
@@ -27,6 +27,9 @@ import { baseBranchOf } from './local-landing.js';
  *   others are batched again without it. A member's own run cancelled (a person, the agent working, a quit) cancels it.
  * - Passed: each member's run ends `done` with the batch's rows, its own fingerprint at pin time and `batch`. Failed,
  *   or no answer: each member runs alone; nothing reaches a builder from a batch.
+ * - Fast checks first (`fastFirst`): a gate run that may join a batch first runs only its fast checks (typical duration
+ *   at most `FAST_CHECK_MS`, check-failures.ts), alone in its own worktree. One that fails there gets its answer from that
+ *   run and never joins a batch; while they run, it counts as coming (the planner may hold a slot for it).
  * Output is untrusted text: it goes to the members' output files only, never to logs or telemetry.
  */
 
@@ -98,7 +101,23 @@ export class GateBatchService implements GateBatcher {
 
   // ------------------------------------------------------------------ plan
 
-  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number): GateBatchPlan {
+  /**
+   * The fast checks this gate run takes alone first (wiki verification.md › Fast checks first), or undefined when it
+   * runs as before: batching off or not supported, a fixer of a failing main, no fast check known, or every check fast
+   * (the run alone would be the whole list).
+   */
+  fastFirst(projectId: string, agentId: string, checkIds: readonly string[]): string[] | undefined {
+    try {
+      if (gateBatchCap(gateBatchOf(this.d.settings(), projectId)) <= 1 || this.supportedBy.get(projectId) === false) return undefined;
+      if (this.d.fixesMain?.(agentId)) return undefined;
+      const fast = fastCheckIds(checkIds, this.d.kv.get<unknown>(TYPICAL_KEY(projectId)));
+      return fast.length && fast.length < checkIds.length ? fast : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  plan(projectId: string, waiting: readonly QueuedGateRun[], freeSlots: number, opts: { coming?: number } = {}): GateBatchPlan {
     const first = waiting[0];
     if (!first) return { idle: true };
     const cap = gateBatchCap(gateBatchOf(this.d.settings(), projectId));
@@ -116,14 +135,17 @@ export class GateBatchService implements GateBatcher {
         ...(this.d.fixesMain?.(w.agentId) ? { neverBatch: 'fixes-main' as const } : {}),
       };
     });
+    const signals = gateSignals(projectId, {
+      agents: this.d.agents(),
+      autopilot: this.d.autopilot?.(),
+      maxRunning: this.d.settings().agents.maxRunning,
+      running: this.d.agentsRunning(),
+    });
     return planGateBatch({
       waiting: runs,
-      ...gateSignals(projectId, {
-        agents: this.d.agents(),
-        autopilot: this.d.autopilot?.(),
-        maxRunning: this.d.settings().agents.maxRunning,
-        running: this.d.agentsRunning(),
-      }),
+      ...signals,
+      // Submissions whose fast checks run alone now join soon too, like builders at work.
+      buildersWorking: signals.buildersWorking + Math.max(0, opts.coming ?? 0),
       freeSlots,
       typicalRunMs: this.typicalRunMs(projectId),
       recent: this.history(projectId),

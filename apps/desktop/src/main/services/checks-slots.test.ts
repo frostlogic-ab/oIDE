@@ -27,6 +27,8 @@ const temp = () => {
 };
 
 const CHECKS: ProjectCheck[] = [{ id: 'test', name: 'Test', command: 'TEST', timeoutSec: 60 }];
+/** A fast check before the slow one: a gate run takes it alone before it may join a batch. */
+const TWO: ProjectCheck[] = [{ id: 'lint', name: 'Lint', command: 'LINT', timeoutSec: 60 }, ...CHECKS];
 const LOOK = 10;
 /** Generous: the machine that runs this may be busy. */
 const WAIT = { timeout: 15_000 };
@@ -36,7 +38,8 @@ const agent = (id: string, projectId: string, over: Partial<AgentSummary> = {}):
 const board = (projectId: string, over: Partial<AutopilotBoardStatus> = {}): AutopilotBoardStatus =>
   ({ boardId: `b-${projectId}`, projectId, enabled: true, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0, ...over });
 
-function setup(opts: { maxConcurrent?: number; batching?: boolean } = {}) {
+function setup(opts: { maxConcurrent?: number; batching?: boolean; checks?: ProjectCheck[] } = {}) {
+  const list = opts.checks ?? CHECKS;
   const root = temp();
   const agents = new Map<string, AgentSummary>();
   const autopilot: AutopilotStatus = { paused: false, boards: [] };
@@ -44,7 +47,7 @@ function setup(opts: { maxConcurrent?: number; batching?: boolean } = {}) {
   settings.agents.maxRunning = 6;
   const kv = new Map<string, unknown>();
   const kvApi = { get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => kv.delete(k) };
-  for (const p of ['p1', 'p2', 'p3']) kv.set(`checks:accepted:${p}`, checksHash(CHECKS));
+  for (const p of ['p1', 'p2', 'p3']) kv.set(`checks:accepted:${p}`, checksHash(list));
   let clock = 1_800_000_000_000;
   /** What took a slot, in order: an agent id, or a batch's members joined by "+". */
   const started: string[] = [];
@@ -79,7 +82,7 @@ function setup(opts: { maxConcurrent?: number; batching?: boolean } = {}) {
   const svc: ChecksService = new ChecksService({
     userDataDir: join(root, 'user-data'),
     kv: kvApi,
-    settings: { get: () => settings, forProject: async () => ({ checks: CHECKS, errors: [] }) },
+    settings: { get: () => settings, forProject: async () => ({ checks: list, errors: [] }) },
     projects: { get: (id) => ({ id, name: id, path: join(root, id), trusted: true, createdAt: 0 }) },
     agents: {
       get: (id) => agents.get(id),
@@ -88,9 +91,9 @@ function setup(opts: { maxConcurrent?: number; batching?: boolean } = {}) {
         if (a && r) a.checksRun = r;
       },
     },
-    runCommand: (async (cwd: string, _c: string, o?: { signal?: AbortSignal }) => {
+    runCommand: (async (cwd: string, command: string, o?: { signal?: AbortSignal }) => {
       const id = [...agents.values()].find((a) => a.worktreePath === cwd)!.id;
-      await until(id, o?.signal);
+      await until(command === 'LINT' ? `${id}:fast` : id, o?.signal);
       return { exitCode: 0, signal: null };
     }) as never,
     fingerprint: async () => 'fp',
@@ -257,6 +260,20 @@ describe('who gets a free check slot', { timeout: 30_000 }, () => {
     await t.next();
     await t.next();
     expect(t.started).toEqual(['main+a1+a2', 'm1', 'own', 'main+a3+a4']);
+  });
+
+  it("fast checks first: they go before another project's run and cost no turn, so the batch still gets its own", async () => {
+    const t = setup({ checks: TWO });
+    t.kv.set('checks:typical:p1', { lint: [1000, 1000, 1000], test: [600_000, 600_000, 600_000] });
+    const release = await t.svc.takeSlot(new AbortController().signal);
+    await t.manual('m1', 'p2');
+    for (const id of ['a1', 'a2']) await t.submit(id, 'p1');
+    release!();
+    await t.took(1);
+    await t.next();
+    await t.next();
+    expect(t.started).toEqual(['a1:fast', 'a2:fast', 'main+a1+a2']);
+    expect(await t.next()).toBe('m1:fast');
   });
 
   it("a held slot goes to another project's run within one look, and the hold is not shown while no slot is free", async () => {

@@ -1331,6 +1331,28 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     expect(station('checks').querySelector('code')?.textContent).toBe('pnpm install --frozen-lockfile');
   });
 
+  it('after 3 setups the Checks station says how long an agent setup typically takes, and suggests warm worktrees', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    // What main answers once 3 setups of the project were kept (setup:typical:<projectId>, median 6 min).
+    checksInfo = {
+      checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }],
+      trusted: true,
+      accepted: true,
+      hash: 'a'.repeat(64),
+      exists: true,
+      errors: [],
+      setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' },
+      setupTypical: { ms: 6 * 60_000, n: 3, warm: false },
+    };
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('readiness-link'));
+    await screen.findByTestId('readiness-panel');
+    await waitFor(() => expect(station('checks').textContent).toContain('Setup takes about 6 min per agent.'));
+    expect(station('checks').getAttribute('data-state')).toBe('ready');
+    expect(station('checks').textContent).toContain('Warm worktrees are off: keeping finished worktrees ready (Settings › Projects)');
+  });
+
   it('actions open the right place: Settings on the block (Back reopens the board), or Columns and properties', async () => {
     useSettings.setState({ settings: Settings.parse(fxSettings) });
     useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });

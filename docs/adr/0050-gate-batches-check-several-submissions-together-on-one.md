@@ -143,3 +143,9 @@ Check slots, the CPU and Max running are shared by every project, so the planner
   pass its single runs twice in a row, for the same reason (members of a failed batch run alone).
 - **A held slot is never reserved.** Any run that is ready takes it at the next look; the holding runs then wait for the
   next slot, and the bound still counts from the oldest submission.
+
+## Amendment 2026-12-11: fast checks first
+
+A gate run that may join a batch first runs only its fast checks (typical duration at most 60 s; unknown counts as
+slow), alone in its own worktree; only work that passes them joins a batch, which still runs the whole list. Batches
+then fail less often and can grow. Wiki: [verification.md › Gate batches](../wiki/pages/verification.md#gate-batches).

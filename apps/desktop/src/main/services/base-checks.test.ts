@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runShellCommand } from '@oide/git';
 import type { ProjectCheck } from '@oide/protocol';
 import { BaseChecksService, FAILING_TTL_MS, baseAnswer, baseResult, hasMissingDependency, type BaseChecksGit } from './base-checks.js';
 
@@ -21,10 +22,13 @@ afterEach(() => {
 /** What a command does on a commit: exit 1 with this output, or pass. */
 type Outcome = { exit: number; output?: string };
 
+/** A setup command that prints what it sees in OIDE_SETUP. */
+const PRINT_SETUP = `node -e "console.log('setup=' + process.env.OIDE_SETUP)"`;
+
 /** The install line oIDE runs for a base commit with a `pnpm-lock.yaml` and no `.oide/setup`. */
 const PNPM_INSTALL = 'pnpm install --frozen-lockfile --prefer-offline';
 
-function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; setupExits?: number[]; files?: Record<string, string[]>; installDependencies?: boolean; on?: Record<string, Record<string, Outcome>>; defaultBranch?: string; cpu?: Array<number | undefined>; holdLookMs?: number } = {}) {
+function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; setupExits?: number[]; files?: Record<string, string[]>; installDependencies?: boolean; on?: Record<string, Record<string, Outcome>>; defaultBranch?: string; cpu?: Array<number | undefined>; holdLookMs?: number; realSetup?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-base-'));
   dirs.push(dir);
   // Which commit each agent's worktree starts from, and each ref's tip.
@@ -71,7 +75,16 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     return { exitCode: o?.exit ?? 0, signal: null };
   });
   // The output a command prints: through onOutput, like runShellCommand.
-  const runWithOutput = (async (cwd: string, command: string, o: { onOutput?: (c: string, s: 'stdout' | 'stderr') => void }) => {
+  const printed: string[] = [];
+  const envs = new Map<string, Record<string, string | undefined> | undefined>();
+  const runWithOutput = (async (cwd: string, command: string, o: { onOutput?: (c: string, s: 'stdout' | 'stderr') => void; env?: Record<string, string | undefined> }) => {
+    envs.set(command, o.env);
+    // `realSetup`: the setup runs in a real shell (it sees exactly the env oIDE passes).
+    if (opts.realSetup && command === opts.setup) {
+      commands.push(command);
+      mkdirSync(cwd, { recursive: true }); // git.add is a fake here
+      return runShellCommand(cwd, command, { ...o, onOutput: (c) => void printed.push(c) });
+    }
     const id = CHECKS.find((c) => c.command === command)?.id ?? '';
     const oc = on.get(shaOf.get(cwd) ?? '')?.[id];
     const out = oc?.output ?? (oc && oc.exit !== 0 ? 'AssertionError: expected 1 to be 2' : undefined);
@@ -115,7 +128,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     (git.mergeBase as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => bases.get(agentWt));
     return svc.compare({ projectId: 'p1', worktree: dir, baseRef, checkIds });
   };
-  return { svc, dir, git, run, commands, added, onMainChanged, onTipPasses, onHold, fetched, logs, ancestors, tips, on, clock, sleep, compareAs, list, setupExits, most: () => most };
+  return { svc, dir, git, run, envs, printed, commands, added, onMainChanged, onTipPasses, onHold, fetched, logs, ancestors, tips, on, clock, sleep, compareAs, list, setupExits, most: () => most };
 }
 
 describe('baseResult: what a base command says about main', () => {
@@ -262,6 +275,14 @@ describe('BaseChecksService', () => {
     expect((await h.compareAs('/wt/a1'))?.results).toEqual({ lint: 'unknown', test: 'unknown' });
     expect((await h.compareAs('/wt/a2'))?.results).toEqual({ lint: 'passing', test: 'failing' });
     expect(h.svc.runs).toBe(2);
+  });
+
+  it('the setup command sees OIDE_SETUP=1 (a real shell); the checks do not', async () => {
+    const h = harness({ setup: PRINT_SETUP, realSetup: true });
+    expect((await h.compareAs('/wt/a1'))?.results).toEqual({ lint: 'passing', test: 'failing' });
+    expect(h.envs.get(h.commands[0]!)).toEqual({ OIDE_CHECK_RUN: '1', OIDE_SETUP: '1' });
+    expect(h.envs.get('pnpm test')).toEqual({ OIDE_CHECK_RUN: '1' });
+    expect(h.printed.join('').trim()).toBe('setup=1');
   });
 
   it('a base check that only hit the machine (a timeout, EPERM) is unknown, never main failing, and runs again next time', async () => {

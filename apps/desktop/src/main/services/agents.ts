@@ -14,6 +14,7 @@ import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderR
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { runAgentSetup, type AgentSetupDeps } from './agent-setup.js';
+import { noteAgentSetup } from './setup-times.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
@@ -355,6 +356,14 @@ export class AgentsService {
           if (!reused) throw err;
           return { ok: false, output: err instanceof Error ? err.message : String(err) };
         });
+        // Each setup that ran is timed (setup-times.ts): the project's typical setup, Usage › Flow and `agent_setup`.
+        if (r.ran) {
+          const telemetry = o.ctx.telemetry?.service;
+          noteAgentSetup(
+            { kv: o.store.ui.kv, flow: (id, ms) => this.noteFlow(id, 'setup', { value: ms }), ...(telemetry ? { track: (e, p) => telemetry.track(e, p) } : {}), log: o.ctx.log },
+            { agentId, projectId: spec.projectId, ok: r.ok, ms: r.ran.ms, how: r.ran.how, at: Date.now() },
+          );
+        }
         if (!r.ok) {
           const retryIn = reused ? await this.freshInstead(agentId, path, spec, onOutput) : undefined;
           note?.noteSetup(agentId, retryIn ? 'running' : 'failed');
