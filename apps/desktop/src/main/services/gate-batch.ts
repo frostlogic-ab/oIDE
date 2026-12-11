@@ -51,7 +51,10 @@ export interface GateBatchDeps {
   target(projectId: string, base: string): Promise<string | undefined>;
   /** GitService.stackForBatch; `still` false throws. */
   stack(agentId: string, o: { onto: string; still: () => Promise<boolean> }): Promise<{ ok: true; pinned: string; sha: string } | { ok: false; conflicts: string[] }>;
-  /** The member's worktree fingerprint (GitService.workFingerprint). */
+  /**
+   * The member's worktree fingerprint, as ChecksService computes it for its own runs (`worktreeFingerprint`, the tree
+   * id): a passed member's `checksRun.fingerprint` is compared with it ("Changed since these checks ran").
+   */
   fingerprint(agentId: string): Promise<string | undefined>;
   /** The submission touches paths that always need a person, or the package.json rule flags it (HumanPathsService.verdictFor). */
   needsPerson(agentId: string): Promise<boolean>;

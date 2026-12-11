@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from '
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { worktreeFingerprint } from '@oide/git';
 import { openStore } from '@oide/store';
 import type { AgentSummary, ProjectCheck, Settings, UserMessage } from '@oide/protocol';
 import { checksHash, ChecksService } from './checks.js';
@@ -167,7 +168,11 @@ async function setup(opts: Opts = {}) {
     supported: (projectId) => git.canBatch(projectId),
     target: (projectId, base) => git.landingHead(projectId, base, false),
     stack: (id, o) => git.stackForBatch(id, o),
-    fingerprint: (id) => git.workFingerprint(id),
+    // As core wires it: the fingerprint ChecksService uses for its own runs.
+    fingerprint: async (id) => {
+      const p = live.get(id)?.worktreePath;
+      return p && existsSync(p) ? worktreeFingerprint(p) : undefined;
+    },
     needsPerson: async (id) => {
       const s = live.get(id);
       return s ? humanPaths.verdictFor(s) : true;
@@ -306,11 +311,17 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(new Set(runs.map((r) => r.batch?.id)).size).toBe(1);
     for (const [i, r] of runs.entries()) {
       expect(r).toMatchObject({ state: 'done', checks: [{ id: 'lint', status: 'passed' }, { id: 'test', status: 'passed' }], batch: { size: 3, members: ['a1', 'a2', 'a3'] } });
-      expect(r.fingerprint).toBe((await t.git.workFingerprint(`a${i + 1}`))?.slice(0, 100));
+      // Review's "Changed since these checks ran" holds for nothing changed.
+      expect(r.fingerprint).toBeTruthy();
+      expect(await t.checks.changed(`a${i + 1}`)).toBe(false);
       expect((await t.checks.output(`a${i + 1}`, 'test')).text).toContain('ok');
     }
     expect(t.live.get('a1')!.verification).toMatchObject({ checks: 'passed', state: 'reviewing' });
     expect(t.gateBatches.history('p1')).toEqual([{ size: 3, failed: false, at: expect.any(Number) }]);
+    // A real change after the batch does show in Review.
+    writeFileSync(join(t.live.get('a2')!.worktreePath!, 'later.txt'), 'edited after the checks\n');
+    expect(await t.checks.changed('a2')).toBe(true);
+    expect(await t.checks.changed('a1')).toBe(false);
   });
 
   it('with the reviewer off, every member ends Verified', async () => {

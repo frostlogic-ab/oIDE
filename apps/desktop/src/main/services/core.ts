@@ -783,7 +783,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return git.landingHead(projectId, base, push);
     },
     stack: (id, o) => git.stackForBatch(id, o),
-    fingerprint: (id) => git.workFingerprint(id),
+    // The fingerprint ChecksService keeps on a run and compares in `changed` (the worktree's tree id).
+    fingerprint: async (id) => {
+      const p = agents.supervisor.get(id)?.worktreePath;
+      return p && existsSync(p) ? worktreeFingerprint(p) : undefined;
+    },
     needsPerson: async (id) => {
       const s = agents.supervisor.get(id);
       return s ? humanPaths.verdictFor(s) : true;
