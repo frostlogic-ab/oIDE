@@ -437,7 +437,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await verified(t, ['a1', 'a3']);
     await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
     expect(treesOf(t.batchRuns())).toEqual([['a1', 'a2', 'a3']]);
-    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 3, runs: 0 }]), WAIT);
+    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 3, runs: 4 }]), WAIT);
     // Every member ran on its own worktree afterwards (both checks: a failed batch knows each check that failed).
     expect(t.batchRuns()).toHaveLength(2);
     expect(t.ownRuns().map((r) => r.where).filter((w, i, a) => a.indexOf(w) === i).sort()).toEqual(['a1', 'a2', 'a3']);
@@ -703,7 +703,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
       for (const id of ['a1', 'a2']) t.submit(id);
       await t.queued(2);
       release();
-      await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'together_only', size: 2, runs: 0 }]), WAIT);
+      await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'together_only', size: 2, runs: 3 }]), WAIT);
       expect(lintRuns(t.batchRuns()).map((r) => r.files)).toEqual([['a1', 'a2']]);
       // Nothing reached a builder from the batch: each runs the whole list alone next, as after any failed batch.
       await verified(t, ['a1', 'a2']);
@@ -954,11 +954,14 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     const wt = t.live.get('a2')!.worktreePath!;
     writeFileSync(join(wt, 'later.txt'), 'a person edited this\n');
     t.gateBatches.noteWorktreeChanged(wt);
-    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'cancelled', size: 2, runs: 1 }), WAIT);
+    // The half stops (a group of a failed batch sends no event of its own).
+    await vi.waitFor(() => expect(t.live.get('a1')!.checksRun?.together).toBeUndefined(), WAIT);
     go();
     await verified(t, ['a1', 'a2', 'a4']);
     await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
     expect(runsAfter(t)).toContain('a2:a2');
+    // One event for the batch, when its hunt is over: the stopped half's run counts too.
+    await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 4, runs: 6 }]), WAIT);
     expectOwnFailuresOnly(t);
     expect(t.comments).toEqual([]);
   });
