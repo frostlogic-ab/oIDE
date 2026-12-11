@@ -240,8 +240,9 @@ summaries; builders answer with timers) and the check command.
   run-count invariant, pairs, a conflict, load, messages, stops and an edit in the middle of batches, main moving, culprits
   that fix, give up or keep working; each restarts in the middle of a batch, which the test asserts) and the four sabotage
   tests. Each test fails past 110 s (`BUDGET_MS`), and a seed's own deadline (100 s) comes first and names who was still
-  busy. Measured 2026-12-11: 59-61 s for the file pinned to 4 logical CPUs on a Windows developer machine (a stand-in for
-  the 4-vCPU Windows runner), seeds 31-37 s each; Linux and macOS start git faster. Most of the time is git (each own run
+  busy. Measured 2026-12-11: 59-70 s for the file pinned to 4 logical CPUs on a Windows developer machine (a stand-in for
+  the 4-vCPU Windows runner; 7 runs, all green), seeds 31-44 s each; 18-20 s in a Linux container (`node:24-bookworm`,
+  `--cpus 4`, fresh install). macOS was not measured; CI's step prints it. Most of the time is git (each own run
   takes 2-3 worktree fingerprints, each batch member about 10 git commands to stack). Seeds asked for by hand get 300 s.
 - **Quick answers**: half the messages (drawn apart from the plan) are answered at once, an edit left uncommitted, while
   the batch the agent was in is still stopping; a stopped check takes 50-250 ms to end, as a killed command does. Seed 48

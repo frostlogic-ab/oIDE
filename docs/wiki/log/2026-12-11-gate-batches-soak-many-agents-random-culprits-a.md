@@ -5,7 +5,8 @@ line: a seeded scenario of 10 to 20 agents on the real gate, checks and batch se
 pairs that fail only together, messages, stops and edits in the middle of batches, main moving once and one restart. Nine
 invariants hold after every event and at the end; a broken one names itself, the seed and the replay command. Four
 sabotage tests prove the soak notices. It is left out of `pnpm test` (`vitest.config.ts`) and runs as its own step in
-CI's unit test job on all three systems: 59-61 s pinned to 4 CPUs on Windows, within a 110 s budget per test. See
+CI's unit test job on all three systems: 59-70 s pinned to 4 CPUs on Windows, 18-20 s in a 4-CPU Linux container,
+within a 110 s budget per test. See
 [testing](../pages/testing.md#gate-batches-soak).
 
 - **Fixed on the way**: a batch member a person messaged that submitted again before its batch had stopped ended
