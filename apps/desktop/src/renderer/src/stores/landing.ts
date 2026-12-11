@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { LocalLandingStatus } from '@oide/protocol';
+import { localLandingBatchLine, type LocalLandingStatus } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 
 /**
@@ -22,6 +22,11 @@ export const useLanding = create<LandingState>()((set, get) => ({
   },
   setPaused: async (paused) => get().apply(await oide.invoke('landing.pause', { paused })),
 }));
+
+/** "Landing: being checked with main and 2 others", while the agent is in a landing batch (ADR 0038, Batches). */
+export function useLandingBatchLine(agent: { id: string; projectId: string }): string | undefined {
+  return useLanding((s) => localLandingBatchLine(s.status.projects.find((p) => p.projectId === agent.projectId), agent.id));
+}
 
 export function connectLanding(): () => void {
   return oide.on('landing.changed', (status) => useLanding.getState().apply(status));

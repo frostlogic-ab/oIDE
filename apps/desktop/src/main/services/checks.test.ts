@@ -868,6 +868,33 @@ describe('ChecksService: overloaded machine (capacity before a run)', () => {
     expect(call.waited_ms).toBeGreaterThanOrEqual(30);
   });
 
+  it('a landing batch’s check takes one of the same slots, before the runs that wait, and gives it back', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { machinePollMs: 10 } });
+    const first = await s.svc.takeSlot(new AbortController().signal);
+    expect(first).toBeTypeOf('function');
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    const gone = new AbortController();
+    const never = s.svc.takeSlot(gone.signal);
+    let second: (() => void) | undefined;
+    const waits = s.svc.takeSlot(new AbortController().signal).then((r) => (second = r));
+    expect(s.agent.checksRun?.state).toBe('queued');
+    gone.abort();
+    expect(await never).toBeUndefined();
+    first!();
+    await waits;
+    expect(s.agent.checksRun?.state).toBe('queued');
+    // Given back twice counts once.
+    second!();
+    second!();
+    await vi.waitFor(() => expect(s.agent.checksRun?.state).toBe('running'));
+    f.releaseAll();
+    await s.svc.idle();
+    await s.svc.dispose();
+    expect(await s.svc.takeSlot(new AbortController().signal)).toBeUndefined();
+  });
+
   it('while agents are busy only one run goes at a time; the second waits for the machine', async () => {
     const f = fakeRunner();
     const m = machine(0.1, 2);

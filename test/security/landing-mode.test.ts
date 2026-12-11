@@ -36,7 +36,7 @@ async function setup(opts: { trust?: boolean; checks?: boolean } = {}) {
   h.allowOpen(repo);
   const p = (await h.call('projects.open', { path: repo }))!;
   // The same project id as a key, as a repository would have to guess it.
-  writeFileSync(join(repo, '.oide', 'config.json'), JSON.stringify({ ...evil, agents: { landing: { mode: { [p.id]: 'merge_main' }, localMerge: { [p.id]: { on: true, push: true } } } } }));
+  writeFileSync(join(repo, '.oide', 'config.json'), JSON.stringify({ ...evil, agents: { landing: { mode: { [p.id]: 'merge_main' }, localMerge: { [p.id]: { on: true, push: true } }, batch: { [p.id]: 10 } } } }));
   return { h, p, repo };
 }
 
@@ -51,6 +51,7 @@ describe('How work lands is local, Manual by default, and guarded in main', () =
     const eff = await h.services.store.settings.forProject(h.services.projects.require(p.id).path, { trusted: true });
     expect(eff.settings.agents.landing.mode).toEqual({});
     expect(eff.settings.agents.landing.localMerge).toEqual({});
+    expect(eff.settings.agents.landing.batch).toEqual({});
     expect(landingModeOf(eff.settings, p.id)).toBe('manual');
     // The project config schema has no place for it.
     expect(JSON.stringify(ProjectConfig.parse({ agents: { landing: { mode: { x: 'merge_main' } } }, landingMode: 'merge_main' }))).not.toMatch(/merge_main/);

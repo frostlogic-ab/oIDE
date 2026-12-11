@@ -333,10 +333,10 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
     const ok = await confirmNative(ctx, {
       title: push ? `Merge Verified work into main in ${name} and push it?` : `Merge Verified work into main in ${name}?`,
       message: push
-        ? 'oIDE will merge Verified work into main and push it, with no pull request: oldest first, one at a time, once all of these are true:'
-        : 'oIDE will merge Verified work into main, with no pull request: oldest first, one at a time, once all of these are true:',
+        ? 'oIDE will merge Verified work into main and push it, with no pull request: oldest first, once all of these are true:'
+        : 'oIDE will merge Verified work into main, with no pull request: oldest first, once all of these are true:',
       detail: [
-        '• The work passed the verification gate, and oIDE merged main into it and ran the project’s checks again on that merged tree.',
+        '• The work passed the verification gate, and the project’s checks passed again with main merged in (several changes may be checked together, on the tree main ends at).',
         '• The work touches no path that always needs a person, and its card is not in Won’t do.',
         '• The project folder is on the agents’ base branch and has no local changes.',
         ...(push ? ['• Main is not behind its upstream and holds no commits of yours that are not pushed yet. Never a force-push.'] : []),
