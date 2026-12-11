@@ -760,6 +760,17 @@ export const TELEMETRY_EVENTS = {
       check_ms: DurationBucket,
     }),
   }),
+  gate_batch: def({
+    from: 'main',
+    question:
+      'When the verification gate checks several submissions together (ADR 0050), how often does the batch pass, fail, give no answer, get stopped (a member changed or stopped) or end with too few members to stack; how many are in it, and how long does its check take? One event per batch.',
+    props: z.object({
+      outcome: z.enum(['passed', 'failed', 'unknown', 'stopped', 'too_few']),
+      size: CountBucket,
+      /** From the batch taking its slot to its answer (stacking and waiting for the machine included), or to when it ended. */
+      check_ms: DurationBucket,
+    }),
+  }),
   local_landing_time: def({
     from: 'main',
     question:

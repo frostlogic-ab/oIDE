@@ -34,6 +34,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { LandingChecksService } from './landing-checks.js';
+import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
 import { cpuLoadSampler } from './machine-load.js';
 import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
@@ -497,6 +498,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Board changes reach the running agent: a card that reads differently from what its agent got.
       late.cardChanges?.boardChanged(id, info);
       late.localLanding?.noteCardsChanged();
+      gateBatches.noteCardsChanged();
       // A board with Autopilot on changed (a card moved, approved, edited), or the list did.
       if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
       if (id && info?.change === 'deleted') late.autopilot?.forget(id);
@@ -796,6 +798,50 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // One CPU sampler for gate check runs and base runs (it compares counters between calls).
   const cpuLoad = opts.cpuLoad ?? cpuLoadSampler();
+  // Gate batches (ADR 0050): several submissions checked once, together, on one stacked tree, in the project's own
+  // batch worktree `<userData>/gate-batches/<projectId>` (no slot of its own: ChecksService holds one for the batch).
+  const gateBatchChecks = new LandingChecksService({
+    userDataDir: ctx.userDataDir,
+    folder: 'gate-batches',
+    deleteTree: (p, o) => treeDeleter.deleteTree(p, o),
+    project: (id) => projects.get(id),
+    checks: (projectId) => checks.forProject(projectId),
+    setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies !== false,
+    rerunFailed: () => settings.get().agents.verification.rerunFailedChecks,
+    machine: { cpuLoad },
+    log: ctx.log,
+  });
+  void gateBatchChecks.sweep(projects.list().map((p) => ({ id: p.id, path: p.path }))).catch((err: unknown) => ctx.log.warn('sweeping gate batch worktrees failed', (err as Error).message));
+  const gateBatches = new GateBatchService({
+    settings: () => settings.get(),
+    kv: store.ui.kv,
+    agent: (id) => agents.supervisor.get(id),
+    agents: () => agents.supervisor.list(),
+    list: (projectId) => checks.forProject(projectId),
+    check: (projectId, sha, signal, o) => gateBatchChecks.check(projectId, sha, signal, o),
+    supported: (projectId) => git.canBatch(projectId),
+    // What the work lands on: the landing target with Merge into main (pushed: the remote's), else the base branch.
+    target: (projectId, base) => {
+      const s = settings.get();
+      const push = landingModeOf(s, projectId) === 'merge_main' && s.agents.landing.localMerge[projectId]?.push === true;
+      return git.landingHead(projectId, base, push);
+    },
+    stack: (id, o) => git.stackForBatch(id, o),
+    // The fingerprint ChecksService keeps on a run and compares in `changed` (the worktree's tree id).
+    fingerprint: async (id) => {
+      const p = agents.supervisor.get(id)?.worktreePath;
+      return p && existsSync(p) ? worktreeFingerprint(p) : undefined;
+    },
+    needsPerson: async (id) => {
+      const s = agents.supervisor.get(id);
+      return s ? humanPaths.verdictFor(s) : true;
+    },
+    fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
+    cardClosed: async (id) => (await git.landing?.cardClosed?.(id)) ?? false,
+    track: (e) => void ctx.telemetry?.service.track('gate_batch', { outcome: e.outcome, size: countBucket(e.size), check_ms: durationBucket(e.checkMs) }),
+    log: ctx.log,
+  });
   const checks = new ChecksService({
     userDataDir: ctx.userDataDir,
     kv: store.ui.kv,
@@ -817,6 +863,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cpuLoad,
       workingAgents: () => agents.supervisor.list().filter((a) => a.status === 'running' || a.status === 'starting').length,
     },
+    batches: gateBatches,
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1878,10 +1925,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange(() => localLanding.poke());
   projects.onTrustChanged(() => localLanding.poke());
   // A project that is removed takes its landing worktree with it.
-  projects.onRemoved((p) => void landingChecks.release(p.id));
+  projects.onRemoved((p) => {
+    void landingChecks.release(p.id);
+    void gateBatchChecks.release(p.id);
+  });
   git.onCheckoutChange((path) => {
     if (projects.list().some((p) => samePath(p.path, path))) localLanding.poke();
-    else localLanding.noteWorktreeChanged(path);
+    else {
+      localLanding.noteWorktreeChanged(path);
+      gateBatches.noteWorktreeChanged(path);
+    }
   });
   const thumbnails = new ArtifactThumbnails({
     artifacts,
@@ -2153,6 +2206,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await checks.dispose().catch(() => undefined);
       await baseChecks.dispose().catch(() => undefined);
       await landingChecks.dispose().catch(() => undefined);
+      await gateBatchChecks.dispose().catch(() => undefined);
       await prewarmStopped.catch(() => undefined);
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
