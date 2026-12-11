@@ -1174,7 +1174,9 @@ when stacked.
     or a board change (`noteCardsChanged`): one whose worktree fingerprint moved since it was pinned, that works again,
     stopped or was archived, or whose card closed, stops the batch. That member runs alone next; the others go back to
     the front of the queue and the next pass batches them again without it. A member's own run cancelled (a person in
-    Review, the agent working again) cancels it and stops the batch; quit cancels everything.
+    Review, the agent working again) cancels it and stops the batch; quit cancels everything. A cancelled run stays
+    until the batch has stopped (git work, seconds under load): a new run asked for meanwhile (the agent submits again
+    right after a person's message) waits for it to end, instead of being refused and ending `checks-missing`.
   - **Passed:** each member's `checksRun` ends `done` with the batch's rows plus `batch: { id, size, members, sha }`
     (`ChecksRun` in `packages/protocol/src/agent.ts`), `fingerprint` is the member's own worktree fingerprint at pin
     time, and its `<userData>/check-output/<agentId>/` gets the batch's output, so `checks.output` and Review work as
@@ -1263,7 +1265,8 @@ when stacked.
     restart the gates run their checks again.
   - A member's own run is on its branch as it is. If that is behind main and only breaks with newer main, the batch fails
     and the run alone passes: it reads as "only together", and landing's check on the final tree finds it.
-  - Tests: `gate-batch-hunt.test.ts` (every culprit set, the bound), `gate-batch.test.ts` (run order, messages, main).
+  - Tests: `gate-batch-hunt.test.ts` (every culprit set, the bound), `gate-batch.test.ts` (run order, messages, main),
+    and the [gate batches soak](testing.md#gate-batches-soak) (many agents, random culprits, a restart, invariants).
 - **What people see.** It travels on `checksRun`, set by `ChecksService` and worded in one place
   (`packages/protocol/src/gate-batch.ts`):
   - `waiting: 'batch'` and `waitingUntil` while the planner holds the slot; `together` (the members) while a group is
