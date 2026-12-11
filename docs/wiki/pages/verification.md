@@ -1065,6 +1065,27 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   ("gate failed work comes back when main moves") and `keep-current.test.ts` (real repositories: a failed
   agent merged up and Verified with the setting off, once per head; own failures untouched; conflicts).
 
+### Gate batches (decided, not yet wired in)
+
+[ADR 0050](../../adr/0050-gate-batches-check-several-submissions-together-on-one.md). Instead of one full run per
+submission, the gate may check several waiting submissions together on one tree: their pinned commits stacked onto
+what they land on (as a [local landing batch](#local-landing-a-merge-queue-for-verified-work) does). For each member, "checks passed" then means they
+passed on a tree that holds its pinned commit, main and the other members; a failure goes to a builder only once it is
+pinned on that member alone; landing still checks the final tree. Never batched: fixers of a failing main, diffs that
+touch [paths that always need a person](human-paths.md) or that the package.json rule flags, and members that conflict
+when stacked.
+
+- **Setting:** `agents.verification.gateBatch[projectId]` (`gateBatchOf`, `gateBatchCap` in
+  `packages/protocol/src/settings.ts`): `auto` (cap 6) for every project not listed, or 1..10; 1 turns batching off.
+  No Settings control yet.
+- **Planner:** `planGateBatch` in `apps/desktop/src/main/services/gate-batch-plan.ts`, a pure function (no fs, git,
+  timers or clock). Same list hash and base only; the size follows the per-member failure rate estimated from the last
+  20 outcomes (under 3 % the cap, under 10 % 4, under 20 % 3, else 1; the ADR shows the expected runs per member); a
+  free slot is held for more members only while builders work or Autopilot cards are eligible, at most
+  min(typical run / 4, 3 min) after the oldest submitted; one waiting run with nothing coming starts alone. Tests:
+  `gate-batch-plan.test.ts`.
+- Later cards run the batch in an oIDE-owned worktree and bisect a failed one.
+
 ### State
 
 `AgentSummary.verification` (`AgentVerification`), set through `Supervisor.setVerification` by main
