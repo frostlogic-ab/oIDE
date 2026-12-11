@@ -225,7 +225,8 @@ type Covered = 'missing' | 'all';
 
 /**
  * The board's Plan with an agent dialog, opened from a design. Reads the chosen board (it may have
- * changed since the list came) and keeps the goal and context the person edited when they pick another.
+ * changed since the list came) and keeps the goal and context the person edited when they pick another;
+ * Start waits until the picked one is read, so the plan never goes to the board they moved away from.
  * `links`: the cards that already link the design; with any, it opens on Plan only what's not covered.
  */
 function PlanBuildDialog({
@@ -273,6 +274,8 @@ function PlanBuildDialog({
   }, [boardId]);
 
   if (!loaded) return null;
+  // Another board was picked and is still being read: `loaded` is the previous one.
+  const boardLoading = loaded.meta.id !== boardId;
 
   const onStarted = (agent: AgentSummary, alongside: readonly AgentSummary[]) => {
     const boardMeta = loaded.meta;
@@ -294,7 +297,7 @@ function PlanBuildDialog({
         label="Board"
         value={boardId}
         options={boards.map((b) => ({ value: b.id, label: b.title }))}
-        hint="The board the cards go to."
+        hint={<span aria-live="polite">{boardLoading ? 'Reading the board…' : 'The board the cards go to.'}</span>}
         onChange={(e) => setBoardId(e.target.value)}
       />
     ) : (
@@ -329,6 +332,7 @@ function PlanBuildDialog({
       designGoal={designGoal}
       initialContext={context}
       boardField={boardField}
+      boardLoading={boardLoading}
       notice={notice}
       {...(covered ? { covered: { mode: covered, design } } : {})}
       onClose={onClose}
