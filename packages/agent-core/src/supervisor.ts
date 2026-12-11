@@ -483,6 +483,25 @@ export class Supervisor {
     await this.deps.broker.unregisterAgent(rec.id).catch((err) => this.deps.log?.('unregister failed', err));
   }
 
+  /**
+   * The agent's worktree is made: its summary says where it works. False when the agent was archived or removed
+   * meanwhile (or the app quit): the worktree is deleted again, since nobody will ever remove it otherwise.
+   */
+  private async moveInto(rec: AgentRecord, wt: WorktreeResult): Promise<boolean> {
+    if (this.agents.get(rec.id) !== rec || this.closed) {
+      await this.deps.worktrees
+        .remove?.({ agentId: rec.id, path: wt.path, projectId: rec.spec.projectId, ...(wt.branch ? { branch: wt.branch } : {}) })
+        .catch((err) => this.deps.log?.('removing the worktree of an abandoned launch failed', err));
+      return false;
+    }
+    const s = rec.reducer.summary;
+    s.worktreePath = wt.path;
+    if (wt.branch) s.branch = wt.branch;
+    if (wt.baseRef) s.baseRef = wt.baseRef;
+    this.publishSummary(rec);
+    return true;
+  }
+
   private async launch(rec: AgentRecord, resume: boolean): Promise<void> {
     rec.launching = true;
     const token = ++rec.launchToken;
@@ -501,30 +520,16 @@ export class Supervisor {
       if (!rec.worktree) {
         const slug = slugify(rec.spec.title);
         rec.worktree = await this.deps.worktrees.create({ agentId: rec.id, slug, spec: rec.spec });
-        if (this.agents.get(rec.id) !== rec || this.closed) {
-          // Archived or removed while its worktree was being made: nobody will ever remove it otherwise.
-          if (this.deps.worktrees.remove) {
-            const wt = rec.worktree;
-            await this.deps.worktrees
-              .remove({ agentId: rec.id, path: wt.path, projectId: rec.spec.projectId, ...(wt.branch ? { branch: wt.branch } : {}) })
-              .catch((err) => this.deps.log?.('removing the worktree of an abandoned launch failed', err));
-          }
-          return;
-        }
-        const s = rec.reducer.summary;
-        s.worktreePath = rec.worktree.path;
-        if (rec.worktree.branch) s.branch = rec.worktree.branch;
-        if (rec.worktree.baseRef) s.baseRef = rec.worktree.baseRef;
-        this.publishSummary(rec);
+        if (!(await this.moveInto(rec, rec.worktree))) return;
         rec.setupPending = true;
       }
       if (rec.setupPending) {
         if (this.deps.worktrees.runSetup) {
           // The provider calls onStart only when there is a setup command to run (and the project is trusted):
           // `.oide/setup`, or the lockfile install when none is declared.
-          const setup = await this.deps.worktrees.runSetup({
+          const runSetup = (path: string) => this.deps.worktrees.runSetup!({
             agentId: rec.id,
-            path: rec.worktree.path,
+            path,
             spec: rec.spec,
             // A cancelled launch (Stop, then maybe Resume) no longer speaks for the agent's status.
             onStart: (label) => {
@@ -532,6 +537,15 @@ export class Supervisor {
             },
             onOutput: (line) => this.emitDraft(rec, { type: 'stderr', text: `[setup] ${line}` }),
           });
+          let setup = await runSetup(rec.worktree.path);
+          // It failed on what an earlier agent left in a reused worktree, perhaps: once more in a fresh one.
+          if (!setup.ok && setup.retryIn) {
+            rec.worktree = setup.retryIn;
+            if (!(await this.moveInto(rec, rec.worktree))) return;
+            // Stopped meanwhile: the next launch runs the setup there (`setupPending` stays).
+            if (this.launchAbandoned(rec, token)) return;
+            setup = await runSetup(rec.worktree.path);
+          }
           if (!setup.ok) {
             const message = `Setup failed${setup.output ? `: ${setup.output.slice(-500)}` : ''}`;
             if (this.launchAbandoned(rec, token)) {
@@ -1542,6 +1556,8 @@ export class Supervisor {
       try {
         const r = await this.deps.worktrees.remove({ agentId, path: rec.worktree.path, projectId: rec.spec.projectId, ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}) });
         worktreeRemoved = r !== false;
+        // The folder is the next agent's now: nothing may read or delete it through this one.
+        if (r === 'recycled') delete rec.reducer.summary.worktreePath;
       } catch (err) {
         // Archive anyway: the folder stays (it is not an orphan) and the user can delete it later.
         this.deps.log?.('worktree removal failed while archiving', err);

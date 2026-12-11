@@ -313,6 +313,8 @@ export class AgentsRepo {
     if (s.sessionId !== undefined) patch.sessionId = s.sessionId;
     if (s.branch !== undefined) patch.branch = s.branch;
     if (s.worktreePath !== undefined) patch.worktreePath = s.worktreePath;
+    // Recycled for another agent (warm worktrees): the folder is no longer this one's.
+    else if (s.archived?.worktreeRemoved) patch.worktreePath = undefined;
     if (s.baseRef !== undefined) patch.baseRef = s.baseRef;
     this.write(s.id, patch, true);
     return s.id;
@@ -329,14 +331,15 @@ export class AgentsRepo {
   /** Light rows of the agents started since `ts` (Usage screen); no spec or summary parsing. */
   sessionsSince(ts: number): AgentSessionRow[] {
     return (this.d.db
-      .prepare('SELECT project_id, status, created_at, ended_at, archive_reason, worktree_path, attempt_group FROM agents WHERE created_at >= ? ORDER BY created_at')
+      .prepare('SELECT project_id, status, created_at, ended_at, archive_reason, worktree_path, branch, attempt_group FROM agents WHERE created_at >= ? ORDER BY created_at')
       .all(ts) as Row[]).map((r) => ({
       projectId: String(r.project_id),
       status: AgentStatus.catch('stopped').parse(r.status),
       createdAt: num(r.created_at) ?? 0,
       ...(num(r.ended_at) !== undefined ? { endedAt: num(r.ended_at) } : {}),
       ...(r.archive_reason ? { archiveReason: ArchiveReason.catch('archived-by-user').parse(r.archive_reason) } : {}),
-      worktree: Boolean(r.worktree_path),
+      // A recycled worktree's path is another agent's now; the branch says it had one.
+      worktree: Boolean(r.worktree_path ?? r.branch),
       ...(r.attempt_group ? { attemptGroup: String(r.attempt_group) } : {}),
     }));
   }

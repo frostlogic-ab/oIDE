@@ -105,7 +105,7 @@ export function summary(data: AgentLeftovers): string {
   const folders = data.rows.filter((r) => hasFolder(r)).length;
   const merged = data.rows.filter((r) => r.branch && r.merged).length;
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  return `${plural(branches, 'branch').replace('branchs', 'branches')} · ${plural(folders, 'folder')} · ${merged} merged`;
+  return `${plural(branches, 'branch').replace('branchs', 'branches')} · ${plural(folders, 'folder')} · ${merged} merged${data.ready ? ` · ${data.ready} ready for the next agents` : ''}`;
 }
 
 /** Bytes as "512 B", "84.2 KB", "3.1 MB", "1.4 GB". */

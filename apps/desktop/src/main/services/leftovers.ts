@@ -42,6 +42,8 @@ export interface LeftoversDeps {
   /** Agents on the Wall (any status): their branches and folders are never deleted from here. */
   liveAgents(projectId: string): LeftoverAgent[];
   archivedAgents(projectId: string): LeftoverAgent[];
+  /** Folders kept ready for the next agents (worktree-pool.ts): counted, never listed or deleted from here. */
+  readyWorktrees?(projectId: string): string[];
   hasRemote(projectId: string): Promise<boolean>;
   /** Open and merged PRs (`gh pr list`). */
   prs(cwd: string): Promise<PrLists>;
@@ -113,6 +115,8 @@ export class LeftoversService {
     ]);
     const prState: AgentLeftovers['prs'] = !hasRemote ? 'no-remote' : prs?.unavailable ? 'unavailable' : prs?.error || !prs?.open ? 'failed' : 'checked';
 
+    const ready = this.d.readyWorktrees?.(projectId) ?? [];
+    const isReady = (path: string) => ready.some((r) => samePath(r, path));
     const live = this.d.liveAgents(projectId);
     const archived = this.d.archivedAgents(projectId);
     const ownerOf = (branch: string | undefined, path: string | undefined): AgentLeftover['agent'] => {
@@ -145,7 +149,7 @@ export class LeftoversService {
     };
     for (const e of entries) {
       registered.add(pathKey(e.path));
-      if (e.main || e.bare) continue;
+      if (e.main || e.bare || isReady(e.path)) continue;
       // oIDE's folders, or any worktree on an agent branch (so its branch row says where it is checked out).
       if (!inRoots(e.path) && !e.branch?.startsWith(BRANCH_PREFIX)) continue;
       const row = fromEntry(e);
@@ -173,7 +177,7 @@ export class LeftoversService {
       }
       for (const name of names) {
         const path = join(root, name);
-        if (registered.has(pathKey(path))) continue;
+        if (registered.has(pathKey(path)) || isReady(path)) continue;
         rows.push({ key: `path:${pathKey(path)}`, path, folderExists: true, registered: false, unmergedCount: 0, unmergedCommits: [] });
       }
     }
@@ -222,7 +226,7 @@ export class LeftoversService {
 
     // Oldest first (stray folders without a date lead): what has been idle longest is what to clean.
     rows.sort((a, b) => (a.lastCommitAt ?? 0) - (b.lastCommitAt ?? 0) || a.key.localeCompare(b.key));
-    return { base, prs: prState, roots, rows };
+    return { base, prs: prState, roots, rows, ...(ready.length ? { ready: ready.length } : {}) };
   }
 
   /** Bytes of one folder the list shows (oIDE's worktree folders, or a registered worktree). */
