@@ -280,6 +280,50 @@ describe('Flow section', () => {
     const setup = within(flow).getByRole('table', { name: 'Time agents spent in setup' });
     expect(within(setup).getAllByRole('cell').map((c) => c.textContent)).toEqual(['20m', 'No data']);
   });
+
+  it('shows what gate batches cost per week: check runs per submission and the share that failed, and submit to checks done', async () => {
+    const M = 60_000;
+    const weeks = [
+      // 2 batches: 7 submissions for 6 runs; 1 of the 2 failed.
+      { start: '2026-11-02', merged: 1, leadMs: 4 * H, gated: 7, firstPass: 6, gateBatches: { batches: 2, submissions: 7, runs: 6, answered: 2, failed: 1 } },
+      { start: '2026-11-09', merged: 0, gated: 1, firstPass: 1 },
+      // Only a cancelled batch: runs but no submission, and nothing answered.
+      { start: '2026-11-16', merged: 0, gated: 0, firstPass: 0, gateBatches: { batches: 1, submissions: 0, runs: 1, answered: 0, failed: 0 } },
+    ];
+    const gateBatches = { batches: 3, submissions: 7, runs: 7, answered: 2, failed: 1 };
+    const checkedMs = { median: 12 * M, p90: 40 * M, n: 8 };
+    install(async (_c, { range }) => ({
+      ...stats(range),
+      flow: {
+        ...noFlow,
+        shipped: 1,
+        leadMs: { median: 4 * H, p90: 4 * H, n: 1, fromApproval: 1 },
+        gated: 8,
+        firstPass: 7,
+        rounds: [7, 1, 0, 0],
+        checkedMs,
+        gateBatches,
+        weeks,
+        projects: [
+          { ...noFlow, projectId: 'p1', name: 'alpha', shipped: 1, gated: 7, firstPass: 6, rounds: [6, 1, 0, 0], checkedMs, gateBatches },
+          { ...noFlow, projectId: 'p2', name: 'beta', gated: 1, firstPass: 1, rounds: [1, 0, 0, 0] },
+        ],
+      },
+    }));
+    render(<UsageScreen />);
+    const flow = await screen.findByRole('region', { name: 'Flow' });
+    expect(within(within(flow).getByTestId('flow-batch-runs')).getByText('1.0')).toBeTruthy();
+    expect(within(flow).getByText('7 runs for 7 submissions in 3 gate batches')).toBeTruthy();
+    expect(within(within(flow).getByTestId('flow-batch-failed')).getByText('50%')).toBeTruthy();
+    expect(within(within(flow).getByTestId('flow-checked')).getByText('12m')).toBeTruthy();
+    const runs = within(flow).getByRole('table', { name: 'Check runs per submission in gate batches' });
+    expect(within(runs).getAllByRole('cell').map((c) => c.textContent)).toEqual(['0.9', 'No data', 'No data']);
+    const failed = within(flow).getByRole('table', { name: 'Gate batches that failed' });
+    expect(within(failed).getAllByRole('cell').map((c) => c.textContent)).toEqual(['50%', 'No data', 'No data']);
+    const byProject = within(flow).getByRole('table', { name: 'Flow per project' });
+    expect(within(byProject).getByText('1.0 runs each · 1 of 2 failed')).toBeTruthy();
+    expect(within(byProject).getByText('12m to checks done')).toBeTruthy();
+  });
 });
 
 describe('BarChart', () => {

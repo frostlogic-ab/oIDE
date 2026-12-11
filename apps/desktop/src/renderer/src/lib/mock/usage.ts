@@ -98,6 +98,14 @@ function mockFlow(dates: string[], merged: number, rand: () => number, oideVersi
     const n = [1, 0, 2, 1, 3][i % 5]!;
     if (n) w.flaky = n;
   });
+  // Gate batches per week (ADR 0050): a fixed pattern too; one week in four failed one.
+  weeks.forEach((w, i) => {
+    const batches = [2, 1, 3, 2][i % 4]!;
+    const failed = i % 4 === 2 ? 1 : 0;
+    w.gateBatches = { batches, submissions: batches * 3, runs: batches + failed * 3, answered: batches, failed };
+  });
+  const sum = (k: 'batches' | 'submissions' | 'runs' | 'answered' | 'failed') => weeks.reduce((n, w) => n + (w.gateBatches?.[k] ?? 0), 0);
+  const gateBatches = { batches: sum('batches'), submissions: sum('submissions'), runs: sum('runs'), answered: sum('answered'), failed: sum('failed') };
   const flaky = weeks.reduce((n, w) => n + (w.flaky ?? 0), 0);
   const gated = weeks.reduce((n, w) => n + w.gated, 0);
   const firstPass = weeks.reduce((n, w) => n + w.firstPass, 0);
@@ -113,6 +121,8 @@ function mockFlow(dates: string[], merged: number, rand: () => number, oideVersi
     rounds: [firstPass, Math.round(rest * 0.6), Math.round(rest * 0.3), rest - Math.round(rest * 0.6) - Math.round(rest * 0.3)],
     tokensPerMerge: { median: 1_850_000, n: merged },
     ...(flaky ? { flaky } : {}),
+    checkedMs: { median: 14 * 60_000, p90: 41 * 60_000, n: gated },
+    gateBatches,
   };
   // Gate ends by the oIDE version that ran them: the newer one took most of the range.
   const newer = Math.round(gated * 0.7);

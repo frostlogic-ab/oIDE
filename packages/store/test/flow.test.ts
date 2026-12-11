@@ -21,7 +21,7 @@ describe('migration 6: flow_events', () => {
     const d = openDatabase(file);
     expect(d.version).toBeGreaterThanOrEqual(6);
     const cols = (d.db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id', 'oide_version', 'checks_list', 'landing']);
+    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id', 'oide_version', 'checks_list', 'landing', 'gate_batch']);
     const fk = d.db.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;
     expect(fk).toEqual([expect.objectContaining({ table: 'agents', on_delete: 'CASCADE' })]);
     expect((d.db.prepare('SELECT COUNT(*) AS n FROM flow_events').get() as { n: number }).n).toBe(0);
@@ -41,7 +41,8 @@ describe('migration 6: flow_events', () => {
     db.close();
     // Migration 10: the oIDE version and the short checks-list hash of a gate end (versions and hashes only).
     // Migration 12: `landing`, JSON of known states and hold reasons with milliseconds (`FlowLanding`).
-    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT', 'oide_version:TEXT', 'checks_list:TEXT', 'landing:TEXT']);
+    // Migration 14: `gate_batch`, JSON of a gate batch's size, check runs and outcome (`FlowGateBatch`).
+    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT', 'oide_version:TEXT', 'checks_list:TEXT', 'landing:TEXT', 'gate_batch:TEXT']);
   });
 });
 

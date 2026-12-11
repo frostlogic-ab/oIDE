@@ -68,8 +68,8 @@ describe('gate batches soak', { timeout: 240_000 }, () => {
 describe('the gate batches soak notices a broken guarantee', { timeout: 120_000 }, () => {
   const cases: Array<{ sabotage: Sabotage; invariant: Invariant; shape: Shape }> = [
     // A failed batch's output goes to every member.
-    // Two culprits and no fast checks first: a batch fails, whichever runs alone beside it.
-    { sabotage: 'batch-output-to-all', invariant: 'one-member-per-send-back', shape: { agents: 8, culprits: 0.25, pairs: 0, conflict: false, load: 0, known: false, disturbances: [] } },
+    // Half of them culprits and no fast checks first: a batch fails, whichever runs alone beside it.
+    { sabotage: 'batch-output-to-all', invariant: 'one-member-per-send-back', shape: { agents: 8, culprits: 0.5, pairs: 0, conflict: false, load: 0, known: false, disturbances: [] } },
     // A failure the machine caused is sent back as the builder's.
     { sabotage: 'load-counts', invariant: 'no-round-without-failure', shape: { agents: 4, culprits: 0, pairs: 0, conflict: false, load: 0.6, known: false, disturbances: [] } },
     // After a restart nobody picks up the gates that were checking.
@@ -83,7 +83,7 @@ describe('the gate batches soak notices a broken guarantee', { timeout: 120_000 
       () => undefined,
       (e: unknown) => e,
     );
-    expect(err).toBeInstanceOf(InvariantBroken);
+    expect(err, `no invariant broken; the last events:\n${w.log.slice(-80).join('\n')}`).toBeInstanceOf(InvariantBroken);
     expect((err as InvariantBroken).invariant).toBe(invariant);
     expect((err as Error).message).toContain(`seed 1000: invariant "${invariant}" broken`);
     expect((err as Error).message).toContain('GATE_BATCH_SEED=1000');

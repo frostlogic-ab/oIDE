@@ -168,7 +168,8 @@ describe('flow events (main services, fake-claude)', () => {
 
     await until(h, id, (s) => s.verification?.state === 'verified', 'Verified');
     await waitFor(async () => kinds(h, id).includes('gate_verified'), 'gate event');
-    expect(kinds(h, id)).toEqual(['started', 'submitted', 'submitted', 'gate_verified']);
+    // Each gate run that answered (the send-back, then the pass) records its submit → checks done.
+    expect(kinds(h, id)).toEqual(['started', 'submitted', 'checks_done', 'submitted', 'checks_done', 'gate_verified']);
     expect(h.services.store.flow.forAgent(id).find((e) => e.kind === 'gate_verified')!.value).toBe(1);
 
     const f = (await h.call('usage.stats', { range: '7d' })).flow!;
