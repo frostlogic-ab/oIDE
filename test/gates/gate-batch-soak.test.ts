@@ -63,7 +63,7 @@ describe('the gate batches soak notices a broken guarantee', { timeout: BUDGET_M
     // After a restart nobody picks up the gates that were checking.
     { sabotage: 'no-recovery', invariant: 'restart-requeues', shape: { agents: 6, culprits: 0, pairs: 0, conflict: false, load: 0, known: true, disturbances: ['restart'] } },
     // The batch worktree a quit left is never swept.
-    { sabotage: 'no-sweep', invariant: 'no-leftover-worktree', shape: { agents: 3, culprits: 0, pairs: 0, conflict: false, load: 0, known: true, disturbances: [] } },
+    { sabotage: 'no-sweep', invariant: 'no-leftover-worktree', shape: { agents: 6, culprits: 0, pairs: 0, conflict: false, load: 0, known: true, disturbances: [] } },
   ];
   it.concurrent.each(cases)('$sabotage breaks "$invariant"', async ({ sabotage, invariant, shape }) => {
     const w = new World(makePlan(1000, shape), { sabotage, stuckMs: 10_000 });
