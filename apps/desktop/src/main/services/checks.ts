@@ -269,6 +269,8 @@ interface Entry {
   waitedBefore?: number;
   /** It ended on a kept answer for its tree (`passedBefore`): nothing ran. */
   reused?: boolean;
+  /** It runs in a gate batch now, not in its own worktree. */
+  inBatch?: boolean;
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -633,6 +635,16 @@ export class ChecksService {
     return this.entries.has(agentId);
   }
 
+  /**
+   * The agent's run waits in the queue or runs in a gate batch (ADR 0050), so nothing of it runs in the agent's own
+   * worktree now: the gate may start its reviewer meanwhile (`reviewWhileChecking`). Not while its fast checks run alone
+   * there; once they passed, it waits again.
+   */
+  waits(agentId: string): boolean {
+    const e = this.entries.get(agentId);
+    return !!e && !e.fastRunning && (e.inBatch === true || this.queue.includes(agentId) || (e.fastPassed === true && e.run.state === 'queued'));
+  }
+
   /** Resolves when the agent's current run (if any) has finished. Tests and dispose. */
   async idle(agentId?: string): Promise<void> {
     const list = agentId ? [this.entries.get(agentId)].filter((e): e is Entry => !!e) : [...this.entries.values()];
@@ -874,6 +886,7 @@ export class ChecksService {
     const now = this.now();
     for (const m of members) {
       m.waitedMs = (m.waitedBefore ?? 0) + Math.max(0, now - m.queuedAt);
+      m.inBatch = true;
       const { waiting: _waiting, waitingUntil: _until, ...queued } = m.run;
       m.run = { ...queued, state: 'running', startedAt: now, waitedMs: m.waitedMs, checks: m.run.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
       this.lastFailingFiles.delete(m.agentId);
@@ -938,6 +951,7 @@ export class ChecksService {
         continue;
       }
       if (!end || end.end === 'alone') m.alone = end?.why ?? 'error';
+      delete m.inBatch;
       const { waiting: _waiting, waitingUntil: _until, together: _t, finishedAt: _f, batch: _b, fingerprint: _fp, ...rest } = m.run;
       m.run = { ...rest, state: 'queued', checks: rest.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' as const })) };
       this.publish(m);
