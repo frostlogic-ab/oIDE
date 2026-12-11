@@ -161,6 +161,9 @@ async function project(landing: 'merge_main' | 'pull_request', check: typeof MAI
   const p = (await h.call('projects.open', { path: repo }))!;
   const info = await h.call('checks.forProject', { projectId: p.id });
   await h.call('checks.accept', { projectId: p.id, hash: info.hash });
+  // A project whose check has run before (about a second): a gate run then waits a moment for the other approved cards'
+  // submissions, not the 3 minutes of a project never measured (gate batches, verification.md › What feeds the planner).
+  h.services.store.ui.kv.set(`checks:typical:${p.id}`, { [check.id]: [1000, 1000, 1000] });
   await h.call('settings.update', {
     patch: {
       agents: {
