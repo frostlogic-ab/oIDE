@@ -128,7 +128,7 @@ describe('Settings › Agents › checks on submit', () => {
     expect(screen.getByText(/Then the work is handed to you/)).toBeTruthy();
     fireEvent.change(rounds, { target: { value: '1' } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { maxRounds: 1 } } } }));
-    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true });
+    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {} });
     rerender(<AgentsSection settings={useSettings.getState().settings!} />);
     expect(screen.getByText('round')).toBeTruthy();
   });

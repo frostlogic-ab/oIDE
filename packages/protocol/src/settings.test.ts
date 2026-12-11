@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, forgeAutoMergeOn, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
+import { GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
 
 const base = { claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} };
 
@@ -27,6 +27,25 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
 
   it('keeps a switch turned off', () => {
     expect(Settings.parse({ ...base, agents: { notifications: {}, autoFixPrs: { ci: false } } }).agents.autoFixPrs).toEqual({ conflicts: true, ci: false });
+  });
+});
+
+describe('Settings › agents.verification.gateBatch (gate batches, ADR 0050)', () => {
+  it('is auto for a project with no entry, also for settings saved before it existed', () => {
+    expect(Settings.parse(base).agents.verification.gateBatch).toEqual({});
+    expect(gateBatchOf(Settings.parse(base), 'p1')).toBe('auto');
+    expect(gateBatchCap(gateBatchOf(Settings.parse(base), 'p1'))).toBe(GATE_BATCH_AUTO_CAP);
+    expect(GATE_BATCH_AUTO_CAP).toBe(6);
+  });
+
+  it('returns the stored value otherwise, and 1 turns batching off', () => {
+    const s = Settings.parse({ ...base, agents: { notifications: {}, verification: { gateBatch: { p1: 1, p2: 10, p3: 'auto' } } } });
+    expect([gateBatchOf(s, 'p1'), gateBatchOf(s, 'p2'), gateBatchOf(s, 'p3'), gateBatchOf(s, 'p4')]).toEqual([1, 10, 'auto', 'auto']);
+    expect([gateBatchCap(1), gateBatchCap(10), gateBatchCap('auto')]).toEqual([1, 10, 6]);
+  });
+
+  it('refuses anything but auto or a whole number from 1 to 10', () => {
+    for (const bad of [0, 1.5, 11, '4', 'off', null]) expect(Settings.safeParse({ ...base, agents: { notifications: {}, verification: { gateBatch: { p1: bad } } } }).success).toBe(false);
   });
 });
 
