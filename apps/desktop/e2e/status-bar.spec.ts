@@ -103,11 +103,12 @@ test('a full bar (three CLIs, plan meter, Rate limited, Autopilot holding, Landi
   await win.evaluate((w) => w.setContentSize(1280, 800));
 
   // The project: checks accepted, Landing merges into main, oIDE does not start its own fixer for main.
+  // Gate batches off (ADR 0050): stacked with the feature, the branch without it would pass, and main's failure never show.
   const project = (await invoke('projects.open', { path: repo })) as { id: string; name: string };
   const checks = (await invoke('checks.forProject', { projectId: project.id })) as { hash: string };
   await invoke('checks.accept', { projectId: project.id, hash: checks.hash });
   await invoke('settings.update', {
-    patch: { agents: { maxRunning: 4, autopilot: { fixMain: { [project.id]: false } }, landing: { mode: { [project.id]: 'merge_main' }, localMerge: { [project.id]: { push: false } } } } },
+    patch: { agents: { maxRunning: 4, verification: { gateBatch: { [project.id]: 1 } }, autopilot: { fixMain: { [project.id]: false } }, landing: { mode: { [project.id]: 'merge_main' }, localMerge: { [project.id]: { push: false } } } } },
   });
 
   const spawn = async (title: string, goal: string) =>
