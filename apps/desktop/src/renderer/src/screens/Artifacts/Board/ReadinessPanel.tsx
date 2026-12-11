@@ -25,6 +25,7 @@ import { ResizableAside } from '../../../components/ResizableAside';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { usePoolInfo } from '../../../lib/autopilotPool';
 import { PANELS } from '../../../lib/panels';
+import { useReadyWorktrees } from '../../../lib/readyWorktrees';
 import { trackReadinessAction } from '../../../lib/telemetry';
 import { useProjects } from '../../../stores/projects';
 import { useRouter, type SettingsAnchor } from '../../../stores/router';
@@ -60,6 +61,7 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   const mergeOn = !!projectId && settings?.agents.landing.autoMerge[projectId]?.on === true;
   const globalPaths = settings?.permissions.humanPaths;
   const { usage, codex, antigravity, now } = usePoolInfo();
+  const readyWorktrees = useReadyWorktrees(trusted ? projectId : undefined);
 
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((n) => n + 1), []);
@@ -107,8 +109,8 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   }, [projectId, trusted, tick]);
 
   const stations = useMemo(
-    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool: { usage, codex, antigravity, now } }) : []),
-    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, usage, codex, antigravity, now],
+    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool: { usage, codex, antigravity, now }, readyWorktrees }) : []),
+    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, usage, codex, antigravity, now, readyWorktrees],
   );
   return { stations, refresh };
 }
