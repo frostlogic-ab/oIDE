@@ -35,11 +35,15 @@ function harness(opts: { size?: number } = {}) {
           if (state.adoptError) throw state.adoptError;
           return { path: o.path, branch: `oide/${o.agentSlug}`, slug: o.agentSlug, baseRef: 'main', baseSha: 'abc' };
         },
+        // Pre-warming: worktree-prewarm.test.ts.
+        prepare: async () => '',
+        refresh: async () => {},
       },
       settings: () => ({ agents: { worktreeLocation: 'app-data', worktrees: { pool: { p1: state.size } } } }) as unknown as Settings,
       project: () => (state.open ? { path: projectPath, trusted: state.trusted } : undefined),
       afterPushes: (_id, fn) => fn(),
       drop: async (_p, path, deleteBranch) => void (dropped.push(deleteBranch ? `${path} + branch` : path), rmSync(path, { recursive: true, force: true })),
+      setup: async () => ({ ok: true }),
       track: (e) => void events.push(e),
       now: () => ++now,
     });

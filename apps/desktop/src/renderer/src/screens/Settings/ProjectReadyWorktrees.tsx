@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { WORKTREE_POOL_MAX, worktreePoolOf, type Project, type Settings } from '@oide/protocol';
+import { WORKTREE_POOL_MAX, readyWorktreesText, worktreePoolOf, type Project, type Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
+import { useReadyWorktrees } from '../../lib/readyWorktrees';
 import { Row, inp, savePatch } from './ui';
 
 /** When a merged agent's worktree becomes ready, under Settings › Agents › Clean up worktrees. */
@@ -16,6 +17,7 @@ const WHEN: Record<Settings['agents']['cleanup'], string> = {
  */
 export function ProjectReadyWorktrees({ project, settings }: { project: Project; settings: Settings }) {
   const size = worktreePoolOf(settings, project.id);
+  const now = readyWorktreesText(useReadyWorktrees(project.id));
   const [busy, setBusy] = useState(false);
   const save = async (n: number) => {
     setBusy(true);
@@ -25,8 +27,15 @@ export function ProjectReadyWorktrees({ project, settings }: { project: Project;
   return (
     <Row
       title="Keep up to N ready worktrees"
-      desc={`When an agent is finished, oIDE keeps its worktree, emptied but with its installed dependencies, for the next agent of this project. 0 turns it off.${size > 0 ? WHEN[settings.agents.cleanup] : ''}`}
-      info="Where oIDE would delete a merged agent's worktree, or one you discard with nothing uncommitted in it, it puts the folder back on the default branch and deletes every changed and untracked file instead. Files git ignores, such as node_modules or .venv, stay, so the next agent's setup only updates them. The setup always runs. Each ready worktree takes disk space; lowering the number deletes the extra ones. On this computer only."
+      desc={
+        <>
+          {`When an agent is finished, oIDE keeps its worktree, emptied but with its installed dependencies, for the next agent of this project. While Autopilot has cards to start and the computer is quiet, it prepares new ones too. 0 turns it off.${size > 0 ? WHEN[settings.agents.cleanup] : ''}`}
+          <span role="status" className="block text-ink-2">
+            {now}
+          </span>
+        </>
+      }
+      info="Where oIDE would delete a merged agent's worktree, or one you discard with nothing uncommitted in it, it puts the folder back on the default branch and deletes every changed and untracked file instead. Files git ignores, such as node_modules or .venv, stay, so the next agent's setup only updates them. The setup always runs. When the dependencies on the default branch change, oIDE updates the ready worktrees in the background. Each ready worktree takes disk space; lowering the number deletes the extra ones. On this computer only."
     >
       {({ titleId, descId }) => (
         <select aria-labelledby={titleId} aria-describedby={descId} className={cn(inp, 'w-[74px]')} disabled={busy} value={size} onChange={(e) => void save(Number(e.target.value))}>
