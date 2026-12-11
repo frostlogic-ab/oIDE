@@ -74,7 +74,7 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *
  * Overloaded machine: a check run that was cancelled under the gate, or that ChecksService marked
  * `environment` (timeouts, far slower than usual, load errors only, never an assertion failure), is not
- * the builder's fault. It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min), never sent to
+ * the builder's fault. (So is work that gave no answer in a part of a failed gate batch, ADR 0050.) It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min), never sent to
  * the builder and never a round; after the last retry the work is handed over. When two or more agents'
  * gate runs fail in the same test files within an hour (`LineAlarms`), the work is held for one "The line
  * has a problem" under Needs you instead of a send-back to each builder. A person's Cancel in Review, or
@@ -101,10 +101,11 @@ type Phase = 'submitted' | 'turn-ended' | 'checking' | 'retrying' | 'reviewing' 
 export const ENV_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 15 * 60_000];
 
 /** Why a run looked like the machine, as the gate says it. */
-const ENV_WHY: Record<'cancelled' | NonNullable<ChecksRun['environment']>, string> = {
+const ENV_WHY: Record<'cancelled' | 'batch-unanswered' | NonNullable<ChecksRun['environment']>, string> = {
   cancelled: 'were cancelled before they finished',
   timeout: 'hit their timeout',
   slow: 'took more than twice their usual time',
+  'batch-unanswered': 'gave no answer when oIDE checked this work together with other submissions',
   'load-errors': 'failed only with timeouts, locked files or test workers that could not start',
 };
 
@@ -1212,6 +1213,8 @@ export class VerificationService {
       }
       const failed = run.checks.filter((c) => c.status === 'failed' || c.status === 'timed-out');
       if (failed.length) g.failedChecks = failed.map((c) => c.id.slice(0, 100)).slice(0, 20);
+      // Checked together with other submissions (ADR 0050): those rows are never this member's own failure.
+      if (run.batch && (run.environment || failed.length)) return this.afterBatch(g, token, run.batch, failed, run.fingerprint);
       if (failed.length && run.environment) return this.retryLater(g, run.environment);
       g.envRetries = 0;
       if (failed.length) {
@@ -1809,6 +1812,21 @@ export class VerificationService {
     // Nothing ran on the base (the machine, the setup): it cannot tell.
     if (cmp && failed.every((c) => cmp.unknown?.includes(c.id))) return undefined;
     return cmp;
+  }
+
+  /**
+   * A run with several submissions on its tree did not pass (a gate batch, ADR 0050). Nothing of it ever goes to the
+   * agent: every failed check is main's (the batcher ran them there), or it gave no answer and is tried again later.
+   */
+  private afterBatch(g: Gate, token: number, batch: NonNullable<ChecksRun['batch']>, failed: readonly FailedCheck[], fingerprint: string | undefined): Promise<void> {
+    const main = batch.mainFails;
+    if (!main || !failed.length || !failed.every((c) => main.checks.includes(c.id))) return this.retryLater(g, 'batch-unanswered');
+    g.envRetries = 0;
+    // The gate ends here: a reviewer that started while the checks waited stops, as for any failed checks.
+    this.stopEarly(g);
+    g.base = { sha: main.sha, failing: failed.map((c) => c.name.slice(0, 100) || c.id) };
+    g.baseFailing = true;
+    return this.endBaseFailing(g, token, fingerprint);
   }
 
   /** Failed checks: each goes back to the agent only when it passes on the base. */

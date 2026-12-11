@@ -778,9 +778,11 @@ export const TELEMETRY_EVENTS = {
   gate_batch: def({
     from: 'main',
     question:
-      'When the verification gate checks several submissions together (ADR 0050), how often does the batch pass, fail, give no answer, get stopped (a member changed or stopped) or end with too few members to stack; how many are in it, and how long does its check take? One event per batch.',
+      'When the verification gate checks several submissions together (ADR 0050), how often does the batch pass, fail, fail only where main fails too, give no answer, get stopped (a member changed or stopped) or end with too few members to stack; how many are in it, and how long does its check take? One event per batch, and one per smaller group checked to find which member broke it.',
     props: z.object({
-      outcome: z.enum(['passed', 'failed', 'unknown', 'stopped', 'too_few']),
+      outcome: z.enum(['passed', 'failed', 'main_fails', 'unknown', 'stopped', 'too_few']),
+      /** A batch of waiting submissions, or a part of a failed one. */
+      part: z.enum(['whole', 'part']),
       size: CountBucket,
       /** From the batch taking its slot to its answer (stacking and waiting for the machine included), or to when it ended. */
       check_ms: DurationBucket,

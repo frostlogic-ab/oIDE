@@ -1,10 +1,11 @@
-import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worktreeFingerprint } from '@oide/git';
 import { openStore } from '@oide/store';
 import { gateBatchResult, gateBatchStepText, type AgentSummary, type ProjectCheck, type Settings, type UserMessage } from '@oide/protocol';
+import { BaseChecksService } from './base-checks.js';
 import { checksHash, ChecksService } from './checks.js';
 import { GateBatchService, type GateBatchOutcome } from './gate-batch.js';
 import { GitService } from './git.js';
@@ -15,7 +16,7 @@ import { checksPlan, VerificationService, type GateEnd, type ReviewEnded } from 
 
 /**
  * Gate batches (ADR 0050) end to end: real repositories, the real GitService (stacking), ChecksService, batch
- * worktree, paths that need a person and verification gate. Only the check command is a fake: it notes where it ran
+ * worktree, base runs, paths that need a person and verification gate. Only the check command is a fake: it notes where it ran
  * and which agents' files were on that tree, and fails when the test says so.
  */
 
@@ -44,13 +45,18 @@ interface Opts {
   reviewWhileChecking?: boolean;
   /** The project's gate batch setting (default auto). */
   gateBatch?: number;
-  /** Whether the fake check fails, from where it ran (`batch` or the agent id), the agents' files it saw, its command and folder. */
+  /** Whether the fake check fails, from where it ran (`batch`, `main` or the agent id), the agents' files it saw and its command and folder. */
   fails?: (where: string, files: string[], command: string, cwd: string) => boolean;
+  /** What it prints when it fails, after the tree it ran on (default an assertion). */
+  output?: (where: string, files: string[], nth: number) => string;
   fixers?: string[];
-  /** Ids of the checks that fail on main too; `unknown`: oIDE cannot tell (default: none). */
+  /** Waits before the gate tries a run with no answer again (default: 50 ms, once). */
+  retryMs?: number[];
+  /**
+   * Main gives the batch no answer, and the gate's own comparison after a run alone says these fail there too
+   * (`unknown`: it cannot tell either). Unset: the fake checks really run on main.
+   */
   mainFails?: string[] | 'unknown';
-  /** What a failing check prints (default: an assertion failure). */
-  output?: (where: string, nth: number) => string;
   /** The checks' passing durations already known (`checks:typical:p1`). */
   typical?: Record<string, number[]>;
 }
@@ -107,8 +113,11 @@ async function setup(opts: Opts = {}) {
     onReviewEnded!({ builderId: id, trigger: 'gate', outcome: 'pass', verdict: { result: 'pass', summary: 'ok', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude', fingerprint: reviewedAt.get(id)!, trigger: 'gate', at: 1 } });
   /** Every run of the fake check: where (`batch` or the agent), the agents' files on that tree, and its folder. */
   const runs: Array<{ where: string; files: string[]; cwd: string; command: string }> = [];
+  const comments: Array<{ id: string; text: string }> = [];
+  /** For each `check-failure` sent: how many submissions the run it was built from had on its tree. */
+  const sentFrom: number[] = [];
   const batchEnds: Array<{ outcome: GateBatchOutcome; size: number }> = [];
-  let hold: Promise<void> | undefined;
+  let hold: { until: Promise<void>; when: (where: string, files: string[]) => boolean } | undefined;
 
   const update = (id: string, patch: Partial<AgentSummary>) => {
     const a = live.get(id);
@@ -141,19 +150,19 @@ async function setup(opts: Opts = {}) {
     gh: { available: async () => false } as never,
   });
 
-  const where = (cwd: string) => (resolve(cwd).includes(join('user-data', 'gate-batches')) ? 'batch' : (IDS.find((id) => resolve(cwd) === resolve(root, `wt-${id}`)) ?? cwd));
+  const where = (cwd: string) => (resolve(cwd).includes(join('user-data', 'base-checks')) ? 'main' : resolve(cwd).includes(join('user-data', 'gate-batches')) ? 'batch' : (IDS.find((id) => resolve(cwd) === resolve(root, `wt-${id}`)) ?? cwd));
   const fakeCheck = async (cwd: string, command: string, o?: { signal?: AbortSignal; onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void }) => {
     const w = where(cwd);
     const seen = IDS.filter((f) => existsSync(join(cwd, `${f}.txt`)));
     runs.push({ where: w, files: seen, cwd, command });
-    if (w === 'batch' && hold) {
+    if (hold?.when(w, seen)) {
       const stopped = new Promise<void>((r) => o?.signal?.addEventListener('abort', () => r(), { once: true }));
-      await Promise.race([hold, stopped]);
+      await Promise.race([hold.until, stopped]);
     }
     if (o?.signal?.aborted) return { exitCode: 1, signal: null };
     const fail = opts.fails?.(w, seen, command, cwd) ?? false;
     const nth = runs.filter((r) => r.where === w).length;
-    o?.onOutput?.(fail ? (opts.output?.(w, nth) ?? 'AssertionError: expected true to be false\n') : 'ok\n', 'stdout');
+    o?.onOutput?.(fail ? `tree: ${w} ${seen.join('+')}\n${opts.output?.(w, seen, nth) ?? 'AssertionError: expected true to be false'}\n` : 'ok\n', 'stdout');
     return { exitCode: fail ? 1 : 0, signal: null };
   };
 
@@ -171,6 +180,14 @@ async function setup(opts: Opts = {}) {
   const batchChecks = new LandingChecksService({
     userDataDir: join(root, 'user-data'),
     folder: 'gate-batches',
+    project: () => project,
+    checks: (projectId) => checks.forProject(projectId),
+    setup: async () => undefined,
+    installDependencies: async () => false,
+    run: fakeCheck as never,
+  });
+  const base = new BaseChecksService({
+    userDataDir: join(root, 'user-data'),
     project: () => project,
     checks: (projectId) => checks.forProject(projectId),
     setup: async () => undefined,
@@ -198,6 +215,13 @@ async function setup(opts: Opts = {}) {
       return s ? humanPaths.verdictFor(s) : true;
     },
     fixesMain: (id) => (opts.fixers ?? []).includes(id),
+    compareMain: async (projectId, baseRef, sha, checkIds) => {
+      if (opts.mainFails) return undefined;
+      const r = await base.compare({ projectId, baseRef, sha, checkIds });
+      return r && Object.keys(r.results).filter((k) => r.results[k] === 'failing');
+    },
+    changedFiles: (id) => git.changedFilesOf(id),
+    comment: (id, text) => void comments.push({ id, text }),
     track: (e) => void batchEnds.push({ outcome: e.outcome, size: e.size }),
     followMs: 100,
   });
@@ -230,7 +254,10 @@ async function setup(opts: Opts = {}) {
       get: (id) => live.get(id),
       spec: () => undefined,
       list: () => [...live.values()],
-      send: (id, msg) => void sent.push({ id, msg }),
+      send: (id, msg) => {
+        sent.push({ id, msg });
+        if (msg.kind === 'check-failure') sentFrom.push(live.get(id)?.checksRun?.batch?.size ?? 1);
+      },
       setVerification: (id, v) => {
         const a = live.get(id);
         if (!a) return;
@@ -255,8 +282,6 @@ async function setup(opts: Opts = {}) {
       waits: (id) => checks.waits(id),
       settleFailure: (id, whose) => checks.settleFailure(id, whose),
     },
-    base: { compare: async (_id, ids) => (opts.mainFails === 'unknown' ? undefined : { sha: 'b'.repeat(40), failing: ids.filter((i) => opts.mainFails?.includes(i)) }) },
-    envRetryDelaysMs: [50],
     reviewer: {
       whyNot: () => undefined,
       start: async (id) => {
@@ -275,8 +300,19 @@ async function setup(opts: Opts = {}) {
       reviewedWork: (id, fp) => git.reviewedTree(id, fp),
     },
     sendFeedback: () => true,
-    // As core wires it (the worktree's content), where a verdict is compared with the checked work.
-    fingerprint: (id) => (opts.reviewWhileChecking ? worktreeFingerprint(live.get(id)!.worktreePath!) : git.workFingerprint(id)),
+    base: {
+      compare: async (id, checkIds) => {
+        if (opts.mainFails === 'unknown') return undefined;
+        if (opts.mainFails) return { sha: 'b'.repeat(40), failing: checkIds.filter((i) => opts.mainFails!.includes(i)) };
+        const s = live.get(id)!;
+        const r = await base.compare({ projectId: 'p1', worktree: s.worktreePath!, baseRef: s.baseRef!, checkIds });
+        const ids = Object.keys(r?.results ?? {});
+        return r && { sha: r.sha, failing: ids.filter((k) => r.results[k] === 'failing'), unknown: ids.filter((k) => r.results[k] === 'unknown') };
+      },
+    },
+    envRetryDelaysMs: opts.retryMs ?? [50],
+    // As core wires it: the fingerprint a Verified state keeps is the worktree's tree id.
+    fingerprint: async (id) => worktreeFingerprint(live.get(id)!.worktreePath!),
     notifyReady: (id, end) => void ready.push({ id, end }),
   });
 
@@ -301,18 +337,19 @@ async function setup(opts: Opts = {}) {
     const release = await checks.takeSlot(ctrl.signal);
     return () => release?.();
   };
-  /** Hold the batch's check until the returned function is called. */
-  const holdBatch = () => {
+  /** Hold the checks that run there until the returned function is called. */
+  const holdRuns = (when: (where: string, files: string[]) => boolean) => {
     let go!: () => void;
-    hold = new Promise<void>((r) => (go = r));
+    hold = { until: new Promise<void>((r) => (go = r)), when };
     return () => {
       hold = undefined;
       go();
     };
   };
+  const holdBatch = () => holdRuns((where) => where === 'batch');
   const queued = (n: number) => vi.waitFor(() => expect([...live.values()].filter((a) => a.checksRun?.state === 'queued')).toHaveLength(n), WAIT);
   const batchRuns = () => runs.filter((r) => r.where === 'batch');
-  const ownRuns = () => runs.filter((r) => r.where !== 'batch');
+  const ownRuns = () => runs.filter((r) => r.where !== 'batch' && r.where !== 'main');
   const state = (id: string) => live.get(id)?.verification?.state;
   const checkFailures = () => sent.filter((s) => s.msg.kind === 'check-failure').map((s) => s.id);
 
@@ -323,12 +360,13 @@ async function setup(opts: Opts = {}) {
     verification.dispose();
     await checks.dispose();
     await batchChecks.dispose();
+    await base.dispose();
     await humanPaths.idle();
     await git.dispose();
     store.close();
   };
   disposers.push(dispose);
-  return { root, main, live, git, checks, gateBatches, batchChecks, verification, sent, ready, reviews, runAtReview, cancelled, pass, runs, batchEnds, kv, submit, commit, busy, holdBatch, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
+  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runAtReview, cancelled, pass, runs, batchEnds, kv, submit, commit, busy, holdBatch, holdRuns, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
 }
 
 type T = Awaited<ReturnType<typeof setup>>;
@@ -378,7 +416,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.ownRuns()).toEqual([]);
   });
 
-  it('a failed batch sends nothing to any builder; each member runs alone, and only the one whose own run fails gets a round', async () => {
+  it('a failed batch sends nothing to any builder; only the member whose own run fails gets a round', async () => {
     const t = await setup({ fails: (_where, files) => files.includes('a2') });
     const release = await t.busy();
     for (const id of ['a1', 'a2', 'a3']) t.submit(id);
@@ -427,7 +465,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
 
   it('a solo run that failed because of the machine: its retry still looks for the culprit, alone, and pins it', async () => {
     // a2's first run on its own (both checks) fails with locked files only; the retry shows the real failure.
-    const t = await setup({ fails: (_where, files) => files.includes('a2'), output: (where, nth) => (where === 'a2' && nth <= 2 ? 'Error: EPERM: operation not permitted, unlink\n' : 'AssertionError: expected true to be false\n') });
+    const t = await setup({ fails: (_where, files) => files.includes('a2'), output: (where, _files, nth) => (where === 'a2' && nth <= 2 ? 'Error: EPERM: operation not permitted, unlink\n' : 'AssertionError: expected true to be false\n') });
     const release = await t.busy();
     for (const id of ['a1', 'a2', 'a3']) t.submit(id);
     await t.queued(3);
@@ -562,6 +600,17 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await verified(t, ['a1']);
   });
 
+  it('review while the checks wait: a batch only main’s failure broke ends every member base-failing, and its reviewers stop', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], reviewer: true, reviewWhileChecking: true, fails: (_w, _f, command) => command === 'pnpm test' });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2']) t.submit(id);
+    await vi.waitFor(() => expect(t.reviews).toHaveLength(2), WAIT);
+    release();
+    await vi.waitFor(() => expect(['a1', 'a2'].map((id) => t.state(id))).toEqual(['base-failing', 'base-failing']), WAIT);
+    expect([...t.cancelled].sort()).toEqual(['a1', 'a2']);
+    expect(t.sent).toEqual([]);
+  });
+
   it('with gateBatch 1 the gate runs each submission alone, as before', async () => {
     const t = await setup({ gateBatch: 1 });
     const release = await t.busy();
@@ -692,5 +741,240 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(await next.sweep([{ id: 'p1', path: t.main }])).toBe(1);
     expect(readdirSync(dir)).toEqual([]);
     expect(run(t.main, 'worktree', 'list')).not.toContain('gate-batches');
+  });
+
+  // ---------------------------------------------------------- attribution
+
+  /** Every run after the failed batch, one entry per tree (both checks of a run are one), in order. */
+  const runsAfter = (t: T) => {
+    const out: string[] = [];
+    let last = '';
+    for (const r of t.runs) {
+      const key = `${r.where}:${r.files.join('+')}`;
+      if (key !== last) out.push(r.where === 'main' ? 'main' : key);
+      last = key;
+    }
+    return out.slice(1);
+  };
+  const together = async (t: T, ids: string[]) => {
+    const release = await t.busy();
+    for (const id of ids) t.submit(id);
+    await t.queued(ids.length);
+    release();
+  };
+  /** The `check-failure` messages quote only the member's own run, on a tree with nobody else's work. */
+  const expectOwnFailuresOnly = (t: T) => {
+    expect(t.sentFrom.every((n) => n === 1)).toBe(true);
+    for (const { id, msg } of t.sent) {
+      if (msg.kind !== 'check-failure') continue;
+      for (const f of msg.failed) expect(f.output).toContain(`tree: ${id} ${id}\n`);
+    }
+  };
+
+  it('four submissions, one culprit: it gets a round quoting its own run, the others reach the reviewer with no message, in at most 4 runs', async () => {
+    const t = await setup({ agents: IDS, reviewer: true, fails: (_w, files) => files.includes('a3') });
+    await together(t, IDS);
+    await vi.waitFor(() => expect([...t.reviews].sort()).toEqual(['a1', 'a2', 'a4']), WAIT);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
+    // Main, the half that passes, then the other half one by one (that it fails needs no run).
+    expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a3:a3', 'a4:a4']);
+    expect(t.sent.map((s) => s.id)).toEqual(['a3']);
+    expect(t.sent[0]!.msg).toMatchObject({ kind: 'check-failure', round: 1 });
+    expectOwnFailuresOnly(t);
+    expect(t.live.get('a1')!.checksRun!.batch).toMatchObject({ size: 2, members: ['a1', 'a2'] });
+    expect(t.live.get('a3')!.checksRun!.batch).toBeUndefined();
+    // The half that passed, and the one that passed alone, can name whose failure it was.
+    expect(gateBatchResult(t.live.get('a1')!.checksRun, 'a1')).toEqual({ kind: 'cleared', with: 1, culprits: ['a3'] });
+    expect(gateBatchResult(t.live.get('a4')!.checksRun, 'a4')).toEqual({ kind: 'cleared', with: 0, culprits: ['a3'] });
+    expect(t.comments).toEqual([]);
+    // The failed half is the same failure as the batch: the planner's rate counts it once.
+    expect(t.gateBatches.history('p1').map((o) => [o.size, o.failed])).toEqual([[4, true], [2, false], [1, true], [1, false]]);
+  });
+
+  it('two culprits: each gets its own round, and the others pass', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a1') || files.includes('a4') });
+    await together(t, IDS);
+    await verified(t, ['a2', 'a3']);
+    await vi.waitFor(() => expect(t.checkFailures().sort()).toEqual(['a1', 'a4']), WAIT);
+    expect(t.sent).toHaveLength(2);
+    expectOwnFailuresOnly(t);
+  });
+
+  it('what fails on main too ends every member base-failing: one run on main, no round, nothing sent', async () => {
+    const t = await setup({ fails: (_w, _f, command) => command === 'pnpm test' });
+    await together(t, ['a1', 'a2', 'a3']);
+    await vi.waitFor(() => expect(['a1', 'a2', 'a3'].map((id) => t.state(id))).toEqual(['base-failing', 'base-failing', 'base-failing']), WAIT);
+    expect(t.sent).toEqual([]);
+    expect(runsAfter(t)).toEqual(['main']);
+    const target = run(t.main, 'rev-parse', 'main').trim();
+    for (const id of ['a1', 'a2', 'a3']) {
+      expect(t.live.get(id)!.verification).toMatchObject({ round: 0, checks: 'base-failing', base: { sha: target, failing: ['pnpm test'] }, mainRetry: { cause: 'base-failing' } });
+      expect(t.live.get(id)!.checksRun).toMatchObject({ state: 'done', batch: { size: 3, mainFails: { sha: target, checks: ['test'] } } });
+      // Nobody's failure is looked for, so the next run may join a batch as ever.
+      expect(t.live.get(id)!.checksRun).not.toHaveProperty('failedBatch');
+    }
+    // Autopilot's hold on main, as for any base comparison.
+    expect(t.base.mainFailing('p1')).toMatchObject({ sha: target, checks: [{ id: 'test' }] });
+    expect(t.batchEnds).toEqual([{ outcome: 'main_fails', size: 3 }]);
+    expect(t.gateBatches.history('p1')).toEqual([]);
+  });
+
+  it('one check fails on main, another because of a member: the culprit hears only of its own, the others wait for main', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files, command) => command === 'pnpm lint' || files.includes('a3') });
+    await together(t, IDS);
+    await vi.waitFor(() => expect(['a1', 'a2', 'a4'].map((id) => t.state(id))).toEqual(['base-failing', 'base-failing', 'base-failing']), WAIT);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]!.msg).toMatchObject({ failed: [{ name: 'pnpm test' }], mainFails: ['pnpm lint'] });
+    expectOwnFailuresOnly(t);
+    // The half did not run again what main fails.
+    expect(t.runs.filter((r) => r.where === 'batch' && r.files.length === 2).map((r) => r.command)).toEqual(['pnpm test']);
+  });
+
+  it('a culprit whose changes match the failing test file is checked alone first, then the others in one run', async () => {
+    const t = await setup({
+      agents: IDS,
+      fails: (_w, files) => files.includes('a4'),
+      output: () => ' FAIL  src/pay.test.ts > pays\nAssertionError: expected 1 to be 2',
+    });
+    t.commit('a4', 'packages/shop/src/pay.ts', 'export const pay = 2;\n');
+    t.commit('a1', 'packages/shop/src/cart.ts', 'export const cart = 1;\n');
+    await together(t, IDS);
+    await verified(t, ['a1', 'a2', 'a3']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a4']), WAIT);
+    expect(runsAfter(t)).toEqual(['main', 'a4:a4', 'batch:a1+a2+a3']);
+    expectOwnFailuresOnly(t);
+  });
+
+  it('two that pass alone and fail together both pass the gate, with one comment each naming the other, and land one at a time', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a1') && files.includes('a2') });
+    await together(t, IDS);
+    await verified(t, IDS);
+    expect(t.sent).toEqual([]);
+    expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a1:a1', 'a2:a2', 'batch:a3+a4']);
+    expect(t.comments.map((c) => c.id)).toEqual(['a1', 'a2']);
+    expect(t.comments[0]!.text).toMatch(/^pnpm lint and pnpm test pass for this work, but failed /);
+    expect(t.comments[0]!.text).toContain('checked together with “Agent a2”.');
+    expect(t.comments[1]!.text).toContain('checked together with “Agent a1”.');
+    const landsAlone = (id: string) => t.gateBatches.landsAlone(t.live.get(id)!, t.live.get(id)!.verification!.fingerprint!);
+    expect(IDS.map(landsAlone)).toEqual([true, true, false, false]);
+    // New work is judged anew.
+    expect(t.gateBatches.landsAlone(t.live.get('a1')!, 'other')).toBe(false);
+  });
+
+  it('a half with no answer (load) sends nothing and uses no round: the gate tries it again later; the other half is judged', async () => {
+    let slow = true;
+    const t = await setup({
+      agents: IDS,
+      retryMs: [300],
+      fails: (w, files) => files.length === 4 || (slow && w === 'batch' && files.join() === 'a1,a2'),
+      output: (_w, files) => (files.length === 4 ? 'AssertionError: expected true to be false' : 'Test timed out in 5000ms'),
+    });
+    await together(t, IDS);
+    await vi.waitFor(() => expect(t.live.get('a1')!.verification?.retry).toMatchObject({ attempt: 1 }), WAIT);
+    expect(t.live.get('a1')!.verification).toMatchObject({ state: 'checking', round: 0, reason: expect.stringContaining('gave no answer when oIDE checked this work together') });
+    slow = false;
+    await verified(t, IDS);
+    expect(t.sent).toEqual([]);
+    expect(t.comments).toEqual([]);
+  });
+
+  /** A batch of four has failed and its first half (a1 and a2) is being checked, until the returned function is called. */
+  const firstHalfHeld = async (t: T) => {
+    const go = t.holdRuns((where, files) => where === 'batch' && files.length === 2);
+    await together(t, IDS);
+    await vi.waitFor(() => expect(t.runs.at(-1)).toMatchObject({ where: 'batch', files: ['a1', 'a2'] }), WAIT);
+    return go;
+  };
+
+  it('the second of four breaks it: the most runs one culprit costs, four on top of the one on main', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a2') });
+    await together(t, IDS);
+    await verified(t, ['a1', 'a3', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
+    expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a1:a1', 'a2:a2', 'batch:a3+a4']);
+    expect(t.sent).toHaveLength(1);
+    expectOwnFailuresOnly(t);
+  });
+
+  it('a member cancelled while the failed check runs on main ends at once and its new submission is checked; the others go on without it', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = t.holdRuns((where) => where === 'main');
+    await together(t, IDS);
+    await vi.waitFor(() => expect(t.runs.at(-1)).toMatchObject({ where: 'main' }), WAIT);
+    // A person messages a1: it works again. Its run ends although main's is still going (an archive would wait for this).
+    t.verification.noteUserAction('a1');
+    t.update('a1', { status: 'running' });
+    await t.checks.cancelAndWait('a1');
+    expect(t.checks.isRunning('a1')).toBe(false);
+    t.commit('a1', 'fix.txt', 'a fix\n');
+    t.submit('a1');
+    await vi.waitFor(() => expect(t.live.get('a1')!.checksRun?.state).toBe('queued'), WAIT);
+    // The others were batched again without it, and wait for the same run on main.
+    await vi.waitFor(() => expect(t.batchEnds.filter((e) => e.outcome === 'stopped')).toEqual([{ outcome: 'stopped', size: 4 }]), WAIT);
+    go();
+    await verified(t, ['a1', 'a2', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
+    expect(t.sent).toHaveLength(1);
+    expectOwnFailuresOnly(t);
+    expect(t.batchRuns().map((r) => r.files)).toContainEqual(['a2', 'a3', 'a4']);
+    expect(t.runs.filter((r) => r.where === 'main')).toHaveLength(2);
+  });
+
+  it('a member cancelled while others are checked leaves the search; the rest are still judged', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = await firstHalfHeld(t);
+    t.verification.noteUserAction('a3');
+    go();
+    await verified(t, ['a1', 'a2', 'a4']);
+    expect(t.sent).toEqual([]);
+    expect(t.comments).toEqual([]);
+  });
+
+  it('a member whose worktree changes while its half is checked leaves the search and runs alone; the rest are still judged', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = await firstHalfHeld(t);
+    const wt = t.live.get('a2')!.worktreePath!;
+    writeFileSync(join(wt, 'later.txt'), 'a person edited this\n');
+    t.gateBatches.noteWorktreeChanged(wt);
+    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'stopped', size: 2 }), WAIT);
+    go();
+    await verified(t, ['a1', 'a2', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
+    expect(runsAfter(t)).toContain('a2:a2');
+    expectOwnFailuresOnly(t);
+    expect(t.comments).toEqual([]);
+  });
+
+  it('a member edited while it waits is not checked with the others of the failed batch', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a1') });
+    const go = await firstHalfHeld(t);
+    writeFileSync(join(t.live.get('a4')!.worktreePath!, 'later.txt'), 'a person edited this\n');
+    go();
+    await verified(t, ['a2', 'a3', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a1']), WAIT);
+    // a1 is found; of the rest, a4 is other work by now.
+    expect(runsAfter(t).slice(0, 3)).toEqual(['main', 'batch:a1+a2', 'a1:a1']);
+    expect(runsAfter(t).slice(3).sort()).toEqual(['a4:a4', 'batch:a2+a3']);
+  });
+
+  it('the member that broke it is fixed while it waits: its pass says nothing about the batch, so nobody is said to fail only together', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = await firstHalfHeld(t);
+    rmSync(join(t.live.get('a3')!.worktreePath!, 'a3.txt'));
+    go();
+    await verified(t, IDS);
+    expect(t.sent).toEqual([]);
+    expect(t.comments).toEqual([]);
+    expect(IDS.some((id) => t.gateBatches.landsAlone(t.live.get(id)!, t.live.get(id)!.verification!.fingerprint!))).toBe(false);
+  });
+
+  it('two that fail only together, one of which fails another check on its own: no word on its card about passing', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], fails: (where, files, command) => (command === 'pnpm lint' ? where === 'a1' : files.length === 2) });
+    await together(t, ['a1', 'a2']);
+    await verified(t, ['a2']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a1']), WAIT);
+    expect(t.sent[0]!.msg).toMatchObject({ failed: [{ name: 'pnpm lint' }] });
+    expect(t.comments).toEqual([{ id: 'a2', text: 'pnpm test passes for this work, but failed when it was checked together with “Agent a1”. oIDE lands it one at a time, not checked together with other work.' }]);
   });
 });

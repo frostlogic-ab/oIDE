@@ -73,7 +73,8 @@ import type { LandingCheckResult } from './landing-checks.js';
  * answer: nothing lands, and each member goes one at a time (`oneByOne`) until its work changes, so its own gate round
  * finds what broke. While the check runs the queue waits, its members are landing (`inBatch`), and a member that is no
  * longer eligible, or a target that moved, cancels it at once; the next pass builds a new one. Paused, the check
- * finishes but nothing is advanced. A fixer of a failing main is never in a batch.
+ * finishes but nothing is advanced. A fixer of a failing main is never in a batch, nor is work a gate batch found to
+ * fail only together with other work (`landsAlone`).
  *
  * Each landing says where its time went, from the agent's first Verified to its merge (`LandingClock`, `onLanded`).
  */
@@ -261,6 +262,11 @@ export interface LocalLandingOptions {
   pushedElsewhere?(agentId: string): Promise<boolean>;
   /** The project declares checks and they are accepted on this computer; throwing counts as no. */
   hasChecks(projectId: string): Promise<boolean>;
+  /**
+   * This verified work passes its checks alone but failed them together with other submissions (a gate batch,
+   * ADR 0050): it lands one at a time, never in a landing batch.
+   */
+  landsAlone?(a: AgentSummary, fingerprint: string): boolean;
   /** The agent fixes a failing main: it goes first in the queue. */
   fixesMain?(agentId: string): boolean;
   /** Verified work was merged into main (then pushed, or not). */
@@ -963,10 +969,10 @@ export class LocalLandingService {
     if (this.batches.size) this.poke();
   }
 
-  /** The agent may be checked together with others: no fixer, not skipped or blocked before, not `oneByOne`. */
+  /** The agent may be checked together with others: no fixer, not skipped or blocked before, not `oneByOne` or `landsAlone`. */
   private batchable(a: AgentSummary, base: string): boolean {
     const fp = a.verification?.fingerprint;
-    return baseBranchOf(a) === base && !this.o.fixesMain?.(a.id) && this.skipped.get(a.id)?.fp !== fp && this.blocked.get(a.id)?.fp !== fp && this.oneByOne.get(a.id) !== fp;
+    return baseBranchOf(a) === base && !this.o.fixesMain?.(a.id) && this.skipped.get(a.id)?.fp !== fp && this.blocked.get(a.id)?.fp !== fp && this.oneByOne.get(a.id) !== fp && !(fp && this.o.landsAlone?.(a, fp));
   }
 
   /**

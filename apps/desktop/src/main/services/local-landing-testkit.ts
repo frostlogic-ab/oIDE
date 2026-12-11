@@ -64,6 +64,8 @@ export interface Opts {
   hasChecks?: boolean;
   /** Agents that fix a failing main (Fix main on its own). */
   fixers?: string[];
+  /** Agents whose work a gate batch found to fail only together with other work (GateBatchService.landsAlone). */
+  landsAlone?: string[];
   /** Agents under Autopilot (a board card). */
   autopilot?: string[];
   /** Agents a person started from a card on a board with Autopilot on (work that lands on its own). */
@@ -340,6 +342,7 @@ export async function setup(opts: Opts = {}) {
     cardClosed: async (id) => (opts.cardClosed ?? []).includes(id),
     hasChecks: async () => opts.hasChecks ?? true,
     fixesMain: (id) => (opts.fixers ?? []).includes(id),
+    landsAlone: (a, fp) => (opts.landsAlone ?? []).includes(a.id) && live.get(a.id)?.verification?.fingerprint === fp,
     onMerged: (_projectId, agentId) => void mergedHook.push(agentId),
     landsOnItsOwn: (a) => git.landsOnItsOwn(a),
     // As core wires it: the worktree's HEAD is the tip of another remote branch (a PR opened before the agent).

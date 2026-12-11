@@ -852,7 +852,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     cardClosed: async (id) => (await git.landing?.cardClosed?.(id)) ?? false,
-    track: (e) => void ctx.telemetry?.service.track('gate_batch', { outcome: e.outcome, size: countBucket(e.size), check_ms: durationBucket(e.checkMs) }),
+    // A failed batch: main first (the hold applies as for any base comparison), then the members one half at a time.
+    compareMain: async (projectId, baseRef, sha, checkIds) => {
+      const r = await baseChecks.compare({ projectId, baseRef, sha, checkIds });
+      return r && Object.keys(r.results).filter((k) => r.results[k] === 'failing');
+    },
+    changedFiles: (id) => git.changedFilesOf(id),
+    comment: (id, text) => {
+      const s = agents.supervisor.get(id);
+      if (s && git.landing?.commentOnCard) void git.landing.commentOnCard(s, text).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
+    },
+    track: (e) => void ctx.telemetry?.service.track('gate_batch', { outcome: e.outcome, part: e.part, size: countBucket(e.size), check_ms: durationBucket(e.checkMs) }),
     log: ctx.log,
   });
   const checks = new ChecksService({
@@ -1868,6 +1878,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     pushedElsewhere: async (id) => Boolean(await git.notePushedTo(id)),
     // A fixer of a failing main merges first; any merge has main looked at again at once (the hold may end).
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
+    // Work a gate batch found to fail only together with other work: one at a time.
+    landsAlone: (a, fp) => gateBatches.landsAlone(a, fp),
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
     // Usage › Flow: where the time from Verified to merged went, on the merge's own flow event (local only).
     onLanded: (id, landing, since) => {

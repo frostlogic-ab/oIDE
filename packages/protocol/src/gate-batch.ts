@@ -36,7 +36,7 @@ export type GateBatchResult = { kind: 'together'; with: number } | { kind: 'clea
 export function gateBatchResult(run: BatchRun | undefined, agentId: string): GateBatchResult | undefined {
   if (!run || run.state !== 'done' || run.environment || (!run.batch && !run.failedBatch)) return undefined;
   const passed = run.checks.every((c) => c.status === 'passed' || c.status === 'flaky');
-  // A batch that failed never ends a member's run: a failure here is from a run of this work alone.
+  // A batch's failing rows on a member's run are main's failure (`batch.mainFails`): only a run of this work alone says more.
   if (!passed) return run.failedBatch && !run.batch && run.checks.some((c) => c.status === 'failed' || c.status === 'timed-out') ? { kind: 'failed', whose: run.failedBatch.failure ?? 'pending' } : undefined;
   const size = run.batch ? run.batch.size - 1 : 0;
   if (!run.failedBatch) return { kind: 'together', with: size };
