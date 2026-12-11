@@ -103,6 +103,11 @@ export function setConfirmOverride(fn: ConfirmFn | null): void {
 export async function confirmNative(ctx: MainContext, unsafeOpts: ConfirmOptions): Promise<boolean> {
   const opts = sanitize(unsafeOpts);
   if (override) return override(opts);
+  // Plain Node (unit tests, the web server before it sets its override): no dialog to show, so Cancel.
+  // Checked before the import: outside Electron, `electron` resolves to its npm package, whose
+  // index.js downloads the Electron binary when it is missing (a fresh worktree), and two test
+  // workers doing that at once race to extract into the same node_modules/electron/dist.
+  if (!process.versions.electron) return false;
   let electron: typeof import('electron');
   try {
     electron = await import('electron');

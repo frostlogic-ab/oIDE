@@ -128,6 +128,11 @@ through the gate, so the suite must pass under load.
   it starts inherit, and the two tests that timed out, which built two repositories each, are four. Pinned to 4 CPUs
   beside the soak, those two took 5.1-5.4 s before the priority change and 1.9-2.2 s with it; the soak still ran
   about 500 cycles (531 before). A test that loads the machine on purpose does the same.
+  The lower priority was not enough: the same file timed out beside the soak again (`3adc5fb`, one test 23.8 s, usually
+  about 1 s). Without stored timings Vitest starts files by size, largest first, and these two are nearly the same size,
+  so with 2 workers they almost always ran together. On 4 CPUs or fewer the soak now starts last (`SoakLast` in
+  `vitest.config.ts`): the last files take milliseconds, so it runs alone. Larger machines keep Vitest's order, so a
+  gate run does not end with a minute of only the soak.
 - **A click on a disabled button is lost, and a longer `waitFor` after it does not help.** `fireEvent.click`
   does nothing on a button that is still off while something loads, so wait until it is on before clicking
   (`openPlanBuild` in `Artifacts.test.tsx` waits for Start planning). To check a test for this, delay the
@@ -146,6 +151,13 @@ The whole services layer of `apps/desktop/src/main` runs in plain Node, no Elect
 `fails(command, input)` (returns the error code). The CLI is `tools/fake-claude` via
 `Platform.cliPathOverride`. Test files import the protocol by relative path (the root has no
 `node_modules/@oide`).
+
+Nothing in a unit test may load the `electron` package unmocked: outside Electron its `index.js`
+downloads the binary when `node_modules/electron/dist` is missing (a fresh worktree), and two workers
+doing it at once fail with os error 183. `confirmNative` answers Cancel in plain Node before importing
+it (`process.versions.electron` unset); a test that needs Accept sets `setConfirmOverride`. Modules that
+import `electron` at load time (`electron-platform.ts`, `page-capture-window.ts`) are tested with
+`vi.mock('electron')`.
 
 `main-services.test.ts` covers: a handler for every command in `Commands` (shell.* need Electron); open a
 repo (non-repo → `not_a_repo`) → spawn (worktree under `<userData>/worktrees`, branch `oide/<slug>`) →
