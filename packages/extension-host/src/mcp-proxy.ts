@@ -78,6 +78,10 @@ export class McpProxy {
         res.end(JSON.stringify({ error: 'proxy error' }));
       });
     });
+    // Never close an idle connection: Node's 5 s default loses calls. When this process stalls past it, Node runs
+    // the idle timer before it reads the socket, and resets a connection whose next request already waits there
+    // (the agent's extension tool call fails with ECONNRESET). Clients are local and close their own.
+    server.keepAliveTimeout = 0;
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', () => resolve());

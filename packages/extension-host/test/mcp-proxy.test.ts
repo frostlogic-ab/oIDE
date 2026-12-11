@@ -96,6 +96,19 @@ describe('McpProxy', () => {
     }
   });
 
+  it('never times out an idle kept-alive connection', async () => {
+    // Node's 5 s default resets a connection whose next call already waits on it when this process stalls.
+    const { proxy } = makeProxy();
+    const { port } = await proxy.start();
+    try {
+      const res = await raw(port, { body: '{}', headers: { connection: 'keep-alive' } });
+      expect(res.headers.connection).toBe('keep-alive');
+      expect(res.headers['keep-alive']).toBeUndefined(); // Node sends `timeout=N` only when it will close idle sockets
+    } finally {
+      await proxy.stop();
+    }
+  });
+
   it('refuses non-loopback origins and foreign Host headers', async () => {
     const { proxy } = makeProxy();
     const { port } = await proxy.start();
