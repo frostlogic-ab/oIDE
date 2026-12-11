@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -98,7 +98,7 @@ async function setup(opts: Opts = {}) {
   /** For each `check-failure` sent: how many submissions the run it was built from had on its tree. */
   const sentFrom: number[] = [];
   const batchEnds: Array<{ outcome: GateBatchOutcome; size: number }> = [];
-  let hold: Promise<void> | undefined;
+  let hold: { until: Promise<void>; when: (where: string, files: string[]) => boolean } | undefined;
 
   const update = (id: string, patch: Partial<AgentSummary>) => {
     const a = live.get(id);
@@ -136,9 +136,9 @@ async function setup(opts: Opts = {}) {
     const w = where(cwd);
     const seen = IDS.filter((f) => existsSync(join(cwd, `${f}.txt`)));
     runs.push({ where: w, files: seen, cwd, command });
-    if (w === 'batch' && hold) {
+    if (hold?.when(w, seen)) {
       const stopped = new Promise<void>((r) => o?.signal?.addEventListener('abort', () => r(), { once: true }));
-      await Promise.race([hold, stopped]);
+      await Promise.race([hold.until, stopped]);
     }
     if (o?.signal?.aborted) return { exitCode: 1, signal: null };
     const fail = opts.fails?.(w, seen, command) ?? false;
@@ -293,15 +293,16 @@ async function setup(opts: Opts = {}) {
     const release = await checks.takeSlot(ctrl.signal);
     return () => release?.();
   };
-  /** Hold the batch's check until the returned function is called. */
-  const holdBatch = () => {
+  /** Hold the checks that run there until the returned function is called. */
+  const holdRuns = (when: (where: string, files: string[]) => boolean) => {
     let go!: () => void;
-    hold = new Promise<void>((r) => (go = r));
+    hold = { until: new Promise<void>((r) => (go = r)), when };
     return () => {
       hold = undefined;
       go();
     };
   };
+  const holdBatch = () => holdRuns((where) => where === 'batch');
   const queued = (n: number) => vi.waitFor(() => expect([...live.values()].filter((a) => a.checksRun?.state === 'queued')).toHaveLength(n), WAIT);
   const batchRuns = () => runs.filter((r) => r.where === 'batch');
   const ownRuns = () => runs.filter((r) => r.where !== 'batch' && r.where !== 'main');
@@ -321,7 +322,7 @@ async function setup(opts: Opts = {}) {
     store.close();
   };
   disposers.push(dispose);
-  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runs, batchEnds, kv, submit, commit, busy, holdBatch, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
+  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runs, batchEnds, kv, submit, commit, busy, holdBatch, holdRuns, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
 }
 
 type T = Awaited<ReturnType<typeof setup>>;
@@ -574,6 +575,7 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.sent).toEqual([]);
     expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a1:a1', 'a2:a2', 'batch:a3+a4']);
     expect(t.comments.map((c) => c.id)).toEqual(['a1', 'a2']);
+    expect(t.comments[0]!.text).toMatch(/^pnpm lint and pnpm test pass for this work, but failed /);
     expect(t.comments[0]!.text).toContain('checked together with “Agent a2”.');
     expect(t.comments[1]!.text).toContain('checked together with “Agent a1”.');
     const landsAlone = (id: string) => t.gateBatches.landsAlone(t.live.get(id)!, t.live.get(id)!.verification!.fingerprint!);
@@ -599,14 +601,102 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.comments).toEqual([]);
   });
 
-  it('a member that is cancelled or changes while others are checked leaves the search; the rest are still judged', async () => {
-    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+  /** A batch of four has failed and its first half (a1 and a2) is being checked, until the returned function is called. */
+  const firstHalfHeld = async (t: T) => {
+    const go = t.holdRuns((where, files) => where === 'batch' && files.length === 2);
     await together(t, IDS);
-    // The batch failed: its first half is being checked.
-    await vi.waitFor(() => expect(t.batchRuns().some((r) => r.files.length === 2)).toBe(true), WAIT);
+    await vi.waitFor(() => expect(t.runs.at(-1)).toMatchObject({ where: 'batch', files: ['a1', 'a2'] }), WAIT);
+    return go;
+  };
+
+  it('the second of four breaks it: the most runs one culprit costs, four on top of the one on main', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a2') });
+    await together(t, IDS);
+    await verified(t, ['a1', 'a3', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a2']), WAIT);
+    expect(runsAfter(t)).toEqual(['main', 'batch:a1+a2', 'a1:a1', 'a2:a2', 'batch:a3+a4']);
+    expect(t.sent).toHaveLength(1);
+    expectOwnFailuresOnly(t);
+  });
+
+  it('a member cancelled while the failed check runs on main ends at once and its new submission is checked; the others go on without it', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = t.holdRuns((where) => where === 'main');
+    await together(t, IDS);
+    await vi.waitFor(() => expect(t.runs.at(-1)).toMatchObject({ where: 'main' }), WAIT);
+    // A person messages a1: it works again. Its run ends although main's is still going (an archive would wait for this).
+    t.verification.noteUserAction('a1');
+    t.update('a1', { status: 'running' });
+    await t.checks.cancelAndWait('a1');
+    expect(t.checks.isRunning('a1')).toBe(false);
+    t.commit('a1', 'fix.txt', 'a fix\n');
+    t.submit('a1');
+    await vi.waitFor(() => expect(t.live.get('a1')!.checksRun?.state).toBe('queued'), WAIT);
+    // The others were batched again without it, and wait for the same run on main.
+    await vi.waitFor(() => expect(t.batchEnds.filter((e) => e.outcome === 'stopped')).toEqual([{ outcome: 'stopped', size: 4 }]), WAIT);
+    go();
+    await verified(t, ['a1', 'a2', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
+    expect(t.sent).toHaveLength(1);
+    expectOwnFailuresOnly(t);
+    expect(t.batchRuns().map((r) => r.files)).toContainEqual(['a2', 'a3', 'a4']);
+    expect(t.runs.filter((r) => r.where === 'main')).toHaveLength(2);
+  });
+
+  it('a member cancelled while others are checked leaves the search; the rest are still judged', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = await firstHalfHeld(t);
     t.verification.noteUserAction('a3');
+    go();
     await verified(t, ['a1', 'a2', 'a4']);
     expect(t.sent).toEqual([]);
     expect(t.comments).toEqual([]);
+  });
+
+  it('a member whose worktree changes while its half is checked leaves the search and runs alone; the rest are still judged', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = await firstHalfHeld(t);
+    const wt = t.live.get('a2')!.worktreePath!;
+    writeFileSync(join(wt, 'later.txt'), 'a person edited this\n');
+    t.gateBatches.noteWorktreeChanged(wt);
+    await vi.waitFor(() => expect(t.batchEnds).toContainEqual({ outcome: 'stopped', size: 2 }), WAIT);
+    go();
+    await verified(t, ['a1', 'a2', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a3']), WAIT);
+    expect(runsAfter(t)).toContain('a2:a2');
+    expectOwnFailuresOnly(t);
+    expect(t.comments).toEqual([]);
+  });
+
+  it('a member edited while it waits is not checked with the others of the failed batch', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a1') });
+    const go = await firstHalfHeld(t);
+    writeFileSync(join(t.live.get('a4')!.worktreePath!, 'later.txt'), 'a person edited this\n');
+    go();
+    await verified(t, ['a2', 'a3', 'a4']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a1']), WAIT);
+    // a1 is found; of the rest, a4 is other work by now.
+    expect(runsAfter(t).slice(0, 3)).toEqual(['main', 'batch:a1+a2', 'a1:a1']);
+    expect(runsAfter(t).slice(3).sort()).toEqual(['a4:a4', 'batch:a2+a3']);
+  });
+
+  it('the member that broke it is fixed while it waits: its pass says nothing about the batch, so nobody is said to fail only together', async () => {
+    const t = await setup({ agents: IDS, fails: (_w, files) => files.includes('a3') });
+    const go = await firstHalfHeld(t);
+    rmSync(join(t.live.get('a3')!.worktreePath!, 'a3.txt'));
+    go();
+    await verified(t, IDS);
+    expect(t.sent).toEqual([]);
+    expect(t.comments).toEqual([]);
+    expect(IDS.some((id) => t.gateBatches.landsAlone(t.live.get(id)!, t.live.get(id)!.verification!.fingerprint!))).toBe(false);
+  });
+
+  it('two that fail only together, one of which fails another check on its own: no word on its card about passing', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], fails: (where, files, command) => (command === 'pnpm lint' ? where === 'a1' : files.length === 2) });
+    await together(t, ['a1', 'a2']);
+    await verified(t, ['a2']);
+    await vi.waitFor(() => expect(t.checkFailures()).toEqual(['a1']), WAIT);
+    expect(t.sent[0]!.msg).toMatchObject({ failed: [{ name: 'pnpm lint' }] });
+    expect(t.comments).toEqual([{ id: 'a2', text: 'pnpm test passes for this work, but failed when it was checked together with “Agent a1”. oIDE lands it one at a time, not checked together with other work.' }]);
   });
 });

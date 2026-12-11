@@ -205,8 +205,11 @@ export interface GateBatcher {
    * the project runs now.
    */
   waits?(agentId: string, busy: boolean): boolean;
-  /** A gate run ended, however it ended (before its `done` resolves). `failed`: ids of the failed checks. */
-  noteRun?(agentId: string, end: { state: 'passed' | 'failed' | 'environment' | 'cancelled'; failed: string[] }): void;
+  /**
+   * A gate run ended, however it ended (before its `done` resolves). `failed`: ids of the failed checks; `fingerprint`:
+   * the worktree it ran on, when known.
+   */
+  noteRun?(agentId: string, end: { state: 'passed' | 'failed' | 'environment' | 'cancelled'; failed: string[]; fingerprint?: string }): void;
 }
 
 /** What a run runs: the worktree, the project's checks, and the project (typical durations). */
@@ -230,6 +233,8 @@ interface Entry {
   waitedMs?: number;
   /** A gate run (ADR 0050: it may join a batch): a `submit` run that says whether to rerun failed checks. */
   gate: boolean;
+  /** The worktree's fingerprint before its checks ran (known when failed checks may run again). */
+  startedOn?: string;
   /** Why it runs alone now (ADR 0050): left out of a batch, or its batch did not pass. */
   alone?: string;
   done: Promise<void>;
@@ -998,6 +1003,7 @@ export class ChecksService {
     }
     // A rerun needs proof that the worktree stayed the same: its fingerprint before and after the first pass.
     const before = e.rerunFailed ? await this.fingerprintSafe(agentId, plan.cwd) : undefined;
+    if (before !== undefined) e.startedOn = before;
     /** The failing test files each failed check's report named, read right after the check ran. */
     const files = new Map<number, string[]>();
     for (let i = 0; i < plan.checks.length; i++) {
@@ -1177,7 +1183,8 @@ export class ChecksService {
     if (e.gate) {
       try {
         const failed = checks.filter((c) => c.status === 'failed' || c.status === 'timed-out').map((c) => c.id);
-        this.o.batches?.noteRun?.(e.agentId, { state: outcome === 'timed_out' ? 'failed' : outcome, failed });
+        const fingerprint = e.startedOn ?? e.run.fingerprint;
+        this.o.batches?.noteRun?.(e.agentId, { state: outcome === 'timed_out' ? 'failed' : outcome, failed, ...(fingerprint !== undefined ? { fingerprint } : {}) });
       } catch {}
     }
     e.resolveDone();

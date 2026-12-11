@@ -139,7 +139,8 @@ the one member whose changes touch the failing test files; halves, down to one m
   comparison and the line alarm then work unchanged, and "pinned on that member alone" holds by construction: the gate
   refuses to send anything from a run that has `batch`.
 - **A half that passes clears the other half of needing a run of its own**, and **a pinned culprit explains the failure**:
-  everyone not yet judged is then checked together once. One culprit in n costs about log2 n + 2 runs at most. A second
+  everyone not yet judged is then checked together once. One culprit in n costs about log2 n + 2 runs at most, on
+  top of the run on main (none when its answer is kept). A second
   culprit shows when that run fails, and the search goes on.
 - **All checks run on a half** (those that failed first, stopping at a failure), not only the failed ones, so "checks
   passed" keeps its meaning above: every check, on one tree. Checks main fails too are the exception: they are not run

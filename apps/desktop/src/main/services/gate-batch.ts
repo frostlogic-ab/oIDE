@@ -27,7 +27,8 @@ import { baseBranchOf } from './local-landing.js';
  * - Passed: each member's run ends `done` with the batch's rows, its own fingerprint at pin time and `batch`. No
  *   answer: each member runs alone.
  * - Failed: the batch's failed checks run on the target first (`compareMain`, cached per commit). All of them fail there
- *   too: every member ends with main's failure (`main-fails`). Else a `Hunt` finds the member that broke it
+ *   too: every member ends with main's failure (`main-fails`). A member cancelled or changed meanwhile stops the batch as
+ *   it does during the checks (nobody waits for the run on main, whose answer is kept for the next batch). Else a `Hunt` finds the member that broke it
  *   (gate-batch-hunt.ts): its members go back to ChecksService's queue, `plan` gives out the next group to check (one
  *   slot each) and `waits` holds the others. A group is checked here on its own stacked tree (the same target, the checks
  *   that failed first, not those main fails); one that passes is done, one that gives no answer is tried again later by
@@ -111,6 +112,8 @@ interface Hunt {
   mainRows: LandingCheckRow[];
   /** Each member's worktree as it was in the failed batch. */
   fps: Map<string, string | undefined>;
+  /** Members whose own run failed something else than what is looked for (and main passes it): no "passes" on their card. */
+  ownFailure: Set<string>;
 }
 
 /** A batch being checked: looked at again on a worktree or board change. */
@@ -212,12 +215,15 @@ export class GateBatchService implements GateBatcher {
   }
 
   /** A member's own run ended: what it says about the failed batch it was in. */
-  noteRun(agentId: string, end: { state: 'passed' | 'failed' | 'environment' | 'cancelled'; failed: string[] }): void {
+  noteRun(agentId: string, end: { state: 'passed' | 'failed' | 'environment' | 'cancelled'; failed: string[]; fingerprint?: string }): void {
     const h = this.huntOf(agentId);
     if (!h) return;
+    if (end.failed.some((id) => !h.checks.has(id) && !h.mainFails.includes(id))) h.ownFailure.add(agentId);
     // A check main fails too, or one the batch passed, is not what broke the batch (the gate handles it as ever).
     const broke = end.state === 'failed' && end.failed.some((id) => h.checks.has(id));
-    this.answered(h, [agentId], end.state === 'cancelled' ? 'left' : end.state === 'environment' ? 'unanswered' : broke ? 'failed' : 'passed');
+    // Edited while it waited: that it passes now says nothing about the work that was in the batch.
+    const other = end.fingerprint !== undefined && end.fingerprint.slice(0, 100) !== h.fps.get(agentId);
+    this.answered(h, [agentId], end.state === 'cancelled' ? 'left' : end.state === 'environment' ? 'unanswered' : broke ? 'failed' : other ? 'left' : 'passed');
   }
 
   private answered(h: Hunt, ids: readonly string[], answer: Parameters<BatchHunt['answer']>[1]): void {
@@ -227,7 +233,7 @@ export class GateBatchService implements GateBatcher {
     if (this.hunts.delete(h)) this.d.log?.debug('gate batch: every member of a failed batch is judged', { project: h.projectId, culprits: h.search.culprits });
   }
 
-  /** Each of these passes its checks, but not together: said on their cards, and local landing checks them one at a time. */
+  /** What failed passes for each of these, but not together: said on their cards, and local landing checks them one at a time. */
   private failOnlyTogether(h: Hunt, group: readonly string[]): void {
     this.d.log?.debug('gate batch: these submissions fail only together', { project: h.projectId, agents: group });
     try {
@@ -238,10 +244,12 @@ export class GateBatchService implements GateBatcher {
       this.d.log?.debug('gate batch: mark not kept', err instanceof Error ? err.name : 'error');
     }
     const title = (id: string) => `“${(this.d.agent(id)?.title ?? id).replace(/\s+/g, ' ').slice(0, 120)}”`;
+    const names = [...h.checks.values()];
     for (const id of group) {
+      if (h.ownFailure.has(id)) continue;
       const others = group.filter((o) => o !== id).map(title);
       try {
-        this.d.comment?.(id, `This work passes its checks, but ${words([...h.checks.values()])} failed when it was checked together with ${words(others)}. oIDE lands it one at a time, not checked together with other work.`);
+        this.d.comment?.(id, `${words(names)} ${names.length === 1 ? 'passes' : 'pass'} for this work, but failed when it was checked together with ${words(others)}. oIDE lands it one at a time, not checked together with other work.`);
       } catch {}
     }
   }
@@ -319,6 +327,7 @@ export class GateBatchService implements GateBatcher {
       for (const m of members) if (!ends.has(m.agentId)) ends.set(m.agentId, m.signal.aborted || hooks.signal.aborted ? { end: 'cancelled' } : { end: 'again' });
       return ends;
     };
+    let unwatch: (() => void) | undefined;
     try {
       if (!(await this.supported(projectId))) {
         for (const m of members) alone(m, 'error');
@@ -396,21 +405,18 @@ export class GateBatchService implements GateBatcher {
       const timer = setInterval(look, this.d.followMs ?? FOLLOW_MS);
       (timer as { unref?: () => void }).unref?.();
       this.d.log?.debug('gate batch: checking several submissions together', { project: projectId, size: stacked.length, agents: stacked.map((s) => s.m.agentId) });
-      let result: LandingCheckResult;
-      try {
-        result = await this.d.check(projectId, sha, stop, {
-          all: true,
-          ...(hunt ? { stopAtFailure: true, first: new Set(hunt.checks.keys()), skip: new Set(hunt.mainFails) } : {}),
-          onRow: (i, row) => hooks.onRow(i, row),
-        });
-      } finally {
+      unwatch = () => {
         clearInterval(timer);
         this.active.delete(act);
-      }
-      await looking;
-      // Once more at the end: the answer is about the pinned work only.
-      if (!stop.aborted) for (const id of await this.follow(stacked)) changed.add(id);
-      if (stop.aborted || changed.size || result.state === 'cancelled') {
+      };
+      /** The members once more: the answer is about the pinned work only. True when it no longer stands. */
+      const moved = async () => {
+        await looking;
+        if (!stop.aborted) for (const id of await this.follow(stacked)) changed.add(id);
+        return stop.aborted || changed.size > 0;
+      };
+      /** A member was cancelled or changed, or oIDE quits: the others are batched again without it. */
+      const stopped = () => {
         for (const s of stacked) {
           if (s.m.signal.aborted || hooks.signal.aborted) ends.set(s.m.agentId, { end: 'cancelled' });
           else if (changed.has(s.m.agentId)) alone(s.m, 'changed');
@@ -419,7 +425,13 @@ export class GateBatchService implements GateBatcher {
         this.d.log?.debug('gate batch: stopped', { project: projectId, size: stacked.length, changed: changed.size });
         track('stopped', stacked.length);
         return ended();
-      }
+      };
+      const result = await this.d.check(projectId, sha, stop, {
+        all: true,
+        ...(hunt ? { stopAtFailure: true, first: new Set(hunt.checks.keys()), skip: new Set(hunt.mainFails) } : {}),
+        onRow: (i, row) => hooks.onRow(i, row),
+      });
+      if ((await moved()) || result.state === 'cancelled') return stopped();
       const ids = stacked.map((s) => s.m.agentId);
       const batch = { id: randomUUID(), size: stacked.length, members: ids.map((id) => id.slice(0, 100)), sha };
       const shown = (ran: readonly LandingCheckRow[], mainFails: readonly string[]) => ({
@@ -463,8 +475,10 @@ export class GateBatchService implements GateBatcher {
         track('unknown', stacked.length);
         return ended();
       }
-      // Main first: what fails on the target too is nobody's here.
-      const onMain = new Set((await this.onMain(projectId, this.d.agent(ids[0]!)?.baseRef ?? base!, onto, failing, hooks.signal)) ?? []);
+      // Main first: what fails on the target too is nobody's here. It may take long, so a member that is cancelled or
+      // changes meanwhile ends this at once: the others are batched again, and main's answer is kept by then.
+      const onMain = new Set((await this.onMain(projectId, this.d.agent(ids[0]!)?.baseRef ?? base!, onto, failing, stop)) ?? []);
+      if (await moved()) return stopped();
       const mainFails = failing.filter((id) => onMain.has(id));
       const hunted = ran.filter((r) => r.answer === 'failing' && !onMain.has(r.row.id));
       if (!hunted.length && !ran.some((r) => r.answer === 'unknown')) {
@@ -491,6 +505,7 @@ export class GateBatchService implements GateBatcher {
         mainFails,
         mainRows: ran.filter((r) => onMain.has(r.row.id)),
         fps: new Map(stacked.map((s) => [s.m.agentId, s.fp])),
+        ownFailure: new Set(),
       });
       for (const s of stacked) ends.set(s.m.agentId, { end: 'again' });
       this.noteOutcome(projectId, { size: stacked.length, failed: true });
@@ -501,13 +516,15 @@ export class GateBatchService implements GateBatcher {
       this.d.log?.warn('gate batch could not run', err instanceof Error ? err.message.slice(0, 200) : 'error');
       for (const m of members) if (!ends.has(m.agentId)) alone(m, 'error');
       return ends;
+    } finally {
+      unwatch?.();
     }
   }
 
-  /** Which of `checkIds` fail on the target too; undefined when nobody can tell (or oIDE quits). */
-  private async onMain(projectId: string, baseRef: string, sha: string, checkIds: string[], quit: AbortSignal): Promise<string[] | undefined> {
-    if (!this.d.compareMain || quit.aborted) return undefined;
-    const stopped = new Promise<undefined>((r) => quit.addEventListener('abort', () => r(undefined), { once: true }));
+  /** Which of `checkIds` fail on the target too; undefined when nobody can tell, or once `stop` aborts (the run there goes on). */
+  private async onMain(projectId: string, baseRef: string, sha: string, checkIds: string[], stop: AbortSignal): Promise<string[] | undefined> {
+    if (!this.d.compareMain || stop.aborted) return undefined;
+    const stopped = new Promise<undefined>((r) => stop.addEventListener('abort', () => r(undefined), { once: true }));
     return Promise.race([this.d.compareMain(projectId, baseRef, sha, checkIds).catch(() => undefined), stopped]);
   }
 

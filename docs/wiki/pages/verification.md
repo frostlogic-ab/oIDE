@@ -1144,6 +1144,8 @@ when stacked.
      `batch.mainFails { sha, checks }`, and the gate ends it `base-failing` (`afterBatch`): no round, nothing sent, main's
      hold applies. Only some do: those are not run again, the others are looked for; a group that passes the rest then ends
      `base-failing`, and the culprit's message names them as main's. Main gave no answer: looked for, like the branch's own.
+     A member that is cancelled or changes meanwhile ends at once: the others are batched again without it, and wait for
+     the same run on main.
   2. **Suspects.** Members are ranked by how many failing test files (`rerunFiles` report, else `failingTestFiles`)
      their changed files touch (`GitService.changedFilesOf`): the test itself or the source beside it. When exactly one
      member touches any, it is checked alone first.
@@ -1154,16 +1156,17 @@ when stacked.
      (`afterFailedChecks`: base comparison and line alarm as ever). Once a failure is pinned on a member, all members
      nothing is known about are checked together in one run.
   4. **Only together.** Every part of a failing group passes: each member passes the gate, its card gets one comment
-     naming the others, and its fingerprint is kept in `gate-batch:apart:<projectId>` so that local landing
+     naming the checks and the others (not when its own run failed another check), and its fingerprint is kept in `gate-batch:apart:<projectId>` so that local landing
      (`landsAlone`) checks it one at a time while the work stays the same.
-  5. **Bound.** At most 2·⌈log2 n⌉ runs (a member's own runs of the search included, main's not); then everyone left
-     runs alone. One culprit in four takes 2 to 4 runs.
+  5. **Bound.** At most 2·⌈log2 n⌉ runs (a member's own runs of the search included); then everyone left runs
+     alone. Main's run comes on top, unless its answer for that commit is known. One culprit in four takes 2 to 4 runs,
+     so at most 5 with main's (the culprit is the second member of the first half).
   - Each step is a run of its own in `ChecksService`'s queue: the members go back to its front, `plan` gives out the next
     group before any new batch (a fixer of a failing main still goes first), and `waits` holds the others of the hunt.
   - **No answer for a part** (load, a timeout, a failed setup): its members' runs end with `environment` and `batch`, and
     the gate tries again later (`retryLater`, no round). The other members are still judged.
   - A member whose work changed, or whose run was cancelled, leaves the search; the others are checked together, not
-    blamed. A changed checks list, or batches turned off, ends the search and the members are planned anew. In memory:
+    blamed. So does one edited while it waited, when its own run then passes: that says nothing about the batch. A changed checks list, or batches turned off, ends the search and the members are planned anew. In memory:
     after a restart the gates run their checks again.
   - A member's own run is on its branch as it is. If that is behind main and only breaks with newer main, the batch fails
     and the run alone passes: it reads as "only together", and landing's check on the final tree finds it.
