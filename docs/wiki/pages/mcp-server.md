@@ -9,6 +9,9 @@ Artifacts storage: [artifacts](artifacts.md).
 
 - `@modelcontextprotocol/sdk` low-level `Server` over Streamable HTTP (stateless, JSON responses), bound to
   `127.0.0.1` on a random port (`start()`).
+- Idle connections are never closed by the server (`keepAliveTimeout = 0`). With Node's 5 s default, a main process
+  that stalled longer ran the idle timer before it read the socket and reset a connection whose next call already
+  waited there: the CLI got `ECONNRESET` on a permission prompt or `submit_for_review`.
 - One endpoint per agent: `http://127.0.0.1:<port>/mcp/<agentId>`, with a 32-byte random secret in the
   `X-Oide-Secret` header. `registerAgent` writes `<app-data>/agents/<id>/mcp.json` (mode 0600):
 
