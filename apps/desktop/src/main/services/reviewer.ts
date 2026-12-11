@@ -147,6 +147,8 @@ interface Review {
   /** This review is itself the fallback of a reviewer that could not run: it never falls back again. */
   isFallback?: true;
   trigger: ReviewTrigger;
+  /** It started before the gate's checks on this work finished (`reviewWhileChecking`). */
+  parallel: boolean;
   startedAt: number;
   fingerprint: string;
   /** The builder's status when the review started: a change to working or stopped cancels it. */
@@ -167,6 +169,8 @@ interface Review {
   resolution?: { files: string[]; featureReviewedAt: string; criteria?: ReviewVerdict['criteria'] };
   nudged: boolean;
   ending: boolean;
+  /** While `ending`: settles once the reviewer is archived and its worktree is gone. */
+  ended?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -178,6 +182,9 @@ const BUILDER_CANCELS: ReadonlySet<AgentStatus> = new Set(['queued', 'starting',
 const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'done']);
 /** The reviewer is still working on its turn. */
 const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
+
+/** A review cancelled while it was being started (commit, design renders, spawn): nothing is left running. */
+const CANCELLED_AT_START = 'The review was cancelled before it started.';
 
 export const NUDGE =
   'You ended your turn without a verdict. Call mcp__oide__submit_verdict exactly once now (verdict, summary, findings, criteria when the review has acceptance criteria, and design when your first message attached design renders), then end your turn. Do nothing else.';
@@ -251,6 +258,10 @@ function measuredChecks(builder: AgentSummary): string | undefined {
   return [...head, ...lines].join('\n');
 }
 
+/** What a reviewer that starts before the gate's checks finished is told instead of their results. */
+export const CHECKS_STILL_RUNNING =
+  "oIDE's own checks (the project's tests, lint and so on) are still running on this work, so there are no results to show you. Judge the change itself: do not wait for the checks, and do not fail the work because they have not finished. oIDE looks at their results itself.";
+
 /**
  * The reviewer's first message, built in main: what the builder was asked, the card, the builder's
  * own summary and checks, the measured checks, then the rubric. Every block from an agent, a card or
@@ -265,6 +276,8 @@ export function reviewerGoal(input: {
   evidenceLeftOut?: number;
   /** Renders of the card's designs, attached after the screenshots. */
   designs?: ReadonlyArray<Pick<ReviewerDesignRender, 'title' | 'page' | 'screenshots'>>;
+  /** It starts before oIDE's checks on this work finished: said instead of quoting `checksRun`. */
+  checksRunning?: boolean;
 }): string {
   const { builder, spec, card } = input;
   const criteria = input.criteria ?? [];
@@ -282,7 +295,8 @@ export function reviewerGoal(input: {
     parts.push('', dataBlock("The agent's own summary of its work", builder.review.summary));
     if (builder.review.checks.length) parts.push('', dataBlock('Checks the agent says it ran', builder.review.checks.map((c) => `- ${c.name}: ${c.status}${c.detail ? ` (${c.detail})` : ''}`).join('\n')));
   } else parts.push('', 'The agent did not submit a summary of its work.');
-  const measured = measuredChecks(builder);
+  const measured = input.checksRunning ? undefined : measuredChecks(builder);
+  if (input.checksRunning) parts.push('', CHECKS_STILL_RUNNING);
   if (measured) parts.push('', dataBlock('Checks oIDE ran on this work', measured));
   if (evidence.length) {
     parts.push(
@@ -370,7 +384,7 @@ export const RESOLUTION_BRIEF = "Check that the resolution keeps both sides' int
  * each conflicted hunk (the branch's side, the common ancestor, main's side and the merge commit's result)
  * and judges only the resolution. Every block from the repo is labelled as data.
  */
-export function resolutionGoal(input: { builder: AgentSummary; spec?: AgentSpec; resolution: BaseMergeResolution; featureReviewedAt: string }): string {
+export function resolutionGoal(input: { builder: AgentSummary; spec?: AgentSpec; resolution: BaseMergeResolution; featureReviewedAt: string; checksRunning?: boolean }): string {
   const { builder, spec, resolution } = input;
   const n = resolution.files.length;
   const parts = [
@@ -382,7 +396,8 @@ export function resolutionGoal(input: { builder: AgentSummary; spec?: AgentSpec;
     '',
     dataBlock('The task the agent was given (context only: it was reviewed before)', spec?.goal ?? '(unknown)', 4000),
   ];
-  const measured = measuredChecks(builder);
+  const measured = input.checksRunning ? undefined : measuredChecks(builder);
+  if (input.checksRunning) parts.push('', CHECKS_STILL_RUNNING);
   if (measured) parts.push('', dataBlock('Checks oIDE ran on the merged work', measured));
   // Never cut: the reviewer must see every resolution (a resolution over RESOLUTION_MAX_CHARS gets a full review instead).
   for (const f of resolution.files) parts.push('', dataBlock(`Conflicted file: ${f.path.slice(0, 300)}`, resolutionText(f), Number.POSITIVE_INFINITY));
@@ -457,10 +472,10 @@ export function placeFindings(findings: ReviewVerdictInput['findings'], diff: Fi
 export class ReviewerService {
   private readonly byBuilder = new Map<string, Review>();
   private readonly byReviewer = new Map<string, Review>();
-  /** Builders whose review is being started (commit, spawn): a second click waits for nothing. */
-  private readonly starting = new Set<string>();
+  /** Builders whose review is being started (commit, spawn): a second click waits for nothing, and Cancel stops it. */
+  private readonly starting = new Map<string, { cancelled: boolean; settled: Promise<void> }>();
   /** Builders whose cross-vendor reviewer could not run and whose fallback review is being started: Cancel stops it. */
-  private readonly fallingBack = new Map<string, { cancelled: boolean }>();
+  private readonly fallingBack = new Map<string, { cancelled: boolean; settled?: Promise<void> }>();
   private readonly unsubscribe: Array<() => void> = [];
   private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict; provider: AgentProvider }) => void>();
   private closed = false;
@@ -538,18 +553,28 @@ export class ReviewerService {
 
   /**
    * Start a review of `builderId`: commit its pending files, then spawn the reviewer (queued like any
-   * agent) in a worktree of the builder's branch. Refused with the reason when it cannot start.
+   * agent) in a worktree of the builder's branch. Refused with the reason when it cannot start. `parallel`: the
+   * gate's checks on this work have not finished yet. `forced`: a fallback review.
    */
-  async start(builderId: string, trigger: ReviewTrigger, forced?: { provider: AgentProvider; fallbackReason: string }): Promise<AgentSummary> {
+  async start(builderId: string, trigger: ReviewTrigger, opts: { parallel?: boolean; forced?: { provider: AgentProvider; fallbackReason: string } } = {}): Promise<AgentSummary> {
+    const { forced } = opts;
+    let parallel = opts.parallel === true;
     const reason = this.whyNot(builderId);
     if (reason) throw new IpcError(reason, this.o.agents.get(builderId) ? 'conflict' : 'not_found');
-    this.starting.add(builderId);
+    let settle!: () => void;
+    const pending = { cancelled: false, settled: new Promise<void>((r) => (settle = r)) };
+    this.starting.set(builderId, pending);
+    const stillWanted = () => {
+      if (pending.cancelled) throw new IpcError(CANCELLED_AT_START, 'conflict');
+    };
     let choice: { provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string } | undefined;
     try {
       await this.o.git.commitForReview(builderId);
       const builder = this.o.agents.get(builderId);
       if (!builder?.branch) throw new IpcError('The agent left the Wall before its review could start.', 'conflict');
       const spec = this.o.agents.spec(builderId);
+      // They may have finished meanwhile (a fallback review): then it is a review after the checks, and quotes them.
+      if (builder.checksRun?.state === 'done') parallel = false;
       const fingerprint = (await this.o.git.fingerprint(builderId).catch(() => undefined)) ?? `unknown-${this.now}`;
       const resolution = trigger === 'gate' ? await this.resolutionOf(builder, fingerprint) : undefined;
       const card = await this.o.card?.(builder).catch(() => undefined);
@@ -569,14 +594,15 @@ export class ReviewerService {
       // A Codex reviewer uses Settings › Codex › Model (the project's default for Codex).
       const chosen = (cli.provider === 'antigravity' ? this.o.reviewerAgyModel?.() : cli.provider === 'claude' ? this.o.reviewerModel?.() : undefined)?.trim();
       const lead = chosen ? { model: chosen } : strategy.lead;
+      stillWanted();
       const [reviewer] = await this.o.agents.spawn({
         projectId: builder.projectId,
         ...(cli.provider !== 'claude' ? { provider: cli.provider } : {}),
         title: `Review: ${builder.title}`.replace(/\s+/g, ' ').trim().slice(0, 200),
         goal: forReviewerCli(
           resolution
-            ? resolutionGoal({ builder, ...(spec ? { spec } : {}), resolution: resolution.merge, featureReviewedAt: resolution.featureReviewedAt })
-            : reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length, designs: design?.renders ?? [] }),
+            ? resolutionGoal({ builder, ...(spec ? { spec } : {}), resolution: resolution.merge, featureReviewedAt: resolution.featureReviewedAt, checksRunning: parallel })
+            : reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length, designs: design?.renders ?? [], checksRunning: parallel }),
           cli.provider,
         ),
         ...(shots.length && !resolution ? { attachments: [...shots.map((s) => s.image), ...(design?.renders ?? []).map((r) => r.image)] } : {}),
@@ -592,6 +618,10 @@ export class ReviewerService {
         reviewOf: builderId,
       });
       if (!reviewer) throw new IpcError('The reviewer agent could not be started.', 'internal');
+      if (pending.cancelled) {
+        await this.o.agents.cleanup(reviewer.id).catch((err) => this.o.log?.warn('could not archive the reviewer', err));
+        stillWanted();
+      }
       const review: Review = {
         builderId,
         reviewerId: reviewer.id,
@@ -600,6 +630,7 @@ export class ReviewerService {
         ...(cli.fallbackReason ? { fallbackReason: cli.fallbackReason } : {}),
         ...(forced ? { isFallback: true as const } : {}),
         trigger,
+        parallel,
         startedAt: this.now,
         fingerprint,
         builderStatus: builder.status,
@@ -625,7 +656,7 @@ export class ReviewerService {
     } catch (err) {
       this.o.track?.('review_agent_run', {
         trigger,
-        outcome: 'error',
+        outcome: pending.cancelled ? 'cancelled' : 'error',
         findings: countBucket(0),
         criteria: countBucket(0),
         unmet: countBucket(0),
@@ -633,10 +664,12 @@ export class ReviewerService {
         fallback: (choice?.fallbackReason ?? forced?.fallbackReason) !== undefined,
         ...(choice ? { provider: choice.provider } : {}),
         scope: 'full',
+        parallel,
       });
       throw err;
     } finally {
       this.starting.delete(builderId);
+      settle();
     }
   }
 
@@ -792,12 +825,17 @@ export class ReviewerService {
     return { result, findings: input.findings.length, comments: comments.length, inSummary: placed.inSummary.length };
   }
 
-  /** Cancel the running review of a builder (its reviewer is archived, nothing is recorded). */
+  /**
+   * Cancel the review of a builder, whether it runs, is being started or falls back to another CLI (its reviewer is
+   * archived, nothing is recorded). Resolves once nothing of it is left, so another review can start.
+   */
   async cancel(builderId: string): Promise<void> {
-    const pending = this.fallingBack.get(builderId);
-    if (pending) pending.cancelled = true;
+    const fallback = this.fallingBack.get(builderId);
+    const starting = this.starting.get(builderId);
     const review = this.byBuilder.get(builderId);
-    if (review) await this.end(review, review.verdict?.result ?? 'cancelled');
+    if (fallback) fallback.cancelled = true;
+    if (starting) starting.cancelled = true;
+    await Promise.all([fallback?.settled, starting?.settled, review && this.end(review, review.verdict?.result ?? 'cancelled')]);
   }
 
   private requireReview(reviewerId: string): Review {
@@ -869,7 +907,8 @@ export class ReviewerService {
   private async fallBack(review: Review, status: 'error' | 'rate-limited'): Promise<void> {
     if (review.ending) return;
     const name = CLI_NAME[review.provider];
-    const pending = { cancelled: false };
+    let settle!: () => void;
+    const pending = { cancelled: false, settled: new Promise<void>((r) => (settle = r)) };
     this.fallingBack.set(review.builderId, pending);
     try {
       // `fallback`: no toast and no `onEnded` (the verification gate waits for the fallback review's end).
@@ -895,8 +934,12 @@ export class ReviewerService {
         return;
       }
       try {
-        await this.start(review.builderId, review.trigger, { provider: target, fallbackReason: reasonText(reasons) });
+        await this.start(review.builderId, review.trigger, { parallel: review.parallel, forced: { provider: target, fallbackReason: reasonText(reasons) } });
       } catch (err) {
+        if ((err as Error).message === CANCELLED_AT_START) {
+          this.emitEnded(review, 'cancelled');
+          return;
+        }
         this.o.log?.warn('could not start the fallback review', err);
         const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
         this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[target]} could not start it either: ${(err as Error).message}`, review.builderId);
@@ -904,6 +947,7 @@ export class ReviewerService {
       }
     } finally {
       if (this.fallingBack.get(review.builderId) === pending) this.fallingBack.delete(review.builderId);
+      settle();
     }
   }
 
@@ -918,9 +962,13 @@ export class ReviewerService {
   }
 
   /** The review is over: count it, tell the user when there is no verdict, archive the reviewer and delete its worktree. */
-  private async end(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean } = {}): Promise<void> {
-    if (review.ending) return;
+  private end(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean } = {}): Promise<void> {
+    if (review.ending) return review.ended ?? Promise.resolve();
     review.ending = true;
+    return (review.ended = this.finish(review, outcome, opts));
+  }
+
+  private async finish(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean }): Promise<void> {
     if (review.timer) clearTimeout(review.timer);
     this.o.track?.('review_agent_run', {
       trigger: review.trigger,
@@ -933,6 +981,7 @@ export class ReviewerService {
       provider: review.provider,
       evidence: countBucket(review.evidence),
       scope: review.resolution ? 'resolution' : 'full',
+      parallel: review.parallel,
     });
     const builder = this.o.agents.get(review.builderId);
     const name = builder?.title ?? 'the agent';

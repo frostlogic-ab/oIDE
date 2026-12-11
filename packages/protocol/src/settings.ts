@@ -423,6 +423,9 @@ export const Settings = z.object({
      * `gateBatch`, per project id (ADR 0050, `gateBatchOf`): how many submissions the gate may check together on one
      * stacked tree. `auto` (every project not listed) lets oIDE pick up to `GATE_BATCH_AUTO_CAP` from the recent
      * failure rate; a number 1..10 is the most it takes, still shrunk by that rate; 1 turns batching off.
+     * `reviewWhileChecking` (off by default): while a submission's checks wait in the queue or run in a gate batch, its
+     * reviewer starts at once instead of after them. Faster to Verified, but tokens go to reviewing work the checks
+     * may then send back.
      */
     verification: z
       .object({
@@ -435,8 +438,9 @@ export const Settings = z.object({
         reviewerAgyModel: z.string().max(200).optional(),
         rerunFailedChecks: z.boolean().default(true),
         gateBatch: z.record(Id, GateBatch).default({}),
+        reviewWhileChecking: z.boolean().default(false),
       })
-      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {} }),
+      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {}, reviewWhileChecking: false }),
     /**
      * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. Local settings only:
      * nothing in a repository can switch any of it on.

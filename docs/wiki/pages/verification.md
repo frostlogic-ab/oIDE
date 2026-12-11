@@ -359,7 +359,8 @@ Then main commits the builder's pending files (`GitService.commitForReview`, und
 | Marker | `spec.reviewOf` = builder id (also `AgentSummary.reviewOf`); main only, refused from Spawn and `agents_start` |
 
 First message, built in main (`reviewerGoal`): the builder's task, the linked board card, the builder's
-summary, the checks it says it ran, the checks oIDE measured (`AgentSummary.checksRun`, when present),
+summary, the checks it says it ran, the checks oIDE measured (`AgentSummary.checksRun`, when present; a reviewer that
+[starts while the checks wait](#flow) is told they are still running instead, `CHECKS_STILL_RUNNING`),
 the acceptance criteria numbered 1 to N when the work has some (below), then the rubric: does it do
 what was asked; bugs and regressions with a concrete failing input;
 security; missing tests; changes outside the task; weakened tests, checks or lint rules; no style
@@ -563,7 +564,8 @@ verdict records `criteriaChanged` (the card changed since the builder received i
 4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
    `no_verdict` and a warning toast "The review of … ended without a verdict."
 5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a
-   verdict was already given). An error in the reviewer ends it as `error` with an error toast, except a
+   verdict was already given). `ReviewerService.cancel` also stops one that is still being started or is
+   falling back to another CLI, and resolves once nothing of it is left. An error in the reviewer ends it as `error` with an error toast, except a
    cross-vendor reviewer's error or used-up quota, which hands the review to the builder's CLI once.
 6. After a restart, a reviewer still on the Wall is archived (`ReviewerService.recover`); reviewers are
    not resumed. A reviewer's turn ending never raises a notification.
@@ -585,7 +587,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution }`
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution, parallel }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 `reviewer_design_verdict { result: matches | minor | mismatch | not_checked }` when the card links a design
 ([the design check](#the-design-check)); never the design, a screenshot or a finding.
@@ -650,6 +652,29 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    ([git-worktrees](git-worktrees.md#worktree-fingerprint)) taken at that moment.
 6. Every new submit starts again at step 1. A submit that follows a send-back carries on the round
    count; any other submit starts at 0.
+
+**Review while the checks wait** (`agents.verification.reviewWhileChecking`, off by default; off, the order is always
+checks, then review). When the submission's check run waits in the queue or runs in a [gate batch](#gate-batches)
+(`ChecksService.waits`), the gate starts step 3 at once (`startEarly`) and keeps both results. A run that starts at once
+in the agent's own worktree is reviewed after it, as before; one whose fast checks start there first gets its reviewer
+once they passed and it waits for a batch. It trades tokens (reviewing work the checks may send
+back) and the reviewer's sight of the measured checks for time to Verified.
+
+- **Start:** the same `whyNot`; at a plan limit it never starts early, and the ordinary step 3 decides after the
+  checks. A reviewer that could not start early is asked once more there. State `checking` with `reviewer: running`,
+  then its verdict while the checks still run.
+- **Checks fail** (or do not run, or the gate ends another way): the reviewer is cancelled if it still runs; only the
+  check failures go back. A verdict it already gave stays on the agent (`reviewVerdict`, its findings as unsent
+  comments), but the gate never sends it: the next submit gets a fresh review, and a later send-back takes only the
+  findings made since its own verdict (`sendFeedback`'s `since`). Checks the machine failed run again later, and the
+  review goes on meanwhile. An agent that works again by itself stops its early review; an ordinary one follows the
+  retried checks.
+- **Checks pass:** the gate uses the verdict, or waits for it (`reviewing`).
+- **The work must be the same.** With the setting on, a verdict counts only when the commit it judged
+  (`ReviewVerdict.fingerprint`, its tree from `GitService.reviewedTree`) holds exactly the content the checks passed on
+  (`checksRun.fingerprint`; for a batch, the member as it was pinned) and the worktree still does (`verdictCounts`).
+  Otherwise the review starts again after the checks, or, when the checked work itself changed, the whole pass does.
+  After two such verdicts in a row, the next one that misses hands the work over ("The work kept changing…").
 
 **No evidence, no Verified.** If nothing produced evidence (no checks declared, and the reviewer off or
 unable to start), the gate clears its state and the ordinary "ready for review" notice fires.
@@ -1125,7 +1150,8 @@ when stacked.
   - **No answer, or load:** nothing reaches any builder. Every member is marked to run alone (on the entry, so for this
     submission's fingerprint) and goes back to the queue for its own run.
   - **Failed:** see [attribution](#gate-batch-attribution). The gate waits on the same run (`checks.idle`) throughout, so a
-    batch that did not pass is never a round.
+    batch that did not pass is never a round. With [Review while the checks wait](#flow) on, each member's reviewer
+    works meanwhile.
   - **History:** the last 20 outcomes per project in local state (`gate-batch:history:<projectId>`, `{ size, failed,
     at }`): batches that passed or failed, and gate runs alone that answered (size 1). The planner reads its failure
     rate from them. A stopped batch, one with no answer, one only main's failure broke, and a part of a failed batch that
@@ -1312,7 +1338,8 @@ agents, or both Settings switches off (`applies()`). Those behave exactly as bef
 
 Settings › Agents › "Verify work before review": `agents.verification = { checks (default true),
 reviewer (default false: it uses the plan), maxRounds (1 to 5, default 3), reviewerModel?,
-rerunFailedChecks (default true: "Rerun a failed check once", disabled while checks are off) }`. Local
+rerunFailedChecks (default true: "Rerun a failed check once", disabled while checks are off),
+reviewWhileChecking (default false: "Review while the checks wait", disabled while checks or the reviewer are off) }`. Local
 settings only: nothing in a repository (`.oide/config.json`, `.oide/checks.json`) can switch the gate
 off or change its bound. The screen notes beside the reviewer switch that the "Adversarial review"
 technique does a similar job inside the builder's own session (not independent, see ADR 0034).
@@ -1488,8 +1515,9 @@ before a person looks, and the verdict carries a `design` section.
 reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept, base_failing }` once per
 gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept; `base_failing`: a failed check failed on main too), and the setting keys
-`agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
-([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
+`agents.verification.reviewer`, `agents.verification.maxRounds`, `agents.verification.rerunFailedChecks` and
+`agents.verification.reviewWhileChecking` ([telemetry](telemetry.md)). `review_agent_run.parallel`: the review started
+while the checks still waited. `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
 rerun by their failing test files only. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.

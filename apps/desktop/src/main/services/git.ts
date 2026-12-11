@@ -934,6 +934,18 @@ export class GitService {
   }
 
   /**
+   * The content a reviewer judged: the tree of the commit its verdict names (`workFingerprint` after `commitForReview`),
+   * comparable with `worktreeFingerprint`. Undefined when the fingerprint names no commit of the agent's repository.
+   */
+  async reviewedTree(agentId: string, fingerprint: string): Promise<string | undefined> {
+    const sha = /^([0-9a-f]{40,64})(?:\+|$)/.exec(fingerprint)?.[1];
+    const worktree = this.o.agents.get(agentId)?.worktreePath;
+    if (!sha || !worktree || !existsSync(worktree)) return undefined;
+    const r = await new Git({ cwd: worktree }).run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${sha}^{tree}`], { okExitCodes: [0, 1, 128], env: { GIT_OPTIONAL_LOCKS: '0' } });
+    return r.exitCode === 0 ? r.stdout.trim() || undefined : undefined;
+  }
+
+  /**
    * The Merge button: merge the agent's branch into the main checkout (`--no-ff`), with auto-stash; cleanup
    * follows Settings. Local landing never comes here: it lands with no checkout (`landCommit`).
    */

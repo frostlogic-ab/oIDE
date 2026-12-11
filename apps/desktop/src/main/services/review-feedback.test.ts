@@ -43,6 +43,14 @@ describe('sendReviewFeedback', () => {
     expect(f.took()).toBe(false);
   });
 
+  it('`since` leaves the findings of an earlier verdict that did not count unsent (reviewWhileChecking)', () => {
+    const f = fake([comment('old', 'reviewer'), { ...comment('new', 'reviewer'), createdAt: 50 }]);
+    expect(sendReviewFeedback(f.deps, 'a1', 'note', { onlyReviewer: true, since: 50 })).toBe(true);
+    const msg = f.sent[0] as Extract<UserMessage, { kind: 'review-feedback' }>;
+    expect(msg.comments.map((c) => c.body)).toEqual(['Reviewer (major): body new']);
+    expect(f.marked).toEqual(['new']);
+  });
+
   it("a reviewer's design mismatch goes once, with its findings, even with no comment (the gate's send-back)", () => {
     const f = fake([]);
     let verdict: ReviewVerdict = { result: 'fail', summary: 's', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude', fingerprint: 'f', trigger: 'gate', at: 1, design: { result: 'mismatch', findings: ['The primary button is outlined in the design, filled in the build.'] } };

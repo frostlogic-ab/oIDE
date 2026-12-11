@@ -12,7 +12,7 @@ import { GitService } from './git.js';
 import { HumanPathsService } from './human-paths.js';
 import { LandingChecksService } from './landing-checks.js';
 import { cleanUp as cleanDirs, configure, run, WAIT } from './local-landing-testkit.js';
-import { checksPlan, VerificationService, type GateEnd } from './verification.js';
+import { checksPlan, VerificationService, type GateEnd, type ReviewEnded } from './verification.js';
 
 /**
  * Gate batches (ADR 0050) end to end: real repositories, the real GitService (stacking), ChecksService, batch
@@ -41,6 +41,8 @@ const CHECKS: ProjectCheck[] = [
 interface Opts {
   agents?: string[];
   reviewer?: boolean;
+  /** Review while the checks wait: the fake reviewer then commits and reads the work as ReviewerService does. */
+  reviewWhileChecking?: boolean;
   /** The project's gate batch setting (default auto). */
   gateBatch?: number;
   /** Whether the fake check fails, from where it ran (`batch`, `main` or the agent id), the agents' files it saw and its command and folder. */
@@ -86,7 +88,7 @@ async function setup(opts: Opts = {}) {
       fetchIntervalMinutes: 10,
       cleanup: 'after-7-days',
       autoFixPrs: { conflicts: true, ci: true },
-      verification: { checks: true, reviewer: opts.reviewer ?? false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: opts.gateBatch ? { p1: opts.gateBatch } : {} },
+      verification: { checks: true, reviewer: opts.reviewer ?? false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: opts.gateBatch ? { p1: opts.gateBatch } : {}, reviewWhileChecking: opts.reviewWhileChecking ?? false },
       landing: { mode: {}, autoMerge: {}, localMerge: {}, keepCurrent: false, batch: {} },
     },
     permissions: { humanPaths: [] },
@@ -100,6 +102,14 @@ async function setup(opts: Opts = {}) {
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   const ready: Array<{ id: string; end: GateEnd }> = [];
   const reviews: string[] = [];
+  const cancelled: string[] = [];
+  /** What each agent's reviewer read (`ReviewVerdict.fingerprint`), and the gate's listener for its verdict. */
+  const reviewedAt = new Map<string, string>();
+  /** Each agent's check run when its reviewer started. */
+  const runAtReview = new Map<string, AgentSummary['checksRun']>();
+  let onReviewEnded: ((e: ReviewEnded) => void) | undefined;
+  const pass = (id: string) =>
+    onReviewEnded!({ builderId: id, trigger: 'gate', outcome: 'pass', verdict: { result: 'pass', summary: 'ok', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude', fingerprint: reviewedAt.get(id)!, trigger: 'gate', at: 1 } });
   /** Every run of the fake check: where (`batch` or the agent), the agents' files on that tree, and its folder. */
   const runs: Array<{ where: string; files: string[]; cwd: string; command: string }> = [];
   const comments: Array<{ id: string; text: string }> = [];
@@ -225,6 +235,8 @@ async function setup(opts: Opts = {}) {
         if (!a) return;
         const { checksRun: _old, ...rest } = a;
         live.set(id, (r ? { ...rest, checksRun: r } : rest) as AgentSummary);
+        // As in the app, the gate sees every update of the run.
+        verification.noteSummary(live.get(id)!);
       },
     },
     runCommand: fakeCheck as never,
@@ -265,9 +277,26 @@ async function setup(opts: Opts = {}) {
         const list = checks.ranList(id);
         return list && checksPlan(list).list;
       },
+      waits: (id) => checks.waits(id),
       settleFailure: (id, whose) => checks.settleFailure(id, whose),
     },
-    reviewer: { whyNot: () => undefined, start: async (id) => void reviews.push(id), cancel: async () => {}, onEnded: () => () => {} },
+    reviewer: {
+      whyNot: () => undefined,
+      start: async (id) => {
+        runAtReview.set(id, live.get(id)?.checksRun);
+        if (opts.reviewWhileChecking) {
+          await git.commitForReview(id);
+          reviewedAt.set(id, (await git.workFingerprint(id))!);
+        }
+        reviews.push(id);
+      },
+      cancel: async (id) => void cancelled.push(id),
+      onEnded: (fn) => {
+        onReviewEnded = fn;
+        return () => {};
+      },
+      reviewedWork: (id, fp) => git.reviewedTree(id, fp),
+    },
     sendFeedback: () => true,
     base: {
       compare: async (id, checkIds) => {
@@ -335,7 +364,7 @@ async function setup(opts: Opts = {}) {
     store.close();
   };
   disposers.push(dispose);
-  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runs, batchEnds, kv, submit, commit, busy, holdBatch, holdRuns, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
+  return { root, main, live, git, checks, gateBatches, batchChecks, base, comments, sentFrom, verification, sent, ready, reviews, runAtReview, cancelled, pass, runs, batchEnds, kv, submit, commit, busy, holdBatch, holdRuns, queued, batchRuns, ownRuns, state, checkFailures, update, dispose };
 }
 
 type T = Awaited<ReturnType<typeof setup>>;
@@ -529,6 +558,57 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(t.live.get('a1')!.checksRun).not.toHaveProperty('waitingUntil');
   });
 
+  it('review while the checks wait: each reviewer starts before the batch ends, and its verdict counts for the pinned work', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], reviewer: true, reviewWhileChecking: true });
+    // Uncommitted work: the review and the batch both commit it, so the verdict names a commit and the checks a tree.
+    writeFileSync(join(t.live.get('a1')!.worktreePath!, 'late.txt'), 'not committed\n');
+    const release = await t.busy();
+    const finish = t.holdBatch();
+    for (const id of ['a1', 'a2']) t.submit(id);
+    await t.queued(2);
+    await vi.waitFor(() => expect(t.reviews.sort()).toEqual(['a1', 'a2']), WAIT);
+    expect(t.runs).toEqual([]);
+    t.pass('a1');
+    release();
+    await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
+    expect(t.checks.waits('a1')).toBe(true);
+    expect(t.live.get('a1')!.verification).toMatchObject({ state: 'checking', checks: 'running', reviewer: 'pass' });
+    finish();
+    await verified(t, ['a1']);
+    // a2's checks passed in the same batch; it still waits for its reviewer.
+    await vi.waitFor(() => expect(t.state('a2')).toBe('reviewing'), WAIT);
+    t.pass('a2');
+    await verified(t, ['a1', 'a2']);
+    expect(t.batchEnds).toEqual([{ outcome: 'passed', size: 2 }]);
+    expect(t.reviews).toHaveLength(2);
+    expect(t.checks.waits('a1')).toBe(false);
+  });
+
+  it('review while the checks wait: a member whose own run fails loses its reviewer, and only its checks go back', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], reviewer: true, reviewWhileChecking: true, fails: (_where, files) => files.includes('a2') });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2']) t.submit(id);
+    await vi.waitFor(() => expect(t.reviews).toHaveLength(2), WAIT);
+    release();
+    await vi.waitFor(() => expect(t.state('a2')).toBe('fixing'), WAIT);
+    await vi.waitFor(() => expect(t.state('a1')).toBe('reviewing'), WAIT);
+    expect(t.checkFailures()).toEqual(['a2']);
+    expect(t.cancelled).toEqual(['a2']);
+    t.pass('a1');
+    await verified(t, ['a1']);
+  });
+
+  it('review while the checks wait: a batch only main’s failure broke ends every member base-failing, and its reviewers stop', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], reviewer: true, reviewWhileChecking: true, fails: (_w, _f, command) => command === 'pnpm test' });
+    const release = await t.busy();
+    for (const id of ['a1', 'a2']) t.submit(id);
+    await vi.waitFor(() => expect(t.reviews).toHaveLength(2), WAIT);
+    release();
+    await vi.waitFor(() => expect(['a1', 'a2'].map((id) => t.state(id))).toEqual(['base-failing', 'base-failing']), WAIT);
+    expect([...t.cancelled].sort()).toEqual(['a1', 'a2']);
+    expect(t.sent).toEqual([]);
+  });
+
   it('with gateBatch 1 the gate runs each submission alone, as before', async () => {
     const t = await setup({ gateBatch: 1 });
     const release = await t.busy();
@@ -547,6 +627,25 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     const TYPICAL = { lint: [1000, 1000, 1000], test: [120_000, 120_000, 120_000] };
     const lintRuns = (rs: Array<{ command: string; where: string; files: string[] }>) => rs.filter((r) => r.command === 'pnpm lint');
     const testRuns = (rs: Array<{ command: string; where: string; files: string[] }>) => rs.filter((r) => r.command === 'pnpm test');
+
+    it('review while the checks wait: a submission whose fast checks start at once gets its reviewer when they passed, not during them', async () => {
+      const t = await setup({ agents: ['a1', 'a2'], typical: TYPICAL, reviewer: true, reviewWhileChecking: true });
+      const finish = t.holdBatch();
+      // The slot is free: the first one's fast checks start at once, in its own worktree.
+      for (const id of ['a1', 'a2']) t.submit(id);
+      await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
+      await vi.waitFor(() => expect(t.reviews.sort()).toEqual(['a1', 'a2']), WAIT);
+      for (const id of ['a1', 'a2']) {
+        expect(t.runAtReview.get(id)!.fastOnly).toBeUndefined();
+        expect(t.live.get(id)!.verification).toMatchObject({ state: 'checking', checks: 'running', reviewer: 'running' });
+      }
+      // One of them started on its fast checks, so its reviewer came after they passed.
+      expect(['a1', 'a2'].some((id) => t.runAtReview.get(id)!.pre?.length)).toBe(true);
+      for (const id of ['a1', 'a2']) t.pass(id);
+      finish();
+      await verified(t, ['a1', 'a2']);
+      expect(t.reviews).toHaveLength(2);
+    });
 
     it('a submission whose fast check fails never joins a batch and gets its check-failure round from its own run', async () => {
       // The fast check fails on a marker file (a type error); the slow one never fails.
