@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { runShellCommand } from '@oide/git';
 import { type Settings, type AgentStatus, type AgentSummary, type ChecksRun, type Project, type ProjectCheck } from '@oide/protocol';
 import { defaultSettings, readOideFile } from '@oide/store';
-import { ChecksService, checksHash, cleanOutput, tailBytes, type ChecksServiceOptions } from './checks.js';
+import { cleanOutput, tailBytes } from './check-run.js';
+import { ChecksService, checksHash, type ChecksServiceOptions } from './checks.js';
 
 const dirs: string[] = [];
 function temp(): string {

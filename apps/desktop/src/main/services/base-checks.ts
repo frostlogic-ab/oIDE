@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
 import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { failingExcerpt, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
-import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } from './checks.js';
-import { defaultInstall, type DefaultInstall } from './default-setup.js';
+import { CHECK_RUN_ENV, waitForMachine } from './check-run.js';
+import { worktreeSetup, type DefaultInstall } from './default-setup.js';
 
 /**
  * Not caused by this branch (wiki verification.md › Base comparison): when a gate check fails on an
@@ -149,7 +149,7 @@ export interface BaseChecksOptions {
   holdLookMs?: number;
 }
 
-const SETUP_TIMEOUT_MS = 30 * 60_000;
+export const SETUP_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_MAX_ENTRIES = 500;
 /** A base check found failing is believed this long, then run again when asked. */
 export const FAILING_TTL_MS = 30 * 60_000;
@@ -168,7 +168,7 @@ const OUTPUT_KEEP = 64 * 1024;
 const MAX_EXCERPTS = 20;
 const SHA = /^[0-9a-f]{7,64}$/i;
 
-function safeSegment(id: string): string {
+export function safeSegment(id: string): string {
   return id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'x';
 }
 
@@ -255,16 +255,21 @@ export const realBaseChecksGit: BaseChecksGit = {
     return r?.exitCode === 0;
   },
   async add(projectPath, path, sha) {
-    if (!SHA.test(sha)) throw new Error('Not a commit');
-    await new Git({ cwd: projectPath }).run(['worktree', 'add', '--detach', '--', path, sha], { timeoutMs: 10 * 60_000 });
+    await addDetachedWorktree(projectPath, path, sha);
   },
   async remove(projectPath, path) {
-    await removeBaseWorktree(projectPath, path, (p, o) => removeTree(p, o));
+    await removeDetachedWorktree(projectPath, path, (p, o) => removeTree(p, o));
   },
 };
 
+/** `git worktree add --detach <path> <sha>`: oIDE's own worktree for checks, on no branch. */
+export async function addDetachedWorktree(projectPath: string, path: string, sha: string): Promise<void> {
+  if (!SHA.test(sha)) throw new Error('Not a commit');
+  await new Git({ cwd: projectPath }).run(['worktree', 'add', '--detach', '--', path, sha], { timeoutMs: 10 * 60_000 });
+}
+
 /** Delete the folder, then `git worktree prune`. */
-async function removeBaseWorktree(projectPath: string, path: string, deleteTree: NonNullable<BaseChecksOptions['deleteTree']>): Promise<void> {
+export async function removeDetachedWorktree(projectPath: string, path: string, deleteTree: NonNullable<BaseChecksOptions['deleteTree']>): Promise<void> {
   // Never `git worktree remove`: on Windows it follows node_modules junctions (WorktreeManager.remove).
   await deleteTree(path, { retries: 5, delayMs: 300 }).catch(() => undefined);
   await new Git({ cwd: projectPath }).run(['worktree', 'prune']).catch(() => undefined);
@@ -299,7 +304,7 @@ export class BaseChecksService {
   constructor(private readonly o: BaseChecksOptions) {
     const deleteTree = o.deleteTree;
     this.deleteTree = deleteTree ?? ((p, opts) => removeTree(p, opts));
-    this.git = o.git ?? (deleteTree ? { ...realBaseChecksGit, remove: (projectPath, path) => removeBaseWorktree(projectPath, path, deleteTree) } : realBaseChecksGit);
+    this.git = o.git ?? (deleteTree ? { ...realBaseChecksGit, remove: (projectPath, path) => removeDetachedWorktree(projectPath, path, deleteTree) } : realBaseChecksGit);
     this.run = o.run ?? runShellCommand;
     this.maxEntries = Math.max(10, o.maxEntries ?? DEFAULT_MAX_ENTRIES);
   }
@@ -747,20 +752,8 @@ export class BaseChecksService {
   }
 
   /** Wait while the CPU is busy (as a gate check run does), at most `MAX_MACHINE_WAIT_MS`. */
-  private async waitForMachine(signal: AbortSignal): Promise<void> {
-    const m = this.o.machine;
-    if (!m) return;
-    const start = this.now;
-    while (!signal.aborted && this.now - start < MAX_MACHINE_WAIT_MS) {
-      let cpu: number | undefined;
-      try {
-        cpu = m.cpuLoad();
-      } catch {
-        return;
-      }
-      if (cpu !== undefined && cpu < CPU_THRESHOLD) return;
-      await this.sleep(MACHINE_POLL_MS);
-    }
+  private waitForMachine(signal: AbortSignal): Promise<void> {
+    return waitForMachine({ ...(this.o.machine ? { machine: this.o.machine } : {}), signal, now: () => this.now, sleep: (ms) => this.sleep(ms) });
   }
 
   /** One command in the base worktree: its exit, whether it hit its timeout, and the end of its output. */
@@ -792,18 +785,11 @@ export class BaseChecksService {
     }
   }
 
-  /**
-   * What prepares the base worktree: the project's `.oide/setup`, else (unless the project turned it off)
-   * the install line for the lockfile the base commit has, else nothing. Only the lockfile's name is logged.
-   */
+  /** What prepares the base worktree (`worktreeSetup`). Only the lockfile's name is logged. */
   private async setupFor(projectId: string, projectPath: string, dir: string): Promise<{ command: string; lockfile?: string } | undefined> {
-    const declared = await this.o.setup(projectPath).catch(() => undefined);
-    if (declared) return { command: declared };
-    const on = this.o.installDependencies ? await this.o.installDependencies(projectPath).catch(() => true) : true;
-    if (!on) return undefined;
-    const install = await (this.o.defaultSetup ?? defaultInstall)(dir).catch(() => undefined);
-    if (install) this.o.log?.debug('base checks: installing dependencies from the lockfile', { project: projectId, lockfile: install.lockfile });
-    return install;
+    const setup = await worktreeSetup(this.o, projectPath, dir);
+    if (setup?.lockfile) this.o.log?.debug('base checks: installing dependencies from the lockfile', { project: projectId, lockfile: setup.lockfile });
+    return setup;
   }
 
   /** One base run: a throwaway worktree at `sha`, the setup, each check, then the worktree goes. */
