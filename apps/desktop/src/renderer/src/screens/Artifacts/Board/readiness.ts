@@ -8,7 +8,7 @@
  * ready: off is a choice, not a fault.
  */
 import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, resolveRoles, reviewerCandidates, spawnDefaultMember, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
-import { plural } from '../../../lib/format';
+import { plural, setupDuration } from '../../../lib/format';
 import { PICK_LABELS, candidateName, describeMembers, listing, pct, poolCandidates, poolFound, type PoolCandidate, type PoolInfo } from '../../../lib/autopilotPool';
 
 export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits';
@@ -41,6 +41,8 @@ export interface Station {
   text: string;
   /** A second, quieter line (the reviewer under the gate). */
   detail?: string;
+  /** A hint under it (warm worktrees under a slow setup). */
+  hint?: string;
   action?: { label: string; do: ReadinessAction };
 }
 
@@ -273,9 +275,23 @@ export function accountsStation(settings: Settings, info: PoolInfo): Station {
 /** Longer `.oide/setup` lines are cut here (the panel is narrow); the whole line is in `.oide/config.json`. */
 const SETUP_SHOWN = 120;
 
+/** A typical setup this long suggests warm worktrees (when they are off). */
+const SLOW_SETUP_MS = 60_000;
+
+/**
+ * How long an agent's setup typically takes here (`checks.forProject` › `setupTypical`, the median of the project's last
+ * 5): "Setup takes about 6 min per agent", and, at a minute or more with warm worktrees off, the hint to turn them on.
+ */
+function setupTime(checks: ChecksInfo): { line: string; hint?: string } | undefined {
+  const t = checks.setupTypical;
+  if (!t) return undefined;
+  const line = `Setup takes about ${setupDuration(t.ms)} per agent.`;
+  return t.warm || t.ms < SLOW_SETUP_MS ? { line } : { line, hint: 'Warm worktrees would prepare the next worktree before an agent starts, so it skips most of that wait.' };
+}
+
 /**
  * Checks declared and accepted: how a fresh worktree gets its dependencies (`checks.forProject` › `setup`) is
- * the line, the accepted checks the second. Without a setup or a lockfile the checks run where nothing is
+ * the line, with how long it typically takes, the accepted checks the second. Without a setup or a lockfile the checks run where nothing is
  * installed, and a failure on main says nothing about main (it holds Autopilot all the same): missing.
  * An answer without `setup` (an older main) reads as before.
  */
@@ -284,11 +300,13 @@ function acceptedChecksStation(checks: ChecksInfo): Station {
   const accepted = `${plural(checks.checks.length, 'check')} accepted: ${checks.checks.map((c) => c.name).join(', ')}`;
   const setup = checks.setup;
   if (!setup) return { ...base, state: 'ready', text: accepted };
+  const time = setupTime(checks);
+  const timed = (text: string): Station => ({ ...base, state: 'ready', text: time ? `${text}. ${time.line}` : text, detail: accepted, ...(time?.hint ? { hint: time.hint } : {}) });
   if (setup.kind === 'declared') {
     const cmd = setup.command.length > SETUP_SHOWN ? `${setup.command.slice(0, SETUP_SHOWN - 1)}…` : setup.command;
-    return { ...base, state: 'ready', text: `Setup: \`${cmd}\``, detail: accepted };
+    return timed(`Setup: \`${cmd}\``);
   }
-  if (setup.kind === 'lockfile') return { ...base, state: 'ready', text: `Worktrees install with \`${setup.command}\` (from ${setup.lockfile})`, detail: accepted };
+  if (setup.kind === 'lockfile') return timed(`Worktrees install with \`${setup.command}\` (from ${setup.lockfile})`);
   return {
     ...base,
     state: 'missing',

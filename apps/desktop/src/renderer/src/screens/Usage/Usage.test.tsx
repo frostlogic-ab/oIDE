@@ -260,6 +260,25 @@ describe('Flow section', () => {
     const passed = within(flow).getByRole('table', { name: 'First-pass yield' });
     expect(within(passed).getAllByRole('cell').map((c) => c.textContent)).toEqual(['No data', '50%']);
     expect(within(flow).getAllByRole('img', { name: /: no data$/ })).toHaveLength(2);
+    // No setup recorded in the range: no setup chart.
+    expect(within(flow).queryByTestId('flow-setup')).toBeNull();
+  });
+
+  it('shows the time agents spent in setup per week next to the other flow charts', async () => {
+    const M = 60_000;
+    const weeks = [
+      { start: '2026-11-02', merged: 1, leadMs: 4 * H, gated: 1, firstPass: 1, setup: { n: 3, medianMs: 6 * M, totalMs: 20 * M } },
+      { start: '2026-11-09', merged: 0, gated: 0, firstPass: 0 },
+    ];
+    install(async (_c, { range }) => ({
+      ...stats(range),
+      flow: { ...noFlow, shipped: 1, leadMs: { median: 4 * H, p90: 4 * H, n: 1, fromApproval: 1 }, gated: 1, firstPass: 1, rounds: [1, 0, 0, 0], weeks },
+    }));
+    render(<UsageScreen />);
+    const flow = await screen.findByRole('region', { name: 'Flow' });
+    expect(within(flow).getByRole('heading', { name: 'Setup time per week' })).toBeTruthy();
+    const setup = within(flow).getByRole('table', { name: 'Time agents spent in setup' });
+    expect(within(setup).getAllByRole('cell').map((c) => c.textContent)).toEqual(['20m', 'No data']);
   });
 });
 

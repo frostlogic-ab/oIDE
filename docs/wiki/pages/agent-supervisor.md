@@ -138,6 +138,28 @@ Injected interfaces (`ports.ts`):
   failure ends the launch with `Setup failed: <output tail>` and status `error`. Nothing runs for an
   untrusted project, a reviewer (`reviewOf`), `project-folder` or `artifact-folder` agents, or a
   worktree path that is the user's own checkout.
+- `OIDE_SETUP=1`: every setup command oIDE runs gets it in its environment (`SETUP_ENV` in `default-setup.ts`):
+  an agent's setup, the base-check, landing and gate-batch worktrees' setups (with `OIDE_CHECK_RUN=1` beside it), and
+  pre-warming. A project's install scripts can use it to skip optional heavy steps in oIDE's worktrees, the way they
+  skip them on `CI`. For example, a `postinstall` that builds a Python venv for one service most agents never touch:
+
+  ```js
+  // scripts/install-forecast-deps.js
+  if (process.env.CI || process.env.DOCKER_BUILD || process.env.OIDE_SETUP === '1') {
+    console.log('Skipping the forecast venv (run `pnpm forecast:deps` when you need it).');
+    process.exit(0);
+  }
+  ```
+
+  The check commands themselves never get `OIDE_SETUP` (they get `OIDE_CHECK_RUN=1`).
+- Setup time (`services/setup-times.ts`): each agent setup that ran a command is timed with how its worktree got
+  there (`fresh`, `reused` for a recycled worktree, `prewarmed`). A successful one joins the project's last 5 in
+  local state (`ui_state` key `setup:typical:<projectId>`: milliseconds, how, when; never the command or output),
+  and `checks.forProject` answers their median as `setupTypical`: the Autopilot readiness panel's Checks station says
+  "Setup takes about 6 min per agent" and, at a minute or more without warm worktrees, suggests them
+  ([autopilot › Setup: readiness](autopilot.md#setup-readiness)). Every setup (a failed one too) is a `setup` flow
+  event with its milliseconds (migration 13; Usage › Flow's "Setup time per week", [screen-usage](screen-usage.md))
+  and sends `agent_setup { ms (bucket), how, outcome }` ([telemetry](telemetry.md)).
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
 - Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.

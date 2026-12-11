@@ -9,6 +9,7 @@ import { type Settings, type AgentStatus, type AgentSummary, type ChecksRun, typ
 import { defaultSettings, readOideFile } from '@oide/store';
 import { cleanOutput, tailBytes } from './check-run.js';
 import { ChecksService, checksHash, type ChecksServiceOptions } from './checks.js';
+import { recordSetup } from './setup-times.js';
 
 const dirs: string[] = [];
 function temp(): string {
@@ -216,6 +217,17 @@ describe('ChecksService: lists and acceptance', () => {
     const off = setup({ projectPath: s.project.path, extra: eff({ installDependencies: false }) });
     expect((await off.svc.forProject('p1')).setup).toEqual({ kind: 'none', reason: 'opted-out' });
     expect((await setup({ trusted: false }).svc.forProject('p1')).setup).toBeUndefined();
+  });
+
+  it('answers the typical agent setup once setups were kept (median of the last 5), never for an untrusted project', async () => {
+    const s = setup();
+    expect((await s.svc.forProject('p1')).setupTypical).toBeUndefined();
+    const kv = { get: (k: string) => s.kv.get(k), set: (k: string, v: unknown) => void s.kv.set(k, v) };
+    for (const [i, min] of [5, 6, 9].entries()) recordSetup(kv, 'p1', { ms: min * 60_000, how: 'fresh', at: i });
+    expect((await s.svc.forProject('p1')).setupTypical).toEqual({ ms: 6 * 60_000, n: 3 });
+    const untrusted = setup({ trusted: false });
+    for (const [i, min] of [5, 6, 9].entries()) recordSetup({ get: (k) => untrusted.kv.get(k), set: (k, v) => void untrusted.kv.set(k, v) }, 'p1', { ms: min * 60_000, how: 'fresh', at: i });
+    expect((await untrusted.svc.forProject('p1')).setupTypical).toBeUndefined();
   });
 
   it('an untrusted project has no checks and never runs one', async () => {

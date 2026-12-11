@@ -261,6 +261,7 @@ export function ReadinessPanel({
                   </span>
                   <span className="text-[12px] text-ink-2 leading-[1.45] break-words">{withCode(s.text)}</span>
                   {s.detail && <span className="text-[12px] text-ink-3 leading-[1.45]">{s.detail}</span>}
+                  {s.hint && <span className="text-[12px] text-ink-3 leading-[1.45]">{s.hint}</span>}
                   {s.action && (
                     <button
                       type="button"

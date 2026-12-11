@@ -213,6 +213,14 @@ export function notBranchBars(weeks: UsageFlowWeek[]): Bar[] {
   });
 }
 
+/** Time agents spent in their worktree setup per week (the sum; `setup` flow events). A week without one is "No data". */
+export function setupBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: w.setup?.totalMs ?? 0, ...(w.setup ? {} : { missing: true }) };
+  });
+}
+
 /** A weekly chart is worth drawing with two or more weeks and data in at least one. */
 export function chartable(bars: Bar[]): boolean {
   return bars.length > 1 && bars.some((b) => !b.missing);

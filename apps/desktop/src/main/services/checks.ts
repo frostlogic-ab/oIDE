@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
-import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings } from '@oide/protocol';
+import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
@@ -134,6 +134,8 @@ export interface ProjectChecksInfo {
   declared: boolean;
   /** How a fresh worktree gets its dependencies (trusted projects only): the readiness panel warns on none. */
   setup?: ProjectSetupInfo;
+  /** How long an agent's setup typically takes in this project (setup-times.ts; trusted projects with one recorded). */
+  setupTypical?: SetupTypical;
 }
 
 /**
