@@ -38,6 +38,8 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 | `root(projectId, projectPath, location)` | `<app-data>/worktrees/<project-id>` or `<repo>/../<repo>.worktrees` |
 | `list(projectPath)` | `git worktree list --porcelain -z` → `WorktreeEntry[]` (first is the main checkout) |
 | `remove(projectPath, path, { force, deleteBranch, retries=5, delayMs=300 })` | Without `force`, the checks `git worktree remove` makes first: a locked worktree, or one with modified or untracked files (`git status --porcelain --ignore-submodules=none`; ignored files such as `node_modules` do not count), is refused with a `GitError` and left untouched. Then oIDE deletes the folder itself with the injected `deleteTree`, else `removeTree` (`fs.rm`, never following junctions; the whole tree retried `retries` times, linear `delayMs`, on `EBUSY`/`EPERM`/`ENOTEMPTY`; a walk-and-unlink fallback when `fs.rm` silently left a non-ASCII path), unlocks a locked worktree when forced, and runs `git worktree prune`. Not `git worktree remove`: see below. Refuses the main checkout. `isLockError(err)` tells a held file (`EBUSY`, "being used by another process") from the rest. |
+| `recycle(projectPath, path, { branch? })` | Empties a finished agent's worktree for the next one: `git checkout --detach --force <default branch>`, `git clean -ffd`, the ignored files of `AGENT_LOCAL_PATHS` deleted, then its branch (also when a step after the checkout fails). Refuses the main checkout, a locked worktree, one mid-rebase, `am` or bisect, one with `skip-worktree` / `assume-unchanged` files, and one `git status` still calls changed afterwards (a submodule at another commit: neither step puts one back). See [Warm worktrees](#warm-worktrees) |
+| `adopt({ …create's options, path })` | Puts a new agent's branch in a recycled worktree, with `create`'s base and unique-slug rules: `checkout --detach --force <base sha>`, `clean -ffd`, the same `git status` check, then `git switch -c oide/<slug> <base>`. `WorktreeInUseError` when a branch is checked out there |
 | `prune(projectPath)` | `git worktree prune -v` (startup sweep) |
 | `orphans(projectPath, projectId, knownPaths)` | Worktrees under our two roots that no known agent owns, plus leftover folders git no longer lists (`registered: false`) |
 | `runSetup(path, command, opts)` | Streams the setup command's output. The agents service passes `.oide/setup`, or without one the lockfile install line ([agent-supervisor › Setup](agent-supervisor.md)) |
@@ -81,6 +83,49 @@ Without a helper (plain-Node tests, web mode) the delete runs in-process, in pla
 log lines: `tree delete (helper process)` / `(main process)` with the time it took, and `slow artifact
 preview read` for a preview request that took 100 ms or more.
 
+### Warm worktrees
+
+A new worktree has no `node_modules` or `.venv`, so every agent's setup used to start from nothing. Where oIDE would
+delete a finished builder's worktree, `WorktreePool` (`apps/desktop/src/main/services/worktree-pool.ts`) keeps it,
+emptied, for the project's next builder: the setup then only updates what is there.
+
+- **In** (`put`, from the agents' `WorktreeProvider.remove`): an agent archived as merged, or discarded with nothing
+  uncommitted, while the project has fewer ready worktrees than its limit. It happens when the worktree would be
+  deleted, so **Settings › Agents › Clean up worktrees** still decides when. Right away: at once. After 7 days (the
+  default): at the first start of oIDE seven days or more after the merge (`sweepMerged` runs at start only; Unarchive
+  can resume the agent until then), so the pool fills at most once per start and most new agents still install from
+  nothing. Never: not for merged agents. Under the agent's
+  push queue (`GitService.afterPushes`): `WorktreeManager.recycle`. Anything else, and anything that fails, is deleted
+  [as before](#how-a-worktree-is-deleted).
+- **Never in**: an agent whose setup failed or was cut short (`ui_state` `worktreeSetup:<agentId>`), a reviewer, an
+  artifact or retrieval agent (`markThrowaway`, kept in the same note, so it outlives a restart), an agent in the project folder, a folder outside the project's current worktree folder.
+  oIDE's own check worktrees (base checks, landing, gate batches) are not made through the agents' provider at all.
+  "Delete permanently" always deletes.
+- **Out** (`take`, from `WorktreeProvider.create`): the oldest one, for a builder of a trusted project.
+  `WorktreeManager.adopt`; the agent's `worktreePath` is that folder, whatever its name. The setup always runs
+  ([agent-supervisor › Setup](agent-supervisor.md)). When git refuses, the agent gets a fresh worktree and the ready
+  one is deleted. The same when its setup fails there (`reject`): a program the agent before left running can hold a
+  file in `node_modules`, which the emptying does not touch, or an install can be broken. The agent moves to a fresh
+  worktree and its setup runs there once; only a failure there ends the launch. One in which a person checked a branch out is left alone and shows as a leftover.
+- **Limit**: Settings › Projects › **Keep up to N ready worktrees** (`agents.worktrees.pool[projectId]`, 0 to 8,
+  default 2, 0 is off; `worktreePoolOf`). Lowering it, untrusting or removing the project, or moving the worktree
+  location deletes the extra ones, oldest first (`trim`, `removeProject`), through the folder-delete helper.
+- **State**: `ui_state` key `worktreePool`: project, path, when, and the setup key it was installed for
+  (`<command>|<lockfilesHash>`). It survives a restart; at start, entries whose folder is gone are dropped and an
+  interrupted delete is finished. `orphans` callers and the leftovers list leave these folders out (the list counts
+  them: "2 ready for the next agents").
+- **One owner**: the archived agent forgets the path (`remove` answers `'recycled'`, the summary and the
+  `worktree_path` column are cleared), so nothing reads or deletes the next agent's folder through it. It shows
+  "worktree deleted" and cannot be resumed, as before.
+
+**Safety: ignored files carry over from one builder to the next.** That is the point, and it means a build output or
+cache an agent left in an ignored folder is there for the next one; a project whose checks trust such files should
+clean them in its `.oide/setup`. What belongs to the agent itself does not carry over: ignored files in `.claude`
+(`settings.local.json` holds the permissions a person allowed that agent), `.codex`, `.gemini`, `.agents` and `.oide`
+(attachments), `.mcp.json`, `CLAUDE.local.md` and `AGENTS.override.md` at the root (`AGENT_LOCAL_PATHS`). Gate checks
+must never run in a pooled worktree that the gate owns: they run in the builder's own worktree, or in oIDE's own check
+worktrees, which never enter the pool.
+
 ### Leftover agent branches and worktrees
 
 Agents that are gone leave `oide/*` branches and worktree folders behind (merged-and-archived agents keep their
@@ -99,7 +144,7 @@ number,state,url,isDraft,headRefName,headRefOid` per state (open, merged).
 
 `LeftoversService` (`apps/desktop/src/main/services/leftovers.ts`, on `GitService.leftovers`) joins them:
 registered worktrees in oIDE's two roots (or on an `oide/*` branch anywhere), every `oide/*` branch, and
-folders in the roots git no longer lists. Each row gets its agent (an agent on the Wall by branch or folder,
+folders in the roots git no longer lists; [ready worktrees](#warm-worktrees) are only counted (`ready`). Each row gets its agent (an agent on the Wall by branch or folder,
 else an archived one from `agents.archivedCheckouts`), merged (ancestry, or a merged PR whose `headRefOid` is
 the tip: squash merges), unmerged commits, uncommitted files, the open PR, and a `blocked` reason:
 `live-agent`, `open-pr`, `pr-unknown` (pushed to `origin` and the open-PR list could not be read),

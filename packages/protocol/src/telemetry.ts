@@ -260,6 +260,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.maxRunning',
   'agents.worktreeLocation',
   'agents.cleanup',
+  'agents.worktrees.pool',
   'agents.contextWarnAt',
   'agents.contextSuggestCompactAt',
   'agents.notifications',
@@ -844,6 +845,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Does the background retry finish removing worktree folders, and after how many tries?',
     props: z.object({ attempts: CountBucket }),
+  }),
+  worktree_pool: def({
+    from: 'main',
+    question:
+      "Do warm worktrees pay off: how many finished agents' worktrees are kept ready, how many new agents start in one, and how often can one not be kept or used (the agent then gets a fresh worktree)?",
+    props: z.object({ event: z.enum(['kept', 'keep_failed', 'reused', 'reuse_failed']) }),
   }),
   agent_mode_changed: def({
     from: 'main',

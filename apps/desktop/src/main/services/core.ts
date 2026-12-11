@@ -61,6 +61,7 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
+import { WorktreePool } from './worktree-pool.js';
 
 /** ui_state key of the fingerprint an agent's work was last Verified on (VerificationService.verifiedStore). */
 const VERIFIED_KEY = 'gate:verified:';
@@ -72,6 +73,8 @@ export interface Services {
   store: Store;
   secrets: SqliteSecretStore;
   worktrees: WorktreeManager;
+  /** Warm worktrees: finished builders' worktrees kept ready for the next ones. */
+  pool: WorktreePool;
   artifacts: ArtifactStore;
   mcp: OideMcpServer;
   cli: CliService;
@@ -686,7 +689,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
-  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
+  // Warm worktrees: finished builders' worktrees kept, with their dependencies, for the project's next ones.
+  const pool = new WorktreePool({
+    kv: store.ui.kv,
+    worktrees,
+    settings: () => settings.get(),
+    project: (id) => projects.get(id),
+    afterPushes: (id, fn) => git.afterPushes(id, fn),
+    drop: (projectPath, path, deleteBranch) => agents.deleteWorktreeFolder(projectPath, path, deleteBranch),
+    track: (event) => ctx.telemetry?.service.track('worktree_pool', { event }),
+    log: ctx.log,
+  });
+  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -747,6 +761,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (projectId && baseChecks.mainFailing(projectId)) void baseChecks.lookNow(projectId).catch((err: unknown) => ctx.log.debug('looking at main after a merge failed', (err as Error).message));
     },
     removeWorktreeOf: (id, o) => agents.removeWorktreeOf(id, o),
+    readyWorktrees: (projectId) => pool.paths(projectId),
     watch: platform.background ? (opts.watch ?? parcelWatch) : opts.watch,
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
@@ -1429,7 +1444,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
     agents: {
-      spawn: (spec) => agents.spawn(spec),
+      spawn: (spec) => agents.spawn(spec, { throwaway: true }),
       excludeFromFlow: (id) => agents.excludeFromFlow(id),
       get: (id) => agents.supervisor.get(id),
       stop: (id) => agents.supervisor.stop(id),
@@ -1940,7 +1955,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (p.trusted) git.watch(p.path, p.id);
     await artifacts.rescan([{ id: p.id, path: p.path }]).catch((err) => ctx.log.warn('artifact rescan failed', err));
   });
+  // Settings › Projects › Keep up to N ready worktrees, or the worktree location: what no longer fits goes.
+  settings.onChange(() => pool.trim());
   projects.onTrustChanged(async (p) => {
+    pool.trim();
     await lsp.recheck();
     if (!p.trusted) return git.unwatchProject(p.id);
     git.watch(p.path, p.id);
@@ -1951,6 +1969,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // worktree folders; Remove & delete deletes them too (they live outside the project folder).
     const deleteFiles = opts?.deleteFiles ?? false;
     for (const a of agents.list().filter((x) => x.projectId === p.id)) await agents.purge(a.id, deleteFiles).catch(() => undefined);
+    // oIDE's own, with no agent in them: they go either way.
+    await pool.removeProject(p.id);
     if (deleteFiles) {
       // The worktree folders are gone: drop their now empty parents (rmdir fails on anything left).
       for (const loc of ['app-data', 'sibling'] as const) await rmdir(worktrees.root(p.id, p.path, loc)).catch(() => undefined);
@@ -1963,6 +1983,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // ---------------------------------------------------------------- startup
 
   const list = await projects.restore();
+  // Ready worktrees from the last run: gone folders are dropped, what is over the limit is deleted (in the background).
+  pool.restore();
   // Worktree folders a program kept us from deleting last time; then every 5 minutes (backoff per folder).
   const pending = await cleanup.runPending(async (e) => {
     if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
@@ -1981,7 +2003,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       continue;
     }
     await worktrees.prune(p.path).catch(() => undefined);
-    const known = store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : []));
+    const known = [...store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : [])), ...pool.paths(p.id)];
     const orphans = await worktrees.orphans(p.path, p.id, known).catch(() => []);
     if (orphans.length) notices.push({ level: 'info', message: `${p.name}: ${orphans.length} orphaned worktree${orphans.length === 1 ? '' : 's'} found. Clean them up in Settings › Projects › Agent branches and worktrees.` });
   }
@@ -2033,6 +2055,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     store,
     secrets,
     worktrees,
+    pool,
     artifacts,
     mcp,
     cli,
