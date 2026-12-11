@@ -19,6 +19,7 @@ export * from './ready-worktrees.js';
 export * from './autopilot.js';
 export * from './autopilot-pool.js';
 export * from './local-landing.js';
+export * from './gate-batch.js';
 export * from './schedules.js';
 export * from './sha256.js';
 export * from './updates.js';

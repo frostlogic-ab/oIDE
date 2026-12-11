@@ -641,6 +641,78 @@ describe('BoardFollowService: re-verify lines, round 2 of the review', () => {
   });
 });
 
+describe('BoardFollowService: gate batches (ADR 0050)', () => {
+  const rows = (status: 'passed' | 'failed') => [{ id: 'a', name: 'a', status }];
+  const run = (over: Partial<NonNullable<AgentSummary['checksRun']>>): NonNullable<AgentSummary['checksRun']> => ({ state: 'done', trigger: 'submit', startedAt: 600, finishedAt: 700, checks: rows('passed'), ...over });
+  const batch = (id: string, members = ['a1', 'a2', 'a3']) => ({ id, size: members.length, members, sha: 'abc1234' });
+  const texts = (t: ReturnType<typeof setup>) => t.card().comments.map((m) => m.text);
+
+  async function started() {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.gating.add('a1');
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    return t;
+  }
+
+  it('one line per batch that passed, however often the summary changes after it; the card does not move', async () => {
+    const t = await started();
+    const s = (checksRun: AgentSummary['checksRun'], extra: Partial<AgentSummary> = {}) => summary('a1', { status: 'ready-for-review', createdAt: 900, ...(checksRun ? { checksRun } : {}), ...extra });
+    await t.emit(s(run({ state: 'running', finishedAt: undefined, together: ['a1', 'a2', 'a3'] })));
+    expect(texts(t)).toEqual([]);
+    await t.emit(s(run({ batch: batch('b1') })));
+    await t.emit(s(run({ batch: batch('b1') }), { updatedAt: 2000 }));
+    expect(texts(t)).toEqual(['Checks passed together with 2 others']);
+    expect(t.column()).toBe('In progress');
+    // After a restart the same run says nothing again; the next batch does.
+    const again = new BoardFollowService(t.deps);
+    await again.start();
+    again.observe(s(run({ batch: batch('b1') })));
+    again.observe(s(run({ batch: batch('b2', ['a1', 'a4']) })));
+    await again.idle();
+    expect(texts(t)).toEqual(['Checks passed together with 2 others', 'Checks passed together with 1 other']);
+  });
+
+  it('a failed batch: one line once this member has its answer, with whose failure it was', async () => {
+    const t = await started();
+    t.live.set('a2', summary('a2', { title: 'Add search' }));
+    const failedBatch = { id: 'b1', members: ['a1', 'a2', 'a3'], sha: 'abc1234', culprits: [] as string[] };
+    const s = (checksRun: AgentSummary['checksRun']) => summary('a1', { status: 'ready-for-review', createdAt: 900, ...(checksRun ? { checksRun } : {}) });
+    // Still looking for the culprit: nothing yet. Failures that look like the machine are no answer.
+    await t.emit(s(run({ state: 'queued', finishedAt: undefined, failedBatch })));
+    await t.emit(s(run({ failedBatch, checks: rows('failed'), environment: 'timeout' })));
+    expect(texts(t)).toEqual([]);
+    await t.emit(s(run({ batch: batch('b2', ['a1', 'a3']), failedBatch: { ...failedBatch, culprits: ['a2'] } })));
+    // The culprit list growing later is the same batch.
+    await t.emit(s(run({ batch: batch('b2', ['a1', 'a3']), failedBatch: { ...failedBatch, culprits: ['a2', 'a9'] } })));
+    expect(texts(t)).toEqual(["Checks passed with 1 other, after the batch it was in failed; the failure was Add search's"]);
+    // The next batch failed and so did this work alone: nothing until the gate compared with main.
+    const b3 = { ...failedBatch, id: 'b3' };
+    await t.emit(s(run({ checks: rows('failed'), failedBatch: b3 })));
+    expect(texts(t)).toHaveLength(1);
+    await t.emit(s(run({ checks: rows('failed'), failedBatch: { ...b3, culprits: ['a1'], failure: 'own' } })));
+    expect(texts(t).slice(1)).toEqual(['Checks failed on this work alone, after the batch it was in failed; the failure is its own']);
+    // Main's failure is never called this work's.
+    await t.emit(s(run({ checks: rows('failed'), failedBatch: { ...failedBatch, id: 'b4', failure: 'main' } })));
+    expect(texts(t).slice(2)).toEqual(["Checks failed on this work alone, after the batch it was in failed; main fails them too, so the failure is main's"]);
+  });
+
+  it('a run in no batch, and one that ended before oIDE started, add nothing', async () => {
+    const t = await started();
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, checksRun: run({}) }));
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, checksRun: run({ finishedAt: 400, batch: batch('old') }) }));
+    expect(texts(t)).toEqual([]);
+  });
+
+  it('a re-verify line that replaces the last one takes that round’s batch line with it', () => {
+    let b = board();
+    const id = b.cards[0]!.id;
+    const add = (text: string) => (b = applyBoardOps(b, followOps(b, b.cards[0]!, 're-verified', { line: text }), { author: 'oide', authorName: 'oIDE' }).board);
+    for (const text of ['Ready for review.', 'Checks passed together with 1 other', 'Main merged in (1111111) · Verified again', 'Checks passed together with 2 others', 'Main merged in (2222222) · Verified again']) add(text);
+    expect(b.cards.find((c) => c.id === id)!.comments.map((m) => m.text)).toEqual(['Ready for review.', 'Checks passed together with 2 others', 'Main merged in (2222222) · Verified again']);
+  });
+});
+
 describe('mergedInLine and reverifiedLine', () => {
   const v = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'pass' as const, startedAt: 1, finishedAt: 2 };
   it('names the merge, the conflicts and where they were, then the outcome', () => {

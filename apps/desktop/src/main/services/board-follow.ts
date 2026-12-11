@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD as MAIN_MOVED_LEAD, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, gateLineVerified, latestGateComment, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD as MAIN_MOVED_LEAD, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, gateBatchCardLine, gateBatchKey, gateBatchResult, gateLineVerified, isGateBatchCardLine, latestGateComment, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -12,6 +12,7 @@ import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD
  * | its verification gate ends (gate on)     | to the in-review column, the same comment led by the gate's outcome |
  * | … Verified again, only main merged in    | to the in-review column, one line: "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4" |
  * | the gate re-verified on its own          | no move; after a main merge the same line; not Verified: "Checked again after the work changed · <outcome>"; else nothing |
+ * | its checks ended in a gate batch (ADR 0050) | no move, one line per batch: "Checks passed together with 2 others" |
  * | archived with reason `merged`            | to the first done column, comment "Merged" (PR # or commit)    |
  * | archived as `discarded`, or removed      | no move, comment "The agent was discarded"                    |
  * | ends in `error`                          | nothing (the Wall already calls the user)                     |
@@ -27,7 +28,7 @@ import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD
  */
 
 /** What happened to the agent. */
-export type FollowStep = 'start' | 'review' | 're-verified' | 'merged' | 'discarded';
+export type FollowStep = 'start' | 'review' | 're-verified' | 'batch' | 'merged' | 'discarded';
 
 /** A done column for a merge on a board without `roles.done` (and the preferred one among several). */
 export const SHIPPED_NAME = /shipped|done|merged|released/i;
@@ -247,7 +248,7 @@ export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, inf
   const t = followTargets(b);
   if (!t.inProgress && !t.inReview && !t.done) return [];
   const target = step === 'start' ? t.inProgress : step === 'review' ? t.inReview : step === 'merged' ? t.done : undefined;
-  if (step !== 'discarded' && step !== 're-verified' && !target) return [];
+  if (step !== 'discarded' && step !== 're-verified' && step !== 'batch' && !target) return [];
   const ops: BoardOp[] = [];
   if (target && rank(t, target) > rank(t, card.column)) ops.push({ op: 'move_card', cardId: card.id, column: target });
   // `line`: the whole comment (a merge-only re-verify), never the agent's summary. `lineIfStale`: only
@@ -256,11 +257,24 @@ export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, inf
   const text = info.line ?? stale ?? (step === 'review' ? reviewComment(info.summary, info.gate, info.producedBy) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined);
   // One merge line after another: the new one replaces the last, so a branch kept current for a long
   // time does not fill its card with them.
-  const last = card.comments.at(-1);
-  if (text?.startsWith(MERGED_IN_LEAD) && last?.author === BOARD_OIDE_AUTHOR && last.text.startsWith(MERGED_IN_LEAD)) ops.push({ op: 'delete_comment', cardId: card.id, commentId: last.id });
+  if (text?.startsWith(MERGED_IN_LEAD)) for (const id of replacedMergeLines(card)) ops.push({ op: 'delete_comment', cardId: card.id, commentId: id });
   // A card full of comments still moves.
-  if (text && card.comments.length - (ops.some((o) => o.op === 'delete_comment') ? 1 : 0) < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: card.id, text });
+  if (text && card.comments.length - ops.filter((o) => o.op === 'delete_comment').length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: card.id, text });
   return ops;
+}
+
+/**
+ * The comments a new merge line replaces: the last one when it is a merge line, with the gate batch line of the same
+ * re-verify right before it. This re-verify's own batch line (written when its checks ended) is skipped and stays.
+ */
+function replacedMergeLines(card: BoardCard): string[] {
+  const c = card.comments;
+  const own = (i: number) => c[i]?.author === BOARD_OIDE_AUTHOR;
+  const batchLine = (i: number) => own(i) && isGateBatchCardLine(c[i]!.text);
+  let i = c.length - 1;
+  while (batchLine(i)) i--;
+  if (!own(i) || !c[i]!.text.startsWith(MERGED_IN_LEAD)) return [];
+  return [c[i]!.id, ...(batchLine(i - 1) ? [c[i - 1]!.id] : [])];
 }
 
 /** Statuses that mean the agent has started working. */
@@ -276,6 +290,8 @@ const FollowRecord = z.object({
   reviewed: z.number().optional(),
   /** `verification.finishedAt` of the last re-verify on its own main commented on. */
   reverified: z.number().optional(),
+  /** The last gate batch whose outcome main commented (`gateBatchKey`): one line per batch. */
+  batch: z.string().max(64).optional(),
   merged: z.boolean().optional(),
   discarded: z.boolean().optional(),
 });
@@ -520,6 +536,7 @@ export class BoardFollowService {
       this.persist(s.id, { projectId: s.projectId });
     }
     if (rec.merged) return;
+    rec = this.batchEnded(s, rec);
     const fresh = s.review && s.review.submittedAt > (rec.reviewed ?? -Infinity) ? s.review : undefined;
     const gate = fresh ? this.gateOf(s, fresh.submittedAt) : 'none';
     // Gate on: the submit only starts the checks; the card moves once the gate ends (in any status: the
@@ -533,6 +550,23 @@ export class BoardFollowService {
     } else if (!rec.started && STARTED.has(s.status)) {
       this.step(s.id, { ...rec, started: true }, 'start');
     }
+  }
+
+  /**
+   * Its checks ended in a gate batch (ADR 0050): one line on its card, once per batch, no move. A run that ended
+   * before oIDE started is not replayed. Returns the record as it is now.
+   */
+  private batchEnded(s: AgentSummary, rec: FollowRecord): FollowRecord {
+    const run = s.checksRun;
+    const result = gateBatchResult(run, s.id);
+    const key = run && gateBatchKey(run);
+    if (!result || !key || key === rec.batch || (run?.finishedAt ?? 0) < this.startedAt) return rec;
+    // No line yet: the gate has not said whose failure it is. Its answer is a new summary.
+    const line = gateBatchCardLine(result, (id) => this.deps.agent(id)?.title);
+    if (!line) return rec;
+    const next = { ...rec, batch: key };
+    this.step(s.id, next, 'batch', { line });
+    return next;
   }
 
   /**
@@ -617,7 +651,8 @@ export class BoardFollowService {
           },
           { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
         );
-        if (out) this.deps.track?.({ step: step === 're-verified' || (step === 'review' && info.line) ? 're_verified' : step === 'start' ? 'in_progress' : step === 'review' ? 'in_review' : step === 'merged' ? 'done' : 'discarded', moved });
+        // A batch's outcome is counted by `gate_batch` already.
+        if (out && step !== 'batch') this.deps.track?.({ step: step === 're-verified' || (step === 'review' && info.line) ? 're_verified' : step === 'start' ? 'in_progress' : step === 'review' ? 'in_review' : step === 'merged' ? 'done' : 'discarded', moved });
       } catch (err) {
         // A board that cannot be read or changed: never retried (no loop), the next step tries again.
         this.deps.log?.(`board follow: ${step} on a card failed`, err);

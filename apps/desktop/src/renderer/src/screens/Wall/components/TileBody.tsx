@@ -163,11 +163,14 @@ function ChecksLine({ run }: { run: ChecksRun }) {
 
 const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', running: 'text-ink-2', muted: 'text-ink-3' };
 
-/** "Checks: running · Review: waiting" ("waiting for the machine", "retry in 2 min"): the gate's steps while it verifies (ADR 0036). */
+/**
+ * "Checks: running · Review: waiting" ("waiting for the machine", "retry in 2 min", "together with 3 others"): the
+ * gate's steps while it verifies (ADR 0036; gate batches, ADR 0050).
+ */
 function VerificationLine({ v, run }: { v: AgentVerification; run: ChecksRun | undefined }) {
   const steps = verificationSteps(v, run);
   return (
-    <span className="truncate text-[11.5px] text-ink-3" data-testid="verification-steps">
+    <span className="truncate text-[11.5px] text-ink-3" title={steps.map((s) => `${s.name}: ${s.text}`).join(' · ')} data-testid="verification-steps">
       {steps.map((s, i) => (
         <span key={s.name}>
           {i > 0 && ' · '}

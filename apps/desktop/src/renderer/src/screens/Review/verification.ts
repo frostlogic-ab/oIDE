@@ -2,7 +2,7 @@
  * The verification gate (ADR 0036, wiki verification.md): words for `AgentSummary.verification`,
  * shared by the Wall tile (badge, steps line) and Review › Verification. Pure: no React, no stores.
  */
-import type { AgentSummary, AgentVerification, ChecksRun } from '@oide/protocol';
+import { gateBatchStepText, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
 import type { BadgeTone } from '@oide/ui';
 
 /** "Round 2 of 3" (send-backs so far, of the bound); "First pass" before anything was sent back. */
@@ -90,15 +90,18 @@ export function retryIn(at: number, now: number): string {
 /**
  * The two steps of a pass with their outcome: Checks (passed…) and Review (pass, off…). With the agent's
  * check run: "changed, accept them" while the project's changed list waits for a person, "waiting for the machine" while the run waits for room, "retry in 2 min" after a failure
- * that looked like the machine (wiki verification.md › Overloaded machine).
+ * that looked like the machine (wiki verification.md › Overloaded machine). In a gate batch (ADR 0050): "together with
+ * 3 others", "waiting up to 2 min for more submissions", "finding which change failed".
  */
 export function verificationSteps(
   v: Pick<AgentVerification, 'checks' | 'reviewer' | 'retry'>,
-  run?: Pick<ChecksRun, 'state' | 'waiting'>,
+  run?: Pick<ChecksRun, 'state' | 'waiting' | 'waitingUntil' | 'together' | 'failedBatch'>,
   now = Date.now(),
 ): Array<{ name: 'Checks' | 'Review'; text: string; tone: StepTone }> {
-  const checks =
-    v.checks === 'running' && run?.state === 'queued' && run.waiting === 'accept'
+  const batch = v.checks === 'running' ? gateBatchStepText(run, now) : undefined;
+  const checks = batch
+    ? { text: batch, tone: run?.state === 'queued' ? ('muted' as const) : ('running' as const) }
+    : v.checks === 'running' && run?.state === 'queued' && run.waiting === 'accept'
       ? { text: 'changed, accept them', tone: 'warn' as const }
       : v.checks === 'running' && run?.state === 'queued' && run.waiting === 'machine'
       ? { text: 'waiting for the machine', tone: 'muted' as const }
