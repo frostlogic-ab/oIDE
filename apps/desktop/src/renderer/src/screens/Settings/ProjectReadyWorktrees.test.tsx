@@ -22,7 +22,7 @@ describe('Settings › Projects › Keep up to N ready worktrees', () => {
     const select = screen.getByRole('combobox', { name: 'Keep up to N ready worktrees' }) as HTMLSelectElement;
     expect(select.value).toBe('2');
     expect([...select.options].map((o) => o.value)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8']);
-    expect(screen.getByText(/on After 7 days, a merged agent’s worktree is ready only then/)).toBeTruthy();
+    expect(screen.getByText(/ready only when oIDE starts 7 days or more after the merge/)).toBeTruthy();
     fireEvent.change(select, { target: { value: '0' } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { worktrees: { pool: { [p.id]: 0 } } } } }));
     view.rerender(<ProjectReadyWorktrees project={p} settings={withAgents(s, { worktrees: { pool: { [p.id]: 0 } } })} />);

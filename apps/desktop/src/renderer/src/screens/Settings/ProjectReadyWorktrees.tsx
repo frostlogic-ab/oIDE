@@ -6,7 +6,7 @@ import { Row, inp, savePatch } from './ui';
 /** When a merged agent's worktree becomes ready, under Settings › Agents › Clean up worktrees. */
 const WHEN: Record<Settings['agents']['cleanup'], string> = {
   'right-away': '',
-  'after-7-days': ' With Settings › Agents › Clean up worktrees on After 7 days, a merged agent’s worktree is ready only then; on Right away, at once.',
+  'after-7-days': ' With Settings › Agents › Clean up worktrees on After 7 days, a merged agent’s worktree is ready only when oIDE starts 7 days or more after the merge. Choose Right away there to reuse it at once.',
   never: ' Settings › Agents › Clean up worktrees is Never, so the worktrees of merged agents are not reused.',
 };
 

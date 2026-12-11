@@ -35,8 +35,10 @@ export interface WorktreeProvider {
   /**
    * Prepare a new worktree: `.oide/setup`, or the lockfile install when none is declared (only for trusted
    * projects; the provider decides). `onStart(label)` names what runs; output lines go to the tile.
+   * `retryIn`: it failed in a reused worktree, which the provider drops. The agent moves to this fresh one, and its
+   * setup runs there.
    */
-  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string }>;
+  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string; retryIn?: WorktreeResult }>;
   /**
    * `git worktree remove` + branch delete, used by `remove(agentId, { deleteWorktree: true })` and
    * `archive`. Resolves `false` when it left the folder alone (the project folder itself), and `'recycled'`

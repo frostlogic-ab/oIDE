@@ -144,6 +144,83 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
   });
 
+  it("a setup that fails on what A left in the folder: B gets a fresh worktree, its setup runs there once, and A's folder goes", async () => {
+    const h = await harness();
+    const setup = `node -e "const fs=require('fs');if(fs.existsSync('node_modules/broken.txt')){console.log('EPERM: locked');process.exit(1)}fs.mkdirSync('node_modules',{recursive:true});fs.writeFileSync('node_modules/runs.txt','x')"`;
+    const { repo, p } = await project(h, { setup });
+    const a = await start(h, p, 'Agent A');
+    write(a.worktreePath!, 'node_modules/broken.txt', 'x');
+    await mergeAndArchive(h, a);
+    expect(h.services.pool.ready(p.id)).toHaveLength(1);
+
+    const b = await start(h, p, 'Agent B');
+    expect(setupLabels(h, b.id)).toEqual(['Setup: updating dependencies (reused worktree)', 'Setup: running .oide/setup']);
+    expect(same(b.worktreePath, a.worktreePath)).toBe(false);
+    expect(git(b.worktreePath!, 'branch', '--show-current')).toBe(b.branch);
+    expect(git(b.worktreePath!, 'status', '--porcelain')).toBe('');
+    expect(runs(b.worktreePath!)).toBe(1);
+    expect(h.services.store.events.list(b.id, { limit: 500 }).some((e) => e.type === 'stderr' && /Starting again in a fresh one/.test(e.text))).toBe(true);
+    await h.services.pool.idle();
+    expect(existsSync(a.worktreePath!)).toBe(false);
+    expect(h.services.pool.paths(p.id)).toEqual([]);
+    // B's only: the branch made in the reused folder went with it.
+    expect(git(repo, 'branch', '--list', 'oide/*', '--format=%(refname:short)')).toBe(b.branch);
+    expect(h.ctx.roots.list('worktree').filter((r) => samePath(r, a.worktreePath!))).toEqual([]);
+    // B's own worktree is whole: it may be kept in turn.
+    await mergeAndArchive(h, b);
+    expect(h.services.pool.ready(p.id).map((e) => samePath(e.path, b.worktreePath!))).toEqual([true]);
+  });
+
+  it('a setup that fails in the fresh worktree too ends the launch, after one more try only', async () => {
+    const h = await harness();
+    const flag = join(h.userData, 'break-setup');
+    const { p } = await project(h, { setup: `node -e "process.exit(require('fs').existsSync(${JSON.stringify(flag.replace(/\\/g, '/')).replace(/"/g, "'")})?1:0)"` });
+    const a = await start(h, p, 'A');
+    await mergeAndArchive(h, a);
+    writeFileSync(flag, '');
+    const [b] = await h.call('agents.spawn', { projectId: p.id, title: 'B', goal: 'hi', mode: 'acceptEdits', strategy });
+    const failed = await waitFor(async () => {
+      const s = (await h.call('agents.list', undefined)).find((x) => x.id === b!.id);
+      return s?.status === 'error' && s;
+    }, 'setup failed');
+    expect(setupLabels(h, b!.id)).toHaveLength(2);
+    expect(existsSync(failed.worktreePath!)).toBe(true);
+    expect(same(failed.worktreePath, a.worktreePath)).toBe(false);
+    // Fixed: Resume runs the setup again in the worktree it has.
+    rmSync(flag);
+    await h.call('agents.resume', { agentId: b!.id });
+    const back = await waitFor(async () => {
+      const s = (await h.call('agents.list', undefined)).find((x) => x.id === b!.id);
+      return s?.status === 'has-question' && s;
+    }, 'B resumed');
+    expect(same(back.worktreePath, failed.worktreePath)).toBe(true);
+  });
+
+  it('Clean up After 7 days (the default): a merged worktree stays its agent’s, and the start after 7 days hands it on', async () => {
+    let h = await harness();
+    const { p } = await project(h, { agents: { cleanup: 'after-7-days' } });
+    const a = await start(h, p, 'A');
+    write(a.worktreePath!, 'a.txt', 'work\n');
+    git(a.worktreePath!, 'add', '-A');
+    git(a.worktreePath!, 'commit', '-q', '-m', 'work');
+    expect((await h.call('git.mergeLocal', { agentId: a.id })).ok).toBe(true);
+    const arch = await h.call('agents.getArchived', { agentId: a.id });
+    expect(arch.archived).toMatchObject({ reason: 'merged', worktreeRemoved: false });
+    expect(same(arch.worktreePath, a.worktreePath)).toBe(true);
+    expect(h.services.pool.paths(p.id)).toEqual([]);
+    const key = h.services.store.ui.kv.keys().find((k) => k.startsWith('merged:'))!;
+    h.services.store.ui.kv.set(key, Date.now() - 8 * 24 * 60 * 60_000);
+    const { userData } = h;
+    await open.pop()!.close();
+
+    h = await harness({ userData });
+    await waitFor(() => h.services.pool.ready(p.id).length === 1, 'the start sweep kept it');
+    expect(existsSync(a.worktreePath!)).toBe(true);
+    const b = await start(h, p, 'B');
+    expect(same(b.worktreePath, a.worktreePath)).toBe(true);
+    expect(runs(b.worktreePath!)).toBe(2);
+  });
+
   it('off (0): worktrees are created and deleted as before', async () => {
     const h = await harness();
     const { p } = await project(h);
@@ -225,7 +302,11 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
       await h.services.agents.archiveAgent(x.id, { reason: 'completed', deleteWorktree: true });
       expect(existsSync(x.worktreePath!)).toBe(false);
     }
-    // Even discarded, a reviewer's worktree is not a builder's.
+    // Discarded with a clean tree, neither is a builder's.
+    const [t2] = await h.services.agents.spawn({ ...builder, title: 'Retrieve Y' }, { throwaway: true });
+    const retrieval2 = await waitFor(() => h.services.agents.supervisor.get(t2!.id)?.worktreePath && h.services.agents.supervisor.get(t2!.id), 'retrieval worktree');
+    await h.services.agents.remove(t2!.id, true);
+    expect(existsSync(retrieval2.worktreePath!)).toBe(false);
     const [r2] = await h.services.agents.spawn({ ...builder, reviewOf: a.id, baseRef: 'main' }, { reviewer: true });
     const second = await waitFor(() => h.services.agents.supervisor.get(r2!.id)?.worktreePath && h.services.agents.supervisor.get(r2!.id), 'reviewer worktree');
     await h.services.agents.remove(r2!.id, true);

@@ -240,8 +240,9 @@ export class WorktreeManager {
    * files (`AGENT_LOCAL_PATHS`) deleted, then its branch (`branch`: its name when the worktree is already detached).
    *
    * Throws when the worktree cannot be handed on: not one of this repository's, the main checkout, locked, in the
-   * middle of a rebase or bisect, or with files git was told not to look at (`skip-worktree`, `assume-unchanged`: a
-   * change in one would go to the next agent unseen). The branch goes as soon as nothing has it checked out, also when
+   * middle of a rebase or bisect, with files git was told not to look at (`skip-worktree`, `assume-unchanged`: a
+   * change in one would go to the next agent unseen), or still changed after all this (a submodule the agent moved:
+   * neither `checkout` nor `clean` puts one back). The branch goes as soon as nothing has it checked out, also when
    * a later step fails, so the caller can fall back to `remove`.
    */
   async recycle(projectPath: string, worktreePath: string, opts: { branch?: string } = {}): Promise<void> {
@@ -259,6 +260,7 @@ export class WorktreeManager {
     try {
       await wt.run(['clean', '-ffdq'], { timeoutMs: 10 * 60_000 });
       await this.dropAgentLocal(wt, entry.path);
+      await this.assertEmptied(wt);
     } finally {
       const branch = entry.branch ?? (opts.branch?.startsWith(BRANCH_PREFIX) ? opts.branch : undefined);
       if (branch) await git.run(['branch', '-D', branch], { okExitCodes: [0, 1] });
@@ -279,10 +281,17 @@ export class WorktreeManager {
       const wt = this.git(entry.path);
       await wt.run(['checkout', '--quiet', '--detach', '--force', baseSha], { timeoutMs: 10 * 60_000 });
       await wt.run(['clean', '-ffdq'], { timeoutMs: 10 * 60_000 });
+      await this.assertEmptied(wt);
       // Last, so a failure before it leaves no branch behind.
       await wt.run(['switch', '--quiet', '-c', branch, baseRef], { timeoutMs: 10 * 60_000 });
       return { path: entry.path, branch, slug, baseRef, baseSha };
     });
+  }
+
+  /** Throws when `git status` still shows something, submodules included: it would be the next agent's change. */
+  private async assertEmptied(wt: Git): Promise<void> {
+    const st = await wt.out(['status', '--porcelain', '-z', '--ignore-submodules=none'], { env: { GIT_OPTIONAL_LOCKS: '0' } });
+    if (st.length) throw new Error('The worktree still has changes after it was emptied (a submodule?).');
   }
 
   /** A rebase, `git am` or bisect has started in this worktree (a merge or cherry-pick ends with `checkout --force`). */

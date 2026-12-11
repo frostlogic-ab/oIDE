@@ -694,7 +694,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     settings: () => settings.get(),
     project: (id) => projects.get(id),
     afterPushes: (id, fn) => git.afterPushes(id, fn),
-    drop: (projectPath, path) => agents.deleteWorktreeFolder(projectPath, path, false),
+    drop: (projectPath, path, deleteBranch) => agents.deleteWorktreeFolder(projectPath, path, deleteBranch),
     track: (event) => ctx.telemetry?.service.track('worktree_pool', { event }),
     log: ctx.log,
   });

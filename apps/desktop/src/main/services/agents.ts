@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
-import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
+import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider, type WorktreeResult } from '@oide/agent-core';
+import { Git, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -191,8 +191,6 @@ export class AgentsService {
   private readonly mayKeep = new Map<string, 'merged' | 'discarded'>();
   /** Agents that started in a recycled worktree (their setup updates what is there). */
   private readonly reused = new Set<string>();
-  /** Agents whose worktree is thrown away when they end (an artifact's retrieval): never from the pool. */
-  private readonly throwaway = new Set<string>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
@@ -255,7 +253,6 @@ export class AgentsService {
       this.flowStarted.delete(id);
       this.o.pool?.forgetAgent(id);
       this.reused.delete(id);
-      this.throwaway.delete(id);
       this.lastStatus.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -271,7 +268,6 @@ export class AgentsService {
       this.checks?.noteArchived(s.id);
       this.verification?.forget(s.id);
       this.reused.delete(s.id);
-      this.throwaway.delete(s.id);
       this.lastStatus.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
@@ -333,17 +329,10 @@ export class AgentsService {
           const sha = await new Git({ cwd: p.path }).revParse('HEAD');
           return { path: p.path, ...(sha ? { baseRef: sha } : {}) };
         }
-        const want = {
-          projectPath: p.path,
-          projectId: p.id,
-          agentSlug: slug,
-          base: spec.baseRef ?? (spec.workIn === 'worktree-from-current' ? 'current' : 'main'),
-          location: o.settings.get().agents.worktreeLocation,
-          avoidBranches: o.store.agents.usedBranches(p.id),
-        };
+        const want = this.wantedWorktree(p, slug, spec);
         // A builder of a trusted project starts in a finished one's worktree when one is ready (warm worktrees).
         if (isBuilder(spec)) o.pool?.noteSetup(agentId, 'running');
-        const warm = p.trusted && isBuilder(spec) && !this.throwaway.has(agentId) ? await o.pool?.take(want) : undefined;
+        const warm = p.trusted && isBuilder(spec) && !o.pool?.isThrowaway(agentId) ? await o.pool?.take(want) : undefined;
         if (warm) this.reused.add(agentId);
         const wt = warm ?? (await o.worktrees.create(want));
         o.ctx.roots.add(wt.path, 'worktree');
@@ -360,9 +349,18 @@ export class AgentsService {
         // How it ended decides whether this worktree may be kept for another agent: never a failed or half-done one.
         const note = isBuilder(spec) ? o.pool : undefined;
         note?.noteSetup(agentId, 'running');
-        const r = await runAgentSetup(deps, { path, spec, ...(this.reused.has(agentId) ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) });
-        if (!r.ok) note?.noteSetup(agentId, 'failed');
-        else if (note) {
+        const reused = this.reused.has(agentId);
+        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(reused ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) }).catch((err: unknown) => {
+          // A fresh worktree may still do (the folder was not fit to run in).
+          if (!reused) throw err;
+          return { ok: false, output: err instanceof Error ? err.message : String(err) };
+        });
+        if (!r.ok) {
+          const retryIn = reused ? await this.freshInstead(agentId, path, spec, onOutput) : undefined;
+          note?.noteSetup(agentId, retryIn ? 'running' : 'failed');
+          return { ...r, ...(retryIn ? { retryIn } : {}) };
+        }
+        if (note) {
           const key = await agentSetupCommand(deps, { path, spec })
             .then(async (s) => (s ? `${s.command}|${await lockfilesHash(path)}` : undefined))
             .catch(() => undefined);
@@ -395,6 +393,45 @@ export class AgentsService {
         return kept ? 'recycled' : true;
       },
     };
+  }
+
+  /** What `WorktreeManager.create` and `adopt` need for an agent's worktree. */
+  private wantedWorktree(p: Project, slug: string, spec: AgentSpec): CreateWorktreeOptions {
+    return {
+      projectPath: p.path,
+      projectId: p.id,
+      agentSlug: slug,
+      base: spec.baseRef ?? (spec.workIn === 'worktree-from-current' ? 'current' : 'main'),
+      location: this.o.settings.get().agents.worktreeLocation,
+      avoidBranches: this.o.store.agents.usedBranches(p.id),
+    };
+  }
+
+  /**
+   * The setup failed in a reused worktree, perhaps on what the agent before left there (a program holding a file in
+   * `node_modules`, a broken install): a fresh one for this agent, and the reused one is deleted. Undefined when the
+   * agent is no longer starting, or no worktree could be made: the failure stands.
+   */
+  private async freshInstead(agentId: string, path: string, spec: AgentSpec, onOutput?: (line: string) => void): Promise<WorktreeResult | undefined> {
+    const { o } = this;
+    const p = o.projects.get(spec.projectId);
+    const a = this.supervisor.get(agentId);
+    if (!p || a?.status !== 'starting') return undefined;
+    let wt: CreatedWorktree;
+    try {
+      wt = await o.worktrees.create(this.wantedWorktree(p, spec.title, spec));
+    } catch (err) {
+      o.ctx.log.warn('no fresh worktree after the setup failed in a reused one', { project: p.id, error: err instanceof Error ? err.message : 'error' });
+      return undefined;
+    }
+    onOutput?.('The setup failed in the reused worktree. Starting again in a fresh one.');
+    this.reused.delete(agentId);
+    o.ctx.roots.add(wt.path, 'worktree');
+    o.ctx.roots.remove(path);
+    await this.git?.unwatch(path);
+    await this.releaseFolder?.(path).catch(() => undefined);
+    o.pool?.reject({ projectId: p.id, projectPath: p.path, path, ...(a.branch ? { branch: a.branch } : {}) });
+    return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
   }
 
   /**
@@ -1033,7 +1070,7 @@ export class AgentsService {
     try {
       const out = await this.supervisor.spawn(spec);
       // Before its launch makes a worktree (that waits for the settings and the CLI first).
-      if (opts.throwaway) for (const a of out) this.throwaway.add(a.id);
+      if (opts.throwaway) for (const a of out) this.o.pool?.markThrowaway(a.id);
       void this.extensions?.host?.activate('onAgentSpawn');
       return out;
     } catch (err) {

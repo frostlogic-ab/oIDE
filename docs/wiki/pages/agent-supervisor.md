@@ -139,8 +139,10 @@ Injected interfaces (`ports.ts`):
   untrusted project, a reviewer (`reviewOf`), `project-folder` or `artifact-folder` agents, or a
   worktree path that is the user's own checkout. In a finished agent's worktree
   ([warm worktrees](git-worktrees.md#warm-worktrees)) the same command runs, every time, and the detail is
-  `Setup: updating dependencies (reused worktree)`. How the setup ended is noted per agent: a worktree whose setup
-  failed or was cut short is never reused.
+  `Setup: updating dependencies (reused worktree)`. When it fails there, the provider answers
+  `retryIn` with a fresh worktree: the agent moves to it (path, branch and base on its summary), the setup runs once
+  more and the reused worktree is deleted; a failure in the fresh one ends the launch as above. How the setup ended is
+  noted per agent: a worktree whose setup failed or was cut short is never reused.
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
 - Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.

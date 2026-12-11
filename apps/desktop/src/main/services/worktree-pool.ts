@@ -12,7 +12,8 @@ import { z } from 'zod';
  *   fail, while the project keeps fewer than Settings › Projects › "Keep up to N ready worktrees". Under the agent's
  *   push queue: `WorktreeManager.recycle`. Anything that does not fit, or fails, is deleted as before.
  * - Out of it (`take`): the oldest one, for a new builder of a trusted project (`WorktreeManager.adopt`). It leaves
- *   the list before git touches it; when git refuses, it is deleted and the agent gets a fresh worktree.
+ *   the list before git touches it; when git refuses, or the agent's setup then fails in it (`reject`), it is
+ *   deleted and the agent gets a fresh worktree.
  * - Never reviewers, artifact agents, agents in the project folder, throwaway agents, or oIDE's check worktrees
  *   (those are not made through the agents' `WorktreeProvider` at all, and lie outside oIDE's agent worktree folders).
  * - The list is local state (`ui_state`), so it outlives a restart. `trim` deletes what is over the limit: the setting
@@ -29,13 +30,15 @@ export const PooledWorktree = z.object({
   at: z.number(),
   /** What its dependencies were last installed for (`<setup command>|<lockfilesHash>`); absent when nothing ran. */
   setupKey: z.string().optional(),
+  /** The agent branch to delete with it: an agent took it and its setup failed there (`reject`). */
+  branch: z.string().optional(),
   /** Being deleted: a quit in the middle of it is finished at the next start, never used half deleted. */
   leaving: z.literal(true).optional(),
 });
 export type PooledWorktree = z.infer<typeof PooledWorktree>;
 
 /** How an agent's setup ended. `running` outlives a quit in the middle of it: the folder may be half installed. */
-const SetupNote = z.object({ state: z.enum(['running', 'failed', 'done']), key: z.string().optional() });
+const SetupNote = z.object({ state: z.enum(['running', 'failed', 'done', 'throwaway']), key: z.string().optional() });
 
 const POOL_KEY = 'worktreePool';
 const setupKeyOf = (agentId: string): string => `worktreeSetup:${agentId}`;
@@ -48,7 +51,7 @@ export interface WorktreePoolOptions {
   /** Run `fn` after the agent's pushes and merges (`GitService.afterPushes`). */
   afterPushes<T>(agentId: string, fn: () => Promise<T>): Promise<T>;
   /** Delete a worktree folder (the folder-delete helper, ADR 0045; a held one is retried in the background). */
-  drop(projectPath: string, path: string): Promise<void>;
+  drop(projectPath: string, path: string, deleteBranch: boolean): Promise<void>;
   track?(event: 'kept' | 'keep_failed' | 'reused' | 'reuse_failed'): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
@@ -103,7 +106,18 @@ export class WorktreePool {
   /* ------------------------------------------------------------- setup notes */
 
   noteSetup(agentId: string, state: 'running' | 'failed' | 'done', key?: string): void {
+    if (this.isThrowaway(agentId)) return;
     this.o.kv.set(setupKeyOf(agentId), { state, ...(key ? { key } : {}) });
+  }
+
+  /** An agent whose worktree is thrown away when it ends (an artifact's retrieval): never in or out of the pool. */
+  markThrowaway(agentId: string): void {
+    this.o.kv.set(setupKeyOf(agentId), { state: 'throwaway' });
+  }
+
+  isThrowaway(agentId: string): boolean {
+    const note = SetupNote.safeParse(this.o.kv.get(setupKeyOf(agentId)));
+    return note.success && note.data.state === 'throwaway';
   }
 
   forgetAgent(agentId: string): void {
@@ -175,6 +189,18 @@ export class WorktreePool {
     }
   }
 
+  /**
+   * An agent's setup failed in the worktree it took: the folder goes, with the branch made in it, in the background.
+   * Whatever is wrong in it (a held file, a broken `node_modules`) must not meet another agent.
+   */
+  reject(a: { projectId: string; projectPath: string; path: string; branch?: string }): void {
+    const e: PooledWorktree = { projectId: a.projectId, projectPath: a.projectPath, path: a.path, at: (this.o.now ?? Date.now)(), ...(a.branch ? { branch: a.branch } : {}) };
+    this.entries.push(e);
+    this.o.track?.('reuse_failed');
+    this.o.log?.warn('the setup failed in a reused worktree; the agent gets a fresh one', { project: a.projectId });
+    this.delete(e);
+  }
+
   /* ----------------------------------------------------------------- limits */
 
   /** Delete what is over a project's limit, the oldest first (the newest have the newest dependencies). */
@@ -211,8 +237,8 @@ export class WorktreePool {
     }
     const run = (async () => {
       const entry = existsSync(e.projectPath) ? (await this.o.worktrees.list(e.projectPath).catch(() => [])).find((w) => samePath(w.path, e.path)) : undefined;
-      if (entry?.branch) return this.o.log?.warn('a ready worktree has a branch checked out; left alone', { project: e.projectId });
-      if (existsSync(e.path)) await this.o.drop(e.projectPath, e.path);
+      if (entry?.branch && entry.branch !== e.branch) return this.o.log?.warn('a ready worktree has a branch checked out; left alone', { project: e.projectId });
+      if (existsSync(e.path)) await this.o.drop(e.projectPath, e.path, !!e.branch);
     })()
       .catch((err: unknown) => this.o.log?.warn('a ready worktree could not be deleted', { project: e.projectId, error: message(err) }))
       .finally(() => {

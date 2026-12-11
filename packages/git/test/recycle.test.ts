@@ -103,6 +103,37 @@ describe('WorktreeManager.recycle / adopt (warm worktrees)', () => {
     expect(sh(t.repo, 'branch', '--list', rebasing.branch).trim()).not.toBe('');
   });
 
+  it('refuses a worktree with a submodule at another commit: neither git step puts one back, so it would be the next agent’s change', async () => {
+    const t = setup();
+    const lib = makeRepo({ 'lib.txt': '1\n' });
+    const allow = ['-c', 'protocol.file.allow=always'];
+    sh(t.repo, ...allow, 'submodule', 'add', '-q', lib, 'lib');
+    commitAll(t.repo, 'add lib');
+    const bumpIn = async (slug: string) => {
+      const wt = await t.create(slug);
+      sh(wt.path, ...allow, 'submodule', 'update', '-q', '--init');
+      return wt;
+    };
+    const plain = await bumpIn('plain');
+    await t.wm.recycle(t.repo, plain.path);
+
+    const bumped = await bumpIn('bumped');
+    write(bumped.path, 'lib/lib.txt', '2\n');
+    commitAll(join(bumped.path, 'lib'), 'bump');
+    commitAll(bumped.path, 'bump lib');
+    expect(sh(bumped.path, 'status', '--porcelain').trim()).toBe('');
+    await expect(t.wm.recycle(t.repo, bumped.path)).rejects.toThrow(/still has changes/);
+    expect(sh(t.repo, 'branch', '--list', bumped.branch).trim()).toBe('');
+
+    // Main moves the submodule after the worktree was emptied: adopt refuses, with no branch left behind.
+    write(lib, 'lib.txt', '3\n');
+    commitAll(lib, 'three');
+    sh(join(t.repo, 'lib'), ...allow, 'pull', '-q');
+    commitAll(t.repo, 'main bumps lib');
+    await expect(t.adopt(plain.path, 'next')).rejects.toThrow(/still has changes/);
+    expect(sh(t.repo, 'branch', '--list', 'oide/next').trim()).toBe('');
+  });
+
   it('adopt refuses a folder that is gone or has a branch checked out, and leaves no branch behind', async () => {
     const t = setup();
     const gone = await t.create('gone');

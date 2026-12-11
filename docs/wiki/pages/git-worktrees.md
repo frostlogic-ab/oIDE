@@ -38,8 +38,8 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 | `root(projectId, projectPath, location)` | `<app-data>/worktrees/<project-id>` or `<repo>/../<repo>.worktrees` |
 | `list(projectPath)` | `git worktree list --porcelain -z` → `WorktreeEntry[]` (first is the main checkout) |
 | `remove(projectPath, path, { force, deleteBranch, retries=5, delayMs=300 })` | Without `force`, the checks `git worktree remove` makes first: a locked worktree, or one with modified or untracked files (`git status --porcelain --ignore-submodules=none`; ignored files such as `node_modules` do not count), is refused with a `GitError` and left untouched. Then oIDE deletes the folder itself with the injected `deleteTree`, else `removeTree` (`fs.rm`, never following junctions; the whole tree retried `retries` times, linear `delayMs`, on `EBUSY`/`EPERM`/`ENOTEMPTY`; a walk-and-unlink fallback when `fs.rm` silently left a non-ASCII path), unlocks a locked worktree when forced, and runs `git worktree prune`. Not `git worktree remove`: see below. Refuses the main checkout. `isLockError(err)` tells a held file (`EBUSY`, "being used by another process") from the rest. |
-| `recycle(projectPath, path, { branch? })` | Empties a finished agent's worktree for the next one: `git checkout --detach --force <default branch>`, `git clean -ffd`, the ignored files of `AGENT_LOCAL_PATHS` deleted, then its branch (also when a step after the checkout fails). Refuses the main checkout, a locked worktree, one mid-rebase, `am` or bisect, and one with `skip-worktree` / `assume-unchanged` files. See [Warm worktrees](#warm-worktrees) |
-| `adopt({ …create's options, path })` | Puts a new agent's branch in a recycled worktree, with `create`'s base and unique-slug rules: `checkout --detach --force <base sha>`, `clean -ffd`, then `git switch -c oide/<slug> <base>`. `WorktreeInUseError` when a branch is checked out there |
+| `recycle(projectPath, path, { branch? })` | Empties a finished agent's worktree for the next one: `git checkout --detach --force <default branch>`, `git clean -ffd`, the ignored files of `AGENT_LOCAL_PATHS` deleted, then its branch (also when a step after the checkout fails). Refuses the main checkout, a locked worktree, one mid-rebase, `am` or bisect, one with `skip-worktree` / `assume-unchanged` files, and one `git status` still calls changed afterwards (a submodule at another commit: neither step puts one back). See [Warm worktrees](#warm-worktrees) |
+| `adopt({ …create's options, path })` | Puts a new agent's branch in a recycled worktree, with `create`'s base and unique-slug rules: `checkout --detach --force <base sha>`, `clean -ffd`, the same `git status` check, then `git switch -c oide/<slug> <base>`. `WorktreeInUseError` when a branch is checked out there |
 | `prune(projectPath)` | `git worktree prune -v` (startup sweep) |
 | `orphans(projectPath, projectId, knownPaths)` | Worktrees under our two roots that no known agent owns, plus leftover folders git no longer lists (`registered: false`) |
 | `runSetup(path, command, opts)` | Streams the setup command's output. The agents service passes `.oide/setup`, or without one the lockfile install line ([agent-supervisor › Setup](agent-supervisor.md)) |
@@ -91,18 +91,22 @@ emptied, for the project's next builder: the setup then only updates what is the
 
 - **In** (`put`, from the agents' `WorktreeProvider.remove`): an agent archived as merged, or discarded with nothing
   uncommitted, while the project has fewer ready worktrees than its limit. It happens when the worktree would be
-  deleted, so **Settings › Agents › Clean up worktrees** still decides when: at once with Right away, after seven days
-  with After 7 days (Unarchive can resume the agent until then), not for merged agents with Never. Under the agent's
+  deleted, so **Settings › Agents › Clean up worktrees** still decides when. Right away: at once. After 7 days (the
+  default): at the first start of oIDE seven days or more after the merge (`sweepMerged` runs at start only; Unarchive
+  can resume the agent until then), so the pool fills at most once per start and most new agents still install from
+  nothing. Never: not for merged agents. Under the agent's
   push queue (`GitService.afterPushes`): `WorktreeManager.recycle`. Anything else, and anything that fails, is deleted
   [as before](#how-a-worktree-is-deleted).
 - **Never in**: an agent whose setup failed or was cut short (`ui_state` `worktreeSetup:<agentId>`), a reviewer, an
-  artifact or retrieval agent, an agent in the project folder, a folder outside the project's current worktree folder.
+  artifact or retrieval agent (`markThrowaway`, kept in the same note, so it outlives a restart), an agent in the project folder, a folder outside the project's current worktree folder.
   oIDE's own check worktrees (base checks, landing, gate batches) are not made through the agents' provider at all.
   "Delete permanently" always deletes.
 - **Out** (`take`, from `WorktreeProvider.create`): the oldest one, for a builder of a trusted project.
   `WorktreeManager.adopt`; the agent's `worktreePath` is that folder, whatever its name. The setup always runs
   ([agent-supervisor › Setup](agent-supervisor.md)). When git refuses, the agent gets a fresh worktree and the ready
-  one is deleted; one in which a person checked a branch out is left alone and shows as a leftover.
+  one is deleted. The same when its setup fails there (`reject`): a program the agent before left running can hold a
+  file in `node_modules`, which the emptying does not touch, or an install can be broken. The agent moves to a fresh
+  worktree and its setup runs there once; only a failure there ends the launch. One in which a person checked a branch out is left alone and shows as a leftover.
 - **Limit**: Settings › Projects › **Keep up to N ready worktrees** (`agents.worktrees.pool[projectId]`, 0 to 8,
   default 2, 0 is off; `worktreePoolOf`). Lowering it, untrusting or removing the project, or moving the worktree
   location deletes the extra ones, oldest first (`trim`, `removeProject`), through the folder-delete helper.

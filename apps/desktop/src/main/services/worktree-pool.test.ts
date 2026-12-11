@@ -39,7 +39,7 @@ function harness(opts: { size?: number } = {}) {
       settings: () => ({ agents: { worktreeLocation: 'app-data', worktrees: { pool: { p1: state.size } } } }) as unknown as Settings,
       project: () => (state.open ? { path: projectPath, trusted: state.trusted } : undefined),
       afterPushes: (_id, fn) => fn(),
-      drop: async (_p, path) => void (dropped.push(path), rmSync(path, { recursive: true, force: true })),
+      drop: async (_p, path, deleteBranch) => void (dropped.push(deleteBranch ? `${path} + branch` : path), rmSync(path, { recursive: true, force: true })),
       track: (e) => void events.push(e),
       now: () => ++now,
     });
@@ -138,6 +138,36 @@ describe('WorktreePool', () => {
     expect(h.dropped).toHaveLength(1);
     // Not the pool's any more: they show under Agent branches and worktrees.
     expect(h.pool.paths('p1')).toEqual([]);
+  });
+
+  it('a folder an agent’s setup failed in is deleted with the branch made there, also after a quit in the middle', async () => {
+    const h = harness();
+    await h.put('a');
+    const wt = (await h.take())!;
+    h.state.branch = wt.branch;
+    h.pool.reject({ projectId: 'p1', projectPath: h.projectPath, path: wt.path, branch: wt.branch });
+    expect(h.pool.ready('p1')).toEqual([]);
+    expect(h.pool.paths('p1')).toEqual([wt.path]);
+    const next = h.make();
+    await h.pool.idle();
+    expect(h.dropped).toEqual([`${wt.path} + branch`]);
+    expect(h.events.at(-1)).toBe('reuse_failed');
+    h.folder('a');
+    next.restore();
+    await next.idle();
+    expect(h.dropped).toHaveLength(2);
+  });
+
+  it('a throwaway agent leaves none, also after a restart and whatever its setup says', async () => {
+    const h = harness();
+    h.pool.markThrowaway('r');
+    h.pool.noteSetup('r', 'done', 'pnpm install|abc');
+    const next = h.make();
+    next.restore();
+    expect(next.isThrowaway('r')).toBe(true);
+    expect(await h.put('r', next)).toBe(false);
+    next.forgetAgent('r');
+    expect(next.isThrowaway('r')).toBe(false);
   });
 
   it('a restart keeps them, drops folders that are gone, and finishes a delete it was in the middle of', async () => {
