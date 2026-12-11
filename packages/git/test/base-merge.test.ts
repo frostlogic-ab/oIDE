@@ -210,7 +210,7 @@ describe('mergedInOnly', () => {
     expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toEqual({ commit: head(wt), merges: 2, conflicts: [] });
   });
 
-  it('a commit of its own after the merge, an edit in the merge, or uncommitted work: not merge-only', async () => {
+  it('uncommitted work or a commit of its own after the merge: not merge-only', async () => {
     const own = await setup();
     write(own.repo, 'b.txt', 'b from main\n');
     commitAll(own.repo, 'main moves on');
@@ -219,7 +219,9 @@ describe('mergedInOnly', () => {
     expect(await mergedInOnly(own.wt, { fromTree: own.verified, currentTree: await worktreeFingerprint(own.wt), base: 'main' })).toBeUndefined();
     commitAll(own.wt, 'more work');
     expect(await mergedInOnly(own.wt, { fromTree: own.verified, currentTree: await worktreeFingerprint(own.wt), base: 'main' })).toBeUndefined();
+  });
 
+  it('an edit in the merge: not merge-only', async () => {
     const amended = await setup();
     write(amended.repo, 'b.txt', 'b from main\n');
     commitAll(amended.repo, 'main moves on');
@@ -309,14 +311,16 @@ describe('resolvedBaseMerge', () => {
     expect(await resolvedBaseMerge(wt, { reviewed, current: sh(wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
   });
 
-  it('a new file in the merge commit, uncommitted work, or work other than the reviewed one: undefined', async () => {
+  it('a new file in the merge commit: undefined', async () => {
     const added = await conflictedDocsMerge();
     write(added.wt, 'docs.md', bothRows(added.table));
     write(added.wt, 'new.txt', 'new\n');
     sh(added.wt, 'add', '-A');
     sh(added.wt, 'commit', '-q', '--no-edit');
     expect(await resolvedBaseMerge(added.wt, { reviewed: added.reviewed, current: sh(added.wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
+  });
 
+  it('uncommitted work, or work other than the reviewed one: undefined', async () => {
     const dirty = await conflictedDocsMerge();
     write(dirty.wt, 'docs.md', bothRows(dirty.table));
     sh(dirty.wt, 'add', '-A');
