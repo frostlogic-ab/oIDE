@@ -1692,6 +1692,29 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     `rerunFiles` once, and reads an exit with `baseAnswer` (a timeout, load symptoms, a missing tool or a failed setup
     is `unknown`). It stops at the first check that does not pass. `check-run.ts` holds what the gate's, the base's and
     these runs share.
+  - <a id="checked-trees"></a>**Never check the same tree twice** (2026-12-11, `checked-trees.ts`). `git merge-tree` is
+    deterministic. So when a gate batch passed, the members' reviewers passed and main has not moved, the landing
+    batch that stacks the same members onto the same target gets the same tree, even though its merge commits are
+    new. `CheckedTrees` keeps passed whole-list answers keyed by the project, the tree (`git rev-parse <sha>^{tree}`),
+    the hash of the accepted checks list (`checksHash`) and a setup hash. The setup hash covers the project's
+    `.oide/setup` (read from the main checkout, so not in the tree), whether it installs from the lockfile, and the
+    blobs of the lockfiles and `.yarnrc.yml` in that tree.
+    - **Writers.** Both `LandingChecksService` instances, the gate batches' (`gate-batch`) and the landing batches'
+      (`landing-batch`), record the commit they checked. They record it only when every check of the list ran and
+      passed on its first try (`wholePass`). A `flaky` pass, an `unknown` answer (a timeout, the machine, a missing
+      tool, a failed setup), a stop at the first failure or a stopped run is never kept.
+    - **Readers.** `LocalLandingService.startBatch` asks `passedBefore` for the batch's last commit before it runs
+      anything. On a hit the batch has its answer at once: main.log says "Landing: this tree already passed its checks
+      (gate batch)", and it lands after the same last look as any passed batch. The single-agent landing recheck (the
+      gate's own run once main is merged into a branch) asks too: `ChecksService` looks up a gate run's worktree
+      fingerprint, which is the tree id. On a hit the run ends `done` with the kept rows and durations, and each
+      check's output says it did not run again. That happens when main is what a gate batch stacked the branch onto,
+      for example after the others landed one at a time.
+    - **Never reused** after the checks list, the setup or a lockfile changed (another key), when main moved (another
+      tree), in another project, or for a fixer of a failing main (core never asks for one, and landing batches
+      leave them out anyway).
+    - Kept in memory and in local state (`checks:passed-trees`): the last 50 answers, each for 24 h. Only check ids,
+      names and durations are kept, never output.
   - **Passed.** `GitService.landBatch`, with every member's push queue held: each is still its pinned commit with
     nothing uncommitted, `batchChanged` finds nothing (fingerprints, `mayLand`, the settings, the target still the one
     the chain was built on), then one push or fast-forward to the last commit. Each member gets its own merge commit,
@@ -1713,7 +1736,7 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts |
   blocked_uncommitted | failed | reverted | held | retried | checkout_followed | checkout_behind | remote_moved,
-  gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round); `local_landing_batch { outcome, size, check_ms }` once per batch; and the setting keys `agents.landing.localMerge` and `agents.landing.batch` ([telemetry](telemetry.md)).
+  gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round); `local_landing_batch { outcome, size, check_ms, reused }` once per batch (`reused`: the tree's answer was kept, so no check ran); and the setting keys `agents.landing.localMerge` and `agents.landing.batch` ([telemetry](telemetry.md)).
 - <a id="landing-time"></a>**Landing time.** `LandingClock` (`landing-clock.ts`) follows every agent in the queue from its first Verified
   to its merge and gives each moment to one state: `waiting` (behind other agents), `holding` (by hold reason;
   Pause and landing turned off meanwhile count as `paused`; work git refused over uncommitted files as

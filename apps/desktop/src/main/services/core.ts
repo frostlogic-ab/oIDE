@@ -33,6 +33,7 @@ import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
+import { CheckedTrees } from './checked-trees.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
@@ -800,6 +801,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const cpuLoad = opts.cpuLoad ?? cpuLoadSampler();
   // Gate batches (ADR 0050): several submissions checked once, together, on one stacked tree, in the project's own
   // batch worktree `<userData>/gate-batches/<projectId>` (no slot of its own: ChecksService holds one for the batch).
+  // Never check the same tree twice (checked-trees.ts): passed answers of gate and landing batches, by tree.
+  const checkedTrees = new CheckedTrees({
+    kv: store.ui.kv,
+    project: (id) => projects.get(id),
+    setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies !== false,
+    log: ctx.log,
+  });
   const gateBatchChecks = new LandingChecksService({
     userDataDir: ctx.userDataDir,
     folder: 'gate-batches',
@@ -810,6 +819,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies !== false,
     rerunFailed: () => settings.get().agents.verification.rerunFailedChecks,
     machine: { cpuLoad },
+    trees: { store: checkedTrees, source: 'gate-batch' },
     log: ctx.log,
   });
   void gateBatchChecks.sweep(projects.list().map((p) => ({ id: p.id, path: p.path }))).catch((err: unknown) => ctx.log.warn('sweeping gate batch worktrees failed', (err as Error).message));
@@ -867,6 +877,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       workingAgents: () => agents.supervisor.list().filter((a) => a.status === 'running' || a.status === 'starting').length,
     },
     batches: gateBatches,
+    // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
+    passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
     log: ctx.log,
   });
   agents.checks = checks;
@@ -915,6 +927,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     slot: (signal) => checks.takeSlot(signal),
     rerunFailed: () => settings.get().agents.verification.rerunFailedChecks,
     machine: { cpuLoad },
+    trees: { store: checkedTrees, source: 'landing-batch' },
     log: ctx.log,
   });
   void landingChecks.sweep(projects.list().map((p) => ({ id: p.id, path: p.path }))).catch((err: unknown) => ctx.log.warn('sweeping landing worktrees failed', (err as Error).message));
@@ -1893,9 +1906,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       supported: (projectId) => git.canBatch(projectId),
       stack: (id, o) => git.stackForBatch(id, o),
       check: (projectId, sha, signal) => landingChecks.check(projectId, sha, signal),
+      passedBefore: (projectId, sha) => landingChecks.passedBefore(projectId, sha),
       land: (projectId, o) => git.landBatch(projectId, o),
       retain: (ids) => landingChecks.retain(ids),
-      track: (e) => void ctx.telemetry?.service.track('local_landing_batch', { outcome: e.outcome, size: countBucket(e.size), check_ms: durationBucket(e.checkMs) }),
+      track: (e) => void ctx.telemetry?.service.track('local_landing_batch', { outcome: e.outcome, size: countBucket(e.size), check_ms: durationBucket(e.checkMs), reused: e.reused }),
     },
     isChanged: (err) => err instanceof LandingChanged,
     emit: (status) => void ctx.emit('landing.changed', status),
