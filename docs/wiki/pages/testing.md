@@ -152,6 +152,13 @@ The whole services layer of `apps/desktop/src/main` runs in plain Node, no Elect
 `Platform.cliPathOverride`. Test files import the protocol by relative path (the root has no
 `node_modules/@oide`).
 
+Nothing in a unit test may load the `electron` package unmocked: outside Electron its `index.js`
+downloads the binary when `node_modules/electron/dist` is missing (a fresh worktree), and two workers
+doing it at once fail with os error 183. `confirmNative` answers Cancel in plain Node before importing
+it (`process.versions.electron` unset); a test that needs Accept sets `setConfirmOverride`. Modules that
+import `electron` at load time (`electron-platform.ts`, `page-capture-window.ts`) are tested with
+`vi.mock('electron')`.
+
 `main-services.test.ts` covers: a handler for every command in `Commands` (shell.* need Electron); open a
 repo (non-repo → `not_a_repo`) → spawn (worktree under `<userData>/worktrees`, branch `oide/<slug>`) →
 permission prompt on the summary (wrong id → `not_found`, Always saves `Bash(npm test)` to
