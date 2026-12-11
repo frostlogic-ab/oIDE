@@ -20,6 +20,7 @@ import {
   type Settings,
 } from '@oide/protocol';
 import { LandingClock, type LandingPhase } from './landing-clock.js';
+import { sourceText, type CheckedTreeSource } from './checked-trees.js';
 import type { LandingCheckResult } from './landing-checks.js';
 
 /**
@@ -207,6 +208,11 @@ export interface LandingBatchDeps {
   stack(agentId: string, o: { onto: string; still: () => Promise<boolean> }): Promise<{ ok: true; pinned: string; sha: string } | { ok: false; conflicts: string[] }>;
   /** Run the project's checks once on `sha` (LandingChecksService.check). */
   check(projectId: string, sha: string, signal: AbortSignal): Promise<LandingCheckResult>;
+  /**
+   * The tree of `sha` already passed the project's accepted checks (a gate batch's or a landing batch's answer,
+   * LandingChecksService.passedBefore): the batch lands without running them again. Absent: always run.
+   */
+  passedBefore?(projectId: string, sha: string): Promise<{ source: CheckedTreeSource } | undefined>;
   /** Advance the target to the last member's commit (GitService.landBatch); `beforeMerge` false throws. */
   land(
     projectId: string,
@@ -214,7 +220,8 @@ export interface LandingBatchDeps {
   ): Promise<{ ok: true; pushed: boolean; checkout?: CheckoutFollow } | Exclude<LandResult, { ok: true }>>;
   /** The projects that may check batches now: the landing worktree of any other goes. */
   retain(projectIds: ReadonlySet<string>): void;
-  track(e: { outcome: LandingBatchOutcome; size: number; checkMs: number }): void;
+  /** `reused`: the batch's answer was one kept for its tree (`passedBefore`); its checks did not run. */
+  track(e: { outcome: LandingBatchOutcome; size: number; checkMs: number; reused: boolean }): void;
 }
 export type LandingBatchOutcome = 'landed' | 'failed' | 'abandoned' | 'remote_moved';
 
@@ -231,6 +238,8 @@ interface Batch {
   /** Set once the checks answered. */
   result?: LandingCheckResult;
   checkMs?: number;
+  /** The answer was one kept for this tree (`passedBefore`): no check ran. */
+  reused?: CheckedTreeSource;
 }
 
 export interface LocalLandingOptions {
@@ -996,19 +1005,31 @@ export class LocalLandingService {
         ids.delete(a.id);
       }
       if (members.length < 2 || !this.stillOn(projectId)) return false;
+      const last = members[members.length - 1]!.sha;
+      // Never check the same tree twice: a gate batch (or an earlier landing batch) that passed on this very tree.
+      const before = deps.passedBefore ? await deps.passedBefore(projectId, last).catch(() => undefined) : undefined;
+      if (!this.stillOn(projectId)) return false;
       const b: Batch = { base, push, target: head, members, step: 'batch-checking', ctrl: new AbortController(), startedAt: this.now };
       this.batches.set(projectId, b);
-      this.info('Landing checks several changes together', { project: projectId, size: members.length, agents: members.map((m) => m.agentId) });
-      const done = deps
-        .check(projectId, members[members.length - 1]!.sha, b.ctrl.signal)
-        .catch((): LandingCheckResult => ({ state: 'unknown', checks: [], why: 'error' }))
-        .then((result) => {
-          b.result = result;
-          b.checkMs = this.now - b.startedAt;
-          if (this.batches.get(projectId) === b) this.poke();
-        })
-        .finally(() => this.inflight.delete(done));
-      this.inflight.add(done);
+      if (before) {
+        b.result = { state: 'passed' };
+        b.checkMs = 0;
+        b.reused = before.source;
+        this.info(`Landing: this tree already passed its checks (${sourceText(before.source)})`, { project: projectId, size: members.length, agents: members.map((m) => m.agentId) });
+        this.poke();
+      } else {
+        this.info('Landing checks several changes together', { project: projectId, size: members.length, agents: members.map((m) => m.agentId) });
+        const done = deps
+          .check(projectId, last, b.ctrl.signal)
+          .catch((): LandingCheckResult => ({ state: 'unknown', checks: [], why: 'error' }))
+          .then((result) => {
+            b.result = result;
+            b.checkMs = this.now - b.startedAt;
+            if (this.batches.get(projectId) === b) this.poke();
+          })
+          .finally(() => this.inflight.delete(done));
+        this.inflight.add(done);
+      }
     } finally {
       this.building.delete(projectId);
     }
@@ -1025,7 +1046,7 @@ export class LocalLandingService {
   }
 
   private trackBatch(b: Batch, outcome: LandingBatchOutcome): void {
-    this.o.batch?.track({ outcome, size: b.members.length, checkMs: Math.max(0, b.checkMs ?? this.now - b.startedAt) });
+    this.o.batch?.track({ outcome, size: b.members.length, checkMs: Math.max(0, b.checkMs ?? this.now - b.startedAt), reused: b.reused !== undefined });
   }
 
   /** Every member of a batch that did not land together goes one at a time until its work changes. */

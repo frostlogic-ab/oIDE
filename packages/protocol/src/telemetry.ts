@@ -753,12 +753,14 @@ export const TELEMETRY_EVENTS = {
   local_landing_batch: def({
     from: 'main',
     question:
-      'When the merge queue checks several Verified changes together, how often does the batch land, fail its checks, get abandoned (a member changed, a person or git stopped it) or find the remote moved; how many changes are in it, and how long does the check take? One event per batch.',
+      'When the merge queue checks several Verified changes together, how often does the batch land, fail its checks, get abandoned (a member changed, a person or git stopped it) or find the remote moved; how many changes are in it, how long does the check take, and how often was its tree already checked (a gate batch passed on it) so no check ran? One event per batch.',
     props: z.object({
       outcome: z.enum(['landed', 'failed', 'abandoned', 'remote_moved']),
       size: CountBucket,
       /** From the batch being built to its answer (waiting for the machine included), or to when it was dropped. */
       check_ms: DurationBucket,
+      /** The answer was one kept for this exact tree (checked-trees.ts): no check ran. */
+      reused: z.boolean(),
     }),
   }),
   gate_batch: def({
