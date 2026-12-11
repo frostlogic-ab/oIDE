@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
-import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
+import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider, type WorktreeResult } from '@oide/agent-core';
+import { Git, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -13,10 +13,11 @@ import { isLockedFileError, isRetryableDeleteError, lockedFolderMessage, type Cl
 import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
-import { runAgentSetup } from './agent-setup.js';
+import { agentSetupCommand, runAgentSetup, type AgentSetupDeps } from './agent-setup.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
+import { lockfilesHash } from './default-setup.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
 import type { VerificationService } from './verification.js';
@@ -26,6 +27,7 @@ import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
+import { isBuilder, type WorktreePool } from './worktree-pool.js';
 
 /** Claude Code's edit tools, and Antigravity's (`edit_file` / `write_file`, path in `Path`). */
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_file', 'write_file']);
@@ -107,6 +109,8 @@ export interface AgentsServiceOptions {
   settings: SettingsService;
   secrets: SecretStore;
   worktrees: WorktreeManager;
+  /** Warm worktrees: finished builders' worktrees kept for the next ones (worktree-pool.ts). Absent: none are kept. */
+  pool?: WorktreePool;
   mcp: OideMcpServer;
   projects: ProjectsService;
   cli: CliService;
@@ -183,6 +187,10 @@ export class AgentsService {
    * the background after Merge answers). Unarchive refuses them until the folder is gone.
    */
   private readonly removing = new Set<string>();
+  /** Agents being archived as merged or discarded: their worktree may go to the pool instead of being deleted. */
+  private readonly mayKeep = new Map<string, 'merged' | 'discarded'>();
+  /** Agents that started in a recycled worktree (their setup updates what is there). */
+  private readonly reused = new Set<string>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
@@ -243,6 +251,8 @@ export class AgentsService {
       void this.checks?.forget(id);
       this.verification?.forget(id);
       this.flowStarted.delete(id);
+      this.o.pool?.forgetAgent(id);
+      this.reused.delete(id);
       this.lastStatus.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -257,6 +267,7 @@ export class AgentsService {
       else if (s.archived) this.noteFlow(s.id, 'archived', { at: s.archived.at });
       this.checks?.noteArchived(s.id);
       this.verification?.forget(s.id);
+      this.reused.delete(s.id);
       this.lastStatus.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
@@ -318,29 +329,46 @@ export class AgentsService {
           const sha = await new Git({ cwd: p.path }).revParse('HEAD');
           return { path: p.path, ...(sha ? { baseRef: sha } : {}) };
         }
-        const wt = await o.worktrees.create({
-          projectPath: p.path,
-          projectId: p.id,
-          agentSlug: slug,
-          base: spec.baseRef ?? (spec.workIn === 'worktree-from-current' ? 'current' : 'main'),
-          location: o.settings.get().agents.worktreeLocation,
-          avoidBranches: o.store.agents.usedBranches(p.id),
-        });
+        const want = this.wantedWorktree(p, slug, spec);
+        // A builder of a trusted project starts in a finished one's worktree when one is ready (warm worktrees).
+        if (isBuilder(spec)) o.pool?.noteSetup(agentId, 'running');
+        const warm = p.trusted && isBuilder(spec) && !o.pool?.isThrowaway(agentId) ? await o.pool?.take(want) : undefined;
+        if (warm) this.reused.add(agentId);
+        const wt = warm ?? (await o.worktrees.create(want));
         o.ctx.roots.add(wt.path, 'worktree');
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
       },
       // .oide/setup, else the lockfile install (agent-setup.ts); trusted projects and new worktrees only.
-      runSetup: ({ path, spec, onStart, onOutput }) =>
-        runAgentSetup(
-          {
-            project: (id) => o.projects.get(id),
-            effective: (projectPath) => o.settings.forProject(projectPath, { trusted: true }),
-            run: (dir, command, opts) => o.worktrees.runSetup(dir, command, opts),
-            log: o.ctx.log,
-          },
-          { path, spec, ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) },
-        ),
-      remove: async ({ path, projectId }) => {
+      runSetup: async ({ agentId, path, spec, onStart, onOutput }) => {
+        const deps: AgentSetupDeps = {
+          project: (id) => o.projects.get(id),
+          effective: (projectPath) => o.settings.forProject(projectPath, { trusted: true }),
+          run: (dir, command, opts) => o.worktrees.runSetup(dir, command, opts),
+          log: o.ctx.log,
+        };
+        // How it ended decides whether this worktree may be kept for another agent: never a failed or half-done one.
+        const note = isBuilder(spec) ? o.pool : undefined;
+        note?.noteSetup(agentId, 'running');
+        const reused = this.reused.has(agentId);
+        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(reused ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) }).catch((err: unknown) => {
+          // A fresh worktree may still do (the folder was not fit to run in).
+          if (!reused) throw err;
+          return { ok: false, output: err instanceof Error ? err.message : String(err) };
+        });
+        if (!r.ok) {
+          const retryIn = reused ? await this.freshInstead(agentId, path, spec, onOutput) : undefined;
+          note?.noteSetup(agentId, retryIn ? 'running' : 'failed');
+          return { ...r, ...(retryIn ? { retryIn } : {}) };
+        }
+        if (note) {
+          const key = await agentSetupCommand(deps, { path, spec })
+            .then(async (s) => (s ? `${s.command}|${await lockfilesHash(path)}` : undefined))
+            .catch(() => undefined);
+          note.noteSetup(agentId, 'done', key);
+        }
+        return r;
+      },
+      remove: async ({ agentId, path, projectId, branch }) => {
         if (isInside(this.artifactAgentsRoot, path) && !samePath(path, this.artifactAgentsRoot)) {
           await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
           o.ctx.roots.remove(path);
@@ -348,25 +376,84 @@ export class AgentsService {
         }
         const p = o.projects.get(projectId);
         if (!p || samePath(path, p.path)) return false;
+        // Handed on already (a quit between that and this agent's summary): the folder is not this agent's to delete.
+        if (o.pool && (o.pool.has(path) || this.supervisor.list().some((a) => a.id !== agentId && a.worktreePath && samePath(a.worktreePath, path)))) return 'recycled';
         await this.git?.unwatch(path);
         // Language servers run with the worktree as their folder: Windows cannot delete it under them.
         await this.releaseFolder?.(path).catch(() => undefined);
-        try {
-          await o.worktrees.remove(p.path, path, { force: true, deleteBranch: true });
-        } catch (err) {
-          // A program still holds the folder open (or Windows denied a file) after fs.rm's retries.
-          // Remove the agent anyway; name the holders, and keep retrying in the background.
-          if (!o.cleanup || !existsSync(path) || !isRetryableDeleteError(err)) throw err;
-          const locked = isLockedFileError(err);
-          o.cleanup.schedule(path, p.path, { lastError: locked ? 'locked' : 'denied' });
-          o.ctx.log.warn('worktree folder could not be deleted; retrying in the background', { path, error: err });
-          void this.reportStuckFolder(path, locked);
+        const why = this.mayKeep.get(agentId);
+        const spec = this.supervisor.spec(agentId) ?? o.store.agents.get(agentId)?.spec;
+        const kept = !!o.pool && !!why && !!spec && isBuilder(spec) && (await o.pool.put({ agentId, projectId, path, ...(branch ? { branch } : {}), discarded: why === 'discarded' }));
+        if (!kept) {
+          await this.deleteWorktreeFolder(p.path, path, true);
+          o.pool?.forgetAgent(agentId);
         }
         o.ctx.roots.remove(path);
         this.git?.changed(projectId);
-        return true;
+        return kept ? 'recycled' : true;
       },
     };
+  }
+
+  /** What `WorktreeManager.create` and `adopt` need for an agent's worktree. */
+  private wantedWorktree(p: Project, slug: string, spec: AgentSpec): CreateWorktreeOptions {
+    return {
+      projectPath: p.path,
+      projectId: p.id,
+      agentSlug: slug,
+      base: spec.baseRef ?? (spec.workIn === 'worktree-from-current' ? 'current' : 'main'),
+      location: this.o.settings.get().agents.worktreeLocation,
+      avoidBranches: this.o.store.agents.usedBranches(p.id),
+    };
+  }
+
+  /**
+   * The setup failed in a reused worktree, perhaps on what the agent before left there (a program holding a file in
+   * `node_modules`, a broken install): a fresh one for this agent, and the reused one is deleted. Undefined when the
+   * agent is no longer starting, or no worktree could be made: the failure stands.
+   */
+  private async freshInstead(agentId: string, path: string, spec: AgentSpec, onOutput?: (line: string) => void): Promise<WorktreeResult | undefined> {
+    const { o } = this;
+    const p = o.projects.get(spec.projectId);
+    const a = this.supervisor.get(agentId);
+    if (!p || a?.status !== 'starting') return undefined;
+    let wt: CreatedWorktree;
+    try {
+      wt = await o.worktrees.create(this.wantedWorktree(p, spec.title, spec));
+    } catch (err) {
+      o.ctx.log.warn('no fresh worktree after the setup failed in a reused one', { project: p.id, error: err instanceof Error ? err.message : 'error' });
+      return undefined;
+    }
+    onOutput?.('The setup failed in the reused worktree. Starting again in a fresh one.');
+    this.reused.delete(agentId);
+    o.ctx.roots.add(wt.path, 'worktree');
+    o.ctx.roots.remove(path);
+    await this.git?.unwatch(path);
+    await this.releaseFolder?.(path).catch(() => undefined);
+    o.pool?.reject({ projectId: p.id, projectPath: p.path, path, ...(a.branch ? { branch: a.branch } : {}) });
+    return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
+  }
+
+  /**
+   * Delete a worktree folder. A program that still holds it open (or Windows denying a file, after `removeTree`'s
+   * retries) does not fail this: the holders are named, and the cleanup queue keeps retrying in the background.
+   */
+  async deleteWorktreeFolder(projectPath: string, path: string, deleteBranch: boolean): Promise<void> {
+    const { o } = this;
+    try {
+      await o.worktrees.remove(projectPath, path, { force: true, deleteBranch });
+    } catch (err) {
+      if (!o.cleanup || !existsSync(path) || !isRetryableDeleteError(err)) throw err;
+      const locked = isLockedFileError(err);
+      o.cleanup.schedule(path, projectPath, { lastError: locked ? 'locked' : 'denied' });
+      o.ctx.log.warn('worktree folder could not be deleted; retrying in the background', { path, error: err });
+      void this.reportStuckFolder(path, locked);
+    }
+  }
+
+  /** Archived agent whose folder went: no longer a root, unless the folder stayed for another agent. */
+  private dropRoot(path: string): void {
+    if (!existsSync(path)) this.o.ctx.roots.remove(path);
   }
 
   /**
@@ -895,7 +982,7 @@ export class AgentsService {
    * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer. `autopilot` only by
    * AutopilotService (ADR 0039). `schedule` only by ScheduleService (ADR 0039, Schedules).
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
     // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
     if (input.reviewOf !== undefined && !opts.reviewer) throw new IpcError('Only oIDE starts reviewer agents (Review › Request a review).', 'forbidden');
@@ -982,6 +1069,8 @@ export class AgentsService {
     }
     try {
       const out = await this.supervisor.spawn(spec);
+      // Before its launch makes a worktree (that waits for the settings and the CLI first).
+      if (opts.throwaway) for (const a of out) this.o.pool?.markThrowaway(a.id);
       void this.extensions?.host?.activate('onAgentSpawn');
       return out;
     } catch (err) {
@@ -1094,7 +1183,7 @@ export class AgentsService {
     const a = this.require(agentId);
     await this.checks?.cancelAndWait(agentId);
     await this.supervisor.remove(agentId, { deleteWorktree });
-    if (a.worktreePath && deleteWorktree) this.o.ctx.roots.remove(a.worktreePath);
+    if (a.worktreePath && deleteWorktree) this.dropRoot(a.worktreePath);
   }
 
   // ---------------------------------------------------------------- archived agents
@@ -1111,8 +1200,9 @@ export class AgentsService {
     const a = this.require(agentId);
     // End its check commands first: the result is kept with the archive, and the worktree may go.
     await this.checks?.cancelAndWait(agentId);
-    const out = await this.supervisor.archive(agentId, opts);
-    if (a.worktreePath && out.archived?.worktreeRemoved) this.o.ctx.roots.remove(a.worktreePath);
+    if (opts.reason === 'merged' || opts.reason === 'discarded') this.mayKeep.set(agentId, opts.reason);
+    const out = await this.supervisor.archive(agentId, opts).finally(() => this.mayKeep.delete(agentId));
+    if (a.worktreePath && out.archived?.worktreeRemoved) this.dropRoot(a.worktreePath);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
     return this.contractSafe(out) ?? out;
   }
@@ -1280,18 +1370,22 @@ export class AgentsService {
     if (!r || !s?.archived || s.archived.worktreeRemoved || !s.worktreePath || this.removing.has(agentId)) return false;
     // Set before the first await: an Unarchive from now on is refused until the folder is gone.
     this.removing.add(agentId);
-    let removed: boolean;
+    if (s.archived.reason === 'merged' || s.archived.reason === 'discarded') this.mayKeep.set(agentId, s.archived.reason);
+    let removed: Awaited<ReturnType<NonNullable<WorktreeProvider['remove']>>>;
     try {
-      removed = (await this.worktreeProvider().remove!({ agentId, path: s.worktreePath, projectId: r.projectId, ...(s.branch ? { branch: s.branch } : {}) })) !== false;
+      removed = await this.worktreeProvider().remove!({ agentId, path: s.worktreePath, projectId: r.projectId, ...(s.branch ? { branch: s.branch } : {}) });
     } finally {
       this.removing.delete(agentId);
+      this.mayKeep.delete(agentId);
     }
-    if (!removed) return false;
-    this.o.ctx.roots.remove(s.worktreePath);
+    if (removed === false) return false;
+    this.dropRoot(s.worktreePath);
     // The row as it is now (renamed, or deleted for good, while the folder went), never the copy read before.
     const now = this.o.store.agents.get(agentId)?.summary;
     if (!now?.archived || this.supervisor.get(agentId)) return true;
     const next: AgentSummary = { ...now, archived: { ...now.archived, worktreeRemoved: true }, resumeBlocked: WORKTREE_GONE, updatedAt: Date.now() };
+    // The folder is the next agent's now: nothing may read or delete it through this one.
+    if (removed === 'recycled') delete next.worktreePath;
     this.o.store.agents.saveSummary(next);
     const safe = this.contractSafe(next);
     if (safe) this.o.ctx.emit('agents.archived', safe);
@@ -1375,6 +1469,7 @@ export class AgentsService {
     }
     this.rows.delete(agentId);
     this.o.store.agents.remove(agentId);
+    this.o.pool?.forgetAgent(agentId);
     this.lastStatus.delete(agentId);
     await this.checks?.forget(agentId);
     this.o.ctx.emit('agents.removed', { agentId });

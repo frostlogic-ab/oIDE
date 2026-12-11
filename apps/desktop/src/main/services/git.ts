@@ -504,6 +504,8 @@ export class GitService {
       archiveMerged(agentId: string, opts: { mergeCommit?: string; deleteWorktree: boolean }): Promise<void>;
       /** Clean up "After 7 days": delete a merged agent's worktree (archived or not). True when removed. */
       removeWorktreeOf(agentId: string, opts?: { archivedOnly?: boolean }): Promise<boolean>;
+      /** Folders of the project's ready worktrees (worktree-pool.ts): oIDE's own, never leftovers or orphans. */
+      readyWorktrees?(projectId: string): string[];
       watch?: WatchFn | undefined;
       background?: boolean | undefined;
       gh?: GhCli;
@@ -534,6 +536,7 @@ export class GitService {
       project: (projectId) => this.project(projectId),
       liveAgents: (projectId) => this.o.agents.list().filter((a) => a.projectId === projectId),
       archivedAgents: (projectId) => this.o.store.agents.archivedCheckouts(projectId),
+      readyWorktrees: (projectId) => this.readyWorktrees(projectId),
       hasRemote: (projectId) => this.hasRemote(projectId),
       prs: async (cwd) => {
         const [open, merged] = await Promise.all([this.gh.prList(cwd, { state: 'open' }), this.gh.prList(cwd, { state: 'merged' })]);
@@ -812,7 +815,7 @@ export class GitService {
       }),
     );
     // Archived agents' kept worktrees are not orphans: Unarchive can resume them.
-    const known = [...agents.map((a) => a.worktreePath), ...this.o.store.agents.archivedWorktrees(projectId)];
+    const known = [...agents.map((a) => a.worktreePath), ...this.o.store.agents.archivedWorktrees(projectId), ...this.readyWorktrees(projectId)];
     const orphans = await this.o.worktrees.orphans(p.path, p.id, known).catch(() => []);
     for (const o of orphans) out.push({ projectId, path: o.path, branch: o.branch ?? '', baseRef: '', ahead: 0, behind: 0, changedFiles: [], orphaned: true });
     return out;
@@ -1850,7 +1853,14 @@ export class GitService {
   /** Open pull request and Push to PR of one agent (commit, merge, push), one at a time. */
   private readonly pushLocks = new Map<string, Promise<unknown>>();
 
-  /** Run `fn` after any earlier push of the same agent: a manual Push to PR and the auto-fix push never commit or merge at once. */
+  /**
+   * Run `fn` after any earlier push of the same agent: a manual Push to PR and the auto-fix push never commit or merge
+   * at once. `afterPushes` for services that change the agent's worktree themselves (worktree-pool.ts).
+   */
+  afterPushes<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+    return this.serialPush(agentId, fn);
+  }
+
   private serialPush<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.pushLocks.get(agentId) ?? Promise.resolve();
     const run = prev.catch(() => undefined).then(fn);
@@ -3258,6 +3268,10 @@ export class GitService {
     return branch && branch !== 'HEAD' && isSafeRef(branch) ? branch : undefined;
   }
 
+  private readyWorktrees(projectId: string): string[] {
+    return this.o.readyWorktrees?.(projectId) ?? [];
+  }
+
   async pruneOrphans(projectId: string): Promise<{ removed: string[] }> {
     const p = this.project(projectId);
     const known = [
@@ -3266,6 +3280,7 @@ export class GitService {
         .filter((a) => a.projectId === projectId && a.worktreePath)
         .map((a) => a.worktreePath!),
       ...this.o.store.agents.archivedWorktrees(projectId),
+      ...this.readyWorktrees(projectId),
     ];
     const orphans = await this.o.worktrees.orphans(p.path, p.id, known);
     const removed: string[] = [];
