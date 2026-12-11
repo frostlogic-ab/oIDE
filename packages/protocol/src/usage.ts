@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, TokenUsage } from './agent.js';
+import { GateBatchEnd } from './gate-batch.js';
 import { LocalLandingHold } from './local-landing.js';
 
 /**
@@ -47,8 +48,12 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   with no change. `value` is 1.
  * - `budget_hit`: it went over its budget per card and oIDE paused it (`value`: 0 tokens, 1 working time).
  * - `setup`: its worktree setup ran (`.oide/setup` or the lockfile install); `value` is how long it took, in milliseconds.
+ * - `checks_done`: a gate's checks run for this submission ended with an answer (alone or in a gate batch), so the
+ *   reviewer could start: submit → checks done.
+ * - `gate_batch`: a gate batch (ADR 0050) ended, its hunt for a culprit included; on its first member (oldest submit),
+ *   with `gateBatch` (`FlowGateBatch`): how many it checked, the check runs it cost and how it ended.
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
@@ -89,6 +94,23 @@ export function landingTotalMs(l: Pick<FlowLanding, 'ms'>): number {
   return LANDING_STATES.reduce((n, s) => n + (l.ms[s] ?? 0), 0);
 }
 
+/** One gate batch, kept on its `gate_batch` flow event. Local only. */
+export const FlowGateBatch = z.object({
+  /** Submissions checked together (2 or more). */
+  size: z.number().int().min(2).max(1000),
+  /** Check runs it cost: its own, each smaller group's and each member's own run while its culprit was looked for. */
+  runs: z.number().int().nonnegative().max(10_000),
+  outcome: GateBatchEnd,
+});
+export type FlowGateBatch = z.infer<typeof FlowGateBatch>;
+
+/**
+ * Gate batches of a scope or a week: how many ended, the submissions they checked and the check runs they cost (runs per
+ * submission: below 1, batching saved runs), and of those that answered (`cancelled` and `fell_back` do not), how many failed.
+ */
+export const FlowGateBatches = z.object({ batches: Count, submissions: Count, runs: Count, answered: Count, failed: Count });
+export type FlowGateBatches = z.infer<typeof FlowGateBatches>;
+
 const Ms = z.number().nonnegative();
 const Spread = z.object({ median: Ms, p90: Ms, n: Count });
 
@@ -117,6 +139,10 @@ export const FlowNumbers = z.object({
   flaky: Count.optional(),
   /** Rounds on check failures not caused by the branch (`not_branch`), in the range. Absent when none. */
   notBranch: Count.optional(),
+  /** Submit → the gate's checks done (`checks_done`), of the check runs that ended in the range. */
+  checkedMs: Spread.optional(),
+  /** Gate batches that ended in the range (`gate_batch`). Absent when none. */
+  gateBatches: FlowGateBatches.optional(),
 });
 export type FlowNumbers = z.infer<typeof FlowNumbers>;
 
@@ -138,6 +164,8 @@ export const UsageFlowWeek = z.object({
   notBranch: Count.optional(),
   /** Agent setups that ran that week (`setup` events): how many, their median and their sum (absent when none). */
   setup: z.object({ n: Count, medianMs: Ms, totalMs: Ms }).optional(),
+  /** Gate batches that ended that week (absent when none). */
+  gateBatches: FlowGateBatches.optional(),
 });
 export type UsageFlowWeek = z.infer<typeof UsageFlowWeek>;
 

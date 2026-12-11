@@ -119,6 +119,8 @@ export interface ChecksServiceOptions {
   trackList?: (props: { how: 'saved' | 'accepted'; queued: ReturnType<typeof countBucket>; builders: ReturnType<typeof countBucket> }) => void;
   /** A finished run had `count` flaky checks (Usage › Flow counts them per week). */
   onFlaky?: (agentId: string, count: number) => void;
+  /** A gate run ended with an answer (passed, failed or timed out; alone or in a batch): Usage › Flow's submit → checks done. */
+  onGateChecksDone?: (agentId: string) => void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   /** Tests: the command runner, the fingerprint and the default branch's committed file. */
   runCommand?: typeof runShellCommand;
@@ -189,6 +191,8 @@ export interface GateBatchMemberIn {
   agentId: string;
   hash: string;
   signal: AbortSignal;
+  /** How long it waited in the queue before the batch started (`held_ms`). */
+  waitedMs?: number;
 }
 
 /** What a member's run shows when the batch it was in answered for it. */
@@ -1007,7 +1011,7 @@ export class ChecksService {
     void this.o
       .batches!.run(
         projectId,
-        members.map((m) => ({ agentId: m.agentId, hash: m.hash, signal: m.ctrl.signal })),
+        members.map((m) => ({ agentId: m.agentId, hash: m.hash, signal: m.ctrl.signal, ...(m.waitedMs !== undefined ? { waitedMs: m.waitedMs } : {}) })),
         {
           signal: ctrl.signal,
           onRow: (i, row) => {
@@ -1493,6 +1497,12 @@ export class ChecksService {
     if (flaky) {
       try {
         this.o.onFlaky?.(e.agentId, flaky);
+      } catch {}
+    }
+    // Its fast checks alone are not the gate's answer unless they failed (`fastOnly` ends the run only then).
+    if (e.gate && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
+      try {
+        this.o.onGateChecksDone?.(e.agentId);
       } catch {}
     }
     // A gate run alone that answered: the planner's failure rate (a batch counts itself, once). Work stopped by its fast

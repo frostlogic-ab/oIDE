@@ -9,7 +9,7 @@ import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, type LandingRow, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, type LandingRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar } from './model';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -207,7 +207,8 @@ function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean;
 
 /**
  * Flow: what came out of the agents' work, from oIDE's local `flow_events` (lead time, waiting time,
- * first-pass yield, fix rounds, outcome, tokens per merged change, time in the landing queue). Only numbers with data show.
+ * first-pass yield, fix rounds, outcome, tokens per merged change, submit → checks done, what gate batches cost, time in
+ * the landing queue). Only numbers with data show.
  */
 function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: ConflictHotspot[] | undefined; onVersion: (v: string | undefined) => void }) {
   const tiles = flowTiles(flow);
@@ -220,6 +221,8 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
   const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
   const notBranch = useMemo(() => (flow.notBranch ? notBranchBars(flow.weeks) : []), [flow]);
   const setup = useMemo(() => setupBars(flow.weeks), [flow]);
+  const batchRuns = useMemo(() => (flow.gateBatches ? batchRunBars(flow.weeks) : []), [flow]);
+  const batchFailed = useMemo(() => (flow.gateBatches ? batchFailedBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
   const landings = landingRows(flow);
   if (!tiles.length && flow.gated === 0 && !flow.oideVersion) {
@@ -267,7 +270,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
         ))}
       </dl>
 
-      {(chartable(lead) || chartable(passed) || chartable(flaky) || chartable(notBranch) || chartable(setup)) && (
+      {(chartable(lead) || chartable(passed) || chartable(flaky) || chartable(notBranch) || chartable(setup) || chartable(batchRuns) || chartable(batchFailed)) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
           {chartable(lead) && (
             <div className="min-w-0">
@@ -297,6 +300,18 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
             <div className="min-w-0" data-testid="flow-setup">
               <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Setup time per week</h3>
               <BarChart bars={setup} name="Time agents spent in setup" format={flowDuration} height={110} />
+            </div>
+          )}
+          {chartable(batchRuns) && (
+            <div className="min-w-0" data-testid="flow-chart-batch-runs">
+              <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Check runs per submission per week</h3>
+              <BarChart bars={batchRuns} name="Check runs per submission in gate batches" format={runsText} height={110} />
+            </div>
+          )}
+          {chartable(batchFailed) && (
+            <div className="min-w-0" data-testid="flow-chart-batch-failed">
+              <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Gate batches that failed per week</h3>
+              <BarChart bars={batchFailed} name="Gate batches that failed" format={(n) => `${Math.round(n)}%`} height={110} max={100} />
             </div>
           )}
         </div>
@@ -363,9 +378,19 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
                 p.gated ? `${percent(p.firstPass, p.gated)} first pass` : '—',
                 ...(flow.flaky ? [p.flaky ? plural(p.flaky, 'flaky check') : '—'] : []),
                 ...(flow.notBranch ? [p.notBranch ? plural(p.notBranch, 'round') : '—'] : []),
+                ...(flow.checkedMs ? [p.checkedMs ? `${flowDuration(p.checkedMs.median)} to checks done` : '—'] : []),
+                ...(flow.gateBatches ? [batchCell(p.gateBatches)] : []),
               ],
             }))}
-            headers={['Merged', 'Median lead time', 'First-pass yield', ...(flow.flaky ? ['Flaky checks'] : []), ...(flow.notBranch ? ['Not the branch’s'] : [])]}
+            headers={[
+              'Merged',
+              'Median lead time',
+              'First-pass yield',
+              ...(flow.flaky ? ['Flaky checks'] : []),
+              ...(flow.notBranch ? ['Not the branch’s'] : []),
+              ...(flow.checkedMs ? ['Submit to checks done'] : []),
+              ...(flow.gateBatches ? ['Gate batches'] : []),
+            ]}
             empty=""
           />
         </>
@@ -437,11 +462,19 @@ function LandingTimes({ rows }: { rows: LandingRow[] }) {
           <p className="m-0 mt-1 text-[11.5px] text-ink-3">
             {r.mostly}
             {r.holds && <> · {r.holds}</>}
+            {r.checked && <> · {r.checked}</>}
           </p>
         </li>
       ))}
     </ul>
   );
+}
+
+/** A project's gate batches in its row: "0.6 runs each · 1 of 4 failed". */
+function batchCell(b: UsageFlow['gateBatches']): string {
+  const per = runsPerSubmission(b);
+  if (!b || per === undefined) return '—';
+  return `${runsText(per)} runs each${b.answered ? ` · ${b.failed} of ${b.answered} failed` : ''}`;
 }
 
 /** The versions the filter offers: every recorded one, and the chosen one even when the range has none of it. */
