@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MainContext } from '../context.js';
 import { confirmNative, dialogOrigin, safeDialogText, setConfirmOverride, type ConfirmOptions } from './confirm.js';
 
@@ -52,5 +52,24 @@ describe('safeDialogText (SEC-31)', () => {
     });
     await confirmNative({} as MainContext, { title: 'T\nfake', message: 'M\u202e', detail: 'line 1\nline\r2\u2028x', confirmLabel: 'OK\t' });
     expect(seen).toEqual({ title: 'T\\nfake', message: 'M\\u{202e}', detail: 'line 1\nline\\r2\\u{2028}x', confirmLabel: 'OK\\t' });
+  });
+
+  it('confirmNative answers Cancel in plain Node without loading the electron package', async () => {
+    // Loading it would download the Electron binary in a fresh worktree (node_modules/electron/index.js).
+    vi.resetModules();
+    let loaded = false;
+    vi.doMock('electron', () => {
+      loaded = true;
+      return {};
+    });
+    try {
+      const fresh = await import('./confirm.js');
+      expect(process.versions.electron).toBeUndefined();
+      expect(await fresh.confirmNative({} as MainContext, { title: 'T', message: 'M', confirmLabel: 'OK' })).toBe(false);
+      expect(loaded).toBe(false);
+    } finally {
+      vi.doUnmock('electron');
+      vi.resetModules();
+    }
   });
 });
