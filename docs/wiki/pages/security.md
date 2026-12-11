@@ -539,14 +539,17 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
 - Only work the gate Verified and whose checks passed **on main merged in** (on its own, or on the tree of its batch), still exactly that fingerprint, with no path that always
   needs a person and no card in Won't do. The merge takes the branch commit pinned before the last check, in
   the same serialised section (a branch that moved, or anything uncommitted, means no merge).
-- Never into a main checkout with local changes, on another branch, or mid-merge; with push never when main is
-  behind its upstream or holds unpushed commits, so oIDE never publishes a person's own commits. No rebase,
-  reset or force-push anywhere; a failed push holds the queue. Two exceptions, both oIDE's own files and both
-  left uncommitted for the person: repo artifacts under `.oide/artifacts/`, and settings oIDE saved to
-  `.oide/config.json`, `permissions.json` or `techniques.json` only while the file's sha-256 still equals what
-  oIDE recorded writing (main only, in `ui_state`; a hand edit holds again, fail closed). `.oide/checks.json`
-  is never exempt. The merge runs without auto-stash, so git refuses to overwrite either, and that agent is
-  skipped with a warning until a person commits those files (ADR 0038 amendment 2026-12-09).
+- Not through the project folder (ADR 0038 amendment 2026-12-10). The merge commit is built with git
+  (`commit-tree` on the verified tree, parents read back, fail closed) onto the landing target: `<remote>/<base>`
+  as last fetched with push on, the local `<base>` with push off. The target moves only as a fast-forward:
+  `git push <remote> <sha>:refs/heads/<base>`, never forced, or the checkout of `<base>` fast-forwarded, or
+  `update-ref` with the old value. Only the merge commit is pushed, so nothing a person commits or changes in the
+  project folder is ever published, and none of it holds the queue. No rebase, reset or force-push anywhere; a
+  push the remote refuses (other than the remote having moved) lands nothing and holds the queue.
+- The project folder follows best effort: `git merge --ff-only` only when it is on `<base>` with no operation in
+  progress; git refuses rather than overwrite a local change, and oIDE then leaves the checkout exactly as it was
+  (never a stash, reset, rebase or commit of a person's files). With push off, a refusal over files the work
+  changes skips only that agent (`blocked_uncommitted`).
 - Changes checked together (ADR 0038 amendment 2026-12-11) follow the same rules: the accepted checks run in a detached
   worktree of oIDE's own, only in a trusted project, and every member is checked again right before the one push.
 - Undo is a revert commit. `landing.revert` takes only an id main gave one of its last 20 merges, never a
