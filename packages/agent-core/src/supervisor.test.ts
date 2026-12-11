@@ -602,8 +602,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('a setup that failed in a reused worktree runs once more in the fresh one the provider gives, and the agent works there', async () => {
     const paths: string[] = [];
     const fresh = tempDir('oide-wt-fresh-');
-    writeFileSync(join(fresh, 'README.md'), '# fixture
-');
+    writeFileSync(join(fresh, 'README.md'), '# fixture\n');
     const h = await harness({
       extraFlags: '--fake-scenario permission',
       runSetup: async ({ path }) => (paths.push(path), paths.length === 1 ? { ok: false, output: 'EPERM', retryIn: { path: fresh, branch: 'oide/fresh', baseRef: 'main' } } : { ok: true }),
