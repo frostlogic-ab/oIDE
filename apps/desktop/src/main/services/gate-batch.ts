@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { samePath } from '@oide/git';
-import { gateBatchCap, gateBatchOf, type AgentStatus, type AgentSummary, type ChecksRunCheck, type Settings } from '@oide/protocol';
+import { gateBatchCap, gateBatchOf, type AgentSummary, type AutopilotStatus, type ChecksRunCheck, type Settings } from '@oide/protocol';
 import { failingTestFiles, fastCheckIds, typicalMs } from './check-failures.js';
 import type { ChecksKv, GateBatcher, GateBatchHooks, GateBatchMemberEnd, GateBatchMemberIn, ProjectChecksInfo, QueuedGateRun } from './checks.js';
 import { BatchHunt, rankSuspects } from './gate-batch-hunt.js';
 import { planGateBatch, RECENT_OUTCOMES, type GateBatchPlan, type GateCheckOutcome, type WaitingGateRun } from './gate-batch-plan.js';
+import { gateSignals, WORKING } from './gate-batch-signals.js';
 import type { LandingCheckOptions, LandingCheckResult, LandingCheckRow } from './landing-checks.js';
 import { baseBranchOf } from './local-landing.js';
 
@@ -13,8 +14,9 @@ import { baseBranchOf } from './local-landing.js';
  * checked together, once, on one stacked tree.
  *
  * - ChecksService asks `plan` when a gate run is next and a slot is free; the pure planner (`planGateBatch`) decides
- *   from the project's waiting gate runs, its builders at work, the setting's cap and the recent outcomes kept here
- *   (`gate-batch:history:<projectId>`, the last 20, runs alone included).
+ *   from the project's waiting gate runs, what the whole computer says is coming (`gateSignals`: its builders at work,
+ *   its Autopilot cards on any board, the agent slots left for them), the setting's cap and the recent outcomes kept
+ *   here (`gate-batch:history:<projectId>`, the last 20, runs alone included).
  * - `run` (in the slot ChecksService holds): members that fix a failing main or whose submission touches paths that
  *   always need a person (or that the package.json rule flags: `needsPerson`) are left out. The others are stacked
  *   onto what they land on, oldest submit first (`stack`: GitService.stackForBatch commits leftovers, pins the commit
@@ -43,7 +45,6 @@ import { baseBranchOf } from './local-landing.js';
  * Output is untrusted text: it goes to the members' output files only, never to logs or telemetry.
  */
 
-const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 const HISTORY_KEY = (projectId: string) => `gate-batch:history:${projectId}`;
 /** Per project: agent id → the fingerprint of work that fails only together with other work (`landsAlone`). */
 const APART_KEY = (projectId: string) => `gate-batch:apart:${projectId}`;
@@ -79,8 +80,10 @@ export interface GateBatchDeps {
   fixesMain?(agentId: string): boolean;
   /** The card the agent works on sits in a closed column. */
   cardClosed?(agentId: string): Promise<boolean>;
-  /** Autopilot cards about to start in the project (a later card feeds it; 0 when unset). */
-  cardsEligible?(projectId: string): number;
+  /** Every board with Autopilot on, as last evaluated (AutopilotService.current). Unset: no cards are coming. */
+  autopilot?(): AutopilotStatus | undefined;
+  /** Agents holding a running slot on this computer (Supervisor.runningCount), for the slots cards could start in. */
+  agentsRunning(): number;
   /** Run `checkIds` on `sha`, the commit the batch was stacked onto (BaseChecksService.compare): the ids that fail there. */
   compareMain?(projectId: string, baseRef: string, sha: string, checkIds: string[]): Promise<string[] | undefined>;
   /** The files the member's work changes (GitService.changedFilesOf): whom a failing test file points at. */
@@ -185,16 +188,17 @@ export class GateBatchService implements GateBatcher {
         ...(this.d.fixesMain?.(w.agentId) ? { neverBatch: 'fixes-main' as const } : {}),
       };
     });
-    // Submissions whose fast checks run alone now join soon too, like builders at work.
-    const buildersWorking = this.d.agents().filter((a) => a.projectId === projectId && !a.reviewOf && !a.archived && WORKING.has(a.status)).length + Math.max(0, opts.coming ?? 0);
-    let cardsEligible = 0;
-    try {
-      cardsEligible = this.d.cardsEligible?.(projectId) ?? 0;
-    } catch {}
+    const signals = gateSignals(projectId, {
+      agents: this.d.agents(),
+      autopilot: this.d.autopilot?.(),
+      maxRunning: this.d.settings().agents.maxRunning,
+      running: this.d.agentsRunning(),
+    });
     return planGateBatch({
       waiting: runs,
-      buildersWorking,
-      cardsEligible,
+      ...signals,
+      // Submissions whose fast checks run alone now join soon too, like builders at work.
+      buildersWorking: signals.buildersWorking + Math.max(0, opts.coming ?? 0),
       freeSlots,
       typicalRunMs: this.typicalRunMs(projectId),
       recent: this.history(projectId),

@@ -13,7 +13,8 @@
  * - The batch size shrinks as the recent failure rate grows (`batchSizeFor`): a failed batch costs extra runs to
  *   pin the failure on one member, so a high rate makes small batches cheaper.
  * - With fewer runs waiting than that size, a free slot is held only while builders of the project work on a turn
- *   or Autopilot cards are about to start, never longer than `holdBoundMs` after the oldest run was submitted.
+ *   or its Autopilot cards are about to start (with an agent slot left for them), never longer than `holdBoundMs`
+ *   after the oldest run was submitted.
  * - One waiting run with nothing coming starts alone at once.
  */
 
@@ -53,6 +54,11 @@ export interface GateBatchPlanInput {
   buildersWorking: number;
   /** Autopilot cards eligible to start, across all boards, that will work in this project. */
   cardsEligible: number;
+  /**
+   * Agent slots those cards could start in soon: Max running for the whole computer, less the agents running and the
+   * cards of other projects about to start. A card with no slot left is not coming soon.
+   */
+  agentSlots: number;
   /** Check slots free right now (the gate's limit minus the runs going). */
   freeSlots: number;
   /** The typical full run of the project's checks (`checks:typical:<projectId>`), in ms; undefined when unknown. */
@@ -68,8 +74,8 @@ export interface GateBatchPlanInput {
 export type GateBatchPlan =
   /** Check these runs together on one stacked tree (two or more, oldest first). */
   | { take: string[] }
-  /** Hold the free slot: ask again at this time (or sooner, when something changes). */
-  | { waitUntil: number }
+  /** Hold the free slot: ask again at this time (or sooner, when something changes). `more`: the submissions it waits for. */
+  | { waitUntil: number; more: number }
   /** Run this one alone, in its own worktree, as before batches. */
   | { alone: string }
   /** Nothing to start: no run waits, or no slot is free. */
@@ -138,8 +144,8 @@ export function planGateBatch(input: GateBatchPlanInput): GateBatchPlan {
   const group = waiting.filter((w) => !w.neverBatch && w.listHash === oldest.listHash && w.base === oldest.base);
   if (group.length >= size) return { take: group.slice(0, size).map((w) => w.agentId) };
 
-  const coming = input.buildersWorking > 0 || input.cardsEligible > 0;
+  const coming = input.buildersWorking + Math.min(input.cardsEligible, input.agentSlots);
   const until = oldest.submittedAt + holdBoundMs(input.typicalRunMs);
-  if (coming && input.now < until) return { waitUntil: until };
+  if (coming > 0 && input.now < until) return { waitUntil: until, more: Math.min(coming, size - group.length) };
   return group.length >= 2 ? { take: group.map((w) => w.agentId) } : { alone: oldest.agentId };
 }

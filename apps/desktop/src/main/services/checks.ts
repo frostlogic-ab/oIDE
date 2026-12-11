@@ -42,6 +42,9 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   the look every few seconds while runs wait) is applied to its queued runs (`applyList`), so they show and
  *   run the new one. While that list is not accepted they wait (`waiting: 'accept'`) and start once it is. A
  *   run that started keeps its list. Working builders whose prompt lists other checks are told (`tellBuilders`).
+ * - Who gets a free slot (`pump`): landing batches first, then a gate batch that is ready, then single runs. Projects
+ *   take turns: one that had a slot while others waited lets them go first, so a busy project cannot starve another.
+ *   A slot the planner holds for more submissions is only left unused: any other run that is ready takes it.
  * - Gate batches (ADR 0050, `batches`, gate-batch.ts): when a gate run is next and a slot is free, the batcher may take
  *   it with the project's other waiting gate runs and check them together on one stacked tree, in one slot. A batch
  *   that passes ends each member's run `done` with the batch's rows; one that gives no answer or leaves a member
@@ -255,6 +258,29 @@ export interface GateBatcher {
   noteRun?(agentId: string, end: { state: 'passed' | 'failed' | 'environment' | 'cancelled'; failed: string[]; fingerprint?: string }): void;
 }
 
+/** The planner's last decision for a project (`gatePlan`), for the UI. */
+export type GatePlanStatus =
+  /** A free slot is held until `until` at most, for `more` submissions to join the `waiting` ones. */
+  | { state: 'hold'; until: number; more: number; waiting: number; at: number }
+  /** Several submissions are checked together. */
+  | { state: 'batch'; size: number; at: number }
+  /** A submission runs alone. */
+  | { state: 'alone'; at: number };
+
+/** Whether the CPU holds a run: `holds`, `ok` (checked: there is room), or undefined when the check does not apply to it. */
+type CpuCheck = (e: Entry) => 'holds' | 'ok' | undefined;
+
+/** What a project would start in the next free slot. */
+interface Ready {
+  projectId: string;
+  /** Two or more: a gate batch. One: a run on its own. */
+  entries: Entry[];
+  /** The run takes only its fast checks now, before it may join a batch. */
+  fast?: boolean;
+  /** It passed the CPU check: the next gate run waits a look, to see the load this one adds. */
+  gated: boolean;
+}
+
 /** What a run runs: the worktree, the project's checks, and the project (typical durations). */
 type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string; list: ProjectChecksInfo };
 
@@ -335,6 +361,13 @@ export class ChecksService {
   private readonly batching = new Set<string>();
   /** Gate batches running: aborted on quit. */
   private readonly batchCtrls = new Set<AbortController>();
+  /** Per project: the planner's last decision (`gatePlan`). */
+  private readonly gatePlans = new Map<string, GatePlanStatus>();
+  /** Slots given to runs so far, and that count when the current round of turns began (`nextUp`). */
+  private turn = 0;
+  private round = 0;
+  /** Per project: the turn it last had, and whether a gate batch took it. */
+  private readonly turns = new Map<string, { at: number; batch: boolean }>();
   /** A free slot held for more gate runs to join a batch (ADR 0050): looked at again then. */
   private holdTimer: { at: number; timer: ReturnType<typeof setTimeout> } | undefined;
   /**
@@ -724,8 +757,8 @@ export class ChecksService {
   }
 
   /**
-   * Start what the machine has room for, in queue order. Every run needs a free slot; a run on submit
-   * (the gate's) also needs the CPU under the threshold, and two of those start at least one look
+   * Start what the machine has room for: landing batches first, then what `nextUp` picks. Every run needs a free slot;
+   * a run on submit (the gate's) also needs the CPU under the threshold, and two of those start at least one look
    * (`machinePollMs`) apart, so the second sees the load the first added. Runs held by the machine say
    * so and are looked at again soon. A run that waits for its list to be accepted takes no slot.
    */
@@ -733,91 +766,136 @@ export class ChecksService {
     if (this.disposed) return;
     const limit = this.limit();
     while (this.slotWaiters.length && this.running < limit) this.giveSlot(this.slotWaiters.shift()!);
-    let cpu: number | undefined;
-    let cpuRead = false;
-    const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
-    /** Projects whose gate runs hold a free slot for more members this pass (ADR 0050). */
-    const holding = new Set<string>();
-    for (let qi = 0; qi < this.queue.length; ) {
-      const id = this.queue[qi]!;
-      const e = this.entries.get(id);
-      if (!e) {
-        this.queue.splice(qi, 1);
-        continue;
+    const cpu = this.cpuCheck();
+    /** Projects whose gate runs leave the free slot unused for more members (ADR 0050), and until when. */
+    let holds = new Map<string, number>();
+    while (this.running < limit) {
+      holds = new Map();
+      const next = this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
+      if (!next) break;
+      this.startReady(next);
+    }
+    // With every slot taken nothing is held: those runs wait for a slot like the others.
+    if (this.running >= limit) holds.clear();
+    for (const [id, p] of this.gatePlans) if (p.state === 'hold' && !holds.has(id)) this.gatePlans.delete(id);
+    if (holds.size) this.holdUntil(Math.min(...holds.values()));
+    for (const [id, entries] of this.waitingByProject()) {
+      const until = holds.get(id);
+      for (const e of entries) {
+        if (until !== undefined && this.joins(e)) this.markWaiting(e, 'batch', until);
+        // With every slot taken: held by the busy limit (the usual one would let it go), it waits for the machine.
+        else this.markWaiting(e, (this.running >= limit ? this.running < this.maxConcurrent : cpu(e) === 'holds') ? 'machine' : undefined);
       }
-      // A slot held for more members still lets a run take its fast checks alone first: it may join then.
-      if (e.run.waiting === 'accept' || (holding.has(e.projectId) && !this.fastDue(e)) || this.waitsForBatch(e)) {
-        qi++;
-        continue;
-      }
-      if (this.running >= limit) {
-        // Held by the busy limit (the usual one would let it go): it waits for the machine.
-        this.markWaiting(e, this.running < this.maxConcurrent ? 'machine' : undefined);
-        qi++;
-        continue;
-      }
-      const before = this.lastGatedStart;
-      let gated = false;
-      if (e.run.trigger === 'submit' && this.o.machine && this.now() - e.queuedAt < (this.o.maxMachineWaitMs ?? MAX_MACHINE_WAIT_MS)) {
-        if (!cpuRead) {
-          cpuRead = true;
-          try {
-            cpu = this.o.machine.cpuLoad();
-          } catch {
-            cpu = 0;
-          }
-        }
-        // Not known yet (a fresh window): wait one look rather than start on a stale reading.
-        if (this.now() - this.lastGatedStart < poll || cpu === undefined || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD)) {
-          this.markWaiting(e, 'machine');
-          qi++;
-          continue;
-        }
-        this.lastGatedStart = this.now();
-        gated = true;
-      }
-      const batched = this.batchStep(e, limit);
-      if (batched === 'hold') {
-        // Nothing started: the next gate run need not wait a look for load this one did not add.
-        if (gated) this.lastGatedStart = before;
-        holding.add(e.projectId);
-        qi++;
-        continue;
-      }
-      if (batched === 'started') {
-        // Several runs left the queue: look at it again from the start.
-        qi = 0;
-        continue;
-      }
-      this.queue.splice(qi, 1);
-      this.start(e);
     }
     if (this.queue.length || this.slotWaiters.length) this.lookAgainSoon();
   }
 
-  /**
-   * Gate batches (ADR 0050): the gate run `e` is next and a slot is free. `started`: a batch (or another run of its
-   * project the planner put first) left the queue; `hold`: the free slot waits for more members; `alone`: `e` starts
-   * on its own, as before.
-   */
-  private batchStep(e: Entry, limit: number): 'started' | 'hold' | 'alone' {
-    const b = this.o.batches;
-    if (!b || !e.gate || e.alone !== undefined) return 'alone';
-    // Fast checks first: alone, in its own worktree; it may join a batch once they pass. The project's waiting runs take
-    // theirs before a batch is planned (seconds each), so the batch is planned from every run that may join it.
-    const fastNext = this.fastDue(e) ? e : this.queuedOf(e.projectId).find((w) => w.run.waiting !== 'accept' && this.fastDue(w));
-    if (fastNext) {
-      this.queue.splice(this.queue.indexOf(fastNext.agentId), 1);
-      fastNext.fastRunning = true;
-      this.start(fastNext);
-      return 'started';
+  /** The waiting gate run may be checked with others of its project now. */
+  private joins(e: Entry): boolean {
+    return !!this.o.batches && e.gate && e.alone === undefined && !this.batching.has(e.projectId) && !this.fastDue(e);
+  }
+
+  /** The queued runs that may start (not those waiting for an accept), by project, both in queue order. */
+  private waitingByProject(): Array<[string, Entry[]]> {
+    const out = new Map<string, Entry[]>();
+    for (const id of this.queue) {
+      const e = this.entries.get(id);
+      if (e && e.run.waiting !== 'accept') out.set(e.projectId, [...(out.get(e.projectId) ?? []), e]);
     }
-    if (this.batching.has(e.projectId)) return 'alone';
-    const waiting = this.queuedOf(e.projectId).filter((w) => w.gate && w.alone === undefined && w.run.waiting !== 'accept' && !this.fastDue(w));
+    return [...out];
+  }
+
+  /** The CPU check for one look at the queue: the load is read once, and only when a run needs it. */
+  private cpuCheck(): CpuCheck {
+    let cpu: number | undefined;
+    let read = false;
+    return (e) => {
+      const m = this.o.machine;
+      if (!m || e.run.trigger !== 'submit' || this.now() - e.queuedAt >= (this.o.maxMachineWaitMs ?? MAX_MACHINE_WAIT_MS)) return undefined;
+      if (!read) {
+        read = true;
+        try {
+          cpu = m.cpuLoad();
+        } catch {
+          cpu = 0;
+        }
+      }
+      // Not known yet (a fresh window): wait one look rather than start on a stale reading.
+      const holds = this.now() - this.lastGatedStart < (this.o.machinePollMs ?? MACHINE_POLL_MS) || cpu === undefined || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD);
+      return holds ? 'holds' : 'ok';
+    };
+  }
+
+  /**
+   * What the project would start in a free slot: the gate batch its planner takes, else its first run in queue order.
+   * Undefined when the CPU holds everything, or the planner holds the slot for more members (noted in `holds`). A batch
+   * goes before the project's runs that go alone (a manual run, a member of a batch that failed), but not twice in a row.
+   * Fast checks first: the project's waiting gate runs take theirs before a batch is planned (seconds each), also while a
+   * slot is held, so the batch is planned from every run that may join it.
+   */
+  private readyOf(projectId: string, waiting: readonly Entry[], limit: number, cpu: CpuCheck, holds: Map<string, number>): Ready | undefined {
+    // Not the members of a failed batch that wait while others of it are checked.
+    const may = waiting.filter((e) => !this.waitsForBatch(e) && cpu(e) !== 'holds');
+    const fast = may.find((e) => this.fastDue(e));
+    if (fast) return { projectId, entries: [fast], fast: true, gated: cpu(fast) === 'ok' };
+    const single = may.find((e) => !this.joins(e));
+    const asks = may.find((e) => this.joins(e));
+    if (asks) {
+      const plan = this.planBatch(asks, waiting.filter((e) => this.joins(e)), limit);
+      if ('until' in plan) holds.set(projectId, plan.until);
+      else if (plan.start.length) {
+        const first = !single || (plan.start.length > 1 ? !this.turns.get(projectId)?.batch : may.indexOf(asks) < may.indexOf(single));
+        if (first) return { projectId, entries: plan.start, gated: cpu(asks) === 'ok' };
+      }
+    }
+    return single && { projectId, entries: [single], gated: cpu(single) === 'ok' };
+  }
+
+  /**
+   * Who gets the free slot. A run's fast checks go first, in queue order: they take seconds, batches wait for them, and
+   * they cost a project no turn. Then projects take turns: one that had a slot while others waited comes after those that did
+   * not, until each had one. Among the rest a gate batch goes first (it clears more agents per run), then the project
+   * served longest ago, then queue order.
+   */
+  private nextUp(ready: readonly Ready[]): Ready | undefined {
+    const fast = ready.find((r) => r.fast);
+    if (fast) return fast;
+    const servedAt = (r: Ready) => this.turns.get(r.projectId)?.at ?? 0;
+    let due = ready.filter((r) => servedAt(r) <= this.round);
+    if (!due.length) {
+      this.round = this.turn;
+      due = [...ready];
+    }
+    return due.sort((a, b) => Number(b.entries.length > 1) - Number(a.entries.length > 1) || servedAt(a) - servedAt(b))[0];
+  }
+
+  private startReady(r: Ready): void {
+    if (r.gated) this.lastGatedStart = this.now();
+    for (const e of r.entries) this.queue.splice(this.queue.indexOf(e.agentId), 1);
+    if (r.fast) {
+      r.entries[0]!.fastRunning = true;
+      return this.start(r.entries[0]!);
+    }
+    this.turns.set(r.projectId, { at: ++this.turn, batch: r.entries.length > 1 });
+    // Nobody else waits: this turn costs no other project theirs.
+    if (!this.waitingByProject().some(([id]) => id !== r.projectId)) this.round = this.turn;
+    if (r.entries.length > 1) this.startBatch(r.projectId, r.entries);
+    else this.start(r.entries[0]!);
+  }
+
+  /**
+   * Gate batches (ADR 0050): the gate run `e` may go and a slot is free. `start`: the runs the planner starts (two or
+   * more: a batch; one: alone, `e` or the one it puts first; none: members of a failed batch are still going back to the
+   * queue); `until`: the slot waits for more members. The decision is
+   * kept for `gatePlan`.
+   */
+  private planBatch(e: Entry, waiting: readonly Entry[], limit: number): { start: Entry[] } | { until: number } {
+    const at = this.now();
+    // Submissions on their fast checks now, or about to take them, join soon.
     const coming = [...this.entries.values()].filter((x) => x.projectId === e.projectId && (x.fastRunning || (this.queue.includes(x.agentId) && this.fastDue(x)))).length;
-    let plan: GateBatchPlan;
+    let plan: GateBatchPlan = { alone: e.agentId };
     try {
-      plan = b.plan(
+      plan = this.o.batches!.plan(
         e.projectId,
         waiting.map((w) => ({ agentId: w.agentId, hash: w.hash, queuedAt: w.queuedAt })),
         Math.max(0, limit - this.running),
@@ -825,31 +903,27 @@ export class ChecksService {
       );
     } catch (err) {
       this.o.log?.warn('gate batch plan failed', err instanceof Error ? err.name : 'error');
-      return 'alone';
     }
     if ('waitUntil' in plan) {
-      this.holdUntil(plan.waitUntil);
-      for (const w of waiting) this.markWaiting(w, 'batch', plan.waitUntil);
-      return 'hold';
+      this.gatePlans.set(e.projectId, { state: 'hold', until: plan.waitUntil, more: plan.more, waiting: waiting.length, at });
+      return { until: plan.waitUntil };
     }
-    // Members of a failed batch that are still going back to the queue: look again soon.
-    if ('idle' in plan) return 'hold';
-    if ('alone' in plan) {
-      if (plan.alone === e.agentId) return 'alone';
-      // The planner puts another run first (a fixer of a failing main).
-      const other = this.entries.get(plan.alone);
-      const qi = this.queue.indexOf(plan.alone);
-      if (!other || qi < 0) return 'alone';
-      this.queue.splice(qi, 1);
-      this.start(other);
-      return 'started';
-    }
-    if (!('take' in plan) || plan.take.length < 2) return 'alone';
-    const members = plan.take.map((id) => this.entries.get(id)).filter((m): m is Entry => !!m && this.queue.includes(m.agentId));
-    if (members.length < 2) return 'alone';
-    for (const m of members) this.queue.splice(this.queue.indexOf(m.agentId), 1);
-    this.startBatch(e.projectId, members);
-    return 'started';
+    if ('idle' in plan) return { start: [] };
+    const ids = 'take' in plan ? plan.take : 'alone' in plan ? [plan.alone] : [];
+    // In the planner's order: the batch is stacked oldest submit first.
+    const picked = ids.flatMap((id) => waiting.find((w) => w.agentId === id) ?? []);
+    const start = picked.length ? picked : [e];
+    this.gatePlans.set(e.projectId, start.length > 1 ? { state: 'batch', size: start.length, at } : { state: 'alone', at });
+    return { start };
+  }
+
+  /**
+   * The planner's last decision for the project, for the UI ("waiting up to 2 min for 2 more submissions"). A hold is
+   * there only while a submission waits and the slot is free. Undefined: nothing decided yet.
+   */
+  gatePlan(projectId: string): GatePlanStatus | undefined {
+    const p = this.gatePlans.get(projectId);
+    return p?.state === 'hold' && !this.queuedOf(projectId).some((e) => e.gate) ? undefined : p;
   }
 
   /** Its batch failed and others of it are checked first, to find which one broke it (ADR 0050). */

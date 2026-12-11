@@ -828,6 +828,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     kv: store.ui.kv,
     agent: (id) => agents.supervisor.get(id),
     agents: () => agents.supervisor.list(),
+    // What is coming, on the whole computer: every board with Autopilot on, and the agent slots taken (Max running).
+    autopilot: () => late.autopilot?.current(),
+    agentsRunning: () => agents.supervisor.runningCount(),
     list: (projectId) => checks.forProject(projectId),
     check: (projectId, sha, signal, o) => gateBatchChecks.check(projectId, sha, signal, o),
     supported: (projectId) => git.canBatch(projectId),

@@ -217,6 +217,7 @@ not the builder's fault, so the gate no longer treats it as one.
   more look.
 - While 2 or more agents work on a turn (`BUSY_AGENTS`: status running or starting), only **one** run
   goes at a time instead of 2. A [landing batch's](#landing-batches) check takes one of these slots too (`takeSlot`).
+  [Who gets a free slot](#slot-order): landing batches, then gate batches, then single runs; projects take turns.
 - A run held by either waits in `queued` with `ChecksRun.waiting: 'machine'`; the Wall tile says
   "Checks waiting for the machine" (or "Checks: waiting for the machine" in the gate's steps). It is
   looked at again every 5 s and waits for the CPU at most 15 min (`MAX_MACHINE_WAIT_MS`); then only the
@@ -1117,14 +1118,46 @@ when stacked.
 - **Planner:** `planGateBatch` in `apps/desktop/src/main/services/gate-batch-plan.ts`, a pure function (no fs, git,
   timers or clock). Same list hash and base only; the size follows the per-member failure rate estimated from the last
   20 outcomes (under 3 % the cap, under 10 % 4, under 20 % 3, else 1; the ADR shows the expected runs per member); a
-  free slot is held for more members only while builders work or Autopilot cards are eligible, at most
+  free slot is held for more members only while builders work or Autopilot cards are about to start, at most
   min(typical run / 4, 3 min) after the oldest submitted; one waiting run with nothing coming starts alone. Tests:
   `gate-batch-plan.test.ts`.
+- <a id="gate-batch-inputs"></a>**What feeds the planner** (`GateBatchService.plan`, `gateSignals` in `gate-batch-signals.ts`, 2026-12-11). The check
+  slots, the CPU and Max running are shared by the whole computer, so the inputs are too:
+
+  | Input | From |
+  | --- | --- |
+  | `buildersWorking` | The supervisor's agents of the project on a turn (`starting`, `running`, `needs-permission`), in a worktree of their own; not reviewers, archived agents or agents in the project or an artifact folder. |
+  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute); while main fails, only its fixer. |
+  | `agentSlots` | Max running, less the agents running on any account or CLI (`Supervisor.runningCount`), less the cards of **other** projects about to start. The project's cards count only up to this many. So another project's cards never make this one wait; they make its own cards less likely to come soon. |
+  | `freeSlots` | Check slots free now (2, or 1 while 2 or more agents are busy, less the runs going). |
+  | `typicalRunMs` | The sum of the project's typical check durations (`checks:typical:<projectId>`); unknown until every check has one. |
+  | `recent`, `cap` | The last 20 outcomes (`gate-batch:history:<projectId>`) and the setting. |
+
+  **The hold bound.** `{ waitUntil, more }`: a slot is held until the oldest submission + min(typical run / 4, 3 min)
+  (3 min when the typical run is unknown), for at most `more` submissions (what is coming, up to the batch size). It ends sooner
+  when the batch is full, when nothing is coming any more (looked at every 5 s), or when anyone else can use the slot.
+- <a id="slot-order"></a>**Who gets a free slot** (`ChecksService.pump`, `nextUp`, 2026-12-11):
+  1. Landing batches (`takeSlot`), as before.
+  2. A gate batch that is ready. It holds **one** slot whatever its size.
+  3. Single runs (a gate run alone, a person's click), in queue order within a project.
+
+  A gate run's [fast checks](#gate-batches) go right after the landing batches, also while a slot is held: they take
+  seconds, batches wait for them, and they cost the project no turn.
+
+  Projects **take turns**: one that had a slot while another project waited comes after those that did not, until each
+  had one; batch before single holds among the projects whose turn it is. So two waiting projects alternate, and a
+  project whose batches keep coming passes another's single run at most once. Within a project a batch
+  goes before its runs that go alone, but not twice in a row. A **held slot** is only left unused: any other run that is
+  ready (another project's, or one of the project's own that goes alone) takes it at the next look, at most 5 s
+  later (at once when it has just been queued); the CPU check and the 5 s between two gate runs still apply.
+- **Status:** `ChecksService.gatePlan(projectId)` is the planner's last decision: `{ state: 'hold', until, more, waiting,
+  at }` ("waiting up to 2 min for 2 more submissions", only while a slot is free and held), `{ state: 'batch', size, at }` or
+  `{ state: 'alone', at }`. The held runs carry the same bound (`waiting: 'batch'`, `waitingUntil`). Tests for the inputs, the order and the hold: `checks-slots.test.ts`.
 - **Running a batch** (`GateBatchService`, `apps/desktop/src/main/services/gate-batch.ts`, wired in `core.ts`). A gate
   run is a `submit` run that says whether to rerun failed checks (the gate always does). When one is next in
-  `ChecksService`'s queue and a slot is free, `ChecksService` asks the planner with the project's other waiting gate
+  its project's queue and a slot is free, `ChecksService` (`readyOf`, `planBatch`) asks the planner with the project's other waiting gate
   runs (not those already marked to run alone). `take`: those runs leave the queue and run as one batch in **one** slot;
-  `waitUntil`: the project's gate runs hold the free slot until then (another project's run may still take it);
+  `waitUntil`: the project's gate runs hold the free slot until then ([unless another run is ready](#slot-order));
   `alone`: that run goes on its own as before (a fixer first). One batch at a time per project.
   - **Left out** (they run alone, as before): fixers of a failing main; submissions that `HumanPathsService.verdictFor`
     flags (paths that always need a person, or the package.json rule); a list hash that no longer matches; members
