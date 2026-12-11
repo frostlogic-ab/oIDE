@@ -752,12 +752,14 @@ export const TELEMETRY_EVENTS = {
   local_landing_batch: def({
     from: 'main',
     question:
-      'When the merge queue checks several Verified changes together, how often does the batch land, fail its checks, get abandoned (a member changed, a person or git stopped it) or find the remote moved; how many changes are in it, and how long does the check take? One event per batch.',
+      'When the merge queue checks several Verified changes together, how often does the batch land, fail its checks, get abandoned (a member changed, a person or git stopped it) or find the remote moved; how many changes are in it, how long does the check take, and how often was its tree already checked (a gate batch passed on it) so no check ran? One event per batch.',
     props: z.object({
       outcome: z.enum(['landed', 'failed', 'abandoned', 'remote_moved']),
       size: CountBucket,
       /** From the batch being built to its answer (waiting for the machine included), or to when it was dropped. */
       check_ms: DurationBucket,
+      /** The answer was one kept for this exact tree (checked-trees.ts): no check ran. */
+      reused: z.boolean(),
     }),
   }),
   gate_batch: def({
@@ -851,8 +853,8 @@ export const TELEMETRY_EVENTS = {
   worktree_pool: def({
     from: 'main',
     question:
-      "Do warm worktrees pay off: how many finished agents' worktrees are kept ready, how many new agents start in one, and how often can one not be kept or used (the agent then gets a fresh worktree)?",
-    props: z.object({ event: z.enum(['kept', 'keep_failed', 'reused', 'reuse_failed']) }),
+      "Do warm worktrees pay off: how many finished agents' worktrees are kept ready, how many new agents start in one, and how often can one not be kept or used (the agent then gets a fresh worktree)? Does preparing them ahead pay off: how many are prepared, refreshed, failed or stopped, and how many prepared ones does an agent take (prewarmed)?",
+    props: z.object({ event: z.enum(['kept', 'keep_failed', 'reused', 'reuse_failed', 'prepared', 'refreshed', 'prepare_failed', 'prepare_stopped']), /** With `reused` and `reuse_failed`: oIDE had prepared it, no agent worked in it before. */ prewarmed: z.boolean().optional() }),
   }),
   agent_mode_changed: def({
     from: 'main',

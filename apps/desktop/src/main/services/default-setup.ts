@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Git } from '@oide/git';
 
 /**
  * The install line for a worktree without a `.oide/setup` (wiki verification.md › Base comparison): read
@@ -14,14 +15,19 @@ export interface DefaultInstall {
   command: string;
 }
 
-const LOCKFILES: Array<{ lockfile: string; command: (dir: string) => Promise<string> }> = [
+/** Whether the worktree's root has a file of that name. */
+type HasFile = (name: string) => Promise<boolean>;
+
+const LOCKFILES: Array<{ lockfile: string; command: (has: HasFile) => Promise<string> }> = [
   { lockfile: 'pnpm-lock.yaml', command: async () => 'pnpm install --frozen-lockfile --prefer-offline' },
   { lockfile: 'package-lock.json', command: async () => 'npm ci' },
   // Yarn 2+ (berry) has a `.yarnrc.yml` and no `--frozen-lockfile`; Yarn 1 (classic) has no `--immutable`.
-  { lockfile: 'yarn.lock', command: async (dir) => ((await isFile(join(dir, '.yarnrc.yml'))) ? 'yarn install --immutable' : 'yarn install --frozen-lockfile') },
+  { lockfile: 'yarn.lock', command: async (has) => ((await has('.yarnrc.yml')) ? 'yarn install --immutable' : 'yarn install --frozen-lockfile') },
   { lockfile: 'bun.lock', command: async () => 'bun install --frozen-lockfile' },
   { lockfile: 'bun.lockb', command: async () => 'bun install --frozen-lockfile' },
 ];
+/** The lockfiles the install line is chosen by, and `.yarnrc.yml`, which changes Yarn's (checked-trees.ts keys on them). */
+export const SETUP_FILES: readonly string[] = [...LOCKFILES.map((l) => l.lockfile), '.yarnrc.yml'];
 
 async function isFile(p: string): Promise<boolean> {
   try {
@@ -33,8 +39,12 @@ async function isFile(p: string): Promise<boolean> {
 
 /** The lockfile at `dir`'s root and its install line, or undefined when there is none. */
 export async function defaultInstall(dir: string): Promise<DefaultInstall | undefined> {
+  return installFor((name) => isFile(join(dir, name)));
+}
+
+async function installFor(has: HasFile): Promise<DefaultInstall | undefined> {
   for (const l of LOCKFILES) {
-    if (await isFile(join(dir, l.lockfile))) return { lockfile: l.lockfile, command: await l.command(dir) };
+    if (await has(l.lockfile)) return { lockfile: l.lockfile, command: await l.command(has) };
   }
   return undefined;
 }
@@ -74,4 +84,26 @@ export async function lockfilesHash(dir: string): Promise<string> {
     if (body) h.update(`${lockfile}\0${body.length}\0`).update(body);
   }
   return h.digest('hex');
+}
+
+/**
+ * What a worktree on commit `ref` needs installed: its setup command and the lockfiles committed there
+ * (`<command>|<hash>`), or undefined when nothing would run (no `.oide/setup`, and no lockfile or the install turned
+ * off). Read from git, not from files: the key of a checked-out worktree and that of a commit nobody has checked out
+ * compare equal, whatever line endings the checkout writes (worktree-pool.ts).
+ */
+export async function setupKeyAt(dir: string, ref: string, source: { setup?: string; installDependencies: boolean }): Promise<string | undefined> {
+  const out = await new Git({ cwd: dir }).out(['ls-tree', '--full-tree', '-z', ref, '--', ...LOCKFILES.map((l) => l.lockfile), '.yarnrc.yml']);
+  // `<mode> blob <id>\t<name>`
+  const blobs = new Map(
+    out.split('\0').flatMap((l): Array<[string, string]> => {
+      const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/.exec(l);
+      return m ? [[m[2]!, m[1]!]] : [];
+    }),
+  );
+  const command = source.setup || (source.installDependencies ? (await installFor(async (name) => blobs.has(name)))?.command : undefined);
+  if (!command) return undefined;
+  const h = createHash('sha256');
+  for (const { lockfile } of LOCKFILES) if (blobs.has(lockfile)) h.update(`${lockfile}\0${blobs.get(lockfile)!}\0`);
+  return `${command}|${h.digest('hex')}`;
 }

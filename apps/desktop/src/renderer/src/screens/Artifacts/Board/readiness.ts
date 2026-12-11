@@ -7,7 +7,7 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, resolveRoles, reviewerCandidates, spawnDefaultMember, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, readyWorktreesText, resolveRoles, reviewerCandidates, spawnDefaultMember, type AgentProvider, type CommandOutput, type KanbanBoard, type ReadyWorktrees, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural } from '../../../lib/format';
 import { PICK_LABELS, candidateName, describeMembers, listing, pct, poolCandidates, poolFound, type PoolCandidate, type PoolInfo } from '../../../lib/autopilotPool';
 
@@ -67,6 +67,8 @@ export interface ReadinessInput {
   mainCi: MainCiInfo | null | undefined;
   /** Accounts: the Claude Code accounts' usage and which other CLIs were found (`undefined` while detecting). */
   pool?: PoolInfo | undefined;
+  /** Warm worktrees: how many wait for the next agents, and whether one is being prepared. */
+  readyWorktrees?: ReadyWorktrees | null;
 }
 
 /**
@@ -89,7 +91,10 @@ export function readinessStations(input: ReadinessInput): Station[] {
   else if (project === undefined) out.push(loading('project', 'Project'));
   else if (project === null) out.push({ id: 'project', name: 'Project', state: 'missing', text: "The board's project is not open in oIDE." });
   else if (!trusted) out.push({ id: 'project', name: 'Project', state: 'missing', text: 'Not trusted: Autopilot, checks and landing work only in trusted projects.', action: { label: 'Trust this project…', do: { kind: 'trust' } } });
-  else out.push({ id: 'project', name: 'Project', state: 'ready', text: 'Trusted' });
+  else {
+    const warm = readyWorktreesText(input.readyWorktrees);
+    out.push({ id: 'project', name: 'Project', state: 'ready', text: 'Trusted', ...(warm ? { detail: warm } : {}) });
+  }
   const projectReady = out[0]!.state === 'ready';
   const afterProject = (id: StationId, name: string): Station => ({ id, name, state: 'waiting', text: 'After Project: trust the project first.' });
 
