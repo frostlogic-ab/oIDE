@@ -550,9 +550,15 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     t.commit('a2', 'answer.txt', 'as asked\n');
     t.submit('a2');
     // Its gate waits for the cancelled run to end, rather than ending "checks did not run".
-    await new Promise((r) => setTimeout(r, 300));
-    expect(t.state('a2')).toBe('checking');
-    go();
+    // Its gate starts in its own time (slow on a loaded machine), then must still be checking a while later.
+    // The held run ignores being stopped, so let it go even when this fails, or the teardown waits for it forever.
+    try {
+      await vi.waitFor(() => expect(t.state('a2')).toBe('checking'), WAIT);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(t.state('a2')).toBe('checking');
+    } finally {
+      go();
+    }
     await verified(t, ['a1', 'a2', 'a3']);
     expect(t.ownRuns().map((r) => r.where)).toContain('a2');
   });
