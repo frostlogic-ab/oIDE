@@ -7,7 +7,7 @@ import { cleanup, tempDir } from './helpers.js';
 
 afterAll(cleanup);
 
-function setup(boardKeepVersions?: number) {
+function setup(keep?: number) {
   const s = openStore(':memory:');
   const repo = tempDir('oide-repo-');
   const appData = tempDir('oide-appdata-');
@@ -20,7 +20,7 @@ function setup(boardKeepVersions?: number) {
     projectPath: (id) => s.projects.pathOf(id),
     now: () => (t += 1_000),
     onChange: (id, info) => events.push({ id, ...info }),
-    ...(boardKeepVersions ? { boardKeepVersions } : {}),
+    ...(keep ? { keepVersions: () => keep } : {}),
     trusted: (id) => s.projects.get(id)?.trusted === true,
   });
   return { s, repo, p, store, events };
@@ -135,17 +135,17 @@ describe('ArtifactStore: kanban boards (ADR 0022)', () => {
     const restored = await store.restore(meta.id, 4);
     expect(restored.version).toBe(7);
     expect((await store.readBoard(meta.id)).board.cards).toHaveLength(3);
-    // Other kinds keep every version.
+    // Other kinds keep the same number (ADR 0051).
     const doc = await store.create({ title: 'Notes', kind: 'doc' });
     for (let i = 0; i < 4; i++) await store.save(doc.id, `v${i}`);
-    expect((await store.versions(doc.id)).map((v) => v.version)).toEqual([5, 4, 3, 2, 1]);
+    expect((await store.versions(doc.id)).map((v) => v.version)).toEqual([5, 4, 3]);
   });
 
   it('restoring a version that is no longer kept says so', async () => {
     const { store } = setup(2);
     const meta = await store.create({ title: 'Backlog', kind: 'board' });
     for (let i = 0; i < 3; i++) await store.updateBoard(meta.id, [{ op: 'add_card', title: `Card ${i}` }], { author: 'user' });
-    await expect(store.restore(meta.id, 1)).rejects.toThrow(/no longer kept: boards keep their newest 2 versions/);
+    await expect(store.restore(meta.id, 1)).rejects.toThrow(/no longer kept: oIDE keeps the newest 2 versions of each artifact\./);
   });
 
   it('a picked board.json is a board only when it holds one (an Excalidraw scene stays a whiteboard)', async () => {

@@ -74,10 +74,23 @@ import { artifactPinsKey } from './artifact-pins.js';
 
 export const ENTRY_FILES: Record<ArtifactKind, string> = { design: 'index.html', doc: 'doc.md', whiteboard: 'board.excalidraw', board: 'board.json' };
 /**
- * Boards save a version for every change (a drag is a version), so only the newest snapshots are kept
- * (ADR 0022); older ones are removed after each board commit. Other kinds keep every version (ADR 0004).
+ * Every artifact keeps only its newest snapshots (ADR 0051): older ones are removed after each commit,
+ * never at any other time. The count comes from `ArtifactStoreOptions.keepVersions` (default
+ * `DEFAULT_KEEP_VERSIONS`). Boards save a version for every change (a drag is a version, ADR 0022), so
+ * they never keep more than `BOARD_KEEP_VERSIONS`, even when every version is asked for.
  */
+export const DEFAULT_KEEP_VERSIONS = 50;
 export const BOARD_KEEP_VERSIONS = 200;
+
+/**
+ * How many snapshots an artifact of `kind` keeps for the setting `keep` (`Infinity`: every one).
+ * A board keeps at most `BOARD_KEEP_VERSIONS` (`'all'` included); anything that is not a whole number
+ * of at least 1 falls back to `DEFAULT_KEEP_VERSIONS`.
+ */
+export function versionsKept(kind: ArtifactKind, keep: number | 'all' = DEFAULT_KEEP_VERSIONS): number {
+  const n = keep === 'all' ? Infinity : Number.isFinite(keep) && keep >= 1 ? Math.floor(keep) : DEFAULT_KEEP_VERSIONS;
+  return kind === 'board' ? Math.min(n, BOARD_KEEP_VERSIONS) : n;
+}
 const MAX_IMPORT_BYTES = ARTIFACT_LIMITS.fileBytes;
 const VERSIONS_DIR = '.versions' as const;
 /** Written while the folder's root is being brought in line with a new snapshot; rescan finishes the job. */
@@ -105,8 +118,11 @@ export interface ArtifactStoreOptions {
   /** Main checkout of a project, for repo artifacts. */
   projectPath: (projectId: string) => string | undefined;
   now?: () => number;
-  /** Board snapshots kept (default `BOARD_KEEP_VERSIONS`; tests use a small number). */
-  boardKeepVersions?: number;
+  /**
+   * Snapshots each artifact keeps (default `DEFAULT_KEEP_VERSIONS`; `'all'`: every one, boards at most
+   * `BOARD_KEEP_VERSIONS`). Read at every commit, so a changed setting applies at each artifact's next save.
+   */
+  keepVersions?: () => number | 'all';
   /** Called after any change (main forwards it as the `artifacts.changed` event). */
   onChange?: (id?: string, info?: ArtifactChange) => void;
   /**
@@ -477,7 +493,7 @@ export class ArtifactStore {
   private readonly now: () => number;
   private readonly onChange: ((id?: string, info?: ArtifactChange) => void) | undefined;
   private readonly locks = new Map<string, Promise<unknown>>();
-  private readonly boardKeep: number;
+  private readonly keepVersions: () => number | 'all';
   private readonly approvals: BoardApprovals | undefined;
   private readonly trusted: (projectId: string) => boolean;
 
@@ -487,7 +503,7 @@ export class ArtifactStore {
     this.projectPath = opts.projectPath;
     this.now = opts.now ?? Date.now;
     this.onChange = opts.onChange;
-    this.boardKeep = Math.max(1, opts.boardKeepVersions ?? BOARD_KEEP_VERSIONS);
+    this.keepVersions = opts.keepVersions ?? (() => DEFAULT_KEEP_VERSIONS);
     this.approvals = opts.approvals;
     this.trusted = opts.trusted ?? (() => false);
   }
@@ -757,6 +773,7 @@ export class ArtifactStore {
   async readVersion(id: string, version: number): Promise<string> {
     const meta = this.metaFromIndex(id);
     if (!Number.isInteger(version) || version < 1) throw new Error('Bad version');
+    await this.checkKept(meta, version);
     const stored = (await this.storedVersions(id)).find((v) => v.version === version)?.entry;
     const current = safeEntry(meta);
     const candidates = [
@@ -813,6 +830,7 @@ export class ArtifactStore {
     const meta = this.metaFromIndex(id);
     if (version !== undefined && (!Number.isInteger(version) || version < 1 || version > meta.version)) throw new Error('Bad version');
     if (meta.version === 0) return [];
+    if (version !== undefined) await this.checkKept(meta, version);
     const dir = this.dirOf(id);
     const base = version === undefined ? dir : await this.guard(() => resolveInside(dir, [VERSIONS_DIR, String(version)], { reservedTop: VERSIONS_DIR }));
     const list = version === undefined ? await this.rootFiles(dir) : await walkFolder(base, { unsafe: 'skip' });
@@ -840,6 +858,7 @@ export class ArtifactStore {
     const meta = this.metaFromIndex(id);
     if (meta.version === 0) throw new ArtifactError(`${meta.title} has no files yet.`, 'invalid_input', 'no_content');
     if (version !== undefined && (!Number.isInteger(version) || version < 1 || version > meta.version)) throw new Error('Bad version');
+    if (version !== undefined) await this.checkKept(meta, version);
     const file = await this.filePath(id, path, version);
     const st = await lstat(file).catch(() => undefined);
     if (!st?.isFile()) throw new Error(`Unknown artifact file ${path}`);
@@ -1026,10 +1045,7 @@ export class ArtifactStore {
         throw new ArtifactError(`${cur.title} has no v${version}.`, 'invalid_input', 'no_content');
       }
       const dir = this.dirOf(id);
-      // Boards keep only their newest versions (ADR 0022): say so instead of a missing-folder error.
-      if (cur.kind === 'board' && !(await this.storedVersions(id)).some((v) => v.version === version)) {
-        throw new ArtifactError(`v${version} of ${cur.title} is no longer kept: boards keep their newest ${this.boardKeep} versions.`, 'invalid_input', 'no_content');
-      }
+      await this.checkKept(cur, version);
       const snap = await this.guard(() => resolveInside(dir, [VERSIONS_DIR, String(version)], { reservedTop: VERSIONS_DIR }));
       const files = await this.guard(() => walkFolder(snap, { unsafe: 'throw', max: ARTIFACT_LIMITS.files + 1 })).catch((e: Error) => {
         throw new ArtifactError(e.message, 'invalid_input', 'bad_path');
@@ -1139,7 +1155,7 @@ export class ArtifactStore {
         // A fresh folder of ours, but still exclusive: nothing already there is ever written through.
         if (f.bytes) await writeFile(dest, f.bytes, { flag: 'wx' });
         // A board's card image is named by its content and never written in place: every snapshot
-        // shares the one file (a board keeps 200 versions), else a copy.
+        // shares the one file (a board keeps up to 200 versions), else a copy.
         else if (kind === 'board' && f.unchanged && isCardImagePath(f.path)) await link(f.from!, dest).catch(() => copyFile(f.from!, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL));
         else await copyFile(f.from!, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
       }
@@ -1160,7 +1176,7 @@ export class ArtifactStore {
     this.index(meta, dir);
     await this.syncRoot(dir, version, plan);
     await rm(join(versionsDir, SYNC_MARKER), { force: true });
-    if (kind === 'board') await this.pruneVersions(dir, versionsDir, versions, version - this.boardKeep).catch(() => undefined);
+    await this.pruneVersions(dir, versionsDir, versions, version - this.keepFor(kind)).catch(() => undefined);
     // Any new version of a board (a save, a restore, an operation): approvals of cards that left the
     // queue or are gone are dropped. Nothing here ever adds one.
     if (kind === 'board' && this.approvals) {
@@ -1172,9 +1188,38 @@ export class ArtifactStore {
     return meta;
   }
 
+  /** Snapshots an artifact of `kind` keeps right now (`Infinity`: every one). A getter that throws counts as the default. */
+  private keepFor(kind: ArtifactKind): number {
+    let keep: number | 'all' = DEFAULT_KEEP_VERSIONS;
+    try {
+      keep = this.keepVersions();
+    } catch {
+      // the default
+    }
+    return versionsKept(kind, keep);
+  }
+
   /**
-   * Boards (ADR 0022): drop the snapshots of versions at or below `upTo`, then their entries in
-   * versions.json. A failure leaves extra snapshots behind, never a missing current one.
+   * A version at or below the current one that was pruned (ADR 0051): no entry in versions.json and no
+   * snapshot folder. Refused with one message for every kind, instead of a missing-file error. A version
+   * still listed, or whose folder is still there (a versions.json that could not be read), passes.
+   */
+  private async checkKept(meta: ArtifactMeta, version: number): Promise<void> {
+    // A version past the current one never existed: each caller keeps its own error for it.
+    if (version > meta.version) return;
+    if ((await this.storedVersions(meta.id)).some((v) => v.version === version)) return;
+    const snap = await resolveInside(this.dirOf(meta.id), [VERSIONS_DIR, String(version)], { reservedTop: VERSIONS_DIR }).catch(() => undefined);
+    if (snap && (await lstat(snap).catch(() => undefined))?.isDirectory()) return;
+    const keep = this.keepFor(meta.kind);
+    const why = Number.isFinite(keep) ? `oIDE keeps the newest ${keep} versions of each artifact.` : 'older versions were removed when fewer were kept.';
+    throw new ArtifactError(`v${version} of ${meta.title} is no longer kept: ${why}`, 'invalid_input', 'no_content');
+  }
+
+  /**
+   * Every kind (ADR 0051, boards since ADR 0022): drop the snapshots of versions at or below `upTo`,
+   * then their entries in versions.json. Only the snapshot folders go: a board's card image hard-linked
+   * into kept snapshots stays readable there. A failure leaves extra snapshots behind, never a missing
+   * current one.
    */
   private async pruneVersions(dir: string, versionsDir: string, versions: StoredVersion[], upTo: number): Promise<void> {
     if (upTo < 1) return;

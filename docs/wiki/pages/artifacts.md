@@ -9,7 +9,8 @@ user's own `claude` CLI, never by oIDE itself. Sources:
 [ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md) (React designs),
 [ADR 0014](../../adr/0014-multi-file-artifacts-retrieved-by-agents.md) (multi-file artifacts, retrieval
 by agents), [ADR 0015](../../adr/0015-artifact-previews-allow-eval.md) (previews allow eval),
-[ADR 0047](../../adr/0047-figma-links-retrieved-by-agents.md) (Figma frames retrieved by agents). Related: [storage.md](storage.md), [protocol.md](protocol.md), [mcp-server.md](mcp-server.md),
+[ADR 0047](../../adr/0047-figma-links-retrieved-by-agents.md) (Figma frames retrieved by agents),
+[ADR 0051](../../adr/0051-artifacts-keep-their-newest-n-versions.md) (only the newest N versions are kept). Related: [storage.md](storage.md), [protocol.md](protocol.md), [mcp-server.md](mcp-server.md),
 [screen-artifacts.md](screen-artifacts.md), [telemetry.md](telemetry.md).
 
 ## Store (`packages/store/src/artifacts.ts`, `artifact-files.ts`)
@@ -23,7 +24,7 @@ by agents), [ADR 0015](../../adr/0015-artifact-previews-allow-eval.md) (previews
   <files of the current version>   index.html | App.jsx | doc.md | board.excalidraw, or many files:
                                    project/Main.html, site.css, shots/home.png, canvas.json …
   .versions/versions.json          ArtifactVersion[] (version, ts, author, note) + each version's entry
-  .versions/<n>/…                  full snapshot of every file of version n
+  .versions/<n>/…                  full snapshot of every file of version n (only the newest N, below)
   .versions/.sync                  only while the root is being brought in line with a new snapshot
 ```
 
@@ -34,12 +35,26 @@ Every version is a full snapshot of the folder (ADR 0004 per folder). Single-fil
 ADR 0014 already fit (`.versions/<n>/<entry>`); nothing is migrated. Version 0 is a linked artifact
 waiting for its first retrieval: no files, `versions.json` is `[]`, `fileCount` 0.
 
+**Only the newest N versions are kept** ([ADR 0051](../../adr/0051-artifacts-keep-their-newest-n-versions.md),
+amending ADR 0004 and ADR 0022). After every commit, of any kind, the snapshots older than the newest
+`keep` are removed (`pruneVersions`): the `.versions/<n>/` folders first, then their `versions.json`
+entries; a folder that can't be deleted stays listed and is tried again at the next commit. `keep` comes
+from the `keepVersions` getter (default `DEFAULT_KEEP_VERSIONS`, 50; `'all'` keeps every version), read at
+each commit: pruning only ever runs after a save, so lowering the setting deletes nothing until that
+artifact's next save. Boards keep `min(keep, BOARD_KEEP_VERSIONS)` (200, `'all'` included;
+`versionsKept(kind, keep)`). Only the snapshot folder goes: a board's card image hard-linked into kept
+snapshots stays readable. A pruned version (at most the current one, no `versions.json` entry and no
+folder) is refused by `restore`, `readVersion`, `files(id, v)` and `readFile(id, p, v)` with one message
+for every kind, `v12 of <title> is no longer kept: oIDE keeps the newest 50 versions of each artifact.`
+(`ArtifactError` `invalid_input`, reason `no_content`). For a repo artifact, pruned snapshots show up in
+git status as deleted files under `.oide/artifacts/<slug>/.versions/`.
+
 | Kind | Default entry | New content |
 | --- | --- | --- |
 | design | `index.html` (HTML, SVG), `App.jsx` (React), or any HTML / JSX / TSX / SVG file of a multi-file design | minimal HTML5 page with the title |
 | doc | `doc.md` (or any text file, usually Markdown) | Markdown with front matter (`title`, `kind`, `importedFrom`) added when missing |
 | whiteboard | `board.excalidraw` (or any Excalidraw JSON object) | empty Excalidraw scene; the entry must be a JSON object |
-| board | `board.json` (an oIDE kanban board, `parseBoard`) | the default product backlog (`defaultBoard`); changed through board operations ([kanban-boards.md](kanban-boards.md), [ADR 0022](../../adr/0022-kanban-boards.md)); only the newest 200 versions are kept |
+| board | `board.json` (an oIDE kanban board, `parseBoard`) | the default product backlog (`defaultBoard`); changed through board operations ([kanban-boards.md](kanban-boards.md), [ADR 0022](../../adr/0022-kanban-boards.md)); keeps at most the newest 200 versions, whatever the keep |
 
 `ArtifactMeta.entry` is any `isSafeArtifactPath` file of the current version; `fileCount` is derived on
 every write and rescan. `artifact.json` may also hold `oideInternal: { autoTitle?, autoKind? }`: the
@@ -87,7 +102,12 @@ by the next `rescan` (it syncs the root from `.versions/<version>` when the mark
 
 ### API
 
-`new ArtifactStore({ db, appDataDir, projectPath: (projectId) => string | undefined, now?, onChange? })`
+`new ArtifactStore({ db, appDataDir, projectPath: (projectId) => string | undefined, now?, onChange?, keepVersions?, approvals?, trusted? })`
+
+`keepVersions?: () => number | 'all'`: snapshots each artifact keeps (default `DEFAULT_KEEP_VERSIONS`, 50;
+boards at most `BOARD_KEEP_VERSIONS`, 200). A getter, read at every commit, so a changed setting applies at
+each artifact's next save without restarting the store; a value that is not a whole number of at least 1
+counts as the default (ADR 0051, above).
 
 `onChange(id?, info?)` gets an `ArtifactChange` `{ change: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'retrieval' | 'approval' | 'settings', version?, author? }`;
 main forwards it as the `artifacts.changed` event (`{ id, change, version, author }`, plus `change: 'used'`
@@ -148,8 +168,8 @@ for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
   and leaves the artifact as it was; a crash after it leaves only a stale folder that `rescan` skips (its id
   is indexed at a folder that exists). Emits `change: 'moved'`. Not a version.
 - `delete(id)`: removes the folder (all versions), the index row and the uses log; `false` if unknown.
-- `versions(id)` (newest first), `readVersion(id, n)` (the entry text of version n: its own entry from
-  `versions.json`, else the current one, else the fixed names), `dirOf(id)`, `root(location, projectId?)`.
+- `versions(id)` (newest first, only the kept ones), `readVersion(id, n)` (the entry text of version n: its own entry from
+  `versions.json`, else the current one, else the fixed names; a pruned version is "no longer kept"), `dirOf(id)`, `root(location, projectId?)`.
 - `importUrl({ url, content, ... })`: pasted content, **never a link alone** (a link goes through
   `createLinked` and an agent). Checked before anything is written, refusals are `ArtifactError`
   `invalid_input` with a `reason` (telemetry only): the link (`classifyDesignLink`, below; `bad_link`); content
