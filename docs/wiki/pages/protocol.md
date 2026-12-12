@@ -23,6 +23,8 @@ stay optional (for example `AgentSpecInput`).
 | `extensions.ts` | `ExtensionManifest` (package.json `oide` field), `MarketplaceEntry/Index`, `MARKETPLACE_CATEGORIES`, `ExtensionUpdate`, `InstalledExtension`, `CustomTool`, `CustomServer`, `ToolRisk` |
 | `lsp.ts` | Files editor language servers (ADR 0019): `LspDocument` / `LspAt` / `LspSync` (inputs of `lsp.*`), `LspStatus` / `LspState` (none, untrusted, not-installed, starting, running, failed), `LspDiagnostic`, `LspHover`, `LspCompletionItem/List`, `LspSignatureHelp`, `LspLocation` (checkout-relative), `LspHighlight`, `LspSymbol`, `LspTextEdit`, the `lsp.diagnostics` / `lsp.state` event payloads and the limits (`LSP_MAX_TEXT` 4 MB, 500 diagnostics per file, 1000 completions, 500 locations). Positions are 0-based, UTF-16 |
 | `ipc.ts` | `Commands` (renderer → main request/response pairs, input validated in main), `Events` (main → renderer streams), `Scope`, `OideBridge` (`window.oide.invoke/on`), channel names, `IpcResult` |
+| `id.ts` | `Id` (the id of an agent, project, artifact or card). A leaf module so modules `agent.ts` imports can use it without an import cycle; `agent.ts` re-exports it. |
+| `video-export.ts` | Export a design as a video ([video-export](video-export.md), ADR 0052): `VideoExportOptions` (strict), `VIDEO_EXPORT_LIMITS`, `VideoExportState` (`AgentSummary.videoExport`), `VideoExportFinish`, `VIDEO_EXPORT_PATHS`, `videoExportBrief`. Must not import `agent.ts`. Voices: `video-voices.ts` ([video-voices](video-voices.md)). |
 
 ## JSON Schemas
 

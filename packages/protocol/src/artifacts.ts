@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id } from './agent.js';
+import { Id } from './id.js';
 import { isTailwindClassToken, TAILWIND_CLASS_MAX } from './tailwind.js';
 
 export const ArtifactKind = z.enum(['design', 'doc', 'whiteboard', 'board']);

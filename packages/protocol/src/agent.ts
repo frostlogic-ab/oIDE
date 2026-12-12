@@ -3,17 +3,18 @@ import { AccountId } from './accounts.js';
 import { ACCEPTANCE_CRITERIA_LIMITS } from './board.js';
 import { NeedsPerson } from './human-paths.js';
 import { EVIDENCE_LIMITS, ReviewEvidence } from './evidence.js';
+import { Id } from './id.js';
+import { VideoExportState } from './video-export.js';
 
 /**
  * Agent-level schemas shared by main, renderer and extensions.
  * See docs/wiki/pages/agent-supervisor.md and the build brief (raw/build-brief.md).
  */
 
-export const Id = z.string().min(1).max(128);
+export { Id };
 
 /** A git ref, branch or sha safe on a git command line: no leading '-', no whitespace or '..' (SEC-21). */
 export const GitRef = z.string().regex(/^(?!-)(?!.*\.\.)[A-Za-z0-9._/@{}~^+-]{1,255}$/, 'Not a valid git ref');
-export type Id = z.infer<typeof Id>;
 
 /** Permission modes as shown in Spawn. Values are the CLI's `--permission-mode` values. */
 export const PermissionMode = z.enum(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']);
@@ -1430,6 +1431,8 @@ export const AgentSummary = z.object({
   workIn: WorkIn.optional(),
   /** The artifact an artifact agent edits (from its spec). */
   artifactId: Id.optional(),
+  /** A video export session (ADR 0052): the design, the options and the takes saved so far. Set only for that agent. */
+  videoExport: VideoExportState.optional(),
   /** A board's planning agent (from its spec): it only adds cards to the board `artifactId`. */
   boardPlan: z.literal(true).optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */

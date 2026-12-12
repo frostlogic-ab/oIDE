@@ -46,6 +46,7 @@ import {
 } from './lsp.js';
 import { DependencyVersions, DependencyVersionsInput } from './dependencies.js';
 import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry.js';
+import { VideoExportOptions } from './video-export.js';
 import { BoardFlow, FlowOideVersion, UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
@@ -1140,6 +1141,17 @@ export const Commands = {
    * `unavailable` in web mode (no file manager of this computer from a server).
    */
   'artifacts.revealExport': cmd(z.object({ path: z.string().min(1).max(4096) }).strict(), Ok),
+  /**
+   * A design's More actions › Export video… (ADR 0052, wiki video-export.md). Main asks for the folder the takes go
+   * to in the native folder dialog (`cancelled` when the user closes it; nothing starts), then starts the video agent
+   * (the user's own `claude` CLI, on the Wall, counted toward Max running) with `videoExportBrief` as its first
+   * message, and answers with its id. The input is strict: the renderer never gives a path. There is no cancel
+   * command: the user stops or archives the agent on the Wall. `unavailable` in web mode.
+   */
+  'artifacts.exportVideo': cmd(
+    z.object({ id: Id, options: VideoExportOptions }).strict(),
+    z.discriminatedUnion('status', [z.object({ status: z.literal('started'), agentId: Id }), z.object({ status: z.literal('cancelled') })]),
+  ),
   /**
    * New artifact › Import from a Figma link (ADR 0047): whether the user's `claude` CLI has a Figma MCP
    * server, before Retrieve starts an agent. Main runs the CLI's own `claude mcp list` (no model call;
