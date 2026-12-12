@@ -31,7 +31,8 @@ about that code.
   origin.
 - **No session recording.** `recorder.js` replays the DOM, which would capture code, diffs, prompts,
   file paths and agent output: exactly what the consent text promises never to send. It is left out.
-- **One allow-list.** `packages/protocol/src/telemetry.ts` declares every event, the product question
+- **One allow-list.** `packages/protocol/src/telemetry/` (one file until the 2026-12-12 amendment)
+  declares every event, the product question
   it answers and the exact values each property may take (enums, booleans, bounded numbers, buckets).
   Main drops unknown events and invalid values and strips unknown properties. The renderer can only
   report renderer events, screen views, web vitals and errors over `telemetry.track`, and main checks
@@ -73,3 +74,7 @@ about that code.
   same loopback IP and version-free User-Agent, and no events, session data, web vitals or cache
   token. The first-run question and Settings › Privacy say so. `DO_NOT_TRACK=1`, `OIDE_TELEMETRY=0`,
   tests and compiled-out builds still send nothing at all.
+- Amended 2026-12-12: the allow-list moved from the single file `telemetry.ts` to the
+  folder `packages/protocol/src/telemetry/`, with one section file per feature in `telemetry/events/`
+  spread into `TELEMETRY_EVENTS` (`telemetry/catalogue.ts`), so parallel changes stop conflicting on
+  one object. It is still one allow-list: same events, same checks, same rules.

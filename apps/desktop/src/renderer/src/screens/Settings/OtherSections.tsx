@@ -484,7 +484,7 @@ export function PrivacySection({ settings }: { settings: Settings }) {
   );
 }
 
-/** Everything telemetry can send, generated from the catalogue in packages/protocol/src/telemetry.ts. */
+/** Everything telemetry can send, generated from the catalogue in packages/protocol/src/telemetry/. */
 function WhatIsSent() {
   return (
     <div id="telemetry-sent" className="mt-3 p-3.5 rounded-lg border border-line-2 bg-panel flex flex-col gap-3 text-[12.5px] text-ink-2">

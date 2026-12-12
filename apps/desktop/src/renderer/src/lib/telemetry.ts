@@ -1,7 +1,7 @@
 /**
  * Renderer side of opt-in telemetry (ADR 0011, docs/wiki/pages/telemetry.md). The renderer never
  * talks to the network: it reports to main over `telemetry.track`, and main validates every report
- * against the catalogue (packages/protocol/src/telemetry.ts), applies consent and may drop it.
+ * against the catalogue (packages/protocol/src/telemetry/), applies consent and may drop it.
  *
  * Screen views are always reported (screen id and, for Settings, the section id; never agent ids or
  * paths): with usage analytics off, main sends them as bare pageviews with a per-run id only, so
