@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AgentSpec, AgentSummary, isRpcProvider, providerOf } from './agent.js';
 import { CliInfo, Settings } from './settings.js';
 import { Commands } from './ipc.js';
-import { modelFamilyOf, settingKeysOf, toolCategoryOf, TELEMETRY_PATHS } from './telemetry.js';
+import { modelFamilyOf, settingKeysOf, toolCategoryOf, TELEMETRY_PATHS } from './telemetry/index.js';
 
 /** Agent CLI providers (ADR 0030): new fields default so that data saved before them still parses. */
 
