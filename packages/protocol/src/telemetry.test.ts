@@ -23,8 +23,22 @@ import {
   toolCategoryOf,
   validateTelemetryEvent,
 } from './index.js';
+import { TELEMETRY_EVENT_SECTIONS } from './telemetry/catalogue.js';
 
 describe('telemetry catalogue', () => {
+  it('declares every event name in exactly one section file', () => {
+    // TELEMETRY_EVENTS spreads the sections: a name declared twice would silently overwrite the first.
+    const seen = new Map<string, number>();
+    TELEMETRY_EVENT_SECTIONS.forEach((section, i) => {
+      for (const name of Object.keys(section)) {
+        expect(seen.has(name), `${name} is declared in sections ${seen.get(name)} and ${i}`).toBe(false);
+        seen.set(name, i);
+      }
+    });
+    const total = TELEMETRY_EVENT_SECTIONS.reduce((n, section) => n + Object.keys(section).length, 0);
+    expect(total).toBe(TELEMETRY_EVENT_NAMES.length);
+  });
+
   it('drops unknown event names', () => {
     expect(validateTelemetryEvent('not_an_event', {})).toBeNull();
     expect(validateTelemetryEvent('__proto__', {})).toBeNull();

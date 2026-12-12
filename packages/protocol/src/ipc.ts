@@ -45,7 +45,7 @@ import {
   LspTextEdit,
 } from './lsp.js';
 import { DependencyVersions, DependencyVersionsInput } from './dependencies.js';
-import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry.js';
+import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry/index.js';
 import { BoardFlow, FlowOideVersion, UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
@@ -166,7 +166,7 @@ export const Commands = {
   'app.reportError': cmd(z.object({ screen: z.string().max(60), name: z.string().max(120), message: z.string().max(2000), stack: z.string().max(8000).optional(), componentStack: z.string().max(8000).optional() }), Ok),
   /**
    * Opt-in telemetry (ADR 0011). `track`: the renderer reports a screen view, a renderer catalogue event,
-   * an error or web vitals; main validates it against the catalogue (packages/protocol/src/telemetry.ts),
+   * an error or web vitals; main validates it against the catalogue (packages/protocol/src/telemetry/),
    * applies consent and may drop it. Always answers ok, sent or not.
    */
   'telemetry.track': cmd(TelemetryTrackInput, Ok),
