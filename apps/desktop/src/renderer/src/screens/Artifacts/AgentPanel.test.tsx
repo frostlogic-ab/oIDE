@@ -337,6 +337,77 @@ describe('Starting the artifact agent', () => {
     expect(calls('artifacts.startAgent')[1]).toMatchObject({ id: 'a-loose', text: 'Add a summary', projectId: 'docs' });
     await waitFor(() => expect(within(panel()).queryByRole('combobox', { name: 'Run the agent under' })).toBeNull());
   });
+
+  describe('Attach artifact (other artifacts with the first message)', () => {
+    const box = () => within(panel()).getByLabelText('Message a new agent for this artifact');
+    const pickTwo = async () => {
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Attach artifact' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Attach artifacts' });
+      const options = await within(dialog).findAllByRole('option');
+      // Its own artifact is not offered.
+      expect(options.map((o) => o.textContent)).not.toContainEqual(expect.stringContaining('Pricing page'));
+      fireEvent.click(within(dialog).getByRole('option', { name: /Retry design/ }));
+      fireEvent.click(within(dialog).getByRole('option', { name: /Backlog/ }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Attach 2' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Attach artifacts' })).toBeNull());
+    };
+    const chips = () => within(within(panel()).getByRole('list', { name: 'Attached artifacts' })).getAllByRole('listitem').map((li) => li.textContent);
+
+    beforeEach(() => {
+      arts['a-board'] = { meta: meta('a-board', 'Backlog', 'board', { entry: 'board.json' }), content: '{}' };
+    });
+    afterEach(() => {
+      delete arts['a-board'];
+    });
+
+    it('starts the agent with both picked artifacts as context, the draft keeping them until it starts', async () => {
+      const m = arts['a-site']!.meta;
+      const first = render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+      await pickTwo();
+      expect(chips()).toEqual(['Retry design', 'Backlog']);
+      first.unmount();
+
+      // Back on the panel: the picked artifacts are still there.
+      render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+      expect(chips()).toEqual(['Retry design', 'Backlog']);
+      // No words needed when artifacts are attached.
+      expect((within(panel()).getByRole('button', { name: 'Start the agent' }) as HTMLButtonElement).disabled).toBe(false);
+      startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+      expect(calls('artifacts.startAgent')[0]).toMatchObject({
+        id: 'a-site',
+        text: 'See the attached artifacts.',
+        context: [
+          { kind: 'artifact', id: 'a-doc', title: 'Retry design' },
+          { kind: 'artifact', id: 'a-board', title: 'Backlog' },
+        ],
+      });
+      await within(panel()).findByRole('region', { name: 'Agent transcript' });
+
+      // Started: the chips are gone, also after coming back.
+      cleanup();
+      useAgents.setState({ byId: {}, order: [] });
+      render(<AgentPanel meta={m} version={3} onCollapse={() => undefined} />);
+      expect(within(panel()).queryByRole('list', { name: 'Attached artifacts' })).toBeNull();
+    });
+
+    it('keeps the chips when the start fails, and drops one with its remove button', async () => {
+      render(<AgentPanel meta={arts['a-site']!.meta} version={3} onCollapse={() => undefined} />);
+      await pickTwo();
+      startAgent = () => {
+        throw new Error('[invalid_input] Backlog belongs to another project: attach artifacts of this project only.');
+      };
+      fireEvent.change(box(), { target: { value: 'Build the pricing page' } });
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+      await waitFor(() => expect((box() as HTMLTextAreaElement).disabled).toBe(false));
+      expect(chips()).toEqual(['Retry design', 'Backlog']);
+      expect((box() as HTMLTextAreaElement).value).toBe('Build the pricing page');
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Remove Backlog' }));
+      expect(chips()).toEqual(['Retry design']);
+    });
+  });
 });
 
 describe('Explore variations… (designs, artifacts.md › Variations)', () => {

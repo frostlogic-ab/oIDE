@@ -909,8 +909,9 @@ export const TELEMETRY_EVENTS = {
   }),
   artifacts_attached: def({
     from: 'main',
-    question: 'Do people hand an agent several artifacts in one message, and how many?',
-    props: z.object({ where: z.enum(['message']), count: CountBucket }),
+    question:
+      'Do people hand an agent several artifacts in one message, and how many? `message`: a message to a running agent; `artifact_start`: the first message of an artifact conversation (the Agent panel start composer).',
+    props: z.object({ where: z.enum(['message', 'artifact_start']), count: CountBucket }),
   }),
   sketch_attached: def({
     from: 'renderer',

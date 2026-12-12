@@ -72,6 +72,20 @@ async function boot() {
         const { useArtifactDrafts } = await import('./screens/Artifacts/draftStore');
         useArtifactDrafts.getState().set(artifactId, { baseVersion: 1, baseContent: '', baseline: '', entry: q.get('entry') ?? 'index.html', draft: draftText });
       }
+      // `&attach=<id>,<id>` puts those artifacts in the Agent panel's start composer (Attach artifact);
+      // `&start=<text>` then starts the conversation with them (dev screenshots of the chips and the first message).
+      const attach = q.get('attach');
+      if (attach) {
+        const { setFirstMessageDraft } = await import('./screens/Focus/composerDrafts');
+        const metas = await Promise.all(attach.split(',').map(async (id) => (await mock.invoke('artifacts.get', { id })).meta));
+        const startText = q.get('start');
+        if (startText === null) setFirstMessageDraft(artifactId, { text: '', items: [], sketches: {}, artifacts: metas });
+        else {
+          const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
+          const agent = await mock.invoke('artifacts.startAgent', { id: artifactId, text: startText, context: metas.map((m) => ({ kind: 'artifact' as const, id: m.id, title: m.title })) });
+          useArtifactFeedback.getState().selectConversation(artifactId, agent.id);
+        }
+      }
       // `&view=canvas` (preview, canvas, code) opens a design on that view.
       const view = q.get('view');
       if (view === 'preview' || view === 'canvas' || view === 'code') {
