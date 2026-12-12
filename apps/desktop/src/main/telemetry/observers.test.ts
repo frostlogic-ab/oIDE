@@ -112,6 +112,18 @@ describe('commands', () => {
     expect(events.map((e) => e.props.command)).toEqual(['context', 'other']);
   });
 
+  it('artifact messages: how many artifacts rode on it (bucketed), never ids', () => {
+    const { o, events } = make();
+    o.command('agents.send', { agentId: 'a1', message: { kind: 'artifact', artifactIds: ['art-secret-1', 'art-secret-2'], note: 'Use ACME' } }, { ok: true });
+    o.command('agents.send', { agentId: 'a1', message: { kind: 'artifact', artifactIds: ['art-secret-1'] } }, { ok: true });
+    o.command('agents.send', { agentId: 'a1', message: { kind: 'text', text: 'hello' } }, { ok: true });
+    expect(events).toEqual([
+      { name: 'artifacts_attached', props: { where: 'message', count: '2-5' } },
+      { name: 'artifacts_attached', props: { where: 'message', count: '1' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret|ACME/);
+  });
+
   it('permission answers: decision, tool category and wait, matched by request id', () => {
     const { o, events } = make();
     o.agentEvent(

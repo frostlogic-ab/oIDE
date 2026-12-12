@@ -160,6 +160,8 @@ export class TelemetryObservers {
         else if (message.kind === 'text' || message.kind === 'artifact') {
           const a = attachmentCounts(message.attachments);
           if (a.images + a.files > 0) this.sink.track('attachments_sent', { where: 'message', ...a });
+          // How many artifacts rode on the message: a count only, never ids or titles.
+          if (message.kind === 'artifact') this.sink.track('artifacts_attached', { where: 'message', count: countBucket(message.artifactIds.length) });
         }
         return;
       }
