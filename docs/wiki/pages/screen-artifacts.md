@@ -163,7 +163,34 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   **Export**: Export PNG at the Preview's size, Export PNG at 2×, Export full page PNG, Export PDF, Copy as image,
   Save files to a folder…, of the page the Preview shows (named in the items: "Export bold PNG"); in web mode,
   when the server has a headless Chromium, Download PNG, Download PNG at 2×, Download full page PNG and
-  Download PDF; see Data flow).
+  Download PDF; then, on the desktop only, **Export video…** (below); see Data flow).
+- **Export video…** (last of a design's Export items, desktop only: never in web mode, never for a doc, a
+  whiteboard, a board or a design with no files; never disabled while an image export runs, so a second video can
+  start). It opens `ExportVideoDialog.tsx` (Dialog, 560 px), a fresh form each time, for the page Preview shows
+  (`exportPageOf`, named in the description): **Goal** (textarea, required, 1000-character counter, placeholder
+  "Give a rundown of all the features the app has"), **Length** (15 s / 30 s / 60 s / 90 s, default 30 s),
+  **Format** (16:9 landscape / 9:16 vertical / 1:1 square, default 16:9) and a **Voice-over** switch (off). On, it
+  shows `VoicePicker.tsx`: a radio group of every `VIDEO_VOICES` voice (label, accent · gender; arrow keys, Home
+  and End move the selection, wrapping) with a Play/Stop button per row ("Play a sample of Heart"), then **Pace**
+  (Slower / Normal / Faster = 0.9 / 1 / 1.1) and the hint "A natural voice made on this computer with the
+  open-source Kokoro model. The first export downloads the voice model (about 90 MB)." (the `q8` weights,
+  [video-voices](video-voices.md)). Play plays the bundled `assets/voice-samples/<id>.ogg` (`import.meta.glob`,
+  so it works offline under `media-src 'self'`); one sample at a time, another Play or Stop stops it, and closing
+  the dialog stops it. The last voice and pace are kept in localStorage (`videoVoicePrefs.ts`,
+  `oide.design.videoVoice`) and preselected next time; the switch is not remembered. A note says an agent on the
+  Wall writes a Remotion project and renders it on this computer, that replies make new takes, to archive it when
+  done, that it installs Remotion with npm and may ask for permissions, and that Remotion's licence applies.
+  **Make video** (off until the goal has text) hands `{ goal, durationSec, voice: null | { id, speed }, aspect,
+  page? }` to the Viewer: with unsaved edits it first asks "Export without your unsaved changes?" (Cancel keeps the
+  form, **Export vN**, **Save and export**), then `exportVideo` (`exportDesign.ts`) sends `artifacts.exportVideo`.
+  The dialog shows "Starting…" while main's folder dialog is up and closes once the agent started (a closed folder
+  dialog leaves it open, saying nothing); the toast "Video of <title> started on the Wall" has **Open** (the
+  agent's Focus). The design stays open. See [video-export](video-export.md).
+- **Take toasts** (app-wide, `connectVideoTakeToasts` in `boot.ts`): when an agent summary's `videoExport.takes`
+  grows, "Take 2 of <title> saved" with **Show in folder** (`artifacts.revealExport` with that take's path) and
+  **Open** (the agent's Focus); when `lastFailure` changes, a sticky error toast "The video of <title> failed:
+  <reason>" with **Open** (the next take retires it). Takes already saved when the agents list loads are not
+  toasted.
 - **Move to repository…** / **Move to Personal…** (More actions of the Viewer and the BoardViewer, after
   Rename; `move.ts`): one item, worded by where the artifact lives now. Not offered on a linked artifact
   with no files yet (version 0, retrieval not done); disabled, with the reason as its tooltip, while it is
@@ -1532,6 +1559,13 @@ repository… / Move to Personal…" (the menu wording by location, the header f
 Commit, disabled with the reason while an agent works, not offered while a link is retrieved, a board
 moved from its own More actions keeping its cards).
 
+Export video: `ExportVideoDialog.test.tsx` (Make video off until a goal; the exact options with the defaults and
+with a voice, pace and page; voice and pace remembered; closing stops a sample), `VoicePicker.test.tsx` (every
+voice has a sample and a row; one sample at a time; arrow keys; Pace), `exportDesign.test.ts` (the item, the
+started toast's Open, take and failure toasts) and `Editors.test.tsx` › "Export video… opens its dialog…", "Make
+video with unsaved edits asks first…", "no Export video… for a whiteboard, a design with no files, or in web
+mode"; `Board.test.tsx` › "a board offers no export". Checked 2026-12-12 in Chromium on the dev renderer: all ten
+samples play with no CSP error and no request off the app's origin.
 Export: `Editors.test.tsx` › "a design exports from More actions" (the six items in order with the size
 hint, each sends `artifacts.export` with the Preview's size, 2× with `scale`, `fullPage` for the PDF, the
 Exporting… toast at once, the done toast's Show in folder, the failure toast), "names unsaved edits before an
