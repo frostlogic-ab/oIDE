@@ -1205,6 +1205,8 @@ export class ArtifactStore {
    * still listed, or whose folder is still there (a versions.json that could not be read), passes.
    */
   private async checkKept(meta: ArtifactMeta, version: number): Promise<void> {
+    // A version past the current one never existed: each caller keeps its own error for it.
+    if (version > meta.version) return;
     if ((await this.storedVersions(meta.id)).some((v) => v.version === version)) return;
     const snap = await resolveInside(this.dirOf(meta.id), [VERSIONS_DIR, String(version)], { reservedTop: VERSIONS_DIR }).catch(() => undefined);
     if (snap && (await lstat(snap).catch(() => undefined))?.isDirectory()) return;

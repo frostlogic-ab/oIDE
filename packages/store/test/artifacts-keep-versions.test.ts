@@ -120,6 +120,10 @@ describe('ArtifactStore: every artifact keeps its newest N versions (ADR 0051)',
     await expect(store.restore(meta.id, 6)).rejects.toThrow('A design has no v6.');
     await expect(store.files(meta.id, 6)).rejects.toThrow('Bad version');
     await expect(store.readFile(meta.id, 'index.html', 6)).rejects.toThrow('Bad version');
+    // readVersion's own error for it is the missing file, never "no longer kept".
+    const above = await store.readVersion(meta.id, 6).catch((x: unknown) => x);
+    expect(above).not.toBeInstanceOf(ArtifactError);
+    expect(above).toMatchObject({ code: 'ENOENT' });
     // A kept version still reads.
     expect((await store.files(meta.id, 3)).map((f) => f.path)).toEqual(['index.html']);
     expect((await store.readFile(meta.id, 'index.html', 3)).data).toContain('v3');
