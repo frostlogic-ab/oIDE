@@ -103,13 +103,15 @@ export type VideoExportTake = z.infer<typeof VideoExportTake>;
 
 /**
  * A video export session, on `AgentSummary.videoExport` (set only for a video-export agent, persisted with it).
- * `folder` is the session's own output folder once the first take is saved; `lastFailure` the last finish with
- * `ok: false` (the session stays open for the user's reply).
+ * `picked` is the folder the user chose in the native dialog (set by main when the session starts, so takes go there
+ * after a restart too); `folder` is the session's own output folder inside it once the first take is saved;
+ * `lastFailure` the last finish with `ok: false` (the session stays open for the user's reply).
  */
 export const VideoExportState = z.object({
   artifactId: Id,
   artifactTitle: z.string().max(VIDEO_EXPORT_LIMITS.title),
   options: VideoExportOptions,
+  picked: z.string().min(1).max(4096).optional(),
   folder: z.string().min(1).max(4096).optional(),
   takes: z.array(VideoExportTake).max(VIDEO_EXPORT_LIMITS.takes).default([]),
   lastFailure: z.object({ reason: z.string().max(VIDEO_EXPORT_LIMITS.reason), at: z.number() }).optional(),

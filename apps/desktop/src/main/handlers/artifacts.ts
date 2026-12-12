@@ -315,20 +315,24 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     );
   });
 
-  // The export's done toast › Show in folder: only a file or folder an export of this session wrote
-  // (never an arbitrary path from the renderer; shell.revealPath keeps to the known roots).
+  // The export's done toast › Show in folder: only a file or folder an export of this session wrote, or a take
+  // recorded on a video export agent still on the Wall (its take toast, after a restart too). Never an arbitrary
+  // path from the renderer; shell.revealPath keeps to the known roots.
   router.register('artifacts.revealExport', ({ path }) => {
     const reveal = s.platform.revealPath;
     if (!reveal) throw new IpcError('Showing a file in its folder needs the desktop app.', 'unavailable');
-    if (!isAbsolute(path) || !exported.has(pathKey(resolve(path)))) throw new IpcError('Only a file oIDE exported can be shown in its folder.', 'forbidden_path');
+    const key = isAbsolute(path) ? pathKey(resolve(path)) : undefined;
+    const known = key !== undefined && (exported.has(key) || s.videoExport.isTakePath(path, (a, b) => pathKey(resolve(a)) === pathKey(resolve(b))));
+    if (!known) throw new IpcError('Only a file oIDE exported can be shown in its folder.', 'forbidden_path');
     reveal(resolve(path));
     return { ok: true as const };
   });
 
-  // Export video… (ADR 0052): the contract is in place; the video export service that starts the agent is not
-  // built yet, so the command answers `unavailable` (as it always will in web mode).
-  router.register('artifacts.exportVideo', () => {
-    throw new IpcError('Exporting a design as a video is not available yet.', 'unavailable');
+  // Export video… (ADR 0052, services/artifact-video-export.ts): the folder dialog, then a video export agent on
+  // the Wall. Desktop only: there is no folder dialog of this computer in web mode.
+  router.register('artifacts.exportVideo', ({ id, options }) => {
+    if (s.platform.web) throw new IpcError('Exporting a design as a video needs the desktop app.', 'unavailable');
+    return wrap(s.videoExport.start(id, options));
   });
 
   // ------------------------------------------------------------ multi-file artifacts (ADR 0014)

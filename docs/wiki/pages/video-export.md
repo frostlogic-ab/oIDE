@@ -10,9 +10,10 @@ user archives it; the user replies there with changes and gets a new take each t
 Status (2026-12-12): the contract is in `@oide/protocol` (this page). The Export video… dialog, its voice picker
 and the take toasts are in the renderer ([screen-artifacts](screen-artifacts.md)). The agent's role is in place:
 `AgentSpec.purpose: 'video-export'`, its contract (`videoExportContract`), its read-only MCP gating and
-`video_export_finish` ([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). The main service
-(which spawns it and implements `videoExport.finish`) and the Wall tile are later cards; until the service lands,
-`artifacts.exportVideo` answers `unavailable` and `video_export_finish` is not offered.
+`video_export_finish` ([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). Main's
+`ArtifactVideoExportService` asks for the folder, stages the scratch folder, spawns the agent and saves every take
+([artifacts › Export video…](artifacts.md#export)); `artifacts.exportVideo`
+answers `unavailable` only in web mode. The Wall tile is a later card.
 
 ## The contract (`packages/protocol/src/video-export.ts`)
 
@@ -26,8 +27,9 @@ and the take toasts are in the renderer ([screen-artifacts](screen-artifacts.md)
   at most 500 MB per MP4, 500 files per take folder, 50 takes per session, a 200-character note and a 500-character
   failure reason.
 - **`VideoExportState`** on `AgentSummary.videoExport`, set only for a video-export agent and persisted with it:
-  `{ artifactId, artifactTitle, options, folder?, takes: [{ n, path, at, note? }], lastFailure?: { reason, at } }`.
-  `folder` is the session's own output folder once the first take is saved.
+  `{ artifactId, artifactTitle, options, picked?, folder?, takes: [{ n, path, at, note? }], lastFailure?: { reason, at } }`.
+  `picked` is the folder the user chose in the dialog; `folder` the session's own output folder inside it once the
+  first take is saved.
 - **`VideoExportFinish`**: the input of `video_export_finish` (`VIDEO_EXPORT_FINISH_TOOL`; the MCP tool adds the
   artifact id): `{ ok, reason?, note? }`, `note` one line on what changed in this take.
 - **`artifacts.exportVideo { id, options }`** (IPC, strict, no path) → `{ status: 'started', agentId }` or
