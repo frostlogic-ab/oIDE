@@ -49,6 +49,7 @@ import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { toast, useUi } from '../../stores/ui';
+import { useSettings } from '../../stores/settings';
 import { ExtensionArtifactView } from '../../extensions/ExtensionArtifactView';
 import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
@@ -98,11 +99,15 @@ import {
   promoteReads,
   restorableSide,
   stepCompareSides,
+  goneCompareSides,
+  isNotKeptMessage,
+  notKeptMessage,
   variantPins,
   validateContent,
   variantsOf,
   versionLabel,
   versionShortLabel,
+  versionsKeptFor,
   whiteboardBrief,
   type DesignVariant,
   type FeedbackPin,
@@ -1890,16 +1895,25 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
 
   const textOf = (s: CompareSide): string | undefined =>
     s === 'draft' ? (draft ?? undefined) : s === latest ? detail.content : texts[String(s)];
+  // A side naming a version that is no longer kept (artifacts keep their newest N, ADR 0051; a compare
+  // opened from an older link): never asked for, the pane says so instead.
+  const keptCount = versionsKeptFor(meta.kind, useSettings((s) => s.settings?.artifacts?.keepVersions));
+  const gone = goneCompareSides(sidesShown, versions, latest);
 
   useEffect(() => {
     let live = true;
     setFailed(null);
     for (const s of [sidesShown.from, sidesShown.to]) {
-      if (s === 'draft' || s === latest || texts[String(s)] !== undefined) continue;
+      if (s === 'draft' || s === latest || texts[String(s)] !== undefined || gone.includes(s)) continue;
       oide
         .invoke('artifacts.readVersion', { id: meta.id, version: s })
         .then(({ content }) => live && setTexts((t) => ({ ...t, [String(s)]: content })))
-        .catch((err) => live && setFailed(`Couldn't load v${s}: ${ipcErrorMessage(err)}`));
+        .catch((err) => {
+          if (!live) return;
+          // Pruned since the list was read: the store's own "no longer kept" words, not an error.
+          const msg = ipcErrorMessage(err);
+          setFailed(isNotKeptMessage(msg) ? msg : `Couldn't load v${s}: ${msg}`);
+        });
     }
     return () => {
       live = false;
@@ -1956,7 +1970,9 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
 
   const options = [
     ...(draft !== null && !isVisual ? [{ value: 'draft', label: 'Your unsaved changes' }] : []),
+    // Only kept versions are offered; a side on a gone one shows it, not pickable, so the select tells the truth.
     ...versions.map((v) => ({ value: String(v.version), label: versionLabel(v, agentTitle) })),
+    ...gone.map((n) => ({ value: String(n), label: `v${n} · no longer kept`, disabled: true })),
   ];
   const parse = (v: string): CompareSide => (v === 'draft' ? 'draft' : Number(v));
   const name = (s: CompareSide) => (s === 'draft' ? 'your changes' : `v${s}`);
@@ -1964,7 +1980,8 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
     const v = versions.find((x) => x.version === n);
     return v ? versionShortLabel(v, agentTitle) : `v${n}`;
   };
-  const restorable = restorableSide(sidesShown, latest);
+  const past = restorableSide(sidesShown, latest);
+  const restorable = past !== undefined && !gone.includes(past) ? past : undefined;
   const setCodeLayout = (l: CodeLayout) => {
     if (l === codeLayout) return;
     onCodeLayout(l);
@@ -2030,7 +2047,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
           )}
         </span>
       </div>
-      {!isVisual && !same && !identical && (
+      {!isVisual && !same && !identical && !gone.length && (
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl
             label="Diff layout"
@@ -2060,6 +2077,12 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
         <Notice>
           Same version on both sides. Pick another version, use ‹ › to step both, or <Kbd>X</Kbd> to swap.
         </Notice>
+      ) : gone.length ? (
+        <Notice>
+          {notKeptMessage(gone[0]!, keptCount)} Pick a kept version in From and To.
+        </Notice>
+      ) : failed && isNotKeptMessage(failed) ? (
+        <Notice>{failed} Pick a kept version in From and To.</Notice>
       ) : isVisual && sidesShown.from !== 'draft' && sidesShown.to !== 'draft' ? (
         <VisualCompare
           artifactId={meta.id}
