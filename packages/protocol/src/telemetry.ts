@@ -1452,7 +1452,7 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it), and how often is a design planned again while it is already on cards, and do people then plan only what's not covered (`covered`: none, missing or all)?",
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header, agent_panel, or design: a design's Plan the build…), how many screenshots do they paste or attach to the goal, how often does planning start alongside the board's live conversations (`alongside`: how many were live), and when a design is planned again, how many of its files changed since it was last planned (`design_changes`), and does Plan the build's Changes since guess the right starting version (`design_since`: the default kept and the rule that gave it, or what the person picked instead; `none` without it), and how often is a design planned again while it is already on cards, and do people then plan only what's not covered (`covered`: none, missing or all), and do people pick another model for the planner than the project's default (`model`: `default`, or the family picked)?",
     props: z.object({
       context: CountBucket,
       source: BoardPlanSource,
@@ -1461,6 +1461,7 @@ export const TELEMETRY_EVENTS = {
       design_changes: CountBucket,
       design_since: z.union([BoardPlanDesignSince, z.literal('none')]),
       covered: z.enum(['none', 'missing', 'all']),
+      model: z.union([z.literal('default'), ModelFamilyValue]),
     }),
   }),
   card_proposed: def({
