@@ -1257,8 +1257,9 @@ export const AgentVerification = z.object({
     })
     .optional(),
   /**
-   * While `fixing` checks: the worktree fingerprint the failures were sent on and which checks they were,
-   * so an answer with no change is known as one after a restart too (the checks do not run again).
+   * While `fixing` checks, and on the `checking` the agent's answer starts until its pass runs: the worktree
+   * fingerprint the failures were sent on and which checks they were, so an answer with no change is known as
+   * one after a restart too (the checks do not run again).
    */
   sent: z
     .object({
