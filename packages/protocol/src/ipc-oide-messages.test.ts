@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UserMessage } from './agent.js';
+import { MESSAGE_ARTIFACT_LIMIT, UserMessage } from './agent.js';
 import { Commands } from './ipc.js';
 
 /** Messages oIDE writes itself ("Sent by oIDE") can never come from the renderer. */
@@ -42,5 +42,39 @@ describe('agents.send refuses oIDE-only message kinds', () => {
 
   it('accepts a plain text message', () => {
     expect(send({ kind: 'text', text: 'hello' }).success).toBe(true);
+  });
+});
+
+describe('agents.send carries several artifacts on one artifact message', () => {
+  const send = (message: unknown) => Commands['agents.send'].input.safeParse({ agentId: 'agt-1', message });
+
+  it('accepts artifactIds, in the order picked', () => {
+    const r = send({ kind: 'artifact', artifactIds: ['a', 'b'], note: 'Use both' });
+    expect(r.success).toBe(true);
+    expect(r.data?.message).toEqual({ kind: 'artifact', artifactIds: ['a', 'b'], note: 'Use both' });
+  });
+
+  it('still accepts the old single artifactId and normalises it to artifactIds', () => {
+    const r = send({ kind: 'artifact', artifactId: 'a' });
+    expect(r.success).toBe(true);
+    expect(r.data?.message).toEqual({ kind: 'artifact', artifactIds: ['a'] });
+  });
+
+  it(`accepts ${MESSAGE_ARTIFACT_LIMIT} ids and refuses more`, () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `art-${i}`);
+    expect(send({ kind: 'artifact', artifactIds: ids(MESSAGE_ARTIFACT_LIMIT) }).success).toBe(true);
+    expect(send({ kind: 'artifact', artifactIds: ids(MESSAGE_ARTIFACT_LIMIT + 1) }).success).toBe(false);
+    expect(MESSAGE_ARTIFACT_LIMIT).toBe(10);
+  });
+
+  it('refuses an empty list, duplicate ids, both fields, or neither', () => {
+    expect(send({ kind: 'artifact', artifactIds: [] }).success).toBe(false);
+    expect(send({ kind: 'artifact', artifactIds: ['a', 'b', 'a'] }).success).toBe(false);
+    expect(send({ kind: 'artifact', artifactIds: ['a'], artifactId: 'a' }).success).toBe(false);
+    expect(send({ kind: 'artifact', note: 'nothing attached' }).success).toBe(false);
+  });
+
+  it('parses a stored message with the old field the same way (UserMessage itself)', () => {
+    expect(UserMessage.parse({ kind: 'artifact', artifactId: 'a', note: 'n' })).toEqual({ kind: 'artifact', artifactIds: ['a'], note: 'n' });
   });
 });

@@ -131,8 +131,10 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver, tool:
     case 'plan-feedback':
       return textMessage(planFeedbackText(msg));
     case 'artifact': {
-      const ref = resolve?.(msg.artifactId) ?? { id: msg.artifactId };
-      const parts = [`Use this ${describeArtifact(ref, tool)}`];
+      // One artifact keeps the single sentence; several get one line each, in the order picked.
+      const refs = msg.artifactIds.map((id) => resolve?.(id) ?? { id });
+      const parts =
+        refs.length === 1 ? [`Use this ${describeArtifact(refs[0]!, tool)}`] : [['Use these oIDE artifacts:', ...refs.map((r) => `- ${describeArtifact(r, tool)}`)].join('\n')];
       if (msg.note) parts.push(msg.note);
       return textMessage(parts.join('\n\n'), msg.attachments);
     }

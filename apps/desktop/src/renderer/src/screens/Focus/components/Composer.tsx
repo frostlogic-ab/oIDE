@@ -118,7 +118,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
 
   const send = async () => {
     if (sending || disabled || atts.busy) return;
-    const intent = composeMessage({ text, artifactId: artifact?.id, subagentName, commands, attachments: atts.attachments });
+    const intent = composeMessage({ text, artifactIds: artifact ? [artifact.id] : undefined, subagentName, commands, attachments: atts.attachments });
     if (intent.kind === 'none') return;
     if (intent.kind === 'compact') {
       setText('');
