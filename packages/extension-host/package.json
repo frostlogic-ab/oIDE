@@ -17,7 +17,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@oide/extension-api": "workspace:*",
     "@oide/protocol": "workspace:*",
-    "tar": "^7.5.23",
+    "tar": "^8.1.5",
     "zod": "^4.6.7"
   }
 }
