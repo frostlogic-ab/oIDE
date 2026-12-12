@@ -309,13 +309,18 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     the lead of the project's or the default focus preset, family aliases resolved through Settings ›
     Models › Model versions; a custom-model preset falls back to Opus); a composer ("What should
     change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file / **Sketch**, see
-    [Sketch](#sketch) below). Sending starts the
+    [Sketch](#sketch) below, and **Attach artifact**: an icon button that opens the shared
+    `ArtifactPicker` over the project's artifacts, this one and those already picked left out, at most 10).
+    Each picked artifact is a removable chip in the tray above the textarea; with chips the text may be
+    empty ("See the attached artifacts." is sent). They go as `artifacts.startAgent`'s `context`, so the
+    agent's first message lists them with how to read them. A loose artifact (no project) shows no
+    Attach artifact. Sending starts the
     agent. `needs_project` shows "Run the agent under" (a project select) with Start and Cancel,
     inline; `busy` (the artifact has 3 live conversations, or is being retrieved) reloads the agents
     list and toasts main's reason with "Your message is still here." A started conversation is selected.
-    What is typed before sending (text, attachments and their sketch scenes) is kept per artifact in memory
-    (`composerDrafts.ts` › `FirstMessageDraft`): switching artifact or screen and coming back restores it;
-    starting the agent keeps only what was not sent.
+    What is typed before sending (text, attachments and their sketch scenes, attached artifacts) is kept per
+    artifact in memory (`composerDrafts.ts` › `FirstMessageDraft`): switching artifact or screen and coming
+    back restores it; starting the agent keeps only what was not sent (a failed start keeps it all).
   - *Conversation switcher* (a row under the header while the artifact has live conversations; up to 3 at
     once, [artifacts](artifacts.md#several-conversations-at-once)): an ARIA tablist of the live ones,
     oldest at the left, each with its title and status dot, and the needs-you mark ("!") on one that waits
@@ -340,7 +345,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
     (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
     pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
-    `/compact` asks first; Shift+Tab cycles the mode). The panel is a size container, so the
+    its picker ticks several artifacts for one message and never lists the conversation's own
+    artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;
+    Shift+Tab cycles the mode). The panel is a size container, so the
     permission prompt stacks its buttons as it does in a narrow Focus.
 - **Design check** (`DesignCheck.tsx`, Preview of a design): **Check** (checklist icon and text) on
   the pane's toolbar, before the Select | Comment tools, asks the frame to run the design checks at its current width

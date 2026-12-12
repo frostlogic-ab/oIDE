@@ -273,14 +273,20 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   `update`). The agent runs in the artifact's own project, else `projectId`, else error code
   `needs_project`; `busy` while retrieving; `invalid_input` (`needs_link`) without a claude.ai or Figma
   link. Also fixes old `brokenImport` artifacts.
-- `startAgent { id, projectId?, text, attachments?, mode?, model? } → AgentSummary` (ADR 0017,
+- `startAgent { id, projectId?, text, attachments?, context?, mode?, model? } → AgentSummary` (ADR 0017,
   `services/artifact-agent.ts`): the artifact's agent, with `text` as its first message. It runs under
   the artifact's own project, else `projectId`, else `needs_project`. It starts alongside the artifact's
   live conversations; `busy` when there are already `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3, protocol) of them
   (main's message names the cap and one to end) or the artifact is being retrieved. Mode and strategy default to what Spawn uses for the project. Its
   title is the first line of `text`, at most 60 characters ("Add a Shipped column…",
   `artifactAgentTitle`), so the artifact's conversations tell apart in its History; "Edit <title>" when
-  the message has no words.
+  the message has no words. `context`: other artifacts the first message hands the agent (artifact chips
+  only, at most `MESSAGE_ARTIFACT_LIMIT` = 10; file and URL chips are refused by the schema and by main).
+  Main looks each up in the store (the title from there, never the renderer's), drops the conversation's
+  own artifact and repeats, and refuses with `invalid_input` an artifact of another project or a repo
+  artifact of an untrusted project (the same rule as `mcpArtifacts` `visible`, SEC-26). They go as the
+  spawn's `context`, so the first message ends with agent-core's "Context for this task" lines
+  (`describeContext`: `artifacts_read` for an artifact, `board_read` for a board).
 - `cancelRetrieval { id }` (`conflict` when none runs), `files { id, version? }`, `readFile { id, path,
   version? }`, `writeFiles { id, files, deletes, entry?, note?, baseVersion? }`.
 - `importFiles { filePaths | folderPath, entry?, url?, title?, kind?, projectId?, location }`: every path

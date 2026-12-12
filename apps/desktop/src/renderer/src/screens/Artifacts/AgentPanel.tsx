@@ -42,6 +42,7 @@ import {
   boardPlanColumn,
   ARTIFACT_PIN_LIMITS,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  MESSAGE_ARTIFACT_LIMIT,
   CODEX_DEFAULT_MODEL,
   type AgentProvider,
   type AgentSummary,
@@ -58,6 +59,7 @@ import {
 import {
   Button,
   Checkbox,
+  Chip,
   ContextRingButton,
   IconButton,
   Icon,
@@ -73,6 +75,7 @@ import {
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { MODEL_HINT, ModelPickers, SELECT } from '../../components/ModelPickers';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../components/Attachments';
+import { ArtifactPicker } from '../../components/ArtifactPicker';
 import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { plural } from '../../lib/format';
@@ -1278,7 +1281,16 @@ function StartAgent({
   const [askProject, setAskProject] = useState<{ text: string; pins: string[]; hasText: boolean } | null>(null);
   const [projectId, setProjectId] = useState('');
   const atts = useAttachments({ disabled: busy !== null, ...(kept ? { initial: kept } : {}) });
-  useEffect(() => setFirstMessageDraft(meta.id, { text, items: atts.items, sketches: atts.sketches }), [meta.id, text, atts.items, atts.sketches]);
+  // Attach artifact: other artifacts of the project, handed to the agent with the first message (`context`).
+  const [artifacts, setArtifacts] = useState<readonly ArtifactMeta[]>(() => kept?.artifacts ?? []);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerId = useId();
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
+  const excludeIds = useMemo(() => [meta.id, ...artifacts.map((a) => a.id)], [meta.id, artifacts]);
+  useEffect(
+    () => setFirstMessageDraft(meta.id, { text, items: atts.items, sketches: atts.sketches, artifacts }),
+    [meta.id, text, atts.items, atts.sketches, artifacts],
+  );
   const inputId = useId();
   const hintId = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -1324,6 +1336,7 @@ function StartAgent({
     setBusy(pinIds.length ? 'feedback' : 'text');
     try {
       const attachments = pinIds.length === 0 && atts.attachments.length ? { attachments: [...atts.attachments] } : {};
+      const context = pinIds.length === 0 && artifacts.length ? artifacts.map((a) => ({ kind: 'artifact' as const, id: a.id, title: a.title })) : [];
       const summary = await oide.invoke('artifacts.startAgent', {
         id: meta.id,
         text: body,
@@ -1332,6 +1345,7 @@ function StartAgent({
         ...(provider !== 'claude' ? { provider } : {}),
         ...(runUnder ? { projectId: runUnder } : {}),
         ...attachments,
+        ...(context.length ? { context } : {}),
       });
       // Show it at once (selected); the agents.summary event brings the same summary.
       useAgents.getState().applySummary(summary);
@@ -1339,12 +1353,14 @@ function StartAgent({
       if (pinIds.length) useArtifactFeedback.getState().markSent(meta.id, pinIds, { version, agentId: summary.id });
       if (hasText) setText('');
       if (attachments.attachments) atts.clear();
+      if (context.length) setArtifacts([]);
       // The panel switches to the new conversation at once (this view unmounts before its effects run):
       // keep only what was not sent.
       setFirstMessageDraft(meta.id, {
         text: hasText ? '' : text,
         items: attachments.attachments ? [] : atts.items,
         sketches: attachments.attachments ? {} : atts.sketches,
+        artifacts: context.length ? [] : artifacts,
       });
       setAskProject(null);
       trackArtifactAgentMessage(meta.kind, pinIds.length, hasText);
@@ -1362,14 +1378,25 @@ function StartAgent({
     }
   };
 
-  const sendText = () => void start(text.trim() || (atts.attachments.length ? 'See the attached files.' : ''), [], text.trim() !== '');
+  const sendText = () => {
+    const files = atts.attachments.length > 0;
+    const others = artifacts.length > 0;
+    const empty = files && others ? 'See the attached files and artifacts.' : files ? 'See the attached files.' : others ? 'See the attached artifacts.' : '';
+    void start(text.trim() || empty, [], text.trim() !== '');
+  };
   const sendFeedback = () => {
     const typed = text.trim();
     const { checked, text: body } = message(typed);
     if (!checked.length) return;
     void start(body, checked.map((p) => p.id), typed !== '');
   };
-  const canSend = busy === null && !atts.busy && (text.trim() !== '' || atts.items.length > 0);
+  const canSend = busy === null && !atts.busy && (text.trim() !== '' || atts.items.length > 0 || artifacts.length > 0);
+  // A loose artifact has no project to list artifacts from until the agent's project is picked.
+  const pickFrom = meta.projectId;
+  const closePicker = (restoreFocus: boolean) => {
+    setPickerOpen(false);
+    if (restoreFocus) pickerTrigger.current?.focus();
+  };
   const exploreVariations = () => {
     const { text: next, select } = variationsPrompt(meta.entry, text);
     setText(next);
@@ -1462,8 +1489,35 @@ function StartAgent({
         <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={sendFeedback} sending={busy === 'feedback'} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} disabled={busy !== null} />}
         <div className="relative" {...atts.dropProps}>
+          {pickerOpen && pickFrom && (
+            <ArtifactPicker
+              id={pickerId}
+              projectId={pickFrom}
+              triggerRef={pickerTrigger}
+              exclude={excludeIds}
+              max={MESSAGE_ARTIFACT_LIMIT - artifacts.length}
+              onPick={(list) => {
+                setArtifacts((prev) => [...prev, ...list.filter((a) => a.id !== meta.id && !prev.some((p) => p.id === a.id))]);
+                setPickerOpen(false);
+                ref.current?.focus();
+              }}
+              onClose={closePicker}
+            />
+          )}
           <div className={cn('flex flex-col gap-2 py-2 pr-2 pl-3 border bg-card rounded-xl', atts.dragging ? 'border-accent' : 'border-line-3')}>
             <AttachmentTray state={atts} className="pr-1.5" />
+            {artifacts.length > 0 && (
+              // The chips wrap; past two lines the row scrolls.
+              <ul aria-label="Attached artifacts" className="flex flex-wrap gap-1.5 max-h-[58px] overflow-y-auto pr-1.5 m-0 p-0 list-none">
+                {artifacts.map((a) => (
+                  <li key={a.id} className="max-w-full min-w-0">
+                    <Chip icon="artifacts" onRemove={() => setArtifacts((prev) => prev.filter((p) => p.id !== a.id))} removeLabel={`Remove ${a.title}`} className="max-w-full">
+                      <span className="truncate max-w-[220px]">{a.title}</span>
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="flex items-center gap-2">
               <label htmlFor={inputId} className="sr-only">
                 Message a new agent for this artifact
@@ -1487,6 +1541,22 @@ function StartAgent({
               />
               <AttachFileButton state={atts} disabled={busy !== null} />
               <SketchButton state={atts} surface="agent_panel" disabled={busy !== null} />
+              {pickFrom && (
+                <button
+                  ref={pickerTrigger}
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={pickerOpen}
+                  aria-controls={pickerOpen ? pickerId : undefined}
+                  aria-label="Attach artifact"
+                  title="Attach artifact"
+                  disabled={busy !== null || artifacts.length >= MESSAGE_ARTIFACT_LIMIT}
+                  onClick={() => setPickerOpen((o) => !o)}
+                  className="w-[30px] h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 flex items-center justify-center hover:bg-raised disabled:opacity-50"
+                >
+                  <Icon name="artifacts" size={14} />
+                </button>
+              )}
               <button
                 type="button"
                 aria-label={busy === 'text' ? 'Starting the agent' : 'Start the agent'}

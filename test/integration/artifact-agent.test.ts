@@ -232,4 +232,37 @@ describe('artifact agent (main services, fake-claude)', () => {
     const a = await h.call('artifacts.startAgent', { id: art.id, text: 'Tidy it up.', projectId: p.id });
     expect(a).toMatchObject({ artifactId: art.id, projectId: p.id });
   }, 60_000);
+
+  it('hands other artifacts of the project to the first message (context): a doc and a board, with how to read them', async () => {
+    const h = await harness();
+    const p = await project(h);
+    const other = await project(h);
+    const design = await h.call('artifacts.create', { title: 'Pricing page', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Pricing</h1>' });
+    const doc = await h.call('artifacts.create', { title: 'Pricing brief', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Brief' });
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    const theirs = await h.call('artifacts.create', { title: 'Their spec', kind: 'doc', projectId: other.id, location: 'app-data', content: '# Spec' });
+
+    expect(await h.fails('artifacts.startAgent', { id: design.id, text: 'Build it.', context: [{ kind: 'artifact', id: theirs.id, title: 'Their spec' }] })).toBe('invalid_input');
+    expect(await h.fails('artifacts.startAgent', { id: design.id, text: 'Build it.', context: [{ kind: 'url', url: 'https://example.com' }] })).toBe('invalid_input');
+
+    const a = await h.call('artifacts.startAgent', {
+      id: design.id,
+      text: 'Build the page from the brief.',
+      context: [
+        { kind: 'artifact', id: doc.id, title: 'A title from the renderer' },
+        { kind: 'artifact', id: design.id, title: 'Pricing page' },
+        { kind: 'artifact', id: board.id, title: 'Backlog' },
+      ],
+    });
+    const events = await waitFor(async () => {
+      const e = await h.call('agents.events', { agentId: a.id, limit: 500 });
+      return e.some((x) => x.type === 'user-text') && e;
+    }, 'first message');
+    const first = events.find((e) => e.type === 'user-text') as { text: string };
+    expect(first.text).toMatch(/^Build the page from the brief\.\n\nContext for this task:\n/);
+    expect(first.text).toContain(`oIDE artifact "Pricing brief" (id ${doc.id}): read it with the mcp__oide__artifacts_read tool`);
+    expect(first.text).toContain(`oIDE kanban board "Backlog" (id ${board.id}): read it with the mcp__oide__board_read tool`);
+    expect(first.text).not.toContain('A title from the renderer');
+    expect(first.text.match(/- oIDE /g)).toHaveLength(2);
+  }, 60_000);
 });

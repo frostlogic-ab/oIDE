@@ -133,4 +133,29 @@ describe('mock artifacts: retrieval and files', () => {
     await expect(call('artifacts.startAgent', { id: loose.id, text: 'Hi' })).rejects.toThrow(/\[needs_project\]/);
     await expect(call('artifacts.startAgent', { id: loose.id, text: 'Hi', projectId: 'docs-site' })).resolves.toMatchObject({ projectId: 'docs-site' });
   });
+
+  it('starts an artifact agent with other artifacts of its project in the first message, as main', async () => {
+    const events: Array<{ type: string; text?: string }> = [];
+    const handlers = libraryHandlers({
+      emit: () => {},
+      getSettings: () => settings,
+      setSettings: () => {},
+      putAgent: (a) => agents.set(a.id, a),
+      getAgent: (id) => agents.get(id),
+      addEvents: (_id, list) => events.push(...(list as typeof events)),
+    }) as Record<string, (i: unknown) => unknown>;
+    const start = async (context: unknown[]) => handlers['artifacts.startAgent']!(Commands['artifacts.startAgent'].input.parse({ id: 'art-main-v2', text: 'Build it', context }));
+    await start([
+      { kind: 'artifact', id: 'art-manifest-rfc', title: 'From the renderer' },
+      { kind: 'artifact', id: 'art-main-v2', title: 'Itself' },
+      { kind: 'artifact', id: 'art-backlog', title: 'Backlog' },
+    ]);
+    const first = events.find((e) => e.type === 'user-text')!.text!;
+    expect(first).toMatch(/^Build it\n\nContext for this task:\n/);
+    expect(first).toContain('oIDE artifact "Extension manifest RFC" (id art-manifest-rfc): read it with the mcp__oide__artifacts_read tool');
+    expect(first).toContain('oIDE kanban board "Product Backlog" (id art-backlog): read it with the mcp__oide__board_read tool');
+    expect(first).not.toContain('Itself');
+    // Another project's artifact is refused.
+    await expect(start([{ kind: 'artifact', id: 'art-webhook', title: 'Webhook retry design' }])).rejects.toThrow(/\[invalid_input\].*another project/);
+  });
 });

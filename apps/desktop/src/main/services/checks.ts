@@ -248,8 +248,11 @@ export interface GateBatcher {
   fastFirst?(projectId: string, agentId: string, checkIds: readonly string[]): string[] | undefined;
   /** Check these runs together, in the slot ChecksService holds for it. `onRow`: a check's row, for every member. */
   run(projectId: string, members: readonly GateBatchMemberIn[], hooks: GateBatchHooks): Promise<Map<string, GateBatchMemberEnd>>;
-  /** A gate run alone ended with an answer: the planner's recent outcomes (size 1). */
-  noteOutcome(projectId: string, outcome: { size: number; failed: boolean }): void;
+  /**
+   * A gate run alone ended with an answer: the planner's recent outcomes (size 1). `agentId`: whose run it was (a member
+   * of a failed batch's hunt is not counted: its batch was).
+   */
+  noteOutcome(projectId: string, outcome: { size: number; failed: boolean; agentId?: string }): void;
   /**
    * A waiting run that must not start yet: its batch failed, and other members are checked first. `busy`: a batch of
    * the project runs now.
@@ -381,6 +384,11 @@ export class ChecksService {
   private readonly pendingSubmit = new Map<string, 'submitted' | 'turn-ended'>();
   /** Agents whose `run` is being prepared (so two clicks cannot start two runs). */
   private readonly preparing = new Set<string>();
+  /**
+   * Agents whose `run` waits for their cancelled run to end (see `run`): the one call that will start the next run.
+   * `gate`: the verification gate's; it takes the place of a person's (or a plain run on submit's) that waits.
+   */
+  private readonly waitingEnd = new Map<string, { gate: boolean }>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   private disposed = false;
   /** Per agent: the failing test files of its last finished run (the gate's line alarm). */
@@ -627,10 +635,28 @@ export class ChecksService {
    * `rerunFailed`: the verification gate's runs (when Settings › Agents allows it) run a failed check once more.
    */
   async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean } = {}): Promise<void> {
+    const gate = trigger === 'submit' && opts.rerunFailed !== undefined;
     // A cancelled run that has not ended yet (the gate batch it was in stops first, which takes git work): the new run
     // waits for it instead of being refused, so a quick submit after a person's message is checked, not `checks-missing`.
-    const ending = this.entries.get(agentId);
-    if (ending?.ctrl.signal.aborted) await ending.done;
+    // One call waits; another is refused as before, except the gate's, which takes the place of a person's Run checks
+    // (or a plain run on submit) that waits: the gate's verdict needs its own run, a manual one is only shown.
+    const waiter = this.waitingEnd.get(agentId);
+    if (waiter && (waiter.gate || !gate)) throw new IpcError('Checks are already running for this agent.', 'conflict');
+    if (waiter || this.entries.get(agentId)?.ctrl.signal.aborted) {
+      const me = { gate };
+      this.waitingEnd.set(agentId, me);
+      let mine: boolean;
+      try {
+        // Until no cancelled run is left (another one may be cancelled while this call waits).
+        let ending: Entry | undefined;
+        while ((ending = this.entries.get(agentId))?.ctrl.signal.aborted) await ending.done;
+      } finally {
+        mine = this.waitingEnd.get(agentId) === me;
+        if (mine) this.waitingEnd.delete(agentId);
+      }
+      // The gate's call took this one's place meanwhile.
+      if (!mine) throw new IpcError('Checks are already running for this agent.', 'conflict');
+    }
     if (this.disposed) throw new IpcError('oIDE is quitting', 'unavailable');
     if (this.entries.has(agentId) || this.preparing.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
     this.preparing.add(agentId);
@@ -644,7 +670,6 @@ export class ChecksService {
     if (this.entries.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
     let resolveDone!: () => void;
     const done = new Promise<void>((r) => (resolveDone = r));
-    const gate = trigger === 'submit' && opts.rerunFailed !== undefined;
     const failedBatch = gate ? this.unansweredBatch(agentId) : undefined;
     const entry: Entry = {
       agentId,
@@ -1513,7 +1538,7 @@ export class ChecksService {
     // checks alone never reaches a batch, so it says nothing about how often batches fail.
     if (e.gate && !e.run.batch && !e.reused && !e.run.fastOnly && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
       try {
-        this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed' });
+        this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed', agentId: e.agentId });
       } catch {}
     }
     if (e.gate) {
@@ -1585,7 +1610,9 @@ export class ChecksService {
 
   private startPendingSubmit(a: AgentSummary): void {
     this.pendingSubmit.delete(a.id);
-    if (NOT_AFTER.has(a.status) || this.entries.has(a.id) || this.preparing.has(a.id)) return;
+    // A cancelled run still ending is no reason to skip: `run` waits for it.
+    const e = this.entries.get(a.id);
+    if (NOT_AFTER.has(a.status) || (e && !e.ctrl.signal.aborted) || this.preparing.has(a.id)) return;
     void this.run(a.id, 'submit').catch((err) => this.o.log?.debug('checks on submit not run', a.id, (err as { code?: string }).code ?? 'error'));
   }
 

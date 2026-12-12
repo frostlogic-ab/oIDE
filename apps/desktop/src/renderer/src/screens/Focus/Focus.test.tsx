@@ -251,14 +251,19 @@ describe('Composer', () => {
     await waitFor(() => expect(calls('agents.send')).toEqual([{ agentId: 'a-bridge', message: { kind: 'text', text: 'Read this', attachments: [{ kind: 'file', path: '/tmp/spec.pdf', name: 'spec.pdf', size: 2048 }] } }]));
   });
 
-  it('attaches an artifact and sends an artifact message with the note', async () => {
+  it('attaches two artifacts in one go and sends one artifact message with both, in the order picked, and the note', async () => {
     const { input } = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Attach artifact' }));
-    fireEvent.click(await screen.findByRole('button', { name: /Main window v2/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Extension manifest RFC/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Main window v2/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Attach 2' }));
+    expect(screen.getByRole('button', { name: 'Remove Extension manifest RFC' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove Main window v2' })).toBeTruthy();
     fireEvent.change(input, { target: { value: 'Follow this' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(calls('agents.send')).toEqual([{ agentId: 'a-bridge', message: { kind: 'artifact', artifactId: 'art-main-v2', note: 'Follow this' } }]));
+    await waitFor(() =>
+      expect(calls('agents.send')).toEqual([{ agentId: 'a-bridge', message: { kind: 'artifact', artifactIds: ['art-manifest-rfc', 'art-main-v2'], note: 'Follow this' } }]),
+    );
   });
 
   describe('drafts', () => {

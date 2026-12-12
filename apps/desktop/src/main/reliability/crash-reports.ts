@@ -199,9 +199,13 @@ export class CrashReports {
     }
   }
 
-  /** Keep the newest summaries and minidumps. */
+  /**
+   * Keep the newest summaries and minidumps. Summaries are ranked by file name, which starts with
+   * their time (the order `list()` shows), not by mtime: several written within the file system's
+   * timer resolution share an mtime, and the newest could be the one dropped.
+   */
   prune(): void {
-    const trim = (dir: string, keep: number, match: (f: string) => boolean) => {
+    const trim = (dir: string, keep: number, match: (f: string) => boolean, byName = false) => {
       let files: Array<{ p: string; t: number }>;
       try {
         files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
@@ -215,7 +219,7 @@ export class CrashReports {
               return [];
             }
           })
-          .sort((a, b) => b.t - a.t);
+          .sort((a, b) => (byName ? (a.p < b.p ? 1 : a.p > b.p ? -1 : 0) : b.t - a.t));
       } catch {
         return;
       }
@@ -225,7 +229,7 @@ export class CrashReports {
         } catch {}
       }
     };
-    trim(this.o.dir, this.o.keep ?? 20, (f) => !f.includes('native') && f.endsWith('.json'));
+    trim(this.o.dir, this.o.keep ?? 20, (f) => !f.includes('native') && f.endsWith('.json'), true);
     trim(this.nativeDir, this.o.keepNative ?? 5, (f) => f.endsWith('.dmp'));
   }
 }

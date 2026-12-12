@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import type { ArtifactMeta, UserMessage } from '@oide/protocol';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { MESSAGE_ARTIFACT_LIMIT, type ArtifactMeta, type UserMessage } from '@oide/protocol';
 import { Chip, Icon } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { SlashMenu, useSlashMenu } from '../../../components/SlashMenu';
 import { OnceTip } from '../../../components/OnceTip';
-import { invokeOr, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { ArtifactPicker } from '../../../components/ArtifactPicker';
+import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { insertText } from '../../../lib/slash';
 import { isImeComposing } from '../../../lib/ime';
 import { toast } from '../../../stores/ui';
@@ -36,8 +37,9 @@ export interface ComposerProps {
  * "Steer this agent, or type / for commands". Enter or Ctrl/Cmd+Enter sends, Shift+Enter adds a
  * line. A leading "/" opens the CLI's command list (SlashMenu); picking inserts `/<command> ` and
  * `/compact` asks first (confirm dialog). Screenshots paste in as images, files drop in or come from
- * Attach file; they show as chips and go with the next message. Attach artifact picks from
- * `artifacts.list` and sends an artifact UserMessage.
+ * Attach file; they show as chips and go with the next message. Attach artifact ticks several of
+ * `artifacts.list` at once (ArtifactPicker); each shows as a removable chip and they go as one
+ * artifact UserMessage, in the order picked. The agent's own artifact (an artifact agent) is not offered.
  */
 /** What is left of the composer text once `sent` went out: text typed after it, else what is there. */
 export function afterSent(current: string, sent: string): string {
@@ -58,7 +60,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
     setDraft(agentId, next);
     setDraftState({ agentId, text: next });
   };
-  const [artifact, setArtifact] = useState<ArtifactMeta | null>(null);
+  const [artifacts, setArtifacts] = useState<ArtifactMeta[]>([]);
   const [sending, setSending] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -73,6 +75,9 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
   const [gateStoppedFor, setGateStoppedFor] = useState<string | null>(null);
   const verification = useAgent(agentId)?.verification;
   const gateStopped = gateStoppedFor === agentId && !isGateRunning(verification);
+  // An artifact agent already has its own artifact: the picker does not offer it.
+  const ownArtifactId = useAgent(agentId)?.artifactId;
+  const excludeIds = useMemo(() => [...artifacts.map((a) => a.id), ...(ownArtifactId ? [ownArtifactId] : [])], [artifacts, ownArtifactId]);
 
   const menu = useSlashMenu({
     text,
@@ -97,9 +102,9 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
     [],
   );
 
-  // The text comes back per agent (above); the picked artifact and attachments are not kept.
+  // The text comes back per agent (above); the picked artifacts and attachments are not kept.
   useEffect(() => {
-    setArtifact(null);
+    setArtifacts([]);
     clearAttachments();
   }, [agentId, clearAttachments]);
 
@@ -118,7 +123,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
 
   const send = async () => {
     if (sending || disabled || atts.busy) return;
-    const intent = composeMessage({ text, artifactId: artifact?.id, subagentName, commands, attachments: atts.attachments });
+    const intent = composeMessage({ text, artifactIds: artifacts.map((a) => a.id), subagentName, commands, attachments: atts.attachments });
     if (intent.kind === 'none') return;
     if (intent.kind === 'compact') {
       setText('');
@@ -139,7 +144,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
       setDraft(agentId, rest, true);
       if (agentRef.current === agentId) {
         setDraftState({ agentId, text: rest });
-        setArtifact(null);
+        setArtifacts([]);
         atts.clear();
       }
     } catch (err) {
@@ -163,7 +168,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
     }
   };
 
-  const canSend = !disabled && !sending && !atts.busy && (text.trim() !== '' || artifact !== null || atts.items.length > 0);
+  const canSend = !disabled && !sending && !atts.busy && (text.trim() !== '' || artifacts.length > 0 || atts.items.length > 0);
 
   return (
     <div className="relative" {...atts.dropProps}>
@@ -171,7 +176,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
       {/* Focus only: the Artifacts agent panel's narrow composer has its own context. */}
       <OnceTip id="focus.composer" anchorRef={boxRef} when={!compact && !disabled} placement="top" closeOnAnchorClick={false} title="Talk to the agent">
         Write to the agent here. Type / for the CLI's commands, paste or drop files to attach them, and use Attach
-        artifact to hand it a design or doc.
+        artifact to hand it designs and docs.
       </OnceTip>
       <OnceTip id="wall.gate-cancelled" anchorRef={boxRef} when={!compact && gateStopped} placement="top" closeOnAnchorClick={false} title="Checks stopped">
         Your message stopped the checks. They run again when the agent submits.
@@ -181,8 +186,10 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
           id={pickerId}
           projectId={projectId}
           triggerRef={triggerRef}
-          onPick={(a) => {
-            setArtifact(a);
+          exclude={excludeIds}
+          max={MESSAGE_ARTIFACT_LIMIT - artifacts.length}
+          onPick={(list) => {
+            setArtifacts((prev) => [...prev, ...list.filter((a) => !prev.some((p) => p.id === a.id))]);
             setPickerOpen(false);
             ref.current?.focus();
           }}
@@ -194,12 +201,19 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
         className={`flex flex-col gap-2 py-2 pr-2 pl-3.5 border bg-card rounded-xl ${atts.dragging ? 'border-accent' : 'border-line-3'} ${disabled ? 'opacity-60' : ''}`}
       >
         <AttachmentTray state={atts} className="pr-1.5" />
+        {artifacts.length > 0 && (
+          // The chips wrap; past two lines the row scrolls.
+          <ul aria-label="Attached artifacts" className="flex flex-wrap gap-1.5 max-h-[58px] overflow-y-auto pr-1.5 m-0 p-0 list-none">
+            {artifacts.map((a) => (
+              <li key={a.id} className="max-w-full min-w-0">
+                <Chip icon="artifacts" onRemove={() => setArtifacts((prev) => prev.filter((p) => p.id !== a.id))} removeLabel={`Remove ${a.title}`} className="max-w-full">
+                  <span className="truncate max-w-[220px]">{a.title}</span>
+                </Chip>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex items-center gap-2">
-          {artifact && (
-            <Chip icon="artifacts" onRemove={() => setArtifact(null)} removeLabel={`Remove ${artifact.title}`} className="shrink-0">
-              {artifact.title}
-            </Chip>
-          )}
           <label htmlFor={inputId} className="sr-only">
             {subagentName ? `Message the lead agent about ${subagentName}` : 'Message this agent'}
           </label>
@@ -246,90 +260,6 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
           </button>
         </div>
       </div>
-    </div>
-  );
-}
-
-function ArtifactPicker({
-  id,
-  projectId,
-  triggerRef,
-  onPick,
-  onClose,
-}: {
-  id: string;
-  projectId: string;
-  /** The button that opens the picker: clicking it is the trigger's own toggle, not an outside click. */
-  triggerRef: RefObject<HTMLElement | null>;
-  onPick(a: ArtifactMeta): void;
-  onClose(restoreFocus: boolean): void;
-}) {
-  const [list, setList] = useState<ArtifactMeta[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const first = useRef<HTMLButtonElement>(null);
-  const wrap = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    invokeOr('artifacts.list', { projectId }, [] as ArtifactMeta[]).then(
-      (l) => !cancelled && setList(l),
-      (err: unknown) => !cancelled && setError(ipcErrorMessage(err)),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
-
-  // Focus always moves into the picker (first item when there is one, else the dialog itself) so Esc
-  // is handled here and does not fall through to the global view.back.
-  useEffect(() => {
-    if (list?.length) first.current?.focus();
-    else wrap.current?.focus();
-  }, [list, error]);
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (wrap.current?.contains(t) || triggerRef.current?.contains(t)) return;
-      onClose(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [onClose, triggerRef]);
-
-  return (
-    <div
-      ref={wrap}
-      id={id}
-      role="dialog"
-      aria-label="Attach an artifact"
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose(true);
-        }
-      }}
-      className="absolute bottom-[calc(100%+6px)] right-10 z-30 w-[300px] max-h-[280px] overflow-auto py-1 rounded-[10px] border border-line-3 bg-card shadow-dialog focus:outline-none"
-    >
-      <div className="px-3 pt-1.5 pb-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Artifacts</div>
-      {error && <div className="px-3 py-2 text-[12px] text-bad">{error}</div>}
-      {!list && !error && <div className="px-3 py-2 text-[12px] text-ink-3">Loading…</div>}
-      {list?.length === 0 && <div className="px-3 py-2 text-[12px] text-ink-3">No artifacts in this project yet.</div>}
-      {list?.map((a, i) => (
-        <button
-          key={a.id}
-          ref={i === 0 ? first : undefined}
-          type="button"
-          onClick={() => onPick(a)}
-          className="w-full flex items-center gap-2 h-9 px-3 border-0 bg-transparent text-left text-[12.5px] text-ink hover:bg-selected focus-visible:bg-selected"
-        >
-          <Icon name="artifacts" size={14} className="text-ink-3" />
-          <span className="flex-1 truncate">{a.title}</span>
-          <span className="text-[11px] text-ink-3 capitalize">{a.kind}</span>
-        </button>
-      ))}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
@@ -1172,6 +1172,9 @@ export const Commands = {
    * `projectId` is the project whose settings it runs under when the artifact has none
    * (`needs_project` otherwise). It starts alongside the artifact's other live conversations; refused
    * with `busy` when the artifact already has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live ones.
+   * `context`: other artifacts the first message hands the agent (artifact chips only, at most
+   * `MESSAGE_ARTIFACT_LIMIT`). Main looks each up (titles from the store), drops the conversation's own
+   * artifact and refuses one of another project or a repo artifact of an untrusted project.
    */
   'artifacts.startAgent': cmd(
     z.object({
@@ -1179,6 +1182,10 @@ export const Commands = {
       projectId: Id.optional(),
       text: z.string().trim().min(1).max(100_000),
       attachments: MessageAttachments.optional(),
+      context: z
+        .array(ContextChip.refine((c) => c.kind === 'artifact', 'Attach artifacts only: give files as attachments, and links in the message.'))
+        .max(MESSAGE_ARTIFACT_LIMIT, `At most ${MESSAGE_ARTIFACT_LIMIT} artifacts per message`)
+        .optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
       /** The agent CLI it runs on (ADR 0030); unset = Claude Code. */

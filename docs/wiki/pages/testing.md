@@ -128,6 +128,12 @@ through the gate, so the suite must pass under load.
   it starts inherit, and the two tests that timed out, which built two repositories each, are four. Pinned to 4 CPUs
   beside the soak, those two took 5.1-5.4 s before the priority change and 1.9-2.2 s with it; the soak still ran
   about 500 cycles (531 before). A test that loads the machine on purpose does the same.
+- **A poll cannot see a short state** (2026-12-12): since the gate says `checking` the moment the agent submits its
+  fix ([verification](verification.md)), a fake-claude fix turn leaves `fixing` within milliseconds, and the
+  `board-follow.test.ts` gate test, which polled every 25 ms, missed it on ubuntu-latest. A test that must see a
+  passing state reads it from the emitted `agents.summary` events (as `verification-gate.test.ts` does), and what
+  was true at that moment from what was emitted before it (here the board version saved last). To reproduce, add a
+  400 ms pause to the poll.
   The lower priority was not enough: the same file timed out beside the soak again (`3adc5fb`, one test 23.8 s, usually
   about 1 s). Without stored timings Vitest starts files by size, largest first, and these two are nearly the same size,
   so with 2 workers they almost always ran together. On 4 CPUs or fewer the soak now starts last (`SoakLast` in
@@ -247,8 +253,8 @@ summaries; builders answer with timers) and the check command.
 - **Quick answers**: half the messages (drawn apart from the plan) are answered at once, an edit left uncommitted, while
   the batch the agent was in is still stopping; a stopped check takes 50-250 ms to end, as a killed command does. Seed 48
   submits inside that window every run (`submits while a cancelled run ends` in its line): without the fix in
-  `ChecksService.run` it fails `everyone-settles` with `checks-missing`. The restart waits for a moment when no submit
-  is still waiting for its gate to start (see below) and the group still holds two members.
+  `ChecksService.run` it fails `everyone-settles` with `checks-missing`. The restart comes while the group still holds
+  two members, whatever else is under way (a submit whose gate has not run anything yet included).
   `GATE_BATCH_SEEDS=n` runs seeds 1..n, `GATE_BATCH_SEED=7,9` replays those, `GATE_BATCH_LOG=<file>` appends a summary
   line per seed (`GATE_BATCH_LOG_EVENTS=1`: every event).
 - **What it found** (2026-12-11, 96 seeds): a member that submits again right after a person's message, before its batch
@@ -256,7 +262,8 @@ summaries; builders answer with timers) and the check command.
   `gate-batch.test.ts`. One culprit in a young project can turn batching off (the planner counts it twice), so a few
   seeds with 10 % culprits cost more than a run per submission (seed 63); filed as a card. A restart in the moment
   between a submit and its gate's first state loses that gate (the work stays "ready for review" unchecked; seeds 6 and
-  33 under load); filed as a card, and the soak's restart waits for such a submit to be taken. With about 40 seeds at once on
+  33 under load); fixed (2026-12-12): the gate says `checking` as it takes the submit, so `recover()` finds it, and the
+  soak's restart no longer waits for that moment to pass (seeds 1-12, 6 and 33 green). With about 40 seeds at once on
   32 CPUs, stacking one member takes seconds and some seeds pass the 240 s limit: run more seeds a few at a time.
 
 ## E2E (Playwright for Electron, `apps/desktop/e2e/`)

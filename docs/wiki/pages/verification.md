@@ -142,6 +142,13 @@ Then:
   ([overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).
 - A run is cancelled when the agent starts working again (gets a message), is stopped, archived or
   removed, and on quit.
+- A cancelled run whose commands have not ended yet (a [gate batch](#gate-batches) stopping first, a process tree
+  being killed) still counts as the agent's run. A new `run` asked for meanwhile waits for it to end (and for any
+  other one cancelled meanwhile) instead of being refused. One call waits per agent; a second is refused ("Checks
+  are already running"), except the gate's (`submit` with `rerunFailed`), which takes the place of a person's Run
+  checks or a plain run on submit that waits: the gate's verdict needs its own run. The plain run on submit no
+  longer skips an agent whose only run is such a cancelled one (`checks.test.ts` › "a new run while a cancelled one
+  still winds down").
 - On submit: with `agents.verification.checks` on (default; Settings › Agents), a run (trigger
   `submit`) starts as soon as the agent stops working on the turn where it called `submit_for_review`.
 
@@ -1194,8 +1201,10 @@ when stacked.
     works meanwhile.
   - **History:** the last 20 outcomes per project in local state (`gate-batch:history:<projectId>`, `{ size, failed,
     at }`): batches that passed or failed, and gate runs alone that answered (size 1). The planner reads its failure
-    rate from them. A stopped batch, one with no answer, one only main's failure broke, and a part of a failed batch that
-    fails (the batch counted already) are not outcomes.
+    rate from them. A stopped batch, one with no answer, one only main's failure broke, and anything a failed batch's hunt
+    checks (its parts, and each member's own run, the culprit's included) are not outcomes: the failed batch counts once,
+    and its parts were chosen because they hold the failure. Counting them read one culprit in 10 as a 20 % member failure
+    rate in a young project, which turned batching off (2026-12-12).
   - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
   - **Measured** (2026-12-11): once per batch, when it is over (`GateBatchDeps.ended`): telemetry `gate_batch { outcome,
     size, runs, check_ms, held_ms }` (outcome `passed`, `culprit_found`, `base_failing`, `together_only`, `fell_back` or
@@ -1362,6 +1371,15 @@ must not look the same. So every gate pass records `AgentVerification.producedBy
   turn (`reviewing`, or a PR fix the agent had already submitted again), or a gate whose agent is not idle
   after the restart, is set `failed` with a reason (a send-back the agent was still fixing carries on
   when it submits).
+- The gate says `checking` (`checks: pending`, nothing run yet) the moment it takes a submit
+  (`noteSubmitted`), before the turn ends and before its pass gets ready (pre-flight, the worktree fingerprint,
+  the checks plan: seconds when git is slow). That state replaces whatever the earlier submit left (Verified,
+  failed, a send-back's `fixing`, whose `sent` it keeps), and it is what a restart in that moment finds:
+  `recover()` runs the gate again instead of leaving the work "ready for review" with no checks. An agent
+  still in the turn that submitted is resumed at start before `recover()`: its gate waits until it is idle
+  again (back to its submitted review), never handed over. It is cleared when the gate lets go of the
+  submit before its pass (the turn stops or errors, a question, Settings turn the gate off: "ready for
+  review" as without the gate).
 
 ### The user takes over
 

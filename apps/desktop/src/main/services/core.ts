@@ -1047,6 +1047,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spawn: (spec) => agents.spawn(spec, { artifactAgent: true }),
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
+    trusted: (id) => store.projects.get(id)?.trusted === true,
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     plan: {
       readBoard: (id) => artifacts.readBoard(id),

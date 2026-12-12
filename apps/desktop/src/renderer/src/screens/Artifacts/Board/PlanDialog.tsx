@@ -110,7 +110,8 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
       const agent = await oide.invoke('artifacts.planBoard', {
         id: meta.id,
         goal: goal.trim(),
-        context: context.slice(0, BOARD_PLAN_LIMITS.context),
+        // ContextChips holds at most BOARD_PLAN_LIMITS.context chips, so every chip shown is sent.
+        context,
         source,
         ...(covered && coveredInContext ? { covered: covered.mode } : {}),
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
@@ -189,6 +190,8 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             onChange={setContext}
             projectId={meta.projectId}
             kinds={PLAN_KINDS}
+            max={BOARD_PLAN_LIMITS.context}
+            exclude={[meta.id]}
             tip={false}
             trailing={
               <>

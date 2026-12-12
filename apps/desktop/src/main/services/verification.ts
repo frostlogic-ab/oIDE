@@ -440,6 +440,11 @@ function names(list: readonly string[]): string {
   return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 }
 
+/** A check-failure send-back as the state keeps it (`sent`), so it outlives a restart. */
+function sentOf(s: { fingerprint: string; failed: readonly FailedCheck[] }): NonNullable<AgentVerification['sent']> {
+  return { fingerprint: s.fingerprint.slice(0, 100), checks: s.failed.slice(0, 20).map((c) => ({ id: c.id.slice(0, 40), name: c.name.slice(0, 100) })) };
+}
+
 /** The reason while the gate runs again on work whose declared checks had not run. */
 const MISSING_AGAIN_NOTE = 'Its checks did not run before; oIDE runs them now.';
 
@@ -677,9 +682,14 @@ export class VerificationService {
     this.line.forget(agentId);
     delete g.afterMissing;
     this.unschedule(agentId);
-    // A Verified or failed state from an earlier submit no longer describes this work.
-    const cur = this.o.agents.get(agentId)?.verification;
-    if (cur && (cur.state === 'verified' || cur.state === 'failed' || cur.state === 'needs-person' || cur.state === 'base-failing' || cur.state === 'checks-missing')) this.o.agents.setVerification(agentId, undefined);
+    // The gate holds this submit from now on, and says so at once: `checking`, nothing run yet. A state from an earlier
+    // submit (Verified, failed, a send-back) no longer describes this work, and a restart before the pass publishes
+    // anything of its own (the turn's end, pre-flight, the fingerprint, the checks plan) still finds the gate in
+    // `recover()`, which runs it again, instead of leaving the work "ready for review" with no checks. An answer to a
+    // check-failure send-back keeps what was sent (`sent`), so a restart still knows an answer with no change.
+    delete g.reason;
+    const sent = g.fixing === 'checks' && g.lastSend ? { sent: sentOf(g.lastSend) } : {};
+    this.publish(g, 'checking', { checks: 'pending', reviewer: this.settings.reviewer ? 'pending' : 'off', ...sent });
     return true;
   }
 
@@ -757,6 +767,7 @@ export class VerificationService {
    * turn, and the agent's turn had ended): the pass starts over at the round it was in. A step that
    * needs an agent turn (the reviewer, a fix the agent had already submitted again) has nobody to finish
    * it: handed over with the reason (a send-back the agent was fixing carries on when it submits).
+   * A submit taken but not started on yet starts once its agent is idle (it may have been resumed mid-turn).
    * Verified work is looked at once more: it may have changed while oIDE was closed.
    */
   recover(): void {
@@ -766,8 +777,21 @@ export class VerificationService {
       // A retry after main moved carries its earlier failure on the running state: it goes on as one.
       const r = v.mainRetry;
       const retry = r && (v.state === 'checking' || v.state === 'reviewing') ? { earlier: { cause: r.cause, checks: r.checks } satisfies GateMainRetry, ...(r.mainSha ? { mainSha: r.mainSha } : {}) } : undefined;
-      if (v.state === 'checking' && !this.gates.has(a.id) && SETTLED.has(a.status) && !a.mergeConflict && this.applies(a.id)) {
+      // A submit the gate had taken but not started on (`noteSubmitted`: checking, nothing run yet). Its agent may still
+      // have been in that turn at the quit, so it is resumed and not idle yet: the gate waits until it is (`maybeStart`),
+      // as after any turn. Nothing was verified, so nothing is handed over.
+      const taken = v.state === 'checking' && v.checks === 'pending' && !v.retry;
+      if (taken && !this.gates.has(a.id) && !this.applies(a.id)) {
+        this.o.agents.setVerification(a.id, undefined);
+        continue;
+      }
+      if (v.state === 'checking' && !this.gates.has(a.id) && (SETTLED.has(a.status) || taken) && !a.mergeConflict && this.applies(a.id)) {
         const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(retry ? { auto: 'main_moved', ...retry } : { auto: 'restart', ...(this.verifiedSince(a.id, undefined) ? { since: this.verifiedSince(a.id, undefined)! } : {}) }) };
+        // The answer to a check-failure send-back: what was sent still decides an answer with no change.
+        if (taken && v.sent) {
+          g.fixing = 'checks';
+          g.lastSend = { fingerprint: v.sent.fingerprint, failed: v.sent.checks.map((c) => ({ id: c.id, name: c.name, status: 'failed' })) };
+        }
         this.gates.set(a.id, g);
         if (retry?.mainSha) this.noteMainTried(a.id, retry.mainSha);
         this.o.log?.debug('verification gate: checks run again after a restart', { agent: a.id, round: v.round, mainMoved: !!retry });
@@ -1101,7 +1125,7 @@ export class VerificationService {
       ...(g.fixing && state === 'fixing' ? { fixing: g.fixing } : {}),
       ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: g.afterBase ? AFTER_BASE_NOTE : g.afterMissing ? MISSING_AGAIN_NOTE : AUTO_NOTE[g.auto] } : {}),
       ...(g.base && g.base.failing.length && (state === 'fixing' || state === 'base-failing' || state === 'failed') ? { base: { sha: g.base.sha.slice(0, 64), failing: g.base.failing.slice(0, 20).map((n) => n.slice(0, 100)) } } : {}),
-      ...(state === 'fixing' && g.fixing === 'checks' && g.lastSend ? { sent: { fingerprint: g.lastSend.fingerprint.slice(0, 100), checks: g.lastSend.failed.slice(0, 20).map((c) => ({ id: c.id.slice(0, 40), name: c.name.slice(0, 100) })) } } : {}),
+      ...(state === 'fixing' && g.fixing === 'checks' && g.lastSend ? { sent: sentOf(g.lastSend) } : {}),
       ...(g.producedBy ? { producedBy: g.producedBy } : {}),
       // A retry after main moved carries the failure it checks again, so a restart does not lose it.
       ...(g.auto === 'main_moved' && g.earlier && (state === 'checking' || state === 'reviewing') ? { mainRetry: { cause: g.earlier.cause, checks: g.earlier.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) } } : {}),
@@ -1119,6 +1143,8 @@ export class VerificationService {
     if (a.status === 'has-question') return this.drop(g, 'cancelled');
     if (!this.applies(a.id)) {
       this.drop(g, undefined);
+      // The gate said `checking` when it took the submit (or before a restart): nothing checks it now.
+      if (this.o.agents.get(a.id)?.verification?.state === 'checking') this.o.agents.setVerification(a.id, undefined);
       this.o.notifyReady(a.id, { outcome: 'skipped' });
       return;
     }
