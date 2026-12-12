@@ -27,6 +27,9 @@ by agents), [ADR 0015](../../adr/0015-artifact-previews-allow-eval.md) (previews
   .versions/.sync                  only while the root is being brought in line with a new snapshot
 ```
 
+A folder can change location (`move`, below): Personal into the project's repository or back. The id
+stays; the slug is picked afresh in the destination root, so it may differ.
+
 Every version is a full snapshot of the folder (ADR 0004 per folder). Single-file artifacts made before
 ADR 0014 already fit (`.versions/<n>/<entry>`); nothing is migrated. Version 0 is a linked artifact
 waiting for its first retrieval: no files, `versions.json` is `[]`, `fileCount` 0.
@@ -86,7 +89,7 @@ by the next `rescan` (it syncs the root from `.versions/<version>` when the mark
 
 `new ArtifactStore({ db, appDataDir, projectPath: (projectId) => string | undefined, now?, onChange? })`
 
-`onChange(id?, info?)` gets an `ArtifactChange` `{ change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval', version?, author? }`;
+`onChange(id?, info?)` gets an `ArtifactChange` `{ change: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'retrieval' | 'approval' | 'settings', version?, author? }`;
 main forwards it as the `artifacts.changed` event (`{ id, change, version, author }`, plus `change: 'used'`
 for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
 
@@ -127,6 +130,23 @@ for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
   an unknown or version-0 target is `invalid_input`. Older snapshots are never touched.
 - `rename(id, title)`: trims and collapses whitespace, 1 to 200 characters (`ArtifactError` `invalid_input`);
   only `artifact.json` and the index change. The folder (slug), id and versions stay. Not a version.
+- `move(id, { location: 'repo' | 'app-data', projectId? })` → `ArtifactMeta`: Personal into the project's
+  repository or back. Keeps the **id** (card designs, board approvals, uses, conversations and preview URLs
+  key on it), title, kind, entry, every version and `versions.json`. `repo` needs a project: the artifact's
+  own `projectId`, else the given one, else `ArtifactError` `invalid_input` (reason `needs_project`); an
+  unknown project fails like `root()`. The location it is already in is `same_location`. A Personal
+  artifact keeps its project; a repo one moved out keeps the project it came from. Design rules stay valid:
+  a design following a doc that is not a repo doc of the target project is refused going into a repo, and
+  a repo doc that a repo design of its project follows is refused going out (naming the design); both say
+  to move the other one first or change the rules. Under the per-artifact lock: an interrupted sync is
+  finished first, then the current files, `versions.json` and every `.versions/<n>/` are copied into a dot-named
+  temp folder in the destination root (`walkFolder`: no link followed or copied; exclusive creates; a copy,
+  never a rename across drives; files sharing an inode, a board's card images, share one again where the
+  file system allows), `artifact.json` gets the new `location`, `projectId` and `slug` (keeping
+  `oideInternal`), the temp folder is renamed to a free slug (`slugifyTitle`, `-2`, `-3`…), the index row
+  points at it, and only then is the old folder removed. A failure before the index update removes the copy
+  and leaves the artifact as it was; a crash after it leaves only a stale folder that `rescan` skips (its id
+  is indexed at a folder that exists). Emits `change: 'moved'`. Not a version.
 - `delete(id)`: removes the folder (all versions), the index row and the uses log; `false` if unknown.
 - `versions(id)` (newest first), `readVersion(id, n)` (the entry text of version n: its own entry from
   `versions.json`, else the current one, else the fixed names), `dirOf(id)`, `root(location, projectId?)`.

@@ -1431,7 +1431,7 @@ export const Events = {
    * An artifact (or the list) changed. `change` says what happened; for `saved`, `version` and
    * `author` (`user` or `agent:<id>`) let an open editor say "updated by <agent>" without a refetch.
    */
-  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'deleted', 'used', 'retrieval', 'approval', 'settings']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
+  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'moved', 'deleted', 'used', 'retrieval', 'approval', 'settings']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
   'notify': z.object({
     level: z.enum(['info', 'warning', 'error']),
     message: z.string(),
