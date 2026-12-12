@@ -40,7 +40,7 @@
  * from (startDesign.ts); the screen then opens the design on its Agent panel.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool } from '@oide/protocol';
+import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool, type VideoExportOptions } from '@oide/protocol';
 import { Badge, Button, Dialog, DiffStat, Icon, IconButton, Kbd, Menu, SegmentedControl, Select, Spinner, cn, fieldClass } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -58,7 +58,8 @@ import { ArtifactHeader } from './ArtifactHeader';
 import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
 import { DocOutline } from './DocOutline';
-import { designExportItems, downloadExport, exportDoneMessage, exportPageOf, exportProgressMessage, previewExportSize, unsavedExportNote, type ExportRequest } from './exportDesign';
+import { designExportItems, downloadExport, exportDoneMessage, exportPageOf, exportProgressMessage, exportVideo, previewExportSize, unsavedExportNote, type ExportRequest } from './exportDesign';
+import { ExportVideoDialog } from './ExportVideoDialog';
 import { CheckButton } from './DesignCheck';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { hasDesignEdits, hasVariableEdits, useArtifactDrafts, usePreviewDraftPush, usePreviewDraftRev } from './draftStore';
@@ -873,8 +874,11 @@ export function Viewer({
   const [exporting, setExporting] = useState(false);
   const exportPage = exportPageOf(previewPage, meta.entry, previewVariant);
   const unsavedNote = unsavedExportNote(meta.version, anyDirty);
-  /** An export asked for while edits are unsaved: the confirmation names them first. */
-  const [exportAsk, setExportAsk] = useState<ExportRequest | null>(null);
+  /** An export (an image's request, or Make video's options) asked for while edits are unsaved: the confirmation names them first. */
+  const [exportAsk, setExportAsk] = useState<ExportRequest | { video: VideoExportOptions } | null>(null);
+  // Export video… (ExportVideoDialog): starts a video agent on the Wall. Not one at a time: another video can start.
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [videoBusy, setVideoBusy] = useState(false);
   // Save and export: only when one Save covers every unsaved edit (and no conflict needs a choice first).
   const unsavedSources = [dirty, file.dirty, designDirty].filter(Boolean).length;
   const canSaveAndExport = unsavedSources === 1 && !conflict;
@@ -909,12 +913,27 @@ export function Viewer({
     if (anyDirty) setExportAsk(req);
     else void runExport(req);
   };
+  /** Make video: the dialog stays open (busy) through main's folder dialog, and closes once the agent started. */
+  const runVideoExport = async (options: VideoExportOptions) => {
+    if (videoBusy) return;
+    setVideoBusy(true);
+    try {
+      if ((await exportVideo(meta, options)) === 'started') setVideoOpen(false);
+    } finally {
+      setVideoBusy(false);
+    }
+  };
+  const requestVideoExport = (options: VideoExportOptions) => {
+    if (anyDirty) setExportAsk({ video: options });
+    else void runVideoExport(options);
+  };
+  const runAsked = (req: ExportRequest | { video: VideoExportOptions }) => ('video' in req ? runVideoExport(req.video) : runExport(req));
   const saveAndExport = async () => {
     const req = exportAsk;
     setExportAsk(null);
     if (!req) return;
     const saved = file.dirty ? await file.save() : await save();
-    if (saved) await runExport(req);
+    if (saved) await runAsked(req);
   };
 
   // Turn into a design… (whiteboards): the saved scene as a PNG, then a design whose agent starts with it.
@@ -1028,6 +1047,7 @@ export function Viewer({
                       ...(exportPage ? { page: exportPage } : {}),
                       ...(unsavedNote ? { unsaved: unsavedNote } : {}),
                       run: requestExport,
+                      ...(webExport ? {} : { video: () => setVideoOpen(true) }),
                     })
                   : []),
                 ...(kind === 'whiteboard' && onDesignStarted
@@ -1389,6 +1409,7 @@ export function Viewer({
           </>
         }
       />
+      <ExportVideoDialog open={videoOpen} onClose={() => setVideoOpen(false)} title={meta.title} {...(exportPage ? { page: exportPage } : {})} busy={videoBusy} onSubmit={requestVideoExport} />
       <Dialog
         open={exportAsk !== null}
         onClose={() => setExportAsk(null)}
@@ -1404,7 +1425,7 @@ export function Viewer({
               onClick={() => {
                 const req = exportAsk;
                 setExportAsk(null);
-                if (req) void runExport(req);
+                if (req) void runAsked(req);
               }}
             >
               Export v{meta.version}
