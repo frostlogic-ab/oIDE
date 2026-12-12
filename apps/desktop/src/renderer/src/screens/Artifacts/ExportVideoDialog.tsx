@@ -78,7 +78,9 @@ function ExportVideoForm({ onClose, title, page, busy = false, askProject = fals
   };
   const submit = () => {
     if (!ready) return;
-    onSubmit({ goal: goal.trim(), durationSec, voice: voiceOn ? voice : null, aspect, ...(page ? { page: page.path } : {}) }, chosen);
+    const options: VideoExportOptions = { goal: goal.trim(), durationSec, voice: voiceOn ? voice : null, aspect, ...(page ? { page: page.path } : {}) };
+    if (chosen) onSubmit(options, chosen);
+    else onSubmit(options);
   };
 
   return (

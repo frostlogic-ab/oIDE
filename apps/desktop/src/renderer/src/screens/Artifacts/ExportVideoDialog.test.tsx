@@ -3,8 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
-import { VIDEO_EXPORT_LIMITS, type VideoExportOptions } from '@oide/protocol';
-import { ExportVideoDialog, VIDEO_GOAL_PLACEHOLDER, VIDEO_NOTE, VOICE_HINT } from './ExportVideoDialog';
+import { Project, VIDEO_EXPORT_LIMITS, type VideoExportOptions } from '@oide/protocol';
+import { useProjects } from '../../stores/projects';
+import { ExportVideoDialog, VIDEO_GOAL_PLACEHOLDER, VIDEO_NOTE, VIDEO_NO_PROJECT, VIDEO_PROJECT_HINT, VOICE_HINT } from './ExportVideoDialog';
 import { VIDEO_VOICE_KEY } from './videoVoicePrefs';
 
 class FakeAudio {
@@ -36,14 +37,14 @@ afterEach(() => {
 });
 
 /** The dialog with an opener, as the Viewer has it. */
-function Harness({ onSubmit, page }: { onSubmit: (o: VideoExportOptions) => void; page?: { path: string; label: string } }) {
+function Harness({ onSubmit, page, askProject }: { onSubmit: (o: VideoExportOptions, projectId?: string) => void; page?: { path: string; label: string }; askProject?: boolean }) {
   const [open, setOpen] = useState(true);
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         Reopen
       </button>
-      <ExportVideoDialog open={open} onClose={() => setOpen(false)} title="Docs site" {...(page ? { page } : {})} onSubmit={onSubmit} />
+      <ExportVideoDialog open={open} onClose={() => setOpen(false)} title="Docs site" {...(page ? { page } : {})} askProject={askProject ?? false} onSubmit={onSubmit} />
     </>
   );
 }
@@ -131,5 +132,27 @@ describe('ExportVideoDialog', () => {
     fireEvent.click(within(dialog()).getByRole('switch', { name: 'Voice-over' }));
     expect((within(dialog()).getByRole('radio', { name: /^Heart/ }) as HTMLInputElement).checked).toBe(true);
     expect(within(dialog()).getByRole('radio', { name: 'Normal' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('asks which project the agent runs under once main needs one (a Personal design), and sends it', () => {
+    const project = (id: string, name: string) => Project.parse({ id, name, path: `/code/${id}`, trusted: true, createdAt: 1 });
+    useProjects.setState({ list: [project('p1', 'Shop'), project('p2', 'Docs')], loaded: true });
+    const onSubmit = vi.fn();
+    render(<Harness onSubmit={onSubmit} askProject />);
+    const pick = within(dialog()).getByLabelText('Run the agent under') as HTMLSelectElement;
+    expect(pick.value).toBe('p1');
+    expect(within(dialog()).getByText(VIDEO_PROJECT_HINT)).toBeTruthy();
+    fireEvent.change(pick, { target: { value: 'p2' } });
+    fireEvent.change(within(dialog()).getByLabelText('Goal'), { target: { value: 'Show the docs' } });
+    fireEvent.click(make());
+    expect(onSubmit).toHaveBeenCalledWith({ goal: 'Show the docs', durationSec: 30, voice: null, aspect: '16:9' }, 'p2');
+  });
+
+  it('with no project open, says to add one and keeps Make video off', () => {
+    useProjects.setState({ list: [], loaded: true });
+    render(<Harness onSubmit={() => {}} askProject />);
+    fireEvent.change(within(dialog()).getByLabelText('Goal'), { target: { value: 'Show the docs' } });
+    expect(within(dialog()).getByRole('alert').textContent).toBe(VIDEO_NO_PROJECT);
+    expect(make().disabled).toBe(true);
   });
 });
