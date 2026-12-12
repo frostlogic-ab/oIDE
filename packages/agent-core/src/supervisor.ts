@@ -1095,7 +1095,7 @@ export class Supervisor {
                   ? checkFailureText(msg, tool)
                   : msg.kind === 'oide-notice'
                     ? oideNoticeText(msg, tool)
-                    : `Artifact ${msg.artifactId}`;
+                    : `${msg.artifactIds.length === 1 ? 'Artifact' : 'Artifacts'} ${msg.artifactIds.join(', ')}`;
     const attachments = msg.kind === 'text' || msg.kind === 'artifact' ? msg.attachments : undefined;
     // Merge conflicts, CI and check failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
     // An oide-notice is one small oIDE line in Focus (`notice`), its text behind a disclosure.

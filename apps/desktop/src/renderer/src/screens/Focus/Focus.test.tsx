@@ -258,7 +258,7 @@ describe('Composer', () => {
     expect(screen.getByRole('button', { name: 'Remove Main window v2' })).toBeTruthy();
     fireEvent.change(input, { target: { value: 'Follow this' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(calls('agents.send')).toEqual([{ agentId: 'a-bridge', message: { kind: 'artifact', artifactId: 'art-main-v2', note: 'Follow this' } }]));
+    await waitFor(() => expect(calls('agents.send')).toEqual([{ agentId: 'a-bridge', message: { kind: 'artifact', artifactIds: ['art-main-v2'], note: 'Follow this' } }]));
   });
 
   describe('drafts', () => {

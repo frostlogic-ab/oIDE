@@ -217,7 +217,7 @@ describe('ACP driver helpers', () => {
   });
 
   it('names oIDE’s tools as agy does in the text oIDE writes, never in the user’s', () => {
-    const artifact = toStreamJson({ kind: 'artifact', artifactId: 'art-1', note: 'see mcp__oide__x' }, () => ({ id: 'art-1', title: 'Spec' }), agyOideTool);
+    const artifact = toStreamJson({ kind: 'artifact', artifactIds: ['art-1'], note: 'see mcp__oide__x' }, () => ({ id: 'art-1', title: 'Spec' }), agyOideTool);
     const text = (artifact.message.content as { type: string; text: string }[]).at(-1)!.text;
     expect(text).toContain('mcp_oide_artifacts_read');
     expect(text).not.toContain('mcp__oide__artifacts');
