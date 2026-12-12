@@ -836,6 +836,39 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     await waitFor(() => expect(useArtifactFeedback.getState().conversation['b-old']).toBe('planner'));
   });
 
+  it('a board picked that cannot be read keeps the dialog open on the board already read, with the goal typed', async () => {
+    list.push(...boards);
+    let fail!: (err: Error) => void;
+    heldBoards.set('b-old', new Promise((_, reject) => (fail = reject)));
+    render(<ArtifactsScreen />);
+    await screen.findByRole('heading', { name: 'Main window v2', level: 2 });
+    const dialog = await openPlanBuild();
+    const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
+    const select = within(dialog).getByLabelText('Board') as HTMLSelectElement;
+    const goalField = within(dialog).getByLabelText('Goal') as HTMLTextAreaElement;
+    fireEvent.change(goalField, { target: { value: 'Start with the header.' } });
+
+    fireEvent.change(select, { target: { value: 'b-old' } });
+    expect(start.disabled).toBe(true);
+    await act(async () => fail(new Error('[not_found] no such artifact')));
+
+    // Still open, back on the board already read, with what was typed and the reason under Board.
+    expect(screen.getByRole('dialog', { name: 'Plan with an agent' })).toBe(dialog);
+    expect(select.value).toBe('b-new');
+    expect(goalField.value).toBe('Start with the header.');
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/^Can't read Old backlog: .+\. The cards go to Sprint board\.$/);
+    expect(useUi.getState().toasts.filter((t) => t.level === 'error')).toEqual([]);
+    expect(start.disabled).toBe(false);
+    // Going back did not read the board again.
+    expect(invoke.mock.calls.filter((c) => c[0] === 'artifacts.get' && (c[1] as { id: string }).id === 'b-new')).toHaveLength(1);
+
+    // Start plans on the board read.
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ id: 'b-new', goal: 'Start with the header.' })),
+    );
+  });
+
   it('is disabled with the reason when the project has no board, and New board creates one and opens the dialog on it', async () => {
     list.push(boards[2]!);
     render(<ArtifactsScreen />);
