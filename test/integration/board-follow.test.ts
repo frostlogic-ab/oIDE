@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AgentSummary, KanbanBoard } from '../../packages/protocol/src/index.js';
+import { parseBoard, type AgentSummary, type KanbanBoard } from '../../packages/protocol/src/index.js';
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
@@ -149,8 +149,22 @@ describe('cards follow their agents (main services, fake-claude)', () => {
       90_000,
     );
     expect(done.verification).toMatchObject({ state: 'verified', round: 1, checks: 'passed' });
-    expect(seen.get('fixing')).toBe('In progress');
     expect([...seen.values()].every((c) => c === 'In progress')).toBe(true);
+    // Every gate state as it was published, with the board version saved last before it: `fixing` ends the
+    // moment the agent submits its fix (the gate says `checking` at once), often too soon for a poll to see it.
+    let version: number | undefined;
+    const states: Array<{ state: string; version: number | undefined }> = [];
+    for (const e of h.events) {
+      const p = e.payload as { id?: string; version?: number; verification?: { state?: string } };
+      if (e.event === 'artifacts.changed' && p.id === board.id && p.version !== undefined) version = p.version;
+      const st = e.event === 'agents.summary' && p.id === a!.id ? p.verification?.state : undefined;
+      if (st === 'checking' || st === 'fixing' || st === 'reviewing') states.push({ state: st, version });
+    }
+    expect(states.map((s) => s.state)).toContain('fixing');
+    for (const v of new Set(states.map((s) => s.version))) {
+      const { content } = await h.call('artifacts.readVersion', { id: board.id, version: v! });
+      expect(columnOf(parseBoard(content), cardId)).toBe('In progress');
+    }
     const reviewed = await waitFor(async () => {
       const b = await boardOf(h, board.id);
       return columnOf(b, cardId) === 'In review' && b;
