@@ -273,6 +273,7 @@ header Update button ([desktop-shell](desktop-shell.md)).
   everything a packaged build ships (desktop `dependencies`, the bundled language servers, libraries
   bundled into `out/`, Electron);
   `pnpm licenses:check` fails on a licence outside the MIT-compatible allow-list or a stale file.
+  The notices also credit Kokoro-82M and `kokoro-js` for the bundled voice samples ([video-voices](video-voices.md)).
   `LICENSE` and `THIRD_PARTY_NOTICES.md` are copied to `resources/` (`extraResources`). As of
   2026-11-25: 368 shipped packages, all MIT-compatible (dompurify is dual MPL-2.0 OR Apache-2.0, used
   under Apache-2.0). Build-only MPL tools (@resvg/resvg-js, lightningcss) do not ship.
