@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { computeIntegrity } from '@oide/extension-host';
 import { MarketplaceIndex } from '@oide/protocol';
 import { describe, expect, it } from 'vitest';
-import { checkTarball, entryFromLoaded, validateAll, validateIndex } from '../lib.mjs';
+import { checkTarball, entryFromLoaded, keepGeneratedAt, validateAll, validateIndex } from '../lib.mjs';
 import { extensionTarball } from '../../../packages/extension-host/test/helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -84,5 +84,20 @@ describe('marketplace index validation', () => {
     expect(idx!.extensions.map((e: { name: string }) => e.name)).toEqual(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-themes']);
     expect(idx!.extensions.every((e: { source: string; verified: boolean }) => e.source === 'builtin' && e.verified)).toBe(true);
     expect(typeof entryFromLoaded).toBe('function');
+  });
+});
+
+describe('keepGeneratedAt', () => {
+  const next = { ...index(entry()), generatedAt: '2026-12-12T17:00:00.000Z' };
+
+  it('keeps the old timestamp when nothing else changed, so a rebuild writes the same file', () => {
+    expect(keepGeneratedAt(next, index(entry()))).toEqual(index(entry()));
+  });
+
+  it('takes the new timestamp when an entry changed, or there is no usable previous index', () => {
+    expect(keepGeneratedAt(next, index(entry({ description: 'Old' })))).toBe(next);
+    expect(keepGeneratedAt(next, undefined)).toBe(next);
+    expect(keepGeneratedAt(next, { ...index(entry()), generatedAt: 5 })).toBe(next);
+    expect(keepGeneratedAt(next, [])).toBe(next);
   });
 });
