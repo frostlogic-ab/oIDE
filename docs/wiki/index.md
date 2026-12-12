@@ -48,6 +48,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/testing.md](pages/testing.md): Vitest, fake-claude fixtures, Playwright e2e.
 - [pages/packaging.md](pages/packaging.md): electron-builder, CI matrix, updates, signing.
 - [pages/video-voices.md](pages/video-voices.md): the voice-over of an exported video: Kokoro-82M (Apache-2.0) on the CPU, the ten-voice catalogue in `@oide/protocol`, the `speak.mjs` helper only the video agent runs (one WAV per line + `timings.json`), the bundled Ogg samples and `pnpm voice-samples`, licence.
+- [pages/video-export.md](pages/video-export.md): export a design as a short product video made by an agent on the Wall (ADR 0052): `VideoExportOptions`, the scratch folder layout, the motion-design brief, numbered takes, follow-ups, `artifacts.exportVideo`, Remotion licence.
 - [pages/whats-new.md](pages/whats-new.md): the dismissable What's new dialog after an update: the bundled CHANGELOG.md, which versions it shows, when it is recorded as seen.
 - [pages/file-associations.md](pages/file-associations.md): oIDE as the editor for .js/.ts/.html/.css/.md: the optional Windows installer default, macOS/Linux registration, how files reach the window, loose files outside projects as single-file roots.
 - [pages/release-pipeline.md](pages/release-pipeline.md): release-please release PRs, Conventional Commit PR titles, draft release, per-OS installer builds and automatic publishing to GitHub Releases; one-time repo setup.

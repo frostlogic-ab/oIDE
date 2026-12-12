@@ -3,6 +3,8 @@ import { PermissionMode } from '../../agent.js';
 import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from '../../artifacts.js';
 import { CountBucket } from '../buckets.js';
 import { Ms, SmallCount, def } from '../define.js';
+import { VideoAspect } from '../../video-export.js';
+import { VideoVoiceId } from '../../video-voices.js';
 
 /** Artifacts: create, import, export, compare, versions, artifact agents and the Figma connector. */
 export const ARTIFACT_EVENTS = {
@@ -62,6 +64,29 @@ export const ARTIFACT_EVENTS = {
     from: 'main',
     question: "After an export, do people open the file's folder from the done toast (Show in folder)?",
     props: z.object({}),
+  }),
+  artifact_video_export_started: def({
+    from: 'main',
+    question:
+      'Do people export designs as videos (ADR 0052), at which length and shape, and with which voice-over, if any? Never the goal, the design or the folder.',
+    props: z.object({
+      duration: z.enum(['15', '30', '60', '90']),
+      voice: z.boolean(),
+      /** `none` when the video has no voice-over. */
+      voice_id: z.union([VideoVoiceId, z.literal('none')]),
+      aspect: VideoAspect,
+    }),
+  }),
+  artifact_video_take: def({
+    from: 'main',
+    question:
+      'How often does a video agent deliver a take, and how often does it fail; how many takes (replies asking for changes) does a session take? Never the note, the reason or the path.',
+    props: z.object({ outcome: z.enum(['saved', 'failed']), take: CountBucket }),
+  }),
+  artifact_video_export_closed: def({
+    from: 'main',
+    question: 'When people archive a video export session, how many takes did it save?',
+    props: z.object({ takes: CountBucket }),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',
