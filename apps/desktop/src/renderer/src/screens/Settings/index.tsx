@@ -57,7 +57,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'tech', label: 'Techniques', group: 'work', keywords: 'techniques prompt adversarial review docs tests quality gates system prompt first message' },
   { id: 'perms', label: 'Permissions', group: 'work', keywords: 'permissions edit files shell commands network allowed denied rules' },
   { id: 'projects', label: 'Projects', group: 'work', keywords: 'projects trust trusted .oide folder checks commands typecheck lint test build verification accept landing auto-merge merge method pull request merge into main push verified changes check together batch branch rules agent branches worktrees leftover orphan clean up delete merged disk storage' },
-  { id: 'artifacts', label: 'Artifacts & claude.ai', group: 'work', keywords: 'artifacts claude.ai import sync designs docs whiteboards' },
+  { id: 'artifacts', label: 'Artifacts & claude.ai', group: 'work', keywords: 'artifacts claude.ai import sync designs docs whiteboards versions history keep' },
   { id: 'ext', label: 'Extensions', group: 'app', keywords: 'extensions extension settings secret token keychain browser preview default url marketplace index url' },
   { id: 'keys', label: 'Keyboard shortcuts', group: 'app', keywords: 'keyboard shortcuts keys bindings' },
   { id: 'look', label: 'Appearance', group: 'app', keywords: 'appearance accent colour color theme sidebar width resize teaching tips show tips again hints onboarding' },
@@ -266,7 +266,7 @@ export default function SettingsScreen() {
           ) : section === 'projects' ? (
             <ProjectsSection projects={projects} errors={loadErrors} settings={settings} />
           ) : section === 'artifacts' ? (
-            <ArtifactsSection />
+            <ArtifactsSection settings={settings} />
           ) : section === 'ext' ? (
             <ExtensionSettingsSection />
           ) : section === 'keys' ? (

@@ -230,6 +230,12 @@ describe('telemetry helpers', () => {
     expect(settingKeysOf({ keybindings: { 'nav.back': ['Alt+Left'] } })).toEqual(['keybindings']);
   });
 
+  it('names Settings › Artifacts › Versions kept per artifact, never its value or the preview hosts', () => {
+    expect(settingKeysOf({ artifacts: { keepVersions: 10 } })).toEqual(['artifacts.keepVersions']);
+    expect(settingKeysOf({ artifacts: { keepVersions: 'all' } })).toEqual(['artifacts.keepVersions']);
+    expect(settingKeysOf({ artifacts: { allowedHosts: ['fonts.example.com'] } })).toEqual([]);
+  });
+
   it('walks three levels deep to find agents.verification.checks', () => {
     expect(settingKeysOf({ agents: { verification: { checks: false } } })).toEqual(['agents.verification.checks']);
     expect(settingKeysOf({ agents: { verification: { checks: true }, maxRunning: 2 } }).sort()).toEqual(['agents.maxRunning', 'agents.verification.checks']);

@@ -153,6 +153,9 @@ Every version is a complete snapshot of all the files. Click an older version to
   the version preview show the entry file.
 - **Back to latest** leaves the old version.
 
+Each artifact keeps its newest 50 versions (boards 200); older ones are deleted when it is next saved.
+Change the number, or keep every version, in Settings › Artifacts & claude.ai › Versions kept per artifact.
+
 ## GitHub issues on a board
 
 A board can bring in GitHub issues as cards, through the GitHub CLI (`gh`) you are already signed in to.

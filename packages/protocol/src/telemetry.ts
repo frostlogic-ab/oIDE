@@ -299,6 +299,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'ui.filesLegendHidden',
   'editor.npmVersions',
   'editor.autoSave',
+  'artifacts.keepVersions',
   'updates.channel',
   'updates.checkAutomatically',
   'updates.downloadAutomatically',

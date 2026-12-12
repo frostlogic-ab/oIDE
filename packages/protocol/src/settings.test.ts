@@ -167,3 +167,20 @@ describe('Settings › ui.tipsSeen (one-time teaching tips)', () => {
     expect(s.ui).toMatchObject({ accent: '#7FC8A9', tipsSeen: [] });
   });
 });
+
+describe('Settings › artifacts.keepVersions (Versions kept per artifact, ADR 0051)', () => {
+  it('is 50 for settings saved before it existed, with or without an artifacts object', () => {
+    expect(Settings.parse(base).artifacts.keepVersions).toBe(50);
+    expect(Settings.parse({ ...base, artifacts: { allowedHosts: ['fonts.example.com'] } }).artifacts).toEqual({ allowedHosts: ['fonts.example.com'], keepVersions: 50 });
+  });
+
+  it("keeps 'all' and whole numbers from 5 to 1000", () => {
+    for (const keepVersions of ['all', 5, 10, 50, 1000] as const)
+      expect(Settings.parse({ ...base, artifacts: { keepVersions } }).artifacts.keepVersions).toBe(keepVersions);
+  });
+
+  it('refuses anything else', () => {
+    for (const keepVersions of [4, 0, -1, 1001, 10.5, '50', 'none', null, Number.POSITIVE_INFINITY, Number.NaN])
+      expect(Settings.safeParse({ ...base, artifacts: { keepVersions } }).success, String(keepVersions)).toBe(false);
+  });
+});

@@ -489,6 +489,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     db: store.database,
     appDataDir: ctx.userDataDir,
     projectPath: (id) => store.projects.pathOf(id),
+    // Settings › Artifacts & claude.ai › Versions kept per artifact: read at every commit (ADR 0051).
+    keepVersions: () => settings.get().artifacts.keepVersions,
     onChange: (id, info) => {
       // A new version (the user's own save or someone else's change) or a deleted artifact: the
       // preview drafts belonged to the version before (the open view sends them again while still unsaved).
