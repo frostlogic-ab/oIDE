@@ -35,3 +35,4 @@ export * from './usage.js';
 export * from './web.js';
 export * from './ipc.js';
 export * from './tailwind.js';
+export * from './video-voices.js';
