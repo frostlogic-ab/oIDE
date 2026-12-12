@@ -910,6 +910,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     installDependencies: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).installDependencies,
     // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
     machine: { cpuLoad },
+    // A failed check with `rerunFiles` runs its failing test files once more, as gate and landing checks do.
+    rerunFailed: () => settings.get().agents.verification.rerunFailedChecks,
     // A hold that starts or ends: Autopilot evaluates at once (the next approved card starts, no restart), and
     // Fix main on its own adds its fixer card (or ends the fixer).
     onMainChanged: (projectId) => {
