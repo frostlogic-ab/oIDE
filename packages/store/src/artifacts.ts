@@ -124,7 +124,7 @@ export interface ArtifactStoreOptions {
 
 /** What changed, passed to `onChange` (the `artifacts.changed` event payload minus the id). */
 export interface ArtifactChange {
-  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval' | 'approval' | 'settings';
+  change: 'created' | 'saved' | 'renamed' | 'moved' | 'deleted' | 'retrieval' | 'approval' | 'settings';
   version?: number;
   author?: string;
 }
@@ -143,8 +143,11 @@ export interface SaveOptions {
 
 export const MAX_TITLE_LENGTH = 200;
 
-/** Why an import was refused (a telemetry reason; never the link or the content). */
-export type ImportRefusal = 'no_content' | 'bad_link' | 'wrong_kind' | 'too_large' | 'stub_content' | 'bad_path';
+/**
+ * Why an import, a write or a move was refused (a telemetry reason; never the link or the content).
+ * `needs_project` and `same_location` are `move`'s.
+ */
+export type ImportRefusal = 'no_content' | 'bad_link' | 'wrong_kind' | 'too_large' | 'stub_content' | 'bad_path' | 'needs_project' | 'same_location';
 
 /** Error with a machine-readable code (`conflict`, `invalid_input`), mapped to an IPC error code by main. */
 export class ArtifactError extends Error {
@@ -1290,6 +1293,144 @@ export class ArtifactStore {
       this.onChange?.(id, { change: 'settings', version: meta.version });
       return this.flagBroken(meta);
     });
+  }
+
+  /**
+   * Move an artifact between Personal (`app-data`) and its project's repository (`repo`). The id stays
+   * (boards' card designs, approvals, uses, conversations and preview URLs key on it), and so do the
+   * title, kind, every version and its history. `repo` needs a project: the artifact's own, else
+   * `to.projectId` (`needs_project` otherwise); a Personal artifact keeps its project, a repo one moved
+   * out keeps the project it came from. Moving to where it already is is refused (`same_location`).
+   *
+   * Under the artifact's lock: the whole folder (current files, `.versions/`) is copied into a fresh
+   * temp folder in the destination root (no links followed or copied, exclusive creates, no rename
+   * across drives), `artifact.json` gets the new location, project and slug, the temp folder is renamed
+   * to a free slug, the index row points at it, and only then is the old folder removed. A crash before
+   * the index update leaves the old artifact as it was; after it, only a stale folder that rescan skips.
+   */
+  async move(id: string, to: { location: 'repo' | 'app-data'; projectId?: string }): Promise<ArtifactMeta> {
+    return this.withLock(id, async () => {
+      const cur = this.metaFromIndex(id);
+      const here = (l: 'repo' | 'app-data') => (l === 'repo' ? "in the project's repository" : 'Personal');
+      if (to.location === cur.location) throw new ArtifactError(`${cur.title} is already ${here(cur.location)}.`, 'invalid_input', 'same_location');
+      const projectId = cur.projectId ?? to.projectId;
+      if (to.location === 'repo' && !projectId) {
+        throw new ArtifactError(`${cur.title} belongs to no project: pick the project whose repository it moves into.`, 'invalid_input', 'needs_project');
+      }
+      this.checkMoveRules(cur, to.location, projectId);
+      const destRoot = this.root(to.location, projectId);
+      const srcDir = this.dirOf(id);
+      if ((await lstat(srcDir)).isSymbolicLink()) throw new Error('Artifact folder is a symbolic link');
+      // An interrupted write (rescan would finish it): bring the root in line first, so the copy is whole.
+      if (cur.version > 0 && (await lstat(join(srcDir, VERSIONS_DIR, SYNC_MARKER)).catch(() => undefined))?.isFile()) {
+        await this.syncRoot(srcDir, cur.version);
+        await rm(join(srcDir, VERSIONS_DIR, SYNC_MARKER), { force: true });
+      }
+      const internal = await this.readInternal(srcDir);
+      await mkdir(destRoot, { recursive: true });
+      // A dot name: rescan never takes a half-copied folder for an artifact.
+      const tmp = join(destRoot, `.move-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      await mkdir(tmp);
+      let placed: string | undefined;
+      try {
+        await this.copyArtifactFolder(srcDir, tmp, cur.version);
+        const { brokenImport: _derived, projectId: _old, ...base } = cur;
+        void _derived;
+        void _old;
+        const slugBase = slugifyTitle(cur.title);
+        let meta: ArtifactMeta | undefined;
+        for (let n = 1; !placed; n++) {
+          const slug = n === 1 ? slugBase : `${slugBase}-${n}`;
+          const dest = join(destRoot, slug);
+          if (existsSync(dest)) continue;
+          meta = ArtifactMeta.parse({ ...base, ...(projectId ? { projectId } : {}), location: to.location, slug, updatedAt: this.now() });
+          await this.writeMeta(tmp, meta, internal);
+          try {
+            await renameReplacing(tmp, dest);
+            placed = dest;
+          } catch (e) {
+            // Taken in the meantime by another artifact: try the next slug.
+            if (n > 100 || !existsSync(dest) || !existsSync(tmp)) throw e;
+          }
+        }
+        this.index(meta!, placed);
+        await rm(srcDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+        this.onChange?.(id, { change: 'moved', version: meta!.version });
+        return this.flagBroken(meta!);
+      } catch (e) {
+        await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+        // Placed but never indexed: the old folder is still the artifact.
+        if (placed && pathKey(this.dirOf(id)) !== pathKey(placed)) await rm(placed, { recursive: true, force: true }).catch(() => undefined);
+        throw e;
+      }
+    });
+  }
+
+  /**
+   * Design rules stay valid across a move (artifacts.md › Design rules): a design moved into a repo may
+   * follow only a repo doc of that project; a repo doc that a repo design of its project follows stays.
+   */
+  private checkMoveRules(cur: ArtifactMeta, location: 'repo' | 'app-data', projectId: string | undefined): void {
+    if (cur.kind === 'design' && location === 'repo' && cur.designRules?.source === 'artifact') {
+      const r = this.d.db.prepare('SELECT title, location, project_id FROM artifacts WHERE id = ?').get(cur.designRules.artifactId) as Row | undefined;
+      if (!r || String(r.location) !== 'repo' || r.project_id !== projectId) {
+        const doc = r ? `"${String(r.title)}"` : 'the doc it follows';
+        throw new ArtifactError(
+          `A design in the repository can follow only a doc in the same repository: teammates would not have ${doc}. Move the doc into the project first, or change the design's rules.`,
+          'invalid_input',
+        );
+      }
+    }
+    if (cur.kind === 'doc' && cur.location === 'repo' && location === 'app-data' && cur.projectId) {
+      const rows = this.d.db.prepare("SELECT meta FROM artifacts WHERE kind = 'design' AND location = 'repo' AND project_id = ?").all(cur.projectId) as Row[];
+      for (const r of rows) {
+        const m = ArtifactMeta.safeParse(fromJson(r.meta));
+        if (!m.success || m.data.designRules?.source !== 'artifact' || m.data.designRules.artifactId !== cur.id) continue;
+        throw new ArtifactError(
+          `The design "${m.data.title}" in the repository follows this doc: teammates would lose its rules. Move the design out first, or change its rules.`,
+          'invalid_input',
+        );
+      }
+    }
+  }
+
+  /**
+   * Copy an artifact folder into `dest` (a fresh, empty folder of ours): the current files, versions.json
+   * and every `.versions/<n>/` snapshot. Symbolic links are neither followed nor copied, oIDE's leftovers
+   * (temp folders, the sync marker) are left behind, and every file is an exclusive create (a copy, so a
+   * move works across drives). Files that share one inode in the source (a board's card images) share
+   * one in `dest` too where the file system allows it. `artifact.json` is written by the caller.
+   */
+  private async copyArtifactFolder(src: string, dest: string, version: number): Promise<void> {
+    const shared = new Map<string, string>();
+    const put = async (f: WalkedFile, to: string) => {
+      const st = await lstat(f.abs, { bigint: true });
+      if (!st.isFile()) return;
+      await mkdir(dirname(to), { recursive: true });
+      const key = st.nlink > 1n ? `${st.dev}:${st.ino}` : undefined;
+      const first = key ? shared.get(key) : undefined;
+      if (first && (await link(first, to).then(() => true, () => false))) return;
+      await copyFile(f.abs, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+      if (key && !first) shared.set(key, to);
+    };
+    if (version > 0) for (const f of await this.rootFiles(src)) await put(f, join(dest, ...f.path.split('/')));
+    const versionsDest = join(dest, VERSIONS_DIR);
+    await mkdir(versionsDest);
+    const versionsSrc = join(src, VERSIONS_DIR);
+    const vst = await lstat(versionsSrc).catch(() => undefined);
+    if (!vst?.isDirectory()) {
+      await writeFile(join(versionsDest, 'versions.json'), '[]\n', { flag: 'wx' });
+      return;
+    }
+    const list = await readRegular(join(versionsSrc, 'versions.json')).catch(() => '[]\n');
+    await writeFile(join(versionsDest, 'versions.json'), list, { flag: 'wx' });
+    for (const e of await readdir(versionsSrc, { withFileTypes: true })) {
+      // Dirent of a link is never a directory: a linked snapshot is skipped.
+      if (!e.isDirectory() || !/^[1-9]\d*$/.test(e.name)) continue;
+      const snapDest = join(versionsDest, e.name);
+      await mkdir(snapDest);
+      for (const f of await walkFolder(join(versionsSrc, e.name), { unsafe: 'skip' })) await put(f, join(snapDest, ...f.path.split('/')));
+    }
   }
 
   async delete(id: string): Promise<boolean> {
