@@ -265,11 +265,6 @@ export class World {
   private readonly requeue = new Set<string>();
   /** Per agent: the messages a person sent it. */
   private readonly messaged = new Map<string, number>();
-  /**
-   * Submitted, and the gate has not published anything yet. A restart then loses the gate (filed as its own card: the
-   * work stays "ready for review" unchecked), so the soak's restart waits for a moment when no submit is there.
-   */
-  private readonly starting = new Set<string>();
   /** Disturbances still to come (a copy: the plan stays as it was drawn). */
   private readonly waiting: Disturbance[];
 
@@ -444,8 +439,8 @@ export class World {
   }
 
   /**
-   * The restart, once no submit waits for its gate to start (`starting`), while this group is still being checked with
-   * two members or more in it. Past the group: the next one.
+   * The restart, while this group is still being checked with two members or more in it, whatever else is under way
+   * (a submit whose gate has not run anything yet included). Past the group: the next one.
    */
   private restartWhenQuiet(tree: string, members: readonly string[], d: Disturbance): void {
     const still = () => tree === this.lastGroup && members.filter((id) => this.inBatch.has(id)).length >= 2;
@@ -455,7 +450,6 @@ export class World {
         this.waiting.push(d);
         return this.note('── restart: the batch ended before it could, so the next one');
       }
-      if (this.starting.size) return this.after(20, look);
       this.disturbed.push('restart');
       this.note(`── restart in the middle of a batch of ${members.length}`);
       return this.restart(members);
@@ -505,7 +499,6 @@ export class World {
       this.submittedWhileEnding++;
       this.note(`${id} submits while its cancelled run still ends`);
     }
-    this.starting.add(id);
     this.note(`${id} submits`);
     this.s.verification.noteSubmitted(id);
     this.publish(id, { status: 'ready-for-review', review: { agentId: id, summary: 'done', checks: [], submittedAt: this.now() } } as Partial<AgentSummary>);
@@ -529,7 +522,6 @@ export class World {
 
   /** A person writes to the agent: its run and its gate stop, it works again and submits later. */
   private message(id: string, edits: boolean): void {
-    this.starting.delete(id);
     this.s.verification.noteUserAction(id);
     this.setStatus(id, 'running');
     // Most turns take a while. Some answers come at once, often before the batch the agent was in has stopped: its new run
@@ -551,7 +543,6 @@ export class World {
 
   private stop(id: string, resumes: boolean): void {
     this.turns.set(id, (this.turns.get(id) ?? 0) + 1);
-    this.starting.delete(id);
     this.s.verification.noteUserAction(id);
     this.setStatus(id, 'stopped');
     if (resumes) this.after(400, () => this.message(id, true));
@@ -623,7 +614,6 @@ export class World {
   }
 
   private setVerification(id: string, v: AgentVerification | undefined): void {
-    this.starting.delete(id);
     const before = this.live.get(id)!.verification;
     if (v?.state !== before?.state || v?.round !== before?.round) this.note(`${id} gate: ${v ? `${v.state}, round ${v.round}${v.reason ? `, ${v.reason.slice(0, 100)}` : ''}` : 'cleared'}`);
     if (!v?.round) this.sends.set(id, 0);

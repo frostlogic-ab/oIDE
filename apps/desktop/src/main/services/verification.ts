@@ -677,9 +677,12 @@ export class VerificationService {
     this.line.forget(agentId);
     delete g.afterMissing;
     this.unschedule(agentId);
-    // A Verified or failed state from an earlier submit no longer describes this work.
-    const cur = this.o.agents.get(agentId)?.verification;
-    if (cur && (cur.state === 'verified' || cur.state === 'failed' || cur.state === 'needs-person' || cur.state === 'base-failing' || cur.state === 'checks-missing')) this.o.agents.setVerification(agentId, undefined);
+    // The gate holds this submit from now on, and says so at once: `checking`, nothing run yet. A state from an earlier
+    // submit (Verified, failed, a send-back) no longer describes this work, and a restart before the pass publishes
+    // anything of its own (the turn's end, pre-flight, the fingerprint, the checks plan) still finds the gate in
+    // `recover()`, which runs it again, instead of leaving the work "ready for review" with no checks.
+    delete g.reason;
+    this.publish(g, 'checking', { checks: 'pending', reviewer: this.settings.reviewer ? 'pending' : 'off' });
     return true;
   }
 
@@ -1119,6 +1122,8 @@ export class VerificationService {
     if (a.status === 'has-question') return this.drop(g, 'cancelled');
     if (!this.applies(a.id)) {
       this.drop(g, undefined);
+      // The gate said `checking` when it took the submit (or before a restart): nothing checks it now.
+      if (this.o.agents.get(a.id)?.verification?.state === 'checking') this.o.agents.setVerification(a.id, undefined);
       this.o.notifyReady(a.id, { outcome: 'skipped' });
       return;
     }
