@@ -340,7 +340,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
     (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
     pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
-    `/compact` asks first; Shift+Tab cycles the mode). The panel is a size container, so the
+    its picker ticks several artifacts for one message and never lists the conversation's own
+    artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;
+    Shift+Tab cycles the mode). The panel is a size container, so the
     permission prompt stacks its buttons as it does in a narrow Focus.
 - **Design check** (`DesignCheck.tsx`, Preview of a design): **Check** (checklist icon and text) on
   the pane's toolbar, before the Select | Comment tools, asks the frame to run the design checks at its current width

@@ -142,6 +142,13 @@ Then:
   ([overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).
 - A run is cancelled when the agent starts working again (gets a message), is stopped, archived or
   removed, and on quit.
+- A cancelled run whose commands have not ended yet (a [gate batch](#gate-batches) stopping first, a process tree
+  being killed) still counts as the agent's run. A new `run` asked for meanwhile waits for it to end (and for any
+  other one cancelled meanwhile) instead of being refused. One call waits per agent; a second is refused ("Checks
+  are already running"), except the gate's (`submit` with `rerunFailed`), which takes the place of a person's Run
+  checks or a plain run on submit that waits: the gate's verdict needs its own run. The plain run on submit no
+  longer skips an agent whose only run is such a cancelled one (`checks.test.ts` › "a new run while a cancelled one
+  still winds down").
 - On submit: with `agents.verification.checks` on (default; Settings › Agents), a run (trigger
   `submit`) starts as soon as the agent stops working on the turn where it called `submit_for_review`.
 
