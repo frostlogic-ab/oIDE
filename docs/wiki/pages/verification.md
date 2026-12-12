@@ -849,7 +849,12 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   any output with pnpm's node_modules-missing warning, whatever else it says: that is not main failing
   (a base worktree without `node_modules` once held Autopilot on a `TS2688` for `deno`).
   "unknown" is never kept (the next request tries again), and "failing" only for 30 minutes
-  (`FAILING_TTL_MS`). Base worktrees a quit or a crash left behind are removed at startup
+  (`FAILING_TTL_MS`). A check with [`rerunFiles`](#rerun-only-the-failing-test-files-rerunfiles) whose
+  first try on the base fails (not a timeout) runs the failing test files its fresh report names once more,
+  one at a time, as gate and landing checks do (with Settings › Agents › Rerun a failed check once on): the
+  answer comes from that rerun, so one flaky or load-timed-out test on main passes there instead of giving
+  "unknown" or "failing", and a fixer card's excerpt is the file that fails again. No usable report (or no
+  file in it): the first try's answer, no whole-check rerun. Base worktrees a quit or a crash left behind are removed at startup
   (`BaseChecksService.sweep`, then `git worktree prune`).
 - **Dependencies in the base worktree.** The project's `.oide/setup` runs first when it has one. Without
   one, oIDE runs the install line for the lockfile at the base commit's root (`default-setup.ts`, the first

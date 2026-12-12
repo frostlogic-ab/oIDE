@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
 import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { failingExcerpt, failureOutput, hasCodeFailure, hasLoadSymptom } from './check-failures.js';
-import { CHECK_RUN_ENV, waitForMachine } from './check-run.js';
+import { filesToRerun } from './check-report.js';
+import { CHECK_RUN_ENV, removeReport, runCheckFiles, waitForMachine } from './check-run.js';
 import { SETUP_ENV, worktreeSetup, type DefaultInstall } from './default-setup.js';
 
 /**
@@ -28,6 +29,8 @@ import { SETUP_ENV, worktreeSetup, type DefaultInstall } from './default-setup.j
  *   and no lockfile, or the install turned off) the base worktree has no dependencies of its own, so only a
  *   recognisable code failure (an assertion, a type error, lint errors) counts as failing there. The gate
  *   treats `unknown` as the branch's failure, as before.
+ * - A check with `rerunFiles` whose first try fails (not a timeout) runs the failing test files its report
+ *   names once more, as gate and landing checks do (`rerunFailed`); that rerun gives the answer.
  * - Throwaway worktrees left by a quit or a crash are swept at startup (`sweep`).
  * - Answers are kept per base commit, check list and check, so eight agents on the same main cost one base
  *   run, and a request for a check another request is already running waits for that run. `unknown` is
@@ -124,6 +127,11 @@ export interface BaseChecksOptions {
    */
   deleteTree?: (path: string, opts: { retries: number; delayMs: number }) => Promise<void>;
   run?: typeof runShellCommand;
+  /**
+   * Whether a check with `rerunFiles` whose first try failed runs its failing test files once more (Settings ›
+   * Agents › Rerun a failed check once, as gate and landing checks do). Absent: on.
+   */
+  rerunFailed?(): boolean;
   /** Main's state for a project changed (it fails a check now, or no longer). */
   onMainChanged?(projectId: string): void;
   /**
@@ -788,6 +796,28 @@ export class BaseChecksService {
     }
   }
 
+  /**
+   * One check in the base worktree, its failing test files once more when it declares `rerunFiles` and its
+   * report names them (as gate and landing checks do): one flaky or load-timed-out test on main is not a base
+   * failure. Undefined when stopped.
+   */
+  private async runCheck(projectId: string, dir: string, c: ProjectCheck, signal: AbortSignal): Promise<{ exitCode: number | null; timedOut: boolean; output: string } | undefined> {
+    const rerun = c.rerunFiles && (this.o.rerunFailed?.() ?? true) ? c.rerunFiles : undefined;
+    // A report the base commit carries must never name this run's failures.
+    const fresh = rerun ? await removeReport(dir, rerun.report) : false;
+    const first = await this.runCommand(dir, c.command, c.timeoutSec * 1000, signal);
+    if (signal.aborted) return undefined;
+    if (!rerun || !fresh || first.exitCode === 0 || first.timedOut) return first;
+    const files = await filesToRerun(dir, rerun.report);
+    if (!files?.length) return first;
+    await this.waitForMachine(signal);
+    if (signal.aborted) return undefined;
+    const again = await runCheckFiles(this.run, dir, c, rerun.command, files, signal);
+    if (signal.aborted) return undefined;
+    this.o.log?.debug('base checks: ran the failing test files again', { project: projectId, check: c.id, files: files.length, status: again.status });
+    return { exitCode: again.exitCode ?? null, timedOut: again.status === 'timed-out', output: again.output };
+  }
+
   /** What prepares the base worktree (`worktreeSetup`). Only the lockfile's name is logged. */
   private async setupFor(projectId: string, projectPath: string, dir: string): Promise<{ command: string; lockfile?: string } | undefined> {
     const setup = await worktreeSetup(this.o, projectPath, dir);
@@ -823,8 +853,8 @@ export class BaseChecksService {
       for (const c of checks) {
         await this.waitForMachine(signal);
         if (signal.aborted) break;
-        const r = await this.runCommand(dir, c.command, c.timeoutSec * 1000, signal);
-        if (signal.aborted) break;
+        const r = await this.runCheck(projectId, dir, c, signal);
+        if (!r) break;
         const a = baseAnswer(r, { setup: hadSetup });
         out.set(c.id, a.r === 'failing' ? { ...a, excerpt: failingExcerpt(r.output) } : a);
       }
