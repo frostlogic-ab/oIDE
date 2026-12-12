@@ -237,6 +237,9 @@ A pretend shell answers `terminal.*`; `scripts.list` returns six pnpm scripts an
   artifacts already attached and the host's own artifact; `max` is how many more it may add (the
   per-message limit less what is attached): at that count the other rows are disabled and a note says
   "Up to 10 artifacts per message". Picking again adds to the chips.
+  `inline` renders it inside a panel instead (a group, full width, no outside-click close), with `verb`
+  ("Add"), `limitNote` and `allTakenNote`: the Context row of Spawn and Plan with an agent uses it
+  ([screen-spawn](screen-spawn.md)).
 
 ## Tests
 
