@@ -11,7 +11,7 @@ defaults: `packages/protocol/src/distribution.ts`.
 | File | What it does |
 | --- | --- |
 | `validate.mjs` | Checks an index against the `MarketplaceIndex` schema (`packages/protocol`) and the CI rules, then every listed tarball: SRI `integrity` hash first, safe extraction, the `oide` manifest, and that the entry lists exactly the manifest's tools (same risk labels) and capabilities. |
-| `build.mjs` | Packs oIDE's built-in extensions (`extensions/*`) with `npm pack --ignore-scripts`, computes their integrity and writes `bundled/index.json`. Only built-ins are listed, with `source: "builtin"` and `verified: true`. |
+| `build.mjs` | Packs oIDE's built-in extensions (`extensions/*`) with `npm pack --ignore-scripts`, computes their integrity and writes `bundled/index.json`. Only built-ins are listed, with `source: "builtin"` and `verified: true`. When nothing but the time would change, the old `generatedAt` is kept, so a rebuild of an unchanged tree leaves the file byte-identical. |
 | `lib.mjs` | Shared logic (also used by the tests in `test/`). |
 
 ```sh

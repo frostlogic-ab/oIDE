@@ -19,6 +19,8 @@ UI is the Marketplace screen ([screen-marketplace.md](screen-marketplace.md),
   manifest's tools (same risk) and capabilities. `build.mjs` writes `bundled/index.json`, the
   offline fallback shipped with the app. It lists only oIDE's built-ins (`source: builtin`,
   `verified: true`, integrity from locally packed tarballs); no third-party entries are invented.
+  `generatedAt` only moves when an entry changes (`keepGeneratedAt`), so `pnpm build` on an agent
+  branch leaves the file untouched and never conflicts with main on that line.
   How to submit an extension: [tools/marketplace-index/README.md](../../../tools/marketplace-index/README.md).
 
 ## Install flow (`installer.ts`)

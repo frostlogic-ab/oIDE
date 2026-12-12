@@ -133,6 +133,21 @@ export function buildBundledIndex(o) {
 }
 
 /**
+ * Keep the previous `generatedAt` when nothing else in the index changed, so rebuilding an
+ * unchanged tree writes a byte-identical bundled/index.json (otherwise every build, including
+ * oIDE's Build check on each agent branch, rewrites the timestamp and conflicts with main).
+ * @param {{ generatedAt: string } & Record<string, unknown>} next
+ * @param {unknown} previous the parsed index currently on disk, if any
+ */
+export function keepGeneratedAt(next, previous) {
+  if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return next;
+  const prevAt = /** @type {Record<string, unknown>} */ (previous).generatedAt;
+  if (typeof prevAt !== 'string') return next;
+  const same = JSON.stringify({ ...next, generatedAt: prevAt }) === JSON.stringify(previous);
+  return same ? { ...next, generatedAt: prevAt } : next;
+}
+
+/**
  * Check one version's tarball: integrity first, then safe extraction, the manifest, and that
  * the index entry lists exactly the manifest's tools (with no lowered risk) and capabilities.
  * @param {import('@oide/protocol').MarketplaceEntry} entry
