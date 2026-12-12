@@ -194,6 +194,71 @@ index entry with its real sha512, served through `Platform.fetch`.
 | M5 | `m5-extension-tool.test.ts` | Index → install (integrity checked; a tampered tarball is refused with `install_failed`) → enable for project A → agent's `--mcp-config` has the stdio server, `--allowedTools` the tool → fake-claude starts the server, `ToolSearch` + `mcp__textkit__text_reverse` → result (from the server's own PID) in the transcript; server ends with the CLI; project B's agent has no such tool. | pass |
 | M6 | `m6-artifacts.test.ts` | Design artifact as a Spawn context chip → `artifacts_read` (pre-allowed) + `artifacts_create` (asks) over the agent's MCP endpoint → doc artifact by `agent:<id>` → "Agents using it" (`read` on the design, `create` on the doc) → user `artifacts.save` = version 2 (author `user`). Also "Give to an agent" on a running agent. | pass |
 
+### Gate batches soak
+
+`test/gates/gate-batch-soak.test.ts`, with its world in `gate-batch-world.ts`: the guard for
+[gate batches](verification.md#gate-batches), whose bugs are rare interleavings, not the main path. Real temporary
+repositories and the real `GitService`, `ChecksService`, `GateBatchService`, batch worktree, base runs and
+`VerificationService`, wired as `core.ts` does (fixtures from `local-landing-testkit.ts`). Fakes: the supervisor (a map of
+summaries; builders answer with timers) and the check command.
+
+- **A seeded plan** (`makePlan`): 10 to 20 agents submit at random times; some work breaks `lint` or `test` (a marker
+  file), some pairs break `test` only together, two agents may write the same file (they conflict once stacked). A culprit
+  told of its failure fixes it, needs two rounds, changes nothing, gives up or keeps working. In the middle of batches:
+  a message to a member (it works and submits again), a stop (sometimes resumed), a person's edit, main moving once
+  (sometimes breaking `lint`), and one restart (services disposed in `core.ts` order and rebuilt on the same database
+  and folders, then `recover`). The fake check also gives load symptoms (`EPERM`) or hits `lint`'s 1 s timeout on a
+  seeded schedule. The services' clock runs 120 times faster than the timers, so a slot held "up to a minute" is held
+  for half a second; a run of `test` alone takes at least as long as stacking the batch beside it (a real suite takes
+  far longer than git). Git and timers still pick the exact interleaving: a seed replays the story, not the microseconds.
+- **A ledger**: every run of the fake check notes its tree (whose work was on it) and why it ended. Its output starts
+  with `run #n`, so a `check-failure` is judged by the runs it quotes, not by what the services say about themselves.
+- **Invariants**, after every event and at the end; the first broken one ends the seed with its name, the seed, the
+  last 60 events and the replay command:
+
+  | Invariant | Holds when |
+  | --- | --- |
+  | `one-member-per-send-back` | Every run a `check-failure` quotes had one member on its tree, in that agent's worktree. |
+  | `only-culprits-fix` | Only an agent whose own work fails is sent a failure, is `fixing`, or is handed over for anything but the machine. |
+  | `verified-is-clean` | No Verified agent's own work fails a check. |
+  | `one-batch-at-a-time` | No agent is in two batches, or on two batch trees being checked, at once. |
+  | `no-round-without-failure` | A round never exceeds the send-backs, and each send-back quotes a run that failed because of the work (load, a timeout, no answer or main's failure never count). |
+  | `everyone-settles` | Nothing stays `checking`; each ends verified, fixing (culprits only), base-failing (only after main broke) or failed with a reason; a person's stop ends with no gate. |
+  | `restart-requeues` | Every member of the batch the restart cut short is queued again. |
+  | `no-leftover-worktree` | After the last quit, the next start's sweep leaves nothing in `gate-batches/` and git knows no such worktree. |
+  | `batches-save-runs` | With 10 agents or more, under 20 % culprits (pairs count) and a machine that always answers, runs of the slow check per submission stay below 1. Under load a batch with no answer runs each member alone (ADR 0050), so it is not checked there. |
+
+- **It notices**: four tests break a guarantee on purpose (a failed batch's output to every member, load sent back as
+  the builder's failure, no `recover` after the restart, no sweep) and expect the named invariant and the seed. By hand:
+  with the gate's batch guard removed from `verification.ts` and a failed batch's rows ended as each member's own, seed 52
+  failed `one-member-per-send-back` on the first such batch.
+- **Running it**: on its own, never inside `pnpm test`: `vitest.config.ts` leaves the file out unless it is named
+  (`pnpm vitest run test/gates/gate-batch-soak.test.ts`). It keeps git busy for a minute, which slowed the files beside it
+  (as the M2 soak did) and would slow the gate's own check run (`pnpm test:check`) that every agent's work waits on. CI's
+  unit test job runs it as its own step after `pnpm test`, on Windows, macOS and Linux, with `--silent=false` so each
+  seed's summary line and time are in the log. It runs seeds 48 and 18 at once (between them: few and many culprits, the
+  run-count invariant, pairs, a conflict, load, messages, stops and an edit in the middle of batches, main moving, culprits
+  that fix, give up or keep working; each restarts in the middle of a batch, which the test asserts) and the four sabotage
+  tests. Each test fails past 110 s (`BUDGET_MS`), and a seed's own deadline (100 s) comes first and names who was still
+  busy. Measured 2026-12-11: 59-70 s for the file pinned to 4 logical CPUs on a Windows developer machine (a stand-in for
+  the 4-vCPU Windows runner; 7 runs, all green), seeds 31-44 s each; 18-20 s in a Linux container (`node:24-bookworm`,
+  `--cpus 4`, fresh install). macOS was not measured; CI's step prints it. Most of the time is git (each own run
+  takes 2-3 worktree fingerprints, each batch member about 10 git commands to stack). Seeds asked for by hand get 300 s.
+- **Quick answers**: half the messages (drawn apart from the plan) are answered at once, an edit left uncommitted, while
+  the batch the agent was in is still stopping; a stopped check takes 50-250 ms to end, as a killed command does. Seed 48
+  submits inside that window every run (`submits while a cancelled run ends` in its line): without the fix in
+  `ChecksService.run` it fails `everyone-settles` with `checks-missing`. The restart waits for a moment when no submit
+  is still waiting for its gate to start (see below) and the group still holds two members.
+  `GATE_BATCH_SEEDS=n` runs seeds 1..n, `GATE_BATCH_SEED=7,9` replays those, `GATE_BATCH_LOG=<file>` appends a summary
+  line per seed (`GATE_BATCH_LOG_EVENTS=1`: every event).
+- **What it found** (2026-12-11, 96 seeds): a member that submits again right after a person's message, before its batch
+  has stopped, ended `checks-missing` ("Checks are already running"); fixed in `ChecksService.run`, regression test in
+  `gate-batch.test.ts`. One culprit in a young project can turn batching off (the planner counts it twice), so a few
+  seeds with 10 % culprits cost more than a run per submission (seed 63); filed as a card. A restart in the moment
+  between a submit and its gate's first state loses that gate (the work stays "ready for review" unchecked; seeds 6 and
+  33 under load); filed as a card, and the soak's restart waits for such a submit to be taken. With about 40 seeds at once on
+  32 CPUs, stacking one member takes seconds and some seeds pass the 240 s limit: run more seeds a few at a time.
+
 ## E2E (Playwright for Electron, `apps/desktop/e2e/`)
 
 `pnpm --filter @oide/desktop e2e` builds, then runs the built app with a temp `OIDE_USER_DATA`.

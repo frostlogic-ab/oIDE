@@ -120,7 +120,7 @@ async function setup(opts: Opts = {}) {
   const batchEnded: GateBatchEnded[] = [];
   /** Gate runs that answered (`checks_done` flow events), by agent. */
   const checksDone: string[] = [];
-  let hold: { until: Promise<void>; when: (where: string, files: string[]) => boolean } | undefined;
+  let hold: { until: Promise<void>; when: (where: string, files: string[]) => boolean; deaf?: boolean } | undefined;
 
   const update = (id: string, patch: Partial<AgentSummary>) => {
     const a = live.get(id);
@@ -160,7 +160,7 @@ async function setup(opts: Opts = {}) {
     runs.push({ where: w, files: seen, cwd, command });
     if (hold?.when(w, seen)) {
       const stopped = new Promise<void>((r) => o?.signal?.addEventListener('abort', () => r(), { once: true }));
-      await Promise.race([hold.until, stopped]);
+      await Promise.race([hold.until, ...(hold.deaf ? [] : [stopped])]);
     }
     if (o?.signal?.aborted) return { exitCode: 1, signal: null };
     const fail = opts.fails?.(w, seen, command, cwd) ?? false;
@@ -345,9 +345,10 @@ async function setup(opts: Opts = {}) {
     return () => release?.();
   };
   /** Hold the checks that run there until the returned function is called. */
-  const holdRuns = (when: (where: string, files: string[]) => boolean) => {
+  /** `deaf`: a held run does not end when it is stopped (a batch that takes long to wind down). */
+  const holdRuns = (when: (where: string, files: string[]) => boolean, deaf = false) => {
     let go!: () => void;
-    hold = { until: new Promise<void>((r) => (go = r)), when };
+    hold = { until: new Promise<void>((r) => (go = r)), when, deaf };
     return () => {
       hold = undefined;
       go();
@@ -532,6 +533,28 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     await vi.waitFor(() => expect(t2.ownRuns().map((r) => r.where)).toContain('a2'), WAIT);
     expect(t2.batchRuns()).toEqual([]);
     expect(t2.batchEnds).toEqual([{ outcome: 'fell_back', size: 2, runs: 2 }]);
+  });
+
+  it('a member sent a message during a batch that submits again before the batch has stopped is checked again, not refused', async () => {
+    const t = await setup();
+    // The batch's check ends only when let go, also once it was stopped: its members' runs are still winding down.
+    const go = t.holdRuns((where) => where === 'batch', true);
+    const release = await t.busy();
+    for (const id of ['a1', 'a2', 'a3']) t.submit(id);
+    await t.queued(3);
+    release();
+    await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
+    t.verification.noteUserAction('a2');
+    t.update('a2', { status: 'running' });
+    expect(t.checks.isRunning('a2')).toBe(true);
+    t.commit('a2', 'answer.txt', 'as asked\n');
+    t.submit('a2');
+    // Its gate waits for the cancelled run to end, rather than ending "checks did not run".
+    await new Promise((r) => setTimeout(r, 300));
+    expect(t.state('a2')).toBe('checking');
+    go();
+    await verified(t, ['a1', 'a2', 'a3']);
+    expect(t.ownRuns().map((r) => r.where)).toContain('a2');
   });
 
   it('a member whose worktree changes while the batch runs stops it; the others are batched again without it', async () => {
