@@ -102,8 +102,8 @@ export interface ArtifactAgentDeps {
   };
 }
 
-/** The agent is on a turn (or about to start one): its artifact may change under a commit. */
-const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
+/** The agent is on a turn (or about to start one): its artifact may change under a commit or a move. */
+export const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 
 /** The default message of an artifact commit: one line, from the title. */
 export function artifactCommitMessage(meta: Pick<ArtifactMeta, 'title'>): string {

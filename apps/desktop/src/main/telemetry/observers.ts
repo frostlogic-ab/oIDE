@@ -437,6 +437,14 @@ export class TelemetryObservers {
         this.sink.track('artifact_exported', { format: i.format === 'png' && i.fullPage === true ? 'png_full_page' : i.format, scale, page });
         return;
       }
+      case 'artifacts.move': {
+        // Never the id, title, path or project: which way, the kind and how much history moved.
+        const out = output as { kind?: unknown; location?: unknown; version?: unknown };
+        const kind = out.kind;
+        if (kind !== 'design' && kind !== 'doc' && kind !== 'whiteboard' && kind !== 'board') return;
+        this.sink.track('artifact_moved', { to: out.location === 'repo' ? 'repo' : 'app_data', kind, versions: countBucket(typeof out.version === 'number' ? out.version : 0) });
+        return;
+      }
       case 'artifacts.revealExport': {
         this.sink.track('artifact_export_revealed', {});
         return;
@@ -517,6 +525,13 @@ export class TelemetryObservers {
       const reasons = ['not_a_repo', 'auth', 'not_found', 'network', 'exists', 'no_identity', 'forbidden_path'] as const;
       const reason = failure.reason && (reasons as readonly string[]).includes(failure.reason) ? (failure.reason as (typeof reasons)[number]) : 'other';
       this.sink.track('project_add_failed', { method: PROJECT_METHOD[name], reason });
+      return;
+    }
+    if (name === 'artifacts.move') {
+      // The store's or the handler's reason only (busy, already there, no project…), never the message.
+      const reasons = ['busy_retrieval', 'busy_agent', 'same_location', 'needs_project', 'unknown_project'] as const;
+      const reason = failure.reason && (reasons as readonly string[]).includes(failure.reason) ? (failure.reason as (typeof reasons)[number]) : 'other';
+      this.sink.track('artifact_move_refused', { reason });
       return;
     }
     if (name !== 'artifacts.import' && name !== 'artifacts.importFiles' && name !== 'artifacts.importLink') return;

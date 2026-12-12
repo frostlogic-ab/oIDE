@@ -287,6 +287,17 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   artifact of an untrusted project (the same rule as `mcpArtifacts` `visible`, SEC-26). They go as the
   spawn's `context`, so the first message ends with agent-core's "Context for this task" lines
   (`describeContext`: `artifacts_read` for an artifact, `board_read` for a board).
+- `move { id, location: 'repo' | 'app-data', projectId? } → ArtifactMeta` (strict input): Personal into
+  the project's repository or back, through the store's `move` (above; the id, versions and history stay).
+  A given `projectId` must be a known project (`not_found`); `repo` with no project on the artifact and
+  none given is `invalid_input`. `busy` while a retrieval is `retrieving` or one of the artifact's
+  (unarchived) agents is in a working status (`WORKING` in `services/artifact-agent.ts`: queued, starting,
+  running, needs-permission; the message names the agent: "Move it once its turn ends"), and nothing
+  moves. After it: the new `<repo>/.oide/artifacts` is registered in `ctx.roots`, the artifact's preview
+  drafts are dropped and its grid thumbnails forgotten (taken again from the new folder), and the store's
+  `artifacts.changed` with `change: 'moved'` makes open views and the grid refetch. Telemetry:
+  `artifact_moved` (`to`, `kind`, `versions` bucket) and, for refusals, `artifact_move_refused` with the
+  handler's or the store's reason ([telemetry](telemetry.md)).
 - `cancelRetrieval { id }` (`conflict` when none runs), `files { id, version? }`, `readFile { id, path,
   version? }`, `writeFiles { id, files, deletes, entry?, note?, baseVersion? }`.
 - `importFiles { filePaths | folderPath, entry?, url?, title?, kind?, projectId?, location }`: every path

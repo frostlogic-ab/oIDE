@@ -5,6 +5,7 @@ import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { designPageUrl } from '../services/artifact-capture.js';
+import { WORKING } from '../services/artifact-agent.js';
 import { exportDesign } from '../services/artifact-export.js';
 import { PreviewDraftError, previewUrlOf, versionPreviewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
@@ -58,6 +59,29 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   router.register('artifacts.save', ({ id, content, note, baseVersion }) => wrap(a.save(id, content, { author: 'user', ...(note ? { note } : {}), ...(baseVersion ? { baseVersion } : {}) })));
   router.register('artifacts.rename', ({ id, title }) => wrap(a.rename(id, title)));
+  // Between Personal and the project's repository (the store copies the folder under the artifact's
+  // lock). Nothing moves while a retrieval or one of its agents may be writing to the old folder.
+  router.register('artifacts.move', async ({ id, location, projectId }) => {
+    if (projectId) {
+      try {
+        s.projects.require(projectId);
+      } catch (err) {
+        throw new IpcError((err as Error).message, 'not_found', 'unknown_project');
+      }
+    }
+    const meta = metaOf(id);
+    if (location === 'repo' && !meta.projectId && !projectId) throw new IpcError('Repo artifacts need a project: pick the project whose repository it moves into.', 'invalid_input', 'needs_project');
+    if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is being retrieved. Move it once the retrieval ends.`, 'busy', 'busy_retrieval');
+    const working = s.agents.list().find((x) => x.artifactId === id && !x.archived && WORKING.has(x.status));
+    if (working) throw new IpcError(`${working.title} is still working on this artifact. Move it once its turn ends.`, 'busy', 'busy_agent');
+    const moved = await wrap(a.move(id, { location, ...(projectId ? { projectId } : {}) }));
+    registerRoot(moved);
+    // Nothing serves the old folder: drafts were of its files, the snapshot is taken again from the new one.
+    s.previewDrafts.clear(id);
+    void s.thumbnails.forget(id);
+    // The store's onChange sends `artifacts.changed` with `change: 'moved'` (services/core.ts).
+    return moved;
+  });
   // Design rules (artifacts.md › Design rules). The store refuses a project file outside the project.
   router.register('artifacts.designRules', async ({ id }) => {
     metaOf(id);

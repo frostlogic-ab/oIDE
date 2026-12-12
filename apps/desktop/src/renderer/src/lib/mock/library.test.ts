@@ -159,3 +159,51 @@ describe('mock artifacts: retrieval and files', () => {
     await expect(start([{ kind: 'artifact', id: 'art-webhook', title: 'Webhook retry design' }])).rejects.toThrow(/\[invalid_input\].*another project/);
   });
 });
+
+/** artifacts.move as main: repo needs a project, nothing moves while a retrieval or an agent works. */
+describe('mock artifacts: move', () => {
+  let agents: Map<string, AgentSummary>;
+  let call: <K extends CommandName>(name: K, input: unknown) => Promise<CommandOutput<K>>;
+  const changes: unknown[] = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    agents = new Map();
+    changes.length = 0;
+    const handlers = libraryHandlers({
+      emit: (name: string, payload: unknown) => void (name === 'artifacts.changed' && changes.push(payload)),
+      getSettings: () => settings,
+      setSettings: () => {},
+      putAgent: (a) => agents.set(a.id, a),
+      getAgent: (id) => agents.get(id),
+    } as Parameters<typeof libraryHandlers>[0]) as Record<string, (i: unknown) => unknown>;
+    call = async (name, input) => Commands[name].output.parse(await handlers[name]!(Commands[name].input.parse(input))) as CommandOutput<typeof name>;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('moves a Personal artifact into a project repository and back, refusing what main refuses', async () => {
+    const m = await call('artifacts.create', { title: 'Notes', kind: 'doc', location: 'app-data' });
+    await expect(call('artifacts.move', { id: m.id, location: 'repo' })).rejects.toThrow(/\[invalid_input\].*need a project/);
+    await expect(call('artifacts.move', { id: m.id, location: 'repo', projectId: 'nope' })).rejects.toThrow(/\[not_found\]/);
+    await expect(call('artifacts.move', { id: m.id, location: 'app-data' })).rejects.toThrow(/\[invalid_input\].*already Personal/);
+    expect(() => Commands['artifacts.move'].input.parse({ id: m.id, location: 'cloud' })).toThrow();
+    expect(() => Commands['artifacts.move'].input.parse({ id: m.id, location: 'repo', path: '/x' })).toThrow();
+
+    const moved = await call('artifacts.move', { id: m.id, location: 'repo', projectId: 'oide' });
+    expect(moved).toMatchObject({ id: m.id, location: 'repo', projectId: 'oide' });
+    expect(changes.at(-1)).toMatchObject({ id: m.id, change: 'moved' });
+    expect((await call('artifacts.get', { id: m.id })).meta.location).toBe('repo');
+
+    // An agent on a turn: busy, and it stays where it is.
+    const agent = await call('artifacts.startAgent', { id: m.id, text: 'Tidy it up' });
+    await expect(call('artifacts.move', { id: m.id, location: 'app-data' })).rejects.toThrow(/\[busy\].*once its turn ends/);
+    expect((await call('artifacts.get', { id: m.id })).meta.location).toBe('repo');
+    agents.set(agent.id, { ...agents.get(agent.id)!, status: 'ready-for-review' });
+    expect(await call('artifacts.move', { id: m.id, location: 'app-data' })).toMatchObject({ location: 'app-data', projectId: 'oide' });
+  });
+
+  it('refuses to move while a retrieval runs', async () => {
+    const m = await call('artifacts.importLink', { url: 'https://claude.ai/design/p/oide-site', projectId: 'oide' });
+    await expect(call('artifacts.move', { id: m.id, location: 'repo' })).rejects.toThrow(/\[busy\].*retrieval ends/);
+  });
+});
