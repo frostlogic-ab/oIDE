@@ -19,7 +19,8 @@ must keep (no Claude credentials, no direct Anthropic API calls, the user's own 
 5. A change that departs from the build brief needs a short ADR in `docs/adr/`. Create it with
    `pnpm adr:new "<title>"`, which picks the next free number; `pnpm wiki:lint` refuses duplicates.
 6. Consider analytics: does the change need a new or updated telemetry event, error report or
-   performance measure? Events go only through `packages/protocol/src/telemetry.ts` and must follow
+   performance measure? Events go only through the catalogue in `packages/protocol/src/telemetry/`
+   (one section file per feature in `telemetry/events/`) and must follow
    the privacy rules in [docs/wiki/pages/telemetry.md](docs/wiki/pages/telemetry.md).
 7. Open a pull request describing the user-visible change and how you tested it. Its **title must
    follow [Conventional Commits](https://www.conventionalcommits.org/)** (`feat: …`, `fix: …`,

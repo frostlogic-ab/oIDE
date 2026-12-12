@@ -46,7 +46,10 @@ never invented CLI behaviour.
 Telemetry is opt-in Umami, sent from main only ([ADR 0011](docs/adr/0011-telemetry.md)). For every change,
 ask whether it needs a new or updated event, error report or performance measure, and add it if it
 answers a product question.
-- Events go only through the catalogue in `packages/protocol/src/telemetry.ts` (enums, booleans,
+- Events go only through the catalogue in `packages/protocol/src/telemetry/`. Add a new event to the section
+  file for its feature under `packages/protocol/src/telemetry/events/`; a new section is a new file there, listed
+  in `TELEMETRY_EVENT_SECTIONS` and spread into `TELEMETRY_EVENTS` (`telemetry/catalogue.ts`). Properties are
+  typed values only (enums, booleans,
   bounded numbers, buckets; never free text). Prefer observing in main, in the
   section file under `main/telemetry/observers/` (`agents.ts`, `source-control.ts`, `files.ts`, …).
 - Never send paths, project/repo/branch names, agent titles or goals, prompts, model output, tool

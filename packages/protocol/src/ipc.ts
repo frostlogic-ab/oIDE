@@ -45,7 +45,7 @@ import {
   LspTextEdit,
 } from './lsp.js';
 import { DependencyVersions, DependencyVersionsInput } from './dependencies.js';
-import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry.js';
+import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry/index.js';
 import { BoardFlow, FlowOideVersion, UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
@@ -166,7 +166,7 @@ export const Commands = {
   'app.reportError': cmd(z.object({ screen: z.string().max(60), name: z.string().max(120), message: z.string().max(2000), stack: z.string().max(8000).optional(), componentStack: z.string().max(8000).optional() }), Ok),
   /**
    * Opt-in telemetry (ADR 0011). `track`: the renderer reports a screen view, a renderer catalogue event,
-   * an error or web vitals; main validates it against the catalogue (packages/protocol/src/telemetry.ts),
+   * an error or web vitals; main validates it against the catalogue (packages/protocol/src/telemetry/),
    * applies consent and may drop it. Always answers ok, sent or not.
    */
   'telemetry.track': cmd(TelemetryTrackInput, Ok),
@@ -885,14 +885,17 @@ export const Commands = {
   /**
    * What changed in a design from version `from` to `to` (default: the current one), for a planner
    * (screen-artifacts.md › History › What changed): the counts and the Markdown an agent reads (summary,
-   * version notes, file list, line diffs; diffs left out past the length limit, `cut`). Refused with
-   * `invalid_input` for `from` ≥ `to`, a version that is not kept, or an artifact that is not a design.
+   * version notes, file list, line diffs; diffs left out past the length limit, `cut`). A `from` that is
+   * no longer kept (ADR 0051) lists the changes from the oldest kept version after it instead: `from` is
+   * that version and `notKept` the one asked for. Refused with `invalid_input` for `from` ≥ `to`, a `to`
+   * that is not kept, no kept version between them, or an artifact that is not a design.
    */
   'artifacts.designChanges': cmd(
     z.object({ id: Id, from: z.number().int().positive(), to: z.number().int().positive().optional() }),
     z.object({
       from: z.number().int().positive(),
       to: z.number().int().positive(),
+      notKept: z.number().int().positive().optional(),
       versions: z.number().int().nonnegative(),
       files: z.number().int().nonnegative(),
       added: z.number().int().nonnegative(),

@@ -1,0 +1,89 @@
+import { z } from 'zod';
+import { TIP_IDS, TipId } from '../../settings.js';
+import { CountBucket } from '../buckets.js';
+import { BUILTIN_COMMAND_IDS } from '../values.js';
+import { def } from '../define.js';
+
+/** The workspace: projects, the Wall, Focus, notifications, shortcuts, tips and the command palette. */
+export const WORKSPACE_EVENTS = {
+  project_added: def({
+    from: 'main',
+    question:
+      'How do people start projects (open a repo, initialise git in a folder, clone from a URL or their GitHub list, create a new repository)?',
+    props: z.object({
+      method: z.enum(['open', 'init', 'clone', 'create']),
+      /** Clones only: typed or pasted URL, or picked from the GitHub list. */
+      source: z.enum(['url', 'github']).optional(),
+    }),
+  }),
+  project_removed: def({
+    from: 'main',
+    question:
+      'Do people remove projects from oIDE only, or remove and delete the folder too (Projects sidebar › right click), and does moving the folder to the trash go through?',
+    props: z.object({ delete_files: z.boolean(), deleted: z.boolean() }),
+  }),
+  project_add_failed: def({
+    from: 'main',
+    question: 'Why do new projects fail (not a repo, sign-in, not found, network, folder exists, no git identity), so the dialog can explain it?',
+    props: z.object({
+      method: z.enum(['open', 'init', 'clone', 'create']),
+      reason: z.enum(['not_a_repo', 'auth', 'not_found', 'network', 'exists', 'no_identity', 'forbidden_path', 'other']),
+    }),
+  }),
+  wall_promo_clicked: def({
+    from: 'renderer',
+    question: "Do people act on the Wall's rotating promo card (oIDE's own: Marketplace, Product Hunt, Discord), and on which one?",
+    props: z.object({ promo: z.enum(['marketplace', 'product_hunt', 'discord']) }),
+  }),
+  focus_transcript_copied: def({
+    from: 'renderer',
+    question: 'Do people copy an agent transcript out as Markdown, and how long are those transcripts?',
+    props: z.object({ events: CountBucket, archived: z.boolean() }),
+  }),
+  focus_transcript_find: def({
+    from: 'renderer',
+    question: 'Is Find in transcript used in Focus, and does it find anything?',
+    props: z.object({ results: CountBucket }),
+  }),
+  focus_worktree_action: def({
+    from: 'renderer',
+    question: "Which of the Focus header's worktree actions are used (copy branch, copy path, reveal folder, open in Files)?",
+    props: z.object({ action: z.enum(['copy-branch', 'copy-path', 'reveal', 'open-files']) }),
+  }),
+  wall_search_used: def({
+    from: 'renderer',
+    question: 'Do people search the Wall to find an agent, and how many tiles match?',
+    props: z.object({ results: CountBucket, agents: CountBucket }),
+  }),
+  notifications_snoozed: def({
+    from: 'renderer',
+    question: 'Do people use Do not disturb for agent notifications, and for how long?',
+    props: z.object({ duration: z.enum(['1h', '4h', 'tomorrow', 'off']) }),
+  }),
+  shortcuts_overlay_opened: def({
+    from: 'renderer',
+    question: 'Do people open the keyboard shortcuts overlay, and with the ? key or the command bar?',
+    props: z.object({ via: z.enum(['key', 'command']) }),
+  }),
+  spawn_dock_used: def({
+    from: 'renderer',
+    question: 'Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it?',
+    props: z.object({ action: z.enum(['minimize', 'restore', 'discard']) }),
+  }),
+  tip_closed: def({
+    from: 'renderer',
+    question:
+      'Do the one-time teaching tips work: do people read and close them, act on what they point at, or does the thing go away first?',
+    props: z.object({ tip: TipId, how: z.enum(['dismissed', 'acted', 'gone']) }),
+  }),
+  tips_reset: def({
+    from: 'renderer',
+    question: 'Do people ask to see the one-time teaching tips again (Settings › Appearance › Show tips again), and after seeing how many?',
+    props: z.object({ seen: z.number().int().min(0).max(TIP_IDS.length) }),
+  }),
+  command_palette_used: def({
+    from: 'renderer',
+    question: 'Which built-in command bar commands are used?',
+    props: z.object({ command: z.enum(BUILTIN_COMMAND_IDS) }),
+  }),
+} as const;
