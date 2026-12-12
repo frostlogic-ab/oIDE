@@ -155,6 +155,10 @@ Every version is a complete snapshot of all the files. Click an older version to
 
 Each artifact keeps its newest 50 versions (boards 200); older ones are deleted when it is next saved.
 Change the number, or keep every version, in Settings › Artifacts & claude.ai › Versions kept per artifact.
+Once older versions are gone, History ends with "Older versions are not kept", linking to that setting, and
+Compare lists only the versions still kept. If a version you were comparing is deleted by a later save,
+Compare says it is no longer kept instead of showing an error, and "Changes since" in Plan the build lists
+the changes from the oldest version still kept.
 
 ## GitHub issues on a board
 

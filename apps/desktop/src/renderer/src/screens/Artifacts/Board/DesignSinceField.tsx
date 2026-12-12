@@ -61,7 +61,8 @@ function useSinceCounts(design: SinceDesign, from: number | null): Counts | null
     setCounts({ state: 'loading' });
     oide
       .invoke('artifacts.designChanges', { id: design.id, from, to: design.version })
-      .then((c) => live && setCounts({ state: 'ok', text: sinceCounts(c) }))
+      // A version pruned since the dialog opened: main lists the changes from the oldest kept one instead.
+      .then((c) => live && setCounts({ state: 'ok', text: c.notKept !== undefined ? `v${c.notKept} is no longer kept; showing changes from v${c.from}: ${sinceCounts(c)}` : sinceCounts(c) }))
       .catch((err) => live && setCounts({ state: 'error', text: `Can't list what changed: ${ipcErrorMessage(err)}` }));
     return () => {
       live = false;
