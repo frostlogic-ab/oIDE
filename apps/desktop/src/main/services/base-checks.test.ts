@@ -318,6 +318,82 @@ describe('BaseChecksService', () => {
   });
 });
 
+describe('BaseChecksService: the failing test files run once more (rerunFiles), as gate and landing checks do', () => {
+  const TEST: ProjectCheck = { id: 'test', name: 'Test', command: 'pnpm test', timeoutSec: 60, rerunFiles: { command: 'pnpm vitest run {files}', report: 'report.json' } };
+
+  /** `first`: what the whole run prints and whether it writes the report; `again`: the rerun of a.test.ts. */
+  function rerunHarness(o: { first: string; report?: boolean; again?: Outcome; staleReport?: boolean; rerunFailed?: boolean }) {
+    const dir = mkdtempSync(join(tmpdir(), 'oide-base-rerun-'));
+    dirs.push(dir);
+    const commands: string[] = [];
+    const git: BaseChecksGit = {
+      mergeBase: async () => SHA_A,
+      resolve: async () => SHA_A,
+      defaultBranch: async () => 'main',
+      add: async (_p, path) => {
+        mkdirSync(path, { recursive: true });
+        writeFileSync(join(path, 'a.test.ts'), '');
+        // A report the base commit carries: it must never name this run's failures.
+        if (o.staleReport) writeFileSync(join(path, 'report.json'), JSON.stringify({ testResults: [{ name: 'a.test.ts', status: 'failed' }] }));
+      },
+      remove: async () => undefined,
+    };
+    const run = (async (cwd: string, command: string, opts: { onOutput?: (c: string, s: 'stdout' | 'stderr') => void }) => {
+      commands.push(command);
+      if (command === TEST.command) {
+        if (o.report ?? true) writeFileSync(join(cwd, 'report.json'), JSON.stringify({ testResults: [{ name: join(cwd, 'a.test.ts'), status: 'failed' }, { name: join(cwd, 'b.test.ts'), status: 'passed' }] }));
+        opts.onOutput?.(o.first, 'stdout');
+        return { exitCode: 1, signal: null };
+      }
+      if (command === 'pnpm install') return { exitCode: 0, signal: null };
+      if (o.again?.output) opts.onOutput?.(o.again.output, 'stdout');
+      return { exitCode: o.again?.exit ?? 0, signal: null };
+    }) as never;
+    const svc = new BaseChecksService({
+      userDataDir: dir,
+      project: () => ({ path: '/repo', trusted: true }),
+      checks: async () => ({ checks: [TEST], accepted: true, hash: 'h1' }),
+      setup: async () => 'pnpm install',
+      git,
+      run,
+      ...(o.rerunFailed === undefined ? {} : { rerunFailed: () => o.rerunFailed! }),
+      now: () => 1_000_000,
+      sleep: async () => undefined,
+    });
+    const compare = async () => (await svc.compare({ projectId: 'p1', worktree: dir, baseRef: 'main', checkIds: ['test'] }))?.results.test;
+    return { svc, commands, compare };
+  }
+
+  const TIMED_OUT = ' FAIL  a.test.ts > waits\nError: Test timed out in 20000ms.\n Test Files  1 failed | 1 passed (2)';
+  const ASSERTION = ' FAIL  a.test.ts > adds\nAssertionError: expected 1 to be 2\n Test Files  1 failed | 1 passed (2)';
+
+  it('one load-timed-out test that passes on its own: main passes, and only its file ran again', async () => {
+    const h = rerunHarness({ first: TIMED_OUT });
+    expect(await h.compare()).toBe('passing');
+    expect(h.commands).toEqual(['pnpm install', 'pnpm test', 'pnpm vitest run a.test.ts']);
+  });
+
+  it('a file that fails again on its own: main fails, with the rerun’s failure as the excerpt', async () => {
+    const h = rerunHarness({ first: ASSERTION, again: { exit: 1, output: 'AssertionError: expected 3 to be 4' } });
+    expect(await h.compare()).toBe('failing');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')?.checks).toEqual([{ id: 'test', name: 'Test' }]);
+    expect(h.svc.takeExcerpt('p1', SHA_A, 'test')).toContain('expected 3 to be 4');
+  });
+
+  it('no rerun with Run failed checks again off, without a fresh report, or with only a stale one from the commit', async () => {
+    const off = rerunHarness({ first: ASSERTION, rerunFailed: false });
+    expect(await off.compare()).toBe('failing');
+    expect(off.commands).toEqual(['pnpm install', 'pnpm test']);
+    const none = rerunHarness({ first: ASSERTION, report: false });
+    expect(await none.compare()).toBe('failing');
+    expect(none.commands).toEqual(['pnpm install', 'pnpm test']);
+    const stale = rerunHarness({ first: ASSERTION, report: false, staleReport: true });
+    expect(await stale.compare()).toBe('failing');
+    expect(stale.commands).toEqual(['pnpm install', 'pnpm test']);
+  });
+});
+
 describe('BaseChecksService: a project without .oide/setup', () => {
   it('a branch-only failure whose base cannot run the tool (no dependencies) is unknown: it goes back to the builder', async () => {
     const h = harness({ on: { [SHA_A]: { test: { exit: 1, output: 'sh: 1: vitest: not found' } } } });
