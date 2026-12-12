@@ -642,7 +642,7 @@ export class ChecksService {
     if (waiter || this.entries.get(agentId)?.ctrl.signal.aborted) {
       const me = { gate };
       this.waitingEnd.set(agentId, me);
-      let mine = false;
+      let mine: boolean;
       try {
         // Until no cancelled run is left (another one may be cancelled while this call waits).
         let ending: Entry | undefined;
