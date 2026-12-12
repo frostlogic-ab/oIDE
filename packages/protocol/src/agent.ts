@@ -1783,6 +1783,32 @@ export type ChecksNoticeMessage = z.infer<typeof ChecksNoticeMessage>;
 export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
+/** At most this many artifacts ride on one `artifact` message (Focus and the artifact agent chat). */
+export const MESSAGE_ARTIFACT_LIMIT = 10;
+
+/**
+ * A message that hands the agent artifacts: `artifactIds` (1 to MESSAGE_ARTIFACT_LIMIT, no duplicates,
+ * in the order picked) with an optional note. The old single `artifactId` (stored transcripts and specs)
+ * still parses and becomes `artifactIds: [artifactId]`; a message with neither field, or both, is refused.
+ */
+export const ArtifactMessage = z
+  .object({
+    kind: z.literal('artifact'),
+    artifactIds: z
+      .array(Id)
+      .min(1, 'Attach at least one artifact')
+      .max(MESSAGE_ARTIFACT_LIMIT, `At most ${MESSAGE_ARTIFACT_LIMIT} artifacts per message`)
+      .refine((ids) => new Set(ids).size === ids.length, 'Each artifact once')
+      .optional(),
+    /** The old single artifact: read, never written. */
+    artifactId: Id.optional(),
+    note: z.string().optional(),
+    attachments: MessageAttachments.optional(),
+  })
+  .refine((m) => (m.artifactIds === undefined) !== (m.artifactId === undefined), { message: 'Give artifactIds (or the old artifactId), not both', path: ['artifactIds'] })
+  .transform(({ artifactId, artifactIds, ...rest }) => ({ ...rest, artifactIds: artifactIds ?? [artifactId!] }));
+export type ArtifactMessage = z.infer<typeof ArtifactMessage>;
+
 /** User → agent messages, delivered as stream-json user messages. */
 export const UserMessage = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().min(1), attachments: MessageAttachments.optional() }),
@@ -1796,7 +1822,7 @@ export const UserMessage = z.discriminatedUnion('kind', [
     /** The reviewer found the built screens do not match the linked design: each difference it listed. */
     design: z.object({ findings: z.array(z.string().max(REVIEW_LIMITS.designFinding)).max(REVIEW_LIMITS.designFindings) }).optional(),
   }),
-  z.object({ kind: z.literal('artifact'), artifactId: Id, note: z.string().optional(), attachments: MessageAttachments.optional() }),
+  ArtifactMessage,
   PlanFeedbackMessage,
   MergeConflictsMessage,
   CiFailureMessage,

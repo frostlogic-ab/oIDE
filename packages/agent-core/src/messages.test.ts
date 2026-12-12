@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { UserMessage, type CheckFailureMessage, type MessageAttachment } from '@oide/protocol';
+import { agyOideTool } from './acp/launch.js';
 import { buildLaunch } from './args.js';
 import { CHECK_FAILURE_HEADER, CI_FAILURE_HEADER, MERGE_CONFLICTS_HEADER, checkFailureText, ciFailureText, contentBlocks, describeFiles, isOideMessage, mergeConflictsText, messageText, oideNoticeSummary, oideNoticeText, toStreamJson } from './messages.js';
 import { fakeCli, testSettings } from '../test/helpers.js';
@@ -32,11 +33,44 @@ describe('UserMessage with attachments → stream-json content blocks', () => {
   });
 
   it('artifact messages carry attachments too; plain messages stay one text block', () => {
-    const msg = toStreamJson({ kind: 'artifact', artifactId: 'art-1', note: 'Match this', attachments: [image] }, () => ({ id: 'art-1', title: 'Main window' }));
+    const msg = toStreamJson({ kind: 'artifact', artifactIds: ['art-1'], note: 'Match this', attachments: [image] }, () => ({ id: 'art-1', title: 'Main window' }));
     expect((msg.message.content as Array<{ type: string }>).map((b) => b.type)).toEqual(['image', 'text']);
     expect(toStreamJson({ kind: 'text', text: 'hi' }).message.content).toEqual([{ type: 'text', text: 'hi' }]);
     expect(contentBlocks('', [image])).toEqual([expect.objectContaining({ type: 'image' }), { type: 'text', text: 'See the attached image.' }]);
     expect(messageText(msg)).toContain('Match this');
+  });
+
+  it('one artifact gives the single sentence it always gave', () => {
+    const msg = toStreamJson({ kind: 'artifact', artifactIds: ['art-1'], note: 'Match this' }, () => ({ id: 'art-1', title: 'Main window' }));
+    expect(messageText(msg)).toBe(
+      'Use this oIDE artifact "Main window" (id art-1): read it with the mcp__oide__artifacts_read tool using {"id":"art-1"} and update it with mcp__oide__artifacts_write.\n\nMatch this',
+    );
+    // A stored message with the old single field reads the same once parsed.
+    expect(messageText(toStreamJson(UserMessage.parse({ kind: 'artifact', artifactId: 'art-1', note: 'Match this' }), () => ({ id: 'art-1', title: 'Main window' })))).toBe(messageText(msg));
+  });
+
+  it('several artifacts give one line each, in the order picked, with the CLI\'s own tool names', () => {
+    const resolve = (id: string) => (id === 'board-1' ? { id, title: 'Backlog', kind: 'board' as const } : { id, title: 'Login', kind: 'design' as const, path: '/a/login' });
+    const msg = { kind: 'artifact' as const, artifactIds: ['board-1', 'design-1'], note: 'Build the login card', attachments: [image] };
+    const claude = toStreamJson(msg, resolve);
+    expect((claude.message.content as Array<{ type: string }>).map((b) => b.type)).toEqual(['image', 'text']);
+    expect(messageText(claude)).toBe(
+      [
+        'Use these oIDE artifacts:',
+        '- oIDE kanban board "Backlog" (id board-1): read it with the mcp__oide__board_read tool using {"id":"board-1"} (add "cardId" for one card in full) and change it (add, edit, move or comment on cards) with mcp__oide__board_update.',
+        '- oIDE artifact "Login" (id design-1): read it with the mcp__oide__artifacts_read tool using {"id":"design-1"} and update it with mcp__oide__artifacts_write. It is stored at /a/login.',
+        '',
+        'Build the login card',
+      ].join('\n'),
+    );
+    const agy = messageText(toStreamJson(msg, resolve, agyOideTool));
+    const lines = agy.split('\n');
+    expect(lines[0]).toBe('Use these oIDE artifacts:');
+    expect(lines[1]).toContain(`with the ${agyOideTool('board_read')} tool`);
+    expect(lines[1]).toContain(`with ${agyOideTool('board_update')}.`);
+    expect(lines[2]).toContain(`with the ${agyOideTool('artifacts_read')} tool`);
+    expect(lines[2]).toContain(`with ${agyOideTool('artifacts_write')}.`);
+    expect(agy).not.toContain('mcp__oide__');
   });
 
   it('the first message (Spawn) carries spec.attachments', () => {

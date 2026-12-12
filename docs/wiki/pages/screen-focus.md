@@ -198,6 +198,15 @@ Focus composer, Wall question reply and Spawn's goal share `components/Attachmen
 - `MessageAttachment` (`image` {mediaType, dataBase64, name?} | `file` {path, name, size}) and `ATTACHMENT_LIMITS`;
   optional `attachments` on `UserMessage` `text` / `artifact`, on `AgentSpec` and on the `user-text` event;
   `dialog.pickFiles` returns `PickedAttachments`; `IPC_DROP_CHANNEL` and `OideBridge.attachDropped`.
+- The artifact message (`ArtifactMessage` in `packages/protocol/src/agent.ts`) carries `artifactIds`: 1 to
+  `MESSAGE_ARTIFACT_LIMIT` (10) ids, no duplicates, in the order picked, with an optional `note`. A stored
+  message with the old single `artifactId` still parses and becomes `artifactIds: [artifactId]`; one with
+  neither field, or both, is refused. `composeMessage({ text, artifactIds })` builds it (the Composer passes the
+  one picked artifact today). `toStreamJson` (`agent-core/src/messages.ts`) writes one artifact exactly as before
+  ("Use this oIDE artifact …"); several become "Use these oIDE artifacts:" and one `- describeArtifact(…)` line
+  each (boards keep the `board_read` / `board_update` wording), in the CLI's own tool names (`OideToolName`:
+  `mcp__oide__…` for Claude Code and Codex, `mcp_oide_…` for agy), then the note. The transcript's user bubble
+  reads "Artifact <id>" or "Artifacts <id>, <id>". Main counts them in `artifacts_attached` (bucket only).
 - `AgentSummary.interruptedPermission { toolName, summary?, at }`: the prompt that was open when oIDE quit
   (the broker denies it with `permission-resolved.reason: 'quit'`). Focus shows "oIDE closed while waiting for
   your answer; send a message to continue." above the composer until the user sends a message (the reducer

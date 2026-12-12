@@ -126,16 +126,16 @@ export type ComposerIntent = { kind: 'send'; message: UserMessage } | { kind: 'c
 
 /**
  * What the composer sends. `/compact` opens the confirm dialog (never sent directly); other `/x`
- * become command messages; an attached artifact becomes an artifact message with the text as note.
+ * become command messages; attached artifacts (in the order picked) become one artifact message with the text as note.
  * Pasted, dropped or picked attachments ride on the text (or artifact) message; a message with
  * attachments is never a command. Messages typed while viewing a subagent go to the lead, prefixed
  * with which subagent they concern.
  */
-export function composeMessage(input: { text: string; artifactId?: string; subagentName?: string; commands?: readonly string[]; attachments?: readonly MessageAttachment[] }): ComposerIntent {
+export function composeMessage(input: { text: string; artifactIds?: readonly string[]; subagentName?: string; commands?: readonly string[]; attachments?: readonly MessageAttachment[] }): ComposerIntent {
   const text = input.text.trim();
   const about = (t: string) => (input.subagentName ? `About the subagent "${input.subagentName}": ${t}` : t);
   const atts = input.attachments?.length ? { attachments: [...input.attachments] } : {};
-  if (input.artifactId) return { kind: 'send', message: { kind: 'artifact', artifactId: input.artifactId, ...(text ? { note: about(text) } : {}), ...atts } };
+  if (input.artifactIds?.length) return { kind: 'send', message: { kind: 'artifact', artifactIds: [...input.artifactIds], ...(text ? { note: about(text) } : {}), ...atts } };
   if (input.attachments?.length) return { kind: 'send', message: { kind: 'text', text: about(text || attachmentOnlyText(input.attachments)), ...atts } };
   if (!text) return { kind: 'none' };
   const m = /^\/([a-z][\w:-]*)(\s|$)/i.exec(text);

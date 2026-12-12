@@ -21,8 +21,10 @@ describe('composer → UserMessage shapes', () => {
     expect(composeMessage({ text: '/usr/bin is missing' })).toEqual({ kind: 'send', message: { kind: 'text', text: '/usr/bin is missing' } });
   });
   it('sends an attached artifact with the text as its note', () => {
-    expect(composeMessage({ text: 'Follow this', artifactId: 'art-1' })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactId: 'art-1', note: 'Follow this' } });
-    expect(composeMessage({ text: '', artifactId: 'art-1' })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactId: 'art-1' } });
+    expect(composeMessage({ text: 'Follow this', artifactIds: ['art-1'] })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactIds: ['art-1'], note: 'Follow this' } });
+    expect(composeMessage({ text: 'Use both', artifactIds: ['art-2', 'art-1'] })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactIds: ['art-2', 'art-1'], note: 'Use both' } });
+    expect(composeMessage({ text: 'hi', artifactIds: [] })).toEqual({ kind: 'send', message: { kind: 'text', text: 'hi' } });
+    expect(composeMessage({ text: '', artifactIds: ['art-1'] })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactIds: ['art-1'] } });
   });
   it('addresses the lead about a subagent when viewing one', () => {
     expect(composeMessage({ text: 'skip Windows', subagentName: 'Dependency setup' })).toEqual({
@@ -38,7 +40,7 @@ describe('composer → UserMessage shapes', () => {
     expect(composeMessage({ text: 'Fix this', attachments: [img] })).toEqual({ kind: 'send', message: { kind: 'text', text: 'Fix this', attachments: [img] } });
     expect(composeMessage({ text: '', attachments: [img] })).toEqual({ kind: 'send', message: { kind: 'text', text: 'See the attached image.', attachments: [img] } });
     expect(composeMessage({ text: '/context', attachments: [img] })).toMatchObject({ kind: 'send', message: { kind: 'text' } });
-    expect(composeMessage({ text: 'Use it', artifactId: 'art-1', attachments: [img] })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactId: 'art-1', note: 'Use it', attachments: [img] } });
+    expect(composeMessage({ text: 'Use it', artifactIds: ['art-1'], attachments: [img] })).toEqual({ kind: 'send', message: { kind: 'artifact', artifactIds: ['art-1'], note: 'Use it', attachments: [img] } });
   });
 });
 
