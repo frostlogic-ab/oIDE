@@ -8,14 +8,20 @@
  * Above the version: **Compare with current** (Compare, this version → the current one) and
  * **Restore vN** (`artifacts.restore`, through the Viewer: the whole snapshot becomes a new
  * version). ↑ / ↓ (Home / End) in the rail and , / . anywhere in the view step through the versions.
+ *
+ * Only kept versions are listed (artifacts keep their newest N, ADR 0051): when the oldest is past v1,
+ * the rail ends with "Older versions are not kept (Settings › Artifacts keeps the newest N)", its link
+ * opening that Settings section.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ArtifactMeta, ArtifactVersion } from '@oide/protocol';
 import { Badge, Button, IconButton, Kbd, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
+import { navigate } from '../../stores/router';
+import { useSettings } from '../../stores/settings';
 import { ArtifactPreview, DesignFrame } from './Preview';
-import { adjacentVersion, versionLabel } from './model';
+import { adjacentVersion, isNotKeptMessage, olderVersionsGone, versionLabel, versionsKeptFor } from './model';
 
 export interface HistoryViewProps {
   meta: ArtifactMeta;
@@ -36,6 +42,8 @@ export interface HistoryViewProps {
 
 export function HistoryView({ meta, versions, content, agentTitle, width, restoreBlocked, restoring, onRestore, onCompare }: HistoryViewProps) {
   const latest = meta.version;
+  // Older versions are deleted at each save past Settings › Artifacts' count (ADR 0051): the rail says so.
+  const kept = versionsKeptFor(meta.kind, useSettings((s) => s.settings?.artifacts?.keepVersions));
   // Opens on the newest past version (what History is for), or the current one when there is no other.
   const [selected, setSelected] = useState(() => adjacentVersion(versions, latest, -1) ?? latest);
   // A restore (or an agent's save) makes a new current version: follow it when the current one was shown.
@@ -56,7 +64,11 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
     oide
       .invoke('artifacts.readVersion', { id: meta.id, version: selected })
       .then(({ content: c }) => on && setTexts((t) => ({ ...t, [selected]: c })))
-      .catch((err) => on && setFailed(`Couldn't load v${selected}: ${ipcErrorMessage(err)}`));
+      .catch((err) => {
+        if (!on) return;
+        const msg = ipcErrorMessage(err);
+        setFailed(isNotKeptMessage(msg) ? msg : `Couldn't load v${selected}: ${msg}`);
+      });
     return () => {
       on = false;
     };
@@ -110,6 +122,15 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
             );
           })}
         </ol>
+        {olderVersionsGone(versions) && (
+          <p className="m-0 px-2.5 text-[11.5px] leading-snug text-ink-3" data-testid="history-not-kept">
+            Older versions are not kept (
+            <button type="button" className="p-0 border-0 bg-transparent text-link hover:underline cursor-pointer" onClick={() => navigate('settings', { section: 'artifacts' })}>
+              Settings › Artifacts
+            </button>
+            {kept === undefined ? ' keeps every version from now on' : ` keeps the newest ${kept}`})
+          </p>
+        )}
         <span className="text-[11px] text-ink-3">
           <Kbd>↑</Kbd> <Kbd>↓</Kbd> or <Kbd>,</Kbd> <Kbd>.</Kbd> to step
         </span>
@@ -136,7 +157,8 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
         </div>
         <div className="relative flex-1 min-h-0 rounded-xl border border-line-2 bg-raised overflow-hidden" data-testid="history-version">
           {failed ? (
-            <div role="alert" className="p-4 text-[12.5px] text-bad">
+            // Pruned while History was open (the store's "no longer kept"): a plain note, not an error.
+            <div role={isNotKeptMessage(failed) ? 'status' : 'alert'} className={cn('p-4 text-[12.5px]', isNotKeptMessage(failed) ? 'text-ink-2' : 'text-bad')}>
               {failed}
             </div>
           ) : meta.kind === 'design' ? (

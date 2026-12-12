@@ -10,6 +10,11 @@ import {
   activeRetrieval,
   adjacentVersion,
   restorableSide,
+  goneCompareSides,
+  isNotKeptMessage,
+  notKeptMessage,
+  olderVersionsGone,
+  versionsKeptFor,
   stepCompareSides,
   designFromWhiteboardTitle,
   hasReference,
@@ -1025,5 +1030,26 @@ describe('History and Compare stepping', () => {
     expect(restorableSide({ from: 5, to: 2 }, 5)).toBe(2);
     expect(restorableSide({ from: 1, to: 2 }, 5)).toBe(1);
     expect(restorableSide({ from: 5, to: 'draft' }, 5)).toBeUndefined();
+  });
+
+  it('kept versions (ADR 0051): the count per kind, older ones gone, and Compare sides no longer kept', () => {
+    expect(versionsKeptFor('design', 5)).toBe(5);
+    expect(versionsKeptFor('design', 'all')).toBeUndefined();
+    expect(versionsKeptFor('doc', undefined)).toBe(50);
+    expect(versionsKeptFor('board', 500)).toBe(200);
+    expect(versionsKeptFor('board', 'all')).toBe(200);
+    expect(versionsKeptFor('board', 30)).toBe(30);
+    const kept = [8, 7, 6, 5, 4].map((version) => ({ version }));
+    expect(olderVersionsGone(kept)).toBe(true);
+    expect(olderVersionsGone([{ version: 2 }, { version: 1 }])).toBe(false);
+    expect(olderVersionsGone([])).toBe(false);
+    expect(goneCompareSides({ from: 3, to: 8 }, kept, 8)).toEqual([3]);
+    expect(goneCompareSides({ from: 'draft', to: 9 }, kept, 9)).toEqual([]);
+    expect(goneCompareSides({ from: 2, to: 2 }, kept, 8)).toEqual([2]);
+    // An unreadable list knows of nothing gone.
+    expect(goneCompareSides({ from: 3, to: 8 }, [], 8)).toEqual([]);
+    expect(notKeptMessage(3, 5)).toBe('v3 is no longer kept: oIDE keeps the newest 5 versions of each artifact.');
+    expect(isNotKeptMessage('v3 of Landing is no longer kept: oIDE keeps the newest 5 versions of each artifact.')).toBe(true);
+    expect(isNotKeptMessage("Couldn't load v3: Unknown artifact file index.html")).toBe(false);
   });
 });

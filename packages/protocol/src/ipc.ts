@@ -885,14 +885,17 @@ export const Commands = {
   /**
    * What changed in a design from version `from` to `to` (default: the current one), for a planner
    * (screen-artifacts.md › History › What changed): the counts and the Markdown an agent reads (summary,
-   * version notes, file list, line diffs; diffs left out past the length limit, `cut`). Refused with
-   * `invalid_input` for `from` ≥ `to`, a version that is not kept, or an artifact that is not a design.
+   * version notes, file list, line diffs; diffs left out past the length limit, `cut`). A `from` that is
+   * no longer kept (ADR 0051) lists the changes from the oldest kept version after it instead: `from` is
+   * that version and `notKept` the one asked for. Refused with `invalid_input` for `from` ≥ `to`, a `to`
+   * that is not kept, no kept version between them, or an artifact that is not a design.
    */
   'artifacts.designChanges': cmd(
     z.object({ id: Id, from: z.number().int().positive(), to: z.number().int().positive().optional() }),
     z.object({
       from: z.number().int().positive(),
       to: z.number().int().positive(),
+      notKept: z.number().int().positive().optional(),
       versions: z.number().int().nonnegative(),
       files: z.number().int().nonnegative(),
       added: z.number().int().nonnegative(),

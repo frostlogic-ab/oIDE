@@ -15,6 +15,8 @@ export const WORKTREE_POOL_DEFAULT = 2;
 export const ARTIFACT_KEEP_VERSIONS_MIN = 5;
 export const ARTIFACT_KEEP_VERSIONS_MAX = 1000;
 export const ARTIFACT_KEEP_VERSIONS_DEFAULT = 50;
+/** The most snapshots a board keeps, whatever the setting (the store's `BOARD_KEEP_VERSIONS`, ADR 0022). */
+export const ARTIFACT_BOARD_KEEP_VERSIONS = 200;
 /** Snapshots each artifact keeps: a whole number, or `'all'` (boards still keep at most 200). */
 export const ArtifactKeepVersions = z.union([
   z.number().int().min(ARTIFACT_KEEP_VERSIONS_MIN).max(ARTIFACT_KEEP_VERSIONS_MAX),

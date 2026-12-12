@@ -131,13 +131,33 @@ describe('designChanges', () => {
     expect(await code(designChanges(store, id, last))).toBe('invalid_input');
     expect(await code(designChanges(store, id, last, v1))).toBe('invalid_input');
     expect(await code(designChanges(store, id, v1, last + 5))).toBe('invalid_input');
-    // A snapshot that is not kept any more.
-    rmSync(join(store.dirOf(id), '.versions', String(v1)), { recursive: true, force: true });
-    expect(await code(designChanges(store, id, v1))).toBe('invalid_input');
+    // No kept version between a gone `from` and `to`.
+    rmSync(join(store.dirOf(id), '.versions', String(last - 1)), { recursive: true, force: true });
+    expect(await code(designChanges(store, id, last - 1, last))).toBe('invalid_input');
     const doc = await store.create({ title: 'Notes', kind: 'doc', content: '# a' });
     await store.save(doc.id, '# b');
     expect(await code(designChanges(store, doc.id, 1, 2))).toBe('invalid_input');
     expect(await code(designChanges(store, 'missing', 1))).toBe('not_found');
+  });
+
+  it('lists the changes from the oldest kept version when `from` is no longer kept, instead of refusing', async () => {
+    const pruning = new ArtifactStore({ db: db.database, appDataDir: dir, projectPath: (pid) => db.projects.pathOf(pid), now: () => (t += 60_000), keepVersions: () => 5 });
+    const meta = await pruning.create({ title: 'Pricing', kind: 'design', content: PAGE });
+    let last = meta.version;
+    while (last < 8) last = (await pruning.save(meta.id, PAGE.replace('Intro', `Intro ${last + 1}`))).version;
+    expect((await pruning.versions(meta.id)).map((v) => v.version)).toEqual([8, 7, 6, 5, 4]);
+    const c = await designChanges(pruning, meta.id, 2);
+    expect(c).toMatchObject({ from: 4, to: 8, notKept: 2 });
+    expect(c.versions.map((v) => v.version)).toEqual([5, 6, 7, 8]);
+    expect(c.files.map((f) => f.path)).toEqual(['index.html']);
+    expect(formatDesignChanges(c).text).toContain('v2 is no longer kept; showing changes from v4.');
+    // Through IPC: the fallback is in the result, never an error.
+    const router = new IpcRouter();
+    router.register('artifacts.designChanges', (input) => designChangesCommand(pruning, input));
+    const res = await router.dispatch({ command: 'artifacts.designChanges', input: { id: meta.id, from: 1 } }, { senderId: 1, frameUrl: 'file:///app/index.html' });
+    expect(res).toMatchObject({ ok: true, value: { from: 4, to: 8, notKept: 1, versions: 4 } });
+    // A kept `from` names nothing.
+    expect((await designChanges(pruning, meta.id, 5)).notKept).toBeUndefined();
   });
 
   it('artifacts.designChanges answers with the counts and text, and refuses with invalid_input', async () => {
