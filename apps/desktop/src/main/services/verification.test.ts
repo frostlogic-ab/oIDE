@@ -1171,7 +1171,7 @@ describe('VerificationService: PR auto-fix, restart, lifecycle', () => {
   });
 
   it('a restart right after a submit, before the gate ran anything, still runs the gate: the work is not left ready for review unchecked', async () => {
-    // Before the turn ended: the gate took the submit and says so at once.
+    // Taken, its agent already idle (ready for review) at the quit: the gate said so at once.
     const before = harness();
     before.svc.noteSubmitted('a1');
     before.publish({ status: 'ready-for-review' });
@@ -1217,6 +1217,63 @@ describe('VerificationService: PR auto-fix, restart, lifecycle', () => {
     h.publish({ status: 'stopped' });
     expect(h.ver()).toBeUndefined();
     expect(h.svc.active('a1')).toBe(false);
+  });
+
+  it('a restart while the turn that submitted is still running: the agent is resumed, and the gate runs once it is idle, never handed over', async () => {
+    const before = harness();
+    before.publish({ status: 'running' });
+    before.svc.noteSubmitted('a1');
+    // Its closing message: working again, the turn not ended. oIDE quits now.
+    before.publish({ status: 'running' });
+    const saved = before.ver();
+    expect(saved).toMatchObject({ state: 'checking', checks: 'pending' });
+    before.svc.dispose();
+    // Working at the quit: resumed before the gate recovers (core.ts), so not idle yet.
+    const h = harness({ agent: { status: 'starting', verification: saved } });
+    h.svc.recover();
+    await flush();
+    expect(h.checks.run).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'checking', checks: 'pending' });
+    expect(h.svc.active('a1')).toBe(true);
+    // Nothing to send on resume: it goes back to its submitted review.
+    h.publish({ status: 'ready-for-review' });
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledWith('a1', 'submit', { rerunFailed: true });
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0, checks: 'passed' });
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
+  });
+
+  it('a restart while the turn that submitted is still running, and the agent is not resumed: the checking is cleared, never "oIDE quit while verifying"', async () => {
+    const saved: AgentVerification = { state: 'checking', round: 0, maxRounds: 3, checks: 'pending', reviewer: 'off', startedAt: 1 };
+    for (const status of ['stopped', 'error'] as const) {
+      const h = harness({ agent: { status, verification: saved } });
+      h.svc.recover();
+      await flush();
+      expect(h.checks.run).not.toHaveBeenCalled();
+      expect(h.ver()).toBeUndefined();
+      expect(h.svc.active('a1')).toBe(false);
+    }
+    // The gate is off since: nothing waits for it either.
+    const off = harness({ verification: { checks: false }, agent: { status: 'starting', verification: saved } });
+    off.svc.recover();
+    expect(off.ver()).toBeUndefined();
+  });
+
+  it('a restart between the answer to a check-failure send-back and its pass: an answer with no change is still known, the checks do not run again', async () => {
+    const before = harness({ checks: FAILED, base: [] });
+    await before.submit();
+    expect(before.ver()).toMatchObject({ state: 'fixing', fixing: 'checks' });
+    before.work();
+    before.svc.noteSubmitted('a1');
+    const saved = before.ver();
+    expect(saved).toMatchObject({ state: 'checking', checks: 'pending', round: 1, sent: { fingerprint: 'fp-1', checks: [{ id: 'lint', name: 'pnpm lint' }, { id: 'test', name: 'pnpm test' }] } });
+    before.svc.dispose();
+    const h = harness({ checks: FAILED, base: [], agent: { verification: saved } });
+    h.svc.recover();
+    await flush();
+    expect(h.checks.run).not.toHaveBeenCalled();
+    expect(h.baseCompare).toHaveBeenLastCalledWith('a1', ['lint', 'test']);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
   });
 
   it('recover(): checks that fail again after a restart go back to the agent as the next round', async () => {
