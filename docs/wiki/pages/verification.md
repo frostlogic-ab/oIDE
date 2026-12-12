@@ -1201,8 +1201,10 @@ when stacked.
     works meanwhile.
   - **History:** the last 20 outcomes per project in local state (`gate-batch:history:<projectId>`, `{ size, failed,
     at }`): batches that passed or failed, and gate runs alone that answered (size 1). The planner reads its failure
-    rate from them. A stopped batch, one with no answer, one only main's failure broke, and a part of a failed batch that
-    fails (the batch counted already) are not outcomes.
+    rate from them. A stopped batch, one with no answer, one only main's failure broke, and anything a failed batch's hunt
+    checks (its parts, and each member's own run, the culprit's included) are not outcomes: the failed batch counts once,
+    and its parts were chosen because they hold the failure. Counting them read one culprit in 10 as a 20 % member failure
+    rate in a young project, which turned batching off (2026-12-12).
   - **Startup:** `gate-batches/` leftovers are swept like the landing worktrees; a removed project takes its folder.
   - **Measured** (2026-12-11): once per batch, when it is over (`GateBatchDeps.ended`): telemetry `gate_batch { outcome,
     size, runs, check_ms, held_ms }` (outcome `passed`, `culprit_found`, `base_failing`, `together_only`, `fell_back` or
