@@ -18,8 +18,13 @@
  * The planning agent starts alongside the board's live conversations (ADR 0017, amendment 2026-12-07):
  * they keep going, and the dialog says so and where to switch. At `MAX_LIVE_ARTIFACT_CONVERSATIONS` it
  * says which one to end first, before Start (which is off).
+ *
+ * Model: the model and effort the planner runs on (Claude Code only: planning runs on Claude Code),
+ * preselected to the project's (or the default) lead slot, as the Agent panel's new-conversation pickers.
+ * `model` goes to main only when the person picked something else: left alone, main keeps the project's
+ * own model strategy (which may lead with one model and give subagents another).
  */
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   artifactConversationCapMessage,
   BOARD_PLAN_LIMITS,
@@ -31,11 +36,14 @@ import {
   type ArtifactMeta,
   type ContextChip,
   type KanbanBoard,
+  type ModelSlot,
 } from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
-import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
-import { useArtifactAgent } from '../AgentPanel';
+import { ModelPickers } from '../../../components/ModelPickers';
+import { invokeOr, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { useSettings } from '../../../stores/settings';
+import { defaultLeadSlot, useArtifactAgent } from '../AgentPanel';
 import { conversationTabs, conversationToEnd } from '../model';
 import { ContextChips } from '../../Spawn/components/ContextChips';
 import { DesignSinceField, useSinceDesigns } from './DesignSinceField';
@@ -75,6 +83,26 @@ export interface PlanDialogProps {
 }
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
+const MODEL_TIP = 'The model and effort the planning agent runs on.';
+
+const sameSlot = (a: ModelSlot, b: ModelSlot) => a.model === b.model && (a.effort ?? null) === (b.effort ?? null);
+
+/** The project's focus preset (its .oide/config.json under trust), as Spawn and the Agent panel use it; undefined until read. */
+function useProjectPresetId(projectId: string | undefined): string | undefined {
+  const [presetId, setPresetId] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!projectId) return;
+    let on = true;
+    void invokeOr('settings.forProject', { projectId }, null).then(
+      (d) => on && d && setPresetId(d.presetId),
+      () => undefined,
+    );
+    return () => {
+      on = false;
+    };
+  }, [projectId]);
+  return presetId;
+}
 
 export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, boardLoading = false, designGoal, notice, covered, onClose, onStarted }: PlanDialogProps) {
   const [typed, setTyped] = useState<string | null>(null);
@@ -92,6 +120,14 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
   const [error, setError] = useState<string | null>(null);
   const goalRef = useRef<HTMLTextAreaElement>(null);
   const atts = useAttachments({ disabled: busy });
+  // Model: the project's lead slot until the person picks another; only a different pick is sent.
+  const settings = useSettings((s) => s.settings);
+  const presetId = useProjectPresetId(meta.projectId);
+  const defaultSlot = defaultLeadSlot(settings, presetId);
+  const [slot, setSlot] = useState<ModelSlot | null>(null);
+  const model = slot ?? defaultSlot;
+  const modelChanged = slot !== null && !sameSlot(slot, defaultSlot);
+  const modelHintId = useId();
   // The board's live conversations keep going next to the planning one, up to the cap.
   const { live } = useArtifactAgent(meta.id);
   const full = live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS;
@@ -117,6 +153,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
         ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
         ...(designs.some((d) => d.since !== null) ? { designSince: designs.flatMap((d) => (d.since === null ? [] : [{ id: d.design.id, version: d.since }])) } : {}),
         ...(first ? { designSinceChoice: sinceChoice(first.def, first.since) } : {}),
+        ...(modelChanged ? { model } : {}),
       });
       onStarted(
         agent,
@@ -201,6 +238,13 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             }
           />
         )}
+        <div role="group" aria-label="Planning model" className="flex gap-1.5 flex-wrap items-center">
+          <span className="text-[12px] text-ink-3">Model:</span>
+          <ModelPickers provider="claude" slot={model} onChange={setSlot} disabled={busy} hintId={modelHintId} hint={MODEL_TIP} />
+          <span id={modelHintId} className="sr-only">
+            {MODEL_TIP}
+          </span>
+        </div>
         {designs.map((d) => (
           <DesignSinceField
             key={d.design.id}
