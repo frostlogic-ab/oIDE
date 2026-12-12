@@ -33,6 +33,7 @@ import { readyCount } from './readiness';
 import { trackReadinessOpened } from '../../../lib/telemetry';
 import { mergeClosed, StopAgentsDialog, type ClosedCard } from './StopAgentsDialog';
 import { PlanDialog } from './PlanDialog';
+import { moveMenuItems, placeLabel } from '../move';
 
 type Detail = CommandOutput<'artifacts.get'>;
 
@@ -42,12 +43,14 @@ export interface BoardViewerProps {
   onClose: () => void;
   onSaved: (meta: ArtifactMeta, content: string) => void;
   onRename: () => void;
+  /** More actions › Move to repository… / Move to Personal… (move.ts). */
+  onMove?: () => void;
   onDelete: () => void;
   /** Open this card at once (a design's "On cards" link, kanban-boards.md › Designs). */
   initialCardId?: string | undefined;
 }
 
-export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, onDelete, initialCardId }: BoardViewerProps) {
+export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, onMove, onDelete, initialCardId }: BoardViewerProps) {
   const { meta } = detail;
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
@@ -265,7 +268,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
 
   const metaLine = [
     'Board',
-    projectName || 'Personal',
+    placeLabel(meta, projectName),
     `v${meta.version}`,
     ...(board ? [plural(board.cards.length, 'card')] : []),
     ...(last ? [`last change by ${authorLabel(last.author, agentTitle)} ${relativeTime(last.ts)}`] : []),
@@ -304,6 +307,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
                 { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
                 ...(meta.projectId ? [{ id: 'readiness', label: 'Autopilot readiness', onSelect: () => openReadiness('menu') }] : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },
+                ...(onMove ? moveMenuItems(meta, Object.values(agents), onMove) : []),
                 { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
               ]}
             />

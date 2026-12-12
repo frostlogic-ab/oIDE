@@ -209,7 +209,7 @@ describe('ArtifactStore.move', () => {
       const doc = await t.store.create({ title: 'Brand rules', kind: 'doc', content: '# Rules', projectId: t.p.id });
       const design = await t.store.create({ title: 'Home', kind: 'design', content: '<p>home</p>', projectId: t.p.id });
       await t.store.setDesignRules(design.id, { source: 'artifact', artifactId: doc.id });
-      await unchanged(t, () => t.store.move(design.id, { location: 'repo' }), { code: 'invalid_input', message: expect.stringMatching(/Brand rules.*Move the doc into the project first/) });
+      await unchanged(t, () => t.store.move(design.id, { location: 'repo' }), { code: 'invalid_input', message: expect.stringMatching(/Brand rules.*Move to repository on the doc first/) });
       // Once the doc is in the repository, the design may follow it there.
       await t.store.move(doc.id, { location: 'repo' });
       expect(await t.store.move(design.id, { location: 'repo' })).toMatchObject({ location: 'repo', designRules: { source: 'artifact', artifactId: doc.id } });

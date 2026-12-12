@@ -156,13 +156,37 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   - Shared, at the bottom: Project and "Where it lives" ("In the project's repo", `.oide/artifacts/`,
     needs a project; or "Personal"). Default: the repo for a new artifact with a project, Personal
     for an import, until the user picks.
-- **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · vN" (plus
+- **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · in the repo · vN"
+  ("personal" for a Personal artifact of a project; just "Personal" with no project; plus
   "· 9 files" for several files, "no files yet" at version 0), Unsaved changes badge, Save, and a
-  "More actions" menu (Rename, Delete; for a whiteboard, **Turn into a design…** first; a design first lists
+  "More actions" menu (Rename, **Move to repository…** or **Move to Personal…** (below), Delete; for a whiteboard, **Turn into a design…** first; a design first lists
   **Export**: Export PNG at the Preview's size, Export PNG at 2×, Export full page PNG, Export PDF, Copy as image,
   Save files to a folder…, of the page the Preview shows (named in the items: "Export bold PNG"); in web mode,
   when the server has a headless Chromium, Download PNG, Download PNG at 2×, Download full page PNG and
   Download PDF; see Data flow).
+- **Move to repository…** / **Move to Personal…** (More actions of the Viewer and the BoardViewer, after
+  Rename; `move.ts`): one item, worded by where the artifact lives now. Not offered on a linked artifact
+  with no files yet (version 0, retrieval not done); disabled, with the reason as its tooltip, while it is
+  retrieved or one of its agents is working (queued, starting, running, waiting for a permission: main's
+  `WORKING`). It opens `MoveArtifactDialog` (`Dialogs.tsx`):
+  - To the repository, "Move <title> to the repository?": shared with the team once committed, every
+    version moves with it, its history and the board cards that link it stay; "It moves to
+    `.oide/artifacts/<slug>/` in <project>". With no project, a **Project** picker (the New artifact
+    dialog's `Select`, "Choose a project" first) and **Move** stays disabled with "Pick the project whose
+    repository it moves into." beside it (`aria-describedby`).
+  - To Personal, "Move <title> to Personal?": kept in oIDE on this computer only; "It leaves
+    `.oide/artifacts/<slug>/` in <project>. The folder's removal shows in Source Control until you commit
+    it; copies already committed stay in git history."
+  - **Move** → `artifacts.move({ id, location, projectId? })`. While it runs: "Moving…", Cancel, Esc and
+    the scrim wait. A refusal (busy, a design-rules refusal) shows inline (`ipcErrorMessage`) and the dialog
+    stays open.
+  - Done: the open view takes the new meta at once (and the `artifacts.changed` `moved` event reloads it),
+    so the header, the grid card ("Design · oide · in the repo"), the details pane's origin, the Agent
+    panel's uncommitted-work line (repo only) and the design rules picker's repo-docs-only list follow
+    without reopening. To the repository the toast "Moved <title> to .oide/artifacts/<slug>/ in
+    <project>. Commit it to share it with your team." has **Commit** (`commitArtifact` in
+    `components/ArtifactCommit.tsx`: `artifacts.commit`, the folder and nothing else); to Personal it says
+    "The removal of .oide/artifacts/<slug>/ waits in Source Control until you commit it."
 - **Turn into a design…** (whiteboards, More actions): a new design in the whiteboard's project and
   location, titled "<whiteboard> design" (`artifacts.create` with `from: 'whiteboard'`), its agent
   started with the saved whiteboard rendered as a PNG (`whiteboardPng.ts`, a lazy chunk: Excalidraw
@@ -1188,7 +1212,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   searching; `/` focuses it, action `board.search`), **Plan with an agent…**, **New card** (primary;
   adds "Untitled" at the top of the first column and opens it), a gear icon button **Columns and
   properties** (its name and tooltip), and More actions (Sources, Autopilot readiness, Rename,
-  Delete). The **status strip** under it (`role="group"` "Board status"): on the left the Autopilot
+  Move to repository… or Move to Personal…, Delete). A moved board keeps its id, so its cards, approvals
+  and linked designs stay. The **status strip** under it (`role="group"` "Board status"): on the left the Autopilot
   switch, its state line (cut short, full text in its tooltip), Trust this project… / Set a Queue
   column… / Check main again when they apply, and "Ready: 7 of 9"; on the right the sync line, **Sync
   now** (28px) and the flow line ([screen-usage](screen-usage.md)). The right side only takes the room
@@ -1292,6 +1317,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Retrieval | The card line and the retrieval block read `meta.retrieval` (`activeRetrieval`, `retrievalLine` in `model.ts`) and the agent from the agents store (`retrieval.agentId`). Update and Retry → `artifacts.refresh({ id })`; `needs_project` → the inline project select, then `artifacts.refresh({ id, projectId })`; `busy` → "An agent is already retrieving it." Cancel → `artifacts.cancelRetrieval({ id })`. Open agent → `navigate('focus', { agentId })`. Main's answer updates the pane at once; `artifacts.changed` (change `retrieval`, or `saved` when the files land) reloads the grid and the detail like any change. A finished first retrieval in the open view replaces the block with the editors |
 | Export (design) | The viewer's More menu (`exportDesign.ts`), on the desktop, and in web mode only when the server has a headless Chromium (`webDesignExport()`, the marker's `data-export`; then just **Download PNG**, **Download full page PNG** and **Download PDF**, which come back as `download` and are saved by the browser through `downloadExport`, toast "Downloaded pricing.png"), for a design with files that is not an extension type and not being retrieved. Items: **Export PNG** with the size as its hint (`previewExportSize`: the Size's width, or Fit's, by the frame's CSS height; 1280 × 800 before the frame has laid out), **Export PNG at 2×** (hint: twice the size; `scale: 2`), **Export full page PNG**, **Export PDF** (the whole page as one PDF page), **Copy as image** (PNG at the Preview's size), **Save files to a folder…**. While the Preview shows a variation or another page (`previewPage`), the image and PDF items export it (`page`) and name it ("Export bold PNG", `exportPageOf`). Each → `artifacts.export({ id, format, width?, height?, fullPage?, page?, scale? })`; main shows the native save or folder dialog itself (the renderer never gives a path) and renders the saved version. With unsaved edits each item's hint says "Exports v7, without your unsaved changes", and choosing one opens "Export without your unsaved changes?" (Cancel, **Export v7**, and **Save and export** when one Save covers every edit and no conflict is open). One at a time (the items are disabled while one runs). At once: a sticky "Exporting <title> as PNG…" toast and a spinner on More actions. Done: toast "Saved pricing.png" with **Show in folder** (`artifacts.revealExport` with the `path` main answered), "Copied <title> as an image" or "Saved 3 files of <title> to pricing (2)" (Show in folder too); a cancelled dialog says nothing; a failure toasts "Couldn't export <title>: <reason>". See [artifacts](artifacts.md#export) |
 | Rename | Detail pane or the viewer's More menu → dialog (title selected, 1 to 200 characters, `aria-invalid` on error) → `artifacts.rename`. Only the title changes |
+| Move | The viewer's (or board's) More menu → `MoveArtifactDialog` → `artifacts.move({ id, location, projectId? })` (projectId only when a Personal artifact with no project picks one) → toast (Commit → `artifacts.commit` after a move to the repository). See Open above and [artifacts](artifacts.md) |
 | Delete | Trash icon or More menu → "Delete <title>?" confirm (repo: "deletes its folder in .oide/artifacts/ and all N versions; copies you committed stay in git history"; personal: "can't be undone"; no files yet: "It has no files yet. This can't be undone.") → `artifacts.delete`, toast, next artifact selected. An `artifacts.changed` with `change: 'deleted'` for the open artifact closes it quietly |
 | Give to an agent | `navigate('spawn', { projectId, context: [{ kind: 'artifact', id, title }] })`; Spawn pre-fills its context chips from `route.params.context` |
 | Open in claude.ai / Open in Figma | `openLinkOf(importedFrom)`: an https link on claude.ai (`canOpenClaudeLink`) or a Figma frame link on `www.figma.com` (`canOpenFigmaLink`, ADR 0047); `shell.openExternal` (main allows `www.figma.com` exactly, not its subdomains). Hidden for claude.site imports: that host is not on the external-link allow-list, since anyone can publish there |
@@ -1480,6 +1506,12 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
   pane's toolbar instead of tabs in the header.
 
 ## Tests
+
+Move: `Dialogs.test.tsx` › "MoveArtifactDialog" (both directions' text and command, the project picker
+before Move is enabled, a refusal inline with the dialog kept open) and `Artifacts.test.tsx` › "Move to
+repository… / Move to Personal…" (the menu wording by location, the header following the move, the toast's
+Commit, disabled with the reason while an agent works, not offered while a link is retrieved, a board
+moved from its own More actions keeping its cards).
 
 Export: `Editors.test.tsx` › "a design exports from More actions" (the six items in order with the size
 hint, each sends `artifacts.export` with the Preview's size, 2× with `scale`, `fullPage` for the PDF, the

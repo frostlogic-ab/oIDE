@@ -19,6 +19,19 @@ version) or **Use theirs**.
 When you create an artifact you choose **In the project's repo** (`.oide/artifacts/`, shared through
 git) or **Personal** (oIDE's app data). Every save is a new numbered version.
 
+You can change your mind later from the open artifact's **More actions** (the **⋯** button):
+
+- **Move to repository…** puts a Personal artifact in `.oide/artifacts/<name>/` of its project (pick the
+  project first if it has none). It is shared with your team once you commit it: the toast after the
+  move has a **Commit** button that commits that folder and nothing else.
+- **Move to Personal…** takes a repo artifact out of `.oide/artifacts/`. The folder's removal shows in
+  Source Control until you commit it (copies already committed stay in git history); from then on it is
+  kept in oIDE on this computer only.
+
+Either way the artifact keeps its id, every version in History, and every board card that links it, and
+a kanban board keeps its cards. The item is greyed out while an agent is working on the artifact or its
+link is being retrieved; hover it to see why.
+
 ## The screen
 
 - Kind tabs (All, Designs, Docs, Whiteboards), the project scope, search and **New artifact**.

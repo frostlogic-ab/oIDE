@@ -1657,3 +1657,141 @@ describe('Whiteboard › Turn into a design…', () => {
     expect(calls('artifacts.create')).toEqual([]);
   });
 });
+
+describe('Move to repository… / Move to Personal… (screen-artifacts.md › Move between Personal and the repository)', () => {
+  const mine = meta('a-mine', 'Checkout', 'design', 'oide', { location: 'app-data', version: 3, entry: 'index.html' });
+  const team = meta('b-team', 'Team backlog', 'board', 'oide', { entry: 'board.json' });
+  const pending = meta('a-pending', 'Pricing calculator', 'design', 'oide', {
+    version: 0,
+    importedFrom: 'https://claude.ai/artifact/NFaggV4JC9X6prTgKhobKm',
+    retrieval: { status: 'retrieving', agentId: 'ag-r', trigger: 'import', startedAt: now },
+  });
+  const base = invoke.getMockImplementation()!;
+  let arts: ArtifactMeta[];
+  let refuse: string | null;
+  beforeEach(() => {
+    arts = [...list, mine, team, pending];
+    refuse = null;
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      const i = input as { id: string; location?: 'repo' | 'app-data'; projectId?: string };
+      const find = () => arts.find((a) => a.id === i.id)!;
+      switch (command) {
+        case 'artifacts.list':
+          return arts;
+        case 'artifacts.get': {
+          const m = find();
+          if (m.kind === 'board') return { meta: m, content: serializeBoard(defaultBoard()), uses: [], versions: [{ version: 1, ts: now, author: 'user' }] };
+          return { meta: m, content: m.version ? '<p>hi</p>' : '', uses: [], versions: m.version ? [{ version: m.version, ts: now, author: 'user' }] : [] };
+        }
+        case 'artifacts.move': {
+          if (refuse) throw new Error(refuse);
+          const m = { ...find(), location: i.location!, ...(i.projectId ? { projectId: i.projectId } : {}) };
+          arts = arts.map((a) => (a.id === m.id ? m : a));
+          queueMicrotask(() => emit('artifacts.changed', { id: m.id, change: 'moved', version: m.version }));
+          return m;
+        }
+        case 'artifacts.commit':
+          return {
+            commit: { sha: 'abc1234def', message: 'Add Checkout', author: 'me', ts: now },
+            state: { committable: true, changes: 0, folder: '.oide/artifacts/a-mine', branch: 'main' },
+          };
+        default:
+          return base(command, input);
+      }
+    });
+  });
+  afterEach(() => invoke.mockImplementation(base));
+
+  const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input as Record<string, unknown>);
+  async function open(id: string, title: RegExp) {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: id, open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    return screen.findByRole('region', { name: title });
+  }
+  const menuItems = (view: HTMLElement, title: string) => {
+    fireEvent.click(within(view).getByRole('button', { name: `More actions for ${title}` }));
+    return screen.getAllByRole('menuitem');
+  };
+  const toasts = () => useUi.getState().toasts;
+
+  it('a Personal design offers Move to repository…; it moves, the header says in the repo, and the toast commits it', async () => {
+    const view = await open('a-mine', /Checkout \(open\)/);
+    expect(within(view).getByText('Design · oide · personal · v3')).toBeTruthy();
+    const items = menuItems(view, 'Checkout').map((m) => m.textContent);
+    expect(items).toContain('Move to repository…');
+    expect(items).not.toContain('Move to Personal…');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to repository…' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Move Checkout to the repository?' });
+    expect(within(dialog).getByText('.oide/artifacts/a-mine/')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls('artifacts.move')).toEqual([{ id: 'a-mine', location: 'repo' }]);
+    expect(await within(view).findByText('Design · oide · in the repo · v3')).toBeTruthy();
+
+    const moved = toasts().find((t) => t.message.startsWith('Moved Checkout'))!;
+    expect(moved.message).toBe('Moved Checkout to .oide/artifacts/a-mine/ in oide. Commit it to share it with your team.');
+    expect(moved.action?.label).toBe('Commit');
+    act(() => moved.action!.run());
+    await waitFor(() => expect(calls('artifacts.commit')).toEqual([{ id: 'a-mine' }]));
+    await waitFor(() => expect(toasts().map((t) => t.message)).toContain('Committed Checkout: abc1234 Add Checkout'));
+    // The menu follows: the artifact is in the repository now.
+    expect(menuItems(view, 'Checkout').map((m) => m.textContent)).toContain('Move to Personal…');
+  });
+
+  it('a repo doc offers Move to Personal…; it moves and the toast says the removal waits in Source Control', async () => {
+    const view = await open('a-doc', /Webhook retry design \(open\)/);
+    expect(within(view).getByText('Doc · billing-api · in the repo · v1')).toBeTruthy();
+    const items = menuItems(view, 'Webhook retry design').map((m) => m.textContent);
+    expect(items).toContain('Move to Personal…');
+    expect(items).not.toContain('Move to repository…');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Personal…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move Webhook retry design to Personal?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+
+    await waitFor(() => expect(calls('artifacts.move')).toEqual([{ id: 'a-doc', location: 'app-data' }]));
+    expect(await within(view).findByText('Doc · billing-api · personal · v1')).toBeTruthy();
+    expect(toasts().map((t) => t.message)).toContain('Moved Webhook retry design to Personal. The removal of .oide/artifacts/a-doc/ waits in Source Control until you commit it.');
+  });
+
+  it('is disabled, with why, while one of its agents works; a refusal from main shows in the dialog', async () => {
+    useAgents.setState({ byId: { 'ag-w': agent('ag-w', 'running', { title: 'Polish Checkout', artifactId: 'a-mine', workIn: 'artifact-folder' }) }, order: ['ag-w'], loaded: true });
+    const view = await open('a-mine', /Checkout \(open\)/);
+    menuItems(view, 'Checkout');
+    const item = screen.getByRole('menuitem', { name: 'Move to repository…' });
+    expect(item.getAttribute('aria-disabled') === 'true' || (item as HTMLButtonElement).disabled).toBe(true);
+    expect(item.getAttribute('title')).toBe('Polish Checkout is still working on this artifact. Move it once its turn ends.');
+    fireEvent.click(item);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Its turn ended: the item works; main still refuses (another window started one meanwhile).
+    act(() => useAgents.setState({ byId: { 'ag-w': agent('ag-w', 'ready-for-review', { title: 'Polish Checkout', artifactId: 'a-mine', workIn: 'artifact-folder' }) } }));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    menuItems(view, 'Checkout');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to repository…' }));
+    refuse = '[busy] Polish Checkout is still working on this artifact. Move it once its turn ends.';
+    const dialog = await screen.findByRole('dialog', { name: 'Move Checkout to the repository?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Polish Checkout is still working on this artifact. Move it once its turn ends.');
+    expect(screen.getByRole('dialog', { name: 'Move Checkout to the repository?' })).toBeTruthy();
+  });
+
+  it('is not offered on a linked artifact with no files yet, still being retrieved', async () => {
+    const view = await open('a-pending', /Pricing calculator \(open\)/);
+    const items = menuItems(view, 'Pricing calculator').map((m) => m.textContent);
+    expect(items).toContain('Rename');
+    expect(items.some((t) => t?.startsWith('Move to'))).toBe(false);
+  });
+
+  it('a kanban board moves from its own More actions and keeps its cards', async () => {
+    const view = await open('b-team', /Team backlog \(open\)/);
+    const before = (await within(view).findAllByRole('heading', { level: 3 })).map((h) => h.textContent);
+    menuItems(view, 'Team backlog');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Personal…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move Team backlog to Personal?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(calls('artifacts.move')).toEqual([{ id: 'b-team', location: 'app-data' }]));
+    await waitFor(() => expect(within(view).getByText(/^Board · oide · personal · v1/)).toBeTruthy());
+    expect(within(view).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(before);
+  });
+});
