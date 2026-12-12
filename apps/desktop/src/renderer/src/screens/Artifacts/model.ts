@@ -4,6 +4,8 @@
  * tree and front-matter handling. No React, no bridge (unit-testable).
  */
 import {
+  ARTIFACT_BOARD_KEEP_VERSIONS,
+  ARTIFACT_KEEP_VERSIONS_DEFAULT,
   BOARD_OIDE_AUTHOR,
   BOARD_OIDE_AUTHOR_NAME,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
@@ -144,6 +146,39 @@ export function stepCompareSides(sides: { from: Side; to: Side }, versions: read
   const from = move(sides.from);
   const to = move(sides.to);
   return from === undefined || to === undefined ? null : { from, to };
+}
+
+/**
+ * How many versions an artifact of `kind` keeps under Settings › Artifacts' `keep` (ADR 0051): boards at
+ * most `ARTIFACT_BOARD_KEEP_VERSIONS`; undefined when every version is kept.
+ */
+export function versionsKeptFor(kind: ArtifactKind, keep: number | 'all' | undefined): number | undefined {
+  const n = keep === 'all' ? undefined : (keep ?? ARTIFACT_KEEP_VERSIONS_DEFAULT);
+  return kind === 'board' ? Math.min(n ?? ARTIFACT_BOARD_KEEP_VERSIONS, ARTIFACT_BOARD_KEEP_VERSIONS) : n;
+}
+
+/** History's rail: older versions were deleted (the oldest kept one is past v1). */
+export function olderVersionsGone(versions: readonly Pick<ArtifactVersion, 'version'>[]): boolean {
+  return versions.length > 0 && Math.min(...versions.map((v) => v.version)) > 1;
+}
+
+/**
+ * Compare's sides that name a saved version no longer kept (not in `versions`, not the current one).
+ * Nothing is gone when the list is empty (it could not be read: the store answers for each version).
+ */
+export function goneCompareSides(sides: { from: Side; to: Side }, versions: readonly Pick<ArtifactVersion, 'version'>[], latest: number): number[] {
+  if (!versions.length) return [];
+  return [...new Set([sides.from, sides.to])].filter((s): s is number => s !== 'draft' && s !== latest && !versions.some((v) => v.version === s));
+}
+
+/** "v3 is no longer kept: oIDE keeps the newest 50 versions of each artifact." (the store's own words). */
+export function notKeptMessage(version: number, kept: number | undefined): string {
+  return `v${version} is no longer kept: ${kept === undefined ? 'older versions were removed when fewer were kept.' : `oIDE keeps the newest ${kept} versions of each artifact.`}`;
+}
+
+/** The store's refusal of a pruned version (`checkKept`, ADR 0051): shown as a plain note, not an error. */
+export function isNotKeptMessage(message: string): boolean {
+  return /\bis no longer kept\b/.test(message);
 }
 
 /** Compare's Restore: the side that is a past saved version (From first, as From is usually the older one). */

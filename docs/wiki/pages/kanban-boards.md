@@ -303,8 +303,8 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   survive picking another board (`PlanDialog`'s `initialGoal`, `initialContext`, `boardField`;
   `source: 'design'`). On success the board opens with its Agent panel on the planning agent.
   - **Planning it again** (`artifacts.planBoard { designSince: [{ id, version }] }`): per design in the
-    context (at most one entry each; a design not in `context`, or a version that is not kept, is refused
-    with `invalid_input` before anything starts), main builds what changed from that version to the
+    context (at most one entry each; a design not in `context` is refused with `invalid_input` before anything
+    starts; a version no longer kept lists the changes from the oldest kept one after it, saying so), main builds what changed from that version to the
     current one with `designChanges` / `formatDesignChanges` ([screen-artifacts › History › What changed](screen-artifacts.md)).
     The brief gets a `## What changed in the design` section after the designs line: "The design "<title>"
     changed from v<from> to v<to> since it was last planned. Every change below must end up in a card, or

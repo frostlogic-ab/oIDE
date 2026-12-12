@@ -14,7 +14,10 @@ import { diffRows, renderRows, type DiffRow } from './line-diff.js';
  * - **Text.** `formatDesignChanges` writes the Markdown an agent reads; over `max` it keeps the summary,
  *   the notes and the file list, and leaves out the diffs that do not fit, saying so.
  *
- * A `from` at or past `to`, a version that is not kept, or an artifact that is not a design is refused
+ * A `from` that is no longer kept (artifacts keep their newest N versions, ADR 0051) is not refused: the
+ * changes are listed from the oldest kept version after it, and `notKept` names the version asked for
+ * ("v3 is no longer kept; showing changes from v5"). A `from` at or past `to`, a `to` that is not kept,
+ * a `from` with no kept version between it and `to`, or an artifact that is not a design is refused
  * with `invalid_input`.
  */
 
@@ -51,6 +54,8 @@ export interface DesignChanges {
   title: string;
   from: number;
   to: number;
+  /** The `from` asked for, when it is no longer kept: `from` is then the oldest kept version after it. */
+  notKept?: number;
   /** The versions in (from, to] that are recorded, oldest first. */
   versions: ArtifactVersion[];
   files: DesignFileChange[];
@@ -103,6 +108,34 @@ async function fileChange(store: DesignChangesStore, id: string, path: string, w
   return { path, status, text: true, ...sizes, added, removed, diff: renderRows(rows, { longLine: LONG_LINE }) };
 }
 
+/**
+ * The snapshot to list the changes from: `from`'s, or (`from` no longer kept) the oldest kept version's
+ * after it and before `end`. Refused when no kept version is left in between.
+ */
+async function fromSnapshot(store: DesignChangesStore, meta: ArtifactMeta, from: number, end: number, kept: readonly ArtifactVersion[]): Promise<{ start: number; files: Map<string, ArtifactFile> }> {
+  let gone: unknown;
+  try {
+    return { start: from, files: await snapshot(store, meta, from) };
+  } catch (e) {
+    gone = e;
+  }
+  // Out of range: say so, as before (only a version that once existed can be no longer kept).
+  if (!Number.isInteger(from) || from < 1) throw gone;
+  for (const v of kept.map((x) => x.version).filter((n) => n > from && n < end).sort((x, y) => x - y)) {
+    try {
+      return { start: v, files: await snapshot(store, meta, v) };
+    } catch {
+      // That one is gone too: try the next.
+    }
+  }
+  throw invalid(`v${from} of ${meta.title} is no longer kept, and no kept version is left before v${end} to list the changes from.`);
+}
+
+/** "v3 is no longer kept; showing changes from v5." (undefined when `from` was kept). */
+export function designChangesNotKeptNote(c: Pick<DesignChanges, 'from' | 'notKept'>): string | undefined {
+  return c.notKept === undefined ? undefined : `v${c.notKept} is no longer kept; showing changes from v${c.from}.`;
+}
+
 /** What changed in design `id` from version `from` to version `to` (default: the current one). */
 export async function designChanges(store: DesignChangesStore, id: string, from: number, to?: number): Promise<DesignChanges> {
   let meta: ArtifactMeta;
@@ -114,19 +147,22 @@ export async function designChanges(store: DesignChangesStore, id: string, from:
   if (meta.kind !== 'design') throw invalid(`${meta.title} is not a design: only designs have a change list.`);
   const end = to ?? meta.version;
   if (!(from < end)) throw invalid(`Pick an older version first: v${from} is not before v${end}.`);
-  const [a, b] = [await snapshot(store, meta, from), await snapshot(store, meta, end)];
-  const versions = (await store.versions(id)).filter((v) => v.version > from && v.version <= end).sort((x, y) => x.version - y.version);
+  const b = await snapshot(store, meta, end);
+  const kept = await store.versions(id);
+  const { start, files: a } = await fromSnapshot(store, meta, from, end, kept);
+  const versions = kept.filter((v) => v.version > start && v.version <= end).sort((x, y) => x.version - y.version);
   const paths = [...new Set([...a.keys(), ...b.keys()])].sort();
   const files: DesignFileChange[] = [];
   for (const path of paths) {
-    const change = await fileChange(store, id, path, a.get(path), b.get(path), from, end);
+    const change = await fileChange(store, id, path, a.get(path), b.get(path), start, end);
     if (change) files.push(change);
   }
   return {
     id,
     title: meta.title,
-    from,
+    from: start,
     to: end,
+    ...(start !== from ? { notKept: from } : {}),
     versions,
     files,
     added: files.reduce((n, f) => n + f.added, 0),
@@ -178,7 +214,8 @@ export function designChangesOutline(c: DesignChanges): string {
 }
 
 function outlineLines(c: DesignChanges): string[] {
-  const head = [`# What changed in "${c.title.replace(/\s+/g, ' ')}"`, '', designChangesSummary(c), '', '## Version notes', ''];
+  const gone = designChangesNotKeptNote(c);
+  const head = [`# What changed in "${c.title.replace(/\s+/g, ' ')}"`, '', designChangesSummary(c), ...(gone ? ['', gone] : []), '', '## Version notes', ''];
   head.push(...(c.versions.length ? c.versions.map(noteLine) : ['(no versions recorded)']));
   head.push('', '## Files', '');
   head.push(...(c.files.length ? c.files.map(fileLine) : ['(no file changed)']));
@@ -218,5 +255,5 @@ export function formatDesignChanges(c: DesignChanges, opts: { max?: number } = {
 export async function designChangesCommand(store: DesignChangesStore, input: { id: string; from: number; to?: number | undefined }, opts: { max?: number } = {}) {
   const c = await designChanges(store, input.id, input.from, input.to);
   const { text, cut } = formatDesignChanges(c, opts);
-  return { from: c.from, to: c.to, versions: c.to - c.from, files: c.files.length, added: c.added, removed: c.removed, text, cut };
+  return { from: c.from, to: c.to, ...(c.notKept !== undefined ? { notKept: c.notKept } : {}), versions: c.to - c.from, files: c.files.length, added: c.added, removed: c.removed, text, cut };
 }

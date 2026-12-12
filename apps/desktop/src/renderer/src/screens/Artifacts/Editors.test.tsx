@@ -12,6 +12,7 @@ import {
   AgentSummary,
   ArtifactMeta,
   Project,
+  Settings,
   type ArtifactFileContent,
   type ArtifactVersion,
   type EventName,
@@ -23,6 +24,7 @@ import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
+import { useSettings } from '../../stores/settings';
 import { useUi } from '../../stores/ui';
 import { PREVIEW_DRAFT_DEBOUNCE_MS, useArtifactDrafts, usePreviewDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
@@ -210,7 +212,7 @@ function agentWrites(id: string, text: string, agentId = 'ag-fix') {
   emit('artifacts.changed', { id, change: 'saved', version: v, author: `agent:${agentId}` });
 }
 
-const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
+async function invokeAll(command: string, input: unknown): Promise<unknown> {
   const i = input as {
     id: string;
     content?: string;
@@ -310,7 +312,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     default:
       throw new Error(`[not_implemented] ${command}`);
   }
-});
+}
+const invoke = vi.fn(invokeAll);
 
 const calls = (command: string) =>
   invoke.mock.calls.filter((c) => c[0] === command).map((c) => c[1] as Record<string, unknown>);
@@ -1165,6 +1168,117 @@ describe('History in the open view', () => {
   it('whiteboards have History too', async () => {
     const viewer = await openArtifact(/Session lifecycle/);
     expect(within(viewer).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Board', 'History', 'Compare']);
+  });
+});
+
+describe('Versions that are no longer kept (Settings › Artifacts keeps the newest N, ADR 0051)', () => {
+  /** The doc at v8 keeping its newest 5: v4–v8 are listed, v1–v3 were pruned. */
+  function pruned() {
+    const a = arts['a-doc']!;
+    a.snapshots = {};
+    a.versions = [];
+    for (let v = 4; v <= 8; v++) {
+      a.snapshots[v] = `# Retry\n\nv${v} text`;
+      a.versions.unshift({ version: v, ts: now, author: 'user' });
+    }
+    a.meta = { ...a.meta, version: 8 };
+  }
+  /** What the store answers for a pruned version (`checkKept`). */
+  const gone = (v: number) => `[invalid_input] v${v} of Webhook retry design is no longer kept: oIDE keeps the newest 5 versions of each artifact.`;
+
+  beforeEach(() => {
+    useSettings.setState({ settings: Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, techniques: [], permissions: {}, ui: {}, artifacts: { keepVersions: 5 } }) });
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      const i = input as { id: string; version?: number };
+      if (command === 'artifacts.readVersion' && arts[i.id]!.snapshots[i.version!] === undefined) throw new Error(gone(i.version!));
+      return invokeAll(command, input);
+    });
+  });
+  afterEach(() => {
+    useSettings.setState({ settings: null });
+    invoke.mockImplementation(invokeAll);
+  });
+
+  it('History lists v8–v4 and ends with "Older versions are not kept", whose link opens Settings › Artifacts', async () => {
+    pruned();
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    const rail = within(viewer).getByRole('navigation', { name: 'Versions' });
+    expect(within(rail).getAllByRole('button', { name: /^v\d/ }).map((b) => b.getAttribute('data-version'))).toEqual(['8', '7', '6', '5', '4']);
+    const note = within(rail).getByTestId('history-not-kept');
+    expect(note.textContent).toBe('Older versions are not kept (Settings › Artifacts keeps the newest 5)');
+    fireEvent.click(within(note).getByRole('button', { name: 'Settings › Artifacts' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'artifacts' } });
+  });
+
+  it('History says nothing while every version is kept', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    const rail = within(viewer).getByRole('navigation', { name: 'Versions' });
+    expect(within(rail).getAllByRole('button', { name: /^v\d/ })).toHaveLength(2);
+    expect(within(rail).queryByTestId('history-not-kept')).toBeNull();
+    expect(viewer.textContent).not.toMatch(/Older versions are not kept/);
+  });
+
+  it('the code diff pickers list only kept versions; a side pruned while open says so instead of an error', async () => {
+    pruned();
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    fireEvent.click(within(within(viewer).getByRole('navigation', { name: 'Versions' })).getByRole('button', { name: /^v4 ·/ }));
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Compare with current' }));
+    await waitFor(() => expect(within(viewer).getByTestId('diff-original').textContent).toBe('# Retry\n\nv4 text'));
+    const optionsOf = (label: string) => Array.from((within(viewer).getByLabelText(label) as HTMLSelectElement).options).map((o) => [o.value, o.disabled]);
+    const kept = ['8', '7', '6', '5', '4'].map((v) => [v, false]);
+    expect(optionsOf('From')).toEqual(kept);
+    expect(optionsOf('To')).toEqual(kept);
+
+    // A save prunes v4 while it is on the From side.
+    const a = arts['a-doc']!;
+    delete a.snapshots[4];
+    a.versions = a.versions.filter((v) => v.version !== 4);
+    agentWrites('a-doc', '# Retry\n\nv9 text');
+    const notice = await within(viewer).findByText(/v4 is no longer kept/);
+    expect(notice.textContent).toBe('v4 is no longer kept: oIDE keeps the newest 5 versions of each artifact. Pick a kept version in From and To.');
+    expect(within(viewer).queryByRole('alert')).toBeNull();
+    expect(within(viewer).queryByTestId('diff')).toBeNull();
+    // Offered: only kept versions; the gone side is shown, not pickable.
+    expect(optionsOf('From')).toEqual([...['9', '8', '7', '6', '5'].map((v) => [v, false]), ['4', true]]);
+    expect((within(viewer).getByLabelText('From') as HTMLSelectElement).value).toBe('4');
+    expect(within(viewer).queryByRole('button', { name: /^Restore/ })).toBeNull();
+    // Picking a kept version compares again.
+    fireEvent.change(within(viewer).getByLabelText('From'), { target: { value: '6' } });
+    await waitFor(() => expect(within(viewer).getByTestId('diff-original').textContent).toBe('# Retry\n\nv6 text'));
+  });
+
+  it("Visual compare's pickers list only a design's kept versions", async () => {
+    const a = arts['a-site']!;
+    for (let v = 2; v <= 8; v++) writeSet(a, { ...SITE, 'index.html': { encoding: 'utf8', data: `<h1>Home v${v}</h1>` } }, 'index.html', 'user');
+    a.versions = a.versions.filter((v) => v.version >= 4);
+    for (const v of [1, 2, 3]) delete a.snapshots[v];
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Docs site/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare versions' }));
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    expect(within(viewer).getByRole('radio', { name: 'Visual' }).getAttribute('aria-checked')).toBe('true');
+    for (const label of ['From', 'To']) {
+      expect(Array.from((within(viewer).getByLabelText(label) as HTMLSelectElement).options).map((o) => o.value)).toEqual(['8', '7', '6', '5', '4']);
+    }
+    expect(within(viewer).queryByText(/no longer kept/)).toBeNull();
+  });
+
+  it("a compare whose version the store no longer has shows the store's message, not an error", async () => {
+    pruned();
+    // The list still names v4, but its snapshot is gone (pruned after the list was read).
+    delete arts['a-doc']!.snapshots[4];
+    const viewer = await openArtifact(/Webhook retry design/);
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    fireEvent.click(within(within(viewer).getByRole('navigation', { name: 'Versions' })).getByRole('button', { name: /^v4 ·/ }));
+    const shown = within(viewer).getByTestId('history-version');
+    await waitFor(() => expect(within(shown).getByRole('status').textContent).toBe('v4 of Webhook retry design is no longer kept: oIDE keeps the newest 5 versions of each artifact.'));
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Compare with current' }));
+    await within(viewer).findByText(/v4 of Webhook retry design is no longer kept/);
+    expect(within(viewer).queryByRole('alert')).toBeNull();
   });
 });
 
