@@ -47,7 +47,8 @@ Telemetry is opt-in Umami, sent from main only ([ADR 0011](docs/adr/0011-telemet
 ask whether it needs a new or updated event, error report or performance measure, and add it if it
 answers a product question.
 - Events go only through the catalogue in `packages/protocol/src/telemetry.ts` (enums, booleans,
-  bounded numbers, buckets; never free text). Prefer observing in main (`main/telemetry/observers.ts`).
+  bounded numbers, buckets; never free text). Prefer observing in main, in the
+  section file under `main/telemetry/observers/` (`agents.ts`, `source-control.ts`, `files.ts`, …).
 - Never send paths, project/repo/branch names, agent titles or goals, prompts, model output, tool
   inputs, commit messages, artifact contents, extension settings, env values, visited URLs, Claude
   account data, or custom/local extension ids. No remote scripts in windows; no session recording.

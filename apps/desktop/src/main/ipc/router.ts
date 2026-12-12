@@ -65,7 +65,7 @@ export interface RouterOptions {
   log?: Logger;
   /**
    * Called after each successful command with the parsed input and the output (telemetry observes
-   * commands here, main/telemetry/observers.ts), and how long the handler took (ms). Must not throw;
+   * commands here, main/telemetry/observers/<section>.ts), and how long the handler took (ms). Must not throw;
    * errors are swallowed.
    */
   observe?: (command: CommandName, input: unknown, output: unknown, ms: number) => void;
