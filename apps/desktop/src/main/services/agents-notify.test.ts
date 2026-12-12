@@ -41,6 +41,14 @@ describe('showAgentFromNotification (a desktop notification was clicked)', () =>
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it('a video export session (ADR 0052): a Wall session, so the window comes forward and its design does not open', () => {
+    const { win, emit, emitActive, ctx } = setup();
+    showAgentFromNotification(ctx, { id: 'a-video', artifactId: 'art-site', purpose: 'video-export' });
+    expect(win.focus).toHaveBeenCalled();
+    expect(emitActive).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   it('no window open: nothing to show it in', () => {
     const emit = vi.fn();
     showAgentFromNotification({ getWindow: () => null, emit }, { id: 'a-art', artifactId: 'art-site' });

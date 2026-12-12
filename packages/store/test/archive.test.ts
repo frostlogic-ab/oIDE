@@ -144,6 +144,15 @@ describe('archived agents repository', () => {
     expect(s.agents.listArchived({ artifactId: 'art-other' }).total).toBe(0);
   });
 
+  it("lists an archived video export session (ADR 0052) in the Wall's Archived view, not in its design's History", () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'chat', projectId: p.id, spec: { ...spec(p.id, 'Edit Site'), workIn: 'artifact-folder', artifactId: 'art-site' }, status: 'stopped' });
+    s.agents.insert({ id: 'video', projectId: p.id, spec: { ...spec(p.id, 'Video of Site'), workIn: 'artifact-folder', artifactId: 'art-site', purpose: 'video-export' }, status: 'stopped' });
+    for (const [i, id] of ['chat', 'video'].entries()) s.agents.saveSummary(summary(id, p.id, { archived: { at: 100 + i, reason: 'archived-by-user', worktreeRemoved: false } }));
+    expect(s.agents.listArchived({ artifactAgents: false }).records.map((r) => r.id)).toEqual(['video']);
+    expect(s.agents.listArchived({ artifactId: 'art-site' }).records.map((r) => r.id)).toEqual(['chat']);
+  });
+
   it('skips a row it cannot read and repairs a stale summary instead of failing the whole list', () => {
     const { s, p } = setup();
     s.agents.insert({ id: 'good', projectId: p.id, spec: spec(p.id), status: 'running' });

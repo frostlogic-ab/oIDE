@@ -4,7 +4,6 @@ import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 import { INTERRUPTED_PERMISSION_NOTE, isVerifying } from '../../../stores/agents';
-import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { useLandingBatchLine } from '../../../stores/landing';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
@@ -18,7 +17,8 @@ import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
 import { budgetGateLine } from '../../../components/BudgetNote';
-import { allowedFromTile, canArchive, interruptionText, parseActivity, shownPr, stoppedForText, permissionView, tileBodyKind } from '../logic';
+import { allowedFromTile, canArchive, interruptionText, isVideoExport, parseActivity, VIDEO_REPLY_PLACEHOLDER, shownPr, stoppedForText, permissionView, tileBodyKind } from '../logic';
+import { useArchiveAgent, VideoTakes } from './VideoTakes';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -121,6 +121,9 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     // An artifact agent never reaches the Wall (its artifact's Agent panel shows its turn).
     case 'artifact-review':
       return null;
+    // A video export session between turns (ADR 0052): its takes, and why the last attempt failed.
+    case 'video':
+      return <VideoTakes agent={agent} className="mx-3" />;
     case 'queued':
       return <QueuedBody />;
     case 'rate-limited':
@@ -313,6 +316,17 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
       return <PermissionActions agent={agent} projectName={projectName} focused={focused} open={open('warn')} />;
     case 'question':
       return <ReplyBox agent={agent} />;
+    // A video export session: the reply asks for the next take; Archive is the only way it closes.
+    case 'video':
+      return (
+        <ReplyBox agent={agent}>
+          <div className={TRAILING}>
+            <ArchiveButton agent={agent} />
+            {agent.status === 'paused' && <ResumeButton agent={agent} />}
+            {open()}
+          </div>
+        </ReplyBox>
+      );
     case 'review':
       return (
         <div className={FOOTER}>
@@ -391,22 +405,29 @@ function Diff({ agent }: { agent: AgentSummary }) {
   return <DiffStat files={d.files} additions={d.additions} deletions={d.deletions} />;
 }
 
-/** Archive (finished or stopped agents): off the Wall, into Wall › Archived. */
+/**
+ * Archive (finished or stopped agents): off the Wall, into Wall › Archived. A video export session asks first and
+ * says where its takes stay (`useArchiveAgent`).
+ */
 function ArchiveButton({ agent }: { agent: AgentSummary }) {
   const [busy, setBusy] = useState(false);
+  const { archive, dialog } = useArchiveAgent(agent);
   if (!canArchive(agent)) return null;
   return (
-    <IconButton
-      icon="archive"
-      aria-label={`Archive ${agent.title}`}
-      title="Archive"
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true);
-        await archiveAgent(agent.id, agent.title);
-        setBusy(false);
-      }}
-    />
+    <>
+      <IconButton
+        icon="archive"
+        aria-label={`Archive ${agent.title}`}
+        title="Archive"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await archive();
+          setBusy(false);
+        }}
+      />
+      {dialog}
+    </>
   );
 }
 
@@ -482,8 +503,11 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   );
 }
 
-/** The question tile's reply: text plus pasted screenshots, dropped files or Attach file (shown as one compact row). */
-function ReplyBox({ agent }: { agent: AgentSummary }) {
+/**
+ * The question tile's reply: text plus pasted screenshots, dropped files or Attach file (shown as one compact row).
+ * A video export session's tile asks for changes to the video, with its Archive and Open after it (`children`).
+ */
+function ReplyBox({ agent, children }: { agent: AgentSummary; children?: ReactNode }) {
   const id = useId();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -511,7 +535,7 @@ function ReplyBox({ agent }: { agent: AgentSummary }) {
         value={text}
         onChange={(e) => setText(e.target.value)}
         onPaste={atts.onPaste}
-        placeholder={atts.dragging ? 'Drop to attach' : 'Reply…'}
+        placeholder={atts.dragging ? 'Drop to attach' : isVideoExport(agent) ? VIDEO_REPLY_PLACEHOLDER : 'Reply…'}
         autoComplete="off"
         className={`flex-1 min-w-0 h-7 px-2.5 rounded-sm border bg-chrome text-ink text-[12px] outline-none focus:border-warn placeholder:text-ink-3 ${atts.dragging ? 'border-warn' : 'border-warn-line'}`}
       />
@@ -520,6 +544,7 @@ function ReplyBox({ agent }: { agent: AgentSummary }) {
       <Button type="submit" variant="warn" disabled={busy || !ready}>
         Send
       </Button>
+      {children}
     </form>
   );
 }

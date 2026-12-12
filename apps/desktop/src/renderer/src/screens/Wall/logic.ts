@@ -58,11 +58,13 @@ export function filterCounts(agents: AgentSummary[]): FilterCounts {
 }
 
 /**
- * "shell-layout" from "oide/shell-layout"; "artifact" for an artifact agent (it works on an artifact
- * from a scratch folder, never in the project folder); "project folder" when the agent has no branch.
+ * "shell-layout" from "oide/shell-layout"; "video" for a video export session (ADR 0052); "artifact" for
+ * an artifact agent (it works on an artifact from a scratch folder, never in the project folder);
+ * "project folder" when the agent has no branch.
  */
-export function branchLabel(a: Pick<AgentSummary, 'branch' | 'worktreePath' | 'artifactId' | 'workIn'>): string {
+export function branchLabel(a: Pick<AgentSummary, 'branch' | 'worktreePath' | 'artifactId' | 'workIn' | 'purpose'>): string {
   if (a.branch) return a.branch.split('/').filter(Boolean).pop() ?? a.branch;
+  if (isVideoExport(a)) return 'video';
   if (a.artifactId || a.workIn === 'artifact-folder') return 'artifact';
   return 'project folder';
 }
@@ -275,10 +277,21 @@ export function modeBadge(mode: PermissionMode, defaultMode: PermissionMode): Mo
 
 // ---------- tile body ----------
 
-export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'over-budget' | 'question' | 'review' | 'artifact-review' | 'queued' | 'rate-limited' | 'error' | 'activity';
+export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'over-budget' | 'question' | 'review' | 'artifact-review' | 'video' | 'queued' | 'rate-limited' | 'error' | 'activity';
 
 /** Statuses in which an agent waits for the user (nothing is running on its own). */
 const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'stopped', 'paused', 'done']);
+
+/** A video export session (ADR 0052, wiki video-export.md): a Wall session whose turns deliver numbered takes. */
+export function isVideoExport(a: Pick<AgentSummary, 'purpose'>): boolean {
+  return a.purpose === 'video-export';
+}
+
+/** The reply box of a video export session, on its tile and in Focus: a reply asks for the next take. */
+export const VIDEO_REPLY_PLACEHOLDER = 'Ask for changes to the video…';
+
+/** A video session between turns: its turn ended (an artifact agent's report reads as ready for review). */
+const VIDEO_IDLE = new Set<AgentSummary['status']>(['has-question', 'ready-for-review', 'stopped', 'paused', 'done']);
 
 export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.status === 'needs-permission' && a.pendingPermission) return 'permission';
@@ -290,6 +303,13 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.stoppedFor && a.status === 'stopped') return 'stopped-for-card';
   // Unattended work over its budget per card (ADR 0039): paused after its turn, Continue gives one more.
   if (isOverBudget(a)) return 'over-budget';
+  // A video export session between turns: its takes (or why the last one failed) and the reply box.
+  if (isVideoExport(a) && VIDEO_IDLE.has(a.status)) {
+    const v = a.videoExport;
+    if (v && (v.takes.length > 0 || v.lastFailure)) return 'video';
+    // No take yet: the reply box, never review actions (there is nothing to commit, merge or open a PR for).
+    if (a.status === 'has-question' || a.status === 'ready-for-review') return 'question';
+  }
   if (a.status === 'has-question') return 'question';
   // An artifact agent's finished turn: its changes are versions of the artifact (no branch, diff or PR).
   // A reviewer (ADR 0034) has nothing to review, merge or open a pull request for: it reports to its builder.

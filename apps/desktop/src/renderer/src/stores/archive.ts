@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   artifactConversationCapMessage,
+  isArtifactConversation,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   type AgentSummary,
   type ArchiveReason,
@@ -148,8 +149,9 @@ export const useArchive = create<ArchiveState>()((set, get) => ({
     if (!summary.archived) return;
     const s = get();
     // An artifact agent's earlier conversation: held for Focus, never listed or counted (main's
-    // `agents.listArchived` leaves them out too; ADR 0017, amendment 2026-12-07).
-    if (summary.artifactId) {
+    // `agents.listArchived` leaves them out too; ADR 0017, amendment 2026-12-07). A video export session
+    // (ADR 0052) is a Wall session: listed here, and Unarchive puts it back on the Wall.
+    if (isArtifactConversation(summary)) {
       set({ byId: { ...s.byId, [summary.id]: summary } });
       return;
     }

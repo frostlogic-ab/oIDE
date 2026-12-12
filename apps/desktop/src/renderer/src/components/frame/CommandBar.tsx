@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Icon, Kbd, StatusDot, agentStatusMeta, cn } from '@oide/ui';
-import { parseQuickOpenQuery, type AgentSummary } from '@oide/protocol';
+import { isArtifactConversation, parseQuickOpenQuery, type AgentSummary } from '@oide/protocol';
 import { commands, fuzzyFilter } from '../../lib/commands';
 import { buildCommandBarRows, openQuickOpenResult, recentRows, useQuickOpenFiles, useQuickOpenRoots, type CommandBarRow } from '../../lib/quickOpen';
 import { trackCommand } from '../../lib/telemetry';
@@ -84,7 +84,8 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
     if (row.kind === 'agent') {
       close();
       // An artifact agent lives in its artifact's Agent panel (ADR 0017, amendment 2026-12-07).
-      if (row.agent.artifactId) openArtifactAgent(row.agent.artifactId, row.agent.id);
+      // A video export session (ADR 0052) is a Wall session: it opens in Focus.
+      if (row.agent.artifactId && isArtifactConversation(row.agent)) openArtifactAgent(row.agent.artifactId, row.agent.id);
       else navigate('focus', { agentId: row.agent.id });
       return;
     }

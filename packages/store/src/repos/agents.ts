@@ -191,16 +191,19 @@ export class AgentsRepo {
    * ASCII); `cursor` is the last item of the previous page. `artifactAgents: false` leaves out agents
    * that worked on an artifact (`spec.artifactId`): the Wall's Archived view never lists them (ADR 0017,
    * amendment 2026-12-07). `artifactId` lists only that artifact's earlier conversations (its History).
+   * A video export session (`spec.purpose: 'video-export'`, ADR 0052) is a Wall session, not a conversation:
+   * the Wall's Archived view lists it and its design's History does not.
    */
   listArchived(opts: { projectId?: string; artifactId?: string; query?: string; limit?: number; cursor?: { at: number; id: string }; artifactAgents?: boolean } = {}): ArchivedPage {
     const where = ['archived_at IS NOT NULL'];
     const args: Array<string | number> = [];
     // CASE: a row whose spec is not JSON stays in (the reader skips it) instead of failing the query.
     const artifactOf = "(CASE WHEN json_valid(spec) THEN json_extract(spec, '$.artifactId') END)";
+    const video = "(CASE WHEN json_valid(spec) THEN json_extract(spec, '$.purpose') END) IS 'video-export'";
     if (opts.artifactId) {
-      where.push(`${artifactOf} = ?`);
+      where.push(`${artifactOf} = ?`, `NOT (${video})`);
       args.push(opts.artifactId);
-    } else if (opts.artifactAgents === false) where.push(`${artifactOf} IS NULL`);
+    } else if (opts.artifactAgents === false) where.push(`(${artifactOf} IS NULL OR ${video})`);
     if (opts.projectId) {
       where.push('project_id = ?');
       args.push(opts.projectId);
