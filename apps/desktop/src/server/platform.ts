@@ -56,6 +56,8 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     ...(config.cliPath ? { cliPathOverride: config.cliPath } : {}),
     terminals: o.terminals,
     ...(o.exportArtifactPage ? { exportArtifactPage: o.exportArtifactPage } : {}),
+    // No folder dialog of this computer from a server: Export video… is desktop only (ADR 0052).
+    web: true,
     background: true,
   };
 }

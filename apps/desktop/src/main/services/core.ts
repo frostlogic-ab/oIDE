@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
@@ -27,6 +28,7 @@ import { BoardFollowService, isClosedColumn } from './board-follow.js';
 import { CardChangeService } from './card-changes.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
+import { ArtifactVideoExportService } from './artifact-video-export.js';
 import { AgyCliService, CliService, CodexCliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
@@ -102,6 +104,8 @@ export interface Services {
   retrieval: ArtifactRetrievalService;
   /** Artifact agents: an agent that edits one artifact from its open view. */
   artifactAgents: ArtifactAgentService;
+  /** Export a design as a video made by an agent on the Wall (ADR 0052). */
+  videoExport: ArtifactVideoExportService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
   /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
@@ -472,7 +476,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer } = {};
   // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
   // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
   const treeDeleter = new TreeDeleter({
@@ -637,11 +641,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
-    // the supervisor). `finish` (saving takes) comes with the video export service.
+    // the supervisor), and its takes saved by the video export service.
     videoExport: {
       artifactOf: (agentId) => {
         const spec = late.agents?.supervisor.spec(agentId);
         return spec?.purpose === 'video-export' ? spec.artifactId : undefined;
+      },
+      finish: (c, id, result) => {
+        const svc = late.videoExport;
+        if (!svc) throw new Error('Video export is not available.');
+        return svc.finish(c.agentId, id, result);
       },
     },
     ...(capture.available
@@ -1563,6 +1572,31 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.retrieval = retrieval;
+  // Export video… (ADR 0052): before agents are restored, so a restored video agent's launch fills its folder.
+  const videoExport = new ArtifactVideoExportService({
+    metaOf: (id) => artifacts.metaOf(id),
+    files: (id) => artifacts.files(id),
+    readFile: (id, path) => artifacts.readFile(id, path),
+    previewUrl: (meta) => previewUrlOf(meta),
+    hasProject: (id) => !!projects.get(id),
+    trusted: (id) => projects.get(id)?.trusted === true,
+    pickFolder: (title) => platform.pickFolder(title),
+    ...(platform.exportArtifactPage ? { render: platform.exportArtifactPage } : {}),
+    agents: {
+      spawn: (spec) => agents.spawn(spec, { artifactAgent: true, videoExport: true }),
+      get: (id) => agents.supervisor.get(id),
+      list: () => agents.supervisor.list(),
+      setState: (id, state) => agents.supervisor.setVideoExport(id, state),
+      onArchived: (fn) => agents.supervisor.on('archived', fn),
+      defaults: agentDefaults,
+    },
+    stagingRoot: join(ctx.userDataDir, 'video-export-staging'),
+    speakHelper: platform.videoSpeakHelperPath ?? fileURLToPath(new URL('../../../resources/video/speak.mjs', import.meta.url)),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: ctx.log,
+  });
+  late.videoExport = videoExport;
+  agents.prepareArtifactFolder = (input) => videoExport.prepareFolder(input);
   const reviewer = new ReviewerService({
     agents: {
       spawn: (spec) => agents.spawn(spec, { reviewer: true }),
@@ -2140,6 +2174,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   }
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
+  // Video export sessions live on their agents (`videoExport`): watched from here, stale staging dropped.
+  await videoExport.recover().catch((err) => ctx.log.warn('video export recovery failed', err));
   // Reviewers left from the last run have no review any more: archived, worktrees deleted.
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
@@ -2179,6 +2215,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     npm: new NpmRegistryService({ ...(platform.fetch ? { fetch: platform.fetch } : {}), enabled: () => store.settings.get().editor.npmVersions, log: ctx.log }),
     retrieval,
     artifactAgents,
+    videoExport,
     agentStarter,
     boardFollow,
     cardChanges,
@@ -2247,6 +2284,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       powerOff?.();
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
+      videoExport.dispose();
       reviewer.dispose();
       overlapNotices.dispose();
       landedNotices.dispose();

@@ -287,6 +287,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     builtinExtensionDirs: app.isPackaged ? [join(process.resourcesPath, 'extensions')] : [join(repoRoot, 'extensions')],
     languageServerDirs: app.isPackaged ? [join(process.resourcesPath, 'language-servers', 'node_modules')] : [join(repoRoot, 'node_modules')],
     bundledIndexPath: app.isPackaged ? join(process.resourcesPath, 'marketplace', 'index.json') : join(repoRoot, 'tools', 'marketplace-index', 'bundled', 'index.json'),
+    // electron-builder.yml copies resources/video to <resources>/video (ADR 0052).
+    videoSpeakHelperPath: app.isPackaged ? join(process.resourcesPath, 'video', 'speak.mjs') : join(repoRoot, 'apps', 'desktop', 'resources', 'video', 'speak.mjs'),
     ...(process.env.OIDE_CLAUDE_PATH ? { cliPathOverride: process.env.OIDE_CLAUDE_PATH } : {}),
     ...(process.env.OIDE_AGY_PATH ? { agyPathOverride: process.env.OIDE_AGY_PATH } : {}),
     ...(process.env.OIDE_CODEX_PATH ? { codexPathOverride: process.env.OIDE_CODEX_PATH } : {}),

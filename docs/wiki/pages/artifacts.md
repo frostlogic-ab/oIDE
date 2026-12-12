@@ -788,9 +788,51 @@ files, width?, height?, fullPage?, page?, scale? }` (`handlers/artifacts.ts` →
   **Download PNG at 2×**, **Download full page PNG** and **Download PDF**. Without Chromium, everything but `files` answers
   `unavailable` and the Export items stay hidden.
 
+### Export video… (`services/artifact-video-export.ts`)
+
+The last Export item, desktop only: `artifacts.exportVideo { id, options }` starts a **video export session**, an
+agent on the Wall that makes a Remotion video of the design and hands back numbered takes ([video-export](video-export.md),
+[ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md)). `ArtifactVideoExportService`:
+
+- **`start(id, options, projectId?)`**: the same refusals as Export (`invalid_input` for anything but a design with
+  files that is not being retrieved; a strict input, so a `path` key is `invalid_input`), `invalid_input` for a repo
+  design of an untrusted project (SEC-26), `needs_project` when the design's project is not open. In web mode
+  (`Platform.web`) the handler answers `unavailable`. Then `Platform.pickFolder` ("Choose where to save the video of
+  <title>"); a cancel answers `{ status: 'cancelled' }` and spawns nothing. Then it stages, in
+  `<userData>/video-export-staging/`: `design/` (every file of the current version, `isSafeArtifactPath` only),
+  `assets/screens/<page>.png` (the entry, then every other HTML page, rendered by `Platform.exportArtifactPage` at
+  half the frame size with `scale: 2`, so 1920×1080, 1080×1920 or 1080×1080 PNGs; one at a time, 30 s each; a page
+  that fails gets no screenshot and the brief names it) and, with a voice, `tools/speak.mjs`
+  (`Platform.videoSpeakHelperPath`: the packaged `<resources>/video/speak.mjs`, from `apps/desktop/resources/video`).
+  It spawns `AgentsService.spawn(…, { artifactAgent: true, videoExport: true })` with `purpose: 'video-export'`,
+  `workIn: 'artifact-folder'`, title `Video of <title>`, Spawn's project defaults (Bypass becomes Edit automatically:
+  a video agent never runs in Bypass) and `videoExportBrief(...)` as its first message, and sets
+  `videoExport: { artifactId, artifactTitle, options, picked, takes: [] }` on the agent (persisted with it). It is
+  a Wall agent: it queues for Max running, and several sessions of one design can run at once.
+- **Before its first turn**: when AgentsService makes the scratch folder at launch (`prepareArtifactFolder`), the
+  staged files are copied in (a launch first waits for starts still between spawn and the hand-over).
+- **`finish(agentId, id, { ok, reason?, note? })`** (`video_export_finish`, once per take): only the live (not
+  archived) video agent of that design, at most 50 takes. `video/out/video.mp4` is resolved with realpath inside
+  the agent's real scratch folder, must be a regular file of at most 500 MB with an `ftyp` box at offset 4;
+  otherwise the tool answers an error and nothing is written. The first ok take claims the session folder
+  `newFolder(picked, '<slug>-video')` (`<slug>-video (2)` for a second session of the design); every ok take is a
+  new `take-<n>/` there (non-recursive `mkdir`, files copied with `COPYFILE_EXCL`): `video.mp4`, `storyboard.md`,
+  `README.md` and `project/` (with `public/voice`), without `node_modules`, `out`, `.cache`, `.remotion`,
+  `build`, `dist` and other build or model caches, symlinks skipped, at most 500 files. An earlier take is never
+  touched. The take is appended to `videoExport.takes` (`{ n, path, at, note }`, `folder` set,
+  `lastFailure` cleared), which publishes the summary. Not ok: `lastFailure: { reason, at }`; the agent stays.
+- **Nothing ends a session but the user archiving its agent.** No archive when a turn ends without a take, after a
+  take, or when it stops or errors. Archiving deletes no take.
+- **After a restart** the state is the agent's own `videoExport`, so `video_export_finish` keeps working and the
+  next take is numbered after the last. `recover()` watches archives and drops staging no live video agent needs.
+- **Show in folder**: `artifacts.revealExport` also accepts any take path recorded on a live video agent.
+
 Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files; `scale`: 1x, 2x; `page`:
 entry, variant, other), observed in main for an export that saved, copied or handed over a download; never
-the design, page, name, path or image. `artifact_export_revealed` per Show in folder.
+the design, page, name, path or image. `artifact_export_revealed` per Show in folder. The video service sends
+`artifact_video_export_started`, `artifact_video_take` and `artifact_video_export_closed` (on archive)
+([telemetry](telemetry.md)). Tests: `test/integration/artifact-video-export.test.ts` (refusals, a cancelled dialog,
+the staged folder and the brief, takes 1 to 3 across a restart, the tool errors, archive only by the user).
 Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads, 2× and a variation's page,
 Show in folder only for what an export wrote), `e2e/artifact-export.spec.ts` (a React design in Electron, its
 PNG at 2× too), `server/design-render.test.ts` (request routing, Chromium flags and, when a Chromium is

@@ -97,6 +97,13 @@ export interface Platform {
    * (server/design-render.ts), when it has one; none in plain Node.
    */
   exportArtifactPage?: ExportRenderFn;
+  /** Web mode (ADR 0025): oIDE served to a browser, with no native dialogs of this computer. */
+  web?: boolean;
+  /**
+   * The video agent's voice helper (`apps/desktop/resources/video/speak.mjs`, packaged as `video/speak.mjs`):
+   * copied into a video export agent's scratch folder (ADR 0052). Unset: the copy in the repository.
+   */
+  videoSpeakHelperPath?: string;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */
   background?: boolean;
   /** Fetch for third-party calls (custom model test, marketplace). Default global fetch. */

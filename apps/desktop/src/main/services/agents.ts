@@ -247,6 +247,8 @@ export class AgentsService {
   linkedDesigns: ((spec: AgentSpec, agentId: string) => Promise<readonly string[]>) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
   releaseFolder: ((path: string) => Promise<void>) | undefined;
+  /** Fill an artifact agent's new scratch folder before its first turn (the video export service, ADR 0052): set by core.ts. */
+  prepareArtifactFolder: ((input: { agentId: string; spec: AgentSpec; path: string }) => Promise<void>) | undefined;
   /** Event appends: a full disk or a locked database queues events (bounded) and tells the user once. */
   private readonly eventWriter: BufferedWriter<{ e: AgentEvent; raw: string | undefined }>;
 
@@ -254,6 +256,7 @@ export class AgentsService {
     this.extensions = o.extensions;
     this.git = o.git;
     this.releaseFolder = undefined;
+    this.prepareArtifactFolder = undefined;
     const storeErrors = new StorageErrorReporter({ notify: (level, message) => o.ctx.emit('notify', { level, message }), log: o.ctx.log });
     // A raw line is the stdout line the event was parsed from, so valid JSON: stored as is. Only a
     // `stderr` event can carry a non-JSON line (the parser turns those into stderr), kept as a string.
@@ -350,6 +353,8 @@ export class AgentsService {
           // An artifact agent edits its artifact over MCP: it gets an empty folder of its own, never a repo.
           const path = this.artifactAgentFolder(agentId);
           await mkdir(path, { recursive: true });
+          // A video export agent's design, screenshots and voice helper, before its first turn (ADR 0052).
+          await this.prepareArtifactFolder?.({ agentId, spec, path }).catch((err: unknown) => o.ctx.log.warn('could not prepare the artifact agent folder', err));
           return { path };
         }
         if (spec.workIn === 'project-folder') {
