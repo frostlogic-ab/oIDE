@@ -548,6 +548,97 @@ describe('ChecksService: queueing and cancelling', () => {
   });
 });
 
+/** Commands that keep running after a cancel until `letGo()`: a run cancelled while it winds down (a gate batch stopping). */
+function slowToStop() {
+  const started: string[] = [];
+  const ends: Array<() => void> = [];
+  const run: RunCommand = (_cwd, command) =>
+    new Promise((resolve) => {
+      started.push(command);
+      ends.push(() => resolve({ exitCode: null, signal: 'SIGTERM' }));
+    });
+  return {
+    run,
+    started,
+    letGo() {
+      for (const end of ends.splice(0)) end();
+    },
+  };
+}
+
+describe('ChecksService: a new run while a cancelled one still winds down', () => {
+  async function winding() {
+    const f = slowToStop();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await vi.waitFor(() => expect(f.started).toEqual(['A']));
+    // A person's message: the run is cancelled, but its command has not ended yet.
+    s.setStatus('running');
+    s.setStatus('ready-for-review');
+    expect(s.svc.isRunning('a1')).toBe(true);
+    return { f, s };
+  }
+
+  it("the gate's run waits for it and starts once it ended; a person's Run checks meanwhile is refused", async () => {
+    const { f, s } = await winding();
+    let started = false;
+    const gate = s.svc.run('a1', 'submit', { rerunFailed: false }).then(() => (started = true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toBe(false);
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'conflict' });
+    f.letGo();
+    await gate;
+    await vi.waitFor(() => expect(f.started).toEqual(['A', 'A']));
+    expect(s.agent.checksRun).toMatchObject({ trigger: 'submit', state: 'running' });
+    f.letGo();
+    await s.svc.idle('a1');
+  });
+
+  it("the gate's run takes the place of a person's Run checks that waits", async () => {
+    const { f, s } = await winding();
+    const manual = s.svc.run('a1', 'manual');
+    const gate = s.svc.run('a1', 'submit', { rerunFailed: false });
+    f.letGo();
+    await expect(manual).rejects.toMatchObject({ code: 'conflict' });
+    await gate;
+    await vi.waitFor(() => expect(f.started).toEqual(['A', 'A']));
+    expect(s.agent.checksRun?.trigger).toBe('submit');
+    f.letGo();
+    await s.svc.idle('a1');
+  });
+
+  it('the run that waited is cancelled in turn: the next submit waits for that one too', async () => {
+    const { f, s } = await winding();
+    const gate = s.svc.run('a1', 'submit', { rerunFailed: false });
+    f.letGo();
+    await gate;
+    await vi.waitFor(() => expect(f.started).toEqual(['A', 'A']));
+    // Cancelled again, and a new submit comes while this one too winds down.
+    s.setStatus('running');
+    s.setStatus('ready-for-review');
+    const again = s.svc.run('a1', 'submit', { rerunFailed: false });
+    f.letGo();
+    await again;
+    await vi.waitFor(() => expect(f.started).toEqual(['A', 'A', 'A']));
+    f.letGo();
+    await s.svc.idle('a1');
+  });
+
+  it('a plain run on submit is not dropped: it waits and runs', async () => {
+    const { f, s } = await winding();
+    s.svc.noteSubmitted('a1');
+    s.svc.noteTurnEnded('a1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.started).toEqual(['A']);
+    f.letGo();
+    await vi.waitFor(() => expect(f.started).toEqual(['A', 'A']));
+    expect(s.agent.checksRun?.trigger).toBe('submit');
+    f.letGo();
+    await s.svc.idle('a1');
+  });
+});
+
 describe('ChecksService: run on submit', () => {
   it('starts once the turn it submitted in has ended', async () => {
     const f = fakeRunner();
