@@ -8,10 +8,14 @@ import {
   type ContextChip,
   defaultBoard,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  MODEL_FAMILIES,
   type OideBridge,
 } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
+import { useSettings } from '../../../stores/settings';
+import { defaultModelFor, familyOf } from '../../Spawn/spawnModel';
+import { defaultLeadSlot } from '../AgentPanel';
 import { PlanDialog } from './PlanDialog';
 
 const now = Date.UTC(2026, 11, 7);
@@ -136,7 +140,7 @@ describe('PlanDialog next to live conversations', () => {
     const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
     fireEvent.click(start);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith('artifacts.planBoard', expect.anything());
   });
 
   it("shows main's busy message when another conversation started in the meantime", async () => {
@@ -231,5 +235,65 @@ describe('PlanDialog Context: several artifacts at once', () => {
     expect(within(dialog).queryByRole('group', { name: 'Add context' })).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ context: files })));
+  });
+});
+
+describe('PlanDialog Model', () => {
+  const planned = AgentSummary.parse({
+    id: 'plan',
+    projectId: 'p1',
+    title: 'Plan: Add SSO',
+    status: 'running',
+    mode: 'auto',
+    model: 'haiku',
+    workIn: 'artifact-folder',
+    artifactId: 'art-b',
+    boardPlan: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  function open() {
+    useSettings.setState({ settings: null });
+    const invoke = vi.fn(async (command: string) => (command === 'artifacts.planBoard' ? planned : command === 'settings.forProject' ? null : []));
+    installFallbackBridge({ invoke, on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
+    render(<PlanDialog meta={meta} board={defaultBoard()} onClose={() => {}} onStarted={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Plan with an agent' });
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+    const row = within(dialog).getByRole('group', { name: 'Planning model' });
+    return { dialog, row, invoke };
+  }
+  const planCall = (invoke: ReturnType<typeof vi.fn>) => invoke.mock.calls.find((c) => c[0] === 'artifacts.planBoard')?.[1] as Record<string, unknown> | undefined;
+
+  it("preselects the project's lead model and effort, offers only Claude Code models, and leaves the call unchanged at the default", async () => {
+    const { dialog, row, invoke } = open();
+    const def = defaultLeadSlot(null);
+    const model = within(row).getByLabelText('Model') as HTMLSelectElement;
+    expect(model.value).toBe(familyOf(def.model));
+    expect([...model.options].map((o) => o.value)).toEqual([...MODEL_FAMILIES]);
+    expect((within(row).getByLabelText('Effort') as HTMLSelectElement).value).toBe(def.effort ?? '');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(planCall(invoke)).toBeTruthy());
+    expect(planCall(invoke)).not.toHaveProperty('model');
+  });
+
+  it('sends a picked model and effort as `model`', async () => {
+    const { dialog, row, invoke } = open();
+    fireEvent.change(within(row).getByLabelText('Model'), { target: { value: 'haiku' } });
+    fireEvent.change(within(row).getByLabelText('Effort'), { target: { value: 'low' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(planCall(invoke)).toBeTruthy());
+    expect(planCall(invoke)).toMatchObject({ id: 'art-b', goal: 'Add SSO', model: { model: defaultModelFor('haiku'), effort: 'low' } });
+  });
+
+  it('picking the default back sends no `model`', async () => {
+    const { dialog, row, invoke } = open();
+    const def = defaultLeadSlot(null);
+    const select = within(row).getByLabelText('Model');
+    fireEvent.change(select, { target: { value: 'haiku' } });
+    fireEvent.change(select, { target: { value: familyOf(def.model) } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(planCall(invoke)).toBeTruthy());
+    expect(planCall(invoke)).not.toHaveProperty('model');
   });
 });

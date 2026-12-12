@@ -11,6 +11,7 @@ import {
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
   countBucket,
+  modelFamilyOf,
   type BoardPlanDesignSince,
   type BoardPlanSource,
   type ContextChip,
@@ -350,6 +351,7 @@ export class ArtifactAgentService {
       covered: input.covered ?? 'none',
       design_changes: countBucket(changedFiles),
       design_since: input.designSinceChoice ?? 'none',
+      model: input.model ? modelFamilyOf(input.model.model) : 'default',
     });
     return agent;
   }

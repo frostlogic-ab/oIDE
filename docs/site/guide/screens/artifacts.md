@@ -171,6 +171,16 @@ but only people with triage rights can label one.
   merging it closes the issue.
 - oIDE never writes to GitHub on its own: no labels, comments or closing.
 
+## Plan with an agent
+
+**Plan with an agent…** in a board's header (also in the board's Agent panel before a conversation starts,
+and a design's **Plan the build…**) asks an agent to read the project and add cards for a goal you give.
+Add files, artifacts or screenshots as context. The **Model** row picks the Claude Code model and effort
+the planning agent runs on: it starts on your project's default, so leave it for the usual run, or pick a
+stronger model for a large feature or a cheaper one for a small change. The choice is for this run only;
+the project's defaults stay as they are. The planning conversation in the Agent panel shows the model it
+runs on. The new cards land in the board's first column that is not the queue or done, and nothing starts until you move them to the queue.
+
 ## Acceptance criteria on board cards
 
 A board card's description is free Markdown. To say how the work will be judged, add a heading

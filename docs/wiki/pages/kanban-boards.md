@@ -274,7 +274,14 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   it (plain text still pastes as text) or dropped on it, or picked with the **Add image** pill at the
   end of the Context row (`useAttachments`, `AttachmentTray` under the Goal, `AttachFileButton` with
   `label`, as the Agent panel does); each is removable from the tray, and the Goal's hint says "Paste a
-  screenshot". It says where the cards land and that
+  screenshot". A **Model:** row after the Context row holds the model and effort selects the planner runs
+  on (the shared `ModelPickers`, Claude Code models only: planning runs on Claude Code), preselected to the
+  project's (or the default) lead slot through `defaultLeadSlot` and the project's preset
+  (`settings.forProject`), as the Agent panel's new-conversation pickers. Only a pick that differs from that
+  slot is sent as `model` (a single-model strategy in main); left alone, main keeps the project's own model
+  strategy, so a multi-model default (a lead and subagents on another model) is unchanged. The same dialog,
+  and so the same pickers, opens from the board header, the Agent panel's empty state and a design's **Plan
+  the build…**. It says where the cards land and that
   nothing reaches the queue or starts until the person moves it there. **Start planning** calls
   `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model?, source? }`
   (`attachments`: `MessageAttachments`, the limits of `artifacts.startAgent`; `source`: where the
