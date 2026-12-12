@@ -1486,6 +1486,18 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people commit the work of an artifact agent on a repo artifact, and how many files go in one commit?',
     props: z.object({ kind: ArtifactKind, files: CountBucket, with_agent: z.boolean() }),
   }),
+  artifact_moved: def({
+    from: 'main',
+    question:
+      'Do people move artifacts between Personal and a project\'s repository after making them, which way, which kinds, and how much history (versions) goes with them?',
+    props: z.object({ to: z.enum(['repo', 'app_data']), kind: ArtifactKind, versions: CountBucket }),
+  }),
+  artifact_move_refused: def({
+    from: 'main',
+    question:
+      'Why are artifact moves refused: a retrieval or an agent still working, already there, no project for the repository, an unknown project, or something else (such as design rules that would break)?',
+    props: z.object({ reason: z.enum(['busy_retrieval', 'busy_agent', 'same_location', 'needs_project', 'unknown_project', 'other']) }),
+  }),
   artifact_design_rules_set: def({
     from: 'main',
     question:

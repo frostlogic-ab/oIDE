@@ -1174,6 +1174,20 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'renamed', version: a.meta.version });
       return a.meta;
     },
+    // As main (handlers/artifacts.ts): repo needs a project, nothing moves while a retrieval or one of its agents works.
+    'artifacts.move': ({ id, location, projectId }) => {
+      if (projectId && !projects.some((p) => p.id === projectId)) fail('not_found', `Unknown project ${projectId}`);
+      const a = getArt(id);
+      const pid = a.meta.projectId ?? projectId;
+      if (location === 'repo' && !pid) fail('invalid_input', 'Repo artifacts need a project: pick the project whose repository it moves into.');
+      if (a.meta.retrieval?.status === 'retrieving') fail('busy', `${a.meta.title} is being retrieved. Move it once the retrieval ends.`);
+      const working = liveConversations(id).find((x) => x.status === 'queued' || x.status === 'starting' || x.status === 'running' || x.status === 'needs-permission');
+      if (working) fail('busy', `${working.title} is still working on this artifact. Move it once its turn ends.`);
+      if (location === a.meta.location) fail('invalid_input', `${a.meta.title} is already ${location === 'repo' ? "in the project's repository" : 'Personal'}.`);
+      a.meta = { ...a.meta, location, ...(pid ? { projectId: pid } : {}), updatedAt: Date.now() };
+      ctx.emit('artifacts.changed', { id, change: 'moved', version: a.meta.version });
+      return a.meta;
+    },
     'artifacts.designRules': ({ id }) => {
       const a = getArt(id);
       const projectDefault = a.meta.kind === 'design' && a.meta.projectId ? projectDesignRules.get(a.meta.projectId) : undefined;

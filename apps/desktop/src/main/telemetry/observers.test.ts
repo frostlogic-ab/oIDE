@@ -644,6 +644,27 @@ describe('archived agents and the PR lifecycle', () => {
     expect(events.every((e) => e.name === 'artifact_import_refused')).toBe(true);
   });
 
+  it('artifact_moved says which way, the kind and a versions bucket, never the id, title, path or project', () => {
+    const { o, events } = make();
+    const meta = { id: 'art-secret', title: 'Secret', kind: 'design', location: 'repo', projectId: 'acme', slug: 'secret', version: 3 };
+    o.command('artifacts.move', { id: 'art-secret', location: 'repo', projectId: 'acme' }, meta);
+    o.command('artifacts.move', { id: 'art-secret', location: 'app-data' }, { ...meta, kind: 'doc', location: 'app-data', version: 0 });
+    o.command('artifacts.move', { id: 'art-secret', location: 'repo' }, { ...meta, kind: 'bogus' });
+    expect(events).toEqual([
+      { name: 'artifact_moved', props: { to: 'repo', kind: 'design', versions: '2-5' } },
+      { name: 'artifact_moved', props: { to: 'app_data', kind: 'doc', versions: '0' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret|Secret|acme/);
+  });
+
+  it('artifact_move_refused gives the reason only', () => {
+    const { o, events } = make();
+    for (const reason of ['busy_retrieval', 'busy_agent', 'same_location', 'needs_project', 'unknown_project', 'C:\\ACME\\secret']) o.commandFailed('artifacts.move', { code: 'invalid_input', reason });
+    o.commandFailed('artifacts.move', { code: 'invalid_input', issues: [{ path: 'location', code: 'invalid_value' }] });
+    expect(events.map((e) => e.props.reason)).toEqual(['busy_retrieval', 'busy_agent', 'same_location', 'needs_project', 'unknown_project', 'other', 'other']);
+    expect(events.every((e) => e.name === 'artifact_move_refused')).toBe(true);
+  });
+
   it('project_added says how a project started, never its path, URL or name', () => {
     const { o, events } = make();
     const project = { id: 'p1', name: 'acme-secret', path: 'C:\\ACME\\acme-secret', trusted: false, createdAt: 1 };

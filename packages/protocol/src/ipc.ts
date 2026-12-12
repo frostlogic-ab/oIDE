@@ -823,6 +823,12 @@ export const Commands = {
   'artifacts.delete': cmd(z.object({ id: Id }), Ok),
   /** New title (the folder slug stays, so links and git history keep working). */
   'artifacts.rename': cmd(z.object({ id: Id, title: z.string().trim().min(1).max(200) }), ArtifactMeta),
+  /**
+   * Move an artifact between Personal (`app-data`) and its project's repository (`repo`); the id,
+   * versions and history stay. `repo` needs a project: the artifact's own, else `projectId`. Refused
+   * with `busy` while a retrieval or one of its agents is working. Sends `artifacts.changed` with `change: 'moved'`.
+   */
+  'artifacts.move': cmd(z.object({ id: Id, location: z.enum(['repo', 'app-data']), projectId: Id.optional() }).strict(), ArtifactMeta),
   /** A design's rules (artifacts.md › Design rules): its own choice, the project's default and what the agent follows. */
   'artifacts.designRules': cmd(z.object({ id: Id }), DesignRulesInfo),
   /**

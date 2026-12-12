@@ -1,19 +1,24 @@
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, startHarness, type Harness } from './harness.js';
+import { previewUrlOf, resolveArtifactRequest } from '../../apps/desktop/src/main/services/artifact-preview.js';
+import { cleanup, makeRepo, startHarness, type Harness } from './harness.js';
 
 /**
  * artifacts.* handlers (apps/desktop/src/main/handlers/artifacts.ts) through the real IPC router:
- * rename, delete, save with `baseVersion` (conflict), and the `artifacts.changed` payloads an open
- * editor relies on ("updated by <agent>").
+ * rename, delete, save with `baseVersion` (conflict), move, and the `artifacts.changed` payloads an
+ * open editor relies on ("updated by <agent>").
  */
 
 const open: Harness[] = [];
+const repos: string[] = [];
 afterEach(async () => {
   while (open.length) {
     const h = open.pop()!;
     await h.close().catch(() => undefined);
     cleanup(h.userData);
   }
+  cleanup(...repos.splice(0));
 });
 
 async function harness(): Promise<Harness> {
@@ -97,6 +102,32 @@ describe('artifacts handlers', () => {
     expect(await h.fails('artifacts.get', { id: art.id })).toBe('not_found');
     expect(h.eventsOf('artifacts.changed').at(-1)).toEqual({ id: art.id, change: 'deleted' });
     expect(await h.fails('artifacts.delete', { id: art.id })).toBe('not_found');
+  });
+
+  it('move: a Personal design into the project repository, whose folder becomes a root; files and previews read the new folder', async () => {
+    const h = await harness();
+    const repo = makeRepo();
+    repos.push(repo);
+    h.allowOpen(repo);
+    const project = (await h.call('projects.open', { path: repo }))!;
+    const art = await h.call('artifacts.create', { title: 'Landing', kind: 'design', content: '<!doctype html><title>one</title>' });
+    await h.call('artifacts.writeFiles', { id: art.id, files: [{ path: 'site.css', encoding: 'utf8', data: 'body{}' }] });
+    expect(await h.fails('artifacts.move', { id: art.id, location: 'repo' })).toBe('invalid_input');
+    expect(await h.fails('artifacts.move', { id: art.id, location: 'repo', projectId: 'missing' })).toBe('not_found');
+
+    const moved = await h.call('artifacts.move', { id: art.id, location: 'repo', projectId: project.id });
+    expect(moved).toMatchObject({ id: art.id, location: 'repo', projectId: project.id, version: 2 });
+    expect(h.eventsOf('artifacts.changed').at(-1)).toEqual({ id: art.id, change: 'moved', version: 2 });
+    const folder = join(repo, '.oide', 'artifacts', moved.slug);
+    expect(h.ctx.roots.assertAllowed(join(folder, 'site.css'))).toBe(realpathSync(join(folder, 'site.css')));
+    expect((await h.call('artifacts.files', { id: art.id })).map((f) => f.path).sort()).toEqual(['index.html', 'site.css']);
+    const css = await resolveArtifactRequest(h.services.artifacts, new URL('site.css', previewUrlOf(moved)).href, undefined, h.services.previewDrafts);
+    expect(css && 'file' in css ? realpathSync(css.file) : '').toBe(realpathSync(join(folder, 'site.css')));
+
+    // Nothing moves while a retrieval writes to it.
+    await h.services.artifacts.setRetrieval(art.id, { status: 'retrieving', trigger: 'update', startedAt: Date.now() });
+    expect(await h.fails('artifacts.move', { id: art.id, location: 'app-data' })).toBe('busy');
+    expect(h.services.artifacts.metaOf(art.id).location).toBe('repo');
   });
 
   it('whiteboard saves must stay an Excalidraw JSON object', async () => {
