@@ -66,7 +66,8 @@ The planner reads the project's **last 20 check outcomes** (batches and runs alo
 estimates the chance p that **one member** fails: with f the share that failed and s their mean size,
 p = 1 - (1 - f)^(1/s). Reading p rather than the batch failure rate keeps the size from oscillating (a smaller batch
 fails less often for the same work), and counting runs alone lets a project that dropped to 1 climb back. With fewer than
-3 outcomes, the cap applies.
+3 outcomes, the cap applies. Only random samples count: a failed batch is one outcome, and the groups and runs alone its
+hunt checks afterwards are not (they were picked because they hold the failure; amended 2026-12-12).
 
 Cost model: a batch of k costs one run; when it fails (probability 1 - (1 - p)^k) every member runs again alone, k more.
 That is the cost without bisection, an upper bound the bisection card can only lower. Expected runs per member:

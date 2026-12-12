@@ -34,7 +34,8 @@ import { baseBranchOf } from './local-landing.js';
  *   Else a `Hunt` finds the member that broke it (gate-batch-hunt.ts): its members go back to ChecksService's queue, `plan` gives out the next group to check (one
  *   slot each) and `waits` holds the others. A group is checked here on its own stacked tree (the same target, the checks
  *   that failed first, not those main fails); one that passes is done, one that gives no answer is tried again later by
- *   the gate (`unanswered`). One member alone is its own ordinary run (`noteRun` says how it ended).
+ *   the gate (`unanswered`). One member alone is its own ordinary run (`noteRun` says how it ended). The planner's
+ *   history counts the failed batch once and nothing its hunt checks: those groups were chosen because they hold the failure.
  *   Nothing reaches a builder from a run with more than one member on its tree.
  * - Members that pass on their own and fail only together: a comment on each one's card, and a mark for their work
  *   (`landsAlone`), so local landing does not check them in a batch. Hunts are in memory: after a restart the gates run
@@ -362,7 +363,13 @@ export class GateBatchService implements GateBatcher {
     }
   }
 
-  noteOutcome(projectId: string, outcome: { size: number; failed: boolean }): void {
+  /**
+   * An outcome for the planner's failure rate. Only random samples count: a failed batch counts once, and what its hunt
+   * checks next (its parts that pass, each member's own run, the culprit's included) is not: those were chosen because
+   * they hold the failure, so counting them would read one culprit as two or more failures.
+   */
+  noteOutcome(projectId: string, outcome: { size: number; failed: boolean; agentId?: string }): void {
+    if (outcome.agentId !== undefined && this.huntOf(outcome.agentId)) return;
     try {
       const next = [...this.history(projectId), { size: Math.max(1, Math.floor(outcome.size)), failed: outcome.failed, at: this.now() }].slice(-RECENT_OUTCOMES);
       this.d.kv.set(HISTORY_KEY(projectId), next);
@@ -531,14 +538,15 @@ export class GateBatchService implements GateBatcher {
         // What main fails was not run again: those members wait for main, like any work main's failure holds.
         if (hunt?.mainFails.length) endAll({ end: 'main-fails' }, shown([...ran, ...hunt.mainRows], hunt.mainFails));
         else endAll({ end: 'passed' }, shown(ran, []));
-        this.noteOutcome(projectId, { size: stacked.length, failed: false });
+        // A part of a failed batch is not a sample of its own: the failed batch was counted (`noteOutcome`).
+        if (!hunt) this.noteOutcome(projectId, { size: stacked.length, failed: false });
         track('passed');
         if (hunt) this.answered(hunt, ids, 'passed');
         return ended();
       }
       if (hunt) {
         if (result.state === 'failed') {
-          // Split again: the members go back to the queue. Not an outcome of its own: the failed batch was counted.
+          // Split again: the members go back to the queue. Not an outcome either.
           for (const r of ran) if (r.answer === 'failing') hunt.checks.set(r.row.id, r.row.name);
           this.answered(hunt, ids, 'failed');
         } else {
