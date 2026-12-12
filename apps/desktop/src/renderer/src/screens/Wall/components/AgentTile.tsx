@@ -16,7 +16,7 @@ import { useShortcutLabel } from '../../../lib/useKeymap';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
-const INTERACTIVE = 'button, a, input, textarea, select, label, [role="button"]';
+const INTERACTIVE = 'button, a, input, textarea, select, label, summary, [role="button"]';
 
 /**
  * One agent on the Wall (Main.dc.html "Tile 1…6"). Subscribes to its own agent only, so an event
