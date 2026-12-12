@@ -564,14 +564,16 @@ describe('Video export agents are on the Wall (ADR 0052)', () => {
     expect(t.queryByRole('link', { name: /View PR/ })).toBeNull();
   });
 
-  it('opening its earlier takes on the tile stays on the Wall (the disclosure is a control, not a click on the tile)', () => {
+  it('opening its earlier takes on the tile stays on the Wall', () => {
     add(videoAgent());
     render(<WallScreen />);
-    const summary = within(tile('a-video')).getByText(/^\d+ earlier takes?$/);
+    const t = within(tile('a-video'));
+    const summary = t.getByText('1 earlier take');
     fireEvent.pointerDown(summary);
     fireEvent.click(summary);
-    expect(useRouter.getState().route.screen).not.toBe('focus');
-    expect(tile('a-video')).toBeTruthy();
+    expect(useRouter.getState().route.screen).toBe('wall');
+    expect((summary.closest('details') as HTMLDetailsElement).open).toBe(true);
+    expect(t.getByRole('list', { name: 'Earlier takes' }).textContent).toContain('Take 1');
   });
 
   it('a reply from the tile reaches the agent as a follow-up turn', async () => {
