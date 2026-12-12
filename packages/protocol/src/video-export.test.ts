@@ -257,6 +257,11 @@ describe('artifacts.exportVideo IPC contract', () => {
     expect(cmd.input.safeParse({ id: '', options: { goal: GOAL } }).success).toBe(false);
   });
 
+  it('takes the project the agent runs under, for a design without one (needs_project)', () => {
+    expect(cmd.input.safeParse({ id: 'art-1', options: { goal: GOAL }, projectId: 'p1' }).success).toBe(true);
+    expect(cmd.input.safeParse({ id: 'art-1', options: { goal: GOAL }, projectId: '' }).success).toBe(false);
+  });
+
   it('answers started with the agent id, or cancelled', () => {
     expect(cmd.output.safeParse({ status: 'started', agentId: 'a1' }).success).toBe(true);
     expect(cmd.output.safeParse({ status: 'cancelled' }).success).toBe(true);

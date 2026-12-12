@@ -34,9 +34,17 @@ function setup() {
   const agents: AgentSummary[] = [];
   const forgotten: string[] = [];
   const previewDrafts = new PreviewDrafts();
+  const videoStarts: unknown[][] = [];
   const s = {
     artifacts,
     previewDrafts,
+    platform: {},
+    videoExport: {
+      start: async (...args: unknown[]) => {
+        videoStarts.push(args);
+        return { status: 'cancelled' };
+      },
+    },
     thumbnails: { forget: async (id: string) => void forgotten.push(id) },
     agents: { list: () => agents },
     projects: {
@@ -54,7 +62,7 @@ function setup() {
   const router = new IpcRouter({ observeFailure: (command, f) => failures.push({ command, ...f }) });
   registerArtifactHandlers(router, s, ctx);
   const call = (command: string, input: unknown) => router.dispatch({ command, input }, invokeMeta);
-  return { db, repo, appData, project, artifacts, agents, previewDrafts, forgotten, roots, emitted, failures, call, repoRoot: join(repo, '.oide', 'artifacts') };
+  return { db, repo, appData, project, artifacts, agents, previewDrafts, forgotten, roots, emitted, failures, call, videoStarts, repoRoot: join(repo, '.oide', 'artifacts') };
 }
 
 const agent = (over: Partial<AgentSummary>): AgentSummary => ({ id: 'agt-1', title: 'Design helper', status: 'ready-for-review', ...over }) as AgentSummary;
@@ -136,5 +144,25 @@ describe('artifacts.move', () => {
     expect(await call('artifacts.move', { id: art.id, location: 'cloud' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(await call('artifacts.move', { id: art.id, location: 'repo', projectId: project.id, path: 'C:\\elsewhere' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(artifacts.metaOf(art.id).location).toBe('app-data');
+  });
+});
+
+describe('artifacts.exportVideo', () => {
+  const options = { goal: 'Show the features', durationSec: 30, voice: null, aspect: '16:9' };
+
+  it('hands the chosen project to the service: a Personal design answers needs_project with it', async () => {
+    const { project, call, videoStarts } = setup();
+    expect(await call('artifacts.exportVideo', { id: 'art-1', options })).toMatchObject({ ok: true, value: { status: 'cancelled' } });
+    expect(await call('artifacts.exportVideo', { id: 'art-1', options, projectId: project.id })).toMatchObject({ ok: true, value: { status: 'cancelled' } });
+    expect(videoStarts).toEqual([
+      ['art-1', options, undefined],
+      ['art-1', options, project.id],
+    ]);
+  });
+
+  it('never takes a path', async () => {
+    const { call, videoStarts } = setup();
+    expect(await call('artifacts.exportVideo', { id: 'art-1', options, path: '/tmp/out' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(videoStarts).toEqual([]);
   });
 });

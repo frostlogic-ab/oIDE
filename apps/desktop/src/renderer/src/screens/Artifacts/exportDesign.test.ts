@@ -147,6 +147,16 @@ describe('video export', () => {
     expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'ag-video' } });
   });
 
+  it('a design without a project answers needs_project (no toast), and sends the project picked for it', async () => {
+    const options = { goal: 'x', durationSec: 30 as const, voice: null, aspect: '16:9' as const };
+    invoke.mockRejectedValueOnce(new Error('[needs_project] Choose the project the video agent runs under.'));
+    expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, options)).toBe('needs_project');
+    expect(toasts()).toEqual([]);
+    invoke.mockResolvedValueOnce({ status: 'started', agentId: 'ag-video' });
+    expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, options, 'p1')).toBe('started');
+    expect(invoke).toHaveBeenLastCalledWith('artifacts.exportVideo', { id: 'a-site', options, projectId: 'p1' });
+  });
+
   it('says nothing when the folder dialog is closed, and why when it fails', async () => {
     invoke.mockResolvedValueOnce({ status: 'cancelled' });
     expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, { goal: 'x', durationSec: 30, voice: null, aspect: '16:9' })).toBe('cancelled');

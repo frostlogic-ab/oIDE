@@ -790,13 +790,14 @@ files, width?, height?, fullPage?, page?, scale? }` (`handlers/artifacts.ts` →
 
 ### Export video… (`services/artifact-video-export.ts`)
 
-The last Export item, desktop only: `artifacts.exportVideo { id, options }` starts a **video export session**, an
+The last Export item, desktop only: `artifacts.exportVideo { id, options, projectId? }` starts a **video export session**, an
 agent on the Wall that makes a Remotion video of the design and hands back numbered takes ([video-export](video-export.md),
 [ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md)). `ArtifactVideoExportService`:
 
 - **`start(id, options, projectId?)`**: the same refusals as Export (`invalid_input` for anything but a design with
   files that is not being retrieved; a strict input, so a `path` key is `invalid_input`), `invalid_input` for a repo
-  design of an untrusted project (SEC-26), `needs_project` when the design's project is not open. In web mode
+  design of an untrusted project (SEC-26), `needs_project` when the design's project is not open and the input gives no open `projectId` (a Personal design:
+  the dialog then asks which project, see [screen-artifacts](screen-artifacts.md)). In web mode
   (`Platform.web`) the handler answers `unavailable`. Then `Platform.pickFolder` ("Choose where to save the video of
   <title>"); a cancel answers `{ status: 'cancelled' }` and spawns nothing. Then it stages, in
   `<userData>/video-export-staging/`: `design/` (every file of the current version, `isSafeArtifactPath` only),
