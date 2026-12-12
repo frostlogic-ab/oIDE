@@ -121,8 +121,10 @@ const TEXT_MAX = ARTIFACT_LIMITS.fileBytes;
 const safeId = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100) || 'agent';
 
 export class ArtifactVideoExportService {
-  /** Starts between the folder dialog and the staging's hand-over: a launch waits for them. */
+  /** Starts between their spawn and the staging's hand-over: a launch waits for them. */
   private readonly inflight = new Set<Promise<unknown>>();
+  /** Starts staging right now (their `pending-*` folders are theirs). */
+  private starting = 0;
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly unsubscribe: Array<() => void> = [];
   private closed = false;
@@ -150,7 +152,7 @@ export class ArtifactVideoExportService {
     const keep = new Set(this.d.agents.list().flatMap((a) => (a.purpose === 'video-export' ? [safeId(a.id)] : [])));
     try {
       for (const name of await readdir(this.d.stagingRoot)) {
-        if (keep.has(name) || (name.startsWith('pending-') && this.inflight.size)) continue;
+        if (keep.has(name) || (name.startsWith('pending-') && this.starting > 0)) continue;
         await rm(join(this.d.stagingRoot, name), RM_OPTS).catch(() => undefined);
       }
     } catch {
@@ -188,12 +190,11 @@ export class ArtifactVideoExportService {
     if (!picked) return { status: 'cancelled' };
     if (!isAbsolute(picked)) throw new IpcError('Choose the folder in the dialog.', 'forbidden_path');
 
-    const run = this.startIn(meta, options, project, resolve(picked));
-    this.inflight.add(run);
+    this.starting++;
     try {
-      return await run;
+      return await this.startIn(meta, options, project, resolve(picked));
     } finally {
-      this.inflight.delete(run);
+      this.starting--;
     }
   }
 
@@ -203,23 +204,33 @@ export class ArtifactVideoExportService {
       const { pages, assets } = await this.stage(meta, options, staging);
       const { mode, strategy } = await this.d.agents.defaults(projectId);
       const title = `Video of ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
-      const [agent] = await this.d.agents.spawn({
-        projectId,
-        title,
-        goal: videoExportBrief({ artifactId: meta.id, title: meta.title, options, pages, assets }),
-        workIn: 'artifact-folder',
-        artifactId: meta.id,
-        purpose: 'video-export',
-        // Never in Bypass (ADR 0052): a project that defaults to it edits the scratch folder automatically instead.
-        mode: mode === 'bypassPermissions' ? 'acceptEdits' : mode,
-        strategy,
-        context: [],
-        techniques: [],
-        extensions: [],
-      });
-      if (!agent) throw new IpcError('The video agent could not be started.', 'internal');
-      // Its launch copies this into the scratch folder (`prepareFolder`), before the first turn.
-      await rename(staging, join(this.d.stagingRoot, safeId(agent.id)));
+      // From the spawn to the staging's hand-over a launch waits (`prepareFolder`): it may make the folder first.
+      let handedOver!: () => void;
+      const window = new Promise<void>((r) => (handedOver = r));
+      this.inflight.add(window);
+      let agent: AgentSummary | undefined;
+      try {
+        [agent] = await this.d.agents.spawn({
+          projectId,
+          title,
+          goal: videoExportBrief({ artifactId: meta.id, title: meta.title, options, pages, assets }),
+          workIn: 'artifact-folder',
+          artifactId: meta.id,
+          purpose: 'video-export',
+          // Never in Bypass (ADR 0052): a project that defaults to it edits the scratch folder automatically instead.
+          mode: mode === 'bypassPermissions' ? 'acceptEdits' : mode,
+          strategy,
+          context: [],
+          techniques: [],
+          extensions: [],
+        });
+        if (!agent) throw new IpcError('The video agent could not be started.', 'internal');
+        // Its launch copies this into the scratch folder (`prepareFolder`), before the first turn.
+        await rename(staging, join(this.d.stagingRoot, safeId(agent.id)));
+      } finally {
+        this.inflight.delete(window);
+        handedOver();
+      }
       this.d.agents.setState(agent.id, {
         artifactId: meta.id,
         artifactTitle: meta.title.slice(0, VIDEO_EXPORT_LIMITS.title),
