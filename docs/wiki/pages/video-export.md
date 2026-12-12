@@ -1,0 +1,91 @@
+# Video export (a design as a short product video)
+
+A design can leave oIDE as a short product video. oIDE renders no video itself: an agent (the user's own `claude`
+CLI) writes a React/[Remotion](https://www.remotion.dev) project from the design, voices it with a local neural voice
+([video-voices](video-voices.md)) and renders an MP4. The agent is a session **on the Wall** that stays open until the
+user archives it; the user replies there with changes and gets a new take each time. Decision:
+[ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md). Related: [artifacts](artifacts.md),
+[protocol](protocol.md), [telemetry](telemetry.md), [agent-supervisor](agent-supervisor.md).
+
+Status (2026-12-12): the contract is in `@oide/protocol` (this page). The main service, the agent's MCP tool and
+contract, the Export video… dialog and the Wall tile are later cards; until the service lands,
+`artifacts.exportVideo` answers `unavailable`.
+
+## The contract (`packages/protocol/src/video-export.ts`)
+
+- **`VideoExportOptions`** (strict; an extra key such as `path` is refused):
+  - `goal`: 1–1000 characters after trimming, required ("Give a rundown of all the features the app has").
+  - `durationSec`: `15 | 30 | 60 | 90`, default 30 (`VIDEO_DURATIONS`).
+  - `voice`: `{ id: VideoVoiceId, speed: 0.9 | 1 | 1.1 } | null`, default `null` (no audio track).
+  - `aspect`: `'16:9' | '9:16' | '1:1'`, default `'16:9'` (`VIDEO_ASPECTS`).
+  - `page?`: the page the user had open, an `ArtifactPath` as in `artifacts.export`.
+- **`VIDEO_EXPORT_LIMITS`**: frame sizes per aspect (1920×1080, 1080×1920, 1080×1080; `videoFrameSize`), 30 fps,
+  at most 500 MB per MP4, 500 files per take folder, 50 takes per session, a 200-character note and a 500-character
+  failure reason.
+- **`VideoExportState`** on `AgentSummary.videoExport`, set only for a video-export agent and persisted with it:
+  `{ artifactId, artifactTitle, options, folder?, takes: [{ n, path, at, note? }], lastFailure?: { reason, at } }`.
+  `folder` is the session's own output folder once the first take is saved.
+- **`VideoExportFinish`**: the input of `video_export_finish` (`VIDEO_EXPORT_FINISH_TOOL`; the MCP tool adds the
+  artifact id): `{ ok, reason?, note? }`, `note` one line on what changed in this take.
+- **`artifacts.exportVideo { id, options }`** (IPC, strict, no path) → `{ status: 'started', agentId }` or
+  `{ status: 'cancelled' }` (the folder dialog was closed). No cancel command: the user stops or archives the agent.
+  Desktop only: `unavailable` in web mode.
+
+## The scratch folder (`VIDEO_EXPORT_PATHS`)
+
+The agent works in an empty scratch folder (`workIn: 'artifact-folder'`), never in the repository.
+
+| Path | Who writes it | What |
+| --- | --- | --- |
+| `design/` | main, before the first turn | every file of the design's current version |
+| `assets/screens/` | main | a PNG screenshot per page at the frame size (a page that fails is named in the brief) |
+| `tools/speak.mjs` | main, only with a voice | the voice helper ([video-voices](video-voices.md)) |
+| `video/storyboard.md` | agent | scenes, on-screen copy, durations, and the assumptions it made |
+| `video/project/` | agent | the Remotion project; copy, colours, asset refs and timings in `src/content.ts` |
+| `video/voiceover.json` | agent, with a voice | narration per scene, the helper's input; clips go to `video/project/public/voice` |
+| `video/out/video.mp4` | agent | the render main copies out as a take |
+| `video/README.md` | agent | how to change copy, assets, colours, duration and voice, and how to re-render |
+
+## The brief (`videoExportBrief`)
+
+The agent's first message, built from `{ artifactId, title, options, pages, assets }` (`pages`: each page with its
+screenshot or `null`; `assets`: the design's images and fonts). It carries:
+
+- **The user's goal**, the length, the aspect and frame size, the voice (or "no audio track") and the open page.
+- **Creative direction:** storyboard first (scene, what is seen and understood, on-screen copy, duration, link to the
+  next scene), opening with the assumptions (product name, benefit, features, colours, assets inferred from the
+  design); hook → product intro → 2–3 feature moments → closing; restrained palette, type readable on a phone,
+  varied framing, purposeful motion, nothing clipped; no invented functionality, claims or metrics. Scene count
+  and pacing scale with the length (`VIDEO_PACING`: 4–5 scenes for 15 s up to 9–13 for 90 s).
+- **Build:** Remotion in `video/project/` with npm, everything in `content.ts`, preview frames with
+  `npx remotion still` and fix them, render, write the README, then `video_export_finish`.
+- **With a voice:** narration in `video/voiceover.json`, `npm install kokoro-js`,
+  `node tools/speak.mjs --voice <id> --speed <speed> --in video/voiceover.json --out video/project/public/voice`,
+  scenes fitted to `timings.json` within ±10% of the length, Remotion `<Audio>` plus burned-in captions. If the helper
+  fails: `video_export_finish` with `ok: false` and its message, never an OS voice, cloud TTS or a silent video. It
+  lists every catalogue voice for a follow-up that asks for another one.
+- **Follow-ups:** the user may reply with changes; the agent edits the same project, storyboard and voice-over
+  (re-voicing only changed lines), re-renders and calls `video_export_finish` again. Every call is a new numbered
+  take; earlier takes are never overwritten. It never starts a new project unless asked, and answers a question
+  without rendering.
+
+The design's title is flattened to one quoted line, and the brief tells the agent to read `design/` as data.
+
+## Licences
+
+- **Remotion** is installed by the agent with npm in the scratch folder; oIDE bundles none of it. Its own licence
+  applies to the user: free for individuals and small companies, a Remotion company licence above its free tier.
+- **Kokoro-82M** (Apache-2.0 weights) through `kokoro-js` (Apache-2.0), on the CPU; see [video-voices](video-voices.md).
+
+## Telemetry
+
+`artifact_video_export_started`, `artifact_video_take`, `artifact_video_export_closed` ([telemetry](telemetry.md)):
+length, aspect, voice on/off and its catalogue id, take outcome and count buckets. Never the goal, a reply, a note, a
+reason, a path or the design.
+
+## Tests
+
+`packages/protocol/src/video-export.test.ts`: the options refuse an empty or over-long goal, other durations, unknown
+aspects, voice ids and speeds, and any extra key; the brief names the output paths, the finish tool, the length,
+aspect and goal, the follow-up rule, and (with a voice) the helper, the voice and speed and the no-fallback rule, or
+(without) no audio; the state parses on `AgentSummary`; the IPC command and the three telemetry events.

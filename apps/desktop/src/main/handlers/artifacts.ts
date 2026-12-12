@@ -325,6 +325,12 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     return { ok: true as const };
   });
 
+  // Export video… (ADR 0052): the contract is in place; the video export service that starts the agent is not
+  // built yet, so the command answers `unavailable` (as it always will in web mode).
+  router.register('artifacts.exportVideo', () => {
+    throw new IpcError('Exporting a design as a video is not available yet.', 'unavailable');
+  });
+
   // ------------------------------------------------------------ multi-file artifacts (ADR 0014)
 
   // A link becomes an artifact at version 0 and an agent (the user's own CLI) retrieves its files.
