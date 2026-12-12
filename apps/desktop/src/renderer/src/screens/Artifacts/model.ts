@@ -14,6 +14,7 @@ import {
   REACT_DESIGN_ENTRY,
   parseBoard,
   classifyDesignLink,
+  isArtifactConversation,
   isSafeArtifactPath,
   DESIGN_LINK_SOURCE_LABELS,
   reactVariantPreviewPath,
@@ -737,7 +738,8 @@ export interface ArtifactAgents {
  * The artifact's conversations (Artifacts › open view › Agent panel; ADR 0017, amendment 2026-12-07: up to
  * `MAX_LIVE_ARTIFACT_CONVERSATIONS` at once). `selectedId` is the panel's pick for this artifact (the UI
  * store's): a live conversation, or `NEW_CONVERSATION`. A pick that is no longer live (ended, deleted)
- * or unknown falls back to the newest; New conversation at the cap does too.
+ * or unknown falls back to the newest; New conversation at the cap does too. A session that only carries the
+ * artifact's id (a video export, `isArtifactConversation` false) is not one of its conversations, as in main.
  */
 export function artifactAgentOf(
   agents: Iterable<AgentSummary>,
@@ -745,7 +747,7 @@ export function artifactAgentOf(
   selectedId?: string,
 ): ArtifactAgents {
   const live: AgentSummary[] = [];
-  for (const a of agents) if (a.artifactId === artifactId && !a.archived) live.push(a);
+  for (const a of agents) if (a.artifactId === artifactId && isArtifactConversation(a) && !a.archived) live.push(a);
   live.sort((a, b) => b.createdAt - a.createdAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
   if (selectedId === NEW_CONVERSATION && live.length < MAX_LIVE_ARTIFACT_CONVERSATIONS)
     return { live, composing: true };
@@ -806,12 +808,12 @@ export function conversationVersions(versions: readonly ArtifactVersion[], agent
 
 /**
  * The artifact's conversations for its History: the live ones at the top, then the archived ones, each
- * newest first (deduplicated by id; a live summary wins, it is the newer).
+ * newest first (deduplicated by id; a live summary wins, it is the newer). Video export sessions are left out.
  */
 export function artifactConversations(live: Iterable<AgentSummary>, archived: Iterable<AgentSummary>, artifactId: string, versions: readonly ArtifactVersion[]): ConversationRow[] {
   const byId = new Map<string, AgentSummary>();
-  for (const a of archived) if (a.artifactId === artifactId && a.archived) byId.set(a.id, a);
-  for (const a of live) if (a.artifactId === artifactId && !a.archived) byId.set(a.id, a);
+  for (const a of archived) if (a.artifactId === artifactId && isArtifactConversation(a) && a.archived) byId.set(a.id, a);
+  for (const a of live) if (a.artifactId === artifactId && isArtifactConversation(a) && !a.archived) byId.set(a.id, a);
   return [...byId.values()]
     .sort(
       (a, b) =>

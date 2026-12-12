@@ -303,6 +303,23 @@ describe('artifact agent', () => {
     });
   });
 
+  it('leaves out a live video export session: it is no conversation tab and takes no room under the cap', () => {
+    const chats = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS - 1 }, (_, i) =>
+      agent(`c${i}`, { createdAt: i }),
+    );
+    const video = agent('video', { createdAt: 99, status: 'running', purpose: 'video-export' });
+    const of = artifactAgentOf([...chats, video], 'art-1', NEW_CONVERSATION);
+    expect(of.live.map((a) => a.id)).not.toContain('video');
+    expect(of.live).toHaveLength(MAX_LIVE_ARTIFACT_CONVERSATIONS - 1);
+    // Room for one more conversation: the composer shows.
+    expect(of.composing).toBe(true);
+    // Never selected, not even when picked or as the newest.
+    expect(artifactAgentOf([...chats, video], 'art-1', 'video').selected?.id).toBe(
+      `c${MAX_LIVE_ARTIFACT_CONVERSATIONS - 2}`,
+    );
+    expect(artifactAgentOf([video], 'art-1')).toEqual({ live: [], composing: false });
+  });
+
   it('keeps the selected conversation while it is live and falls back to the newest otherwise', () => {
     const ended = { at: 1, reason: 'archived-by-user' as const, worktreeRemoved: false };
     const live = [agent('chat', { createdAt: 1 }), agent('plan', { createdAt: 5 })];
@@ -400,6 +417,15 @@ describe('artifact agent', () => {
         [],
       ).map((r) => r.agent.id),
     ).toEqual(['older-live', 'newer-ended']);
+    // A video export session carries the artifact's id but is not one of its conversations.
+    expect(
+      artifactConversations(
+        [agent('chat', { createdAt: 1 }), agent('video', { createdAt: 9, purpose: 'video-export' })],
+        [agent('old-video', { createdAt: 5, purpose: 'video-export', archived: ended })],
+        'art-1',
+        [],
+      ).map((r) => r.agent.id),
+    ).toEqual(['chat']);
   });
 });
 

@@ -104,7 +104,9 @@ denied tools), `supervisor-archive.test.ts` (it waits for a Max running slot; `s
 `packages/protocol/src/agent.test.ts` (`takesRunningSlot`, `isArtifactConversation`, `artifacts.startAgent` refuses
 `purpose`), `packages/store/test/archive.test.ts` (purpose and takes across a restart and archive/unarchive),
 `apps/desktop/src/main/services/agents-purpose.test.ts` and `artifact-agent.test.ts` (not one of the 3 live
-conversations). The Wall: `screens/Wall/Wall.test.tsx` ("Video export agents are on the Wall": a tile, All and
+conversations), and in the renderer `screens/Artifacts/model.test.ts` (`artifactAgentOf` and `artifactConversations`
+leave a live session out: no tab in the design's Agent panel, no room taken under the cap that History › Continue
+checks, no row in History). The Wall: `screens/Wall/Wall.test.tsx` ("Video export agents are on the Wall": a tile, All and
 Needs you counts, J / K / N, the reply reaches the agent, no review buttons, Archive names the folder),
 `logic.test.ts` (`video` body and label), `components/VideoTakes.test.tsx` (latest and earlier takes, Show in folder,
 the failure), `Archive.test.tsx` and `packages/store/test/archive.test.ts` (listed in Wall › Archived, not in the
