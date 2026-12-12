@@ -21,6 +21,7 @@ import { connectKeybindings } from './keybindings';
 import { connectTelemetry } from './telemetry';
 import { connectOpenFiles } from '../screens/Files/filesStore';
 import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
+import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
 
 /**
  * Dev only (Vite HMR). A hot update that re-runs a store module (an edit to it or to anything it
@@ -120,6 +121,8 @@ export function startStores(): () => void {
     useAgents.subscribe((s, prev) => {
       if (s.byId !== prev.byId || s.loaded !== prev.loaded) retireStaleToasts(s.byId, s.loaded);
     }),
+    // A video export agent's takes and failures (exportDesign.ts): Take 2 of <title> saved, Show in folder.
+    connectVideoTakeToasts(),
     registerCoreCommands(),
     connectCommands(),
     connectAppMenu(),

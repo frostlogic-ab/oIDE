@@ -7,10 +7,11 @@ user archives it; the user replies there with changes and gets a new take each t
 [ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md). Related: [artifacts](artifacts.md),
 [protocol](protocol.md), [telemetry](telemetry.md), [agent-supervisor](agent-supervisor.md).
 
-Status (2026-12-12): the contract is in `@oide/protocol` (this page). The agent's role is in place: `AgentSpec.purpose:
-'video-export'`, its contract (`videoExportContract`), its read-only MCP gating and `video_export_finish`
-([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). The main service (which spawns it and
-implements `videoExport.finish`), the Export video… dialog and the Wall tile are later cards; until the service lands,
+Status (2026-12-12): the contract is in `@oide/protocol` (this page). The Export video… dialog, its voice picker
+and the take toasts are in the renderer ([screen-artifacts](screen-artifacts.md)). The agent's role is in place:
+`AgentSpec.purpose: 'video-export'`, its contract (`videoExportContract`), its read-only MCP gating and
+`video_export_finish` ([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). The main service
+(which spawns it and implements `videoExport.finish`) and the Wall tile are later cards; until the service lands,
 `artifacts.exportVideo` answers `unavailable` and `video_export_finish` is not offered.
 
 ## The contract (`packages/protocol/src/video-export.ts`)
