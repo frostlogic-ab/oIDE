@@ -1086,7 +1086,10 @@ Agent panel on the planning agent, and a toast says the cards link the design.
 Picking another board reads it first (`artifacts.get`): until then the select's hint says "Reading the
 board…" and **Start planning**, Ctrl+Enter and Changes since wait (`PlanDialog`'s `boardLoading`), so the
 plan never goes to the board the person moved away from. The goal and context stay as they are and stay
-editable.
+editable. If the picked board can't be read (its file deleted or unreadable), the dialog stays open: the
+select goes back to the board already read (not read again) and shows "Can't read <title>: <reason>. The
+cards go to <board>." under it (`role="alert"`), keeping the goal, context and images. Only a failed first
+read, with no board to plan on, closes the dialog with an error toast.
 
 **Changes since** (`Board/DesignSinceField.tsx`, model in `Board/designSince.ts`): planning a design again,
 the person should not have to remember which version the last build came from. For each design chip in
