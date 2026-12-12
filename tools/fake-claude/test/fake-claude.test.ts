@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +83,80 @@ describe('fake-claude', () => {
     expect(tools.filter((n) => n === 'mcp__oide__submit_for_review')).toHaveLength(2);
     // Review feedback a person sent (no oIDE note) keeps the scenario list.
     expect(lines.filter((l) => l.type === 'result').at(-1)).toMatchObject({ result: expect.stringMatching(/^Hello from fake-claude/) });
+  });
+
+  describe('video export agent (ADR 0052)', () => {
+    /** A stdio MCP server named `oide` that answers every tool call and appends its arguments to `log`. */
+    function oideStub(dir: string, log: string): string {
+      const file = join(dir, 'oide-stub.mjs');
+      writeFileSync(
+        file,
+        [
+          "import { appendFileSync } from 'node:fs';",
+          "import { createInterface } from 'node:readline';",
+          "const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');",
+          "createInterface({ input: process.stdin }).on('line', (l) => {",
+          '  const m = JSON.parse(l);',
+          '  if (m.id === undefined) return;',
+          "  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'oide', version: '0' } } });",
+          "  if (m.method === 'tools/list') return send({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'video_export_finish', inputSchema: { type: 'object' } }] } });",
+          `  appendFileSync(${JSON.stringify(log)}, JSON.stringify(m.params) + '\\n');`,
+          "  send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'Saved take' }] } });",
+          '});',
+        ].join('\n'),
+      );
+      return JSON.stringify({ mcpServers: { oide: { type: 'stdio', command: process.execPath, args: [file] } } });
+    }
+    const contract = 'You are running inside oIDE as the video export agent "Video of Landing" (oIDE agent id a1). The design has the oIDE artifact id "art-1". oIDE copied its files to design/.';
+    const brief = (voice: boolean) =>
+      [
+        'Make a 15-second product video of the design "Landing" (oIDE artifact `art-1`).',
+        '- Length: 15 seconds.',
+        '- Aspect: 9:16, rendered at 1080×1920 pixels, 30 fps, H.264 MP4.',
+        ...(voice ? ['2. Run `npm install kokoro-js` in this folder, then `node tools/speak.mjs --voice af_heart --speed 1.1 --in video/voiceover.json --out video/project/public/voice`.'] : []),
+      ].join('\n');
+    const calls = (log: string) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { name: string; arguments: Record<string, unknown> }) : []);
+
+    it('first turn writes the deliverables and finishes "First cut"; a reply shortens the intro and finishes again', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'fake-video-'));
+      mkdirSync(join(cwd, 'tools'));
+      writeFileSync(join(cwd, 'tools', 'speak.mjs'), '// helper\n');
+      const log = join(cwd, 'calls.jsonl');
+      const { code, lines } = await run([...BASE, '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)], [user(`${brief(true)}
+[fake-scenario:video-export]`), user('Make the intro shorter')], {}, cwd);
+      expect(code).toBe(0);
+      const mp4 = readFileSync(join(cwd, 'video/out/video.mp4'));
+      expect(mp4.subarray(4, 8).toString('latin1')).toBe('ftyp');
+      expect(readFileSync(join(cwd, 'video/project/public/voice/intro.wav')).subarray(0, 4).toString('latin1')).toBe('RIFF');
+      expect(readFileSync(join(cwd, 'video/storyboard.md'), 'utf8')).toContain('af_heart at speed 1.1');
+      expect(readFileSync(join(cwd, 'video/README.md'), 'utf8')).toMatch(/colours/);
+      const content = readFileSync(join(cwd, 'video/project/src/content.ts'), 'utf8');
+      expect(content).toContain('revision: 2,');
+      expect(content).toContain("id: 'intro', seconds: 3,");
+      expect(content).toContain('width: 1080, height: 1920');
+      expect(calls(log).map((c) => c.arguments)).toEqual([
+        { id: 'art-1', ok: true, note: 'First cut' },
+        { id: 'art-1', ok: true, note: 'Shorter intro' },
+      ]);
+      expect(lines.filter((l) => l.type === 'result')[0]).toMatchObject({ result: expect.stringContaining('voice af_heart at speed 1.1') });
+    });
+
+    it('without its voice helper it finishes with ok: false; the failure fixture names the network', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'fake-video-'));
+      const log = join(cwd, 'calls.jsonl');
+      await run([...BASE, '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)], [user(`${brief(true)}
+[fake-scenario:video-export]`)], {}, cwd);
+      expect(calls(log).map((c) => c.arguments)).toEqual([{ id: 'art-1', ok: false, reason: 'tools/speak.mjs is not in my folder, so I cannot make the voice-over.' }]);
+      expect(existsSync(join(cwd, 'video'))).toBe(false);
+
+      const cwd2 = mkdtempSync(join(tmpdir(), 'fake-video-'));
+      const log2 = join(cwd2, 'calls.jsonl');
+      await run([...BASE, '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd2, log2)], [user(`${brief(true)}\n[fake-scenario:video-export-fail]`), user('Try again')], {}, cwd2);
+      expect(calls(log2).map((c) => c.arguments)).toEqual([
+        { id: 'art-1', ok: false, reason: "Couldn't download the voice model: no network." },
+        { id: 'art-1', ok: false, reason: "Couldn't download the voice model: no network." },
+      ]);
+    });
   });
 
   it('starts a stdio MCP server from --mcp-config and calls its tool by the CLI name (mcp-tool)', async () => {

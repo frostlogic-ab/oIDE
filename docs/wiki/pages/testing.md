@@ -317,6 +317,16 @@ run alone (`-g`), since a retry is.
   Marketplace's Installed list shows every built-in (unpackaged builds find them from the repo root).
   Repos live in fixed folders listed in `OIDE_E2E_OPEN_PATHS` (SEC-08 stand-in), and `OIDE_E2E_CONFIRM=accept`
   answers the extra-flags confirmation (SEC-07).
+- `artifact-video-export.spec.ts` (ADR 0052, [video-export](video-export.md)): a React design's More actions ›
+  Export video… with 15 s, 9:16, a voice (one sample played: `HTMLMediaElement.play` is recorded, so a machine
+  with no sound card passes) and Faster; main's folder dialog answers a temp folder. The tile "Video of <title>"
+  is on the Wall and its brief (`agents.goal`) names `--voice af_bella --speed 1.1`; the take 1 toast; `<slug>-video/take-1/`
+  has an `ftyp` MP4, the storyboard, README, `project/src/content.ts` and the voice WAV. A reply from the tile
+  makes `take-2/` with the changed `content.ts` while take 1's files hash the same; the tile shows take 2 with take 1
+  under the disclosure, stays on the Wall after the turn, and Archive (asked first) removes it and leaves both takes.
+  The failure fixture: the reason in a toast and on the tile, no take and nothing in the folder. The agent is
+  fake-claude's `video-export` / `video-export-fail` scenario, named in the goal the test types. A real Remotion render with a Kokoro voice is the
+  manual check in [artifacts › Checking a real render](artifacts.md#checking-a-real-render).
 
 ## agy fixtures (`tools/agy-fixtures`)
 
@@ -397,6 +407,8 @@ exercised end to end.
 | `fix-review` | Write `review-fixed.txt`, Bash `git commit` with the trailer, submit_for_review. Picked automatically for review feedback that carries the gate's note ("[Sent by oIDE] An independent reviewer found problems"), whether it starts "Review feedback on your changes" or, with unmet acceptance criteria, "Acceptance criteria not met"; feedback a person sends follows the list |
 | `capture-evidence` | Calls `mcp__oide__capture_page` for every `http://localhost`, `http://127.0.0.1` or `http://[::1]` URL with a port in the message, then submit_for_review with the captures that worked as `evidence` (caption "The <path> page"); says which were refused ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md), `e2e/evidence.spec.ts`) |
 | `capture-design` | A design's artifact agent: says whether its contract asks for `artifact_capture`, makes the design's `.hero{display:block}` rule two columns with `artifacts_write` `edits`, then calls `mcp__oide__artifact_capture` at width 1280 and 390 and reports each size or refusal ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md) amendment 2026-12-08, `e2e/artifact-capture.spec.ts`: the real hidden window renders the new version, and the Agent panel shows both images) |
+| `video-export` | A video export agent ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md)), for an agent whose contract is `videoExportContract` when its brief (which quotes the user's goal) has `[fake-scenario:video-export]`; it then runs every turn of the session, since a reply carries no tag. Without the tag a video agent's turns are ordinary ones, so `test/integration/artifact-video-export.test.ts` can deliver its own takes. First turn: reads the brief (length, frame size, `--voice <id> --speed <s>`), checks `tools/speak.mjs` is in its folder when there is a voice (`Glob`; never runs it: `ok: false` when it is missing), writes `video/storyboard.md`, `video/README.md`, `video/project/src/content.ts`, a 0.2 s 24 kHz WAV in `video/project/public/voice/` and `fixtures/video-sample.mp4` (a real 1.6 KB H.264 MP4, made once with `make-video-sample.mjs` in Electron) as `video/out/video.mp4`, then `video_export_finish { ok: true, note: 'First cut' }`. Later turns (`content.ts` is there, so after a restart too): the intro one second shorter and the revision up in `content.ts`, the "render" again, `video_export_finish { ok: true, note: 'Shorter intro' }` (`e2e/artifact-video-export.spec.ts`) |
+| `video-export-fail` | The same agent (`[fake-scenario:video-export-fail]` in its brief) when it cannot voice the video: `video_export_finish { ok: false, reason: "Couldn't download the voice model: no network." }` on every turn |
 | `reviewer-until-fixed` | a reviewer (`[fake-reviewer:reviewer-until-fixed]`): `review_diff`, then `submit_verdict` fail with a blocker until `review-fixed.txt` is in its worktree, pass after |
 | `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met) |
 | any + `/compact` | compacting status, `compact_boundary`, local-command stdout, result `local_command:"compact"` |
