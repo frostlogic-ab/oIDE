@@ -110,7 +110,9 @@ extension names. Events carry the current screen as their `url`.
 
 ## Event catalogue
 
-The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts`; Settings › Privacy
+The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry/catalogue.ts`, which spreads the
+section files in `packages/protocol/src/telemetry/events/` (`app`, `agents`, `source-control`, `files`,
+`artifacts`, `design`, `boards`, `autopilot`, `workspace`); Settings › Privacy
 › See what's sent lists it in the app. Values in brackets are the only ones allowed.
 
 | Event | From | Properties | Product question |
@@ -330,9 +332,13 @@ agent count).
 
 ## Adding an event
 
-1. Add it to `TELEMETRY_EVENTS` with `from`, the product question and a strict `props` schema
-   (enums, booleans, bounded numbers, buckets; never a free string). The catalogue test refuses
-   properties that accept free text.
+1. Add it to the section file for the feature it measures under `packages/protocol/src/telemetry/events/`
+   (for example `source-control.ts` for landing and pull requests), with `def(...)`, `from`, the product
+   question and a strict `props` schema (enums, booleans, bounded numbers, buckets; never a free string).
+   Shared buckets live in `telemetry/buckets.ts`, shared enums in `telemetry/values.ts`. The catalogue
+   test refuses properties that accept free text and a name declared in two sections. For a new
+   section, create `events/<section>.ts` exporting `<SECTION>_EVENTS = { ... } as const`, then add it to
+   `TELEMETRY_EVENT_SECTIONS` and spread it into `TELEMETRY_EVENTS` in `telemetry/catalogue.ts`.
 2. Emit it: in main from `telemetry/observers.ts` (IPC commands, agent events, emitted events) or
    `telemetry.track(...)`; in the renderer only for `from: 'renderer'` events, over `telemetry.track`.
 3. Add it to the table above (a test checks every catalogue event is listed here).
@@ -362,7 +368,8 @@ install id. It is disclosed in `PRIVACY.md` and `docs/site/guide/privacy.md`.
 
 ## Testing
 
-Unit: `packages/protocol/src/telemetry.test.ts` (catalogue, buckets, endpoint, settings migration),
+Unit: `packages/protocol/src/telemetry.test.ts` (catalogue, each event name in one section only, buckets,
+endpoint, settings migration),
 `packages/store/test/settings-privacy.test.ts`, `apps/desktop/src/main/telemetry/*.test.ts` (consent
 gating, scrubbing, payloads, batching and backoff with a fake transport, observers),
 `components/TelemetryConsent.test.tsx`. E2E: `apps/desktop/e2e/telemetry.spec.ts` with

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary } from './agent.js';
 import { Commands } from './ipc.js';
-import { TELEMETRY_EVENTS, validateTelemetryEvent } from './telemetry.js';
+import { TELEMETRY_EVENTS, validateTelemetryEvent } from './telemetry/index.js';
 import {
   VIDEO_DURATIONS,
   VIDEO_EXPORT_FINISH_TOOL,

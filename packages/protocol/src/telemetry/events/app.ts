@@ -1,0 +1,107 @@
+import { z } from 'zod';
+import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from '../../updates.js';
+import { WindowOpenTrigger } from '../../windows.js';
+import { AppMenuItem } from '../../menu.js';
+import { CountBucket, MemoryBucket, ShellPathOutcome, CliVersionBucket, AppVersion, AppVersionValue } from '../buckets.js';
+import { TELEMETRY_SETTING_KEYS, MarketplaceExtensionId, CliEventType } from '../values.js';
+import { Ms, SmallCount, def } from '../define.js';
+
+/** App lifecycle, updates, windows, menus, settings, extensions and performance. */
+export const APP_EVENTS = {
+  app_started: def({
+    from: 'main',
+    question:
+      'Which oIDE versions are people running, how fast does it start, on which CLI versions, and how big are real workspaces? Does oIDE find the CLI and the tools on the shell PATH by itself, or do people have to set the CLI path?',
+    props: z.object({
+      app_version: AppVersionValue,
+      cold_start_ms: Ms,
+      cli_found: z.boolean(),
+      cli_version: CliVersionBucket,
+      /** A CLI path is set in Settings › Claude Code (instead of finding `claude` by itself). */
+      cli_path_set: z.boolean(),
+      shell_path: ShellPathOutcome,
+      /** Startup used the PATH saved at an earlier start (the shell had not answered in time, or failed). */
+      shell_path_saved: z.boolean(),
+      /** The Antigravity CLI (`agy`) was found, and its version (ADR 0030). */
+      agy_found: z.boolean().optional(),
+      agy_version: CliVersionBucket.optional(),
+      /** The Codex CLI (`codex`) was found, and its version (ADR 0040). */
+      codex_found: z.boolean().optional(),
+      codex_version: CliVersionBucket.optional(),
+      projects: CountBucket,
+      agents: CountBucket,
+    }),
+  }),
+  update_installed: def({
+    from: 'main',
+    question: 'Do people move to new versions, and from which ones?',
+    props: z.object({ from_version: AppVersion, to_version: AppVersion }),
+  }),
+  update_install_started: def({
+    from: 'main',
+    question: 'How do people apply updates: from the header Update button, from Settings, or by quitting oIDE?',
+    props: z.object({ trigger: UpdateInstallTrigger, channel: UpdateChannel }),
+  }),
+  whats_new_closed: def({
+    from: 'main',
+    question:
+      "After an update, do people read What's new: do they close it at once, close it with Got it, or open the full changelog, and how many versions did it cover?",
+    props: z.object({ via: WhatsNewClose, releases: CountBucket }),
+  }),
+  window_opened: def({
+    from: 'main',
+    question: 'Do people work in more than one oIDE window, how do they open the extra windows, and how many do they keep open?',
+    props: z.object({ trigger: WindowOpenTrigger, windows: CountBucket }),
+  }),
+  update_checked: def({
+    from: 'main',
+    question:
+      'Does auto-update work in the field: do checks find releases, and when they fail, is it a missing release, a missing update file or something else?',
+    props: z.object({
+      outcome: z.enum(['available', 'not_available', 'no_release', 'feed_missing', 'error']),
+      channel: UpdateChannel,
+    }),
+  }),
+  telemetry_opt_in: def({
+    from: 'main',
+    question:
+      'Where do people opt in (the first-run prompt or Settings)? Sent only on opt-in, never on opt-out.',
+    props: z.object({ source: z.enum(['prompt', 'settings']), errors: z.boolean() }),
+  }),
+  extension_installed: def({
+    from: 'main',
+    question:
+      'Which marketplace extensions do people install? (Official index only; custom and local extensions are never named.)',
+    props: z.object({ extension: MarketplaceExtensionId, source: z.enum(['marketplace', 'builtin']) }),
+  }),
+  setting_changed: def({
+    from: 'main',
+    question: 'Which settings do people change? (The key only, never the value.)',
+    props: z.object({ key: z.enum(TELEMETRY_SETTING_KEYS) }),
+  }),
+  cli_unknown_event: def({
+    from: 'main',
+    question: 'Which CLI stream-json events does oIDE not understand yet (protocol drift)?',
+    props: z.object({ event_type: CliEventType, count: z.number().int().min(1).max(1_000_000) }),
+  }),
+  app_menu_used: def({
+    from: 'main',
+    question: 'Which macOS menu bar items do people use, and which are never opened?',
+    props: z.object({ item: AppMenuItem }),
+  }),
+  perf_summary: def({
+    from: 'renderer',
+    question:
+      'Is the UI fast: IPC round trips, long tasks, memory, and Wall render time at a given number of agents?',
+    props: z.object({
+      window_min: z.number().int().min(1).max(1440),
+      ipc_samples: SmallCount,
+      ipc_p50_ms: Ms.optional(),
+      ipc_p95_ms: Ms.optional(),
+      long_tasks: SmallCount,
+      memory: MemoryBucket.optional(),
+      wall_render_ms: Ms.optional(),
+      wall_agents: CountBucket.optional(),
+    }),
+  }),
+} as const;

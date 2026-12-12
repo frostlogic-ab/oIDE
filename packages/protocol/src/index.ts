@@ -30,7 +30,7 @@ export * from './lsp.js';
 export * from './dependencies.js';
 export * from './windows.js';
 export * from './menu.js';
-export * from './telemetry.js';
+export * from './telemetry/index.js';
 export * from './usage.js';
 export * from './web.js';
 export * from './ipc.js';
