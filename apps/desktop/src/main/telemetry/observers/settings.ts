@@ -1,0 +1,46 @@
+import { countBucket, MarketplaceExtensionId, settingKeysOf, type InstalledExtension } from '@oide/protocol';
+import type { ObserverSection } from './state.js';
+
+/** Settings and extensions: allow-listed setting keys, the account pool, official extension ids. Never values. */
+
+export const settings: ObserverSection = {
+  name: 'settings',
+  commands: {
+    'settings.update': (ctx, { input, output }) => {
+      const { lastSetting } = ctx.state;
+      for (const key of settingKeysOf((input as { patch?: unknown }).patch)) {
+        const last = lastSetting.get(key) ?? -Infinity;
+        if (ctx.now() - last < (ctx.options.settingGapMs ?? 10_000)) continue;
+        lastSetting.set(key, ctx.now());
+        ctx.emit('setting_changed', { key });
+      }
+      // The account pool or its strategy saved (autopilot.md › Account pool): the strategy and how many members, never which.
+      const ap = ((input as { patch?: { agents?: { autopilot?: { pool?: unknown; pick?: unknown } } } }).patch?.agents?.autopilot ?? {}) as { pool?: unknown; pick?: unknown };
+      const saved = (output as { agents?: { autopilot?: { pool?: unknown[]; pick?: string } } } | undefined)?.agents?.autopilot;
+      if ((ap.pool !== undefined || ap.pick !== undefined) && (saved?.pick === 'spawn_default' || saved?.pick === 'round_robin' || saved?.pick === 'least_usage')) {
+        ctx.emit('pool_saved', { pick: saved.pick, size: countBucket(Array.isArray(saved.pool) ? saved.pool.length : 0) });
+      }
+    },
+    'extensions.install': (ctx, { output }) => {
+      // Official marketplace ids only: never a folder, git or custom-index extension's name.
+      const ext = output as InstalledExtension;
+      if (
+        (ext.source === 'marketplace' || ext.source === 'builtin') &&
+        ctx.options.officialIndex() &&
+        MarketplaceExtensionId.safeParse(ext.name).success
+      ) {
+        ctx.emit('extension_installed', { extension: ext.name, source: ext.source });
+      }
+    },
+  },
+  emitted: {
+    'extensions.hostState': (ctx, payload) => {
+      // The extension's name is never sent (it may be a local or custom one).
+      if ((payload as { state?: string }).state === 'failed')
+        ctx.error(
+          { name: 'ExtensionHostFailed', message: 'extension host failed', stack: '' },
+          { source: 'extension-host', process: 'extension-host', handled: true },
+        );
+    },
+  },
+};

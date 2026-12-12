@@ -661,7 +661,7 @@ the picker's order), a Codex member, Max running 5 shared by two Claude Code acc
 The Accounts station's states in `readiness.test.ts`; the inline picker in `Board.test.tsx` (two accounts and
 Least usage save the pool, the last member can't be unchecked, a removed account reads Missing and Use Spawn's
 default clears it) and in `Settings.test.tsx` (the same picker, a change from elsewhere showing at once, a pool
-reduced to one showing its saved strategy); `pool_saved` in `observers.test.ts`.
+reduced to one showing its saved strategy); `pool_saved` in `telemetry/observers/settings.test.ts`.
 Fix main on its own: the `Fix main on its own` cases in `autopilot.test.ts` (one card at the top of the queue, started
 past the hold while the others wait, past the daily cap and review limit but not Pause, an edited or forged card,
 the setting off, a failing fixer and no second one, landing and the next card, waiting for a person, main passing
