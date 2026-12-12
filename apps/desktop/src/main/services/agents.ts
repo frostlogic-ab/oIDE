@@ -147,12 +147,13 @@ export interface AgentsServiceOptions {
  * lives in its artifact's Agent panel, not on the Wall (ADR 0017, amendment 2026-12-07): that window
  * opens the artifact (`artifacts.openRequested`) with the prompt or the turn in its panel.
  */
-export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | 'emit' | 'emitActive'>, s: Pick<AgentSummary, 'id' | 'artifactId'>): void {
+export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | 'emit' | 'emitActive'>, s: Pick<AgentSummary, 'id' | 'artifactId' | 'purpose'>): void {
   const w = ctx.getWindow();
   if (!w || w.isDestroyed()) return;
   if (w.isMinimized()) w.restore();
   w.focus();
-  if (s.artifactId) (ctx.emitActive ?? ctx.emit)('artifacts.openRequested', { id: s.artifactId, agentId: s.id });
+  // A video export session (ADR 0052) is a Wall session: the window comes forward, nothing opens its design.
+  if (s.artifactId && isArtifactConversation(s)) (ctx.emitActive ?? ctx.emit)('artifacts.openRequested', { id: s.artifactId, agentId: s.id });
 }
 
 /**

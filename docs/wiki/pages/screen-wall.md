@@ -15,6 +15,18 @@ needs-you prompts reach the person through the rail's Artifacts item, a desktop 
 2026-12-07). Agents an artifact agent *starts* (`agents_start` from a board, Autopilot, fixers) work in worktrees and
 are on the Wall like any agent.
 
+**The exception: video export sessions** ([video-export](video-export.md), [ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md)).
+An agent with `purpose: 'video-export'` carries its design's `artifactId` but is a Wall session: `onWall` is
+`!isArtifactConversation(a)`, so it has a tile, counts under All, Needs you (while it asks) and the other filters,
+is in the Projects sidebar, J / K / N and Focus's agent list, and its toasts and desktop notifications open Focus,
+not the design (`conversationArtifact` in `stores/agents.ts`, `showAgentFromNotification`). Its tile's place label
+is **video** (`branchLabel`). It never shows Review diff, Open PR, Push or Commit (`ReviewActions.tsx` skips it;
+Review and Source Control leave out every agent with an `artifactId`). It stays on the Wall after every turn and
+across restarts until the user archives it; **Archive** asks first ("Archive *title*?", "Your takes stay in
+*folder*.", `useArchiveAgent` in `VideoTakes.tsx`, also Focus's Archive). The Archived view lists it (main's
+`agents.listArchived` keeps `spec.purpose = 'video-export'` rows with `artifactAgents: false` and leaves them out of
+the design's History), and Unarchive resumes it like any agent, so `video_export_finish` works again.
+
 ## Layout
 
 | Part | What it shows | Source |
@@ -42,6 +54,7 @@ The 92px body depends on `tileBodyKind(agent)`:
 | question | `lastMessage` | inline reply box → `agents.send` text; paste a screenshot, drop files, the paperclip (Attach file) or the pencil ([Sketch](screen-artifacts.md#sketch)) to add attachments, shown as one compact chip row above the input (see [screen-focus](screen-focus.md#attachments)) |
 | review | `review.summary`, the checks oIDE ran (in a [landing batch](verification.md#landing-batches) "Landing: being checked with main and 2 others" instead; in a [gate batch](verification.md#gate-batches) the checks step reads "Checks: together with 3 others", "Checks: waiting up to 2 min for more submissions" or "Checks: finding which change failed") + diff stat | Review diff (→ Review) · Open PR (`git.openPr` then `shell.openExternal`; hidden when `git.prAvailable` says no) · with an open/draft PR: View PR #n + Push (`git.pushToPr`: follow-up commits and leftover files go to that PR; shown only when the worktree has some; see [Review](screen-review.md)). The buttons live in `components/ReviewActions.tsx`, shared with the suggestions above the Focus composer ([screen-focus](screen-focus.md)) |
 | artifact-review | Never on a tile: an artifact agent is not on the Wall. Focus's suggested actions still use the kind (Open artifact, Commit) | none |
+| video | A video export session between turns (has a question, ready for review, stopped, paused or done) with at least one take or a `lastFailure` (`VideoTakes.tsx`, also above the Focus composer): the design's title (Open artifact), length · aspect · voice ("30 s · 16:9 · Heart voice"), the latest take "Take 3 · 2 min ago · *note*" with **Show in folder** (`artifacts.revealExport` with that take's folder), a disclosure "N earlier takes" listing each with Show in folder, and the last failure's reason in red when the last attempt failed (a failure after the newest take). Without a take yet, its turn ends in the question body instead | the reply box (placeholder "Ask for changes to the video…"; a reply is a follow-up turn that makes the next take) · Archive (asks first) · Resume when paused · Open |
 | queued | "Waiting for a free slot", max running from Settings ("on this computer, across every account" once there is a second account: one limit for the whole computer, ADR 0024 amendment 2026-12-10); it starts when any other agent finishes | Open |
 | rate-limited | reset time; "oIDE does not retry on its own" | "Resets 4:00 PM" · Resume (manual only) · Open |
 | error | "The claude process exited with code N" + last error line | Resume (`agents.resume`, respawns with `--resume`) · Open |

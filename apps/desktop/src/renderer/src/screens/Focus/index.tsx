@@ -14,7 +14,7 @@ import { Button, EmptyState, contextFraction } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useKeymapScope, useShortcutLabel } from '../../lib/useKeymap';
 import { INTERRUPTED_PERMISSION_NOTE, nextNeedsYou, stepAgent, useAgent, useAgentsInScope } from '../../stores/agents';
-import { archiveAgent, deleteAgentPermanently, unarchiveAgent, useArchive } from '../../stores/archive';
+import { deleteAgentPermanently, unarchiveAgent, useArchive } from '../../stores/archive';
 import { useCli } from '../../stores/cli';
 import { projectName as nameOf, useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
@@ -34,6 +34,8 @@ import type { RowContext, ViewRow } from './components/rows';
 import { LeadHeader, SubagentHeader } from './components/SessionHeader';
 import { Streaming } from './components/Streaming';
 import { SuggestedActions } from './components/SuggestedActions';
+import { isVideoExport, VIDEO_REPLY_PLACEHOLDER } from '../Wall/logic';
+import { useArchiveAgent } from '../Wall/components/VideoTakes';
 import { Transcript } from './components/Transcript';
 import { DEFAULT_SLASH_COMMANDS, modeChoices, nextMode, sortAgentList, type ModeChoice } from './model/focus';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from './model/history';
@@ -197,6 +199,8 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
   const now = useNow();
   const [tab, setTab] = useState<InspectorTab>(agent.subagents.length ? 'subs' : 'plan');
   const [compactOpen, setCompactOpen] = useState(false);
+  // A video export session asks before it closes and says where its takes stay (ADR 0052).
+  const { archive: archiveVideoOrAgent, dialog: archiveDialog } = useArchiveAgent(agent);
   const [stopRequested, setStopRequested] = useState<ReadonlySet<string>>(new Set());
 
   const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
@@ -269,7 +273,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
   const readOnly = Boolean(agent.archived);
   const pendingSub = pending?.subagentId ? subs[pending.subagentId] : undefined;
   const queued = agent.status === 'queued';
-  const placeholder = sub ? `Message the lead agent about ${sub.name}` : 'Steer this agent, or type / for commands';
+  const placeholder = sub ? `Message the lead agent about ${sub.name}` : isVideoExport(agent) ? VIDEO_REPLY_PLACEHOLDER : 'Steer this agent, or type / for commands';
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
 
   return (
@@ -305,7 +309,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
             onPause={() => act('agents.pause')}
             onResume={() => act('agents.resume')}
             onStop={() => act('agents.stop')}
-            onArchive={() => void archiveAgent(agent.id, agent.title)}
+            onArchive={() => void archiveVideoOrAgent()}
             onUnarchive={() => void unarchiveAgent(agent.id, agent.title)}
             onDelete={() => void deleteAgentPermanently(agent.id).then((ok) => ok && onBack())}
             onRename={(title) => void renameAgent(agent, title)}
@@ -385,6 +389,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
         onOpenSubagent={(id) => onSelectSub(id)}
         onStopSubagent={stopSub}
       />
+      {archiveDialog}
       <CompactDialog open={compactOpen} agentName={agent.title} used={used} warnAt={warnAt} dangerAt={dangerAt} onCancel={() => setCompactOpen(false)} onConfirm={doCompact} />
     </>
   );

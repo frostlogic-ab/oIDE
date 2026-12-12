@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
-import { NEEDS_YOU, isOverBudget, needsPerson, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
+import { NEEDS_YOU, isArtifactConversation, isOverBudget, needsPerson, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 
 /**
@@ -178,9 +178,16 @@ export const useAgents = create<AgentsState>()((set, get) => ({
  * belongs to its artifact, not the Wall (ADR 0017, amendment 2026-12-07). The Wall, its counts and
  * filters, J / K / N and Focus's agent list are work that lands in a repository. Agents an artifact
  * agent starts (`agents_start`) work in their own worktrees, carry no `artifactId` and stay on the Wall.
+ * A video export session (`purpose: 'video-export'`, ADR 0052) is the exception: it carries its design's
+ * `artifactId` but is a Wall session, replied to for every new take until the user archives it.
  */
-export function onWall(a: Pick<AgentSummary, 'artifactId'>): boolean {
-  return !a.artifactId;
+export function onWall(a: Pick<AgentSummary, 'artifactId' | 'purpose'>): boolean {
+  return !isArtifactConversation(a);
+}
+
+/** The artifact whose Agent panel shows this agent, or undefined for a Wall agent (`onWall`). */
+export function conversationArtifact(a: Pick<AgentSummary, 'artifactId' | 'purpose'> | undefined): string | undefined {
+  return a && isArtifactConversation(a) ? a.artifactId : undefined;
 }
 
 /**
@@ -200,8 +207,8 @@ export function agentsInScope(byId: Record<string, AgentSummary>, order: string[
 export type ArtifactAgentMark = 'needs-you' | 'working';
 
 /** Waits for a permission or an answer: the Artifacts rail item and list mark it "Agent needs you". */
-export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'archived' | 'status'>): boolean {
-  return !!a.artifactId && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question');
+export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'purpose' | 'archived' | 'status'>): boolean {
+  return isArtifactConversation(a) && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question');
 }
 
 /**
@@ -211,7 +218,7 @@ export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'archive
 export function artifactAgentMarks(agents: Iterable<AgentSummary>): Map<string, ArtifactAgentMark> {
   const out = new Map<string, ArtifactAgentMark>();
   for (const a of agents) {
-    if (!a.artifactId || a.archived) continue;
+    if (!a.artifactId || !isArtifactConversation(a) || a.archived) continue;
     if (artifactAgentWaits(a)) out.set(a.artifactId, 'needs-you');
     else if ((a.status === 'queued' || a.status === 'starting' || a.status === 'running') && !out.has(a.artifactId)) out.set(a.artifactId, 'working');
   }

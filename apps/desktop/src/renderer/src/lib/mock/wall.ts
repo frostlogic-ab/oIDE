@@ -217,6 +217,57 @@ export function seedLiveArtifactConversations(search: string, now = Date.now()):
   ];
 }
 
+/**
+ * `?video=demo` (dev screenshots of video export sessions on the Wall, ADR 0052): one session of the oIDE site design
+ * with two takes, waiting for the user's reply, and one whose last attempt failed.
+ */
+export function seedVideoSessions(search: string, now = Date.now()): AgentSummary[] {
+  if (new URLSearchParams(search).get('video') !== 'demo') return [];
+  const base = { projectId: 'docs-site', mode: 'auto', model: 'claude-opus-5-5', workIn: 'artifact-folder', artifactId: 'art-site', purpose: 'video-export', contextUsed: 64_000, contextWindow: 200_000 } as const;
+  const options = { goal: 'Give a rundown of the site', durationSec: 30, voice: { id: 'af_heart', speed: 1 }, aspect: '16:9' } as const;
+  return [
+    AgentSummary.parse({
+      ...base,
+      id: 'video-docs',
+      title: 'Video of oIDE site',
+      status: 'ready-for-review',
+      sessionId: 'sess-video-docs',
+      lastMessage: 'Take 2 is saved: a tighter intro and the search scene moved up.',
+      createdAt: now - 50 * 60_000,
+      updatedAt: now - 2 * 60_000,
+      videoExport: {
+        artifactId: 'art-site',
+        artifactTitle: 'oIDE site',
+        options,
+        picked: '/Users/you/Videos',
+        folder: '/Users/you/Videos/oIDE site video',
+        takes: [
+          { n: 1, path: '/Users/you/Videos/oIDE site video/take-1', at: now - 30 * 60_000, note: 'First cut: hook, search, dark mode, closing' },
+          { n: 2, path: '/Users/you/Videos/oIDE site video/take-2', at: now - 2 * 60_000, note: 'Tighter intro, search scene first' },
+        ],
+      },
+    }),
+    AgentSummary.parse({
+      ...base,
+      id: 'video-docs-portrait',
+      title: 'Video of oIDE site for stories',
+      status: 'has-question',
+      sessionId: 'sess-video-docs-portrait',
+      lastMessage: 'The voice helper failed. Install it, or ask for a video without a voice-over.',
+      createdAt: now - 20 * 60_000,
+      updatedAt: now - 60_000,
+      videoExport: {
+        artifactId: 'art-site',
+        artifactTitle: 'oIDE site',
+        options: { ...options, aspect: '9:16', durationSec: 15, voice: { id: 'bm_george', speed: 1.1 } },
+        picked: '/Users/you/Videos',
+        takes: [],
+        lastFailure: { reason: 'The voice helper failed: npm could not install kokoro-js (no network).', at: now - 60_000 },
+      },
+    }),
+  ];
+}
+
 export function seedProjects(base: Project[], mode: WallMockMode): Project[] {
   return mode === 'no-projects' ? [] : base;
 }

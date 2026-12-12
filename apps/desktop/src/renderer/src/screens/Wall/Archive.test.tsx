@@ -216,3 +216,18 @@ describe('Interrupted, Archive and PR on the Wall', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.list', undefined));
   });
 });
+
+describe('Wall › Archived and video export sessions (ADR 0052)', () => {
+  const base = { ...structuredClone(agents[5]!), status: 'ready-for-review' as const, workIn: 'artifact-folder' as const, artifactId: 'art-site', branch: undefined, worktreePath: undefined };
+  const at = { at: 1_795_000_000_000, reason: 'archived-by-user' as const, worktreeRemoved: false };
+
+  it('lists an archived video session (Unarchive puts it back on the Wall); an artifact conversation stays out', () => {
+    useArchive.setState({ scope: 'all', query: '', items: [], total: 0, byId: {}, count: 0, countScope: 'all' });
+    useArchive.getState().upsert({ ...base, id: 'a-chat', title: 'Edit Site', archived: at });
+    expect(useArchive.getState().items).toEqual([]);
+    expect(useArchive.getState().byId['a-chat']).toBeTruthy();
+    useArchive.getState().upsert({ ...base, id: 'a-video', title: 'Video of Site', purpose: 'video-export', archived: at });
+    expect(useArchive.getState().items.map((a) => a.id)).toEqual(['a-video']);
+    expect(useArchive.getState()).toMatchObject({ total: 1, count: 1 });
+  });
+});

@@ -3,9 +3,9 @@
  * to the PR. Shared by the Wall tile's footer and the suggestions above the Focus composer, so both
  * offer the same buttons under the same conditions.
  */
-import { useEffect, useState, type Ref } from 'react';
+import { useEffect, useState, type ReactNode, type Ref } from 'react';
 import type { AgentSummary } from '@oide/protocol';
-import { Button, LinkButton } from '@oide/ui';
+import { Button, LinkButton, type ButtonVariant } from '@oide/ui';
 import { invokeOr } from '../../../lib/bridge';
 import { navigate } from '../../../stores/router';
 import { CommitArtifactButton, useKnownRepoState } from '../../../components/ArtifactCommit';
@@ -14,8 +14,9 @@ import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceC
 import { openPullRequest, pushToPullRequest } from '../actions';
 import { shownPr, worksInProjectFolder } from '../logic';
 
-/** "Review diff": the agent's changes in the Review screen. */
+/** "Review diff": the agent's changes in the Review screen (none for a video export session, ADR 0052). */
 export function ReviewDiffLink({ agent, ref }: { agent: AgentSummary; ref?: Ref<HTMLAnchorElement> }) {
+  if (agent.purpose === 'video-export') return null;
   return (
     <LinkButton
       ref={ref}
@@ -37,6 +38,8 @@ export function ReviewDiffLink({ agent, ref }: { agent: AgentSummary; ref?: Ref<
  */
 export function PrActions({ agent, showView = true }: { agent: AgentSummary; showView?: boolean }) {
   const pr = shownPr(agent);
+  // A video export session (ADR 0052) has no branch, commits or pull request: its work is takes in a folder.
+  if (agent.purpose === 'video-export') return null;
   return (
     <>
       {/* Project-folder work is already in the checkout: no branch to open a pull request for (Review offers Commit and Push). */}
@@ -46,26 +49,35 @@ export function PrActions({ agent, showView = true }: { agent: AgentSummary; sho
   );
 }
 
-/** "Open artifact": the artifact itself, in the Artifacts Viewer. */
-export function OpenArtifactLink({ artifactId }: { artifactId: string }) {
+/**
+ * "Open artifact": the artifact itself, in the Artifacts Viewer. A video export tile (VideoTakes) passes the
+ * design's title as `children`, a quieter `variant` and an `aria-label`.
+ */
+export function OpenArtifactLink({ artifactId, children = 'Open artifact', variant = 'review', className, 'aria-label': ariaLabel, title }: { artifactId: string; children?: ReactNode; variant?: ButtonVariant; className?: string; 'aria-label'?: string; title?: string }) {
   return (
     <LinkButton
       href={`#artifacts/${artifactId}`}
-      variant="review"
+      variant={variant}
+      className={className}
+      aria-label={ariaLabel}
+      title={title}
       onClick={(e) => {
         e.preventDefault();
         navigate('artifacts', { artifactId, open: true });
       }}
     >
-      Open artifact
+      {children}
     </LinkButton>
   );
 }
 
-/** Commit a repo artifact's uncommitted files (the repo state is kept fresh by whoever shows it). */
+/**
+ * Commit a repo artifact's uncommitted files (the repo state is kept fresh by whoever shows it). Never for a video
+ * export session (ADR 0052): it reads its design and never writes it, so there is nothing of its to commit.
+ */
 export function CommitArtifactAction({ agent }: { agent: AgentSummary }) {
-  const state = useKnownRepoState(agent.artifactId);
-  if (!agent.artifactId) return null;
+  const state = useKnownRepoState(agent.purpose === 'video-export' ? undefined : agent.artifactId);
+  if (!agent.artifactId || agent.purpose === 'video-export') return null;
   return <CommitArtifactButton artifactId={agent.artifactId} agentId={agent.id} title={agent.title} state={state} />;
 }
 

@@ -9,6 +9,7 @@ import {
   accountKeys,
   accountLabel,
   AgentEvent,
+  isArtifactConversation,
   type AccountUsage,
   Commands,
   Events,
@@ -31,7 +32,7 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, wallHandlers, wallMockMode } from './wall';
+import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
 
@@ -48,6 +49,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const wallMode = wallMockMode();
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
   for (const a of seedLiveArtifactConversations(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
+  for (const a of seedVideoSessions(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
   // `?checks=batch` / `?checks=batch-done`: submissions checked together (gateBatch.ts).
   if (typeof location !== 'undefined') applyGateBatchDemo(agents, new URLSearchParams(location.search).get('checks'));
   // `?prfix=held`: a-webhook's PR conflicts with main and it is over its budget, so PR auto-fix could not send it the conflicts (Review).
@@ -354,7 +356,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'agents.listArchived': ({ projectId, artifactId, query, limit = 50, cursor }) => {
       const q = query?.trim().toLowerCase();
       const all = [...archived.values()]
-        .filter((a) => (artifactId ? a.artifactId === artifactId : !a.artifactId) && (!projectId || a.projectId === projectId) && (!q || a.title.toLowerCase().includes(q)))
+        .filter((a) => (artifactId ? a.artifactId === artifactId && isArtifactConversation(a) : !isArtifactConversation(a)) && (!projectId || a.projectId === projectId) && (!q || a.title.toLowerCase().includes(q)))
         .sort((a, b) => b.archived!.at - a.archived!.at || (b.id < a.id ? -1 : 1));
       const start = cursor ? all.findIndex((a) => a.id === cursor.id) + 1 : 0;
       const items = all.slice(start, start + limit);

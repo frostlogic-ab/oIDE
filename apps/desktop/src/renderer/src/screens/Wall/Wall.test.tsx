@@ -36,6 +36,10 @@ vi.mock('../../components/SketchDialog', () => ({
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume') return { ok: true };
+  if (command === 'agents.archive') {
+    const { agentId } = _input as { agentId: string };
+    return { ...useAgents.getState().byId[agentId]!, archived: { at: Date.now(), reason: 'archived-by-user', worktreeRemoved: false } };
+  }
   throw new Error(`[not_implemented] ${command}`);
 });
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
@@ -476,6 +480,119 @@ describe('Artifact agents are not on the Wall (ADR 0017, amendment 2026-12-07)',
     expect(tile('a-started')).toBeTruthy();
     expect(tile('a-art')).toBeNull();
     expect(screen.getByRole('button', { name: `All · ${agents.length + 1}` })).toBeTruthy();
+  });
+});
+
+/** A video export session of the `art-site` design (ADR 0052): it carries the design's id but is a Wall session. */
+function videoAgent(over: Partial<(typeof agents)[number]> = {}) {
+  return artifactAgent({
+    id: 'a-video',
+    title: 'Video of Site',
+    status: 'ready-for-review',
+    purpose: 'video-export',
+    pendingPermission: undefined,
+    lastMessage: 'Take 2 is saved: a tighter intro with the Heart voice.',
+    videoExport: {
+      artifactId: 'art-site',
+      artifactTitle: 'Site',
+      options: { goal: 'Show the sign-up flow', durationSec: 30, voice: { id: 'af_heart', speed: 1 }, aspect: '16:9' },
+      picked: '/videos',
+      folder: '/videos/Site video',
+      takes: [
+        { n: 1, path: '/videos/Site video/take-1', at: Date.now() - 600_000, note: 'First cut' },
+        { n: 2, path: '/videos/Site video/take-2', at: Date.now() - 120_000, note: 'Tighter intro' },
+      ],
+    },
+    ...over,
+  });
+}
+
+describe('Video export agents are on the Wall (ADR 0052)', () => {
+  const add = (...list: Array<ReturnType<typeof artifactAgent>>) =>
+    useAgents.setState((s) => ({ byId: { ...s.byId, ...Object.fromEntries(list.map((a) => [a.id, a])) }, order: [...s.order, ...list.map((a) => a.id)] }));
+
+  it('has a tile labelled video, counted in All; an ordinary artifact agent of the same design still has none', () => {
+    add(videoAgent(), artifactAgent());
+    render(<WallScreen />);
+    expect(tile('a-video')).toBeTruthy();
+    expect(tile('a-art')).toBeNull();
+    expect(within(tile('a-video')).getByText(/· video$/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: `All · ${agents.length + 1}` })).toBeTruthy();
+  });
+
+  it('counts under Needs you while it waits for a permission, and N reaches it', () => {
+    render(<WallScreen />);
+    const needs = Number(/(\d+)$/.exec(screen.getByRole('button', { name: /^Needs you · \d+$/ }).textContent ?? '')![1]);
+    cleanup();
+    const asking = agents.find((a) => a.pendingPermission)!.pendingPermission!;
+    add(videoAgent({ status: 'needs-permission', pendingPermission: { ...asking, agentId: 'a-video' } }));
+    render(<WallScreen />);
+    expect(screen.getByRole('button', { name: `Needs you · ${needs + 1}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Needs you · / }));
+    expect(tile('a-video')).toBeTruthy();
+    const seen = new Set<string>();
+    for (let i = 0; i < needs + 2; i++) {
+      press('n');
+      seen.add(useWall.getState().focusedId!);
+    }
+    expect(seen.has('a-video')).toBe(true);
+  });
+
+  it('J / K reach it', () => {
+    add(videoAgent());
+    render(<WallScreen />);
+    const seen = new Set<string>();
+    for (let i = 0; i < agents.length + 1; i++) {
+      press('j');
+      seen.add(useWall.getState().focusedId!);
+    }
+    expect(seen.has('a-video')).toBe(true);
+    press('k');
+    expect(useWall.getState().focusedId).not.toBe('a-video');
+    press('j');
+    expect(useWall.getState().focusedId).toBe('a-video');
+  });
+
+  it('shows its takes, and no commit, PR or review buttons', () => {
+    add(videoAgent());
+    render(<WallScreen />);
+    const t = within(tile('a-video'));
+    expect(t.getByTestId('video-latest-take').textContent).toMatch(/^Take 2 · 2 min ago · Tighter intro$/);
+    expect(t.getByRole('button', { name: 'Show take 2 in folder' })).toBeTruthy();
+    expect(t.queryByRole('link', { name: 'Review diff' })).toBeNull();
+    expect(t.queryByRole('button', { name: /Open PR|Commit|Push/ })).toBeNull();
+    expect(t.queryByRole('link', { name: /View PR/ })).toBeNull();
+  });
+
+  it('a reply from the tile reaches the agent as a follow-up turn', async () => {
+    add(videoAgent());
+    render(<WallScreen />);
+    const input = within(tile('a-video')).getByLabelText('Reply to Video of Site');
+    expect(input.getAttribute('placeholder')).toBe('Ask for changes to the video…');
+    fireEvent.change(input, { target: { value: 'Use a warmer voice' } });
+    await act(async () => {
+      fireEvent.click(within(tile('a-video')).getByRole('button', { name: 'Send' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('agents.send', { agentId: 'a-video', message: { kind: 'text', text: 'Use a warmer voice' } });
+  });
+
+  it('Archive asks first and names the folder its takes stay in; Cancel keeps it', async () => {
+    add(videoAgent());
+    render(<WallScreen />);
+    fireEvent.click(within(tile('a-video')).getByRole('button', { name: 'Archive Video of Site' }));
+    let dialog = screen.getByRole('dialog', { name: 'Archive Video of Site?' });
+    expect(dialog.textContent).toContain('Your takes stay in /videos/Site video.');
+    expect(invoke).not.toHaveBeenCalledWith('agents.archive', expect.anything());
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    });
+    expect(invoke).not.toHaveBeenCalledWith('agents.archive', expect.anything());
+    fireEvent.click(within(tile('a-video')).getByRole('button', { name: 'Archive Video of Site' }));
+    dialog = screen.getByRole('dialog', { name: 'Archive Video of Site?' });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('agents.archive', { agentId: 'a-video' });
   });
 });
 

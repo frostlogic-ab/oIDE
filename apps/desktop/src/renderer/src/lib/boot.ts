@@ -2,7 +2,7 @@ import { connectAccounts, useAccounts } from '../stores/accounts';
 import { connectAutopilot, useAutopilot } from '../stores/autopilot';
 import { connectLanding, useLanding } from '../stores/landing';
 import { connectSchedules, useSchedules } from '../stores/schedules';
-import { connectAgents, useAgents } from '../stores/agents';
+import { connectAgents, conversationArtifact, useAgents } from '../stores/agents';
 import { connectArchive } from '../stores/archive';
 import { connectCli, useCli } from '../stores/cli';
 import { connectAgy } from '../stores/agy';
@@ -100,17 +100,19 @@ export function startStores(): () => void {
     connectNotifications(
       (agentId) => {
         const a = useAgents.getState().byId[agentId];
+        const artifactId = conversationArtifact(a);
         return promptOnScreen(agentId, {
           route: useRouter.getState().route as ToastView['route'],
           scope: useScope.getState().scope,
           projectId: a?.projectId,
-          ...(a?.artifactId ? { artifactId: a.artifactId } : {}),
+          ...(artifactId ? { artifactId } : {}),
         });
       },
-      (agentId) => artifactReportOnScreen(useAgents.getState().byId[agentId]?.artifactId, { route: useRouter.getState().route as ToastView['route'] }),
-      // An artifact agent is not on the Wall: its toasts open its artifact's Agent panel.
+      (agentId) => artifactReportOnScreen(conversationArtifact(useAgents.getState().byId[agentId]), { route: useRouter.getState().route as ToastView['route'] }),
+      // An artifact agent is not on the Wall: its toasts open its artifact's Agent panel. A video export
+      // session (ADR 0052) is on the Wall: its toasts open Focus like any agent's.
       (agentId) => {
-        const artifactId = useAgents.getState().byId[agentId]?.artifactId;
+        const artifactId = conversationArtifact(useAgents.getState().byId[agentId]);
         return artifactId ? () => openArtifactAgent(artifactId, agentId) : undefined;
       },
     ),

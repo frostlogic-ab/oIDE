@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary, type AgentVerification, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, stoppedForText, subagentSummary, tileBodyKind, tileStatusLabel, worksInProjectFolder } from './logic';
+import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, stoppedForText, subagentSummary, tileBodyKind, tileStatusLabel, VIDEO_REPLY_PLACEHOLDER, worksInProjectFolder, isVideoExport } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -187,6 +187,33 @@ describe('tile helpers', () => {
     expect(branchLabel({})).toBe('project folder');
     // An artifact agent works from a scratch folder on an artifact, never in the project folder.
     expect(branchLabel({ artifactId: 'art-1', workIn: 'artifact-folder' })).toBe('artifact');
+    // A video export session (ADR 0052) also works from a scratch folder, but its tile says what it makes.
+    expect(branchLabel({ artifactId: 'art-1', workIn: 'artifact-folder', purpose: 'video-export' })).toBe('video');
+  });
+  it('a video export session (ADR 0052): the video body between turns once it has a take or a failure, never review actions', () => {
+    const base = AgentSummary.parse({ id: 'v', projectId: 'p', title: 'Video of Site', status: 'ready-for-review', mode: 'auto', model: 'opus', createdAt: 0, updatedAt: 0, workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'video-export' });
+    const state = { artifactId: 'art-1', artifactTitle: 'Site', options: { goal: 'Show it', durationSec: 30 as const, voice: null, aspect: '16:9' as const }, takes: [] };
+    const take = { n: 1, path: '/videos/take-1', at: 10 };
+    expect(isVideoExport(base)).toBe(true);
+    expect(isVideoExport({ purpose: undefined })).toBe(false);
+    // Idle with at least one take, or with a failure: the takes and the reply box.
+    for (const status of ['ready-for-review', 'has-question', 'stopped', 'paused', 'done'] as const) {
+      expect(tileBodyKind({ ...base, status, videoExport: { ...state, takes: [take] } })).toBe('video');
+      expect(tileBodyKind({ ...base, status, videoExport: { ...state, lastFailure: { reason: 'No Chrome', at: 5 } } })).toBe('video');
+    }
+    // No take yet: its turn's report and the reply box, never "artifact-review" (Open artifact, Commit).
+    expect(tileBodyKind({ ...base, videoExport: state })).toBe('question');
+    expect(tileBodyKind(base)).toBe('question');
+    expect(tileBodyKind({ ...base, status: 'has-question' })).toBe('question');
+    // At work, or asking: as any agent.
+    expect(tileBodyKind({ ...base, status: 'running', videoExport: { ...state, takes: [take] } })).toBe('activity');
+    expect(tileBodyKind({ ...base, status: 'queued', videoExport: { ...state, takes: [take] } })).toBe('queued');
+    expect(tileBodyKind({ ...base, status: 'error', videoExport: { ...state, takes: [take] } })).toBe('error');
+    const req = byId['a-bridge']!.pendingPermission!;
+    expect(tileBodyKind({ ...base, status: 'needs-permission', pendingPermission: req, videoExport: { ...state, takes: [take] } })).toBe('permission');
+    // Interrupted by a quit: Resume first, as for any agent.
+    expect(tileBodyKind({ ...base, status: 'stopped', interrupted: { reason: 'restart', at: 1 }, videoExport: { ...state, takes: [take] } })).toBe('interrupted-run');
+    expect(VIDEO_REPLY_PLACEHOLDER).toBe('Ask for changes to the video…');
   });
 });
 
