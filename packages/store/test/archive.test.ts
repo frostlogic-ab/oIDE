@@ -58,6 +58,44 @@ describe('archived agents repository', () => {
     expect(s.agents.list({ archived: false }).map((a) => a.id)).toEqual(['a1']);
   });
 
+  it('keeps a video export session (purpose and its takes) across a restart and an archive/unarchive (ADR 0052)', () => {
+    const file = join(tempDir(), 'oide.db');
+    let s = openStore(file);
+    const p = s.projects.open('/code/oide', { name: 'oide' });
+    const videoSpec = { ...spec(p.id, 'Video of Login'), workIn: 'artifact-folder' as const, artifactId: 'art-1', purpose: 'video-export' as const };
+    const videoExport = {
+      artifactId: 'art-1',
+      artifactTitle: 'Login',
+      options: { goal: 'Show the sign-in flow', durationSec: 30 as const, voice: { id: 'af_heart' as const, speed: 1 as const }, aspect: '9:16' as const },
+      folder: '/videos/Login video',
+      takes: [
+        { n: 1, path: '/videos/Login video/take-1', at: 10, note: 'First cut' },
+        { n: 2, path: '/videos/Login video/take-2', at: 20 },
+      ],
+      lastFailure: { reason: 'Remotion could not find Chrome.', at: 15 },
+    };
+    s.agents.insert({ id: 'v1', projectId: p.id, spec: videoSpec, status: 'stopped' });
+    s.agents.saveSummary(summary('v1', p.id, { status: 'stopped', workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'video-export', videoExport }));
+    s.close();
+
+    // A restart: the row, its spec and its summary come back as they were.
+    s = openStore(file);
+    const back = s.agents.get('v1')!;
+    expect(back.spec).toMatchObject({ purpose: 'video-export', artifactId: 'art-1', workIn: 'artifact-folder' });
+    expect(back.summary).toMatchObject({ purpose: 'video-export', videoExport });
+
+    // Archived, then back on the Wall: still a video export session with its takes.
+    s.agents.saveSummary({ ...back.summary!, archived: { at: 50, reason: 'archived-by-user', worktreeRemoved: false } });
+    expect(s.agents.listArchived().records[0]?.summary).toMatchObject({ purpose: 'video-export', videoExport });
+    const { archived: _gone, ...unarchived } = s.agents.get('v1')!.summary!;
+    s.agents.saveSummary(unarchived);
+    const again = s.agents.get('v1')!;
+    expect(again.archivedAt).toBeUndefined();
+    expect(again.summary).toMatchObject({ purpose: 'video-export', videoExport });
+    expect(again.summary?.videoExport?.takes.map((t) => t.n)).toEqual([1, 2]);
+    s.close();
+  });
+
   it('pages archived agents newest first, filters by project and title, and counts them', () => {
     const { s, p } = setup();
     const q = s.projects.open('/code/other', { name: 'other' });

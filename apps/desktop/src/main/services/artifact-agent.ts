@@ -7,6 +7,7 @@ import {
   type BoardPlanCoveredCard,
   DesignPlanned,
   designPlannedKey,
+  isArtifactConversation,
   type BoardPlanDesignChanges,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
@@ -177,9 +178,12 @@ export function artifactAgentTitle(meta: Pick<ArtifactMeta, 'title'>, firstMessa
   return chars.length > ARTIFACT_AGENT_TITLE_MAX ? `${chars.slice(0, ARTIFACT_AGENT_TITLE_MAX - 1).join('').trimEnd()}…` : line;
 }
 
-/** The live (not archived) conversations of an artifact, newest first. */
+/**
+ * The live (not archived) conversations of an artifact, newest first. A video export session of the design
+ * (ADR 0052) is a Wall session, not one of its conversations: it does not count toward the cap.
+ */
 export function liveArtifactAgents(agents: readonly AgentSummary[], artifactId: string): AgentSummary[] {
-  return agents.filter((a) => a.artifactId === artifactId && !a.archived).sort((a, b) => b.createdAt - a.createdAt);
+  return agents.filter((a) => a.artifactId === artifactId && isArtifactConversation(a) && !a.archived).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /**

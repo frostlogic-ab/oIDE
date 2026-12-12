@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, type ArtifactKind, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, VIDEO_EXPORT_LIMITS, type ArtifactKind, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest, VideoExportBackend } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -1271,6 +1271,161 @@ describe('artifact_capture (ADR 0041, amendment 2026-12-08)', () => {
     expect(summarizeTool('mcp__oide__artifact_capture', {})).toBe('Capture the design');
     expect(summarizeTool('mcp__oide__artifact_capture', { page: 'pricing.html', width: 390 })).toBe('Capture the design: pricing.html at 390px');
     expect(summarizeTool('mcp_oide_artifact_capture', { page: 'index.html' })).toBe('Capture the design: index.html');
+  });
+});
+
+describe('video export agent (ADR 0052)', () => {
+  /** agent-video makes the video of art-1; agent-art is art-1's design agent; agent-ret retrieves; agent-plain is a builder. */
+  const AGENTS = ['agent-video', 'agent-plain', 'agent-art', 'agent-ret'] as const;
+
+  async function setupVideo(opts: { finish?: boolean } = {}) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-video-'));
+    const takes: Array<{ agentId: string; id: string; ok: boolean; reason?: string; note?: string }> = [];
+    const writes: string[] = [];
+    const captures: Array<{ agentId: string; width?: number; height?: number }> = [];
+    const starts: string[] = [];
+    const videoExport: VideoExportBackend = {
+      artifactOf: (agentId) => (agentId === 'agent-video' ? 'art-1' : undefined),
+      ...(opts.finish !== false
+        ? {
+            finish: async (ctx, id, result) => {
+              takes.push({ agentId: ctx.agentId, id, ...result });
+              if (!result.ok) return { saved: false as const };
+              const n = takes.filter((t) => t.ok).length;
+              return { saved: true as const, take: n, path: join('/videos', 'Login design', `take-${n}`) };
+            },
+          }
+        : {}),
+    };
+    const base = memoryArtifacts();
+    const artifacts: ArtifactsBackend = {
+      ...base,
+      write: async (ctx, id, content) => (writes.push(`write:${ctx.agentId}`), base.write(ctx, id, content)),
+      create: async (ctx, input) => (writes.push(`create:${ctx.agentId}`), base.create(ctx, input)),
+      readBoard: async () => {
+        throw new Error('no board here');
+      },
+      updateBoard: async (ctx) => {
+        writes.push(`board:${ctx.agentId}`);
+        throw new Error('not used');
+      },
+      isRetrievalAgent: (id) => id === 'agent-ret',
+      retrievalAddFiles: async () => ({ files: 0, bytes: 0 }),
+      retrievalFinish: async () => ({ status: 'ready', version: 2 }),
+    };
+    const agents: AgentsBackend = {
+      canStart: () => true,
+      check: async (ctx, request) => (starts.push(ctx.agentId), { title: request.title ?? 'x', mode: 'default' }),
+      release: () => undefined,
+      start: async () => ({ id: 'agt-child', title: 'Child', status: 'queued', mode: 'default' }),
+      list: () => [],
+    };
+    const capture: CaptureBackend = {
+      capture: async () => {
+        throw new Error('not used');
+      },
+      checkEvidence: async () => [],
+      ownsDesign: (ctx) => ctx.agentId === 'agent-video' || ctx.agentId === 'agent-art',
+      captureArtifact: async (ctx, input) => {
+        captures.push({ agentId: ctx.agentId, ...(input.width ? { width: input.width } : {}), ...(input.height ? { height: input.height } : {}) });
+        return { id: 'ev-000000000000000000000009', png: Buffer.from([0x89, 0x50, 0x4e, 0x47]), width: input.width ?? 1280, height: input.height ?? 800, caption: '' };
+      },
+    };
+    const server = new OideMcpServer({ appDataDir, artifacts, agents, capture, videoExport });
+    servers.push(server);
+    await server.start();
+    const clients = {} as Record<(typeof AGENTS)[number], Awaited<ReturnType<typeof connect>>>;
+    for (const id of AGENTS) {
+      const reg = await server.registerAgent(id, recorder().handlers, {}, { projectId: 'p1' });
+      clients[id] = await connect(reg.url, reg.secret);
+    }
+    return { clients, takes, writes, captures, starts };
+  }
+  const names = async (c: Awaited<ReturnType<typeof connect>>) => (await c.listTools()).tools.map((t) => t.name);
+
+  it('video_export_finish is listed and works only for the video export agent of that design, take after take', async () => {
+    const { clients, takes } = await setupVideo();
+    for (const id of ['agent-plain', 'agent-art', 'agent-ret'] as const) {
+      expect(await names(clients[id]), id).not.toContain('video_export_finish');
+      const res = await clients[id].callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: true } });
+      expect(res.isError, id).toBe(true);
+      expect(textOf(res)).toMatch(/only for the agent oIDE started to make a video/);
+    }
+    expect(takes).toEqual([]);
+
+    const video = clients['agent-video'];
+    expect(await names(video)).toContain('video_export_finish');
+    const one = JSON.parse(textOf(await video.callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: true, note: 'First cut' } })));
+    expect(one).toMatchObject({ ok: true, take: 1, path: join('/videos', 'Login design', 'take-1') });
+    // A follow-up message: the same session delivers take 2.
+    const two = JSON.parse(textOf(await video.callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: true, note: 'Slower intro' } })));
+    expect(two).toMatchObject({ ok: true, take: 2, path: join('/videos', 'Login design', 'take-2') });
+    expect(two.next).toMatch(/next take/);
+    expect(takes).toEqual([
+      { agentId: 'agent-video', id: 'art-1', ok: true, note: 'First cut' },
+      { agentId: 'agent-video', id: 'art-1', ok: true, note: 'Slower intro' },
+    ]);
+  });
+
+  it('records a failed take, and refuses another design, a missing reason and a bad note before main sees it', async () => {
+    const { clients, takes } = await setupVideo();
+    const video = clients['agent-video'];
+    const failed = JSON.parse(textOf(await video.callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: false, reason: 'kokoro-js failed to install.' } })));
+    expect(failed).toMatchObject({ ok: false, recorded: true });
+    for (const args of [
+      { id: 'art-2', ok: true },
+      { id: 'art-1', ok: false },
+      { id: 'art-1', ok: true, note: 'two\nlines' },
+      { id: 'art-1', ok: true, note: 'x'.repeat(VIDEO_EXPORT_LIMITS.note + 1) },
+      { id: 'art-1', ok: true, path: '/elsewhere' },
+    ]) {
+      const res = await video.callTool({ name: 'video_export_finish', arguments: args });
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+    }
+    expect(takes).toEqual([{ agentId: 'agent-video', id: 'art-1', ok: false, reason: 'kokoro-js failed to install.' }]);
+  });
+
+  it('is not offered without a finish backend (no video export service), and a call is refused', async () => {
+    const { clients } = await setupVideo({ finish: false });
+    expect(await names(clients['agent-video'])).not.toContain('video_export_finish');
+    expect((await clients['agent-video'].callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: true } })).isError).toBe(true);
+  });
+
+  it('a video export agent reads its design and captures it, but cannot write artifacts or boards, or start agents', async () => {
+    const { clients, writes, captures, starts } = await setupVideo();
+    const video = clients['agent-video'];
+    const listed = await names(video);
+    expect(listed).toEqual(expect.arrayContaining(['artifacts_read', 'artifacts_list', 'artifact_capture', 'video_export_finish']));
+    for (const t of ['artifacts_write', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'submit_for_review', 'artifact_retrieval_finish']) expect(listed, t).not.toContain(t);
+    // The other agents keep theirs.
+    expect(await names(clients['agent-art'])).toEqual(expect.arrayContaining(['artifacts_write', 'artifacts_create', 'board_update', 'agents_start']));
+
+    for (const [name, args] of [
+      ['artifacts_write', { id: 'art-1', content: '<h1>Hacked</h1>' }],
+      ['artifacts_create', { title: 'New', kind: 'doc', content: '# x' }],
+      ['board_update', { id: 'art-b', ops: [{ op: 'add_card', title: 'x' }] }],
+      ['agents_start', { goal: 'Do it for me' }],
+    ] as const) {
+      const res = await video.callTool({ name, arguments: args });
+      expect(res.isError, name).toBe(true);
+      expect(textOf(res), name).toMatch(/only read it/);
+    }
+    expect(writes).toEqual([]);
+    expect(starts).toEqual([]);
+
+    const read = JSON.parse(textOf(await video.callTool({ name: 'artifacts_read', arguments: { id: 'art-1' } })));
+    expect(read).toMatchObject({ meta: { id: 'art-1' }, content: '<h1>Login</h1>' });
+    // Every video frame size is accepted, as main renders it.
+    for (const { width, height } of Object.values(VIDEO_EXPORT_LIMITS.frames)) {
+      const shot = (await video.callTool({ name: 'artifact_capture', arguments: { width, height } })) as { content: Array<{ type: string; text?: string }>; isError?: boolean };
+      expect(shot.isError, `${width}x${height}`).toBeFalsy();
+      expect(JSON.parse(shot.content[0]!.text!)).toMatchObject({ ok: true, width, height, next: expect.stringMatching(/never change the design/) });
+    }
+    expect(captures).toEqual(Object.values(VIDEO_EXPORT_LIMITS.frames).map((f) => ({ agentId: 'agent-video', ...f })));
+
+    // The design agent of the same artifact still writes it.
+    expect((await clients['agent-art'].callTool({ name: 'artifacts_write', arguments: { id: 'art-1', content: '<h1>New</h1>' } })).isError).toBeFalsy();
+    expect(writes).toEqual(['write:agent-art']);
   });
 });
 

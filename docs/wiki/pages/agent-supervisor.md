@@ -109,7 +109,8 @@ Injected interfaces (`ports.ts`):
   (`running`, `needs-permission`) go straight in, since it already holds a slot.
 - **Artifact agents take no slot** ([ADR 0017](../../adr/0017-artifact-agents.md) amendment, 2026-12-07):
   `runningCount` skips agents with `workIn: 'artifact-folder'` (`takesRunningSlot` in protocol), so they
-  never count against Max running, for the queue or for the governor's `no_slot` line. `spawn` makes one
+  never count against Max running (except a video export agent, `purpose: 'video-export'`, which waits in the queue
+  and holds a slot like a builder: a render is long and heavy; [video-export](video-export.md)), for the queue or for the governor's `no_slot` line. `spawn` makes one
   `starting` and launches it at once; `enqueueResume` and `wake()` start it or flush its held messages at
   once through `startUnqueued`, never waiting behind queued builders. Only one still in the queue (restored
   queued, or resumed while its cancelled launch unwinds) goes through `pump()`, which skips its slot check.

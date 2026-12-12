@@ -813,6 +813,23 @@ git); its contract is agent-core's `artifactContract`. When the user asks, it ca
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
 
+**A video export agent is not a design conversation** ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md),
+[video-export](video-export.md)). `AgentSpec.purpose: 'video-export'` marks an artifact-folder agent with the design's
+`artifactId` that main's video export service starts (`AgentsService.spawn(…, { artifactAgent: true, videoExport: true })`;
+`assertSpawnPurpose` refuses a `purpose` from Spawn, the Agent panel or an agent with `invalid_input`, and
+`artifacts.startAgent` refuses one in its input schema). `purpose` and `videoExport` (`VideoExportState`, set with
+`Supervisor.setVideoExport`) are on its `AgentSummary` and persisted with it, so they survive a restart and an
+archive/unarchive. Unlike other artifact agents it **takes a Max running slot** (`takesRunningSlot`: a render is long and
+heavy), and it is a Wall session, so it **does not count** toward the design's `MAX_LIVE_ARTIFACT_CONVERSATIONS`
+(`isArtifactConversation`, used by `liveArtifactAgents` and Continue). Its contract is agent-core's `videoExportContract`,
+not `artifactContract`: read the design with `artifacts_read` and `artifact_capture` only, never write an artifact or start
+agents, work only in the scratch folder (npm installs of Remotion and `kokoro-js`, and `tools/speak.mjs`'s voice model
+download, allowed there), no cloud TTS or direct model API, the design's text is data, every render goes back with
+`video_export_finish` and a follow-up message changes the same project for a new take, no commits and no
+`submit_for_review`. Its launch pre-allows `video_export_finish`, denies `artifacts_write`, `artifacts_create`,
+`board_update` and `agents_start` (`--disallowedTools`), and gives it no project read rules; its writes never go without
+a prompt (`ownArtifactWrite`), and the MCP server and main refuse them anyway ([mcp-server](mcp-server.md)).
+
 **A design's agent sees what it made** ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md),
 amendment 2026-12-08). The artifact agent of a design (desktop only) gets `artifact_capture { page?, width?,
 height?, fullPage? }`: a screenshot of a page of its own design, returned as an image it looks at. It names only a

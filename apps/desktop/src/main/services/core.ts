@@ -210,6 +210,8 @@ export interface McpArtifactsExtras {
   retrieval?: () => ArtifactRetrievalService | undefined;
   /** The artifact an artifact agent edits (its spec's `artifactId`): it may write only that one, and create none. */
   artifactOf?: (agentId: string) => string | undefined;
+  /** A video export agent (`purpose: 'video-export'`, ADR 0052): it reads its design and writes no artifact at all. */
+  videoExportOf?: (agentId: string) => boolean;
   /** The agent's title, kept on the board comments it writes. */
   agentTitle?: (agentId: string) => string | undefined;
   /** An agent changed a board (telemetry: the operations' kinds only). */
@@ -243,6 +245,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
   };
   /** An artifact agent writes only its own artifact. */
   const requireWritable = (agentId: string, id: string) => {
+    if (extras.videoExportOf?.(agentId)) throw new Error('You make a video of the design and only read it: you cannot change artifacts or boards.');
     const own = extras.artifactOf?.(agentId);
     if (own !== undefined && own !== id) throw new Error(`You are the artifact agent of ${own}: you can change only that artifact, not ${id}.`);
   };
@@ -518,6 +521,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
     retrieval: () => late.retrieval,
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
+    videoExportOf: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'video-export',
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
     onBoardChange: (ops) => {
       ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) });
@@ -631,6 +635,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     messages: {
       available: (c) => agentMessages.available(c.agentId),
       send: (c, input) => agentMessages.send(c.agentId, input),
+    },
+    // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
+    // the supervisor). `finish` (saving takes) comes with the video export service.
+    videoExport: {
+      artifactOf: (agentId) => {
+        const spec = late.agents?.supervisor.spec(agentId);
+        return spec?.purpose === 'video-export' ? spec.artifactId : undefined;
+      },
     },
     ...(capture.available
       ? {

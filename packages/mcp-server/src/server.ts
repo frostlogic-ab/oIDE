@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -167,6 +167,12 @@ const FinishInput = z.object({
   // A retrieval brings claude.ai files: never a board (boards change only through board_update, ADR 0022).
   kind: ArtifactKind.exclude(['board']).optional(),
 });
+
+/** `video_export_finish` (ADR 0052): the take's result and the design's id, checked against the caller's own design. */
+const VideoExportFinishInput = z
+  .object({ id: z.string().min(1).max(128), ...VideoExportFinish.shape })
+  .strict()
+  .refine((f) => f.ok || f.reason !== undefined, { message: 'Give the reason when ok is false', path: ['reason'] });
 
 /** JSON schema of one file handed to oIDE (AgentArtifactFileInput). */
 const FILE_SCHEMA = {
@@ -451,6 +457,20 @@ const TOOLS = {
       'Only for the agent oIDE started to retrieve a claude.ai artifact or a Figma frame: hand oIDE a batch of its files (keep each call under about 8 MB; use fromFile for big files). Text as content, binary as base64, or fromFile for a file you saved in your working folder. A path given again replaces that file. Nothing reaches the user until artifact_retrieval_finish.',
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The oIDE artifact id from your task.' }, files: { type: 'array', items: FILE_SCHEMA } }, required: ['id', 'files'] },
   },
+  video_export_finish: {
+    name: VIDEO_EXPORT_FINISH_TOOL,
+    description: `Only for the agent oIDE started to make a video of a design: deliver one take. Call it with ok=true once video/out/video.mp4 is rendered, with a one-line note on what this take shows or changed (at most ${VIDEO_EXPORT_LIMITS.note} characters); oIDE saves it as the next numbered take (take 1, take 2, …) in the folder the user picked and answers with the take number and where it is. Call it with ok=false and reason (one or two sentences the user can act on, at most ${VIDEO_EXPORT_LIMITS.reason} characters) when you cannot deliver. Call it again after every new render the user asks for; earlier takes are never overwritten (at most ${VIDEO_EXPORT_LIMITS.takes} takes).`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The oIDE artifact id of the design, from your task.' },
+        ok: { type: 'boolean' },
+        reason: { type: 'string', description: 'Why it could not be delivered (ok=false).' },
+        note: { type: 'string', description: 'One line on what this take shows or changed.' },
+      },
+      required: ['id', 'ok'],
+    },
+  },
   artifact_retrieval_finish: {
     name: 'artifact_retrieval_finish',
     description:
@@ -534,6 +554,10 @@ const SUBMIT_WITHOUT_EVIDENCE = (() => {
  * anything. `propose_card` is a board write (amendment 2026-12-02): one Proposed card hanging off the
  * builder's card, and only when main names that card (`proposalCardOf`).
  */
+const VIDEO_EXPORT_ONLY = `${VIDEO_EXPORT_FINISH_TOOL} is only for the agent oIDE started to make a video of a design. Do not call it.`;
+/** What a video export agent (ADR 0052) may never do: it reads its design and starts nothing. */
+const VIDEO_EXPORT_REFUSED: ReadonlySet<string> = new Set(['artifacts_write', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'propose_card']);
+const NOT_FOR_VIDEO_EXPORT = 'You make a video of the design and only read it: oIDE refuses changes to artifacts and boards, and starting agents. Work in your scratch folder and deliver takes with video_export_finish.';
 const ARTIFACT_CAPTURE_UNAVAILABLE = 'artifact_capture is only for the agent of a design, in the oIDE desktop app. Describe what you changed instead.';
 const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict', 'propose_card']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
@@ -950,7 +974,16 @@ export class OideMcpServer {
       // plus propose_card when the builder it reviews was started for a board card (a board write only).
       tools: this.isReviewer(agent)
         ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict, ...(this.proposalCard(agent) ? [TOOLS.propose_card] : [])]
-        : [
+        : this.videoExportOf(agent)
+          ? // A video export agent (ADR 0052) reads its design, captures its pages and hands back takes: nothing that writes an artifact or starts agents.
+            [
+              TOOLS.permission_prompt,
+              TOOLS.set_title,
+              ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read] : []),
+              ...(this.opts.videoExport?.finish ? [TOOLS.video_export_finish] : []),
+              ...(this.ownsDesign(agent) ? [TOOLS.artifact_capture] : []),
+            ]
+          : [
             TOOLS.permission_prompt,
             // Without capture_page (web mode) the schema does not offer evidence either.
             this.opts.capture ? TOOLS.submit_for_review : SUBMIT_WITHOUT_EVIDENCE,
@@ -978,7 +1011,10 @@ export class OideMcpServer {
       try {
         // Checked on every call, not only in the listing: a tool can be called without being listed.
         if (this.isReviewer(agent) && !REVIEWER_TOOLS.has(req.params.name)) return text(NOT_FOR_REVIEWERS, true);
+        if (VIDEO_EXPORT_REFUSED.has(req.params.name) && this.videoExportOf(agent)) return text(NOT_FOR_VIDEO_EXPORT, true);
         switch (req.params.name) {
+          case VIDEO_EXPORT_FINISH_TOOL:
+            return await this.videoExportFinish(agent, args);
           case 'review_diff':
           case 'submit_verdict':
             if (!this.opts.reviews || !this.isReviewer(agent)) return text(REVIEWERS_ONLY, true);
@@ -1392,7 +1428,9 @@ export class OideMcpServer {
             ...(r.data.page ? { page: r.data.page } : {}),
             width: out.width,
             height: out.height,
-            next: 'Look at the image. Fix what is wrong (layout, overflow, contrast, missing images) with artifacts_write, then capture again to check.',
+            next: this.videoExportOf(agent)
+              ? 'Look at the image. Use it for the video (save what you need into your project); never change the design.'
+              : 'Look at the image. Fix what is wrong (layout, overflow, contrast, missing images) with artifacts_write, then capture again to check.',
           }),
         },
         { type: 'image', data: out.png.toString('base64'), mimeType: 'image/png' },
@@ -1424,6 +1462,42 @@ export class OideMcpServer {
 
   private isRetrievalAgent(agent: AgentEntry): boolean {
     return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
+  }
+
+  /** The design a video export agent (ADR 0052) makes a video of; undefined for every other agent. */
+  private videoExportOf(agent: AgentEntry): string | undefined {
+    try {
+      return this.opts.videoExport?.artifactOf(agent.agentId) || undefined;
+    } catch (err) {
+      this.opts.log?.('videoExport.artifactOf threw', err);
+      return undefined;
+    }
+  }
+
+  /**
+   * `video_export_finish` (ADR 0052): only the video export agent of that design, for every take while it is on
+   * the Wall. Main saves the take (or records the failure) and answers with its number and folder.
+   */
+  private async videoExportFinish(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    const backend = this.opts.videoExport;
+    const own = this.videoExportOf(agent);
+    if (!backend?.finish || !own || this.isReviewer(agent) || this.isRetrievalAgent(agent)) return text(VIDEO_EXPORT_ONLY, true);
+    const r = VideoExportFinishInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const { id, ...result } = r.data;
+    if (id !== own) return text(`This session makes a video of the design ${JSON.stringify(own)} only: call ${VIDEO_EXPORT_FINISH_TOOL} with that id.`, true);
+    const out = await backend.finish(this.ctx(agent), id, result);
+    if (!out.saved) {
+      return text(JSON.stringify({ ok: false, recorded: true, next: 'oIDE told the user why. End your turn; when they reply, change the project and deliver a new take.' }));
+    }
+    return text(
+      JSON.stringify({
+        ok: true,
+        take: out.take,
+        path: out.path,
+        next: `Take ${out.take} is saved. End your turn with one or two sentences on what it shows. When the user replies with changes, edit this project, render again and call ${VIDEO_EXPORT_FINISH_TOOL} for the next take.`,
+      }),
+    );
   }
 
   /** `peers` (ADR 0049): offered when main says this agent works in its own worktree of a project. */
@@ -1482,8 +1556,8 @@ export class OideMcpServer {
   /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0027). */
   private agentToolsFor(agent: AgentEntry): boolean {
     const b = this.opts.agents;
-    // A retrieval agent or a reviewer does one job; it never starts agents.
-    if (!b || this.isRetrievalAgent(agent) || this.isReviewer(agent)) return false;
+    // A retrieval agent, a reviewer or a video export agent does one job; it never starts agents.
+    if (!b || this.isRetrievalAgent(agent) || this.isReviewer(agent) || this.videoExportOf(agent)) return false;
     try {
       return b.canStart(agent.agentId);
     } catch (err) {

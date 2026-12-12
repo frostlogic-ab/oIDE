@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, ATTACHMENT_LIMITS, MESSAGE_ARTIFACT_LIMIT, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
+import { AGENT_TITLE_MAX, AgentSpec, ATTACHMENT_LIMITS, isArtifactConversation, takesRunningSlot, MESSAGE_ARTIFACT_LIMIT, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -164,5 +164,40 @@ describe('artifacts.startAgent context', () => {
     expect(url.success).toBe(false);
     expect(url.error?.issues[0]?.message).toMatch(/Attach artifacts only/);
     expect(start([{ kind: 'file', path: 'src/app.ts' }]).success).toBe(false);
+  });
+});
+
+describe('video export agents (ADR 0052)', () => {
+  it('takesRunningSlot: a video export agent counts toward Max running; other artifact agents still do not', () => {
+    expect(takesRunningSlot({ workIn: 'artifact-folder', purpose: 'video-export' })).toBe(true);
+    expect(takesRunningSlot({ workIn: 'artifact-folder' })).toBe(false);
+    expect(takesRunningSlot({ workIn: 'worktree-from-main' })).toBe(true);
+    expect(takesRunningSlot(undefined)).toBe(true);
+    const spec = AgentSpec.parse({ projectId: 'p1', title: 'Video', goal: 'Make it', workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'video-export', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
+    expect(takesRunningSlot(spec)).toBe(true);
+    expect(takesRunningSlot({ ...spec, purpose: undefined })).toBe(false);
+  });
+
+  it('is not one of its design’s conversations; purpose and videoExport are on the summary', () => {
+    expect(isArtifactConversation({ artifactId: 'art-1' })).toBe(true);
+    expect(isArtifactConversation({ artifactId: 'art-1', purpose: 'video-export' })).toBe(false);
+    expect(isArtifactConversation({})).toBe(false);
+    const s = AgentSummary.parse({
+      ...base,
+      workIn: 'artifact-folder',
+      artifactId: 'art-1',
+      purpose: 'video-export',
+      videoExport: { artifactId: 'art-1', artifactTitle: 'Login', options: { goal: 'Show sign-in' }, takes: [{ n: 1, path: '/v/take-1', at: 3 }] },
+    });
+    expect(s).toMatchObject({ purpose: 'video-export', videoExport: { options: { durationSec: 30, aspect: '16:9', voice: null }, takes: [{ n: 1 }] } });
+    expect(AgentSpec.shape.purpose.safeParse('design').success).toBe(false);
+  });
+
+  it('artifacts.startAgent refuses a purpose (only Export video… starts a video export agent)', () => {
+    const input = Commands['artifacts.startAgent'].input;
+    expect(input.safeParse({ id: 'art-1', text: 'Make a video' }).success).toBe(true);
+    const r = input.safeParse({ id: 'art-1', text: 'Make a video', purpose: 'video-export' });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]).toMatchObject({ path: ['purpose'], message: expect.stringMatching(/Export video/) });
   });
 });

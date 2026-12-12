@@ -1211,6 +1211,8 @@ export const Commands = {
       model: ModelSlot.optional(),
       /** The agent CLI it runs on (ADR 0030); unset = Claude Code. */
       provider: AgentProvider.optional(),
+      /** Never given: a video export agent (`AgentSpec.purpose`) starts only from Export video… (`artifacts.exportVideo`). */
+      purpose: z.undefined('A video export agent starts from Export video…, not from the Agent panel.').optional(),
     }),
     AgentSummary,
   ),
