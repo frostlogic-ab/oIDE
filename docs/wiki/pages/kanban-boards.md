@@ -400,10 +400,12 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   entry, apply, commit one version with the note; records an agent's write in the uses log. A refusal
   is `ArtifactError` `invalid_input` and writes nothing. `readBoard(id)` parses and checks.
 - Writes of board content through `save` / `writeFiles` / `create` are checked with `parseBoard`.
-- Boards keep the newest `BOARD_KEEP_VERSIONS` (200) snapshots: older `.versions/<n>` folders are
-  deleted after each board commit, then their `versions.json` entries (`pruneVersions`; a folder that
-  can't be deleted stays listed and is tried again next time). Restoring a version no longer kept
-  says so ("boards keep their newest 200 versions").
+- Every artifact keeps only its newest snapshots ([ADR 0051](../../adr/0051-artifacts-keep-their-newest-n-versions.md),
+  [artifacts.md](artifacts.md)); a board keeps `min(keep, BOARD_KEEP_VERSIONS)`, so at most 200 even when
+  every version is asked for (`'all'`). Older `.versions/<n>` folders are deleted after each commit, then
+  their `versions.json` entries (`pruneVersions`; a folder that can't be deleted stays listed and is tried
+  again next time). Card images hard-linked into kept snapshots stay readable. Restoring or reading a
+  version no longer kept says so ("oIDE keeps the newest 50 versions of each artifact").
 - Importing files: a `board.json` makes a board only when its content is an oIDE board
   (`isBoardContent`); an Excalidraw scene under that name stays a whiteboard. The New artifact
   dialog leaves the kind of a `board.json` to main ("Detect").
