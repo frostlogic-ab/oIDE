@@ -21,6 +21,17 @@ export interface ArtifactPickerProps {
   onClose(restoreFocus: boolean): void;
   /** Where the popover sits against its host (absolute positioning classes). */
   className?: string;
+  /**
+   * Inline in a panel (the Context row's Add context) instead of a popover: full width, no shadow,
+   * no outside-click close (the panel has its own Cancel and Esc), a group rather than a dialog.
+   */
+  inline?: boolean;
+  /** The confirm button's verb: "Attach" (default), "Add" (the Context row). */
+  verb?: string;
+  /** The note at the limit; default "Up to {limit} artifacts per message". */
+  limitNote?: string;
+  /** What shows when every artifact is excluded; default "Every artifact here is already attached." */
+  allTakenNote?: string;
 }
 
 /**
@@ -39,7 +50,11 @@ export function ArtifactPicker({
   limit = MESSAGE_ARTIFACT_LIMIT,
   onPick,
   onClose,
-  className = 'absolute bottom-[calc(100%+6px)] right-10',
+  className,
+  inline = false,
+  verb = 'Attach',
+  limitNote,
+  allTakenNote = 'Every artifact here is already attached.',
 }: ArtifactPickerProps) {
   const [all, setAll] = useState<ArtifactMeta[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +71,7 @@ export function ArtifactPicker({
 
   useEffect(() => {
     let cancelled = false;
-    invokeOr('artifacts.list', { projectId }, [] as ArtifactMeta[]).then(
+    invokeOr('artifacts.list', projectId ? { projectId } : {}, [] as ArtifactMeta[]).then(
       (l) => !cancelled && setAll(l),
       (err: unknown) => !cancelled && setError(ipcErrorMessage(err)),
     );
@@ -72,6 +87,7 @@ export function ArtifactPicker({
   }, []);
 
   useEffect(() => {
+    if (inline) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (wrap.current?.contains(t) || triggerRef.current?.contains(t)) return;
@@ -79,7 +95,7 @@ export function ArtifactPicker({
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [onClose, triggerRef]);
+  }, [inline, onClose, triggerRef]);
 
   const excluded = useMemo(() => new Set(exclude), [exclude]);
   const available = useMemo(() => (all ?? []).filter((a) => !excluded.has(a.id)), [all, excluded]);
@@ -152,8 +168,8 @@ export function ArtifactPicker({
     <div
       ref={wrap}
       id={id}
-      role="dialog"
-      aria-label="Attach artifacts"
+      role={inline ? 'group' : 'dialog'}
+      aria-label={inline ? 'Pick artifacts' : 'Attach artifacts'}
       tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -162,7 +178,11 @@ export function ArtifactPicker({
           onClose(true);
         }
       }}
-      className={`${className} z-30 w-[300px] flex flex-col rounded-[10px] border border-line-3 bg-card shadow-dialog focus:outline-none`}
+      className={
+        inline
+          ? `${className ?? ''} flex flex-col rounded-lg border border-line-3 bg-card focus:outline-none`
+          : `${className ?? 'absolute bottom-[calc(100%+6px)] right-10'} z-30 w-[300px] flex flex-col rounded-[10px] border border-line-3 bg-card shadow-dialog focus:outline-none`
+      }
     >
       <div className="px-2 pt-2 pb-1.5 border-b border-line">
         <label htmlFor={filterId} className="sr-only">
@@ -192,7 +212,7 @@ export function ArtifactPicker({
         {error && <div className="px-3 py-2 text-[12px] text-bad">{error}</div>}
         {!all && !error && <div className="px-3 py-2 text-[12px] text-ink-3">Loading…</div>}
         {all && all.length === 0 && <div className="px-3 py-2 text-[12px] text-ink-3">No artifacts in this project yet.</div>}
-        {all && all.length > 0 && available.length === 0 && <div className="px-3 py-2 text-[12px] text-ink-3">Every artifact here is already attached.</div>}
+        {all && all.length > 0 && available.length === 0 && <div className="px-3 py-2 text-[12px] text-ink-3">{allTakenNote}</div>}
         {available.length > 0 && rows.length === 0 && <div className="px-3 py-2 text-[12px] text-ink-3">No artifact matches “{query.trim()}”.</div>}
         {rows.length > 0 && (
           <div id={listId} role="listbox" aria-label="Artifacts" aria-multiselectable="true" {...(atLimit ? { 'aria-describedby': noteId } : {})}>
@@ -230,7 +250,7 @@ export function ArtifactPicker({
       </div>
       {atLimit && available.length > 0 && (
         <div id={noteId} className="px-3 py-1.5 border-t border-line text-[11.5px] text-ink-3">
-          Up to {limit} artifacts per message
+          {limitNote ?? `Up to ${limit} artifacts per message`}
         </div>
       )}
       <div className="flex items-center justify-end gap-2 px-2 py-2 border-t border-line">
@@ -247,7 +267,7 @@ export function ArtifactPicker({
           onClick={() => attach(picked)}
           className="h-[28px] px-2.5 rounded-[7px] border-0 bg-accent text-on-accent text-[12px] font-medium hover:brightness-110 disabled:opacity-50"
         >
-          {picked.length ? `Attach ${picked.length}` : 'Attach'}
+          {picked.length ? `${verb} ${picked.length}` : verb}
         </button>
       </div>
     </div>

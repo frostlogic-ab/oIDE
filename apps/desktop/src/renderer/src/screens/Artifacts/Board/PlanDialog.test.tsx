@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentSummary,
   ArtifactMeta,
+  BOARD_PLAN_LIMITS,
+  type ContextChip,
   defaultBoard,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   type OideBridge,
@@ -146,5 +148,88 @@ describe('PlanDialog next to live conversations', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
     expect(await within(dialog).findByText(/already has 3 live conversations/)).toBeTruthy();
     expect(onStarted).not.toHaveBeenCalled();
+  });
+});
+
+describe('PlanDialog Context: several artifacts at once', () => {
+  const art = (id: string, title: string, kind: ArtifactMeta['kind'], version = 1) =>
+    ArtifactMeta.parse({ id, slug: id, title, kind, projectId: 'p1', location: 'repo', version, entry: kind === 'design' ? 'index.html' : 'doc.md', createdAt: now, updatedAt: now });
+  const list = [meta, art('d-main', 'Main window', 'design', 2), art('d-site', 'Pricing page', 'design', 2), art('a-rfc', 'Manifest RFC', 'doc')];
+  const planned = AgentSummary.parse({
+    id: 'plan',
+    projectId: 'p1',
+    title: 'Plan: Add SSO',
+    status: 'running',
+    mode: 'auto',
+    model: 'opus',
+    workIn: 'artifact-folder',
+    artifactId: 'art-b',
+    boardPlan: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  function open(initialContext: ContextChip[] = []) {
+    const invoke = vi.fn(async (command: string, args?: { id?: string }) => {
+      if (command === 'artifacts.list') return list;
+      if (command === 'artifacts.get') {
+        const m = list.find((a) => a.id === args?.id)!;
+        return { meta: m, content: '', uses: [], versions: [1, 2].map((version) => ({ version, ts: now - (3 - version) * 1000, author: 'you' })) };
+      }
+      if (command === 'artifacts.designPlanned') return null;
+      if (command === 'artifacts.planBoard') return planned;
+      return [];
+    });
+    installFallbackBridge({ invoke, on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
+    render(<PlanDialog meta={meta} board={defaultBoard()} initialContext={initialContext} onClose={() => {}} onStarted={() => {}} />);
+    const dialog = screen.getByRole('dialog', { name: 'Plan with an agent' });
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+    return { dialog, invoke };
+  }
+
+  it('checks two artifacts, Add 2 makes two chips, each design gets its Changes since, and Start sends both', async () => {
+    const { dialog, invoke } = open([{ kind: 'artifact', id: 'a-rfc', title: 'Manifest RFC' }]);
+    fireEvent.click(within(dialog).getByRole('button', { name: '+ Artifact or file' }));
+    const panel = within(dialog).getByRole('group', { name: 'Add context' });
+    const options = await within(panel).findAllByRole('option');
+    // Neither the board being planned nor an artifact already in the Context row is offered.
+    expect(options.map((o) => o.textContent)).toEqual(['Main windowdesign', 'Pricing pagedesign']);
+    fireEvent.click(options[0]!);
+    fireEvent.click(options[1]!);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add 2' }));
+
+    const row = within(dialog).getByRole('group', { name: 'Context for the agent' });
+    expect(within(row).getByRole('button', { name: 'Remove Main window' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Remove Pricing page' })).toBeTruthy();
+    expect(await within(dialog).findByLabelText('Changes since in Main window')).toBeTruthy();
+    expect(within(dialog).getByLabelText('Changes since in Pricing page')).toBeTruthy();
+
+    const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'artifacts.planBoard',
+        expect.objectContaining({
+          context: [
+            { kind: 'artifact', id: 'a-rfc', title: 'Manifest RFC' },
+            { kind: 'artifact', id: 'd-main', title: 'Main window' },
+            { kind: 'artifact', id: 'd-site', title: 'Pricing page' },
+          ],
+        }),
+      ),
+    );
+  });
+
+  it(`with ${BOARD_PLAN_LIMITS.context} chips the add trigger is disabled, says why, and Start sends every chip`, async () => {
+    const files: ContextChip[] = Array.from({ length: BOARD_PLAN_LIMITS.context }, (_, i) => ({ kind: 'file', path: `src/f${i}.ts` }));
+    const { dialog, invoke } = open(files);
+    const trigger = within(dialog).getByRole('button', { name: '+ Artifact or file' });
+    expect(trigger.getAttribute('aria-disabled')).toBe('true');
+    expect(within(dialog).getByText(`Up to ${BOARD_PLAN_LIMITS.context} items of context`)).toBeTruthy();
+    fireEvent.click(trigger);
+    expect(within(dialog).queryByRole('group', { name: 'Add context' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ context: files })));
   });
 });
