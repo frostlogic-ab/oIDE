@@ -28,7 +28,8 @@
     "docs:preview": "vitepress preview docs/site",
     "licenses:notices": "node tools/licenses/notices.mjs",
     "licenses:check": "node tools/licenses/notices.mjs --check",
-    "icons": "node tools/icons/build-icons.mjs"
+    "icons": "node tools/icons/build-icons.mjs",
+    "voice-samples": "node tools/voice-samples/generate.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
