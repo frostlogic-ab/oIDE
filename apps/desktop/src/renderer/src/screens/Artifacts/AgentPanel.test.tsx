@@ -480,6 +480,22 @@ describe('With an agent', () => {
     fireEvent.click(within(panel()).getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(calls('agents.stop')).toEqual([{ agentId: 'ag-art' }]));
   });
+
+  it("Attach artifact does not offer the conversation's own artifact, and sends the others picked in one message", async () => {
+    withAgent();
+    await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Attach artifact' }));
+    const picker = await screen.findByRole('dialog', { name: 'Attach artifacts' });
+    await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(0));
+    const titles = within(picker).getAllByRole('option').map((o) => o.textContent ?? '');
+    expect(titles.some((t) => t.includes('Pricing page'))).toBe(false);
+    expect(titles.some((t) => t.includes('Retry design'))).toBe(true);
+    fireEvent.click(within(picker).getByRole('option', { name: /Retry design/ }));
+    fireEvent.click(within(picker).getByRole('option', { name: /Loose notes/ }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Attach 2' }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls('agents.send')).toEqual([{ agentId: 'ag-art', message: { kind: 'artifact', artifactIds: ['a-doc', 'a-loose'] } }]));
+  });
 });
 
 describe('Several conversations at once (the switcher)', () => {
