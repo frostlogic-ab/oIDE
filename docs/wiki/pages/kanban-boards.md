@@ -265,7 +265,12 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 
 - **Dialog** (`Board/PlanDialog.tsx`): the board header's **Plan with an agent…** opens it: the **Goal**
   (up to 8000 characters; Ctrl+Enter, ⌘ Enter on macOS, starts; the hint names the platform's keys through `modEnterLabel()` in `lib/bridge.ts`) and context chips (Spawn's `ContextChips`, offering
-  **Artifact** and **File** only: the agent does not browse). Screenshots go with the goal: pasted into
+  **Artifact** and **File** only: the agent does not browse). **+ Artifact or file** picks several artifacts at once (the shared
+  multi-select `ArtifactPicker`, inline in the Add context panel; **Add N** adds them in the order ticked);
+  it never lists the board being planned (`exclude`) or an artifact already in the row. The row holds at most
+  `BOARD_PLAN_LIMITS.context` (10) items (`ContextChips`' `max`): at the limit the trigger is disabled and
+  "Up to 10 items of context" shows next to it, and Start sends every chip shown (no silent cut). Each design
+  picked gets its own Changes since select. Screenshots go with the goal: pasted into
   it (plain text still pastes as text) or dropped on it, or picked with the **Add image** pill at the
   end of the Context row (`useAttachments`, `AttachmentTray` under the Goal, `AttachFileButton` with
   `label`, as the Agent panel does); each is removable from the tray, and the Goal's hint says "Paste a

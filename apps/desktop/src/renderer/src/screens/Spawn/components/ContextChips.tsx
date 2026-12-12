@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { ArtifactMeta, ContextChip } from '@oide/protocol';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { ContextChip } from '@oide/protocol';
 import { Button, Chip, SegmentedControl, fieldClass } from '@oide/ui';
 import { AttachFileButton, SketchButton, useImagePreview, type AttachmentsState } from '../../../components/Attachments';
 import { attachmentBytes, attachmentName, formatSize, imageSrc } from '../../../lib/attachments';
-import { invokeOr } from '../../../lib/bridge';
+import { ArtifactPicker } from '../../../components/ArtifactPicker';
 import { isImeComposing } from '../../../lib/ime';
 import { OnceTip } from '../../../components/OnceTip';
 
@@ -36,6 +36,8 @@ export function ContextChips({
   kinds = ['artifact', 'file', 'url'],
   tip = true,
   trailing,
+  max,
+  exclude = [],
 }: {
   value: ContextChip[];
   onChange: (next: ContextChip[]) => void;
@@ -47,15 +49,28 @@ export function ContextChips({
   tip?: boolean;
   /** More controls at the end of the row (Plan with an agent: its "Add image" button). */
   trailing?: ReactNode;
+  /** The most chips the row holds (Plan with an agent: `BOARD_PLAN_LIMITS.context`); none: no limit (Spawn). */
+  max?: number;
+  /** Artifact ids never offered (Plan with an agent: the board being planned). */
+  exclude?: readonly string[];
 }) {
   const [adding, setAdding] = useState(false);
   const preview = useImagePreview(attachments);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const add = (c: ContextChip) => {
-    if (!value.some((v) => chipKey(v) === chipKey(c))) onChange([...value, c]);
+  const limitId = useId();
+  const full = max !== undefined && value.length >= max;
+  // Several at once (the artifact picker), in the order picked; never past `max`, never a chip twice.
+  const add = (list: readonly ContextChip[]) => {
+    const next = [...value];
+    for (const c of list) {
+      if (max !== undefined && next.length >= max) break;
+      if (!next.some((v) => chipKey(v) === chipKey(c))) next.push(c);
+    }
+    if (next.length !== value.length) onChange(next);
     setAdding(false);
     triggerRef.current?.focus();
   };
+  const taken = [...exclude, ...value.flatMap((c) => (c.kind === 'artifact' ? [c.id] : []))];
   // Closing the panel from inside it (Add, Cancel, Esc) would drop focus to <body>; send it back to the trigger.
   const cancelAdding = () => {
     setAdding(false);
@@ -105,11 +120,20 @@ export function ContextChips({
           ref={triggerRef}
           type="button"
           aria-expanded={adding}
-          onClick={() => setAdding((a) => !a)}
-          className="h-[26px] px-2.5 rounded-[13px] border border-dashed border-line-hover bg-transparent text-ink-2 text-[12px] hover:text-ink hover:border-ink-4"
+          // aria-disabled, not disabled: focus comes back here after the add that fills the row, and
+          // a disabled button would drop it to <body>; the note next to it says why.
+          aria-disabled={full || undefined}
+          aria-describedby={full ? limitId : undefined}
+          onClick={() => !full && setAdding((a) => !a)}
+          className={`h-[26px] px-2.5 rounded-[13px] border border-dashed border-line-hover bg-transparent text-ink-2 text-[12px] ${full ? 'opacity-50 cursor-default' : 'hover:text-ink hover:border-ink-4'}`}
         >
           {addLabel(kinds)}
         </button>
+        {full && (
+          <span id={limitId} className="text-[12px] text-ink-3">
+            Up to {max} items of context
+          </span>
+        )}
         {attachments && <AttachFileButton state={attachments} variant="pill" />}
         {attachments && <SketchButton state={attachments} surface="spawn" variant="pill" />}
         {trailing}
@@ -125,7 +149,18 @@ export function ContextChips({
           {attachments.error}
         </span>
       )}
-      {adding && <AddContext projectId={projectId} kinds={kinds} onAdd={add} onCancel={cancelAdding} />}
+      {adding && !full && (
+        <AddContext
+          projectId={projectId}
+          kinds={kinds}
+          exclude={taken}
+          room={max === undefined ? Infinity : max - value.length}
+          limitNote={`Up to ${max} items of context`}
+          triggerRef={triggerRef}
+          onAdd={add}
+          onCancel={cancelAdding}
+        />
+      )}
       {preview.dialog}
     </div>
   );
@@ -139,11 +174,30 @@ function addLabel(kinds: readonly Kind[]): string {
   return `+ ${words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : words[0]}`;
 }
 
-function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; kinds: readonly Kind[]; onAdd: (c: ContextChip) => void; onCancel: () => void }) {
+function AddContext({
+  projectId,
+  kinds,
+  exclude,
+  room,
+  limitNote,
+  triggerRef,
+  onAdd,
+  onCancel,
+}: {
+  projectId: string;
+  kinds: readonly Kind[];
+  /** Artifact ids not to offer: the ones already chips and the host's own. */
+  exclude: readonly string[];
+  /** How many more chips fit (Infinity: no limit). */
+  room: number;
+  limitNote: string;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  onAdd: (list: ContextChip[]) => void;
+  onCancel: () => void;
+}) {
   const id = useId();
+  const pickerId = useId();
   const [kind, setKind] = useState<Kind>(kinds[0] ?? 'artifact');
-  const [artifacts, setArtifacts] = useState<ArtifactMeta[]>([]);
-  const [artifactId, setArtifactId] = useState('');
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,31 +210,12 @@ function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; 
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    void invokeOr('artifacts.list', projectId ? { projectId } : {}, []).then(
-      (list) => {
-        if (cancelled) return;
-        setArtifacts(list);
-        setArtifactId((cur) => cur || list[0]?.id || '');
-      },
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
-
-  useEffect(() => {
     setError(null);
     if (kind !== 'artifact') inputRef.current?.focus();
   }, [kind]);
 
+  // File and URL: one chip from the text field (the artifact picker adds its own, several at once).
   const submit = () => {
-    if (kind === 'artifact') {
-      const a = artifacts.find((x) => x.id === artifactId);
-      if (!a) return setError('Pick an artifact.');
-      return onAdd({ kind: 'artifact', id: a.id, title: a.title });
-    }
     const v = text.trim();
     if (!v) return setError(kind === 'file' ? 'Type a path in the project.' : 'Type a URL.');
     if (kind === 'url') {
@@ -190,10 +225,10 @@ function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; 
       } catch {
         return setError('That is not a valid http(s) URL.');
       }
-      return onAdd({ kind: 'url', url: v });
+      return onAdd([{ kind: 'url', url: v }]);
     }
     if (/^([a-z]:)?[\\/]/i.test(v) || v.split(/[\\/]/).includes('..')) return setError('Use a path relative to the project, without "..".');
-    return onAdd({ kind: 'file', path: v.replace(/\\/g, '/') });
+    return onAdd([{ kind: 'file', path: v.replace(/\\/g, '/') }]);
   };
 
   return (
@@ -215,7 +250,8 @@ function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; 
           onCancel();
           return;
         }
-        if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && (e.target as HTMLElement).tagName !== 'BUTTON') {
+        // The artifact picker handles its own Enter (Add N, or the row under the cursor).
+        if (e.key === 'Enter' && kind !== 'artifact' && !e.ctrlKey && !e.metaKey && (e.target as HTMLElement).tagName !== 'BUTTON') {
           e.preventDefault();
           submit();
         }
@@ -229,23 +265,25 @@ function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; 
         options={kinds.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
         className="self-start"
       />
-      <div className="flex items-center gap-2">
-        <label htmlFor={id} className="sr-only">
-          {kind === 'artifact' ? 'Artifact' : kind === 'file' ? 'File path in the project' : 'URL'}
-        </label>
-        {kind === 'artifact' ? (
-          <select id={id} value={artifactId} onChange={(e) => {
-              setArtifactId(e.target.value);
-              setError(null);
-            }} className={fieldClass(34, 'chrome', Boolean(error), 'flex-1')} disabled={!artifacts.length}>
-            {!artifacts.length && <option value="">No artifacts in this project</option>}
-            {artifacts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.title} ({a.kind})
-              </option>
-            ))}
-          </select>
-        ) : (
+      {kind === 'artifact' ? (
+        <ArtifactPicker
+          inline
+          id={pickerId}
+          projectId={projectId}
+          triggerRef={triggerRef}
+          exclude={exclude}
+          max={room}
+          verb="Add"
+          limitNote={limitNote}
+          allTakenNote="Every artifact here is already in the context."
+          onPick={(list) => onAdd(list.map((a) => ({ kind: 'artifact', id: a.id, title: a.title })))}
+          onClose={onCancel}
+        />
+      ) : (
+        <div className="flex items-center gap-2">
+          <label htmlFor={id} className="sr-only">
+            {kind === 'file' ? 'File path in the project' : 'URL'}
+          </label>
           <input
             id={id}
             ref={inputRef}
@@ -260,14 +298,14 @@ function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; 
             aria-invalid={error ? true : undefined}
             className={fieldClass(34, 'chrome', Boolean(error), kind === 'file' ? 'flex-1 font-mono text-[12.5px]!' : 'flex-1')}
           />
-        )}
-        <Button size={32} variant="primary" onClick={submit}>
-          Add
-        </Button>
-        <Button size={32} variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
+          <Button size={32} variant="primary" onClick={submit}>
+            Add
+          </Button>
+          <Button size={32} variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      )}
       {error && (
         <span className="text-[12px] text-bad" role="alert">
           {error}

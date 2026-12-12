@@ -1371,6 +1371,15 @@ must not look the same. So every gate pass records `AgentVerification.producedBy
   turn (`reviewing`, or a PR fix the agent had already submitted again), or a gate whose agent is not idle
   after the restart, is set `failed` with a reason (a send-back the agent was still fixing carries on
   when it submits).
+- The gate says `checking` (`checks: pending`, nothing run yet) the moment it takes a submit
+  (`noteSubmitted`), before the turn ends and before its pass gets ready (pre-flight, the worktree fingerprint,
+  the checks plan: seconds when git is slow). That state replaces whatever the earlier submit left (Verified,
+  failed, a send-back's `fixing`, whose `sent` it keeps), and it is what a restart in that moment finds:
+  `recover()` runs the gate again instead of leaving the work "ready for review" with no checks. An agent
+  still in the turn that submitted is resumed at start before `recover()`: its gate waits until it is idle
+  again (back to its submitted review), never handed over. It is cleared when the gate lets go of the
+  submit before its pass (the turn stops or errors, a question, Settings turn the gate off: "ready for
+  review" as without the gate).
 
 ### The user takes over
 
