@@ -26,6 +26,11 @@
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
 //   capture-design (a design's artifact agent: says whether its contract asks for artifact_capture, makes `.hero` two
 //   columns with artifacts_write, then captures its design with mcp__oide__artifact_capture at 1280 and 390px; ADR 0041)
+//   video-export (a video export agent, picked automatically for its contract: writes the storyboard, README,
+//   src/content.ts, a voice WAV and fixtures/video-sample.mp4 as its render, then video_export_finish 'First cut';
+//   a later turn shortens the intro in content.ts and finishes 'Shorter intro'; ADR 0052)
+//   video-export-fail (the same agent with no network: video_export_finish { ok: false, reason }; picked by
+//   `[fake-scenario:video-export-fail]` in its brief, then kept for the session)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -495,6 +500,72 @@ const isReviewer = () => typeof flags['--append-system-prompt'] === 'string' && 
 /** A reviewer keeps the scenario its first message named (`[fake-reviewer:<name>]`): the nudge carries none. */
 let reviewerScenario;
 
+/** Only a video export agent's contract names it (ADR 0052). */
+const isVideoAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the video export agent');
+/** A video agent keeps the scenario its brief named (`[fake-scenario:video-export…]` in the goal); replies carry none. */
+let videoScenario;
+
+/** The design a video export agent films, from its contract. */
+function videoArtifactId() {
+  const p = typeof flags['--append-system-prompt'] === 'string' ? flags['--append-system-prompt'] : '';
+  return safeJson(/The design has the oIDE artifact id ("[^"]*")/.exec(p)?.[1] ?? '""') || 'none';
+}
+
+/** What a video brief (`videoExportBrief`) asks for: length, aspect, frame size and voice. */
+function videoBrief(text) {
+  const voice = /--voice (\S+) --speed (\S+)/.exec(text);
+  return {
+    seconds: Number(/- Length: (\d+) seconds\./.exec(text)?.[1] ?? 30),
+    aspect: /- Aspect: (\S+),/.exec(text)?.[1] ?? '16:9',
+    size: /rendered at (\d+×\d+) pixels/.exec(text)?.[1] ?? '1920×1080',
+    voice: voice ? { id: voice[1], speed: Number(voice[2]) } : null,
+  };
+}
+
+function writeBinary(rel, bytes) {
+  const p = cwdFile(rel);
+  if (WRITE_FILES) {
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, bytes);
+  }
+  return `File created successfully at: ${p}`;
+}
+
+/** 0.2 s of a quiet 440 Hz tone as a 24 kHz mono 16-bit WAV (Kokoro's format), about 9.6 KB. */
+function toneWav() {
+  const rate = 24_000;
+  const n = rate / 5;
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0, 'latin1');
+  buf.writeUInt32LE(36 + n * 2, 4);
+  buf.write('WAVEfmt ', 8, 'latin1');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36, 'latin1');
+  buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 3000), 44 + i * 2);
+  return buf;
+}
+
+/** The "render": the checked-in sample MP4 (a real H.264 MP4 of about 1.6 KB) at `rel`. Nothing is rendered. */
+async function renderSample(rel) {
+  const sample = join(FIXTURES, 'video-sample.mp4');
+  await useTool('Write', { file_path: cwdFile(rel), content: '(the render: fixtures/video-sample.mp4)' }, { run: () => writeBinary(rel, readFileSync(sample)) });
+}
+
+/** `video_export_finish` for design `id`, then the turn's report (`said`, and what oIDE answered). */
+async function finishVideo(id, input, said) {
+  const r = await useTool('mcp__oide__video_export_finish', { id, ...input });
+  const text = `${said}\n${r.ok ? `oIDE: ${r.text.replace(/\s+/g, ' ').slice(0, 300)}` : `video_export_finish failed: ${r.text.replace(/\s+/g, ' ').slice(0, 300)}`}`;
+  await assistant([{ type: 'text', text }]);
+  await result(text);
+}
+
 const SCENARIOS = {
   /** A reviewer (ADR 0034): reads the diff, then passes the work with one minor finding. */
   async 'reviewer-pass'() {
@@ -886,6 +957,100 @@ const SCENARIOS = {
     await result(text);
   },
 
+  // A video export agent (ADR 0052, wiki video-export.md), picked automatically for its contract. First turn: reads
+  // its brief (length, frame size, voice), checks tools/speak.mjs is in its folder when there is a voice (never runs
+  // it), writes the storyboard, README, src/content.ts, a short voice WAV and a real MP4 (fixtures/video-sample.mp4)
+  // as its "render", then video_export_finish { ok: true, note: 'First cut' }. Later turns (src/content.ts is
+  // there): a shorter intro in content.ts, the render again, video_export_finish { ok: true, note: 'Shorter intro' }.
+  async 'video-export'(userText) {
+    const P = { storyboard: 'video/storyboard.md', readme: 'video/README.md', content: 'video/project/src/content.ts', clip: 'video/project/public/voice/intro.wav', mp4: 'video/out/video.mp4', speak: 'tools/speak.mjs' };
+    const id = videoArtifactId();
+    if (existsSync(cwdFile(P.content))) {
+      const before = readFileSync(cwdFile(P.content), 'utf8');
+      const rev = Number(/revision: (\d+)/.exec(before)?.[1] ?? 1);
+      const intro = Number(/id: 'intro', seconds: (\d+)/.exec(before)?.[1] ?? 4);
+      await useTool('Read', { file_path: cwdFile(P.content) });
+      await useTool('Edit', { file_path: cwdFile(P.content), old_string: `revision: ${rev},`, new_string: `revision: ${rev + 1},` });
+      await useTool('Edit', { file_path: cwdFile(P.content), old_string: `id: 'intro', seconds: ${intro},`, new_string: `id: 'intro', seconds: ${Math.max(1, intro - 1)},` });
+      await renderSample(P.mp4);
+      await finishVideo(id, { ok: true, note: 'Shorter intro' }, `Shortened the intro to ${Math.max(1, intro - 1)} s (revision ${rev + 1}).`);
+      return;
+    }
+    const brief = videoBrief(userText);
+    const notes = [`Brief: ${brief.seconds} s, ${brief.aspect} at ${brief.size}, ${brief.voice ? `voice ${brief.voice.id} at speed ${brief.voice.speed}` : 'no voice'}.`];
+    if (brief.voice) {
+      const found = await useTool('Glob', { pattern: P.speak }, { run: () => (existsSync(cwdFile(P.speak)) ? cwdFile(P.speak) : 'No files found') });
+      if (!found.ok || found.text === 'No files found') {
+        await finishVideo(id, { ok: false, reason: `${P.speak} is not in my folder, so I cannot make the voice-over.` }, notes.join('\n'));
+        return;
+      }
+      notes.push(`${P.speak} is in my folder (not run: this is a fixture).`);
+    }
+    const title = /product video of the design "([^"]*)"/.exec(userText)?.[1] ?? 'the design';
+    const [w, h] = brief.size.split('×').map(Number);
+    await useTool('Write', {
+      file_path: cwdFile(P.storyboard),
+      content: [
+        `# Storyboard: ${title}`,
+        '',
+        '## Assumptions',
+        '',
+        `- Product: ${title}. Colours and copy from the design's files.`,
+        brief.voice ? `- Voice-over: ${brief.voice.id} at speed ${brief.voice.speed}.` : '- No voice-over.',
+        '',
+        '## Scenes',
+        '',
+        '1. intro: the product name over its hero. Leads to the features.',
+        '2. features: two feature moments from the screenshots.',
+        '3. closing: the name and its one-line benefit.',
+        '',
+      ].join('\n'),
+    });
+    await useTool('Write', {
+      file_path: cwdFile(P.readme),
+      content: [
+        `# Video of ${title}`,
+        '',
+        '- Copy, colours, assets and scene durations: `project/src/content.ts`.',
+        '- Assets: put images in `project/public/` and name them in `content.ts`.',
+        '- Duration: change each scene\'s `seconds` in `content.ts`.',
+        `- Voice: change \`voice\` in \`content.ts\`${brief.voice ? ' and voice the lines again with `node tools/speak.mjs`' : ''}.`,
+        '- Re-render: `cd project && npx remotion render src/index.ts Video ../out/video.mp4`; preview with `npx remotion studio`.',
+        '',
+      ].join('\n'),
+    });
+    await useTool('Write', {
+      file_path: cwdFile(P.content),
+      content: [
+        "// Everything the video shows: copy, colours, asset refs and timings (see ../README.md).",
+        'export const content = {',
+        '  revision: 1,',
+        `  frame: { width: ${w || 1920}, height: ${h || 1080}, fps: 30 },`,
+        `  voice: ${brief.voice ? `{ id: '${brief.voice.id}', speed: ${brief.voice.speed} }` : 'null'},`,
+        "  colours: { ground: '#0E1013', accent: '#7AA2F7' },",
+        '  scenes: [',
+        `    { id: 'intro', seconds: 4, copy: ${JSON.stringify(title)}${brief.voice ? ", clip: 'voice/intro.wav'" : ''} },`,
+        `    { id: 'features', seconds: ${Math.max(1, brief.seconds - 7)}, copy: 'What it does' },`,
+        "    { id: 'closing', seconds: 3, copy: 'Try it today' },",
+        '  ],',
+        '} as const;',
+        '',
+      ].join('\n'),
+    });
+    if (brief.voice) {
+      await useTool('Write', { file_path: cwdFile(P.clip), content: '(24 kHz mono WAV, 0.2 s: the intro line)' }, { run: () => writeBinary(P.clip, toneWav()) });
+    }
+    await renderSample(P.mp4);
+    await finishVideo(id, { ok: true, note: 'First cut' }, notes.join('\n'));
+  },
+
+  // A video export agent that cannot make its voice-over (no network for the voice model): it checks its helper,
+  // then video_export_finish { ok: false, reason }. Picked by `[fake-scenario:video-export-fail]` in the goal.
+  async 'video-export-fail'() {
+    if (existsSync(cwdFile('tools/speak.mjs'))) await useTool('Glob', { pattern: 'tools/speak.mjs' }, { run: () => cwdFile('tools/speak.mjs') });
+    await finishVideo(videoArtifactId(), { ok: false, reason: "Couldn't download the voice model: no network." }, 'The voice model download failed.');
+  },
+
   async 'mcp-tool'(userText) {
     let tool = /\[fake-tool:(mcp__[A-Za-z0-9_-]+?__[A-Za-z0-9_-]+)\]/.exec(userText)?.[1];
     const args = safeJson(/\[fake-args:(\{[^\]]*\})\]/.exec(userText)?.[1] ?? '{}') ?? {};
@@ -1043,8 +1208,11 @@ async function runTurn(msg) {
       // verification gate's send-backs (failed checks, the reviewer's findings) get fix-checks and fix-review.
       // A reviewer's first message quotes the builder's goal (and its scenario tag): it uses its own tag.
       if (isReviewer() && !reviewerScenario) reviewerScenario = /\[fake-reviewer:([A-Za-z0-9._-]+)\]/.exec(text)?.[1];
+      // A video export agent: its brief's tag (the user's goal) or video-export, for every turn of the session.
+      if (isVideoAgent() && !videoScenario) videoScenario = /\[fake-scenario:(video-export[A-Za-z0-9._-]*)\]/.exec(text)?.[1] ?? 'video-export';
       const name =
         (isReviewer() ? reviewerScenario : undefined) ??
+        (isVideoAgent() ? videoScenario : undefined) ??
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??

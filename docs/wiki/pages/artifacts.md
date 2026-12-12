@@ -827,12 +827,44 @@ agent on the Wall that makes a Remotion video of the design and hands back numbe
   next take is numbered after the last. `recover()` watches archives and drops staging no live video agent needs.
 - **Show in folder**: `artifacts.revealExport` also accepts any take path recorded on a live video agent.
 
+#### Checking a real render
+
+`e2e/artifact-video-export.spec.ts` runs the whole session in Electron with fake-claude as the agent (no network, no
+login, a checked-in sample MP4 as the "render"; [testing](testing.md)). A real Remotion render with a Kokoro voice
+needs the user's own `claude`, npm and a download of the voice model, so it cannot run in CI. Check it by hand
+before a release that changes the video export (the brief, the contract, `speak.mjs`, the service or the tile), on
+**Windows and macOS**, with network, signed in to the Claude Code CLI:
+
+1. Open a design with at least two pages (a React design is fine), More actions › Export › **Export video…**. Write a
+   goal, pick **30 s** and an aspect, turn **Voice-over** on, play two samples, pick one of them and a pace, then
+   Make video and choose an empty folder. Allow the npm and render commands the agent asks for.
+2. When the "Take 1 of <title> saved" toast comes, Show in folder, and check `take-1/`:
+   - [ ] `video.mp4` plays, with a natural voice that sounds like the sample you picked, at the pace you picked.
+   - [ ] The captions match what the voice says, line for line and in time.
+   - [ ] The total length is within ±10% of 30 s (27 to 33 s; the player's duration or `ffprobe video.mp4`).
+   - [ ] The frame size matches the aspect: 1920×1080 for 16:9, 1080×1920 for 9:16, 1080×1080 for 1:1.
+   - [ ] `README.md` explains how to change the copy, the assets, the colours, the duration and the voice, and how to
+         re-render.
+   - [ ] `npx remotion studio` in `take-1/project/` (after `npm install`) opens the project and plays it.
+3. On the tile, reply with **one** change, for example "Use the George voice and make the closing shorter":
+   - [ ] "Take 2 … saved" comes, and `take-2/` reflects only that change (the other scenes, copy and timings as in
+         take 1; only the changed lines voiced again).
+   - [ ] Take 2 arrived faster than take 1 (no new install or model download).
+   - [ ] `take-1/` is unchanged, and the tile shows take 2 with take 1 under "1 earlier take".
+4. Quit oIDE and start it again. The tile is still on the Wall with both takes. Reply again with one change:
+   - [ ] Take 3 arrives as `take-3/` next to the others.
+5. Archive the tile: the dialog names the folder, the tile leaves the Wall, and all three takes stay on disk.
+
+Note the OS, the CLI version, the voice and how long each take took in the release's log entry.
+
 Telemetry: `artifact_exported` (`format`: png, png_full_page, pdf, clipboard, files; `scale`: 1x, 2x; `page`:
 entry, variant, other), observed in main for an export that saved, copied or handed over a download; never
 the design, page, name, path or image. `artifact_export_revealed` per Show in folder. The video service sends
 `artifact_video_export_started`, `artifact_video_take` and `artifact_video_export_closed` (on archive)
 ([telemetry](telemetry.md)). Tests: `test/integration/artifact-video-export.test.ts` (refusals, a cancelled dialog,
-the staged folder and the brief, takes 1 to 3 across a restart, the tool errors, archive only by the user).
+the staged folder and the brief, takes 1 to 3 across a restart, the tool errors, archive only by the user), and
+`e2e/artifact-video-export.spec.ts` (the dialog to the Wall tile, takes 1 and 2 on disk, Archive keeps them, the
+failure's reason; the real render is the manual check above).
 Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads, 2× and a variation's page,
 Show in folder only for what an export wrote), `e2e/artifact-export.spec.ts` (a React design in Electron, its
 PNG at 2× too), `server/design-render.test.ts` (request routing, Chromium flags and, when a Chromium is

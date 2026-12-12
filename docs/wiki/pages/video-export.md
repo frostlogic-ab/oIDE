@@ -107,3 +107,7 @@ Needs you counts, J / K / N, the reply reaches the agent, no review buttons, Arc
 `logic.test.ts` (`video` body and label), `components/VideoTakes.test.tsx` (latest and earlier takes, Show in folder,
 the failure), `Archive.test.tsx` and `packages/store/test/archive.test.ts` (listed in Wall › Archived, not in the
 design's History), `main/services/agents-notify.test.ts` (a notification opens no design).
+End to end: `e2e/artifact-video-export.spec.ts` (Electron, fake-claude's `video-export` and `video-export-fail`
+scenarios: the dialog, the tile, takes 1 and 2 in the folder, take 1 untouched, Archive keeps both, the failure's
+reason on the tile and in a toast). A real render with a voice is checked by hand:
+[artifacts › Checking a real render](artifacts.md#checking-a-real-render).
