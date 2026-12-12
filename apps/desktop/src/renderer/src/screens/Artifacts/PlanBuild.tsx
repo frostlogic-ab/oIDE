@@ -227,6 +227,7 @@ type Covered = 'missing' | 'all';
  * The board's Plan with an agent dialog, opened from a design. Reads the chosen board (it may have
  * changed since the list came) and keeps the goal and context the person edited when they pick another;
  * Start waits until the picked one is read, so the plan never goes to the board they moved away from.
+ * A picked board that can't be read leaves the dialog open on the board already read, with the reason.
  * `links`: the cards that already link the design; with any, it opens on Plan only what's not covered.
  */
 function PlanBuildDialog({
@@ -255,8 +256,14 @@ function PlanBuildDialog({
   const [context] = useState<ContextChip[]>(() => [{ kind: 'artifact', id: design.id, title: design.title }]);
   const close = useRef(onClose);
   close.current = onClose;
+  // The board picked last that could not be read, and why: shown under the Board field.
+  const [boardError, setBoardError] = useState<{ id: string; message: string } | null>(null);
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
 
   useEffect(() => {
+    // Back on the board already read (picked again, or gone back to after a failed read): nothing to read.
+    if (loadedRef.current?.meta.id === boardId) return;
     let live = true;
     oide
       .invoke('artifacts.get', { id: boardId })
@@ -265,8 +272,16 @@ function PlanBuildDialog({
       })
       .catch((err) => {
         if (!live) return;
-        toast(`Can't read the board: ${ipcErrorMessage(err)}`, 'error');
-        close.current();
+        const previous = loadedRef.current;
+        if (!previous) {
+          // The first read: there is no board to plan on.
+          toast(`Can't read the board: ${ipcErrorMessage(err)}`, 'error');
+          close.current();
+          return;
+        }
+        // Another board was picked: stay on the one already read, keeping the goal, context and images.
+        setBoardError({ id: boardId, message: ipcErrorMessage(err) });
+        setBoardId(previous.meta.id);
       });
     return () => {
       live = false;
@@ -291,6 +306,7 @@ function PlanBuildDialog({
     );
   };
 
+  const failedTitle = boardError && (boards.find((b) => b.id === boardError.id)?.title ?? 'that board');
   const boardField =
     boards.length > 1 ? (
       <Select
@@ -298,7 +314,13 @@ function PlanBuildDialog({
         value={boardId}
         options={boards.map((b) => ({ value: b.id, label: b.title }))}
         hint={<span aria-live="polite">{boardLoading ? 'Reading the board…' : 'The board the cards go to.'}</span>}
-        onChange={(e) => setBoardId(e.target.value)}
+        {...(boardError && !boardLoading
+          ? { error: <span role="alert">{`Can't read ${failedTitle}: ${boardError.message}. The cards go to ${loaded.meta.title}.`}</span> }
+          : {})}
+        onChange={(e) => {
+          setBoardError(null);
+          setBoardId(e.target.value);
+        }}
       />
     ) : (
       <p className="m-0 text-[12.5px] text-ink-3">
