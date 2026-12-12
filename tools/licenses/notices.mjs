@@ -20,12 +20,14 @@
 //      Inter / JetBrains Mono / Codicon files Vite emits, each with its licence and copyright; the
 //      check fails for a font family with no record and, after a build, for any font in
 //      apps/desktop/out/renderer that matches no record.
+//   6. The voice samples of the video export's voice picker (tools/licenses/voices.mjs): Kokoro-82M and kokoro-js.
 // The output is deterministic (no dates), so `--check` can compare it byte for byte.
 
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBuiltFonts, collectFonts, readLicenseText, renderFonts, UPSTREAM_PACKAGE_TEXTS } from './fonts.mjs';
+import { renderVoices } from './voices.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DESKTOP = join(ROOT, 'apps', 'desktop');
@@ -396,6 +398,8 @@ for (const r of list) {
 }
 md += '\n---\n\n';
 md += renderFonts(fonts.records);
+md += '\n---\n\n';
+md += renderVoices();
 md = md.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 
 /* ------------------------------------------------------------------ output */
