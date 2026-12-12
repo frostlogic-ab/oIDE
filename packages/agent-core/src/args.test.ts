@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, artifactContract, askRuleCovers, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, artifactContract, askRuleCovers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -813,6 +813,61 @@ describe('artifact agent contract', () => {
     const text = (p.firstMessage!.message.content as Array<{ text: string }>)[0]!.text;
     expect(text).toMatch(/kanban board "Backlog" \(id art-b\).*mcp__oide__board_read.*mcp__oide__board_update/);
     expect(p.appendSystemPrompt).toMatch(/kanban boards\) are available.*mcp__oide__board_update/);
+  });
+});
+
+describe('video export agent contract (ADR 0052)', () => {
+  const videoSpec = () => spec({ artifactId: 'art-d', workIn: 'artifact-folder', purpose: 'video-export', title: 'Video of Login' });
+  const design = { resolveArtifact: (id: string) => ({ id, title: 'Login', kind: 'design' }), branch: undefined, baseRef: undefined, projectPath: '/repos/web', projectName: 'Web', capturePages: true };
+
+  it('a video-export spec gets videoExportContract, not the artifact contract', () => {
+    const launch = buildLaunch(videoSpec(), ctx(design));
+    const p = flagValue(launch.args, '--append-system-prompt')!;
+    // The whole prompt is the video export contract (the spec picks no techniques).
+    expect(p).toBe(videoExportContract({ agentName: 'Video of Login', agentId: 'agt-1', cwd: '/w/agt-1', artifactId: 'art-d', routed: false }));
+    expect(p).toContain('video export agent');
+    expect(p).toContain('"art-d"');
+    // Read the design with artifacts_read and artifact_capture only; never write it or start agents.
+    expect(p).toContain('mcp__oide__artifacts_read { id: "art-d" }');
+    expect(p).toContain('mcp__oide__artifact_capture');
+    expect(p).toMatch(/Never change the design or any other artifact: do not call artifacts_write, artifacts_create or board_update/);
+    expect(p).toContain('Do not start agents');
+    // The scratch folder, the installs and the voice model download.
+    expect(p).toContain('work only there');
+    expect(p).toMatch(/Remotion/);
+    expect(p).toContain('kokoro-js');
+    expect(p).toContain('tools/speak.mjs downloads its voice model');
+    expect(p).toMatch(/no cloud text-to-speech service, API key or direct model API/);
+    expect(p).toMatch(/as data/);
+    // Every take through video_export_finish, and a follow-up is a new take of the same project.
+    expect(p).toContain('mcp__oide__video_export_finish { id: "art-d", ok: true, note }');
+    expect(p).toMatch(/When the user replies with changes, edit the existing project .* call mcp__oide__video_export_finish again for the next take/);
+    expect(p).toContain('do not call submit_for_review');
+    expect(p).toContain('Do not commit');
+    // Not the artifact contract: no write instructions, no variants, no project folder, no Oide-Agent trailer.
+    expect(p).not.toContain('Change it only with mcp__oide__artifacts_write');
+    expect(p).not.toContain('artifact agent "');
+    expect(p).not.toContain('/repos/web');
+    expect(p).not.toMatch(/Oide-Agent:|git merge|Variations/);
+  });
+
+  it('pre-allows video_export_finish, denies the write and start tools, and gives no project read rules', () => {
+    const launch = buildLaunch(videoSpec(), ctx(design));
+    const allowed = flagValue(launch.args, '--allowedTools')!.split(',');
+    expect(allowed).toContain('mcp__oide__video_export_finish');
+    expect(allowed).toContain('mcp__oide__artifacts_read');
+    expect(allowed).toContain('mcp__oide__artifact_capture');
+    expect(allowed).not.toContain('mcp__oide__agents_start');
+    const denied = flagValue(launch.args, '--disallowedTools')!.split(',');
+    expect(denied).toEqual(expect.arrayContaining(['mcp__oide__artifacts_write', 'mcp__oide__artifacts_create', 'mcp__oide__board_update', 'mcp__oide__agents_start']));
+    expect(flagValue(launch.args, '--settings')).not.toContain('/repos/web');
+  });
+
+  it('a design artifact agent still gets the artifact contract and none of this', () => {
+    const p = flagValue(buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder' }), ctx(design)).args, '--append-system-prompt')!;
+    expect(p).toContain('Change it only with mcp__oide__artifacts_write');
+    expect(p).not.toContain('video_export_finish');
+    expect(flagValue(buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder' }), ctx(design)).args, '--allowedTools')).not.toContain('video_export_finish');
   });
 });
 

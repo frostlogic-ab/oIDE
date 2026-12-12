@@ -33,6 +33,15 @@ describe('IpcRouter', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('artifacts.startAgent refuses purpose (a video export agent starts only from Export video…) with invalid_input', async () => {
+    const r = new IpcRouter();
+    const handler = vi.fn(() => ({}));
+    r.register('artifacts.startAgent', handler as never);
+    const res = await r.dispatch({ command: 'artifacts.startAgent', input: { id: 'art-1', text: 'Make a video', purpose: 'video-export' } }, meta);
+    expect(res).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('passes parsed input (with defaults) and returns the value', async () => {
     const r = new IpcRouter();
     const handler = vi.fn((input: { cwd: string; cols: number; rows: number }) => ({ terminalId: `${input.cols}x${input.rows}` }));

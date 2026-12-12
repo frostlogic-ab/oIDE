@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { BOARD_PLAN_DESIGN_CHANGES_INLINE, defaultBoard, designPlannedKey, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
-import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
+import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, liveArtifactAgents, type ArtifactAgentDeps } from './artifact-agent.js';
 import type { DesignChangesStore } from './design-changes.js';
 
 const PROJECT = join('/work', 'site');
@@ -388,6 +388,18 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
     const { svc, spawn } = starter(live);
     await expect(svc.start({ id: 'art-1', text: 'x' })).rejects.toMatchObject({ code: 'busy', message: expect.stringMatching(/already has 3 live conversations.*"Chat 0"/) });
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('a video export session of the design does not use up one of its live conversations (ADR 0052)', async () => {
+    const chats = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS - 1 }, (_, i) => agent({ id: `c${i}`, title: `Chat ${i}`, status: 'running', createdAt: i }));
+    const video = agent({ id: 'v1', title: 'Video of Landing', status: 'running', purpose: 'video-export', workIn: 'artifact-folder', createdAt: 9 });
+    expect(liveArtifactAgents([...chats, video], 'art-1').map((a) => a.id)).toEqual(['c1', 'c0']);
+    const { svc, spawn } = starter([...chats, video]);
+    await expect(svc.start({ id: 'art-1', text: 'One more' })).resolves.toMatchObject({ id: 'new' });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    // With the cap reached by real conversations, the video session is not the one named to end.
+    const full = [...chats, agent({ id: 'c9', title: 'Chat 9', status: 'running', createdAt: 5 }), video];
+    await expect(starter(full).svc.start({ id: 'art-1', text: 'x' })).rejects.toMatchObject({ code: 'busy', message: expect.not.stringContaining('Video of Landing') });
   });
 
   describe('other artifacts in the first message (context)', () => {

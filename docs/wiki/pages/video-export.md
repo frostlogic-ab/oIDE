@@ -7,9 +7,11 @@ user archives it; the user replies there with changes and gets a new take each t
 [ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md). Related: [artifacts](artifacts.md),
 [protocol](protocol.md), [telemetry](telemetry.md), [agent-supervisor](agent-supervisor.md).
 
-Status (2026-12-12): the contract is in `@oide/protocol` (this page). The main service, the agent's MCP tool and
-contract, the Export video… dialog and the Wall tile are later cards; until the service lands,
-`artifacts.exportVideo` answers `unavailable`.
+Status (2026-12-12): the contract is in `@oide/protocol` (this page). The agent's role is in place: `AgentSpec.purpose:
+'video-export'`, its contract (`videoExportContract`), its read-only MCP gating and `video_export_finish`
+([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). The main service (which spawns it and
+implements `videoExport.finish`), the Export video… dialog and the Wall tile are later cards; until the service lands,
+`artifacts.exportVideo` answers `unavailable` and `video_export_finish` is not offered.
 
 ## The contract (`packages/protocol/src/video-export.ts`)
 
@@ -89,3 +91,11 @@ reason, a path or the design.
 aspects, voice ids and speeds, and any extra key; the brief names the output paths, the finish tool, the length,
 aspect and goal, the follow-up rule, and (with a voice) the helper, the voice and speed and the no-fallback rule, or
 (without) no audio; the state parses on `AgentSummary`; the IPC command and the three telemetry events.
+The agent's role: `packages/mcp-server/src/server.test.ts` (video export agent: `video_export_finish` only for the
+session of that design, take 1 then take 2; the write and start tools refused, read and capture at every frame size
+work), `packages/agent-core/src/args.test.ts` (`videoExportContract` instead of `artifactContract`, the allowed and
+denied tools), `supervisor-archive.test.ts` (it waits for a Max running slot; `setVideoExport`, archive and unarchive),
+`packages/protocol/src/agent.test.ts` (`takesRunningSlot`, `isArtifactConversation`, `artifacts.startAgent` refuses
+`purpose`), `packages/store/test/archive.test.ts` (purpose and takes across a restart and archive/unarchive),
+`apps/desktop/src/main/services/agents-purpose.test.ts` and `artifact-agent.test.ts` (not one of the 3 live
+conversations).

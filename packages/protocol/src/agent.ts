@@ -61,8 +61,27 @@ export function providerOf(x: { provider?: AgentProvider | undefined } | undefin
  * do not (ADR 0017 §1): a chat in a scratch folder is not a builder's load, so it neither waits for a slot
  * nor holds one back from a builder, Autopilot or a schedule.
  */
-export function takesRunningSlot(x: { workIn?: string | undefined } | undefined): boolean {
-  return x?.workIn !== 'artifact-folder';
+export function takesRunningSlot(x: { workIn?: string | undefined; purpose?: string | undefined } | undefined): boolean {
+  // A video export (ADR 0052) renders for minutes in a headless browser: a builder's load, so it waits for a slot.
+  return x?.workIn !== 'artifact-folder' || x.purpose === 'video-export';
+}
+
+/**
+ * What an agent oIDE started for one job is for, when it is not an ordinary or artifact agent.
+ * `video-export` (ADR 0052, wiki video-export.md): a Wall session that makes a video of the design
+ * `artifactId` in its scratch folder. It reads the design and never writes it; every render is a take
+ * handed back with `video_export_finish`. Set by main only (the video export service); refused from Spawn
+ * and from `artifacts.startAgent`.
+ */
+export const AgentPurpose = z.enum(['video-export']);
+export type AgentPurpose = z.infer<typeof AgentPurpose>;
+
+/**
+ * Whether an agent is one of its artifact's design conversations (the Agent panel's tabs, counted toward
+ * `MAX_LIVE_ARTIFACT_CONVERSATIONS`). A video export session is a Wall session, not a conversation.
+ */
+export function isArtifactConversation(x: { artifactId?: string | undefined; purpose?: string | undefined }): boolean {
+  return x.artifactId !== undefined && x.purpose !== 'video-export';
 }
 
 /**
@@ -231,6 +250,11 @@ export const AgentSpec = z.object({
    * `workIn: 'artifact-folder'`; refused from Spawn.
    */
   artifactId: Id.optional(),
+  /**
+   * What the agent is for (`AgentPurpose`): `video-export` only with `workIn: 'artifact-folder'` and
+   * `artifactId`, Claude Code only. Set by main only (the video export service); refused from Spawn.
+   */
+  purpose: AgentPurpose.optional(),
   /**
    * A board's planning agent (kanban-boards.md › Plan with an agent): the artifact agent of the board
    * `artifactId`, started by the board header's Plan with an agent… It reads the project read-only and
@@ -1431,6 +1455,8 @@ export const AgentSummary = z.object({
   workIn: WorkIn.optional(),
   /** The artifact an artifact agent edits (from its spec). */
   artifactId: Id.optional(),
+  /** What the agent is for (from its spec), e.g. a video export session. Unset for ordinary and artifact agents. */
+  purpose: AgentPurpose.optional(),
   /** A video export session (ADR 0052): the design, the options and the takes saved so far. Set only for that agent. */
   videoExport: VideoExportState.optional(),
   /** A board's planning agent (from its spec): it only adds cards to the board `artifactId`. */

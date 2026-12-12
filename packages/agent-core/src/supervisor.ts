@@ -26,6 +26,7 @@ import {
   type PermissionRequest,
   type PlanImplementMode,
   type UserMessage,
+  type VideoExportState,
 } from '@oide/protocol';
 import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError, type GateCheck } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
@@ -220,9 +221,10 @@ const ARTIFACT_EDIT_MODES: ReadonlySet<PermissionMode> = new Set(['acceptEdits',
  * True for an artifact agent writing its own artifact in a mode that edits without asking (Edit
  * automatically, Auto, Bypass). Manual and Plan still ask. Other artifacts are refused by main anyway.
  */
-export function ownArtifactWrite(rec: { spec: Pick<AgentSpec, 'artifactId'>; reducer: { summary: Pick<AgentSummary, 'mode'> } }, req: Pick<PermissionRequest, 'toolName' | 'input' | 'subagentId'>): boolean {
+export function ownArtifactWrite(rec: { spec: Pick<AgentSpec, 'artifactId' | 'purpose'>; reducer: { summary: Pick<AgentSummary, 'mode'> } }, req: Pick<PermissionRequest, 'toolName' | 'input' | 'subagentId'>): boolean {
   const id = rec.spec.artifactId;
-  if (!id || !ARTIFACT_WRITE_TOOLS.has(req.toolName) || !ARTIFACT_EDIT_MODES.has(rec.reducer.summary.mode)) return false;
+  // A video export agent (ADR 0052) only reads its design: oIDE refuses its writes, so none goes without asking.
+  if (!id || rec.spec.purpose === 'video-export' || !ARTIFACT_WRITE_TOOLS.has(req.toolName) || !ARTIFACT_EDIT_MODES.has(rec.reducer.summary.mode)) return false;
   const input = req.input && typeof req.input === 'object' ? (req.input as Record<string, unknown>) : {};
   return input.id === id;
 }
@@ -339,6 +341,10 @@ export class Supervisor {
       if (spec.boardPlan) throw new LaunchError(`${name} agents cannot plan a board yet. Plan with Claude Code.`);
     }
     if (spec.boardPlan && (!spec.artifactId || spec.workIn !== 'artifact-folder')) throw new LaunchError("A planning agent is a board's artifact agent.");
+    // A video export session (ADR 0052) works in a scratch folder on one design, as one Claude Code agent.
+    if (spec.purpose === 'video-export' && (!spec.artifactId || spec.workIn !== 'artifact-folder' || spec.boardPlan || spec.reviewOf !== undefined || n > 1 || provider !== 'claude')) {
+      throw new LaunchError("A video export agent is one Claude Code agent in its design's scratch folder.");
+    }
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
     }
@@ -368,6 +374,7 @@ export class Supervisor {
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
+        ...(s.purpose ? { purpose: s.purpose } : {}),
         ...(s.boardPlan ? { boardPlan: true as const } : {}),
         ...(s.startedBy ? { startedBy: s.startedBy } : {}),
         ...(s.autopilot ? { autopilot: s.autopilot } : {}),
@@ -1480,6 +1487,20 @@ export class Supervisor {
     if (!run && !rec.reducer.summary.checksRun) return;
     if (run) rec.reducer.summary.checksRun = run;
     else delete rec.reducer.summary.checksRun;
+    this.publishSummary(rec);
+  }
+
+  /**
+   * A video export session's state (ADR 0052): the design, the options and the takes saved so far. Set by
+   * main's video export service on a video-export agent only (ignored for any other). Publishes (and so
+   * persists) only on a change; it then survives a restart and an archive/unarchive with the summary.
+   */
+  setVideoExport(agentId: string, state: VideoExportState): void {
+    const rec = this.agents.get(agentId);
+    if (!rec || rec.spec.purpose !== 'video-export') return;
+    const cur = rec.reducer.summary.videoExport;
+    if (cur && JSON.stringify(cur) === JSON.stringify(state)) return;
+    rec.reducer.summary.videoExport = state;
     this.publishSummary(rec);
   }
 

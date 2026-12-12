@@ -49,11 +49,12 @@ Artifacts storage: [artifacts](artifacts.md).
 | `review_diff` / `submit_verdict` ([ADR 0034](../../adr/0034-reviewer-agents.md)) | Only for a reviewer agent (`reviews.isReviewer(agentId)`, i.e. `spec.reviewOf`; the `ReviewsBackend` is main's `ReviewerService`). A reviewer is listed `permission_prompt`, `review_diff` and `submit_verdict` only (plus `propose_card` when its builder was started for a card, ADR 0034 amendment 2026-12-02), and every other oIDE tool is refused on the call ("not available to a reviewer agent"); an ordinary agent calling these two gets "Only a reviewer agent oIDE started can use this tool". It also never gets `agents_start`. `review_diff {}`: `formatReviewDiff` of the builder's diff: `=== path: status` then the patch, each patch cut at `REVIEW_LIMITS.diffFile` (40 000) characters and the answer at `diffTotal` (200 000), with a note where it cut, all between `<diff>` tags as data. `submit_verdict {verdict, summary, findings[{path?, line?, side?, severity, body}], criteria?[{index, met, note?}]}`: checked with `ReviewVerdictInput` (at most 50 findings, 30 criteria answers, a note cut at 2000 characters), `normalizeVerdict` makes any blocker or major finding, or any unmet criterion, a `fail`, accepted once per agent (a second call is refused). When the review has acceptance criteria, main refuses a verdict without exactly one answer for each of 1 to N (`criteriaAnswersProblem`: "…criterion 4 is not answered. Answer criteria 1 to 4 in criteria: [{ index, met, note? }]…"); a refused verdict is not recorded, so the reviewer calls again, and main (`ReviewerService.submitVerdict`) checks the caller against `reviewOf` again. Returns `{ok, verdict, findings, next}`. See [verification](verification.md). |
 | `artifact_retrieval_add_files` | `{id, files}` (1 to 500 `AgentArtifactFileInput`). Listed only when `backend.isRetrievalAgent(agentId)`; main (`ArtifactRetrievalService.addFiles`) refuses any agent but the artifact's `retrieval.agentId` while `status` is `retrieving`. Stages the files (a path given again replaces it); returns `{ok, staged, files, bytes}` (totals so far). |
 | `artifact_retrieval_finish` | `{id, ok, reason?, entry?, title?, kind?}`. Same caller check. `ok: true` commits the staged files as one new version (`{ok, status: 'ready', version, entry}`), or reports why oIDE could not use them (`isError`, status `failed`); `ok: false` records `reason` (`{status: 'failed', error}`). Either way the agent is told to end its turn. |
+| `video_export_finish` ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md), [video-export](video-export.md)) | `{id, ok, reason?, note?}` (strict: `VideoExportFinish` plus the design's `id`; `reason` required when `ok` is false; `note` one line, at most 200 characters; `reason` at most 500). Listed and callable only for the agent the video export service started for that design: `VideoExportBackend.artifactOf(agentId)` (main: the spec's `artifactId` when `purpose` is `video-export` and the agent is on the Wall, not archived) and a `finish` backend. Any other agent (ordinary, artifact, retrieval, reviewer) gets an error and main sees nothing; an `id` other than its own design is refused. Routed to `videoExport.finish(ctx, id, result)`, which saves the next numbered take or records the failure; it answers `{ok: true, take, path, next}` (the take number and its folder) or `{ok: false, recorded: true, next}`. Callable again for every take while the agent is unarchived (take 1, take 2, …). Pre-allowed only for that agent (agent-core `args.ts`). |
 
 ## API
 
 ```ts
-const mcp = new OideMcpServer({ appDataDir, artifacts?, agents?, onArtifactUse?, permissionTimeoutMs?, port?, log? });
+const mcp = new OideMcpServer({ appDataDir, artifacts?, agents?, videoExport?, onArtifactUse?, permissionTimeoutMs?, port?, log? });
 await mcp.start();                                   // { port }
 await mcp.registerAgent(agentId, { onPermissionRequest, onPermissionResolved, onReview, onTitle? }, extraServers?, { projectId? });
                                                      // → { agentId, url, secret, mcpConfigPath, env, acpServers }
@@ -68,6 +69,15 @@ await mcp.close()                                    // deny pending, stop liste
 with `ctx = { agentId, projectId? }`. Main implements it (`mcpArtifacts` in `apps/desktop/src/main/services/core.ts`) over the
 artifacts store: SEC-26 visibility, `fromFile` resolved against the calling agent's own worktree (never in the store),
 and the retrieval tools routed to `ArtifactRetrievalService` ([artifacts](artifacts.md)).
+
+**A video export agent** (`AgentSpec.purpose: 'video-export'`, ADR 0052) is offered `permission_prompt`, `set_title`,
+`artifacts_list`, `artifacts_read`, `artifact_capture` (its design, at any video frame size in `VIDEO_EXPORT_LIMITS.frames`:
+1920×1080, 1080×1920, 1080×1080 all fit the capture limits) and `video_export_finish`, nothing else. Its
+`artifacts_write`, `artifacts_create`, `board_update`, `agents_start`, `agents_list` and `propose_card` calls are refused
+before any backend sees them ("You make a video of the design and only read it…"), and main's `mcpArtifacts` refuses its
+writes too (`videoExportOf`). `VideoExportBackend { artifactOf(agentId) → artifactId | undefined; finish?(ctx, id,
+{ok, reason?, note?}) → {saved: true, take, path} | {saved: false} }` is passed as `videoExport`; main wires
+`artifactOf` from the supervisor's spec, and `finish` comes with the video export service.
 
 `AgentsBackend { canStart(agentId); check(ctx, StartAgentRequest) → StartApproval {title, mode}; release(ctx, request, 'denied' | 'abandoned'); start(ctx, request, approved?) → StartedAgentInfo & {linkedCard?}; list(ctx) → StartedAgentInfo[] }`
 is main's `AgentStarterService` (agents starting agents, [ADR 0027](../../adr/0027-agents-start-agents.md)); the

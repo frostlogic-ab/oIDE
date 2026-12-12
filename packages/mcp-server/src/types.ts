@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, VideoExportFinish } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -242,6 +242,27 @@ export interface ArtifactCaptureInput {
   fullPage?: boolean;
 }
 
+/** What `video_export_finish` saved: take `take` (from 1) in its folder `path`, or the failure was recorded. */
+export type VideoExportFinishResult = { saved: true; take: number; path: string } | { saved: false };
+
+/**
+ * Implemented in main (the video export service, ADR 0052): a video export agent hands back each render as a
+ * numbered take. Main checks the caller is the session it started for that design, and copies the take out.
+ */
+export interface VideoExportBackend {
+  /**
+   * The design a video export agent makes a video of: set only for an agent the video export service started,
+   * while it is on the Wall (not archived). Such an agent reads the design and never writes it.
+   */
+  artifactOf(agentId: string): string | undefined;
+  /**
+   * Save the take (`ok`: `video/out/video.mp4` is rendered) as the next numbered take, or record why it failed.
+   * Throws with a reason the agent can act on (no video file, too large, too many takes). Without it the tool
+   * is not offered.
+   */
+  finish?(ctx: ArtifactContext, id: string, result: VideoExportFinish): Promise<VideoExportFinishResult>;
+}
+
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
 export interface PeerInfo {
   agentId: string;
@@ -301,6 +322,8 @@ export interface OideMcpServerOptions {
   peers?: PeersBackend;
   /** A short note to a peer of the same project (ADR 0049 amendment 2026-12-09): `message_agent`. */
   messages?: AgentMessagesBackend;
+  /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
+  videoExport?: VideoExportBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

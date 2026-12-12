@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { Git, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -178,6 +178,32 @@ export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.no
  */
 /** Statuses at which GitService.notePushedTo looks whether the agent pushed its work to another branch's PR. */
 const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'done', 'stopped']);
+
+/**
+ * `AgentSpec.purpose` is set only by main's video export service (ADR 0052, `opts.videoExport`): never from
+ * Spawn, the Agent panel (`artifacts.startAgent`) or an agent (`invalid_input`). Such an agent is one Claude Code
+ * artifact agent of its design, in its scratch folder, never in Bypass and nothing else oIDE starts.
+ */
+export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?: boolean; videoExport?: boolean }): void {
+  if (input.purpose !== undefined && !opts.videoExport) throw new IpcError('A video export agent starts only from a design’s Export video….', 'invalid_input');
+  if (
+    opts.videoExport &&
+    (input.purpose !== 'video-export' ||
+      !opts.artifactAgent ||
+      input.workIn !== 'artifact-folder' ||
+      !input.artifactId ||
+      providerOf(input) !== 'claude' ||
+      input.mode === 'bypassPermissions' ||
+      (input.attempts ?? 1) > 1 ||
+      input.boardPlan !== undefined ||
+      input.startedBy !== undefined ||
+      input.autopilot !== undefined ||
+      input.schedule !== undefined ||
+      input.reviewOf !== undefined)
+  ) {
+    throw new IpcError('A video export agent is one Claude Code agent in its design’s scratch folder, never in Bypass.', 'invalid_input');
+  }
+}
 
 export class AgentsService {
   readonly supervisor: Supervisor;
@@ -988,10 +1014,12 @@ export class AgentsService {
    * spawned from the renderer's Spawn, so its narrower contract and folder are always main's choice.
    * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
    * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer. `autopilot` only by
-   * AutopilotService (ADR 0039). `schedule` only by ScheduleService (ADR 0039, Schedules).
+   * AutopilotService (ADR 0039). `schedule` only by ScheduleService (ADR 0039, Schedules). `videoExport`
+   * only by the video export service (ADR 0052): an artifact agent with `purpose: 'video-export'`.
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean; videoExport?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
+    assertSpawnPurpose(input, opts);
     // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
     if (input.reviewOf !== undefined && !opts.reviewer) throw new IpcError('Only oIDE starts reviewer agents (Review › Request a review).', 'forbidden');
     if (
@@ -1336,7 +1364,8 @@ export class AgentsService {
     if (!p) throw new IpcError('Its project is not open in oIDE. Open the project first.', 'conflict');
     const summary = r.summary!;
     // An artifact conversation comes back alongside the artifact's live ones, up to the cap (ADR 0017).
-    if (summary.artifactId) assertArtifactConversationRoom(liveArtifactAgents(this.list(), summary.artifactId));
+    // A video export session is a Wall session, not one of them (ADR 0052).
+    if (summary.artifactId && isArtifactConversation(summary)) assertArtifactConversationRoom(liveArtifactAgents(this.list(), summary.artifactId));
     const wt = summary.worktreePath;
     const gone = Boolean(summary.archived?.worktreeRemoved) || (wt !== undefined && !existsSync(wt));
     const noSession = !summary.sessionId;

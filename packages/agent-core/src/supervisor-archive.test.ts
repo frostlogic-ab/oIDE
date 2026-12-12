@@ -111,6 +111,54 @@ describe('Supervisor.archive / unarchive', () => {
   }, 30_000);
 });
 
+describe('video export agents (ADR 0052)', () => {
+  const video = () => spec({ title: 'Video of Login', workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'video-export' });
+  const state = (n: number) => ({
+    artifactId: 'art-1',
+    artifactTitle: 'Login',
+    options: { goal: 'Show sign-in', durationSec: 30 as const, voice: null, aspect: '16:9' as const },
+    takes: Array.from({ length: n }, (_, i) => ({ n: i + 1, path: `/v/take-${i + 1}`, at: i })),
+  });
+
+  it('waits for a Max running slot, unlike other artifact agents', async () => {
+    const h = await harness('--fake-scenario permission', 1);
+    const [builder] = await h.sup.spawn(spec());
+    await h.status(builder!.id, 'needs-permission');
+    const [v] = await h.sup.spawn(video());
+    expect(v).toMatchObject({ status: 'queued', purpose: 'video-export', artifactId: 'art-1' });
+    const [chat] = await h.sup.spawn(spec({ title: 'Edit Login', workIn: 'artifact-folder', artifactId: 'art-1' }));
+    expect(chat!.status).not.toBe('queued');
+    expect(h.get(v!.id).status).toBe('queued');
+    await h.sup.archive(builder!.id, { reason: 'archived-by-user' });
+    await waitFor(() => h.get(v!.id).status !== 'queued', 10_000, 'video agent got the slot');
+  }, 30_000);
+
+  it('keeps its purpose and takes through archive and unarchive; setVideoExport ignores other agents', async () => {
+    const h = await harness('--fake-scenario basic');
+    const [v] = await h.sup.spawn(video());
+    const [other] = await h.sup.spawn(spec());
+    h.sup.setVideoExport(v!.id, state(1));
+    h.sup.setVideoExport(v!.id, state(2));
+    h.sup.setVideoExport(other!.id, state(1));
+    expect(h.get(other!.id).videoExport).toBeUndefined();
+    expect(h.saved.get(v!.id)).toMatchObject({ purpose: 'video-export', videoExport: { takes: [{ n: 1 }, { n: 2 }] } });
+
+    const archived = await h.sup.archive(v!.id, { reason: 'archived-by-user' });
+    expect(archived).toMatchObject({ purpose: 'video-export', videoExport: { takes: [{ n: 1 }, { n: 2 }] } });
+    const back = h.sup.unarchive({ spec: video(), summary: h.saved.get(v!.id)! });
+    expect(back).toMatchObject({ purpose: 'video-export', videoExport: { takes: [{ n: 1 }, { n: 2 }] } });
+    h.sup.setVideoExport(v!.id, state(3));
+    expect(h.get(v!.id).videoExport?.takes).toHaveLength(3);
+  }, 30_000);
+
+  it('refuses a video export spec that is not one Claude Code agent of a design', async () => {
+    const h = await harness('--fake-scenario basic');
+    await expect(h.sup.spawn(spec({ purpose: 'video-export' }))).rejects.toThrow(/video export agent/);
+    await expect(h.sup.spawn({ ...video(), attempts: 2 })).rejects.toThrow(/video export agent/);
+    expect(h.sup.list()).toEqual([]);
+  });
+});
+
 describe('Supervisor.restore: interrupted agents', () => {
   it('marks agents that were working as Interrupted (restart or crash) and clears it once they run again', async () => {
     const h = await harness('--fake-scenario basic');
