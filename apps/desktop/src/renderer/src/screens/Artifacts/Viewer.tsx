@@ -875,10 +875,12 @@ export function Viewer({
   const exportPage = exportPageOf(previewPage, meta.entry, previewVariant);
   const unsavedNote = unsavedExportNote(meta.version, anyDirty);
   /** An export (an image's request, or Make video's options) asked for while edits are unsaved: the confirmation names them first. */
-  const [exportAsk, setExportAsk] = useState<ExportRequest | { video: VideoExportOptions } | null>(null);
+  const [exportAsk, setExportAsk] = useState<ExportRequest | { video: VideoExportOptions; projectId?: string } | null>(null);
   // Export video… (ExportVideoDialog): starts a video agent on the Wall. Not one at a time: another video can start.
   const [videoOpen, setVideoOpen] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
+  // A design without an open project: main answered needs_project, so the dialog asks which one (until it closes).
+  const [videoAskProject, setVideoAskProject] = useState(false);
   // Save and export: only when one Save covers every unsaved edit (and no conflict needs a choice first).
   const unsavedSources = [dirty, file.dirty, designDirty].filter(Boolean).length;
   const canSaveAndExport = unsavedSources === 1 && !conflict;
@@ -914,20 +916,26 @@ export function Viewer({
     else void runExport(req);
   };
   /** Make video: the dialog stays open (busy) through main's folder dialog, and closes once the agent started. */
-  const runVideoExport = async (options: VideoExportOptions) => {
+  const closeVideo = () => {
+    setVideoOpen(false);
+    setVideoAskProject(false);
+  };
+  const runVideoExport = async (options: VideoExportOptions, projectId?: string) => {
     if (videoBusy) return;
     setVideoBusy(true);
     try {
-      if ((await exportVideo(meta, options)) === 'started') setVideoOpen(false);
+      const out = await exportVideo(meta, options, projectId);
+      if (out === 'started') closeVideo();
+      else if (out === 'needs_project') setVideoAskProject(true);
     } finally {
       setVideoBusy(false);
     }
   };
-  const requestVideoExport = (options: VideoExportOptions) => {
-    if (anyDirty) setExportAsk({ video: options });
-    else void runVideoExport(options);
+  const requestVideoExport = (options: VideoExportOptions, projectId?: string) => {
+    if (anyDirty) setExportAsk({ video: options, ...(projectId ? { projectId } : {}) });
+    else void runVideoExport(options, projectId);
   };
-  const runAsked = (req: ExportRequest | { video: VideoExportOptions }) => ('video' in req ? runVideoExport(req.video) : runExport(req));
+  const runAsked = (req: ExportRequest | { video: VideoExportOptions; projectId?: string }) => ('video' in req ? runVideoExport(req.video, req.projectId) : runExport(req));
   const saveAndExport = async () => {
     const req = exportAsk;
     setExportAsk(null);
@@ -1409,7 +1417,15 @@ export function Viewer({
           </>
         }
       />
-      <ExportVideoDialog open={videoOpen} onClose={() => setVideoOpen(false)} title={meta.title} {...(exportPage ? { page: exportPage } : {})} busy={videoBusy} onSubmit={requestVideoExport} />
+      <ExportVideoDialog
+        open={videoOpen}
+        onClose={closeVideo}
+        title={meta.title}
+        {...(exportPage ? { page: exportPage } : {})}
+        busy={videoBusy}
+        askProject={videoAskProject}
+        onSubmit={requestVideoExport}
+      />
       <Dialog
         open={exportAsk !== null}
         onClose={() => setExportAsk(null)}

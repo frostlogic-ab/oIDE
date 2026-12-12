@@ -283,6 +283,8 @@ async function invokeAll(command: string, input: unknown): Promise<unknown> {
     case 'artifacts.revealExport':
       return { ok: true };
     case 'artifacts.exportVideo':
+      // As main: a design without a project needs the one the agent runs under (a Personal design).
+      if (!arts[i.id]!.meta.projectId && !(input as { projectId?: string }).projectId) throw new Error('[needs_project] Choose the project the video agent runs under.');
       return { status: 'started', agentId: 'ag-video' };
     case 'artifacts.files': {
       const a = arts[i.id]!;
@@ -934,6 +936,27 @@ describe('Rename, delete and compare', () => {
     expect((await screen.findByRole('menuitem', { name: 'Export video…' })).hasAttribute('disabled')).toBe(false);
     act(() => started.action!.run());
     expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'ag-video' } });
+  });
+
+  it('Export video… of a Personal design asks which project the agent runs under, then starts it', async () => {
+    const { projectId: _, ...personal } = arts['a-site']!.meta;
+    arts['a-site']!.meta = { ...personal, location: 'app-data' };
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export video…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Export video' });
+    expect(within(dialog).queryByLabelText('Run the agent under')).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Show the docs' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make video' }));
+    // Main answers needs_project: no error toast, the form stays and asks.
+    const pick = (await within(dialog).findByLabelText('Run the agent under')) as HTMLSelectElement;
+    expect(pick.value).toBe('oide');
+    expect(useUi.getState().toasts.filter((t) => t.level === 'error')).toEqual([]);
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Show the docs');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make video' }));
+    await waitFor(() => expect(calls('artifacts.exportVideo').map((c) => c.projectId)).toEqual([undefined, 'oide']));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export video' })).toBeNull());
+    expect(useUi.getState().toasts.some((t) => t.message === 'Video of Docs site started on the Wall')).toBe(true);
   });
 
   it('Make video with unsaved edits asks first: Cancel keeps the form, Export v1, Save and export', async () => {

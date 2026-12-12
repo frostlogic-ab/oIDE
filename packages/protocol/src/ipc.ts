@@ -1148,11 +1148,14 @@ export const Commands = {
    * A design's More actions › Export video… (ADR 0052, wiki video-export.md). Main asks for the folder the takes go
    * to in the native folder dialog (`cancelled` when the user closes it; nothing starts), then starts the video agent
    * (the user's own `claude` CLI, on the Wall, counted toward Max running) with `videoExportBrief` as its first
-   * message, and answers with its id. The input is strict: the renderer never gives a path. There is no cancel
-   * command: the user stops or archives the agent on the Wall. `unavailable` in web mode.
+   * message, and answers with its id. The input is strict: the renderer never gives a path. `projectId` is the
+   * project whose settings the agent runs under when the design has none (a Personal design, or one of a closed
+   * project): main checks it before the folder dialog and answers `needs_project` without it, as
+   * `artifacts.startAgent` does. There is no cancel command: the user stops or archives the agent on the Wall.
+   * `unavailable` in web mode.
    */
   'artifacts.exportVideo': cmd(
-    z.object({ id: Id, options: VideoExportOptions }).strict(),
+    z.object({ id: Id, options: VideoExportOptions, projectId: Id.optional() }).strict(),
     z.discriminatedUnion('status', [z.object({ status: z.literal('started'), agentId: Id }), z.object({ status: z.literal('cancelled') })]),
   ),
   /**

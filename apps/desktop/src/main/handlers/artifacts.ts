@@ -330,9 +330,10 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
 
   // Export video… (ADR 0052, services/artifact-video-export.ts): the folder dialog, then a video export agent on
   // the Wall. Desktop only: there is no folder dialog of this computer in web mode.
-  router.register('artifacts.exportVideo', ({ id, options }) => {
+  // `projectId` answers `needs_project` for a design without an open project (a Personal one).
+  router.register('artifacts.exportVideo', ({ id, options, projectId }) => {
     if (s.platform.web) throw new IpcError('Exporting a design as a video needs the desktop app.', 'unavailable');
-    return wrap(s.videoExport.start(id, options));
+    return wrap(s.videoExport.start(id, options, projectId));
   });
 
   // ------------------------------------------------------------ multi-file artifacts (ADR 0014)

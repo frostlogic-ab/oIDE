@@ -184,7 +184,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   page? }` to the Viewer: with unsaved edits it first asks "Export without your unsaved changes?" (Cancel keeps the
   form, **Export vN**, **Save and export**), then `exportVideo` (`exportDesign.ts`) sends `artifacts.exportVideo`.
   The dialog shows "Starting…" while main's folder dialog is up and closes once the agent started (a closed folder
-  dialog leaves it open, saying nothing); the toast "Video of <title> started on the Wall" has **Open** (the
+  dialog leaves it open, saying nothing). A design without an open project (a Personal one): main answers
+  `needs_project`, and the form, kept as it was and without an error toast, shows **Run the agent under** (the open
+  projects, the first preselected; "Add a project first" when there is none); Make video then sends that
+  `projectId`. The toast "Video of <title> started on the Wall" has **Open** (the
   agent's Focus). The design stays open. See [video-export](video-export.md).
 - **Take toasts** (app-wide, `connectVideoTakeToasts` in `boot.ts`): when an agent summary's `videoExport.takes`
   grows, "Take 2 of <title> saved" with **Show in folder** (`artifacts.revealExport` with that take's path) and
