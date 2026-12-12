@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, Project, type MessageAttachment, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
-import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { DeleteDialog, MoveArtifactDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
 
 // Sketch (Start from): Excalidraw replaced with a stub whose "Draw a rectangle" adds an element (as in
 // components/SketchDialog.test.tsx).
@@ -210,6 +210,91 @@ describe('RenameDialog', () => {
     await act(async () => pending.reject(new Error('[failed] Name is taken')));
     expect(await screen.findByText('Name is taken')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Rename' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('MoveArtifactDialog', () => {
+  const personal = ArtifactMeta.parse({ ...meta, projectId: 'oide', location: 'app-data' });
+  const inRepo = ArtifactMeta.parse({ ...meta, projectId: 'oide', location: 'repo' });
+  const noProject = ArtifactMeta.parse({ ...meta, location: 'app-data' });
+
+  it("moves a Personal artifact into its project's repository: the target folder, shared once committed, every version", async () => {
+    const pending = pendingCommand('artifacts.move');
+    const onMoved = vi.fn();
+    const onClose = vi.fn();
+    render(<MoveArtifactDialog open meta={personal} projects={projects} onClose={onClose} onMoved={onMoved} />);
+    const dialog = screen.getByRole('dialog', { name: 'Move Checkout flow to the repository?' });
+    expect(within(dialog).getByText('.oide/artifacts/checkout/')).toBeTruthy();
+    expect(dialog.textContent).toContain('in oide');
+    expect(dialog.textContent).toContain('shared with your team once you commit it');
+    expect(dialog.textContent).toContain('All 2 versions move with it');
+    // Its own project: nothing to pick.
+    expect(screen.queryByRole('combobox', { name: /Project/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    expect(((await screen.findByRole('button', { name: 'Moving…' })) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(calls('artifacts.move')).toEqual([{ id: 'art-1', location: 'repo' }]);
+
+    const moved = ArtifactMeta.parse({ ...personal, location: 'repo' });
+    await act(async () => pending.resolve(moved));
+    expect(onMoved).toHaveBeenCalledWith(moved, 'repo');
+  });
+
+  it('moves a repo artifact to Personal and says the folder leaves .oide/artifacts/ (Source Control, git history)', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'artifacts.move') return ArtifactMeta.parse({ ...inRepo, location: 'app-data' });
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    const onMoved = vi.fn();
+    render(<MoveArtifactDialog open meta={inRepo} projects={projects} onClose={() => {}} onMoved={onMoved} />);
+    const dialog = screen.getByRole('dialog', { name: 'Move Checkout flow to Personal?' });
+    expect(dialog.textContent).toContain('It leaves .oide/artifacts/checkout/ in oide');
+    expect(dialog.textContent).toContain('shows in Source Control until you commit it');
+    expect(dialog.textContent).toContain('stay in git history');
+    expect(dialog.textContent).toContain('on this computer only');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(onMoved).toHaveBeenCalledWith(expect.objectContaining({ location: 'app-data' }), 'app-data'));
+    expect(calls('artifacts.move')).toEqual([{ id: 'art-1', location: 'app-data' }]);
+  });
+
+  it('asks for a project before Move is enabled when the artifact has none, and sends it', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'artifacts.move') return ArtifactMeta.parse({ ...noProject, projectId: 'billing-api', location: 'repo' });
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    const onMoved = vi.fn();
+    render(<MoveArtifactDialog open meta={noProject} projects={projects} onClose={() => {}} onMoved={onMoved} />);
+    const move = screen.getByRole('button', { name: 'Move' }) as HTMLButtonElement;
+    expect(move.disabled).toBe(true);
+    expect(move.getAttribute('aria-describedby')).toBeTruthy();
+    expect(screen.getByText('Pick the project whose repository it moves into.')).toBeTruthy();
+
+    fireEvent.change(screen.getByRole('combobox', { name: /Project/ }), { target: { value: 'billing-api' } });
+    expect(move.disabled).toBe(false);
+    expect(screen.getByRole('dialog').textContent).toContain('in billing-api');
+    fireEvent.click(move);
+    await waitFor(() => expect(onMoved).toHaveBeenCalled());
+    expect(calls('artifacts.move')).toEqual([{ id: 'art-1', location: 'repo', projectId: 'billing-api' }]);
+  });
+
+  it('shows a refusal from main inline and stays open, Move and Cancel working again', async () => {
+    const pending = pendingCommand('artifacts.move');
+    const onClose = vi.fn();
+    const onMoved = vi.fn();
+    render(<MoveArtifactDialog open meta={personal} projects={projects} onClose={onClose} onMoved={onMoved} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    await act(async () => pending.reject(new Error('[busy] Make Checkout is still working on this artifact. Move it once its turn ends.')));
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Make Checkout is still working on this artifact. Move it once its turn ends.');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(onMoved).not.toHaveBeenCalled();
+    expect((screen.getByRole('button', { name: 'Move' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

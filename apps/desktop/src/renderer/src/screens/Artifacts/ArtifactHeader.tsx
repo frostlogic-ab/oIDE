@@ -21,7 +21,7 @@ import { Button } from '@oide/ui';
 
 export interface ArtifactHeaderProps {
   title: string;
-  /** The line under the title: "Board · oide · v3 · 12 cards · last change by you 1m ago". One line, cut short. */
+  /** The line under the title: "Board · oide · in the repo · v3 · 12 cards · last change by you 1m ago". One line, cut short. */
   meta: ReactNode;
   /** The meta line in full, for its tooltip when it is cut short. */
   metaTitle?: string;

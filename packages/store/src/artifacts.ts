@@ -1270,7 +1270,7 @@ export class ArtifactStore {
       if (String(r.kind) !== 'doc') throw new ArtifactError('Design rules come from a doc or a project file.', 'invalid_input', 'wrong_kind');
       // A repo design's artifact.json is shared through git: a doc only on this computer would be missing for teammates.
       if (cur0.location === 'repo' && (String(r.location) !== 'repo' || r.project_id !== cur0.projectId)) {
-        throw new ArtifactError("A design in the repository can follow only a doc in the same repository: teammates would not have this one. Move the doc into the project, or pick a project file.", 'invalid_input');
+        throw new ArtifactError("A design in the repository can follow only a doc in the same repository: teammates would not have this one. Use More actions › Move to repository on the doc first, or pick a project file.", 'invalid_input');
       }
     }
     if (next?.source === 'project_file') {
@@ -1376,7 +1376,7 @@ export class ArtifactStore {
       if (!r || String(r.location) !== 'repo' || r.project_id !== projectId) {
         const doc = r ? `"${String(r.title)}"` : 'the doc it follows';
         throw new ArtifactError(
-          `A design in the repository can follow only a doc in the same repository: teammates would not have ${doc}. Move the doc into the project first, or change the design's rules.`,
+          `A design in the repository can follow only a doc in the same repository: teammates would not have ${doc}. Use More actions › Move to repository on the doc first, or change the design's rules.`,
           'invalid_input',
         );
       }

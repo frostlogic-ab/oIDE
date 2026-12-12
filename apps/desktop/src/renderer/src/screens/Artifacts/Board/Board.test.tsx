@@ -1569,7 +1569,7 @@ describe('The board header (kanban-boards.md › The header)', () => {
     const heading = within(row).getByRole('heading', { name: 'Product Backlog' });
     expect(heading.getAttribute('title')).toBe('Product Backlog');
     // One meta line under the title; the flow line is not in it.
-    expect(within(row).getByText('Board · oide · v3 · 2 cards · last change by you just now', { exact: false })).toBeTruthy();
+    expect(within(row).getByText('Board · oide · in the repo · v3 · 2 cards · last change by you just now', { exact: false })).toBeTruthy();
     const actions = screen.getByTestId('artifact-header-actions');
     for (const name of ['Search cards', 'Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']) {
       expect(within(actions).getAllByRole('button', { name }).length + within(actions).queryAllByRole('searchbox', { name }).length).toBeGreaterThan(0);

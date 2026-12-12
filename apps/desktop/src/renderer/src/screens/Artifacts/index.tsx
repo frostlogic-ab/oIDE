@@ -19,7 +19,9 @@ import { artifactGrid, closeArtifactViewer, navigate, useRouter } from '../../st
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { trackArtifactVersionRestored } from '../../lib/telemetry';
-import { DeleteDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { DeleteDialog, MoveArtifactDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { placeLabel } from './move';
+import { commitArtifact } from '../../components/ArtifactCommit';
 import { openArtifactAgent } from './openArtifactAgent';
 import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
 import { useFileDrop, type DroppedFiles } from './drop';
@@ -139,7 +141,7 @@ export default function ArtifactsScreen() {
   const { list, loaded, uses, error: listError, reload: reloadList } = useLibrary();
   const [kind, setKind] = useState<KindTab>('all');
   const [query, setQuery] = useState('');
-  const [dialog, setDialog] = useState<'new' | 'rename' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'rename' | 'move' | 'delete' | null>(null);
   /** How the open Viewer was asked to show (Compare from History); whether it is open is the route's. */
   const [openAs, setOpenAs] = useState<(OpenAs & { id: string }) | null>(null);
   /** Files dropped on the grid, handed to the New artifact dialog (Files). */
@@ -236,6 +238,26 @@ export default function ArtifactsScreen() {
           toast(`Renamed to ${meta.title}`, 'success');
         }}
       />
+      <MoveArtifactDialog
+        open={dialog === 'move'}
+        meta={shown.meta}
+        projects={projects}
+        onClose={() => setDialog(null)}
+        onMoved={(meta, to) => {
+          setDialog(null);
+          // The `moved` event reloads it too; until then the header, Agent panel and design rules follow this.
+          setDetail((d) => (d && d.meta.id === meta.id ? { ...d, meta } : d));
+          const folder = `.oide/artifacts/${meta.slug}/`;
+          if (to === 'repo') {
+            toast(`Moved ${meta.title} to ${folder} in ${projectName(meta.projectId)}. Commit it to share it with your team.`, 'success', {
+              action: { label: 'Commit', run: () => void commitArtifact(meta.id, meta.title) },
+              duration: 15000,
+            });
+          } else {
+            toast(`Moved ${meta.title} to Personal. The removal of ${folder} waits in Source Control until you commit it.`, 'success');
+          }
+        }}
+      />
       <DeleteDialog
         open={dialog === 'delete'}
         meta={shown.meta}
@@ -292,6 +314,7 @@ export default function ArtifactsScreen() {
           onClose={closeViewer}
           onSaved={(meta, content) => setDetail((d) => (d && d.meta.id === meta.id ? withSaved(d, meta, content) : d))}
           onRename={() => setDialog('rename')}
+          onMove={() => setDialog('move')}
           onDelete={() => setDialog('delete')}
         />
         {actionDialogs}
@@ -317,6 +340,7 @@ export default function ArtifactsScreen() {
           }}
           onDesignStarted={(meta, agent) => void startedWithAgent(meta, agent)}
           onRename={() => setDialog('rename')}
+          onMove={() => setDialog('move')}
           onDelete={() => setDialog('delete')}
         />
         {actionDialogs}
@@ -414,7 +438,7 @@ export default function ArtifactsScreen() {
                       {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
                     </span>
                     <span className="text-[12px] text-ink-3">
-                      {KIND_LABEL[a.kind]} · {projectName(a.projectId)}
+                      {KIND_LABEL[a.kind]} · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
                     </span>
                     {retrievalLine(a) ? (
                       <RetrievalCardLine meta={a} />

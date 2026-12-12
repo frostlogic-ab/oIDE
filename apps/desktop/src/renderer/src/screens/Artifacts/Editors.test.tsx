@@ -410,7 +410,7 @@ describe('Doc editor', () => {
     expect(again.value).toBe('# Retry\n\nBackoff with **jitter**');
 
     fireEvent.keyDown(again, { key: 's', ctrlKey: true });
-    await waitFor(() => expect(within(viewer).getByText(/Doc · oide · v2/)).toBeTruthy());
+    await waitFor(() => expect(within(viewer).getByText(/Doc · oide · in the repo · v2/)).toBeTruthy());
     expect(calls('artifacts.save')).toEqual([
       { id: 'a-doc', content: '# Retry\n\nBackoff with **jitter**', note: 'Edited by you', baseVersion: 1 },
     ]);
@@ -431,7 +431,7 @@ describe('Doc editor', () => {
     );
     const notice = within(viewer).getByRole('status');
     expect(notice.textContent).toMatch(/Updated by Retry policy agent · v2/);
-    expect(within(viewer).getByText(/Doc · oide · v2/)).toBeTruthy();
+    expect(within(viewer).getByText(/Doc · oide · in the repo · v2/)).toBeTruthy();
 
     // "See changes" compares v1 with v2.
     fireEvent.click(within(notice).getByRole('button', { name: 'See changes' }));
@@ -555,10 +555,10 @@ describe('Unsaved edits survive leaving the screen', () => {
     const viewer = await comeBack();
     expect(((await within(viewer).findByLabelText('Source of Webhook retry design')) as HTMLTextAreaElement).value).toBe('# Retry\n\nhalf-written');
     expect(within(viewer).getByText('Unsaved changes')).toBeTruthy();
-    expect(within(viewer).getByText(/Doc · oide · v1/)).toBeTruthy();
+    expect(within(viewer).getByText(/Doc · oide · in the repo · v1/)).toBeTruthy();
     // A save from the resumed editor is based on the version the edit started from, and clears the draft.
     fireEvent.click(within(viewer).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(within(viewer).getByText(/Doc · oide · v2/)).toBeTruthy());
+    await waitFor(() => expect(within(viewer).getByText(/Doc · oide · in the repo · v2/)).toBeTruthy());
     expect(calls('artifacts.save')).toEqual([{ id: 'a-doc', content: '# Retry\n\nhalf-written', note: 'Edited by you', baseVersion: 1 }]);
     await waitFor(() => expect(draftsOf()['a-doc']).toBeUndefined());
     await waitFor(() => expect(within(viewer).queryByText('Unsaved changes')).toBeNull());
@@ -902,7 +902,7 @@ describe('Rename, delete and compare', () => {
   it('a doc offers no export', async () => {
     const viewer = await openArtifact(/Webhook retry design/);
     fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Webhook retry design' }));
-    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Rename', 'Delete']);
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Rename', 'Move to Personal…', 'Delete']);
   });
 
   it('compares two versions from History', async () => {
@@ -1367,7 +1367,7 @@ describe('Artifacts of several files', () => {
 
   it('lists the files with the entry marked, and saves another text file with writeFiles from its version', async () => {
     const viewer = await openArtifact(/Docs site/);
-    expect(within(viewer).getByText(/Design · oide · v1 · 4 files/)).toBeTruthy();
+    expect(within(viewer).getByText(/Design · oide · in the repo · v1 · 4 files/)).toBeTruthy();
     await waitFor(() => expect(within(files()).getAllByRole('button').map((b) => b.textContent)).toEqual(['home.png', 'about.html', 'index.htmlOpens on', 'site.css']));
     expect(within(files()).getByText('shots')).toBeTruthy();
     expect(fileButton('index.html').getAttribute('aria-current')).toBe('true');
@@ -1756,6 +1756,6 @@ describe('A first retrieval landing while open', () => {
     await within(viewer).findByLabelText('Source of Pricing calculator');
     await waitFor(() => expect((within(viewer).getByLabelText('Source of Pricing calculator') as HTMLTextAreaElement).value).toBe('# Pricing\n\nTiers'));
     expect(within(viewer).queryByRole('heading', { name: 'Retrieving from claude.ai' })).toBeNull();
-    expect(within(viewer).getByText(/Doc · oide · v1/)).toBeTruthy();
+    expect(within(viewer).getByText(/Doc · oide · in the repo · v1/)).toBeTruthy();
   });
 });

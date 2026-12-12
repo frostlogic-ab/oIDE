@@ -93,6 +93,23 @@ export function repoStateText(state: ArtifactRepoState | undefined): string | un
 }
 
 /**
+ * Commit the artifact's folder (and nothing else) in its project folder (`artifacts.commit`), with a
+ * toast either way. The new repo state, or undefined when the commit failed. Also the Commit action of
+ * the toast after More actions › Move to repository (Dialogs.tsx).
+ */
+export async function commitArtifact(artifactId: string, title: string, agentId?: string): Promise<ArtifactRepoState | undefined> {
+  try {
+    const out = await oide.invoke('artifacts.commit', { id: artifactId, ...(agentId ? { agentId } : {}) });
+    putRepoState(artifactId, out.state);
+    toast(`Committed ${title}: ${out.commit.sha.slice(0, 7)} ${out.commit.message}`, 'success');
+    return out.state;
+  } catch (err) {
+    toast(`Could not commit ${title}: ${ipcErrorMessage(err)}`, 'error');
+    return undefined;
+  }
+}
+
+/**
  * Commit the artifact's folder (and nothing else) in its project folder. Shown only when the
  * artifact is in a repository and has uncommitted files.
  */
@@ -128,12 +145,8 @@ export function CommitArtifactButton({
         e.stopPropagation();
         setBusy(true);
         try {
-          const out = await oide.invoke('artifacts.commit', { id: artifactId, ...(agentId ? { agentId } : {}) });
-          putRepoState(artifactId, out.state);
-          toast(`Committed ${title}: ${out.commit.sha.slice(0, 7)} ${out.commit.message}`, 'success');
-          onCommitted?.(out.state);
-        } catch (err) {
-          toast(`Could not commit ${title}: ${ipcErrorMessage(err)}`, 'error');
+          const next = await commitArtifact(artifactId, title, agentId);
+          if (next) onCommitted?.(next);
         } finally {
           setBusy(false);
         }

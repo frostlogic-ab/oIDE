@@ -1,5 +1,6 @@
 /**
- * New artifact (one dialog; it ends with the new artifact selected) and the Rename and Delete confirms.
+ * New artifact (one dialog; it ends with the new artifact selected), the Rename and Delete confirms and
+ * Move to repository… / Move to Personal… (MoveArtifactDialog).
  *
  * Artifacts are mostly made in oIDE, so the dialog opens on creating one (`artifacts.create`): a
  * title, a kind, where it lives. Importing is the secondary path, behind "Import it from" at the
@@ -37,6 +38,7 @@ import { toast } from '../../stores/ui';
 import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } from './drop';
 import { KIND_LABEL, baseName, derivedDesignTitle, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
 import { startDesign } from './startDesign';
+import { moveTarget, type MoveTarget } from './move';
 
 type Location = 'repo' | 'app-data';
 /** 'blank' is creating a new artifact in oIDE (the default); 'link' and 'files' are the imports. */
@@ -1000,6 +1002,116 @@ export function DeleteDialog({ open, meta, onClose, onDeleted }: DeleteDialogPro
       }
     >
       {error && <ErrorLine>{error}</ErrorLine>}
+    </Dialog>
+  );
+}
+
+export interface MoveArtifactDialogProps {
+  open: boolean;
+  meta: ArtifactMeta;
+  projects: Project[];
+  onClose: () => void;
+  /** Moved: the new meta and where it went. */
+  onMoved: (meta: ArtifactMeta, to: MoveTarget) => void;
+}
+
+/**
+ * More actions › Move to repository… / Move to Personal… (`artifacts.move`): the id, every version and
+ * every board card that links it stay. To the repository it needs a project: the artifact's own, else
+ * the one picked here. A refusal from main (busy, design rules) shows inline and the dialog stays open.
+ */
+export function MoveArtifactDialog({ open, meta, projects, onClose, onMoved }: MoveArtifactDialogProps) {
+  const to = moveTarget(meta);
+  /** A Personal artifact with no project picks the one whose repository it moves into. */
+  const pick = to === 'repo' && !meta.projectId;
+  const [projectId, setProjectId] = useState(meta.projectId ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reasonId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setProjectId(meta.projectId ?? '');
+  }, [open, meta.projectId]);
+
+  // Esc, the scrim and Cancel wait for a move in flight, so its error is not lost.
+  const close = () => {
+    if (!busy) onClose();
+  };
+
+  const reason = to === 'repo' && !projectId ? 'Pick the project whose repository it moves into.' : undefined;
+  const projectLabel = projects.find((p) => p.id === projectId)?.name ?? 'the project';
+  const folder = `.oide/artifacts/${meta.slug}/`;
+  const versions = `${meta.version} ${meta.version === 1 ? 'version' : 'versions'}`;
+
+  const move = async () => {
+    if (busy || reason) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onMoved(await oide.invoke('artifacts.move', { id: meta.id, location: to, ...(pick ? { projectId } : {}) }), to);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const path = <code className="font-mono text-[12px] text-ink break-all">{folder}</code>;
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      dismissOnScrim={!busy}
+      title={to === 'repo' ? `Move ${meta.title} to the repository?` : `Move ${meta.title} to Personal?`}
+      description={
+        to === 'repo'
+          ? `It is shared with your team once you commit it. All ${versions} move with it; its history and the board cards that link it stay.`
+          : `It is then kept in oIDE on this computer only. All ${versions} move with it; its history and the board cards that link it stay.`
+      }
+      footer={
+        <>
+          {reason && (
+            <span id={reasonId} className="mr-auto self-center text-[12px] text-ink-3 leading-[1.45] min-w-0">
+              {reason}
+            </span>
+          )}
+          <Button size={32} onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size={32} variant="primary" onClick={() => void move()} disabled={busy || Boolean(reason)} aria-describedby={reason ? reasonId : undefined}>
+            {busy ? 'Moving…' : 'Move'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-[12.5px] text-ink-2 leading-[1.5]">
+        {pick && (
+          <Select
+            label="Project"
+            hint="It moves into this project's repository."
+            options={[
+              ...(projectId ? [] : [{ value: '', label: projects.length ? 'Choose a project' : 'No projects yet', disabled: true }]),
+              ...projects.map((p) => ({ value: p.id, label: p.name })),
+            ]}
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+            disabled={busy}
+          />
+        )}
+        {to === 'repo' ? (
+          <p className="m-0">
+            It moves to {path} in {projectLabel}.
+          </p>
+        ) : (
+          <p className="m-0">
+            It leaves {path} in {projectLabel}. The folder's removal shows in Source Control until you commit it; copies already committed stay in git
+            history.
+          </p>
+        )}
+        {error && <ErrorLine>{error}</ErrorLine>}
+      </div>
     </Dialog>
   );
 }

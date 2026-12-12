@@ -75,6 +75,7 @@ import { HistoryView } from './HistoryView';
 import type { VersionDiffHandle, VersionDiffStats } from './VersionDiff';
 import { RetrievalStatus, useRetrieval } from './Retrieval';
 import { startDesign } from './startDesign';
+import { moveMenuItems, placeLabel } from './move';
 import { Variations } from './Variations';
 import {
   KIND_LABEL,
@@ -140,6 +141,8 @@ export interface ViewerProps {
   /** Turn into a design… made a design (`agent`: its agent, `null` when it could not start). */
   onDesignStarted?: (meta: ArtifactMeta, agent: AgentSummary | null) => void;
   onRename: () => void;
+  /** More actions › Move to repository… / Move to Personal… (move.ts). */
+  onMove?: () => void;
   onDelete: () => void;
 }
 
@@ -160,6 +163,7 @@ export function Viewer({
   onReplaced,
   onDesignStarted,
   onRename,
+  onMove,
   onDelete,
 }: ViewerProps) {
   const { meta } = detail;
@@ -965,7 +969,7 @@ export function Viewer({
   const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
   const metaLine = [
     extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
-    projectName || 'Personal',
+    placeLabel(meta, projectName),
     noFiles ? 'no files yet' : `v${base.version}`,
     ...(multi ? [`${meta.fileCount} files`] : []),
   ].join(' · ');
@@ -1048,6 +1052,7 @@ export function Viewer({
                     ]
                   : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },
+                ...(onMove ? moveMenuItems(meta, Object.values(agents), onMove) : []),
                 { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
               ]}
             />
