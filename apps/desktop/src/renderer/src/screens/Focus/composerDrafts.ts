@@ -1,4 +1,4 @@
-import type { MessageAttachment } from '@oide/protocol';
+import type { ArtifactMeta, MessageAttachment } from '@oide/protocol';
 import type { SketchScene } from '../../lib/sketch';
 import { useAgents } from '../../stores/agents';
 
@@ -32,7 +32,7 @@ export function clearDraft(agentId: string, notify = false): void {
 
 /**
  * The first message to an artifact's agent before a conversation exists (the Agent panel's start
- * composer): its text and attachments, per artifact, so switching artifact or screen keeps a long brief
+ * composer): its text, attachments and attached artifacts, per artifact, so switching artifact or screen keeps a long brief
  * and its sketches. In memory only (renderer lifetime), like the agents' drafts; attachments (image
  * bytes, picked paths) and sketch scenes are never written anywhere. An empty draft is never stored.
  */
@@ -40,6 +40,8 @@ export interface FirstMessageDraft {
   text: string;
   items: ReadonlyArray<{ key: string; attachment: MessageAttachment }>;
   sketches: Readonly<Record<string, SketchScene>>;
+  /** Other artifacts picked with Attach artifact (they go as the start's `context`). */
+  artifacts?: ReadonlyArray<ArtifactMeta>;
 }
 const firstMessages = new Map<string, FirstMessageDraft>();
 
@@ -48,7 +50,7 @@ export function getFirstMessageDraft(artifactId: string): FirstMessageDraft | un
 }
 
 export function setFirstMessageDraft(artifactId: string, draft: FirstMessageDraft): void {
-  if (draft.text === '' && draft.items.length === 0) firstMessages.delete(artifactId);
+  if (draft.text === '' && draft.items.length === 0 && !draft.artifacts?.length) firstMessages.delete(artifactId);
   else firstMessages.set(artifactId, draft);
 }
 

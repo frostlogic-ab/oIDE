@@ -382,6 +382,81 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
     await expect(svc.start({ id: 'art-1', text: 'x' })).rejects.toMatchObject({ code: 'busy', message: expect.stringMatching(/already has 3 live conversations.*"Chat 0"/) });
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  describe('other artifacts in the first message (context)', () => {
+    const store: Record<string, ArtifactMeta> = {
+      'art-1': meta(),
+      'doc-1': meta({ id: 'doc-1', title: 'Pricing brief', kind: 'doc', location: 'app-data', entry: 'doc.md' }),
+      'board-1': meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'repo', entry: 'board.json' }),
+      'loose-1': meta({ id: 'loose-1', title: 'Moodboard', kind: 'design', projectId: undefined, location: 'app-data' }),
+      'other-1': meta({ id: 'other-1', title: 'Their spec', kind: 'doc', projectId: 'p2', location: 'app-data' }),
+      'untrusted-1': meta({ id: 'untrusted-1', title: 'Repo notes', kind: 'doc', projectId: 'p1', location: 'repo' }),
+    };
+    function withStore(trusted: boolean) {
+      const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'new', title: spec.title })]);
+      const track = vi.fn();
+      const svc = new ArtifactAgentService({
+        metaOf: (id) => {
+          const m = store[id];
+          if (!m) throw new Error('missing');
+          return m;
+        },
+        agents: () => [],
+        spawn,
+        hasProject: (id) => id === 'p1' || id === 'p2',
+        defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+        trusted: () => trusted,
+        track,
+      });
+      return { svc, spawn, track };
+    }
+
+    it('spawns with both artifacts in context, titles from the store, its own artifact dropped', async () => {
+      const { svc, spawn, track } = withStore(true);
+      await svc.start({
+        id: 'art-1',
+        text: 'Build the pricing page',
+        context: [
+          { kind: 'artifact', id: 'doc-1', title: 'Renamed by the renderer' },
+          { kind: 'artifact', id: 'art-1', title: 'Landing' },
+          { kind: 'artifact', id: 'board-1', title: 'x' },
+          { kind: 'artifact', id: 'doc-1', title: 'again' },
+        ],
+      });
+      expect(spawn.mock.calls[0]![0].context).toEqual([
+        { kind: 'artifact', id: 'doc-1', title: 'Pricing brief' },
+        { kind: 'artifact', id: 'board-1', title: 'Backlog' },
+      ]);
+      expect(track).toHaveBeenCalledWith('artifacts_attached', { where: 'artifact_start', count: '2-5' });
+    });
+
+    it('starts with no context and no artifacts_attached event when none are attached', async () => {
+      const { svc, spawn, track } = withStore(true);
+      await svc.start({ id: 'art-1', text: 'Tidy it up', context: [{ kind: 'artifact', id: 'art-1', title: 'Landing' }] });
+      expect(spawn.mock.calls[0]![0].context).toEqual([]);
+      expect(track).not.toHaveBeenCalledWith('artifacts_attached', expect.anything());
+    });
+
+    it('takes an artifact without a project', async () => {
+      const { svc, spawn } = withStore(true);
+      await svc.start({ id: 'art-1', text: 'Use it', context: [{ kind: 'artifact', id: 'loose-1', title: 'Moodboard' }] });
+      expect(spawn.mock.calls[0]![0].context).toEqual([{ kind: 'artifact', id: 'loose-1', title: 'Moodboard' }]);
+    });
+
+    it('refuses an artifact of another project, a repo artifact of an untrusted project, a file or URL chip, and an unknown id', async () => {
+      const refused = async (trusted: boolean, chip: Parameters<ArtifactAgentService['start']>[0]['context']) => {
+        const { svc, spawn } = withStore(trusted);
+        const c = await code(svc.start({ id: 'art-1', text: 'x', context: chip! }));
+        expect(spawn).not.toHaveBeenCalled();
+        return c;
+      };
+      expect(await refused(true, [{ kind: 'artifact', id: 'other-1', title: 'Their spec' }])).toBe('invalid_input');
+      expect(await refused(false, [{ kind: 'artifact', id: 'untrusted-1', title: 'Repo notes' }])).toBe('invalid_input');
+      expect(await refused(true, [{ kind: 'artifact', id: 'doc-1', title: 'Pricing brief' }, { kind: 'file', path: 'src/app.ts' }])).toBe('invalid_input');
+      expect(await refused(true, [{ kind: 'url', url: 'https://example.com' }])).toBe('invalid_input');
+      expect(await refused(true, [{ kind: 'artifact', id: 'nope', title: 'Nope' }])).toBe('not_found');
+    });
+  });
 });
 
 describe('artifactAgentTitle (History rows)', () => {

@@ -71,6 +71,11 @@ export interface ArtifactAgentDeps {
   hasProject(projectId: string): boolean;
   /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
   defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
+  /**
+   * A trusted project: a repo artifact of an untrusted one is not handed to an agent (SEC-26, the same
+   * rule as `mcpArtifacts` `visible`). Absent: no project is trusted.
+   */
+  trusted?(projectId: string): boolean;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   /** Plan with an agent (boards): the board as it is, and the project folder the planning agent reads. */
   plan?: {
@@ -115,6 +120,8 @@ export interface StartArtifactAgentInput {
   model?: ModelSlot;
   /** The agent CLI (ADR 0030); unset = Claude Code. */
   provider?: AgentProvider;
+  /** Other artifacts of the project the first message hands the agent (artifact chips only). */
+  context?: ContextChip[];
 }
 
 export interface PlanBoardInput {
@@ -200,6 +207,7 @@ export class ArtifactAgentService {
     const live = liveArtifactAgents(this.d.agents(), meta.id);
     assertArtifactConversationRoom(live);
     const projectId = this.projectFor(meta, input.projectId);
+    const context = this.startContext(meta, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
@@ -212,14 +220,34 @@ export class ArtifactAgentService {
       artifactId: meta.id,
       mode,
       strategy,
-      context: [],
+      context,
       techniques: [],
       extensions: [],
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
     if (!agent) throw new IpcError('The artifact agent could not be started.', 'internal');
     this.d.track?.('artifact_agent_started', { kind: meta.kind, mode, alongside: countBucket(live.length) });
+    if (context.length) this.d.track?.('artifacts_attached', { where: 'artifact_start', count: countBucket(context.length) });
     return agent;
+  }
+
+  /**
+   * The artifacts the first message hands the agent (`artifacts.startAgent` `context`): each looked up in
+   * the store (its title from there, not the renderer), the conversation's own artifact and repeats
+   * dropped. Files and URLs are refused, and so is an artifact the agent could not read: one of another
+   * project, or a repo artifact of an untrusted project (`mcpArtifacts` `visible`), with `invalid_input`.
+   */
+  private startContext(meta: ArtifactMeta, projectId: string, chips: readonly ContextChip[]): ContextChip[] {
+    const out: ContextChip[] = [];
+    for (const c of chips) {
+      if (c.kind !== 'artifact') throw new IpcError('Attach artifacts only: give files as attachments, and links in the message.', 'invalid_input');
+      if (c.id === meta.id || out.some((o) => o.kind === 'artifact' && o.id === c.id)) continue;
+      const a = this.meta(c.id);
+      if (a.projectId && a.projectId !== projectId) throw new IpcError(`${a.title} belongs to another project: attach artifacts of this project only.`, 'invalid_input');
+      if (a.location === 'repo' && a.projectId && !this.d.trusted?.(a.projectId)) throw new IpcError(`${a.title} is in a project you have not trusted yet: trust the project to attach it.`, 'invalid_input');
+      out.push({ kind: 'artifact', id: a.id, title: a.title });
+    }
+    return out;
   }
 
   /**

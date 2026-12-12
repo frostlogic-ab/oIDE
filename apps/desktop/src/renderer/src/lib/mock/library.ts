@@ -1025,11 +1025,22 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const data = captures.get(`${agentId}/${id}`) ?? fail('not_found', 'This screenshot is no longer available.');
       return { mediaType: 'image/png' as const, dataBase64: data, width: 390, height: 844 };
     },
-    'artifacts.startAgent': ({ id, projectId, text, mode, model }) => {
+    'artifacts.startAgent': ({ id, projectId, text, mode, model, context }) => {
       const a = getArt(id);
       roomForConversation(id);
       const runIn = a.meta.projectId ?? projectId;
       if (!runIn) fail('needs_project', 'Pick the project whose settings the agent runs under.');
+      // As main (ArtifactAgentService.startContext): titles from the store, its own artifact dropped,
+      // another project's artifact or a repo artifact of an untrusted project refused.
+      const attached: { id: string; title: string; kind: string }[] = [];
+      for (const c of context ?? []) {
+        if (c.kind !== 'artifact') fail('invalid_input', 'Attach artifacts only: give files as attachments, and links in the message.');
+        if (c.id === id || attached.some((x) => x.id === c.id)) continue;
+        const m = getArt(c.id).meta;
+        if (m.projectId && m.projectId !== runIn) fail('invalid_input', `${m.title} belongs to another project: attach artifacts of this project only.`);
+        if (m.location === 'repo' && m.projectId && !projects.find((x) => x.id === m.projectId)?.trusted) fail('invalid_input', `${m.title} is in a project you have not trusted yet: trust the project to attach it.`);
+        attached.push({ id: m.id, title: m.title, kind: m.kind });
+      }
       const agentId = newId('a-artifact');
       const now = Date.now();
       // As main (artifactAgentTitle): the first line of the first message, at most 60 characters.
@@ -1051,7 +1062,14 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       });
       addConversation(id, agentId);
       putAgent(summary);
-      ctx.addEvents?.(agentId, [{ type: 'user-text', text }]);
+      // As agent-core's describeContext: the attached artifacts follow the message.
+      const lines = attached.map((x) =>
+        x.kind === 'board'
+          ? `- oIDE kanban board "${x.title}" (id ${x.id}): read it with the mcp__oide__board_read tool using {"id":"${x.id}"} and change it with mcp__oide__board_update.`
+          : `- oIDE artifact "${x.title}" (id ${x.id}): read it with the mcp__oide__artifacts_read tool using {"id":"${x.id}"} and update it with mcp__oide__artifacts_write.`,
+      );
+      const firstMessage = lines.length ? [text, ['Context for this task:', ...lines].join('\n')].join('\n\n') : text;
+      ctx.addEvents?.(agentId, [{ type: 'user-text', text: firstMessage }]);
       runArtifactAgent(a, agentId, text);
       return summary;
     },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, ATTACHMENT_LIMITS, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
+import { AGENT_TITLE_MAX, ATTACHMENT_LIMITS, MESSAGE_ARTIFACT_LIMIT, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -144,5 +144,25 @@ describe('artifacts.planBoard attachments', () => {
     expect(plan(Array.from({ length: ATTACHMENT_LIMITS.count }, () => image)).success).toBe(true);
     expect(plan(Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, () => image)).success).toBe(false);
     expect(plan([{ ...image, dataBase64: 'not base64!' }]).success).toBe(false);
+  });
+});
+
+describe('artifacts.startAgent context', () => {
+  const start = (context: unknown) => Commands['artifacts.startAgent'].input.safeParse({ id: 'design-1', text: 'Build it', context });
+  const art = (i: number) => ({ kind: 'artifact', id: `art-${i}`, title: `Artifact ${i}` });
+
+  it(`accepts up to ${MESSAGE_ARTIFACT_LIMIT} artifact chips and refuses more`, () => {
+    expect(Commands['artifacts.startAgent'].input.safeParse({ id: 'design-1', text: 'Build it' }).success).toBe(true);
+    const ok = start(Array.from({ length: MESSAGE_ARTIFACT_LIMIT }, (_, i) => art(i)));
+    expect(ok.success).toBe(true);
+    expect(ok.data?.context).toHaveLength(MESSAGE_ARTIFACT_LIMIT);
+    expect(start(Array.from({ length: MESSAGE_ARTIFACT_LIMIT + 1 }, (_, i) => art(i))).success).toBe(false);
+  });
+
+  it('refuses URL and file chips with a clear message', () => {
+    const url = start([art(1), { kind: 'url', url: 'https://example.com', title: 'Example' }]);
+    expect(url.success).toBe(false);
+    expect(url.error?.issues[0]?.message).toMatch(/Attach artifacts only/);
+    expect(start([{ kind: 'file', path: 'src/app.ts' }]).success).toBe(false);
   });
 });
