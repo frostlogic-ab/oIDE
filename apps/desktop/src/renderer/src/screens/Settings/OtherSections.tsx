@@ -1,6 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { TELEMETRY_EVENT_NAMES, TELEMETRY_EVENTS, TIP_IDS, type Project, type Settings, type TelemetryStatus } from '@oide/protocol';
-import { ACCENT_OPTIONS, Toggle, cn } from '@oide/ui';
+import {
+  ARTIFACT_KEEP_VERSIONS_DEFAULT,
+  ARTIFACT_KEEP_VERSIONS_MAX,
+  ARTIFACT_KEEP_VERSIONS_MIN,
+  TELEMETRY_EVENT_NAMES,
+  TELEMETRY_EVENTS,
+  TIP_IDS,
+  type ArtifactKeepVersions,
+  type Project,
+  type Settings,
+  type TelemetryStatus,
+} from '@oide/protocol';
+import { ACCENT_OPTIONS, Button, Dialog, Toggle, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { INCLUDED, NEVER_SENT } from '../../components/TelemetryConsent';
 import { useSettings } from '../../stores/settings';
@@ -10,7 +21,7 @@ import { trackTipsReset } from '../../lib/telemetry';
 import type { LoadError } from './index';
 import { themeOptions } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
-import { H1, Rd, Row, Sec, outlineBtn, savePatch } from './ui';
+import { H1, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, savePatch } from './ui';
 import { ProjectPanels } from './ProjectPanels';
 
 /* ---------------------------------------------------------------- Projects */
@@ -31,7 +42,118 @@ export function ProjectsSection({ projects, errors, settings }: { projects: Proj
 
 /* ---------------------------------------------------------- Artifacts & claude.ai */
 
-export function ArtifactsSection() {
+/**
+ * Settings › Artifacts & claude.ai › Versions kept per artifact (ADR 0051): a whole number from 5 to 1000
+ * (default 50), or Keep all. The number is saved on Enter or when the field loses focus. A lower number
+ * than now (or any number after Keep all) asks first: each artifact's next save deletes its older
+ * snapshots for good. Cancel leaves the setting as it was.
+ */
+export function KeepVersionsSetting({ settings }: { settings: Settings }) {
+  const keep: ArtifactKeepVersions = settings.artifacts?.keepVersions ?? ARTIFACT_KEEP_VERSIONS_DEFAULT;
+  const all = keep === 'all';
+  const [draft, setDraft] = useState(String(all ? ARTIFACT_KEEP_VERSIONS_DEFAULT : keep));
+  const [error, setError] = useState<string>();
+  /** The lower number waiting for the confirmation. */
+  const [asking, setAsking] = useState<number | null>(null);
+  useEffect(() => {
+    if (keep !== 'all') setDraft(String(keep));
+    setError(undefined);
+  }, [keep]);
+
+  const save = (keepVersions: ArtifactKeepVersions) => void savePatch({ artifacts: { keepVersions } });
+  const request = (n: number) => {
+    if (n === keep) return;
+    if (keep === 'all' || n < keep) setAsking(n);
+    else save(n);
+  };
+  const parse = (raw: string): { n: number; error?: undefined } | { error: string } => {
+    const n = Number(raw);
+    if (raw.trim() === '' || !Number.isInteger(n)) return { error: 'Enter a whole number' };
+    if (n < ARTIFACT_KEEP_VERSIONS_MIN || n > ARTIFACT_KEEP_VERSIONS_MAX) return { error: `Enter a number from ${ARTIFACT_KEEP_VERSIONS_MIN} to ${ARTIFACT_KEEP_VERSIONS_MAX}` };
+    return { n };
+  };
+  const commit = () => {
+    if (all) return;
+    const r = parse(draft);
+    setError(r.error);
+    if (r.error === undefined) request(r.n);
+  };
+  const cancel = () => {
+    setAsking(null);
+    if (keep !== 'all') setDraft(String(keep));
+    setError(undefined);
+  };
+  const confirm = () => {
+    if (asking !== null) save(asking);
+    setAsking(null);
+  };
+
+  return (
+    <>
+      <Row
+        title="Versions kept per artifact"
+        desc="Every save of an artifact is a version you can view, compare or restore in its History. Older versions are deleted at each artifact's next save; boards keep at most 200. For shared artifacts the deletions show up in git."
+        error={error}
+      >
+        {({ titleId, descId, errorId }) => (
+          <span className="flex items-center gap-3">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={ARTIFACT_KEEP_VERSIONS_MIN}
+              max={ARTIFACT_KEEP_VERSIONS_MAX}
+              aria-labelledby={titleId}
+              aria-describedby={describedBy(descId, errorId)}
+              aria-invalid={error ? true : undefined}
+              disabled={all}
+              className={cn(inp, 'w-20', error && inpInvalid)}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commit();
+                }
+              }}
+            />
+            <Toggle
+              label="Keep all"
+              aria-describedby={descId}
+              checked={all}
+              onChange={(on) => {
+                if (on) return save('all');
+                // Back to a number: the one shown in the field (the default when it does not parse).
+                const r = parse(draft);
+                request(r.error === undefined ? r.n : ARTIFACT_KEEP_VERSIONS_DEFAULT);
+              }}
+            />
+          </span>
+        )}
+      </Row>
+      {asking !== null && (
+        <Dialog
+          open
+          onClose={cancel}
+          title={`Keep only ${asking} versions?`}
+          description={`At each artifact's next save, oIDE deletes the versions older than its newest ${asking}, for good. Boards keep at most 200. For shared artifacts the deletions show up in git.`}
+          footer={
+            <>
+              <Button size={32} variant="ghost" onClick={cancel}>
+                Cancel
+              </Button>
+              <Button size={32} variant="danger" onClick={confirm}>
+                Keep {asking} versions
+              </Button>
+            </>
+          }
+        />
+      )}
+    </>
+  );
+}
+
+export function ArtifactsSection({ settings }: { settings: Settings }) {
   return (
     <>
       <H1>Artifacts &amp; claude.ai</H1>
@@ -57,6 +179,8 @@ export function ArtifactsSection() {
       <Row title="Open in claude.ai" desc="Artifacts that came from claude.ai keep their link and open it in your browser.">
         {() => null}
       </Row>
+      <Sec>History</Sec>
+      <KeepVersionsSetting settings={settings} />
     </>
   );
 }

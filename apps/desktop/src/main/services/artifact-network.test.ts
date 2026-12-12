@@ -12,10 +12,10 @@ const directives = (csp: string) =>
   );
 
 function fakeSettings(allowedHosts: string[] = []): ArtifactNetworkSettings & { listeners: Set<(s: Pick<Settings, 'artifacts'>) => void>; set(hosts: string[]): void } {
-  let current = { artifacts: { allowedHosts } };
+  let current: Pick<Settings, 'artifacts'> = { artifacts: { allowedHosts, keepVersions: 50 } };
   const listeners = new Set<(s: Pick<Settings, 'artifacts'>) => void>();
   const set = (hosts: string[]) => {
-    current = { artifacts: { allowedHosts: hosts } };
+    current = { artifacts: { ...current.artifacts, allowedHosts: hosts } };
     for (const l of listeners) l(current);
   };
   return {

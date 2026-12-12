@@ -11,6 +11,17 @@ import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js
 export const WORKTREE_POOL_MAX = 8;
 export const WORKTREE_POOL_DEFAULT = 2;
 
+/** Settings › Artifacts & claude.ai › Versions kept per artifact: the fewest and most a number may be, and the default. */
+export const ARTIFACT_KEEP_VERSIONS_MIN = 5;
+export const ARTIFACT_KEEP_VERSIONS_MAX = 1000;
+export const ARTIFACT_KEEP_VERSIONS_DEFAULT = 50;
+/** Snapshots each artifact keeps: a whole number, or `'all'` (boards still keep at most 200). */
+export const ArtifactKeepVersions = z.union([
+  z.number().int().min(ARTIFACT_KEEP_VERSIONS_MIN).max(ARTIFACT_KEEP_VERSIONS_MAX),
+  z.literal('all'),
+]);
+export type ArtifactKeepVersions = z.infer<typeof ArtifactKeepVersions>;
+
 export const Technique = z.object({
   id: Id,
   name: z.string(),
@@ -615,10 +626,17 @@ export const Settings = z.object({
    * Artifact previews (ADR 0032). `allowedHosts`: web hosts every artifact preview may load assets
    * from (fonts, images, scripts, styles), added with "Always allow" in a preview's "Allow this site?"
    * bar and removed in Settings › Privacy. Any other host stays blocked until the user allows it.
+   * `keepVersions`: Settings › Artifacts & claude.ai › Versions kept per artifact (ADR 0051), the
+   * snapshots each artifact keeps: a whole number from 5 to 1000 (default 50) or `'all'`. Older
+   * versions are deleted at each artifact's next save; boards keep at most 200 whatever the setting.
+   * Defaulted as a whole so older settings files parse.
    */
   artifacts: z
-    .object({ allowedHosts: z.array(ArtifactHost).max(500).default([]) })
-    .default({ allowedHosts: [] }),
+    .object({
+      allowedHosts: z.array(ArtifactHost).max(500).default([]),
+      keepVersions: ArtifactKeepVersions.default(ARTIFACT_KEEP_VERSIONS_DEFAULT),
+    })
+    .default({ allowedHosts: [], keepVersions: ARTIFACT_KEEP_VERSIONS_DEFAULT }),
   /** Settings › Updates (M7). Defaulted as a whole so settings saved before M7 still parse. */
   updates: z
     .object({

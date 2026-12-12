@@ -96,6 +96,11 @@ How each kind of build updates:
 Where artifacts live, and a reminder that a claude.ai link is retrieved by an agent with your Claude Code
 CLI and kept as a copy: **Update** gets the latest version, and nothing syncs on its own.
 
+**History › Versions kept per artifact** (default 50) sets how many versions each artifact keeps, from 5
+to 1000, or turn on **Keep all**. Older versions are deleted at each artifact's next save; boards keep at
+most 200 whatever you choose. For artifacts shared with the team the deletions show up in git. Lowering
+the number asks first, because the deleted versions cannot be brought back.
+
 ## Extensions
 
 **Marketplace index URL**, empty by default: the Marketplace then lists only the extensions built into

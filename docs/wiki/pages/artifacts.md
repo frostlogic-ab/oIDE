@@ -40,7 +40,10 @@ amending ADR 0004 and ADR 0022). After every commit, of any kind, the snapshots 
 `keep` are removed (`pruneVersions`): the `.versions/<n>/` folders first, then their `versions.json`
 entries; a folder that can't be deleted stays listed and is tried again at the next commit. `keep` comes
 from the `keepVersions` getter (default `DEFAULT_KEEP_VERSIONS`, 50; `'all'` keeps every version), read at
-each commit: pruning only ever runs after a save, so lowering the setting deletes nothing until that
+each commit. Main passes `() => settings.get().artifacts.keepVersions`, the setting Settings › Artifacts &
+claude.ai › History › Versions kept per artifact (`settings.artifacts.keepVersions`: a whole number from 5 to
+1000 or `'all'`, default 50; a lower number asks for confirmation first,
+[screen-settings](screen-settings.md)): pruning only ever runs after a save, so lowering the setting deletes nothing until that
 artifact's next save. Boards keep `min(keep, BOARD_KEEP_VERSIONS)` (200, `'all'` included;
 `versionsKept(kind, keep)`). Only the snapshot folder goes: a board's card image hard-linked into kept
 snapshots stays readable. A pruned version (at most the current one, no `versions.json` entry and no
