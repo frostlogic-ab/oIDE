@@ -13,7 +13,8 @@ and the take toasts are in the renderer ([screen-artifacts](screen-artifacts.md)
 `video_export_finish` ([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). Main's
 `ArtifactVideoExportService` asks for the folder, stages the scratch folder, spawns the agent and saves every take
 ([artifacts › Export video…](artifacts.md#export)); `artifacts.exportVideo`
-answers `unavailable` only in web mode. The Wall tile is a later card.
+answers `unavailable` only in web mode. The session is a Wall tile with its takes, kept until the user archives it
+([screen-wall](screen-wall.md): the `video` body, "Ask for changes to the video…", Archive names the takes folder).
 
 ## The contract (`packages/protocol/src/video-export.ts`)
 
@@ -101,4 +102,8 @@ denied tools), `supervisor-archive.test.ts` (it waits for a Max running slot; `s
 `packages/protocol/src/agent.test.ts` (`takesRunningSlot`, `isArtifactConversation`, `artifacts.startAgent` refuses
 `purpose`), `packages/store/test/archive.test.ts` (purpose and takes across a restart and archive/unarchive),
 `apps/desktop/src/main/services/agents-purpose.test.ts` and `artifact-agent.test.ts` (not one of the 3 live
-conversations).
+conversations). The Wall: `screens/Wall/Wall.test.tsx` ("Video export agents are on the Wall": a tile, All and
+Needs you counts, J / K / N, the reply reaches the agent, no review buttons, Archive names the folder),
+`logic.test.ts` (`video` body and label), `components/VideoTakes.test.tsx` (latest and earlier takes, Show in folder,
+the failure), `Archive.test.tsx` and `packages/store/test/archive.test.ts` (listed in Wall › Archived, not in the
+design's History), `main/services/agents-notify.test.ts` (a notification opens no design).

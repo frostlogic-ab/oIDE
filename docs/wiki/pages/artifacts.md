@@ -912,6 +912,10 @@ Agent panel's History.
 The agents it starts with `agents_start` are worktree agents and stay on the Wall. A desktop notification about it
 opens its artifact (`showAgentFromNotification` sends `artifacts.openRequested`); the rail's Artifacts item, the
 grid's dots and toasts with Open do the rest ([screen-artifacts](screen-artifacts.md)).
+**The exception is a video export session** (`purpose: 'video-export'`, [video-export](video-export.md)): it carries
+the design's `artifactId` but is not one of its conversations (`isArtifactConversation`), so it is on the Wall with
+its takes until the user archives it, the Archived view lists it, the design's History, the rail's Artifacts item
+and the grid's dots leave it out, and its notifications open Focus ([screen-wall](screen-wall.md)).
 
 **Its project's folder, read-only.** An artifact agent runs under the artifact's own project, else the
 one it was started from (`ArtifactAgentService.projectFor`); the supervisor passes that project's folder
