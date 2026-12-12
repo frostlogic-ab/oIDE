@@ -122,7 +122,8 @@ describe('fake-claude', () => {
       mkdirSync(join(cwd, 'tools'));
       writeFileSync(join(cwd, 'tools', 'speak.mjs'), '// helper\n');
       const log = join(cwd, 'calls.jsonl');
-      const { code, lines } = await run([...BASE, '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)], [user(brief(true)), user('Make the intro shorter')], {}, cwd);
+      const { code, lines } = await run([...BASE, '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)], [user(`${brief(true)}
+[fake-scenario:video-export]`), user('Make the intro shorter')], {}, cwd);
       expect(code).toBe(0);
       const mp4 = readFileSync(join(cwd, 'video/out/video.mp4'));
       expect(mp4.subarray(4, 8).toString('latin1')).toBe('ftyp');
@@ -143,7 +144,8 @@ describe('fake-claude', () => {
     it('without its voice helper it finishes with ok: false; the failure fixture names the network', async () => {
       const cwd = mkdtempSync(join(tmpdir(), 'fake-video-'));
       const log = join(cwd, 'calls.jsonl');
-      await run([...BASE, '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)], [user(brief(true))], {}, cwd);
+      await run([...BASE, '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__oide__video_export_finish', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)], [user(`${brief(true)}
+[fake-scenario:video-export]`)], {}, cwd);
       expect(calls(log).map((c) => c.arguments)).toEqual([{ id: 'art-1', ok: false, reason: 'tools/speak.mjs is not in my folder, so I cannot make the voice-over.' }]);
       expect(existsSync(join(cwd, 'video'))).toBe(false);
 

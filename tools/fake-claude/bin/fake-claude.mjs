@@ -26,7 +26,7 @@
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
 //   capture-design (a design's artifact agent: says whether its contract asks for artifact_capture, makes `.hero` two
 //   columns with artifacts_write, then captures its design with mcp__oide__artifact_capture at 1280 and 390px; ADR 0041)
-//   video-export (a video export agent, picked automatically for its contract: writes the storyboard, README,
+//   video-export (a video export agent whose brief has `[fake-scenario:video-export]`, kept for the session: writes the storyboard, README,
 //   src/content.ts, a voice WAV and fixtures/video-sample.mp4 as its render, then video_export_finish 'First cut';
 //   a later turn shortens the intro in content.ts and finishes 'Shorter intro'; ADR 0052)
 //   video-export-fail (the same agent with no network: video_export_finish { ok: false, reason }; picked by
@@ -502,7 +502,7 @@ let reviewerScenario;
 
 /** Only a video export agent's contract names it (ADR 0052). */
 const isVideoAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the video export agent');
-/** A video agent keeps the scenario its brief named (`[fake-scenario:video-export…]` in the goal); replies carry none. */
+/** A video agent keeps the scenario its brief named (`[fake-scenario:video-export…]` in the goal; null: none). */
 let videoScenario;
 
 /** The design a video export agent films, from its contract. */
@@ -957,7 +957,8 @@ const SCENARIOS = {
     await result(text);
   },
 
-  // A video export agent (ADR 0052, wiki video-export.md), picked automatically for its contract. First turn: reads
+  // A video export agent (ADR 0052, wiki video-export.md), when its brief has `[fake-scenario:video-export]` (the
+  // user's goal is in it); a reply keeps it. First turn: reads
   // its brief (length, frame size, voice), checks tools/speak.mjs is in its folder when there is a voice (never runs
   // it), writes the storyboard, README, src/content.ts, a short voice WAV and a real MP4 (fixtures/video-sample.mp4)
   // as its "render", then video_export_finish { ok: true, note: 'First cut' }. Later turns (src/content.ts is
@@ -1208,11 +1209,12 @@ async function runTurn(msg) {
       // verification gate's send-backs (failed checks, the reviewer's findings) get fix-checks and fix-review.
       // A reviewer's first message quotes the builder's goal (and its scenario tag): it uses its own tag.
       if (isReviewer() && !reviewerScenario) reviewerScenario = /\[fake-reviewer:([A-Za-z0-9._-]+)\]/.exec(text)?.[1];
-      // A video export agent: its brief's tag (the user's goal) or video-export, for every turn of the session.
-      if (isVideoAgent() && !videoScenario) videoScenario = /\[fake-scenario:(video-export[A-Za-z0-9._-]*)\]/.exec(text)?.[1] ?? 'video-export';
+      // A video export agent whose brief (the user's goal) names a video-export scenario keeps it for every turn of
+      // the session: a reply carries no tag. Without one it is an ordinary turn (the integration tests deliver takes).
+      if (isVideoAgent() && videoScenario === undefined) videoScenario = /\[fake-scenario:(video-export[A-Za-z0-9._-]*)\]/.exec(text)?.[1] ?? null;
       const name =
         (isReviewer() ? reviewerScenario : undefined) ??
-        (isVideoAgent() ? videoScenario : undefined) ??
+        (isVideoAgent() ? (videoScenario ?? undefined) : undefined) ??
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??

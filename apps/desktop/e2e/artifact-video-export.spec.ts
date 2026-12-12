@@ -9,8 +9,8 @@ import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 
 /**
  * Export a design as a video (ADR 0052, wiki video-export.md), as the user does it: real Electron main and
- * renderer, oIDE's real MCP server and Wall, tools/fake-claude as the agent (its video-export scenario, picked for
- * the video export contract: it writes the deliverables, copies a checked-in real MP4 as its "render" and calls
+ * renderer, oIDE's real MCP server and Wall, tools/fake-claude as the agent (its video-export scenario, named in the
+ * goal: it writes the deliverables, copies a checked-in real MP4 as its "render" and calls
  * `video_export_finish`; no network, no login). The folder dialog is answered in main with a temp folder.
  *
  * The happy path: More actions › Export video…, the dialog (goal, 15 s, 9:16, a voice with one sample played,
@@ -113,7 +113,8 @@ test('Export video: the tile on the Wall, take 1 on disk, a reply makes take 2, 
 
     await openExportVideo(page, 'E2E video landing');
     const dialog = page.getByRole('dialog', { name: 'Export video' });
-    await dialog.getByLabel('Goal').fill('Give a rundown of all the features the app has');
+    // The goal's marker picks the fake agent's scenario for the session (tools/fake-claude video-export).
+    await dialog.getByLabel('Goal').fill('Give a rundown of all the features the app has [fake-scenario:video-export]');
     await dialog.getByRole('radiogroup', { name: 'Length' }).getByRole('radio', { name: '15 s' }).click();
     await dialog.getByRole('radiogroup', { name: 'Format' }).getByRole('radio', { name: '9:16 vertical' }).click();
     await dialog.getByRole('switch', { name: 'Voice-over' }).click();
