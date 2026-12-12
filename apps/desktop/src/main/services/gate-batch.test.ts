@@ -449,7 +449,8 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(new Set(['a1', 'a2', 'a3'].map((id) => t.live.get(id)!.checksRun!.failedBatch!.id)).size).toBe(1);
     expect(t.live.get('a2')!.checksRun!.failedBatch!.failure).toBe('own');
     expect(t.live.get('a1')!.checksRun!.failedBatch).not.toHaveProperty('failure');
-    expect(t.gateBatches.history('p1').map((o) => o.size)).toEqual([3, 1, 1, 1]);
+    // The failed batch counts once; its members' own runs were chosen because the batch failed, so they do not.
+    expect(t.gateBatches.history('p1').map((o) => [o.size, o.failed])).toEqual([[3, true]]);
   });
 
   it('a batch whose solo failures are main’s too pins nobody: each run says so, and a member that passes blames no one', async () => {
@@ -828,8 +829,8 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     expect(gateBatchResult(t.live.get('a1')!.checksRun, 'a1')).toEqual({ kind: 'cleared', with: 1, culprits: ['a3'] });
     expect(gateBatchResult(t.live.get('a4')!.checksRun, 'a4')).toEqual({ kind: 'cleared', with: 0, culprits: ['a3'] });
     expect(t.comments).toEqual([]);
-    // The failed half is the same failure as the batch: the planner's rate counts it once.
-    expect(t.gateBatches.history('p1').map((o) => [o.size, o.failed])).toEqual([[4, true], [2, false], [1, true], [1, false]]);
+    // One culprit, one failure: the planner's rate counts the failed batch, not the parts its hunt chose to check.
+    expect(t.gateBatches.history('p1').map((o) => [o.size, o.failed])).toEqual([[4, true]]);
     // Measured once, when the hunt is over: the batch's run, the half's and two runs alone (main's is not a submission's).
     await vi.waitFor(() => expect(t.batchEnds).toEqual([{ outcome: 'culprit_found', size: 4, runs: 4 }]), WAIT);
     expect(t.batchEnded[0]).toMatchObject({ projectId: 'p1', agentId: 'a1', checkMs: expect.any(Number), heldMs: expect.any(Number) });

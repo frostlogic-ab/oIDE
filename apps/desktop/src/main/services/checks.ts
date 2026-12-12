@@ -248,8 +248,11 @@ export interface GateBatcher {
   fastFirst?(projectId: string, agentId: string, checkIds: readonly string[]): string[] | undefined;
   /** Check these runs together, in the slot ChecksService holds for it. `onRow`: a check's row, for every member. */
   run(projectId: string, members: readonly GateBatchMemberIn[], hooks: GateBatchHooks): Promise<Map<string, GateBatchMemberEnd>>;
-  /** A gate run alone ended with an answer: the planner's recent outcomes (size 1). */
-  noteOutcome(projectId: string, outcome: { size: number; failed: boolean }): void;
+  /**
+   * A gate run alone ended with an answer: the planner's recent outcomes (size 1). `agentId`: whose run it was (a member
+   * of a failed batch's hunt is not counted: its batch was).
+   */
+  noteOutcome(projectId: string, outcome: { size: number; failed: boolean; agentId?: string }): void;
   /**
    * A waiting run that must not start yet: its batch failed, and other members are checked first. `busy`: a batch of
    * the project runs now.
@@ -1513,7 +1516,7 @@ export class ChecksService {
     // checks alone never reaches a batch, so it says nothing about how often batches fail.
     if (e.gate && !e.run.batch && !e.reused && !e.run.fastOnly && (outcome === 'passed' || outcome === 'failed' || outcome === 'timed_out')) {
       try {
-        this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed' });
+        this.o.batches?.noteOutcome(e.projectId, { size: 1, failed: outcome !== 'passed', agentId: e.agentId });
       } catch {}
     }
     if (e.gate) {
