@@ -320,7 +320,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
     case 'video':
       return (
         <ReplyBox agent={agent}>
-          <div className={TRAILING}>
+          {/* Its own row: the reply input keeps the whole width for its placeholder. */}
+          <div className={`${TRAILING} basis-full`}>
             <ArchiveButton agent={agent} />
             {agent.status === 'paused' && <ResumeButton agent={agent} />}
             {open()}

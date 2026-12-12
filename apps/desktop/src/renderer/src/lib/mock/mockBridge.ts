@@ -32,7 +32,7 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, wallHandlers, wallMockMode } from './wall';
+import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
 
@@ -49,6 +49,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const wallMode = wallMockMode();
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
   for (const a of seedLiveArtifactConversations(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
+  for (const a of seedVideoSessions(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
   // `?checks=batch` / `?checks=batch-done`: submissions checked together (gateBatch.ts).
   if (typeof location !== 'undefined') applyGateBatchDemo(agents, new URLSearchParams(location.search).get('checks'));
   // `?prfix=held`: a-webhook's PR conflicts with main and it is over its budget, so PR auto-fix could not send it the conflicts (Review).
