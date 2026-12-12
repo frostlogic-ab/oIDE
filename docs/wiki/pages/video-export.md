@@ -33,8 +33,10 @@ answers `unavailable` only in web mode. The session is a Wall tile with its take
   first take is saved.
 - **`VideoExportFinish`**: the input of `video_export_finish` (`VIDEO_EXPORT_FINISH_TOOL`; the MCP tool adds the
   artifact id): `{ ok, reason?, note? }`, `note` one line on what changed in this take.
-- **`artifacts.exportVideo { id, options }`** (IPC, strict, no path) → `{ status: 'started', agentId }` or
-  `{ status: 'cancelled' }` (the folder dialog was closed). No cancel command: the user stops or archives the agent.
+- **`artifacts.exportVideo { id, options, projectId? }`** (IPC, strict, no path) → `{ status: 'started', agentId }` or
+  `{ status: 'cancelled' }` (the folder dialog was closed). `projectId` is the project whose settings the agent runs
+  under when the design has no open one (a Personal design): without it main answers `needs_project` before the
+  folder dialog, as `artifacts.startAgent` does. No cancel command: the user stops or archives the agent.
   Desktop only: `unavailable` in web mode.
 
 ## The scratch folder (`VIDEO_EXPORT_PATHS`)

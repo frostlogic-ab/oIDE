@@ -10,7 +10,7 @@
  */
 import { ARTIFACT_EXPORT_LIMITS, type AgentSummary, type CommandInput, type CommandOutput, type VideoExportOptions } from '@oide/protocol';
 import type { MenuItem } from '@oide/ui';
-import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { navigate } from '../../stores/router';
 import { toast, useUi } from '../../stores/ui';
@@ -165,17 +165,23 @@ export async function revealExport(path: string): Promise<void> {
 /**
  * Make video (ExportVideoDialog): main asks for the folder the takes go to, then starts the video agent on the
  * Wall (`artifacts.exportVideo`). Started: a toast whose Open goes to the agent's Focus. A closed folder dialog
- * says nothing; a failure toasts its reason. The answer tells the dialog whether to close (`started`).
+ * says nothing; a failure toasts its reason. The answer tells the dialog whether to close (`started`), or to ask
+ * which project the agent runs under (`needs_project`: a Personal design; no toast, `projectId` answers it).
  */
-export async function exportVideo(artifact: { id: string; title: string }, options: VideoExportOptions): Promise<'started' | 'cancelled' | 'failed'> {
+export async function exportVideo(
+  artifact: { id: string; title: string },
+  options: VideoExportOptions,
+  projectId?: string,
+): Promise<'started' | 'cancelled' | 'failed' | 'needs_project'> {
   try {
-    const out = await oide.invoke('artifacts.exportVideo', { id: artifact.id, options });
+    const out = await oide.invoke('artifacts.exportVideo', { id: artifact.id, options, ...(projectId ? { projectId } : {}) });
     if (out.status === 'started') {
       const { agentId } = out;
       toast(`Video of ${artifact.title} started on the Wall`, 'success', { action: { label: 'Open', run: () => openVideoAgent(agentId) }, duration: 10_000 });
     }
     return out.status;
   } catch (err) {
+    if (ipcErrorCode(err) === 'needs_project') return 'needs_project';
     toast(`Couldn't start a video of ${artifact.title}: ${ipcErrorMessage(err)}`, 'error');
     return 'failed';
   }
