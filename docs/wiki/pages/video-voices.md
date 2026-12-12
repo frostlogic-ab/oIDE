@@ -70,8 +70,11 @@ does what the video agent does: installs `kokoro-js@1.2.1` in a scratch folder (
 (it imports the protocol's TypeScript source) and the network on its first run. **Re-run it whenever the catalogue or
 the sample sentence changes**, and commit the result.
 
-The 2026-12-12 samples were checked by transcribing each with Whisper tiny (all ten came back word for word) and by
-decoding each with ffmpeg; listening to them is still a person's check.
+The 2026-12-12 samples were checked three ways: each was transcribed with Whisper tiny (all ten came back word for
+word) and decoded with ffmpeg; their median pitch matched the labelled gender (female 176-203 Hz, male 112-149 Hz,
+except Nicole's soft, breathy voice at about 141 Hz); and the product owner listened to Heart, Emma, George and Nicole
+and confirmed each sounds like natural speech in the named accent and gender, not an OS voice. Repeat the listening
+check whenever the catalogue changes.
 
 ## Guarantees and tests
 
