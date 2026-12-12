@@ -10,6 +10,34 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.6.0](https://github.com/frostlogic-ab/oIDE/compare/v1.5.1...v1.6.0) (2026-12-11)
+
+
+### Added
+
+* **gate:** a failed gate batch finds the submission that broke it (ADR 0050) ([ed17361](https://github.com/frostlogic-ab/oIDE/commit/ed1736140386dd523322390c5c339ab1cf2d8e75))
+* **gate:** check several submitted agents together in a gate batch (ADR 0050) ([abc6c7b](https://github.com/frostlogic-ab/oIDE/commit/abc6c7b1a5ca1daab19ab9748e6c7186f2804fb0))
+* **gate:** decide gate batches (ADR 0050), add the gateBatch setting and a pure planner ([4f84eec](https://github.com/frostlogic-ab/oIDE/commit/4f84eecb51219c4c7edb023095cdb92692a546e7))
+* **gate:** let the reviewer start while the checks wait (opt-in) ([a3d0172](https://github.com/frostlogic-ab/oIDE/commit/a3d0172447dde2c7d49b511d8ebac3ea0e726633))
+* **gate:** size gate batches from the whole machine, and take turns for check slots ([0b284f1](https://github.com/frostlogic-ab/oIDE/commit/0b284f1158c420fd9329bd7d703bb508391ca87f))
+* **git:** recycle a finished worktree and adopt it for the next branch ([43196e6](https://github.com/frostlogic-ab/oIDE/commit/43196e675e04fe9ec94fc0d96c1ee81cb277031f))
+* **git:** reuse a finished agent's worktree, with its dependencies, for the next agent ([e5a73a9](https://github.com/frostlogic-ab/oIDE/commit/e5a73a9ad8a1c4f1f0841111c936a4cc1f74d117))
+* **setup:** pass OIDE_SETUP=1 to setup commands and time each agent setup ([41222ff](https://github.com/frostlogic-ab/oIDE/commit/41222ffc0d56589fec5eb89521c97d0a9ad953a1))
+* **setup:** show typical setup time in readiness and setup time per week in Usage › Flow ([83b288f](https://github.com/frostlogic-ab/oIDE/commit/83b288fb7f28ce098470951fe92a4c6fe3d88036))
+* **verification:** show gate batches on the Wall, in Review, on the board and in the status bar, with a setting per project ([03513fb](https://github.com/frostlogic-ab/oIDE/commit/03513fb11349b6acdec575db3422edb228934c38))
+
+
+### Fixed
+
+* **artifacts:** Plan the build waits for the board just picked ([c998499](https://github.com/frostlogic-ab/oIDE/commit/c9984993b21df31185d39592832dad87e7d59440))
+* **checks:** read only the test runner's failure report for code failures and the excerpt ([44738c2](https://github.com/frostlogic-ab/oIDE/commit/44738c266a57a9d179c8d201d82d451e8a819e77))
+* **extension-host:** keep the MCP proxy's idle connections open ([4ae839a](https://github.com/frostlogic-ab/oIDE/commit/4ae839a3cd1139bf140372c6aa336697f50f7106))
+* **gate:** a member cancelled during a failed batch's run on main ends at once ([d9b28af](https://github.com/frostlogic-ab/oIDE/commit/d9b28af553b28463fd37cc297255b718b051e249))
+* **gate:** an early review that ends or is cancelled at an odd moment never stalls or fails the gate ([3d41c2d](https://github.com/frostlogic-ab/oIDE/commit/3d41c2d7867d9ef3e51bb279cd528fb3186aad78))
+* **gate:** stamp batched members with the fingerprint ChecksService compares ([09c563a](https://github.com/frostlogic-ab/oIDE/commit/09c563a2bd0168b760b1d0a4b992178b67abc559))
+* **git:** a setup that fails in a reused worktree starts again in a fresh one ([f333997](https://github.com/frostlogic-ab/oIDE/commit/f333997a8b3cd43220fafb88abf6d92665bd0673))
+* **verification:** pin a failed gate batch on an agent only once the gate compared with main ([3e92b80](https://github.com/frostlogic-ab/oIDE/commit/3e92b808932c0f72e238206e39fa6227068b0257))
+
 ## [1.5.1](https://github.com/frostlogic-ab/oIDE/compare/v1.5.0...v1.5.1) (2026-12-11)
 
 
