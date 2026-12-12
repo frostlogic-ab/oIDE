@@ -10,6 +10,29 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.7.0](https://github.com/frostlogic-ab/oIDE/compare/v1.6.0...v1.7.0) (2026-12-12)
+
+
+### Added
+
+* **desktop:** attach other artifacts when starting an artifact conversation ([0390831](https://github.com/frostlogic-ab/oIDE/commit/0390831b82eb552efe4336ac4916f9856c849e64))
+* **desktop:** attach several artifacts to one message ([6f6676b](https://github.com/frostlogic-ab/oIDE/commit/6f6676be07260c170eb865f1c23e02eb2d6b48ce))
+* **desktop:** pick several artifacts at once in the Context row ([9555ba6](https://github.com/frostlogic-ab/oIDE/commit/9555ba63f21dad21a496b6e43608030fc95030a8))
+* **protocol:** artifact messages carry several artifacts (artifactIds) ([73a61d0](https://github.com/frostlogic-ab/oIDE/commit/73a61d0d9c7a4cfc384a2fbbfe5df5bb7372f79c))
+* **store:** move an artifact between Personal and its project's repository ([5be8bab](https://github.com/frostlogic-ab/oIDE/commit/5be8bab2db24ece868c6a647b750bee6586f82bd))
+
+
+### Fixed
+
+* **artifacts:** a board that can't be read keeps Plan the build… open ([c20c561](https://github.com/frostlogic-ab/oIDE/commit/c20c561029708571bf52e44bbcebd8f4b240e510))
+* **checks:** base checks rerun only the failing test files, as gate and landing checks do ([c164b46](https://github.com/frostlogic-ab/oIDE/commit/c164b46d69c88873a40154ce44e430113d828fe1))
+* **checks:** no useless initial value for the waiter flag (lint) ([9b0204f](https://github.com/frostlogic-ab/oIDE/commit/9b0204f0b9c8eff07332d4d5f2e06ad481b86831))
+* **checks:** one call waits for a cancelled run, the gate's first ([87b50c4](https://github.com/frostlogic-ab/oIDE/commit/87b50c43b2229855b96326cb085105f7ccd71bd7))
+* **gates:** a submit taken before a restart waits for its resumed agent, and keeps its send-back ([edd21aa](https://github.com/frostlogic-ab/oIDE/commit/edd21aa424b51b34652d203c0506887e5593d711))
+* **gates:** count a failed batch once in the planner's failure history, not its hunt ([a111a04](https://github.com/frostlogic-ab/oIDE/commit/a111a0421658e82fa826cb30415b356966400314))
+* **gates:** say checking as the gate takes a submit, so a restart does not lose it ([25d281a](https://github.com/frostlogic-ab/oIDE/commit/25d281a5b53ecf6d7055160c2db30377c8994623))
+* **tests:** crash reports keep the newest summaries; gate batch test waits for the gate ([f041f26](https://github.com/frostlogic-ab/oIDE/commit/f041f265b6e2844ea69e5df69ed91a7a7826f25f))
+
 ## [1.6.0](https://github.com/frostlogic-ab/oIDE/compare/v1.5.1...v1.6.0) (2026-12-11)
 
 
