@@ -1595,6 +1595,14 @@ describe('The board header (kanban-boards.md › The header)', () => {
     expect(within(strip).getByRole('button', { name: 'Sync now' }).getAttribute('title')).toMatch(/^12 issues · synced 3m ago\. /);
   });
 
+  it('a board offers no export, so no Export video…', async () => {
+    render(<Harness />);
+    fireEvent.click(within(screen.getByTestId('artifact-header-actions')).getByRole('button', { name: 'More actions for Product Backlog' }));
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent ?? '');
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.filter((t) => /Export|video/i.test(t))).toEqual([]);
+  });
+
   it('a board with no project shows row 1 only', async () => {
     render(<BoardViewer detail={personal()} projectName="" onClose={() => undefined} onSaved={() => undefined} onRename={() => undefined} onDelete={() => undefined} />);
     expect(screen.getByRole('heading', { name: 'Product Backlog' })).toBeTruthy();

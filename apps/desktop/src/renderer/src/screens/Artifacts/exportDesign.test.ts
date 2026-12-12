@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { designExportItems, downloadExport, exportDoneMessage, exportPageOf, exportProgressMessage, unsavedExportNote } from './exportDesign';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentSummary, type OideBridge, type VideoExportState } from '@oide/protocol';
+import { installFallbackBridge } from '../../lib/bridge';
+import { useAgents } from '../../stores/agents';
+import { useRouter } from '../../stores/router';
+import { useUi } from '../../stores/ui';
+import { connectVideoTakeToasts, designExportItems, downloadExport, exportDoneMessage, exportPageOf, exportProgressMessage, exportVideo, unsavedExportNote } from './exportDesign';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -59,6 +64,17 @@ describe('designExportItems', () => {
       { format: 'pdf', width: 1024, height: 700, fullPage: true },
     ]);
   });
+  it('ends with Export video… on the desktop, never off while an image export runs, and not in web mode', () => {
+    const video = vi.fn();
+    const items = designExportItems({ size, busy: true, page: { path: 'variants/b/index.html', label: 'b' }, unsaved: 'Exports v2, without your unsaved changes', run: () => {}, video });
+    const last = items.at(-1)!;
+    expect(last).toMatchObject({ id: 'export-video', label: 'Export video…' });
+    expect(last.disabled).toBeFalsy();
+    expect(last.title).toBe('A short product video of b, made by an agent on the Wall. Exports v2, without your unsaved changes');
+    last.onSelect?.();
+    expect(video).toHaveBeenCalledTimes(1);
+    expect(designExportItems({ size, busy: false, web: true, run: () => {}, video }).map((i) => i.id)).not.toContain('export-video');
+  });
 });
 
 describe('downloads', () => {
@@ -82,5 +98,98 @@ describe('downloads', () => {
     expect(created[0]!.type).toBe('application/pdf');
     expect(new TextDecoder().decode(await created[0]!.arrayBuffer())).toBe('%PDF-1.7');
     expect(document.querySelector('a[download]')).toBeNull();
+  });
+});
+
+describe('video export', () => {
+  const now = Date.now();
+  const invoke = vi.fn<(command: string, input: unknown) => Promise<unknown>>();
+  const state = (extra: Partial<VideoExportState> = {}): VideoExportState => ({
+    artifactId: 'a-site',
+    artifactTitle: 'Docs site',
+    options: { goal: 'Give a rundown', durationSec: 30, voice: null, aspect: '16:9' },
+    takes: [],
+    ...extra,
+  });
+  const agent = (videoExport?: VideoExportState) =>
+    AgentSummary.parse({
+      id: 'ag-video',
+      projectId: 'oide',
+      title: 'Video of Docs site',
+      status: 'running',
+      mode: 'auto',
+      model: 'opus',
+      branch: 'b',
+      worktreePath: '/w',
+      createdAt: now,
+      updatedAt: now,
+      ...(videoExport ? { videoExport } : {}),
+    });
+  const take = (n: number) => ({ n, path: `/videos/docs-site/take-${n}`, at: now + n });
+  const toasts = () => useUi.getState().toasts;
+
+  beforeEach(() => {
+    invoke.mockReset();
+    invoke.mockResolvedValue({ ok: true });
+    installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: (() => () => {}) as OideBridge['on'], platform: 'win32' });
+    useUi.setState({ toasts: [] });
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-site' } }, back: [], forward: [] });
+  });
+
+  it('starts the agent and its toast opens it on the Wall', async () => {
+    invoke.mockResolvedValueOnce({ status: 'started', agentId: 'ag-video' });
+    const options = { goal: 'Give a rundown', durationSec: 60 as const, voice: { id: 'bf_emma' as const, speed: 1 as const }, aspect: '1:1' as const };
+    expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, options)).toBe('started');
+    expect(invoke).toHaveBeenCalledWith('artifacts.exportVideo', { id: 'a-site', options });
+    const started = toasts().find((t) => t.message === 'Video of Docs site started on the Wall')!;
+    expect(started.action?.label).toBe('Open');
+    started.action!.run();
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'ag-video' } });
+  });
+
+  it('says nothing when the folder dialog is closed, and why when it fails', async () => {
+    invoke.mockResolvedValueOnce({ status: 'cancelled' });
+    expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, { goal: 'x', durationSec: 30, voice: null, aspect: '16:9' })).toBe('cancelled');
+    expect(toasts()).toEqual([]);
+    invoke.mockRejectedValueOnce(new Error('[unavailable] Exporting a design as a video is not available yet.'));
+    expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, { goal: 'x', durationSec: 30, voice: null, aspect: '16:9' })).toBe('failed');
+    expect(toasts().map((t) => [t.level, t.message])).toEqual([['error', "Couldn't start a video of Docs site: Exporting a design as a video is not available yet."]]);
+  });
+
+  it('a new take toasts with Show in folder and Open; a failure toasts its reason', async () => {
+    // The agents list loads with take 1 already saved: no toast for it.
+    useAgents.setState({ byId: {}, order: [], loaded: false });
+    const off = connectVideoTakeToasts();
+    try {
+      useAgents.setState({ byId: { 'ag-video': agent(state({ takes: [take(1)] })) }, loaded: true });
+      expect(toasts()).toEqual([]);
+
+      useAgents.setState({ byId: { 'ag-video': agent(state({ takes: [take(1), take(2)] })) } });
+      const saved = toasts().find((t) => t.message === 'Take 2 of Docs site saved')!;
+      expect(saved.level).toBe('success');
+      expect(saved.action?.label).toBe('Show in folder');
+      saved.action!.run();
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.revealExport', { path: '/videos/docs-site/take-2' }));
+      expect(saved.secondary?.label).toBe('Open');
+      saved.secondary!.run();
+      expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'ag-video' } });
+
+      // A summary with the same takes says nothing again.
+      useAgents.setState({ byId: { 'ag-video': { ...agent(state({ takes: [take(1), take(2)] })), activity: ['Rendering'] } } });
+      expect(toasts().filter((t) => t.message.startsWith('Take'))).toHaveLength(1);
+
+      const lastFailure = { reason: 'Remotion could not download Chrome.', at: now + 10 };
+      useAgents.setState({ byId: { 'ag-video': agent(state({ takes: [take(1), take(2)], lastFailure })) } });
+      const failed = toasts().find((t) => t.level === 'error')!;
+      expect(failed.message).toBe('The video of Docs site failed: Remotion could not download Chrome.');
+      expect(failed.action?.label).toBe('Open');
+
+      // The next take retires the failure.
+      useAgents.setState({ byId: { 'ag-video': agent(state({ takes: [take(1), take(2), take(3)], lastFailure })) } });
+      expect(toasts().some((t) => t.level === 'error')).toBe(false);
+      expect(toasts().map((t) => t.message)).toContain('Take 3 of Docs site saved');
+    } finally {
+      off();
+    }
   });
 });

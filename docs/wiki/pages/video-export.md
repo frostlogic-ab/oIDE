@@ -7,9 +7,10 @@ user archives it; the user replies there with changes and gets a new take each t
 [ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md). Related: [artifacts](artifacts.md),
 [protocol](protocol.md), [telemetry](telemetry.md), [agent-supervisor](agent-supervisor.md).
 
-Status (2026-12-12): the contract is in `@oide/protocol` (this page). The main service, the agent's MCP tool and
-contract, the Export video… dialog and the Wall tile are later cards; until the service lands,
-`artifacts.exportVideo` answers `unavailable`.
+Status (2026-12-12): the contract is in `@oide/protocol` (this page). The Export video… dialog, its voice picker
+and the take toasts are in the renderer ([screen-artifacts](screen-artifacts.md)). The main service, the agent's MCP
+tool and contract and the Wall tile are later cards; until the service lands, `artifacts.exportVideo` answers
+`unavailable`.
 
 ## The contract (`packages/protocol/src/video-export.ts`)
 

@@ -31,6 +31,14 @@ import { useArtifactFeedback } from './feedbackStore';
 import { COMPARE_LAYOUT_KEY, PREVIEW_SIZE_KEY, readCompareLayout, usePreviewSizes } from './previewSizeStore';
 import ArtifactsScreen from './index';
 
+/** Web mode (ADR 0025) for the Viewer: no Export video… there. */
+const web = vi.hoisted(() => ({ on: false }));
+vi.mock('../../lib/web/bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/web/bridge')>()),
+  isWebMode: () => web.on,
+  webDesignExport: () => web.on,
+}));
+
 vi.mock('./SourceEditor', () => ({
   default: (p: { value: string; label: string; onChange: (v: string) => void; onSave: () => void }) => (
     <textarea
@@ -274,6 +282,8 @@ async function invokeAll(command: string, input: unknown): Promise<unknown> {
     }
     case 'artifacts.revealExport':
       return { ok: true };
+    case 'artifacts.exportVideo':
+      return { status: 'started', agentId: 'ag-video' };
     case 'artifacts.files': {
       const a = arts[i.id]!;
       return Object.entries(a.files?.[i.version ?? a.meta.version] ?? {}).map(([path, c]) => ({ path, size: c.data.length, text: c.encoding === 'utf8' }));
@@ -323,6 +333,7 @@ beforeEach(() => {
   saveError = null;
   listError = null;
   serveUrls = false;
+  web.on = false;
   listeners = new Map();
   const bridge: OideBridge = {
     invoke: invoke as unknown as OideBridge['invoke'],
@@ -900,6 +911,83 @@ describe('Rename, delete and compare', () => {
     await waitFor(() => expect(calls('artifacts.export').map((c) => c.format)).toEqual(['clipboard', 'files']));
     expect(calls('artifacts.writeFiles')).toEqual([expect.objectContaining({ id: 'a-site', files: [{ path: 'index.html', encoding: 'utf8', data: '<h1>Home mine</h1>' }] })]);
     await waitFor(() => expect(within(viewer).queryByText('Unsaved changes')).toBeNull());
+  });
+
+  it('Export video… opens its dialog and starts the video agent on the Wall', async () => {
+    const viewer = await openArtifact(/Docs site/);
+    const more = () => fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
+    more();
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items.slice(0, 7)).toEqual(['Export PNG1280 × 800', 'Export PNG at 2×2560 × 1600', 'Export full page PNG', 'Export PDF', 'Copy as image', 'Save files to a folder…', 'Export video…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export video…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Export video' });
+    const make = within(dialog).getByRole('button', { name: 'Make video' }) as HTMLButtonElement;
+    expect(make.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Give a rundown of all the features the app has' } });
+    fireEvent.click(make);
+    await waitFor(() => expect(calls('artifacts.exportVideo')).toEqual([{ id: 'a-site', options: { goal: 'Give a rundown of all the features the app has', durationSec: 30, voice: null, aspect: '16:9' } }]));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export video' })).toBeNull());
+    const started = useUi.getState().toasts.find((t) => t.message === 'Video of Docs site started on the Wall')!;
+    // The design stays open and another video can start.
+    expect(screen.getByRole('region', { name: /\(open\)/ })).toBe(viewer);
+    more();
+    expect((await screen.findByRole('menuitem', { name: 'Export video…' })).hasAttribute('disabled')).toBe(false);
+    act(() => started.action!.run());
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'ag-video' } });
+  });
+
+  it('Make video with unsaved edits asks first: Cancel keeps the form, Export v1, Save and export', async () => {
+    const viewer = await openArtifact(/Docs site/);
+    fireEvent.change(await within(viewer).findByLabelText('Source of Docs site'), { target: { value: '<h1>Home mine</h1>' } });
+    const start = async (goal: string) => {
+      fireEvent.click(within(viewer).getByRole('button', { name: 'More actions for Docs site' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Export video…' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Export video' });
+      fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: goal } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Make video' }));
+      return screen.findByRole('dialog', { name: 'Export without your unsaved changes?' });
+    };
+    let ask = await start('First');
+    expect(ask.textContent).toMatch(/Exports v1, without your unsaved changes/);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(calls('artifacts.exportVideo')).toEqual([]);
+    // The video dialog is still there, with the goal.
+    const dialog = screen.getByRole('dialog', { name: 'Export video' });
+    expect((within(dialog).getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('First');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make video' }));
+    ask = await screen.findByRole('dialog', { name: 'Export without your unsaved changes?' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Export v1' }));
+    await waitFor(() => expect(calls('artifacts.exportVideo').map((c) => (c.options as { goal: string }).goal)).toEqual(['First']));
+    expect(calls('artifacts.writeFiles')).toEqual([]);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export video' })).toBeNull());
+
+    ask = await start('Second');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Save and export' }));
+    await waitFor(() => expect(calls('artifacts.exportVideo').map((c) => (c.options as { goal: string }).goal)).toEqual(['First', 'Second']));
+    expect(calls('artifacts.writeFiles')).toEqual([expect.objectContaining({ id: 'a-site', files: [{ path: 'index.html', encoding: 'utf8', data: '<h1>Home mine</h1>' }] })]);
+  });
+
+  it('no Export video… for a whiteboard, a design with no files, or in web mode', async () => {
+    const menu = async (title: string) => {
+      useRouter.setState({ route: { screen: 'artifacts', params: {} }, back: [], forward: [] });
+      const viewer = await openArtifact(new RegExp(title));
+      fireEvent.click(within(viewer).getByRole('button', { name: `More actions for ${title}` }));
+      const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+      cleanup();
+      return items;
+    };
+    expect(await menu('Session lifecycle')).not.toContain('Export video…');
+    arts['a-empty'] = {
+      meta: meta('a-empty', 'Empty design', 'design', 0, { entry: 'index.html', fileCount: 0 }),
+      versions: [],
+      snapshots: { 0: '' },
+      files: { 0: {} },
+    };
+    expect(await menu('Empty design')).not.toContain('Export video…');
+    web.on = true;
+    const items = await menu('Docs site');
+    expect(items).toContain('Download PDF');
+    expect(items).not.toContain('Export video…');
   });
 
   it('a doc offers no export', async () => {

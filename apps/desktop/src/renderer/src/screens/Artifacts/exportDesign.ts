@@ -8,8 +8,12 @@
  * Main renders the saved version: with unsaved edits the Viewer says so before it exports
  * (`unsavedExportNote`) and offers Save and export.
  */
-import { ARTIFACT_EXPORT_LIMITS, type CommandInput, type CommandOutput } from '@oide/protocol';
+import { ARTIFACT_EXPORT_LIMITS, type AgentSummary, type CommandInput, type CommandOutput, type VideoExportOptions } from '@oide/protocol';
 import type { MenuItem } from '@oide/ui';
+import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { useAgents } from '../../stores/agents';
+import { navigate } from '../../stores/router';
+import { toast, useUi } from '../../stores/ui';
 import type { FrameFit } from './model';
 
 export type ExportRequest = Omit<CommandInput<'artifacts.export'>, 'id'>;
@@ -44,7 +48,16 @@ export function exportPageOf(previewPage: string | null, entry: string, variant?
  * Preview shows another page than the entry (a variation, a Canvas frame): the images and PDF are of it,
  * and their labels say so. `unsaved`: why the export leaves out the edits on screen (on each item).
  */
-export function designExportItems(o: { size: { width: number; height: number }; busy: boolean; web?: boolean; page?: ExportPage; unsaved?: string; run: (req: ExportRequest) => void }): MenuItem[] {
+export function designExportItems(o: {
+  size: { width: number; height: number };
+  busy: boolean;
+  web?: boolean;
+  page?: ExportPage;
+  unsaved?: string;
+  run: (req: ExportRequest) => void;
+  /** Export video… (opens its dialog): last, desktop only. Never off while an image export runs: a video is an agent on the Wall. */
+  video?: () => void;
+}): MenuItem[] {
   const { width, height } = o.size;
   const why = o.busy ? 'An export is running.' : undefined;
   const of = o.page ? ` ${o.page.label}` : '';
@@ -72,6 +85,17 @@ export function designExportItems(o: { size: { width: number; height: number }; 
     ...items,
     item('export-copy', 'Copy as image', 'copy', `A PNG of ${o.page ? o.page.label : 'the page'} at the size the Preview shows it`, { format: 'clipboard', width, height, ...page }),
     item('export-files', 'Save files to a folder…', 'folder', 'Every file of this version, into a new folder', { format: 'files' }),
+    ...(o.video
+      ? [
+          {
+            id: 'export-video',
+            label: 'Export video…',
+            icon: 'play' as const,
+            title: [`A short product video of ${o.page ? o.page.label : 'the design'}, made by an agent on the Wall`, o.unsaved].filter(Boolean).join('. '),
+            onSelect: o.video,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -120,4 +144,78 @@ export function downloadExport(out: Extract<CommandOutput<'artifacts.export'>, {
     // After the click has handed the file to the browser's download.
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
+}
+
+/* ------------------------------------------------------------------------------------ video */
+
+/** The agent's Focus on the Wall, as the Wall's own tiles open it. */
+export function openVideoAgent(agentId: string): void {
+  navigate('focus', { agentId });
+}
+
+/** Show in folder on an export's toast: main opens only what an export of this session wrote. */
+export async function revealExport(path: string): Promise<void> {
+  try {
+    await oide.invoke('artifacts.revealExport', { path });
+  } catch (err) {
+    toast(`Couldn't show the export in its folder: ${ipcErrorMessage(err)}`, 'error');
+  }
+}
+
+/**
+ * Make video (ExportVideoDialog): main asks for the folder the takes go to, then starts the video agent on the
+ * Wall (`artifacts.exportVideo`). Started: a toast whose Open goes to the agent's Focus. A closed folder dialog
+ * says nothing; a failure toasts its reason. The answer tells the dialog whether to close (`started`).
+ */
+export async function exportVideo(artifact: { id: string; title: string }, options: VideoExportOptions): Promise<'started' | 'cancelled' | 'failed'> {
+  try {
+    const out = await oide.invoke('artifacts.exportVideo', { id: artifact.id, options });
+    if (out.status === 'started') {
+      const { agentId } = out;
+      toast(`Video of ${artifact.title} started on the Wall`, 'success', { action: { label: 'Open', run: () => openVideoAgent(agentId) }, duration: 10_000 });
+    }
+    return out.status;
+  } catch (err) {
+    toast(`Couldn't start a video of ${artifact.title}: ${ipcErrorMessage(err)}`, 'error');
+    return 'failed';
+  }
+}
+
+type VideoAgents = Readonly<Record<string, Pick<AgentSummary, 'id' | 'videoExport'> | undefined>>;
+
+/**
+ * Take toasts (app-wide, from agent summaries): when a video agent's `videoExport.takes` grows, "Take 2 of
+ * <title> saved" with Show in folder (that take's folder) and Open (the agent on the Wall); when its
+ * `lastFailure` changes, an error toast with the reason and Open. Only agents known before the update count,
+ * so loading the agents list never replays old takes.
+ */
+export function raiseVideoTakeToasts(prev: VideoAgents, next: VideoAgents): void {
+  for (const [id, a] of Object.entries(next)) {
+    const now = a?.videoExport;
+    const before = prev[id]?.videoExport;
+    if (!now || !before) continue;
+    const title = now.artifactTitle;
+    if (now.takes.length > before.takes.length) {
+      const take = now.takes.reduce((a, b) => (b.n > a.n ? b : a));
+      const failure = useUi.getState().toasts.find((t) => t.key === `video-failure:${id}`);
+      if (failure) useUi.getState().dismissToast(failure.id);
+      toast(`Take ${take.n} of ${title} saved`, 'success', {
+        key: `video-take:${id}`,
+        duration: 15_000,
+        action: { label: 'Show in folder', run: () => void revealExport(take.path) },
+        secondary: { label: 'Open', run: () => openVideoAgent(id) },
+      });
+    }
+    const failed = now.lastFailure;
+    if (failed && (failed.at !== before.lastFailure?.at || failed.reason !== before.lastFailure?.reason)) {
+      toast(`The video of ${title} failed: ${failed.reason}`, 'error', { key: `video-failure:${id}`, action: { label: 'Open', run: () => openVideoAgent(id) } });
+    }
+  }
+}
+
+/** boot.ts: raise take toasts as agent summaries change (not while the list first loads). */
+export function connectVideoTakeToasts(): () => void {
+  return useAgents.subscribe((s, prev) => {
+    if (s.byId !== prev.byId && prev.loaded) raiseVideoTakeToasts(prev.byId, s.byId);
+  });
 }

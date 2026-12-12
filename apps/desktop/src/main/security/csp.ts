@@ -30,6 +30,8 @@ export function buildCsp({ dev = false, frameSrc = APP_FRAME_SRC }: CspOptions =
     'style-src': ["'self'", "'unsafe-inline'"],
     'img-src': ["'self'", 'data:', 'blob:'],
     'font-src': ["'self'", 'data:'],
+    // Export video…'s bundled voice samples (assets/voice-samples, Vite-imported files): self only.
+    'media-src': ["'self'"],
     'connect-src': dev ? ["'self'", 'ws://localhost:*', 'http://localhost:*'] : ["'self'"],
     'worker-src': ["'self'", 'blob:'],
     'frame-src': frameSrc.length ? frameSrc : ["'none'"],
