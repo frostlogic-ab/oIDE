@@ -50,7 +50,8 @@ answers a product question.
   file for its feature under `packages/protocol/src/telemetry/events/`; a new section is a new file there, listed
   in `TELEMETRY_EVENT_SECTIONS` and spread into `TELEMETRY_EVENTS` (`telemetry/catalogue.ts`). Properties are
   typed values only (enums, booleans,
-  bounded numbers, buckets; never free text). Prefer observing in main (`main/telemetry/observers.ts`).
+  bounded numbers, buckets; never free text). Prefer observing in main, in the
+  section file under `main/telemetry/observers/` (`agents.ts`, `source-control.ts`, `files.ts`, …).
 - Never send paths, project/repo/branch names, agent titles or goals, prompts, model output, tool
   inputs, commit messages, artifact contents, extension settings, env values, visited URLs, Claude
   account data, or custom/local extension ids. No remote scripts in windows; no session recording.
