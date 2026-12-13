@@ -241,6 +241,44 @@ export const VideoExportFinish = z
   .strict();
 export type VideoExportFinish = z.infer<typeof VideoExportFinish>;
 
+/* --------------------------------------------------------------------------- take playback */
+
+/**
+ * The scheme main serves a saved take's MP4 on, to the app window only (`media-src 'self' oide-video:`):
+ * `oide-video://<agentId>/take-<n>.mp4`. Main maps the URL to the take recorded on that agent (live or archived);
+ * nothing in the URL is ever joined to a path. Build URLs with `videoTakeUrl`, never by hand.
+ */
+export const VIDEO_TAKE_SCHEME = 'oide-video';
+
+/** An agent id that is a valid, already lower-case host of a standard scheme (`agt-<uuid>`). */
+const TAKE_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+/** The whole URL as main accepts it: no `..`, no escapes, no query, no fragment, no port. */
+const TAKE_URL = /^oide-video:\/\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/take-([1-9][0-9]{0,2})\.mp4$/;
+
+/**
+ * The URL of take `n` of video export agent `agentId`, or undefined where it cannot play: `available: false`
+ * (web mode and the dev mock bridge have no `oide-video:` scheme), an agent id that is not a lower-case host
+ * name, or a take number out of range.
+ */
+export function videoTakeUrl(
+  agentId: string,
+  n: number,
+  opts: { available?: boolean } = {},
+): string | undefined {
+  if (opts.available === false) return undefined;
+  if (!TAKE_HOST.test(agentId) || !Number.isInteger(n) || n < 1 || n > VIDEO_EXPORT_LIMITS.takes)
+    return undefined;
+  return `${VIDEO_TAKE_SCHEME}://${agentId}/take-${n}.mp4`;
+}
+
+/** The agent id and take number of a take URL exactly as `videoTakeUrl` builds it, else undefined. */
+export function parseVideoTakeUrl(url: string): { agentId: string; n: number } | undefined {
+  const m = TAKE_URL.exec(url);
+  if (!m) return undefined;
+  const n = Number(m[2]);
+  return n <= VIDEO_EXPORT_LIMITS.takes ? { agentId: m[1]!, n } : undefined;
+}
+
 /* ------------------------------------------------------------------------------- the brief */
 
 /** The scratch folder's fixed layout: what main writes before the first turn, and what the agent delivers. */

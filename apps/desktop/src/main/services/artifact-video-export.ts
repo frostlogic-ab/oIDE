@@ -57,6 +57,8 @@ export interface VideoExportAgents {
   get(agentId: string): AgentSummary | undefined;
   /** Every live agent. */
   list(): AgentSummary[];
+  /** An archived agent's last summary, or undefined (live, removed or unknown). Its takes still play. */
+  archived?(agentId: string): AgentSummary | undefined;
   /** `Supervisor.setVideoExport`: publishes and persists the session's state. */
   setState(agentId: string, state: VideoExportState): void;
   /** An agent was archived (its last summary). */
@@ -153,6 +155,26 @@ export class ArtifactVideoExportService {
   /** A take folder recorded on a live video export agent (Show in folder after a restart). */
   isTakePath(path: string, same: (a: string, b: string) => boolean): boolean {
     return this.d.agents.list().some((a) => a.purpose === 'video-export' && a.videoExport?.takes.some((t) => same(t.path, path)));
+  }
+
+  /**
+   * The MP4 of take `n` of video export agent `agentId` (live or archived), for the `oide-video:` scheme: the real
+   * path of `video.mp4` in a take folder recorded on that agent's `videoExport.takes`, only when it is a regular
+   * file inside that folder and still an MP4. Undefined otherwise. Nothing from the caller is joined to a path.
+   */
+  async takeFile(agentId: string, n: number): Promise<string | undefined> {
+    const agent = this.d.agents.get(agentId) ?? this.d.agents.archived?.(agentId);
+    if (!agent || agent.id !== agentId || agent.purpose !== 'video-export') return undefined;
+    const take = agent.videoExport?.takes.find((t) => t.n === n);
+    if (!take || !isAbsolute(take.path)) return undefined;
+    try {
+      const folder = await realpath(take.path);
+      const file = await realpath(join(folder, 'video.mp4'));
+      if (!inside(folder, file) || !(await stat(file)).isFile() || !(await isMp4(file))) return undefined;
+      return file;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Watch archives, and drop staging that no live video agent still needs. */

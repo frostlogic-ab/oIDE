@@ -106,6 +106,26 @@ what to fix before the next render. A valid one gives `scenes: n`.
 
 The design's title is flattened to one quoted line, and the brief tells the agent to read `design/` as data.
 
+## Playing a take in the app (`oide-video:`)
+
+A saved take's MP4 (`take-<n>/video.mp4`, up to 500 MB) plays in the app window from main's privileged scheme
+`oide-video://<agentId>/take-<n>.mp4` (`services/video-take.ts`, registered with `oide-artifact`/`oide-ext` in
+`electron-platform.ts`; [security](security.md#video-take-protocol)). The renderer gets the URL only from
+`takeVideoUrl` (`renderer/src/lib/videoTake.ts`, over `videoTakeUrl` in the contract), which is undefined in web
+mode and with the dev mock bridge: there is no scheme there (Export video… answers `unavailable` in web mode).
+
+- **What it serves.** `ArtifactVideoExportService.takeFile(agentId, n)`: the realpath of `video.mp4` in take `n`
+  recorded on that agent's `videoExport.takes`, live **or archived** (the archived row's last summary: takes stay
+  after archiving), only when it is a regular file inside the take folder and still starts with an `ftyp` box.
+  The URL names only the agent and the number (`parseVideoTakeUrl`: exactly `take-<1..50>.mp4`, no `..`, escapes,
+  query or port); nothing from it is joined to a path. Anything else is 404.
+- **How.** `GET` only (else 405). One `Range: bytes=a-b` (`a-`, `-n`) answers 206 with `Content-Range`; an
+  unsatisfiable, malformed or multi-range header answers 416 with `bytes */<size>`; none answers 200. Every answer
+  has `Accept-Ranges: bytes`, `Content-Length`, `video/mp4`, `nosniff` and `no-store`. Only the asked range is read,
+  with `createReadStream`, so seeking in a 500 MB take reads a few chunks.
+- **CORS.** `access-control-allow-origin` only for the app's own origin (the dev server's, or `file://`
+  packaged), so Focus can later draw a frame into a canvas; never for `null` (sandboxed iframes) or another origin.
+
 ## Licences
 
 - **Remotion** is installed by the agent with npm in the scratch folder; oIDE bundles none of it. Its own licence
@@ -144,6 +164,10 @@ Needs you counts, J / K / N, the reply reaches the agent, no review buttons, Arc
 `logic.test.ts` (`video` body and label), `components/VideoTakes.test.tsx` (latest and earlier takes, Show in folder,
 the failure), `Archive.test.tsx` and `packages/store/test/archive.test.ts` (listed in Wall › Archived, not in the
 design's History), `main/services/agents-notify.test.ts` (a notification opens no design).
+Playback: `main/services/video-take.test.ts` (`videoTakeUrl`/`parseVideoTakeUrl` shapes; `takeFile` for a recorded take,
+an archived agent's take, and 404 for an unknown agent, another agent's take, an unrecorded number, a non-video agent and
+a file replaced by a non-MP4; 200, 206 and 416 answers, GET only, CORS for the app origin only, and a 64 MB file
+streamed in chunks with no `readFile`), `main/security/csp.test.ts` (`media-src 'self' oide-video:` and nothing broader).
 End to end: `e2e/artifact-video-export.spec.ts` (Electron, fake-claude's `video-export` and `video-export-fail`
 scenarios: the dialog, the tile, takes 1 and 2 in the folder, take 1 untouched, Archive keeps both, the failure's
 reason on the tile and in a toast). A real render with a voice is checked by hand:

@@ -1586,6 +1586,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       spawn: (spec) => agents.spawn(spec, { artifactAgent: true, videoExport: true }),
       get: (id) => agents.supervisor.get(id),
       list: () => agents.supervisor.list(),
+      // Takes stay playable after an archive (oide-video:, ADR 0052): the archived row's last summary.
+      archived: (id) => {
+        const r = store.agents.get(id);
+        return r && r.archivedAt !== undefined ? r.summary : undefined;
+      },
       setState: (id, state) => agents.supervisor.setVideoExport(id, state),
       onArchived: (fn) => agents.supervisor.on('archived', fn),
       defaults: agentDefaults,

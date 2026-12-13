@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, net, Notification, powerMonitor, protocol, safeStorage, shell, utilityProcess } from 'electron';
 import { utilityProcessFork } from '@oide/extension-host';
+import { VIDEO_TAKE_SCHEME } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
@@ -14,15 +15,29 @@ import type { SnapshotOutcome } from './artifact-thumbnails.js';
 import { captureArtifactPage, captureLoopbackPage, closeCaptureWindows, exportArtifactPage, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from './extension-ui.js';
+import { serveVideoTake, type VideoTakeLookup, type VideoTakeServeOptions } from './video-take.js';
 import type { Platform } from './platform.js';
 import type { TerminalService } from './terminals.js';
 
-/** Must run before `app.whenReady()`: the artifact preview and extension UI schemes (one call registers both). */
+/**
+ * Must run before `app.whenReady()`: the artifact preview, extension UI and video take schemes (one call registers
+ * all: Electron keeps only the last list). `oide-video` is `corsEnabled` so the app window may later draw a frame
+ * of a take into a canvas (the handler allows only the app's own origin).
+ */
 export function registerArtifactScheme(): void {
   protocol.registerSchemesAsPrivileged([
     { scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false, stream: true, bypassCSP: false } },
     { scheme: EXTENSION_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false, stream: true, bypassCSP: false } },
+    { scheme: VIDEO_TAKE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: true, stream: true, bypassCSP: false } },
   ]);
+}
+
+/**
+ * Serve `oide-video://<agentId>/take-<n>.mp4`: the MP4 of a take recorded on that video export agent (live or
+ * archived), streamed with Range support (video-take.ts). `lookup` is `ArtifactVideoExportService.takeFile`.
+ */
+export function handleVideoScheme(lookup: VideoTakeLookup, opts: VideoTakeServeOptions): void {
+  protocol.handle(VIDEO_TAKE_SCHEME, (req) => serveVideoTake(req, lookup, opts));
 }
 
 /**
