@@ -3,7 +3,7 @@ import { app } from 'electron';
 import type { Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { createCoreServices, type Services } from './core.js';
-import { electronPlatform, handleArtifactScheme, handleExtensionScheme } from './electron-platform.js';
+import { electronPlatform, handleArtifactScheme, handleExtensionScheme, handleVideoScheme } from './electron-platform.js';
 import { setPreviewHosts } from '../security/hardening.js';
 import { TerminalService } from './terminals.js';
 import { UpdaterService } from './updater.js';
@@ -40,6 +40,11 @@ export async function createServices(ctx: MainContext, opts: { store?: Store } =
   applyHosts(services.artifactNetwork.allHosts());
   services.artifactNetwork.onChange(applyHosts);
   handleExtensionScheme((origin) => services.extensions.uiSite(origin));
+  // Takes of Export video… play in the app window (ADR 0052). CORS only for the app's own origin: the dev server's,
+  // or `file://` in a packaged build; never an opaque (`null`) one.
+  const devServer = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
+  const appOrigin = devServer ? new URL(devServer).origin : 'file://';
+  handleVideoScheme((agentId, n) => services.videoExport.takeFile(agentId, n), { allowOrigin: (origin) => origin === appOrigin });
   services.updates = new UpdaterService({
     currentVersion: ctx.appVersion,
     platform: ctx.platform,

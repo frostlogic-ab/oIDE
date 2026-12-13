@@ -74,3 +74,11 @@ found in its Agent panel.
 - Companies above Remotion's free tier must buy a Remotion licence to use the feature; oIDE cannot check that.
 - The shared contract lives in `@oide/protocol` (`VideoExportOptions`, `VIDEO_EXPORT_LIMITS`, `VideoExportState`,
   `videoExportBrief`, `VideoExportFinish`); the main service, the MCP tool, the dialog and the Wall tile build on it.
+
+## Amendment 2026-12-13: playing a take in the app
+
+To preview a take in Focus, main serves a saved take's MP4 on a new privileged scheme,
+`oide-video://<agentId>/take-<n>.mp4`, and the app window's CSP gains `media-src oide-video:`. The URL only names an
+agent and a take number; main serves `video.mp4` of a take recorded on that agent (live or archived) after `realpath`
+and an MP4 check, with Range requests, streamed. A `data:` or `blob:` URL of up to 500 MB was not an option. Details:
+wiki [security](../wiki/pages/security.md#video-take-protocol) and [video-export](../wiki/pages/video-export.md).

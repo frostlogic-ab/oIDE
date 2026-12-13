@@ -21,6 +21,8 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   `script-src 'self'` (no inline, no eval), `object-src 'none'`, `base-uri 'none'`,
   `form-action 'none'`, `frame-src oide-artifact: oide-ext:` (artifact previews and extension panels only,
   so no frame the app embeds can navigate to remote content).
+  `media-src 'self' oide-video:`: bundled voice samples and saved video takes ([Video take protocol](#video-take-protocol)),
+  no `blob:`, `data:` or web media.
   The Excalidraw whiteboard editor needed no CSP change: its fonts are bundled and served from `'self'`, its esm.sh
   font fallback is stripped, and export (WebAssembly font subsetting), AI and embeds are off
   ([screen-artifacts](screen-artifacts.md#excalidraw-csp-and-bundle)).
@@ -286,6 +288,24 @@ The preview's source map ([ADR 0046](../../adr/0046-direct-design-editing-throug
 `data-oide-src` attributes to the served copy only (values escaped; the stored file is never written). The
 `src` a picker posts comes from page code and is untrusted: `PreviewPicked` bounds it, and main must
 resolve it with `locateSource` against the current file text before any edit (no start tag there: refused).
+
+## Video take protocol
+
+`oide-video://<agentId>/take-<n>.mp4` is a third privileged standard scheme (`services/video-take.ts`, registered in
+`electron-platform.ts` with `secure`, `stream` and `corsEnabled`, without fetch API support). It plays the MP4 of a
+take Export video… saved ([video-export](video-export.md#playing-a-take-in-the-app-oide-video)) in the app window.
+
+- **Nothing from the URL reaches the file system.** The whole URL must be exactly `oide-video://<lower-case host
+  id>/take-<1..50>.mp4` (`parseVideoTakeUrl`); `..`, percent escapes, a query, a fragment or a port answer 404
+  before any lookup. Main maps the pair to the take recorded on that video export agent (live or archived) in its
+  own state, `realpath`s `video.mp4` inside that take folder, and serves it only as a regular file that still begins
+  with an MP4 `ftyp` box; a take another agent recorded, an unrecorded number or a file swapped for something else is 404.
+- **GET only**, one byte range at a time (206 / 416), streamed with `createReadStream` (never the whole file),
+  `video/mp4`, `nosniff`, `no-store`.
+- **Who can load it.** The app's CSP allows it as `media-src` only. Artifact previews (`default-src` with no
+  `oide-video:`) and extension panels (`media-src 'self' data: blob:`) cannot load it. CORS
+  (`access-control-allow-origin`) is answered only for the app's own origin, never `null`, so no sandboxed frame can
+  read its bytes. Agent ids are random UUIDs, so a page oIDE does not control would have to guess one.
 
 ## Extension panel isolation
 
