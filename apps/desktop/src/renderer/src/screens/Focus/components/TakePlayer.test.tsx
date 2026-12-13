@@ -137,7 +137,13 @@ describe('takes in the Focus transcript (ADR 0052)', () => {
 
   it('says the take is gone instead of a broken player when the file cannot load, or with no oide-video scheme', () => {
     renderTranscript(TRANSCRIPT);
-    fireEvent.error(screen.getByLabelText('Take 1'));
+    // The first failure loads it once more without CORS (comments then go without frames); the second says it is gone.
+    const cors = screen.getByLabelText('Take 1');
+    expect(cors.getAttribute('crossorigin')).toBe('anonymous');
+    fireEvent.error(cors);
+    const plain = screen.getByLabelText('Take 1');
+    expect(plain.getAttribute('crossorigin')).toBeNull();
+    fireEvent.error(plain);
     expect(screen.getByRole('note', { name: 'Take 1 unavailable' }).textContent).toBe('This take is no longer in /videos/Site video.');
     expect(screen.getByLabelText('Take 2').tagName).toBe('VIDEO');
     cleanup();

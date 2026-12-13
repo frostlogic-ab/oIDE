@@ -94,6 +94,12 @@ export const ARTIFACT_EVENTS = {
       'Do people watch a take inside oIDE (the player under the delivery in Focus, or Play on the Wall tile) before they reply with changes, and which takes? Never the note, the path or the goal.',
     props: z.object({ take: CountBucket, where: z.enum(['focus', 'wall']) }),
   }),
+  artifact_video_comments_sent: def({
+    from: 'renderer',
+    question:
+      'Do people comment on a take at its moments (Comment here under the player in Focus) and send the comments to the agent, how many at once, and do they send frames with them? Never the comments, their times, the note or the take.',
+    props: z.object({ comments: CountBucket, withFrames: z.boolean() }),
+  }),
   artifact_thumbnail_rendered: def({
     from: 'main',
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',
