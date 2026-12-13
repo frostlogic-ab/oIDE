@@ -306,11 +306,37 @@ const webhookEvents = build(
   ago(3),
 );
 
+// ---------------------------------------------------------------- video-docs (`?video=demo`, wall.ts)
+
+const VIDEO_FOLDER = '/Users/you/Videos/oIDE site video';
+const videoEvents = build(
+  'video-docs',
+  [
+    { type: 'init', sessionId: 'sess-video-docs', model: 'claude-opus-5-5', cwd: '/Users/you/.oide/video/video-docs', tools: [], mcpServers: [] },
+    { type: 'user-text', text: 'Make a 30-second video of the design oIDE site: give a rundown of the site.' },
+    { type: 'tool-use', toolUseId: 'vd-1', name: 'Bash', input: { command: 'npx remotion render src/index.ts Main ../out/video.mp4' } },
+    { type: 'tool-result', toolUseId: 'vd-1', isError: false, content: 'Rendered 900 frames' },
+    { type: 'tool-use', toolUseId: 'vd-2', name: 'mcp__oide__video_export_finish', input: { id: 'art-site', ok: true, note: 'First cut: hook, search, dark mode, closing' } },
+    { type: 'tool-result', toolUseId: 'vd-2', isError: false, content: JSON.stringify({ ok: true, take: 1, path: `${VIDEO_FOLDER}/take-1`, next: 'Take 1 is saved.' }) },
+    { type: 'assistant-text', text: 'Take 1 is saved: a hook on the hero, then search, dark mode and a closing card.' },
+    { type: 'user-text', text: 'Tighten the intro and show search first.' },
+    { type: 'tool-use', toolUseId: 'vd-3', name: 'Edit', input: { file_path: 'video/project/src/content.ts', old_string: 'seconds: 4', new_string: 'seconds: 3' } },
+    { type: 'tool-result', toolUseId: 'vd-3', isError: false, content: 'ok' },
+    { type: 'tool-use', toolUseId: 'vd-4', name: 'mcp__oide__video_export_finish', input: { id: 'art-site', ok: true, note: 'Tighter intro, search scene first' } },
+    { type: 'tool-result', toolUseId: 'vd-4', isError: false, content: JSON.stringify({ ok: true, take: 2, path: `${VIDEO_FOLDER}/take-2`, next: 'Take 2 is saved.' }) },
+    { type: 'assistant-text', text: 'Take 2 is saved: a tighter intro and the search scene moved up.' },
+    { type: 'result', subtype: 'success', isError: false, durationMs: 610_000, numTurns: 9 },
+  ],
+  ago(50),
+  ago(2),
+);
+
 export const focusEvents: Record<string, AgentEvent[]> = {
   'a-bridge': bridgeEvents,
   'a-shell': shellEvents,
   'a-invoice': invoiceEvents,
   'a-webhook': webhookEvents,
+  'video-docs': videoEvents,
 };
 
 /** Changes tab for the canvas agent. */

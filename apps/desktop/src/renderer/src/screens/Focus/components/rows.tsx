@@ -25,10 +25,12 @@ import {
   type StepState,
   type ToolLine,
   type TranscriptRow,
+  videoTakeOf,
 } from '../model/transcript';
 import { useExpanded } from '../model/ui';
 import { CaptureShot } from './CaptureShot';
 import { Markdown } from './Markdown';
+import { TakePlayer } from './TakePlayer';
 
 export interface RowContext {
   agentId: string;
@@ -221,6 +223,8 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const diff = line.calls.length === 1 ? toolDiff(call.name, call.input) : null;
   // capture_page / artifact_capture: the image the agent looked at (ADR 0041).
   const shotId = line.calls.length === 1 ? captureShotId(call) : undefined;
+  // video_export_finish: the take it delivered, playable here (ADR 0052).
+  const take = line.calls.length === 1 ? videoTakeOf(call) : undefined;
   const output = line.calls
     .map((c) => (c.result ? (line.calls.length > 1 ? `${toolLineLabel({ key: c.id, calls: [c] })}\n${c.result.content}` : c.result.content) : ''))
     .filter(Boolean)
@@ -253,6 +257,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
         ) : null}
       </button>
       {shotId && <CaptureShot agentId={ctx.agentId} id={shotId} name={label} />}
+      {take !== undefined && <TakePlayer agentId={ctx.agentId} n={take} />}
       {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' || call.name === 'write_file' ? 6 : DIFF_PREVIEW} />}
       {open && canExpand && (
         <pre className="m-0 max-h-[240px] overflow-auto px-3 py-2 border-t border-line bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-3 whitespace-pre-wrap break-words">

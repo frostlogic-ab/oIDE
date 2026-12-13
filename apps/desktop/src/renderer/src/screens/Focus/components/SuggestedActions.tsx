@@ -15,7 +15,7 @@ const ROW = 'flex items-center gap-1.5 flex-wrap';
 export function SuggestedActions({ agent }: { agent: AgentSummary }) {
   if (isVideoExport(agent)) {
     const v = agent.videoExport;
-    return v && (v.takes.length > 0 || v.lastFailure) ? <VideoTakes agent={agent} className="border border-line" /> : null;
+    return v && (v.takes.length > 0 || v.lastFailure) ? <VideoTakes agent={agent} className="border border-line" where="focus" /> : null;
   }
   const kind = tileBodyKind(agent);
   if (kind === 'review') {

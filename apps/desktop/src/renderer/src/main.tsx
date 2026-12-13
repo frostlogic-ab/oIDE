@@ -47,6 +47,12 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
+    // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `?video=demo&focus=video-docs` plays takes).
+    const focusAgent = q.get('focus');
+    if (focusAgent) {
+      const { useRouter } = await import('./stores/router');
+      useRouter.getState().replace('focus', { agentId: focusAgent });
+    }
     // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts; `&open=0`
     // selects it in the grid with its detail pane instead (dev screenshots).
     const artifactId = q.get('artifact');

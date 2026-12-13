@@ -88,6 +88,12 @@ export const ARTIFACT_EVENTS = {
     question: 'When people archive a video export session, how many takes did it save?',
     props: z.object({ takes: CountBucket }),
   }),
+  artifact_video_take_played: def({
+    from: 'renderer',
+    question:
+      'Do people watch a take inside oIDE (the player under the delivery in Focus, or Play on the Wall tile) before they reply with changes, and which takes? Never the note, the path or the goal.',
+    props: z.object({ take: CountBucket, where: z.enum(['focus', 'wall']) }),
+  }),
   artifact_thumbnail_rendered: def({
     from: 'main',
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',
