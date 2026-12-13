@@ -30,8 +30,9 @@ export function buildCsp({ dev = false, frameSrc = APP_FRAME_SRC }: CspOptions =
     'style-src': ["'self'", "'unsafe-inline'"],
     'img-src': ["'self'", 'data:', 'blob:'],
     'font-src': ["'self'", 'data:'],
-    // Export video…'s bundled voice samples (assets/voice-samples, Vite-imported files): self only.
-    'media-src': ["'self'"],
+    // Export video…'s bundled voice samples (assets/voice-samples, Vite-imported files), and a saved take's MP4
+    // streamed by main on `oide-video://<agentId>/take-<n>.mp4` (video-take.ts). Nothing else: no blob:, data: or web.
+    'media-src': ["'self'", 'oide-video:'],
     'connect-src': dev ? ["'self'", 'ws://localhost:*', 'http://localhost:*'] : ["'self'"],
     'worker-src': ["'self'", 'blob:'],
     'frame-src': frameSrc.length ? frameSrc : ["'none'"],
