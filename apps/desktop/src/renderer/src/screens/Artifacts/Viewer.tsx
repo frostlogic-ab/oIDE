@@ -318,8 +318,11 @@ export function Viewer({
   const [confirmDiscard, setConfirmDiscard] = useState<{ list: DesignVariant[]; comments: number } | null>(null);
   // The last variation used or discarded (or a version without them): back to the Preview, at once.
   const view: ViewerMode = mode === 'variants' && !variants.length ? 'preview' : mode;
+  // An updater, not `setModeState('preview')`: this effect can still be pending when a click on
+  // another view lands (React flushes it after that click's update on a slow machine), and its
+  // stale `mode` would then put that click back on Preview.
   useEffect(() => {
-    if (mode === 'variants' && !variants.length) setModeState('preview');
+    if (mode === 'variants' && !variants.length) setModeState((m) => (m === 'variants' ? 'preview' : m));
   }, [mode, variants.length]);
   useEffect(() => {
     if (!multi) return setFiles(null);
