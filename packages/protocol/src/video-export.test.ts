@@ -294,6 +294,9 @@ describe('videoExportBrief', () => {
     const text = brief({ goal: GOAL });
     expect(text).toContain('Comments made on the player in oIDE come as one message headed "Comments on take N:", numbered, each with its time in that take ("1. At 0:06: the logo is clipped [frame 1]")');
     expect(text).toMatch(/"\[frame k\]" is the k-th attached image, the frame of that take on screen at that time/);
+    // A comment made inside a scene names it as the player's message does (videoCommentsMessage).
+    expect(text).toContain('A comment made inside a scene also names the scene by its id, title and range');
+    expect(text).toContain('`2. At 0:06 · Scene sign-in "Sign in in one tap" (0:04–0:09): the button is hard to read`');
   });
 
   it('asks for video/scenes.json before every render, with stable ids and the comment format', () => {

@@ -148,10 +148,13 @@ export function trackVideoTakePlayed(take: number, where: 'focus' | 'wall'): voi
   send({ type: 'event', name: 'artifact_video_take_played', props: { take: countBucket(take), where } });
 }
 
-/** Send to agent under a take in Focus went out: how many comments (bucket) and whether frames went too. Never the text, times or note. */
-export function trackVideoCommentsSent(comments: number, withFrames: boolean): void {
+/**
+ * Send to agent under a take in Focus went out: how many comments (bucket), whether frames went too, and whether any
+ * named a scene. Never the text, times, scenes or note.
+ */
+export function trackVideoCommentsSent(comments: number, withFrames: boolean, withScenes: boolean): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'artifact_video_comments_sent', props: { comments: countBucket(comments), withFrames } });
+  send({ type: 'event', name: 'artifact_video_comments_sent', props: { comments: countBucket(comments), withFrames, withScenes } });
 }
 
 /** Preview › Check ran: a count bucket per rule and whether the 100-finding cap was hit. Never selectors, text or the page. */

@@ -6,7 +6,7 @@ import { useAgents } from '../../stores/agents';
  * Comments on a video take (Focus › the player under `video_export_finish`) that are not sent yet, per agent id,
  * in memory for the renderer's lifetime (like planComments.ts): switching agents or screens keeps them; Send to
  * agent removes the take's comments. Each is pinned to a moment of one take (`atSec`) and may carry the frame that
- * was on screen then (a JPEG image attachment). Kept in time order: by take, then by moment.
+ * was on screen then (a JPEG image attachment) and the scene it is in. Kept in time order: by take, then by moment.
  */
 export interface VideoComment {
   id: string;
@@ -17,6 +17,11 @@ export interface VideoComment {
   body: string;
   /** The frame on screen at `atSec`, when it could be grabbed. */
   frame?: ImageAttachment;
+  /**
+   * The id of the take's scene (`video/scenes.json`) the comment is in: every comment made inside a scene (Comment
+   * here while in one, or a scene's row in the Scenes view) carries it.
+   */
+  sceneId?: string;
 }
 
 export type VideoCommentPatch = Partial<Pick<VideoComment, 'body' | 'atSec' | 'frame'>>;

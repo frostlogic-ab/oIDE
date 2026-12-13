@@ -193,7 +193,7 @@ describe('comments on a take (Focus)', () => {
     expect(screen.queryByRole('group', { name: 'Comments on take 2 timeline' })).toBeNull();
     expect(useVideoComments.getState().byAgent[AGENT]).toBeUndefined();
     expect(useVideoComments.getState().notes[AGENT]).toBeUndefined();
-    expect(tracked()).toEqual([{ type: 'event', name: 'artifact_video_comments_sent', props: { comments: '2-5', withFrames: true } }]);
+    expect(tracked()).toEqual([{ type: 'event', name: 'artifact_video_comments_sent', props: { comments: '2-5', withFrames: true, withScenes: false } }]);
   });
 
   it('a failed send keeps the comments', async () => {
