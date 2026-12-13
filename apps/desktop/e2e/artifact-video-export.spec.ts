@@ -224,7 +224,7 @@ test('Export video: the tile on the Wall, take 1 on disk, a reply makes take 2, 
     });
     await player2.getByRole('button', { name: 'Comment on take 2 here' }).click();
     await expect(video2).toHaveAttribute('crossorigin', 'anonymous');
-    const editor = player2.getByRole('group', { name: /^Comment at 0:00$/ });
+    const editor = player2.getByRole('group', { name: 'Comment at 0:00 in scene Intro', exact: true });
     const thumb = editor.getByRole('img', { name: 'Frame at 0:00' });
     await expect(thumb).toBeVisible();
     expect(await thumb.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,\/9j\//);
