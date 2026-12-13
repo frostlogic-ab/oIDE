@@ -27,8 +27,9 @@
 //   capture-design (a design's artifact agent: says whether its contract asks for artifact_capture, makes `.hero` two
 //   columns with artifacts_write, then captures its design with mcp__oide__artifact_capture at 1280 and 390px; ADR 0041)
 //   video-export (a video export agent whose brief has `[fake-scenario:video-export]`, kept for the session: writes the storyboard, README,
-//   src/content.ts, a voice WAV and fixtures/video-sample.mp4 as its render, then video_export_finish 'First cut';
-//   a later turn shortens the intro in content.ts and finishes 'Shorter intro'; ADR 0052)
+//   src/content.ts, a voice WAV, video/scenes.json (3 scenes) and fixtures/video-sample.mp4 as its render, then
+//   video_export_finish 'First cut'; a later turn shortens the intro in content.ts and scenes.json and finishes
+//   'Shorter intro'; ADR 0052)
 //   video-export-fail (the same agent with no network: video_export_finish { ok: false, reason }; picked by
 //   `[fake-scenario:video-export-fail]` in its brief, then kept for the session)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
@@ -558,6 +559,19 @@ async function renderSample(rel) {
   await useTool('Write', { file_path: cwdFile(rel), content: '(the render: fixtures/video-sample.mp4)' }, { run: () => writeBinary(rel, readFileSync(sample)) });
 }
 
+/**
+ * `video/scenes.json` (VideoScenes) from content.ts's three scene lengths: the same ids every take, back to back.
+ */
+function videoScenes(title, seconds, voice) {
+  const [intro, features, closing] = seconds;
+  const scenes = [
+    { id: 'intro', title: 'Intro', startSec: 0, endSec: intro, onScreen: title, screen: 'assets/screens/index.png', ...(voice ? { narration: `Meet ${title}.` } : {}) },
+    { id: 'features', title: 'What it does', startSec: intro, endSec: intro + features, onScreen: 'What it does' },
+    { id: 'closing', title: 'Closing', startSec: intro + features, endSec: intro + features + closing, onScreen: 'Try it today' },
+  ];
+  return `${JSON.stringify(scenes, null, 2)}\n`;
+}
+
 /** `video_export_finish` for design `id`, then the turn's report (`said`, and what oIDE answered). */
 async function finishVideo(id, input, said) {
   const r = await useTool('mcp__oide__video_export_finish', { id, ...input });
@@ -961,10 +975,11 @@ const SCENARIOS = {
   // user's goal is in it); a reply keeps it. First turn: reads
   // its brief (length, frame size, voice), checks tools/speak.mjs is in its folder when there is a voice (never runs
   // it), writes the storyboard, README, src/content.ts, a short voice WAV and a real MP4 (fixtures/video-sample.mp4)
-  // as its "render", then video_export_finish { ok: true, note: 'First cut' }. Later turns (src/content.ts is
-  // there): a shorter intro in content.ts, the render again, video_export_finish { ok: true, note: 'Shorter intro' }.
+  // as its "render", with video/scenes.json (intro, features, closing), then video_export_finish { ok: true, note:
+  // 'First cut' }. Later turns (src/content.ts is there): a shorter intro in content.ts and scenes.json (same ids),
+  // the render again, video_export_finish { ok: true, note: 'Shorter intro' }.
   async 'video-export'(userText) {
-    const P = { storyboard: 'video/storyboard.md', readme: 'video/README.md', content: 'video/project/src/content.ts', clip: 'video/project/public/voice/intro.wav', mp4: 'video/out/video.mp4', speak: 'tools/speak.mjs' };
+    const P = { storyboard: 'video/storyboard.md', readme: 'video/README.md', content: 'video/project/src/content.ts', scenes: 'video/scenes.json', clip: 'video/project/public/voice/intro.wav', mp4: 'video/out/video.mp4', speak: 'tools/speak.mjs' };
     const id = videoArtifactId();
     if (existsSync(cwdFile(P.content))) {
       const before = readFileSync(cwdFile(P.content), 'utf8');
@@ -973,6 +988,9 @@ const SCENARIOS = {
       await useTool('Read', { file_path: cwdFile(P.content) });
       await useTool('Edit', { file_path: cwdFile(P.content), old_string: `revision: ${rev},`, new_string: `revision: ${rev + 1},` });
       await useTool('Edit', { file_path: cwdFile(P.content), old_string: `id: 'intro', seconds: ${intro},`, new_string: `id: 'intro', seconds: ${Math.max(1, intro - 1)},` });
+      const features = Number(/id: 'features', seconds: (\d+)/.exec(before)?.[1] ?? 1);
+      const copy = /id: 'intro', seconds: \d+, copy: (".*?(?<!\\)")/.exec(before)?.[1];
+      await useTool('Write', { file_path: cwdFile(P.scenes), content: videoScenes(copy ? JSON.parse(copy) : 'the design', [Math.max(1, intro - 1), features, 3], before.includes("clip: 'voice/intro.wav'")) });
       await renderSample(P.mp4);
       await finishVideo(id, { ok: true, note: 'Shorter intro' }, `Shortened the intro to ${Math.max(1, intro - 1)} s (revision ${rev + 1}).`);
       return;
@@ -1041,6 +1059,7 @@ const SCENARIOS = {
     if (brief.voice) {
       await useTool('Write', { file_path: cwdFile(P.clip), content: '(24 kHz mono WAV, 0.2 s: the intro line)' }, { run: () => writeBinary(P.clip, toneWav()) });
     }
+    await useTool('Write', { file_path: cwdFile(P.scenes), content: videoScenes(title, [4, Math.max(1, brief.seconds - 7), 3], !!brief.voice) });
     await renderSample(P.mp4);
     await finishVideo(id, { ok: true, note: 'First cut' }, notes.join('\n'));
   },

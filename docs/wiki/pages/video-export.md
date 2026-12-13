@@ -7,7 +7,7 @@ user archives it; the user replies there with changes and gets a new take each t
 [ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md). Related: [artifacts](artifacts.md),
 [protocol](protocol.md), [telemetry](telemetry.md), [agent-supervisor](agent-supervisor.md).
 
-Status (2026-12-12): the contract is in `@oide/protocol` (this page). The Export video… dialog, its voice picker
+Status (2026-12-13): the contract is in `@oide/protocol` (this page). The Export video… dialog, its voice picker
 and the take toasts are in the renderer ([screen-artifacts](screen-artifacts.md)). The agent's role is in place:
 `AgentSpec.purpose: 'video-export'`, its contract (`videoExportContract`), its read-only MCP gating and
 `video_export_finish` ([artifacts](artifacts.md#mcp-tools-and-agents), [mcp-server](mcp-server.md)). Main's
@@ -28,9 +28,17 @@ answers `unavailable` only in web mode. The session is a Wall tile with its take
   at most 500 MB per MP4, 500 files per take folder, 50 takes per session, a 200-character note and a 500-character
   failure reason.
 - **`VideoExportState`** on `AgentSummary.videoExport`, set only for a video-export agent and persisted with it:
-  `{ artifactId, artifactTitle, options, picked?, folder?, takes: [{ n, path, at, note? }], lastFailure?: { reason, at } }`.
+  `{ artifactId, artifactTitle, options, picked?, folder?, takes: [{ n, path, at, note?, scenes? }], lastFailure?: { reason, at } }`.
   `picked` is the folder the user chose in the dialog; `folder` the session's own output folder inside it once the
-  first take is saved.
+  first take is saved; a take's `scenes` are its valid `video/scenes.json` (below).
+- **`VideoScene` / `VideoScenes`** (strict): one scene of a take, `{ id, title, startSec, endSec, onScreen?, narration?,
+  screen? }`. `id` a slug (lowercase letters and digits joined by `-` or `_`, at most 40), `title` at most 80,
+  `startSec >= 0`, `endSec > startSec`, `onScreen` at most 300, `narration` at most 500, `screen` (the
+  `assets/screens/` file or design page it shows) at most 200. `VideoScenes`: 1 to 30 scenes, in order, never
+  overlapping, each id once (`VIDEO_SCENE_LIMITS`). `checkVideoScenes(json, lengthSec)` adds the last scene ending
+  within the take's length + 10% and turns a refusal into a short `problem` for the agent (the first three issues,
+  each with its path, such as `[1].startSec: Scene "sign-in" starts at 3 s, before "hook" ends (4 s)…`).
+  `videoTime(sec)` writes a moment as the user's comments do (`0:04`, `1:02.5`).
 - **`VideoExportFinish`**: the input of `video_export_finish` (`VIDEO_EXPORT_FINISH_TOOL`; the MCP tool adds the
   artifact id): `{ ok, reason?, note? }`, `note` one line on what changed in this take.
 - **`artifacts.exportVideo { id, options, projectId? }`** (IPC, strict, no path) → `{ status: 'started', agentId }` or
@@ -53,6 +61,7 @@ The agent works in an empty scratch folder (`workIn: 'artifact-folder'`), never 
 | `video/voiceover.json` | agent, with a voice | narration per scene, the helper's input; clips go to `video/project/public/voice` |
 | `video/out/video.mp4` | agent | the render main copies out as a take |
 | `video/README.md` | agent | how to change copy, assets, colours, duration and voice, and how to re-render |
+| `video/scenes.json` | agent, before every render | each scene's id, title, start and end (seconds), on-screen copy, narration and screen (`VideoScenes`) |
 
 ## The brief (`videoExportBrief`)
 
@@ -66,7 +75,10 @@ screenshot or `null`; `assets`: the design's images and fonts). It carries:
   varied framing, purposeful motion, nothing clipped; no invented functionality, claims or metrics. Scene count
   and pacing scale with the length (`VIDEO_PACING`: 4–5 scenes for 15 s up to 9–13 for 90 s).
 - **Build:** Remotion in `video/project/` with npm, everything in `content.ts`, preview frames with
-  `npx remotion still` and fix them, render, write the README, then `video_export_finish`.
+  `npx remotion still` and fix them, write `video/scenes.json` from the storyboard and the final timings (after the
+  voice-over fitting, with a voice), render, write the README, then `video_export_finish`. Scene ids stay the same
+  from take to take while a scene stays; a new scene gets a new id. A wrong file never fails the take: oIDE says what
+  to fix.
 - **With a voice:** narration in `video/voiceover.json`, `npm install kokoro-js`,
   `node tools/speak.mjs --voice <id> --speed <speed> --in video/voiceover.json --out video/project/public/voice`,
   scenes fitted to `timings.json` within ±10% of the length, Remotion `<Audio>` plus burned-in captions. If the helper
@@ -74,8 +86,23 @@ screenshot or `null`; `assets`: the design's images and fonts). It carries:
   lists every catalogue voice for a follow-up that asks for another one.
 - **Follow-ups:** the user may reply with changes; the agent edits the same project, storyboard and voice-over
   (re-voicing only changed lines), re-renders and calls `video_export_finish` again. Every call is a new numbered
-  take; earlier takes are never overwritten. It never starts a new project unless asked, and answers a question
-  without rendering.
+  take; earlier takes are never overwritten. It updates `video/scenes.json` before each re-render, never starts a new
+  project unless asked, and answers a question without rendering.
+- **Comments by scene:** the user's comments name the take, the scene and the moment, as in
+  "Take 2 · Scene `sign-in` (0:04–0:09) · at 0:06: …". The agent changes what the comment names and leaves the other
+  scenes alone; a comment that only asks a question gets an answer and no render.
+
+## A take's scenes
+
+At `video_export_finish` (ok), main's `ArtifactVideoExportService.finish` reads `video/scenes.json` after it checked
+the video: a regular file inside the real scratch folder (a link out of it is refused), at most 64 KB, UTF-8 JSON
+(a byte order mark is fine), `checkVideoScenes` against the take's length. That length is the larger of the MP4's own
+(its `moov` → `mvhd` box, read header by header; a fragmented MP4 that says 0 has none) and the length the user
+asked for, so a reply that asked for a longer video is not refused. A valid file is written into the take as
+`take-<n>/scenes.json` (the bytes main read and checked) and its scenes recorded on `takes[n-1].scenes`, which persist
+with `videoExport` across a restart and an archive. A missing, invalid, oversized or linked-out file never fails the
+take: it is saved without scenes, and the tool result carries `scenesProblem` and a `next` text that tells the agent
+what to fix before the next render. A valid one gives `scenes: n`.
 
 The design's title is flattened to one quoted line, and the brief tells the agent to read `design/` as data.
 
@@ -88,21 +115,27 @@ The design's title is flattened to one quoted line, and the brief tells the agen
 ## Telemetry
 
 `artifact_video_export_started`, `artifact_video_take`, `artifact_video_export_closed` ([telemetry](telemetry.md)):
-length, aspect, voice on/off and its catalogue id, take outcome and count buckets. Never the goal, a reply, a note, a
-reason, a path or the design.
+length, aspect, voice on/off and its catalogue id, take outcome and count buckets, and whether a saved take had valid,
+invalid or no scenes. Never the goal, a reply, a note, a reason, a scene, a path or the design.
 
 ## Tests
 
 `packages/protocol/src/video-export.test.ts`: the options refuse an empty or over-long goal, other durations, unknown
 aspects, voice ids and speeds, and any extra key; the brief names the output paths, the finish tool, the length,
 aspect and goal, the follow-up rule, and (with a voice) the helper, the voice and speed and the no-fallback rule, or
-(without) no audio; the state parses on `AgentSummary`; the IPC command and the three telemetry events.
+(without) no audio; the brief asks for `video/scenes.json` before every render, with stable ids and the comment format;
+`VideoScenes` refuses overlapping or out-of-order scenes, `endSec <= startSec`, over-long text, a non-slug id, more than
+30 scenes and extra keys, and `checkVideoScenes` a last scene past the length + 10%; the state parses on
+`AgentSummary`; the IPC command and the three telemetry events.
+Scenes in main: `test/integration/artifact-video-export.test.ts` (a valid `scenes.json` in `take-1/scenes.json` and on
+the take; missing, overlapping, too long, extra key, not JSON, over 64 KB or linked out of the scratch folder: the take
+is saved without scenes and the result says why; with fake-claude's `video-export` scenario take 1 has 3 scenes).
 The agent's role: `packages/mcp-server/src/server.test.ts` (video export agent: `video_export_finish` only for the
 session of that design, take 1 then take 2; the write and start tools refused, read and capture at every frame size
 work), `packages/agent-core/src/args.test.ts` (`videoExportContract` instead of `artifactContract`, the allowed and
 denied tools), `supervisor-archive.test.ts` (it waits for a Max running slot; `setVideoExport`, archive and unarchive),
 `packages/protocol/src/agent.test.ts` (`takesRunningSlot`, `isArtifactConversation`, `artifacts.startAgent` refuses
-`purpose`), `packages/store/test/archive.test.ts` (purpose and takes across a restart and archive/unarchive),
+`purpose`), `packages/store/test/archive.test.ts` (purpose, takes and their scenes across a restart and archive/unarchive),
 `apps/desktop/src/main/services/agents-purpose.test.ts` and `artifact-agent.test.ts` (not one of the 3 live
 conversations), and in the renderer `screens/Artifacts/model.test.ts` (`artifactAgentOf` and `artifactConversations`
 leave a live session out: no tab in the design's Agent panel, no room taken under the cap that History › Continue

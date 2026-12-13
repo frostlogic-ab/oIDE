@@ -1292,7 +1292,8 @@ describe('video export agent (ADR 0052)', () => {
               takes.push({ agentId: ctx.agentId, id, ...result });
               if (!result.ok) return { saved: false as const };
               const n = takes.filter((t) => t.ok).length;
-              return { saved: true as const, take: n, path: join('/videos', 'Login design', `take-${n}`) };
+              // Take 1 has valid scenes; later takes a scenes.json main left out.
+              return { saved: true as const, take: n, path: join('/videos', 'Login design', `take-${n}`), ...(n === 1 ? { scenes: 3 } : { scenesProblem: 'video/scenes.json is not valid: [1].startSec: Scene "b" starts before "a" ends' }) };
             },
           }
         : {}),
@@ -1356,11 +1357,16 @@ describe('video export agent (ADR 0052)', () => {
     const video = clients['agent-video'];
     expect(await names(video)).toContain('video_export_finish');
     const one = JSON.parse(textOf(await video.callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: true, note: 'First cut' } })));
-    expect(one).toMatchObject({ ok: true, take: 1, path: join('/videos', 'Login design', 'take-1') });
+    expect(one).toMatchObject({ ok: true, take: 1, path: join('/videos', 'Login design', 'take-1'), scenes: 3 });
+    expect(one.next).toMatch(/It has 3 scenes from video\/scenes\.json; keep their ids/);
     // A follow-up message: the same session delivers take 2.
     const two = JSON.parse(textOf(await video.callTool({ name: 'video_export_finish', arguments: { id: 'art-1', ok: true, note: 'Slower intro' } })));
     expect(two).toMatchObject({ ok: true, take: 2, path: join('/videos', 'Login design', 'take-2') });
     expect(two.next).toMatch(/next take/);
+    // An invalid scenes.json: the take is saved, and the agent is told what to fix.
+    expect(two.scenes).toBeUndefined();
+    expect(two.scenesProblem).toMatch(/starts before "a" ends/);
+    expect(two.next).toMatch(/It has no scenes: video\/scenes\.json is not valid: .*Fix video\/scenes\.json before the next render/);
     expect(takes).toEqual([
       { agentId: 'agent-video', id: 'art-1', ok: true, note: 'First cut' },
       { agentId: 'agent-video', id: 'art-1', ok: true, note: 'Slower intro' },

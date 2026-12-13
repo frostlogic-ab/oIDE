@@ -4,10 +4,12 @@ import { copyFile, cp, lstat, mkdir, open, readdir, realpath, rename, rm, stat, 
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   ARTIFACT_LIMITS,
+  checkVideoScenes,
   countBucket,
   isSafeArtifactPath,
   VIDEO_EXPORT_LIMITS,
   VIDEO_EXPORT_PATHS,
+  VIDEO_SCENE_LIMITS,
   videoExportBrief,
   videoFrameSize,
   type AgentSpec,
@@ -24,6 +26,7 @@ import {
   type VideoExportFinish,
   type VideoExportOptions,
   type VideoExportState,
+  type VideoScene,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import { designPageUrl } from './artifact-capture.js';
@@ -37,7 +40,9 @@ import { exportBaseName, newFolder, type ExportRenderFn, type ExportRenderOutcom
  *   spawned on the Wall with `videoExportBrief` as its first message. The staging becomes its scratch folder's
  *   content before its first turn (`prepareFolder`, called by AgentsService when it makes the folder).
  * - `finish` (`video_export_finish`): every ok take is copied into a new `take-<n>/` of the session's own folder
- *   inside the folder the user picked, exclusively (never over anything). Not ok: the failure is recorded.
+ *   inside the folder the user picked, exclusively (never over anything), with its `video/scenes.json` as
+ *   `scenes.json` and on the take when it is valid (an invalid one never fails the take). Not ok: the failure is
+ *   recorded.
  * - Nothing ends the session but the user archiving the agent; archiving deletes no take.
  *
  * The session's state lives on the agent (`AgentSummary.videoExport`, persisted with it), so it survives a
@@ -90,7 +95,11 @@ export interface VideoExportDeps {
 }
 
 export type VideoExportStartResult = { status: 'started'; agentId: string } | { status: 'cancelled' };
-export type VideoExportFinishOutcome = { saved: true; take: number; path: string } | { saved: false };
+/** A saved take: with `scenes` (how many) from a valid `video/scenes.json`, else `scenesProblem` (why none). */
+export type VideoExportFinishOutcome = { saved: true; take: number; path: string; scenes?: number; scenesProblem?: string } | { saved: false };
+
+/** A take's `video/scenes.json`: its scenes and bytes, or why it is left out (`missing`: there is none). */
+type ScenesRead = { ok: true; scenes: VideoScene[]; bytes: Buffer } | { ok: false; missing: boolean; problem: string };
 
 /** Folders of the Remotion project never copied into a take: installs, renders, model and build caches. */
 const SKIPPED_DIRS: ReadonlySet<string> = new Set([
@@ -373,6 +382,7 @@ export class ArtifactVideoExportService {
       if (!state.picked) throw new Error('oIDE does not know where to save this take. Tell the user to start a new video export.');
       const root = await realpath(agent.worktreePath);
       const files = await this.deliverables(root);
+      const scenes = await this.scenesOf(root, files[0]!.from, state);
 
       const ts = this.now;
       let folder = state.folder;
@@ -396,6 +406,7 @@ export class ArtifactVideoExportService {
           await mkdir(dirname(dest), { recursive: true });
           await copyFile(f.from, dest, fsConstants.COPYFILE_EXCL);
         }
+        if (scenes.ok) await writeFile(join(take, 'scenes.json'), scenes.bytes, { flag: 'wx' });
       } catch (err) {
         await rm(made ?? take, RM_OPTS).catch(() => undefined);
         throw err;
@@ -404,9 +415,10 @@ export class ArtifactVideoExportService {
       const note = result.note?.trim();
       const { lastFailure: _failed, ...rest } = state;
       void _failed;
-      this.d.agents.setState(agentId, { ...rest, folder, takes: [...state.takes, { n: next, path: take, at: ts, ...(note ? { note } : {}) }] });
-      this.d.track?.('artifact_video_take', { outcome: 'saved', take: countBucket(next) });
-      return { saved: true, take: next, path: take };
+      const saved = { n: next, path: take, at: ts, ...(note ? { note } : {}), ...(scenes.ok ? { scenes: scenes.scenes } : {}) };
+      this.d.agents.setState(agentId, { ...rest, folder, takes: [...state.takes, saved] });
+      this.d.track?.('artifact_video_take', { outcome: 'saved', take: countBucket(next), scenes: scenes.ok ? 'valid' : scenes.missing ? 'missing' : 'invalid' });
+      return { saved: true, take: next, path: take, ...(scenes.ok ? { scenes: scenes.scenes.length } : { scenesProblem: scenes.problem }) };
     });
   }
 
@@ -475,6 +487,44 @@ export class ArtifactVideoExportService {
     return out;
   }
 
+  /**
+   * The take's `video/scenes.json` in the real scratch folder `root`: a regular file inside it (a link out is
+   * refused), at most 64 KB, valid `VideoScenes` whose last scene ends within the video's length + 10%. The length is
+   * the larger of the MP4's own (`mvhd`, when it says) and the one the user asked for. Never throws: a problem is
+   * reported to the agent and the take is saved without scenes.
+   */
+  private async scenesOf(root: string, mp4: string, state: VideoExportState): Promise<ScenesRead> {
+    const rel = VIDEO_EXPORT_PATHS.scenes;
+    const fail = (problem: string, missing = false): ScenesRead => ({ ok: false, missing, problem });
+    try {
+      const file = await fileInside(root, rel, false);
+      if (!file) return fail(`${rel} does not exist: write it before the next render.`, true);
+      const max = VIDEO_SCENE_LIMITS.fileBytes;
+      const fh = await open(file, 'r');
+      let bytes: Buffer;
+      try {
+        const buf = Buffer.alloc(max + 1);
+        const { bytesRead } = await fh.read(buf, 0, max + 1, 0);
+        if (bytesRead > max) return fail(`${rel} is larger than ${max / 1024} KB.`);
+        bytes = buf.subarray(0, bytesRead);
+      } finally {
+        await fh.close();
+      }
+      let json: unknown;
+      try {
+        const text = bytes.toString('utf8');
+        json = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+      } catch (err) {
+        return fail(`${rel} is not valid JSON (${String((err as Error).message).slice(0, 200)}).`);
+      }
+      const length = Math.max((await mp4Seconds(mp4).catch(() => undefined)) ?? 0, state.options.durationSec);
+      const r = checkVideoScenes(json, length);
+      return r.ok ? { ok: true, scenes: r.scenes, bytes } : fail(`${rel} is not valid: ${r.problem}`);
+    } catch (err) {
+      return fail((err as Error).message);
+    }
+  }
+
   private onArchived(s: AgentSummary): void {
     if (this.closed || s.purpose !== 'video-export') return;
     this.d.track?.('artifact_video_export_closed', { takes: countBucket(s.videoExport?.takes.length ?? 0) });
@@ -537,6 +587,53 @@ async function isMp4(path: string): Promise<boolean> {
     const buf = Buffer.alloc(8);
     const { bytesRead } = await fh.read(buf, 0, 8, 0);
     return bytesRead === 8 && buf.subarray(4, 8).toString('latin1') === 'ftyp';
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * The length in seconds an MP4's movie header (`moov` → `mvhd`) gives, or undefined when it has none or says 0
+ * (a fragmented MP4 may). Reads box headers only, never the media.
+ */
+async function mp4Seconds(path: string): Promise<number | undefined> {
+  const fh = await open(path, 'r');
+  try {
+    const size = (await fh.stat()).size;
+    const head = Buffer.alloc(32);
+    const box = async (pos: number, end: number) => {
+      const { bytesRead } = await fh.read(head, 0, 16, pos);
+      if (bytesRead < 8) return undefined;
+      let len = head.readUInt32BE(0);
+      let hdr = 8;
+      if (len === 1) {
+        if (bytesRead < 16) return undefined;
+        len = Number(head.readBigUInt64BE(8));
+        hdr = 16;
+      } else if (len === 0) len = end - pos;
+      return len < hdr ? undefined : { type: head.toString('latin1', 4, 8), len, hdr };
+    };
+    let pos = 0;
+    let end = size;
+    for (let i = 0; i < 1000 && pos + 8 <= end; i++) {
+      const b = await box(pos, end);
+      if (!b) return undefined;
+      if (b.type === 'moov') {
+        end = Math.min(pos + b.len, size);
+        pos += b.hdr;
+        continue;
+      }
+      if (b.type === 'mvhd') {
+        const { bytesRead } = await fh.read(head, 0, 32, pos + b.hdr);
+        const v1 = head[0] === 1;
+        if (bytesRead < (v1 ? 32 : 20)) return undefined;
+        const scale = head.readUInt32BE(v1 ? 20 : 12);
+        const duration = v1 ? Number(head.readBigUInt64BE(24)) : head.readUInt32BE(16);
+        return scale > 0 && duration > 0 && duration !== 0xffffffff ? duration / scale : undefined;
+      }
+      pos += b.len;
+    }
+    return undefined;
   } finally {
     await fh.close();
   }
