@@ -68,8 +68,17 @@ const RawUser = z.looseObject({
   type: z.literal('user'),
   parent_tool_use_id: z.string().nullable().optional(),
   isReplay: z.boolean().optional(),
+  isSynthetic: z.boolean().optional(),
   message: z.looseObject({ content: z.union([z.string(), z.array(z.unknown())]) }),
 });
+
+/**
+ * The note the CLI adds after a Read of an image it resized: `[Image: original 2600x1839, displayed at
+ * 2296x1624. Multiply coordinates by 1.13 to map to original image.]`. CLI 2.1.333 sends it as its own
+ * `user` message flagged `isSynthetic` (tools/fake-claude/fixtures/real-read-image.jsonl); older
+ * CLIs put it next to the `tool_result`. It is the CLI talking to the model, never the person.
+ */
+export const CLI_IMAGE_NOTE = /^\[Image: (original|source)[^\]]*\]$/;
 
 const RawResult = z.looseObject({
   type: z.literal('result'),
@@ -433,6 +442,7 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
         events.push({ type: 'user-text', text: content, ...base });
         return { events };
       }
+      const hasToolResult = content.some((b) => ToolResultBlock.safeParse(b).success);
       for (const block of content) {
         const tr = ToolResultBlock.safeParse(block);
         if (tr.success) {
@@ -440,7 +450,10 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
           continue;
         }
         const t = TextBlock.safeParse(block);
-        if (t.success) events.push({ type: 'user-text', text: t.data.text, ...base });
+        if (!t.success) continue;
+        // The CLI's own image note is not the person's message: never a user row.
+        if ((m.isSynthetic || hasToolResult) && CLI_IMAGE_NOTE.test(t.data.text.trim())) continue;
+        events.push({ type: 'user-text', text: t.data.text, ...base });
       }
       return { events };
     }
