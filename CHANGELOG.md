@@ -10,6 +10,28 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.8.0](https://github.com/frostlogic-ab/oIDE/compare/v1.7.0...v1.8.0) (2026-12-13)
+
+
+### Added
+
+* **artifacts:** a video take records its scenes from video/scenes.json ([7bff91f](https://github.com/frostlogic-ab/oIDE/commit/7bff91fd6b5344a602b5e7244401b1d02c263850))
+* **desktop:** agents.readImage sends the image an agent Read, from inside its own folder only ([f0d75a5](https://github.com/frostlogic-ab/oIDE/commit/f0d75a5d721fec4a58dd0ec026052f54f43ebe36))
+* **focus:** comment on a take at a moment, with its frame, and send the comments to the agent ([2fdbe07](https://github.com/frostlogic-ab/oIDE/commit/2fdbe075248a94d34f4ae6aab57919c23de6674a))
+* **focus:** show the image an agent Read under the line; hide the CLI's image note in old transcripts ([5f37807](https://github.com/frostlogic-ab/oIDE/commit/5f37807b1e2324e147cccbdf5a79e0dd2a5d945b))
+* **focus:** step through a take scene by scene and comment on each screen ([0b8e46a](https://github.com/frostlogic-ab/oIDE/commit/0b8e46afc15f32e01fbfa2b4663f25f612e583fa))
+* **video-export:** play each finished take in the Focus chat ([7bf0b2a](https://github.com/frostlogic-ab/oIDE/commit/7bf0b2afd024665f62deab0f9117888dd7b145bd))
+* **video-export:** stream a take's MP4 to the app window on oide-video:// ([27f5179](https://github.com/frostlogic-ab/oIDE/commit/27f51793a3be2bd2effb45c7524cc2b7e512bba2))
+
+
+### Fixed
+
+* **agent-core:** Remove and Archive stop a running setup and a starting CLI before deleting the worktree ([6f6187e](https://github.com/frostlogic-ab/oIDE/commit/6f6187e0c4ef857e108549aad2d21286591a33d5))
+* **agent-core:** Remove cancels a launch in progress before it deletes the worktree ([2f9ba87](https://github.com/frostlogic-ab/oIDE/commit/2f9ba872e9b95f2a54f920a805041220b6aa787a))
+* **agent-core:** the CLI's [Image: original …] note after an image Read is no user message ([381dc23](https://github.com/frostlogic-ab/oIDE/commit/381dc2371244093ffcf8e00bc703146c224ce0c3))
+* **artifacts:** a view picked as the last variation goes is not put back on Preview ([ad6dac7](https://github.com/frostlogic-ab/oIDE/commit/ad6dac7c21ac7d3e5a4c9034261beebc33d47edf))
+* **focus:** keep comments saved during a send and never drop an editor with unsaved text ([819fe97](https://github.com/frostlogic-ab/oIDE/commit/819fe975fd14d3329cb4947e013b8ab5a922dea9))
+
 ## [1.7.0](https://github.com/frostlogic-ab/oIDE/compare/v1.6.0...v1.7.0) (2026-12-12)
 
 
