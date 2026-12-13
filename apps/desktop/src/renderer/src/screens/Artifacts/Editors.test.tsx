@@ -1745,7 +1745,8 @@ describe('Variations (artifacts.md › Variations)', () => {
     await waitFor(() => expect(within(viewer).queryByRole('radio', { name: 'Variations' })).toBeNull());
     expect(within(viewer).getByRole('radio', { name: 'Preview' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
-    expect((within(viewer).getByLabelText('Source of Relay landing') as HTMLTextAreaElement).value).toBe('<link rel="stylesheet" href="site.css"><h1>Bold</h1>');
+    // The source editor is a lazy chunk: wait for it (a slow runner may not have it loaded yet).
+    expect(((await within(viewer).findByLabelText('Source of Relay landing')) as HTMLTextAreaElement).value).toBe('<link rel="stylesheet" href="site.css"><h1>Bold</h1>');
     expect(Object.keys(arts['a-land']!.files![3]!)).toEqual(['index.html', 'site.css']);
   });
 
