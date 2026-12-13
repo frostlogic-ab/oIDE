@@ -58,7 +58,7 @@ describe('archived agents repository', () => {
     expect(s.agents.list({ archived: false }).map((a) => a.id)).toEqual(['a1']);
   });
 
-  it('keeps a video export session (purpose and its takes) across a restart and an archive/unarchive (ADR 0052)', () => {
+  it('keeps a video export session (purpose, its takes and their scenes) across a restart and an archive/unarchive (ADR 0052)', () => {
     const file = join(tempDir(), 'oide.db');
     let s = openStore(file);
     const p = s.projects.open('/code/oide', { name: 'oide' });
@@ -69,7 +69,16 @@ describe('archived agents repository', () => {
       options: { goal: 'Show the sign-in flow', durationSec: 30 as const, voice: { id: 'af_heart' as const, speed: 1 as const }, aspect: '9:16' as const },
       folder: '/videos/Login video',
       takes: [
-        { n: 1, path: '/videos/Login video/take-1', at: 10, note: 'First cut' },
+        {
+          n: 1,
+          path: '/videos/Login video/take-1',
+          at: 10,
+          note: 'First cut',
+          scenes: [
+            { id: 'hook', title: 'The hook', startSec: 0, endSec: 4, onScreen: 'Sign in, fast', screen: 'assets/screens/index.png' },
+            { id: 'sign-in', title: 'Sign in', startSec: 4, endSec: 9, narration: 'One click and you are in.' },
+          ],
+        },
         { n: 2, path: '/videos/Login video/take-2', at: 20 },
       ],
       lastFailure: { reason: 'Remotion could not find Chrome.', at: 15 },
@@ -93,6 +102,9 @@ describe('archived agents repository', () => {
     expect(again.archivedAt).toBeUndefined();
     expect(again.summary).toMatchObject({ purpose: 'video-export', videoExport });
     expect(again.summary?.videoExport?.takes.map((t) => t.n)).toEqual([1, 2]);
+    // A take's scenes (video/scenes.json) come back as they were; a take without them has none.
+    expect(again.summary?.videoExport?.takes[0]?.scenes).toEqual(videoExport.takes[0]?.scenes);
+    expect(again.summary?.videoExport?.takes[1]?.scenes).toBeUndefined();
     s.close();
   });
 

@@ -90,14 +90,119 @@ export const VideoExportOptions = z
 export type VideoExportOptions = z.infer<typeof VideoExportOptions>;
 export type VideoExportOptionsInput = z.input<typeof VideoExportOptions>;
 
+/* ----------------------------------------------------------------------------------- scenes */
+
+/** The limits of `video/scenes.json` (ADR 0052, wiki video-export.md). */
+export const VIDEO_SCENE_LIMITS = {
+  /** Most scenes a take records. */
+  scenes: 30,
+  id: 40,
+  title: 80,
+  onScreen: 300,
+  narration: 500,
+  screen: 200,
+  /** Largest `video/scenes.json` main reads. */
+  fileBytes: 64 * 1024,
+  /** The last scene may end this much past the take's length (a fraction of it). */
+  overrun: 0.1,
+  /** What a take's `next` text says about an invalid file, in characters. */
+  problem: 600,
+} as const;
+
+/**
+ * One scene of a take, as the agent writes it to `video/scenes.json` from the storyboard and the final timings:
+ * `id` a slug kept across takes while the scene stays (the user's comments name it), seconds from the video's start,
+ * what is on screen, the narration, and `screen` the `assets/screens/` file or design page it shows.
+ */
+export const VideoScene = z
+  .object({
+    id: z
+      .string()
+      .min(1)
+      .max(VIDEO_SCENE_LIMITS.id)
+      .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/, 'A slug: lowercase letters and digits, joined by - or _'),
+    title: z.string().trim().min(1).max(VIDEO_SCENE_LIMITS.title),
+    startSec: z.number().finite().min(0),
+    endSec: z.number().finite(),
+    onScreen: z.string().max(VIDEO_SCENE_LIMITS.onScreen).optional(),
+    narration: z.string().max(VIDEO_SCENE_LIMITS.narration).optional(),
+    screen: z.string().max(VIDEO_SCENE_LIMITS.screen).optional(),
+  })
+  .strict()
+  .refine((s) => s.endSec > s.startSec, { message: 'endSec must be after startSec', path: ['endSec'] });
+export type VideoScene = z.infer<typeof VideoScene>;
+
+/** A take's scenes: 1 to 30, in order, not overlapping, each id once. */
+export const VideoScenes = z
+  .array(VideoScene)
+  .min(1)
+  .max(VIDEO_SCENE_LIMITS.scenes)
+  .superRefine((scenes, ctx) => {
+    const ids = new Set<string>();
+    scenes.forEach((s, i) => {
+      if (ids.has(s.id)) ctx.addIssue({ code: 'custom', path: [i, 'id'], message: `Scene id "${s.id}" is used twice` });
+      ids.add(s.id);
+      const prev = scenes[i - 1];
+      if (prev && s.startSec < prev.endSec)
+        ctx.addIssue({
+          code: 'custom',
+          path: [i, 'startSec'],
+          message: `Scene "${s.id}" starts at ${s.startSec} s, before "${prev.id}" ends (${prev.endSec} s): scenes go in order and never overlap`,
+        });
+    });
+  });
+export type VideoScenes = z.infer<typeof VideoScenes>;
+
+/** `m:ss` (and tenths when not whole) of a moment in a take, as the user's comments write it: `0:04`, `1:02.5`. */
+export function videoTime(sec: number): string {
+  const t = Math.max(0, Math.round(sec * 10) / 10);
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  const whole = Math.floor(s);
+  const tenth = Math.round((s - whole) * 10);
+  return `${m}:${String(whole).padStart(2, '0')}${tenth ? `.${tenth}` : ''}`;
+}
+
+/**
+ * `video/scenes.json`'s parsed JSON checked as a take's scenes: `VideoScenes`, and the last scene ending within the
+ * take's length `lengthSec` + 10%. Not ok: a short `problem` the agent can fix in its next take.
+ */
+export function checkVideoScenes(
+  json: unknown,
+  lengthSec: number,
+): { ok: true; scenes: VideoScene[] } | { ok: false; problem: string } {
+  const r = VideoScenes.safeParse(json);
+  if (!r.success) {
+    const issues = r.error.issues.slice(0, 3).map((i) => {
+      const at = i.path.map((p) => (typeof p === 'number' ? `[${p}]` : `.${String(p)}`)).join('');
+      return at ? `${at.replace(/^\./, '')}: ${i.message}` : i.message;
+    });
+    const more = r.error.issues.length > 3 ? ` (and ${r.error.issues.length - 3} more)` : '';
+    return { ok: false, problem: `${issues.join('; ')}${more}`.slice(0, VIDEO_SCENE_LIMITS.problem) };
+  }
+  const last = r.data[r.data.length - 1]!;
+  const max = Math.round(lengthSec * (1 + VIDEO_SCENE_LIMITS.overrun) * 10) / 10;
+  if (last.endSec > max) {
+    return {
+      ok: false,
+      problem: `The last scene "${last.id}" ends at ${last.endSec} s, past the video's ${Math.round(lengthSec * 10) / 10} s (at most ${max} s): use the final timings.`,
+    };
+  }
+  return { ok: true, scenes: r.data };
+}
+
 /* ------------------------------------------------------------------------------- take state */
 
-/** One delivered take: `n` counts from 1, `path` is its `take-<n>` folder in the user's folder, `at` epoch ms. */
+/**
+ * One delivered take: `n` counts from 1, `path` is its `take-<n>` folder in the user's folder, `at` epoch ms;
+ * `scenes` from the agent's `video/scenes.json` when it was valid (copied to the take as `scenes.json`).
+ */
 export const VideoExportTake = z.object({
   n: z.number().int().min(1).max(VIDEO_EXPORT_LIMITS.takes),
   path: z.string().min(1).max(4096),
   at: z.number(),
   note: z.string().max(VIDEO_EXPORT_LIMITS.note).optional(),
+  scenes: VideoScenes.optional(),
 });
 export type VideoExportTake = z.infer<typeof VideoExportTake>;
 
@@ -191,6 +296,8 @@ export const VIDEO_EXPORT_PATHS = {
   readme: 'video/README.md',
   voiceover: 'video/voiceover.json',
   voiceClips: 'video/project/public/voice',
+  /** Where each scene starts and ends and what it shows (`VideoScenes`), written before every render. */
+  scenes: 'video/scenes.json',
 } as const;
 
 /** The tool every take is delivered with. */
@@ -302,9 +409,10 @@ export function videoExportBrief(input: VideoExportBriefInput): string {
     `1. Create a Remotion project in \`${P.project}\` and install it there with npm (Remotion fetches its own headless Chrome on the first render). Copy the screenshots and assets you use into its \`public/\` folder.`,
     `2. Keep all copy, colours, asset references and scene timings in one file, \`${P.content}\`; the components only read from it. One composition at ${width}×${height}, ${VIDEO_EXPORT_LIMITS.fps} fps, its length taken from the scene timings.`,
     `3. Before the final render, preview representative frames with \`npx remotion still\` (each scene, and the middle of each transition), look at them, and fix clipped or overlapping text, unreadable type and empty frames.`,
-    `4. Render to \`${P.mp4}\` (at most ${VIDEO_EXPORT_LIMITS.mp4Bytes / (1024 * 1024)} MB).`,
-    `5. Write \`${P.readme}\`: how to change the copy, assets, colours, duration and voice (in \`content.ts\`${voice ? ` and \`${P.voiceover}\`` : ''}), and the exact commands to re-render.`,
-    `6. Call \`${VIDEO_EXPORT_FINISH_TOOL}\` with \`ok: true\` and a one-line \`note\` on what this take shows. If you cannot deliver, call it with \`ok: false\` and the \`reason\`.`,
+    `4. Before every render, write \`${P.scenes}\` from the storyboard and the final timings in \`content.ts\`${voice ? ' (after the voice-over fitting below)' : ''}: a JSON array of \`{ "id", "title", "startSec", "endSec", "onScreen", "narration", "screen" }\`, one per scene, in order and never overlapping, the last ending with the video. \`id\` is a short slug (lowercase, at most ${VIDEO_SCENE_LIMITS.id} characters, such as \`sign-in\`); \`title\` at most ${VIDEO_SCENE_LIMITS.title} characters; \`onScreen\` the copy and what is shown (at most ${VIDEO_SCENE_LIMITS.onScreen}); \`narration\` its spoken line${voice ? '' : ' (leave it out: there is none)'} (at most ${VIDEO_SCENE_LIMITS.narration}); \`screen\` the \`${P.screens}\` file or design page it shows (at most ${VIDEO_SCENE_LIMITS.screen}); at most ${VIDEO_SCENE_LIMITS.scenes} scenes and ${VIDEO_SCENE_LIMITS.fileBytes / 1024} KB. Keep a scene's \`id\` from take to take while the scene stays (even when its timing or copy changes); give a new scene a new id. oIDE saves it with the take so the user can comment scene by scene; when it is wrong, the take is still saved without scenes and oIDE tells you what to fix.`,
+    `5. Render to \`${P.mp4}\` (at most ${VIDEO_EXPORT_LIMITS.mp4Bytes / (1024 * 1024)} MB).`,
+    `6. Write \`${P.readme}\`: how to change the copy, assets, colours, duration and voice (in \`content.ts\`${voice ? ` and \`${P.voiceover}\`` : ''}), and the exact commands to re-render.`,
+    `7. Call \`${VIDEO_EXPORT_FINISH_TOOL}\` with \`ok: true\` and a one-line \`note\` on what this take shows. If you cannot deliver, call it with \`ok: false\` and the \`reason\`.`,
     '',
   ];
 
@@ -334,7 +442,9 @@ export function videoExportBrief(input: VideoExportBriefInput): string {
   lines.push(
     '## After a take: the user replies',
     '',
-    `The session stays open after each take. The user may reply with changes ("slower intro, drop the pricing scene"). Then edit the same project: change \`${P.storyboard}\`, \`${P.content}\` and the components${voice ? `, and \`${P.voiceover}\` (voice only the lines that changed: run the helper on just those lines with \`--out\` set to a temporary folder, then copy their WAVs into \`${P.voiceClips}\` and update their entries in its \`timings.json\`)` : ''}; preview stills again, re-render \`${P.mp4}\`, update \`${P.readme}\` if needed, and call \`${VIDEO_EXPORT_FINISH_TOOL}\` again. Every call saves a new numbered take (take 1, take 2, …); earlier takes are never overwritten. Never start a new project unless the user asks for one. When a reply is only a question, answer it without rendering or calling \`${VIDEO_EXPORT_FINISH_TOOL}\`. A session saves at most ${VIDEO_EXPORT_LIMITS.takes} takes.`,
+    `The session stays open after each take. The user may reply with changes ("slower intro, drop the pricing scene"). Then edit the same project: change \`${P.storyboard}\`, \`${P.content}\` and the components${voice ? `, and \`${P.voiceover}\` (voice only the lines that changed: run the helper on just those lines with \`--out\` set to a temporary folder, then copy their WAVs into \`${P.voiceClips}\` and update their entries in its \`timings.json\`)` : ''}; preview stills again, update \`${P.scenes}\` to the new timings, re-render \`${P.mp4}\`, update \`${P.readme}\` if needed, and call \`${VIDEO_EXPORT_FINISH_TOOL}\` again. Every call saves a new numbered take (take 1, take 2, …); earlier takes are never overwritten. Never start a new project unless the user asks for one. When a reply is only a question, answer it without rendering or calling \`${VIDEO_EXPORT_FINISH_TOOL}\`. A session saves at most ${VIDEO_EXPORT_LIMITS.takes} takes.`,
+    '',
+    `The user's comments may name a take, a scene of its \`${P.scenes}\` and a moment, like this: "Take 2 · Scene \`sign-in\` (${videoTime(4)}–${videoTime(9)}) · at ${videoTime(6)}: the button is hard to read". Change what the comment names (that scene, around that moment, as it is in that take) and leave the other scenes as they are; keep the scene's id. A comment that only asks a question gets an answer, with no render.`,
   );
   return lines.join('\n');
 }

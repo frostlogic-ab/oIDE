@@ -80,8 +80,8 @@ export const ARTIFACT_EVENTS = {
   artifact_video_take: def({
     from: 'main',
     question:
-      'How often does a video agent deliver a take, and how often does it fail; how many takes (replies asking for changes) does a session take? Never the note, the reason or the path.',
-    props: z.object({ outcome: z.enum(['saved', 'failed']), take: CountBucket }),
+      'How often does a video agent deliver a take, and how often does it fail; how many takes (replies asking for changes) does a session take; does a saved take carry valid scenes (video/scenes.json)? Never the note, the reason, the scenes or the path.',
+    props: z.object({ outcome: z.enum(['saved', 'failed']), take: CountBucket, scenes: z.enum(['valid', 'invalid', 'missing']).optional() }),
   }),
   artifact_video_export_closed: def({
     from: 'main',

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VIDEO_EXPORT_LIMITS, videoExportBrief, type AgentSummary, type VideoExportOptionsInput } from '../../packages/protocol/src/index.js';
+import { VIDEO_EXPORT_LIMITS, VIDEO_SCENE_LIMITS, videoExportBrief, type AgentSummary, type VideoExportOptionsInput } from '../../packages/protocol/src/index.js';
 import type { ExportRenderRequest } from '../../apps/desktop/src/main/services/artifact-export.js';
 import type { Platform } from '../../apps/desktop/src/main/services/platform.js';
 import { cleanup, makeRepo, REPO, startHarness, tempDir, waitFor, type Harness } from './harness.js';
@@ -120,6 +120,16 @@ function render(scratch: string, video: Buffer = MP4): void {
   }
 }
 
+/** Three scenes back to back over `seconds`: what an agent writes to video/scenes.json. */
+function scenes(seconds = 30) {
+  return [
+    { id: 'hook', title: 'The hook', startSec: 0, endSec: 4, onScreen: 'Docs, at last', screen: 'assets/screens/index.png' },
+    { id: 'sign-in', title: 'Sign in', startSec: 4, endSec: 9 },
+    { id: 'closing', title: 'Closing', startSec: 9, endSec: seconds },
+  ];
+}
+const writeScenes = (scratch: string, value: unknown) => writeFileSync(join(scratch, 'video', 'scenes.json'), typeof value === 'string' ? value : JSON.stringify(value));
+
 /** Every file under `dir` (relative, `/`-separated) with its bytes. */
 function tree(dir: string): Record<string, string> {
   const outFiles: Record<string, string> = {};
@@ -230,7 +240,7 @@ describe('video export takes', () => {
     render(agent.worktreePath!);
     const one = await h.services.videoExport.finish(agent.id, art.id, { ok: true, note: 'First cut' });
     const session = join(picked, 'docs-site-video');
-    expect(one).toEqual({ saved: true, take: 1, path: join(session, 'take-1') });
+    expect(one).toMatchObject({ saved: true, take: 1, path: join(session, 'take-1') });
     const take1 = tree(join(session, 'take-1'));
     expect(Object.keys(take1).sort()).toEqual(['README.md', 'project/package.json', 'project/public/voice/scene-1.wav', 'project/src/content.ts', 'storyboard.md', 'video.mp4']);
     expect(take1['video.mp4']).toBe(MP4.toString('base64'));
@@ -238,7 +248,7 @@ describe('video export takes', () => {
     // The next take, from the same project: take-1 stays byte for byte.
     render(agent.worktreePath!, Buffer.concat([MP4, Buffer.from('take two')]));
     const two = await h.services.videoExport.finish(agent.id, art.id, { ok: true, note: 'Slower intro' });
-    expect(two).toEqual({ saved: true, take: 2, path: join(session, 'take-2') });
+    expect(two).toMatchObject({ saved: true, take: 2, path: join(session, 'take-2') });
     expect(tree(join(session, 'take-1'))).toEqual(take1);
     const s = (await agentOf(h, agent.id))!;
     expect(s.videoExport).toMatchObject({ folder: session, takes: [{ n: 1, path: join(session, 'take-1'), note: 'First cut' }, { n: 2, note: 'Slower intro' }] });
@@ -301,6 +311,88 @@ describe('video export takes', () => {
     expect((await agentOf(h, agent.id))?.videoExport?.takes).toEqual([]);
   }, 60_000);
 
+  it('a valid video/scenes.json lands in take-N/scenes.json and on the take; an invalid, oversized or linked-out one saves the take without scenes and says why', async () => {
+    const { h, picked } = await rig();
+    const p = await project(h);
+    const art = await design(h, p.id);
+    const agent = await started(h, art.id);
+    const scratch = agent.worktreePath!;
+    const session = join(picked, 'docs-site-video');
+    const takes = async () => (await agentOf(h, agent.id))!.videoExport!.takes;
+
+    // Take 1: valid scenes, copied byte for byte and recorded on the take.
+    render(scratch);
+    writeScenes(scratch, scenes());
+    expect(await h.services.videoExport.finish(agent.id, art.id, { ok: true })).toEqual({ saved: true, take: 1, path: join(session, 'take-1'), scenes: 3 });
+    expect(readFileSync(join(session, 'take-1', 'scenes.json'), 'utf8')).toBe(JSON.stringify(scenes()));
+    expect((await takes())[0]?.scenes).toEqual(scenes());
+
+    // Take 2: no scenes.json. The take is saved; the agent is told to write it.
+    cleanup(join(scratch, 'video', 'scenes.json'));
+    const two = await h.services.videoExport.finish(agent.id, art.id, { ok: true });
+    expect(two).toMatchObject({ saved: true, take: 2, scenesProblem: 'video/scenes.json does not exist: write it before the next render.' });
+    expect(existsSync(join(session, 'take-2', 'scenes.json'))).toBe(false);
+
+    // Invalid: overlapping, past the video's length + 10%, an extra key, not JSON, oversized. Saved without scenes; the result says why.
+    const bad: Array<[unknown, RegExp]> = [
+      [[scenes()[0], { ...scenes()[1], startSec: 3 }], /not valid: \[1\]\.startSec: Scene "sign-in" starts at 3 s, before "hook" ends/],
+      [scenes(34), /"closing" ends at 34 s, past the video's 30 s \(at most 33 s\)/],
+      [[{ ...scenes()[0], extra: true }], /not valid: .*extra/],
+      ['{ not json', /is not valid JSON/],
+      [JSON.stringify(scenes()) + ' '.repeat(VIDEO_SCENE_LIMITS.fileBytes), /larger than 64 KB/],
+    ];
+    for (const [i, [value, why]] of bad.entries()) {
+      writeScenes(scratch, value);
+      const r = await h.services.videoExport.finish(agent.id, art.id, { ok: true });
+      expect(r, String(i)).toMatchObject({ saved: true, take: i + 3 });
+      expect((r as { scenesProblem?: string }).scenesProblem, String(i)).toMatch(why);
+      expect((r as { scenes?: number }).scenes, String(i)).toBeUndefined();
+      expect(existsSync(join(session, `take-${i + 3}`, 'video.mp4'))).toBe(true);
+      expect(existsSync(join(session, `take-${i + 3}`, 'scenes.json'))).toBe(false);
+    }
+    // A UTF-8 byte order mark is fine.
+    writeScenes(scratch, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(scenes()))]).toString('utf8'));
+    expect(await h.services.videoExport.finish(agent.id, art.id, { ok: true })).toMatchObject({ take: 8, scenes: 3 });
+
+    // A link to a scenes.json outside the scratch folder is refused (a file link may need a privilege on Windows).
+    const outside = out();
+    writeFileSync(join(outside, 'scenes.json'), JSON.stringify(scenes()));
+    cleanup(join(scratch, 'video', 'scenes.json'));
+    let linked = true;
+    try {
+      symlinkSync(join(outside, 'scenes.json'), join(scratch, 'video', 'scenes.json'), 'file');
+    } catch (e) {
+      if (!/EPERM|EACCES/.test(String(e))) throw e;
+      linked = false;
+    }
+    if (linked) {
+      expect(await h.services.videoExport.finish(agent.id, art.id, { ok: true })).toMatchObject({ saved: true, take: 9, scenesProblem: 'video/scenes.json is not inside your working folder.' });
+      expect(existsSync(join(session, 'take-9', 'scenes.json'))).toBe(false);
+    }
+    expect((await takes()).map((t) => t.scenes?.length ?? 0)).toEqual([3, 0, 0, 0, 0, 0, 0, 3, ...(linked ? [0] : [])]);
+  }, 90_000);
+
+  it('with fake-claude as the video agent, take 1 is saved with its 3 scenes', async () => {
+    const { h, picked } = await rig();
+    const p = await project(h);
+    const art = await design(h, p.id);
+    const res = await h.call('artifacts.exportVideo', { id: art.id, options: { ...OPTIONS, goal: `${OPTIONS.goal} [fake-scenario:video-export]` } });
+    expect(res.status).toBe('started');
+    const agentId = (res as { agentId: string }).agentId;
+    const s = await waitFor(async () => {
+      const a = await agentOf(h, agentId);
+      return a?.videoExport?.takes.length ? a : undefined;
+    }, 'take 1 from fake-claude');
+    const take = s.videoExport!.takes[0]!;
+    expect(take).toMatchObject({ n: 1, note: 'First cut' });
+    expect(take.scenes?.map((x) => [x.id, x.startSec, x.endSec])).toEqual([
+      ['intro', 0, 4],
+      ['features', 4, 27],
+      ['closing', 27, 30],
+    ]);
+    expect(JSON.parse(readFileSync(join(picked, 'docs-site-video', 'take-1', 'scenes.json'), 'utf8'))).toEqual(take.scenes);
+  }, 90_000);
+
   it('after a restart, the next finish of the same agent is take-3 and Show in folder still opens take-1', async () => {
     const r1 = await rig();
     const p = await project(r1.h);
@@ -316,7 +408,7 @@ describe('video export takes', () => {
     const back = await waitFor(async () => agentOf(r2.h, agent.id), 'video agent restored');
     expect(back.videoExport?.takes.map((t) => t.n)).toEqual([1, 2]);
     const session = join(r1.picked, 'docs-site-video');
-    expect(await r2.h.services.videoExport.finish(agent.id, art.id, { ok: true, note: 'After the restart' })).toEqual({ saved: true, take: 3, path: join(session, 'take-3') });
+    expect(await r2.h.services.videoExport.finish(agent.id, art.id, { ok: true, note: 'After the restart' })).toMatchObject({ saved: true, take: 3, path: join(session, 'take-3') });
     expect(readdirSync(session).sort()).toEqual(['take-1', 'take-2', 'take-3']);
     expect(await r2.h.call('artifacts.revealExport', { path: join(session, 'take-1') })).toEqual({ ok: true });
     expect(r2.h.services.platform.revealPath).toHaveBeenCalledWith(resolve(session, 'take-1'));
