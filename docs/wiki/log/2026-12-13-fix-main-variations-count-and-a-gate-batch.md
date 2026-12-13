@@ -6,5 +6,5 @@ after Use this one, until the files list refreshed: it counted the variant just 
 leaves it out, so the count is right at once (this had already failed main three times).
 The gate batch test "review while the checks wait: a submission whose fast checks start at once …"
 ([verification](../pages/verification.md) › Fast checks first) raced: on a loaded runner the first submission's
-fast checks passed before the second one's gate run was queued, so it went alone and no batch ran. The test now
-holds the first one's fast checks until the second waits, the case it means to cover.
+fast checks passed before the other one's gate run was queued, so it went alone and no batch ran. The test now
+holds whichever submission starts its fast checks first until the other one waits (either may queue first), the case it means to cover.

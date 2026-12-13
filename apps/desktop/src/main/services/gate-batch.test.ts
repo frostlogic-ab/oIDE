@@ -675,11 +675,15 @@ describe('GateBatchService (ADR 0050)', { timeout: 360_000 }, () => {
     it('review while the checks wait: a submission whose fast checks start at once gets its reviewer when they passed, not during them', async () => {
       const t = await setup({ agents: ['a1', 'a2'], typical: TYPICAL, reviewer: true, reviewWhileChecking: true });
       // The slot is free: the first one's fast checks start at once, in its own worktree. They end only once the
-      // second one waits too (its gate queues in its own time, slow on a loaded machine), or the first would go alone.
-      const fastDone = t.holdRuns((where) => where === 'a1');
+      // other one waits too, or the first would go alone. Each gate queues in its own time (on a loaded machine either
+      // may be first).
+      const fastDone = t.holdRuns((where) => where === 'a1' || where === 'a2');
       for (const id of ['a1', 'a2']) t.submit(id);
-      await vi.waitFor(() => expect(t.ownRuns().map((r) => r.where)).toEqual(['a1']), WAIT);
-      await vi.waitFor(() => expect(t.live.get('a2')!.checksRun?.state).toBe('queued'), WAIT);
+      await vi.waitFor(() => {
+        const first = t.ownRuns().map((r) => r.where);
+        expect(first).toHaveLength(1);
+        expect(t.live.get(first[0] === 'a1' ? 'a2' : 'a1')!.checksRun?.state).toBe('queued');
+      }, WAIT);
       fastDone();
       const finish = t.holdBatch();
       await vi.waitFor(() => expect(t.batchRuns()).toHaveLength(1), WAIT);
