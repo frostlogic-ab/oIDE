@@ -10,7 +10,7 @@
  * stream a few activity lines; `projects.open` answers null (no folder picker in a browser).
  * Every value goes through the protocol schemas.
  */
-import { AgentSpec, AgentSummary, type CommandInput, type CommandName, type CommandOutput, type EventName, type EventPayload, type Project, type Settings } from '@oide/protocol';
+import { AgentEvent, AgentSpec, AgentSummary, type AgentEventDraft, type CommandInput, type CommandName, type CommandOutput, type EventName, type EventPayload, type Project, type Settings } from '@oide/protocol';
 
 const MIN = 60_000;
 const now = Date.now();
@@ -266,6 +266,30 @@ export function seedVideoSessions(search: string, now = Date.now()): AgentSummar
       },
     }),
   ];
+}
+
+/**
+ * The transcript of `?video=demo`'s first session: the agent reads the design's screenshots and its own
+ * `npx remotion still` frame, each shown as an image under the Read line (`agents.readImage` in the mock
+ * draws a labelled placeholder). As the parser leaves it: no `[Image: original …]` note from the CLI.
+ */
+export function seedVideoEvents(search: string, now = Date.now()): Record<string, AgentEvent[]> {
+  if (new URLSearchParams(search).get('video') !== 'demo') return {};
+  const drafts: AgentEventDraft[] = [
+    { type: 'user-text', text: 'Make a 30 second video of the oIDE site: give a rundown of the site.' },
+    { type: 'assistant-text', text: 'I will look at the screens of the design first.' },
+    { type: 'tool-use', toolUseId: 'vid-r1', name: 'Read', input: { file_path: 'assets/screens/home.png' } },
+    { type: 'tool-use', toolUseId: 'vid-r2', name: 'Read', input: { file_path: 'assets/screens/search.png' } },
+    { type: 'tool-result', toolUseId: 'vid-r1', isError: false, content: '[image]' },
+    { type: 'tool-result', toolUseId: 'vid-r2', isError: false, content: '[image]' },
+    { type: 'tool-use', toolUseId: 'vid-b1', name: 'Bash', input: { command: 'npx remotion still src/index.ts Hook out/hook.png --frame=45' } },
+    { type: 'tool-result', toolUseId: 'vid-b1', isError: false, content: 'Rendered out/hook.png' },
+    { type: 'tool-use', toolUseId: 'vid-r3', name: 'Read', input: { file_path: 'out/hook.png' } },
+    { type: 'tool-result', toolUseId: 'vid-r3', isError: false, content: '[image]' },
+    { type: 'assistant-text', text: 'The hook frame reads well. Rendering take 2 now.' },
+  ];
+  const t0 = now - 40 * 60_000;
+  return { 'video-docs': drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'video-docs', seq: i, ts: t0 + i * 20_000 })) };
 }
 
 export function seedProjects(base: Project[], mode: WallMockMode): Project[] {

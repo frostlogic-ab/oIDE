@@ -11,6 +11,7 @@ import {
   artifactConversationCapMessage,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   AgentSummary,
+  type AgentEvent,
   BUILTIN_HUMAN_PATHS,
   ArtifactMeta,
   ArtifactUse,
@@ -76,6 +77,8 @@ export interface LibraryMockContext {
   putAgent?: (a: AgentSummary) => void;
   /** The agent as the Wall has it now (undefined once archived or removed). */
   getAgent?: (id: string) => AgentSummary | undefined;
+  /** An agent's transcript as the mock has it (agents.readImage finds the Read call there). */
+  getEvents?: (agentId: string) => readonly AgentEvent[];
   /** Appends events to an agent's transcript (and emits them). */
   addEvents?: (agentId: string, events: Array<Record<string, unknown>>) => void;
   /** Ends an artifact conversation (stopped if it works, then archived): Plan with an agent replaces it. */
@@ -880,6 +883,28 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     captures.set(`${agentId}/${id}`, canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''));
     return id;
   };
+  /** A placeholder for an image an agent read, labelled as one (the browser mock has no files). Undefined without a canvas (jsdom). */
+  const mockReadImage = (path: string) => {
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+    const g = canvas?.getContext('2d');
+    if (!canvas || !g) return undefined;
+    canvas.width = 640;
+    canvas.height = 400;
+    g.fillStyle = '#15181D';
+    g.fillRect(0, 0, 640, 400);
+    g.strokeStyle = '#7AA2F7';
+    g.setLineDash([10, 8]);
+    g.lineWidth = 4;
+    g.strokeRect(10, 10, 620, 380);
+    g.fillStyle = '#7AA2F7';
+    g.font = '700 30px Inter, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('MOCK IMAGE', 320, 180);
+    g.fillStyle = '#C9CED6';
+    g.font = '18px Inter, sans-serif';
+    g.fillText(path.slice(-48), 320, 222);
+    return { mediaType: 'image/png' as const, dataBase64: canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''), width: 640, height: 400 };
+  };
   const runArtifactAgent = (a: MockArtifact, agentId: string, text: string) => {
     const said = text.replace(/\s+/g, ' ').trim().slice(0, 80);
     /** The version the agent read (artifacts_read) as it started: like main, a whole write only goes on from it. */
@@ -1020,6 +1045,15 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       for (const d of designs) designPlans.set(d, { version: getArt(d).meta.version, boardId: id, at: now });
       runPlanningAgent(a, agentId, goal, designs);
       return summary;
+    },
+    // As main: only a Read / read_file call of this agent, of an image file; the mock draws a labelled placeholder.
+    'agents.readImage': ({ agentId, toolUseId }) => {
+      const call = ctx.getEvents?.(agentId).find((e) => e.type === 'tool-use' && e.toolUseId === toolUseId);
+      const input = call?.type === 'tool-use' && (call.name === 'Read' || call.name === 'read_file') ? (call.input as Record<string, unknown> | null) : undefined;
+      const path = typeof input?.file_path === 'string' ? input.file_path : typeof input?.path === 'string' ? input.path : undefined;
+      if (!path) fail('not_found', 'This agent made no such Read call.');
+      if (!/\.(png|jpe?g|gif|webp)$/i.test(path!)) fail('invalid_input', 'This is not a PNG, JPEG, GIF or WebP image.');
+      return mockReadImage(path!) ?? fail('not_found', 'This image is no longer available.');
     },
     'agents.capture': ({ agentId, id }) => {
       const data = captures.get(`${agentId}/${id}`) ?? fail('not_found', 'This screenshot is no longer available.');

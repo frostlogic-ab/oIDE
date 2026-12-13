@@ -391,6 +391,18 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.events.some((e) => e.agentId === a!.id && e.type === 'exit')).toBe(false);
   });
 
+  it("an agent's image Read (real recording) shows no user row for the CLI's [Image: …] note; the same text typed by the person stays theirs", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario replay:real-read-image.jsonl' });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'has-question');
+    const mine = () => h.events.filter((e) => e.agentId === a!.id);
+    expect(mine().some((e) => e.type === 'tool-result')).toBe(true);
+    expect(mine().some((e) => e.type === 'user-text' && /^\[Image: original/.test(e.text))).toBe(false);
+    const typed = '[Image: original 10x10, displayed at 10x10.]';
+    h.sup.send(a!.id, { kind: 'text', text: typed });
+    await waitFor(() => mine().some((e) => e.type === 'user-text' && e.text === typed), 10_000, 'typed message shown');
+  });
+
   it('a reply to an idle agent goes straight out when a slot is free', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 2 });
     const [a] = await h.sup.spawn(spec());

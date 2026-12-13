@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
 import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
@@ -284,6 +284,13 @@ export const Commands = {
    * call in its transcript: only from that agent's own evidence folder, checked as PNG.
    */
   'agents.capture': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
+  /**
+   * The image file one of this agent's Read / read_file calls read, shown under the call in Focus.
+   * Main takes the path from that agent's own stored tool call (never from the window) and sends it
+   * only when it sits inside the agent's working folder (after symlinks), is PNG/JPEG/GIF/WebP by its
+   * bytes and at most READ_IMAGE_MAX_BYTES. `not_found` when the call or the file is gone.
+   */
+  'agents.readImage': cmd(z.object({ agentId: Id, toolUseId: z.string().min(1).max(200) }), ReadImage),
   /**
    * Rename an agent (Focus header, command bar). Works for agents on the Wall and archived ones. The
    * title replaces the stand-in Spawn made, so a later `set_title` from the agent is refused.

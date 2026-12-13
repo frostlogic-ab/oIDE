@@ -166,6 +166,18 @@ export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image
 export const ImageMediaType = z.enum(IMAGE_MEDIA_TYPES);
 export type ImageMediaType = z.infer<typeof ImageMediaType>;
 
+/** Largest image file `agents.readImage` sends to the window (an image an agent Read, under its line in Focus). */
+export const READ_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+/** An image file an agent read with Read / read_file, as main sends it (`agents.readImage`). */
+export const ReadImage = z.object({
+  mediaType: ImageMediaType,
+  dataBase64: z.string().min(4),
+  width: z.number().int().nonnegative().optional(),
+  height: z.number().int().nonnegative().optional(),
+});
+export type ReadImage = z.infer<typeof ReadImage>;
+
 /** Decoded size of a base64 string (no whitespace). */
 export function base64Bytes(b64: string): number {
   const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;

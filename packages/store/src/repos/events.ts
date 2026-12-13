@@ -123,6 +123,13 @@ export class EventsRepo {
     return !!this.d.db.prepare('SELECT 1 FROM events WHERE agent_id = ? AND seq < ? LIMIT 1').get(agentId, seq);
   }
 
+  /** One tool call of this agent by its tool-use id (`agents.readImage`), or undefined. */
+  toolUse(agentId: string, toolUseId: string): Extract<AgentEvent, { type: 'tool-use' }> | undefined {
+    const r = cachedStatement(this.d.db, `SELECT ${EVENT_COLS} FROM events WHERE agent_id = ? AND type = 'tool-use' AND json_extract(data, '$.toolUseId') = ? ORDER BY seq DESC LIMIT 1`).get(agentId, toolUseId) as Row | undefined;
+    const e = r ? parseEvent(r) : undefined;
+    return e?.type === 'tool-use' ? e : undefined;
+  }
+
   /** The raw CLI JSON stored with an event, for re-parsing with a newer parser. */
   raw(agentId: string, seq: number): unknown {
     const r = this.d.db.prepare('SELECT raw FROM events WHERE agent_id = ? AND seq = ?').get(agentId, seq) as Row | undefined;

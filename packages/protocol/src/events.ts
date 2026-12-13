@@ -187,3 +187,11 @@ export type AgentEventType = AgentEvent['type'];
 /** Distributive Omit so callers can build events without seq/ts. */
 export type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 export type AgentEventDraft = DistributiveOmit<AgentEvent, 'seq' | 'ts' | 'agentId'>;
+
+/**
+ * The note Claude Code adds after a Read of an image it resized: `[Image: original 2600x1839, displayed
+ * at 2296x1624. Multiply coordinates by 1.13 to map to original image.]`. CLI 2.1.333 sends it as its own
+ * `user` message flagged `isSynthetic` (tools/fake-claude/fixtures/real-read-image.jsonl); it is the CLI
+ * talking to the model, never the person, so it is never a user row.
+ */
+export const CLI_IMAGE_NOTE = /^\[Image: (original|source)[^\]]*\]$/;
