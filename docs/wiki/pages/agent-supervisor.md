@@ -124,7 +124,8 @@ Injected interfaces (`ports.ts`):
   A launch the user stopped, archived or removed (or the app quit) during one of these steps is
   abandoned: no process starts (one that just started is disposed) and a stale broker registration is
   undone, so nothing runs outside Max running (2026-11-29). Each launch carries a token that Stop
-  bumps; a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
+  and Remove bump (Remove before it deletes the worktree, so a setup that ends meanwhile starts no CLI
+  in the folder being deleted, which Windows then could not delete: 2026-12-13); a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
   (never two launches of one agent), and a worktree made for an agent archived or removed meanwhile
   is removed again. A cancelled launch never sets the status. `.oide/setup` runs again on the next
   launch until it has succeeded once (a failed or cancelled setup is not skipped by Resume; this
