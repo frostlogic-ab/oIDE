@@ -212,6 +212,59 @@ describe('comments on a take (Focus)', () => {
     expect(tracked()).toEqual([]);
   });
 
+  it('a comment saved (or a note changed) while the send is in flight stays: only what went out is removed', async () => {
+    let finish: () => void = () => {};
+    invoke.mockImplementationOnce(
+      (command: string) =>
+        new Promise((resolve) => {
+          expect(command).toBe('agents.send');
+          finish = () => resolve({ ok: true });
+        }),
+    );
+    render(<TakePlayer agentId={AGENT} n={2} />);
+    const p = loaded(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on take 2 here' }));
+    save('Brighter.');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Overall note (optional)' }), { target: { value: 'Short.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to agent' }));
+    expect(screen.getByRole('button', { name: 'Sending…' })).toBeTruthy();
+    p.at(9);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on take 2 here' }));
+    save('Written while sending.');
+    await act(async () => finish());
+    expect(useVideoComments.getState().byAgent[AGENT]?.map((c) => c.body)).toEqual(['Written while sending.']);
+    expect(useVideoComments.getState().notes[AGENT]).toBeUndefined();
+    expect(screen.getByText('Written while sending.')).toBeTruthy();
+    expect(screen.queryByText('Brighter.')).toBeNull();
+  });
+
+  it('never drops an editor with unsaved text: Comment here, C and Edit keep it open and focused', () => {
+    render(<TakePlayer agentId={AGENT} n={2} />);
+    const p = loaded(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on take 2 here' }));
+    save('Saved one.');
+    p.at(6);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on take 2 here' }));
+    const typing = screen.getByRole('textbox', { name: /what is wrong/ }) as HTMLTextAreaElement;
+    fireEvent.change(typing, { target: { value: 'Half a thought' } });
+    p.at(12);
+    (screen.getByRole('button', { name: 'Comment on take 2 here' }) as HTMLButtonElement).focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on take 2 here' }));
+    fireEvent.keyDown(p.v, { key: 'c' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment at 0:03' }));
+    const still = screen.getByRole('group', { name: 'Comment at 0:06' });
+    expect((within(still).getByRole('textbox') as HTMLTextAreaElement).value).toBe('Half a thought');
+    expect(document.activeElement).toBe(within(still).getByRole('textbox'));
+    expect(screen.queryByRole('group', { name: 'Comment at 0:12' })).toBeNull();
+    // Nothing typed yet (or an edit left as it was): the next editor may replace it.
+    fireEvent.change(within(still).getByRole('textbox'), { target: { value: '  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment at 0:03' }));
+    expect(screen.queryByRole('group', { name: 'Comment at 0:06' })).toBeNull();
+    expect((screen.getByRole('textbox', { name: /what is wrong/ }) as HTMLTextAreaElement).value).toBe('Saved one.');
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on take 2 here' }));
+    expect(screen.getByRole('group', { name: 'Comment at 0:12' })).toBeTruthy();
+  });
+
   it('while the agent runs, Send says it sends when the agent finishes', () => {
     useAgents.setState({ byId: { [AGENT]: agent('running') } });
     render(<TakePlayer agentId={AGENT} n={2} />);

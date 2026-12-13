@@ -20,7 +20,8 @@ import { takeVideoUrl } from '../../../lib/videoTake';
 import { revealExport } from '../../Artifacts/exportDesign';
 import { timeAgo } from '../../SourceControl/model';
 import { useNow } from '../../Wall/actions';
-import { startComment, TakeComments, type CommentDraft } from './TakeComments';
+import { toast } from '../../../stores/ui';
+import { COMMENT_EDITOR_ATTR, draftDirty, startComment, TakeComments, type CommentDraft } from './TakeComments';
 
 export type TakePlace = 'focus' | 'wall';
 
@@ -179,8 +180,19 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
   // The summary may lag the transcript by an event: the call's own number still names the take.
   const take: VideoExportTake = video?.takes.find((t) => t.n === n) ?? { n, path: '', at: 0 };
   const known = take.path !== '';
+  const root = useRef<HTMLDivElement>(null);
+  /** Open another editor, unless the open one has unsaved text: then it keeps focus and nothing is lost. */
+  const mayOpen = (): boolean => {
+    if (!draftDirty(draft)) return true;
+    root.current?.querySelector<HTMLTextAreaElement>(`textarea[${COMMENT_EDITOR_ATTR}]`)?.focus();
+    toast('Save or cancel the comment you are writing first.', 'info');
+    return false;
+  };
+  const openDraft = (d: CommentDraft) => {
+    if (mayOpen()) setDraft(d);
+  };
   const commentHere = () => {
-    if (!canComment) return;
+    if (!canComment || !mayOpen()) return;
     setDraft(startComment(videoRef.current, n));
   };
   // `C` while the player has focus (not while typing in a field), as Comment here.
@@ -192,7 +204,7 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
     commentHere();
   };
   return (
-    <div className="px-3 py-2 border-t border-line bg-chrome flex flex-col gap-1.5 min-w-0" data-testid="take-player" aria-label={`Take ${n} player`} role="group">
+    <div ref={root} className="px-3 py-2 border-t border-line bg-chrome flex flex-col gap-1.5 min-w-0" data-testid="take-player" aria-label={`Take ${n} player`} role="group">
       <div onKeyDown={canComment ? onPlayerKey : undefined}>
         <TakeVideo agentId={agentId} n={n} aspect={video?.options.aspect ?? DEFAULT_VIDEO_ASPECT} folder={takeFolder(video, known ? take : undefined)} where="focus" maxHeight={360} videoRef={videoRef} onDuration={setDuration} onUnavailable={() => setUnavailable(true)} />
       </div>
@@ -210,7 +222,7 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
         </Button>
         {known && <ShowInFolder take={take} />}
       </div>
-      {canComment && <TakeComments agentId={agentId} take={n} videoRef={videoRef} duration={duration} draft={draft} setDraft={setDraft} />}
+      {canComment && <TakeComments agentId={agentId} take={n} videoRef={videoRef} duration={duration} draft={draft} setDraft={setDraft} openDraft={openDraft} />}
       {large && <TakeDialog agentId={agentId} video={video} take={take} where="focus" onClose={() => setLarge(false)} />}
     </div>
   );

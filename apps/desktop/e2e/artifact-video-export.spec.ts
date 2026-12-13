@@ -210,6 +210,54 @@ test('Export video: the tile on the Wall, take 1 on disk, a reply makes take 2, 
       await expect(player.getByRole('button', { name: `Show take ${n} in folder` })).toBeVisible();
     }
     await page.screenshot({ path: join(shots, 'artifact-video-export-focus-players.png') });
+
+    // Comment here on take 2 as streamed on oide-video:// to the app's own origin (file:// here, as packaged): the
+    // player loaded it with CORS (no reload without it), the frame is drawn, and the thumbnail matches the screen.
+    const player2 = page.getByRole('group', { name: 'Take 2 player' });
+    const video2 = player2.locator('video');
+    await video2.scrollIntoViewIfNeeded();
+    await expect.poll(() => video2.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    await video2.evaluate(async (v: HTMLVideoElement) => {
+      const seeked = new Promise((r) => v.addEventListener('seeked', r, { once: true }));
+      v.currentTime = Math.min(0.5, v.duration / 2);
+      await seeked;
+    });
+    await player2.getByRole('button', { name: 'Comment on take 2 here' }).click();
+    await expect(video2).toHaveAttribute('crossorigin', 'anonymous');
+    const editor = player2.getByRole('group', { name: /^Comment at 0:00$/ });
+    const thumb = editor.getByRole('img', { name: 'Frame at 0:00' });
+    await expect(thumb).toBeVisible();
+    expect(await thumb.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    // The video drawn into a canvas of the thumbnail's size reads back (a tainted canvas would throw), and its
+    // colours match the thumbnail's, cell by cell on a 4×4 grid (JPEG and scaling leave a small difference).
+    const diff = await page.evaluate(async () => {
+      const v = document.querySelector<HTMLVideoElement>('[aria-label="Take 2 player"] video')!;
+      const img = document.querySelector<HTMLImageElement>('img[alt="Frame at 0:00"]')!;
+      await img.decode();
+      const cells = (src: CanvasImageSource, w: number, h: number) => {
+        const c = document.createElement('canvas');
+        c.width = 4;
+        c.height = 4;
+        const g = c.getContext('2d')!;
+        g.drawImage(src, 0, 0, w, h, 0, 0, 4, 4);
+        return Array.from(g.getImageData(0, 0, 4, 4).data);
+      };
+      const a = cells(v, v.videoWidth, v.videoHeight);
+      const b = cells(img, img.naturalWidth, img.naturalHeight);
+      return { max: Math.max(...a.map((x, i) => Math.abs(x - b[i]!))), size: [img.naturalWidth, img.naturalHeight, v.videoWidth, v.videoHeight] };
+    });
+    expect(diff.size[0]).toBeLessThanOrEqual(1280);
+    expect(diff.size[0]! / diff.size[1]!).toBeCloseTo(diff.size[2]! / diff.size[3]!, 1);
+    expect(diff.max).toBeLessThan(24);
+    await editor.getByRole('textbox').fill('The logo is clipped on the left.');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    const list = player2.getByRole('region', { name: 'Your comments on take 2' });
+    await expect(list.getByRole('img', { name: 'Frame at 0:00' })).toBeVisible();
+    await expect(player2.getByRole('button', { name: 'Go to comment 1 at 0:00' })).toBeVisible();
+    await page.screenshot({ path: join(shots, 'artifact-video-export-take-comment.png') });
+    // Not sent here (that would make take 3); Discard leaves the take as it was.
+    await player2.getByRole('button', { name: 'Discard' }).click();
+    await expect(list).toHaveCount(0);
     // Open large: the same take in a dialog, loading too.
     await page.getByRole('button', { name: 'Open take 2 large' }).click();
     const large = page.getByRole('dialog', { name: 'Take 2' });

@@ -17,17 +17,30 @@ import { commentTime, videoCommentsMessage } from '../model/videoComments';
 import { useAgentVideoComments, useVideoComments, type VideoComment } from '../videoComments';
 import { grabFrame } from '../videoFrame';
 
-/** The editor open now: a new comment at a moment (with its frame), or an existing one. */
-export type CommentDraft = { kind: 'new'; atSec: number; frame?: ImageAttachment } | { kind: 'edit'; id: string };
+/**
+ * The editor open now, with what is typed in it: a new comment at a moment (with its frame), or an existing one
+ * (`initial` is its saved text). Held by the player, so opening another editor can tell whether this one has
+ * unsaved text (`draftDirty`) instead of dropping it.
+ */
+export type CommentDraft = { kind: 'new'; atSec: number; frame?: ImageAttachment; text: string } | { kind: 'edit'; id: string; initial: string; text: string };
+
+/** The open editor has text that is not saved: opening another one would lose it. */
+export function draftDirty(d: CommentDraft | null): boolean {
+  if (!d) return false;
+  return d.kind === 'new' ? d.text.trim() !== '' : d.text.trim() !== d.initial.trim();
+}
 
 /** Pause `video`, take its frame, and say where a new comment goes. */
 export function startComment(video: HTMLVideoElement | null, take: number): CommentDraft {
-  if (!video) return { kind: 'new', atSec: 0 };
+  if (!video) return { kind: 'new', atSec: 0, text: '' };
   if (!video.paused) video.pause();
   const atSec = Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0;
   const frame = grabFrame(video, `take-${take}-${commentTime(atSec).replace(':', '-')}.jpg`);
-  return { kind: 'new', atSec, ...(frame ? { frame } : {}) };
+  return { kind: 'new', atSec, ...(frame ? { frame } : {}), text: '' };
 }
+
+/** Marks the textarea of an open comment editor (the player focuses it when another editor cannot open). */
+export const COMMENT_EDITOR_ATTR = 'data-take-comment-editor';
 
 const FIELD = 'resize-none rounded-md border border-line-3 bg-chrome text-ink text-[12.5px] leading-[1.45] px-2 py-1.5 outline-none focus:border-accent font-sans';
 
@@ -54,8 +67,7 @@ function Thumb({ frame, at, large }: { frame: ImageAttachment | undefined; at: s
 }
 
 /** "What is wrong here, or what do you want to ask?" pinned at its moment. Ctrl/Cmd+Enter saves, Esc cancels. */
-function CommentEditor({ at, frame, initial = '', onSave, onCancel }: { at: string; frame?: ImageAttachment; initial?: string; onSave: (body: string) => void; onCancel: () => void }) {
-  const [text, setText] = useState(initial);
+function CommentEditor({ at, frame, text, setText, onSave, onCancel }: { at: string; frame?: ImageAttachment; text: string; setText: (text: string) => void; onSave: (body: string) => void; onCancel: () => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   useEffect(() => ref.current?.focus(), []);
@@ -70,7 +82,7 @@ function CommentEditor({ at, frame, initial = '', onSave, onCancel }: { at: stri
           <label htmlFor={`${id}-text`} className="text-ink-2 text-[12px]">
             At <span className="font-mono">{at}</span>: what is wrong, or what do you want to ask?
           </label>
-          <textarea ref={ref} id={`${id}-text`} rows={2} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} className={FIELD} />
+          <textarea ref={ref} {...{ [COMMENT_EDITOR_ATTR]: '' }} id={`${id}-text`} rows={2} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} className={FIELD} />
         </div>
       </div>
       <div className="flex items-center justify-end gap-2">
@@ -109,8 +121,27 @@ function CommentTimeline({ take, comments, duration, onSeek }: { take: number; c
   );
 }
 
-/** Comment here, the editor, the timeline, the list and Send to agent, for take `take` of a live agent. */
-export function TakeComments({ agentId, take, videoRef, duration, draft, setDraft }: { agentId: string; take: number; videoRef: RefObject<HTMLVideoElement | null>; duration: number | undefined; draft: CommentDraft | null; setDraft: (d: CommentDraft | null) => void }) {
+/**
+ * The editor, the timeline, the list and Send to agent, for take `take` of a live agent (Comment here is the
+ * player's). `openDraft` opens another editor unless the open one has unsaved text; `setDraft` updates or closes it.
+ */
+export function TakeComments({
+  agentId,
+  take,
+  videoRef,
+  duration,
+  draft,
+  setDraft,
+  openDraft,
+}: {
+  agentId: string;
+  take: number;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  duration: number | undefined;
+  draft: CommentDraft | null;
+  setDraft: (d: CommentDraft | null) => void;
+  openDraft: (d: CommentDraft) => void;
+}) {
   const all = useAgentVideoComments(agentId);
   const comments = all.filter((c) => c.take === take);
   const note = useVideoComments((s) => s.notes[agentId] ?? '');
@@ -130,7 +161,10 @@ export function TakeComments({ agentId, take, videoRef, duration, draft, setDraf
     setSending(true);
     try {
       await oide.invoke('agents.send', { agentId, message: { kind: 'text', text, ...(attachments.length ? { attachments } : {}) } });
-      useVideoComments.getState().clear(agentId, take);
+      // Only what went out goes: a comment saved (or a note changed) while the send was in flight stays.
+      const store = useVideoComments.getState();
+      for (const c of comments) store.remove(agentId, c.id);
+      if ((useVideoComments.getState().notes[agentId] ?? '') === note) store.setNote(agentId, '');
       trackVideoCommentsSent(n, attachments.length > 0);
       toast(`Sent ${n} ${n === 1 ? 'comment' : 'comments'} on take ${take} to the agent`, 'success');
     } catch (err) {
@@ -150,6 +184,8 @@ export function TakeComments({ agentId, take, videoRef, duration, draft, setDraf
           key={`new-${draft.atSec}`}
           at={commentTime(draft.atSec)}
           frame={draft.frame}
+          text={draft.text}
+          setText={(t) => setDraft({ ...draft, text: t })}
           onCancel={() => setDraft(null)}
           onSave={(body) => {
             useVideoComments.getState().add(agentId, { take, atSec: draft.atSec, body, ...(draft.frame ? { frame: draft.frame } : {}) });
@@ -168,7 +204,8 @@ export function TakeComments({ agentId, take, videoRef, duration, draft, setDraf
                     <CommentEditor
                       at={at}
                       frame={c.frame}
-                      initial={c.body}
+                      text={draft?.kind === 'edit' ? draft.text : c.body}
+                      setText={(t) => draft?.kind === 'edit' && setDraft({ ...draft, text: t })}
                       onCancel={() => setDraft(null)}
                       onSave={(body) => {
                         useVideoComments.getState().update(agentId, c.id, { body });
@@ -182,7 +219,7 @@ export function TakeComments({ agentId, take, videoRef, duration, draft, setDraf
                       </button>
                       <Thumb frame={c.frame} at={at} />
                       <span className="flex-1 min-w-0 text-ink leading-normal whitespace-pre-wrap break-words">{c.body}</span>
-                      <IconButton icon="pencil" size={28} iconSize={14} aria-label={`Edit comment at ${at}`} onClick={() => setDraft({ kind: 'edit', id: c.id })} />
+                      <IconButton icon="pencil" size={28} iconSize={14} aria-label={`Edit comment at ${at}`} onClick={() => openDraft({ kind: 'edit', id: c.id, initial: c.body, text: c.body })} />
                       <IconButton icon="trash" size={28} iconSize={14} aria-label={`Delete comment at ${at}`} onClick={() => useVideoComments.getState().remove(agentId, c.id)} />
                     </div>
                   )}

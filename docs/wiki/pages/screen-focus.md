@@ -142,7 +142,9 @@ moments, so a reply says *where* in the video something is wrong (`components/Ta
 - **Comment here** (or `C` while the player has focus; not while typing, not with Ctrl/Cmd/Alt) pauses the take,
   draws the frame on screen into a canvas (`grabFrame` in `videoFrame.ts`: a JPEG, scaled to at most 1280 px wide)
   and opens an inline editor pinned at that moment's `m:ss` ("At 0:06: what is wrong, or what do you want to ask?",
-  with the frame; Ctrl/Cmd+Enter saves, Esc cancels). A comment can be a change or only a question.
+  with the frame; Ctrl/Cmd+Enter saves, Esc cancels). A comment can be a change or only a question. One editor is
+  open at a time (held by the player with what is typed in it): while it has unsaved text, Comment here, `C` and
+  Edit leave it open and focused and a toast says "Save or cancel the comment you are writing first."
 - Saved comments show as accent markers on a thin timeline under the player (a click seeks the take there) and as a
   list: the time (also seeks), the frame thumbnail, the text, Edit and Delete; then an optional overall note,
   Discard and **Send to agent**. While the agent runs, the bar says "Sends when the agent finishes." (the message
@@ -151,8 +153,9 @@ moments, so a reply says *where* in the video something is wrong (`components/Ta
   `Comments on take 2:` then `1. At 0:06: The logo is clipped on the left. [frame 1]`, one numbered line per
   comment in time order, then the note after a blank line. Each frame is an `image` attachment in the order of the
   comments (`[frame k]` is the k-th); frames past the attachment limits (`ATTACHMENT_LIMITS`: count, per image and
-  total bytes) are left out with their reference. A successful send clears that take's comments and the note; a
-  failed one keeps them, with the error toast.
+  total bytes) are left out with their reference. A successful send removes the comments that went into the
+  message (and the note, if it is unchanged): one saved while the send was in flight stays. A failed send keeps
+  them all, with the error toast.
 - Drafts are per agent in `videoComments.ts` (zustand, in memory, like the plan comments): `{ id, take, atSec,
   body, frame? }` kept in time order (take, then moment), plus one overall note; `add / update / remove / setNote /
   clear(agentId, take?)`. Removing or archiving the agent drops them; an archived agent's takes offer no comments.
@@ -327,7 +330,10 @@ note, `[frame k]` in attachment order, a question-only comment, the attachment l
 `components/TakeComments.test.tsx` (jsdom with a stubbed canvas: Comment here pauses and draws a 1280 px frame, the
 editor at the moment, `C`, Save adds a marker and a row, markers and times seek, edit / delete, Send makes one
 `agents.send` with N image attachments, clears and reports a bucket; a failed send keeps them; the running hint; a
-tainted canvas saves no frame; none on an archived agent).
+tainted canvas saves no frame; none on an archived agent; a comment saved during the send stays; an editor with
+unsaved text is never replaced). E2E `artifact-video-export.spec.ts` runs it on a real take in Electron from the
+app's `file://` origin (as packaged): the take loads over `oide-video:` with CORS (no reload without it), the
+video draws into a canvas that reads back, and the thumbnail matches it on a 4×4 colour grid.
 
 ## Known gaps
 
