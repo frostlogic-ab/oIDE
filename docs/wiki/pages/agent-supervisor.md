@@ -125,7 +125,12 @@ Injected interfaces (`ports.ts`):
   abandoned: no process starts (one that just started is disposed) and a stale broker registration is
   undone, so nothing runs outside Max running (2026-11-29). Each launch carries a token that Stop
   and Remove bump (Remove before it deletes the worktree, so a setup that ends meanwhile starts no CLI
-  in the folder being deleted, which Windows then could not delete: 2026-12-13); a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
+  in the folder being deleted, which Windows then could not delete: 2026-12-13). Remove and Archive
+  also abort the launch's setup (`runSetup`'s `signal` ends the command's process tree; an aborted setup
+  is not timed, not retried in a fresh worktree, and its worktree is not kept warm) and, when they delete
+  the worktree, wait up to 15 s for the launch to unwind first, so a CLI still starting (`driver.start`
+  not yet returned) is disposed before its folder goes; nothing launches an agent being removed or
+  archived (2026-12-13); a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
   (never two launches of one agent), and a worktree made for an agent archived or removed meanwhile
   is removed again. A cancelled launch never sets the status. `.oide/setup` runs again on the next
   launch until it has succeeded once (a failed or cancelled setup is not skipped by Resume; this

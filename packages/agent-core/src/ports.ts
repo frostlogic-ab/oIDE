@@ -38,7 +38,7 @@ export interface WorktreeProvider {
    * `retryIn`: it failed in a reused worktree, which the provider drops. The agent moves to this fresh one, and its
    * setup runs there.
    */
-  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void }): Promise<{ ok: boolean; output?: string; retryIn?: WorktreeResult }>;
+  runSetup?(input: { agentId: string; path: string; spec: AgentSpec; onStart?: (label?: string) => void; onOutput?: (line: string) => void; /** Aborted when the agent is removed or archived: end the setup's process tree. */ signal?: AbortSignal }): Promise<{ ok: boolean; output?: string; retryIn?: WorktreeResult }>;
   /**
    * `git worktree remove` + branch delete, used by `remove(agentId, { deleteWorktree: true })` and
    * `archive`. Resolves `false` when it left the folder alone (the project folder itself), and `'recycled'`
