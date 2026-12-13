@@ -1123,7 +1123,9 @@ Comparing a few directions of a design side by side ([artifacts.md](artifacts.md
     since. History still has vN." otherwise) and puts the comments back (moved ones on the variant's page,
     removed ones with their numbers; `feedbackStore` `putBack`). It waits while the entry has unsaved edits
     ("Save or discard your changes … first, then undo … from History.").
-  When none are left, the view goes back to Preview and the switch drops Variations.
+  When none are left, the view goes back to Preview and the switch drops Variations. That step only leaves
+  Variations: a view picked meanwhile (Code clicked as the last one goes) stays (an updater in `Viewer.tsx`;
+  `Editors.test.tsx` › "Code clicked the moment the last variation goes stays on Code").
 - Conflicts (someone saved meanwhile) show the Viewer's error line ("Someone saved a newer version meanwhile.
   Try again."); nothing is written.
 - Telemetry: `artifact_variants` ([telemetry.md](telemetry.md)).

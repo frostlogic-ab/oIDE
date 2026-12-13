@@ -1749,6 +1749,31 @@ describe('Variations (artifacts.md › Variations)', () => {
     expect(Object.keys(arts['a-land']!.files![3]!)).toEqual(['index.html', 'site.css']);
   });
 
+  it('Code clicked the moment the last variation goes stays on Code (the back-to-Preview step does not undo the click)', async () => {
+    // CI on 84c3bfe: on a slow runner the click on Code landed before React ran the effect that leaves
+    // the emptied Variations view, and that effect put the view back on Preview. Click as soon as the
+    // switch drops Variations (in the commit's own MutationObserver callback, before that effect runs).
+    const viewer = await openArtifact(/Relay landing/);
+    fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
+    fireEvent.click(within(variations(viewer)).getByRole('button', { name: 'Use variant bold' }));
+    const discard = await within(viewer).findByRole('button', { name: 'Discard the others' });
+    await waitFor(() => expect(within(variations(viewer)).getAllByRole('listitem')).toHaveLength(2));
+    const clicked = new Promise<void>((resolve) => {
+      const mo = new MutationObserver(() => {
+        if (within(viewer).queryByRole('radio', { name: 'Variations' })) return;
+        mo.disconnect();
+        fireEvent.click(within(viewer).getByRole('radio', { name: 'Code' }));
+        resolve();
+      });
+      mo.observe(viewer, { subtree: true, childList: true, attributes: true });
+    });
+    fireEvent.click(discard);
+    await clicked;
+    expect(calls('artifacts.writeFiles')).toHaveLength(2);
+    await waitFor(() => expect(within(viewer).getByRole('radio', { name: 'Code' }).getAttribute('aria-checked')).toBe('true'));
+    expect((within(viewer).getByLabelText('Source of Relay landing') as HTMLTextAreaElement).value).toBe('<link rel="stylesheet" href="site.css"><h1>Bold</h1>');
+  });
+
   it('Discard deletes one variant folder; Comment opens Preview on its page with the Comment tool', async () => {
     const viewer = await openArtifact(/Relay landing/);
     fireEvent.click(await within(viewer).findByRole('radio', { name: 'Variations' }));
