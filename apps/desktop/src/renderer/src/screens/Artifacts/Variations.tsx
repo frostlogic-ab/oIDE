@@ -77,13 +77,15 @@ export function Variations({ meta, variants, currentHtml, width, used, busy, use
     );
   }
 
+  // Until the files list refreshes after Use this one, the used variant may still be listed: not one of the others.
+  const others = variants.filter((v) => v.name !== used).length;
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
       {used && (
         <div role="status" className="flex items-center gap-2 flex-wrap rounded-lg border border-review-line bg-review-bg px-3 py-2 text-[12.5px] text-ink-2">
           <span className="flex-1 min-w-0">
             {meta.title} now opens on variant <strong className="font-semibold text-ink">{used}</strong>.{' '}
-            {variants.length === 1 ? 'One other variation is left.' : `${variants.length} other variations are left.`}
+            {others === 1 ? 'One other variation is left.' : `${others} other variations are left.`}
           </span>
           <Button size={28} variant="danger" onClick={onDiscardOthers} disabled={busy}>
             Discard the others
