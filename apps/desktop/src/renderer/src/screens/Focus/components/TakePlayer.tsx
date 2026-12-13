@@ -4,8 +4,12 @@
  * `video_export_finish` call in Focus (`TakePlayer`, with the take line, Open large and Show in folder), and in a
  * large dialog (`TakeDialog`) that the Wall tile's Play opens too. A take whose file is gone, or a window with no
  * `oide-video:` scheme (web mode), says so instead of showing a broken player. One take plays at a time.
+ *
+ * The player loads with `crossOrigin="anonymous"` (the scheme answers the app's origin with
+ * `access-control-allow-origin`) so Comment here can draw its frame into a canvas (TakeComments.tsx). Should that
+ * load fail, it loads once more without CORS: the take still plays, and its comments go without frames.
  */
-import { useRef, useState, type SyntheticEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type Ref, type SyntheticEvent } from 'react';
 import type { AgentSummary, VideoAspect, VideoExportState, VideoExportTake } from '@oide/protocol';
 import { DEFAULT_VIDEO_ASPECT, videoFrameSize } from '@oide/protocol';
 import { Button, Dialog } from '@oide/ui';
@@ -16,6 +20,8 @@ import { takeVideoUrl } from '../../../lib/videoTake';
 import { revealExport } from '../../Artifacts/exportDesign';
 import { timeAgo } from '../../SourceControl/model';
 import { useNow } from '../../Wall/actions';
+import { toast } from '../../../stores/ui';
+import { COMMENT_EDITOR_ATTR, draftDirty, startComment, TakeComments, type CommentDraft } from './TakeComments';
 
 export type TakePlace = 'focus' | 'wall';
 
@@ -49,9 +55,35 @@ function onPlay(e: SyntheticEvent<HTMLVideoElement>): void {
 }
 
 /** The player itself: `maxHeight` in px caps the frame; its width follows the aspect. */
-function TakeVideo({ agentId, n, aspect, folder, where, maxHeight, autoPlay }: { agentId: string; n: number; aspect: VideoAspect; folder: string; where: TakePlace; maxHeight: number; autoPlay?: boolean }) {
+function TakeVideo({
+  agentId,
+  n,
+  aspect,
+  folder,
+  where,
+  maxHeight,
+  autoPlay,
+  videoRef,
+  onDuration,
+  onUnavailable,
+}: {
+  agentId: string;
+  n: number;
+  aspect: VideoAspect;
+  folder: string;
+  where: TakePlace;
+  maxHeight: number;
+  autoPlay?: boolean;
+  videoRef?: Ref<HTMLVideoElement>;
+  /** The take's length in seconds, once the player knows it. */
+  onDuration?: (sec: number) => void;
+  /** The take cannot load (its file is gone). */
+  onUnavailable?: () => void;
+}) {
   const url = takeVideoUrl(agentId, n);
   const [failed, setFailed] = useState(false);
+  // CORS first (frames for comments); a load that fails that way is tried once more without it.
+  const [cors, setCors] = useState(true);
   const reported = useRef(false);
   if (!url || failed) {
     return (
@@ -63,6 +95,9 @@ function TakeVideo({ agentId, n, aspect, folder, where, maxHeight, autoPlay }: {
   const { width, height } = videoFrameSize(aspect);
   return (
     <video
+      key={cors ? 'cors' : 'plain'}
+      ref={videoRef}
+      crossOrigin={cors ? 'anonymous' : undefined}
       controls
       preload="metadata"
       autoPlay={autoPlay}
@@ -78,7 +113,15 @@ function TakeVideo({ agentId, n, aspect, folder, where, maxHeight, autoPlay }: {
           trackVideoTakePlayed(n, where);
         }
       }}
-      onError={() => setFailed(true)}
+      onLoadedMetadata={(e) => {
+        const d = e.currentTarget.duration;
+        if (Number.isFinite(d) && d > 0) onDuration?.(d);
+      }}
+      onError={() => {
+        if (cors) return setCors(false);
+        setFailed(true);
+        onUnavailable?.();
+      }}
     />
   );
 }
@@ -127,21 +170,59 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
   const now = useNow();
   const video = useVideoExport(agentId);
   const [large, setLarge] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [duration, setDuration] = useState<number | undefined>(undefined);
+  const [draft, setDraft] = useState<CommentDraft | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  // Comments go to a live agent only (an archived one is read-only), and need a take that can play.
+  const live = useAgent(agentId) !== undefined;
+  const canComment = live && !unavailable && takeVideoUrl(agentId, n) !== undefined;
   // The summary may lag the transcript by an event: the call's own number still names the take.
   const take: VideoExportTake = video?.takes.find((t) => t.n === n) ?? { n, path: '', at: 0 };
   const known = take.path !== '';
+  const root = useRef<HTMLDivElement>(null);
+  /** Open another editor, unless the open one has unsaved text: then it keeps focus and nothing is lost. */
+  const mayOpen = (): boolean => {
+    if (!draftDirty(draft)) return true;
+    root.current?.querySelector<HTMLTextAreaElement>(`textarea[${COMMENT_EDITOR_ATTR}]`)?.focus();
+    toast('Save or cancel the comment you are writing first.', 'info');
+    return false;
+  };
+  const openDraft = (d: CommentDraft) => {
+    if (mayOpen()) setDraft(d);
+  };
+  const commentHere = () => {
+    if (!canComment || !mayOpen()) return;
+    setDraft(startComment(videoRef.current, n));
+  };
+  // `C` while the player has focus (not while typing in a field), as Comment here.
+  const onPlayerKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'c' && e.key !== 'C') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.target instanceof HTMLElement && e.target.closest('input, textarea, [contenteditable="true"]')) return;
+    e.preventDefault();
+    commentHere();
+  };
   return (
-    <div className="px-3 py-2 border-t border-line bg-chrome flex flex-col gap-1.5 min-w-0" data-testid="take-player" aria-label={`Take ${n} player`} role="group">
-      <TakeVideo agentId={agentId} n={n} aspect={video?.options.aspect ?? DEFAULT_VIDEO_ASPECT} folder={takeFolder(video, known ? take : undefined)} where="focus" maxHeight={360} />
+    <div ref={root} className="px-3 py-2 border-t border-line bg-chrome flex flex-col gap-1.5 min-w-0" data-testid="take-player" aria-label={`Take ${n} player`} role="group">
+      <div onKeyDown={canComment ? onPlayerKey : undefined}>
+        <TakeVideo agentId={agentId} n={n} aspect={video?.options.aspect ?? DEFAULT_VIDEO_ASPECT} folder={takeFolder(video, known ? take : undefined)} where="focus" maxHeight={360} videoRef={videoRef} onDuration={setDuration} onUnavailable={() => setUnavailable(true)} />
+      </div>
       <div className="flex items-center gap-2 min-w-0 text-[12px]">
         <span className="text-ink-2 truncate flex-1 min-w-0" title={known ? takeLine(take, now) : `Take ${n}`}>
           {known ? takeLine(take, now) : `Take ${n}`}
         </span>
+        {canComment && (
+          <Button size={28} variant="ghost" icon="comment" className="shrink-0" aria-label={`Comment on take ${n} here`} title="Comment here (C)" onClick={commentHere}>
+            Comment here
+          </Button>
+        )}
         <Button size={28} variant="ghost" icon="zoom-in" className="shrink-0" aria-label={`Open take ${n} large`} onClick={() => setLarge(true)}>
           Open large
         </Button>
         {known && <ShowInFolder take={take} />}
       </div>
+      {canComment && <TakeComments agentId={agentId} take={n} videoRef={videoRef} duration={duration} draft={draft} setDraft={setDraft} openDraft={openDraft} />}
       {large && <TakeDialog agentId={agentId} video={video} take={take} where="focus" onClose={() => setLarge(false)} />}
     </div>
   );

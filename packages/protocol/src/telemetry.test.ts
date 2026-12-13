@@ -187,6 +187,21 @@ describe('telemetry catalogue', () => {
     expect(validateTelemetryEvent('artifact_video_take_played', { take: 2, where: 'focus' }, 'renderer')).toBeNull();
     expect(validateTelemetryEvent('artifact_video_take_played', { take: '1', where: 'review' }, 'renderer')).toBeNull();
   });
+
+  it('artifact_video_comments_sent: a count bucket and whether frames went, from the renderer; never the text, the times or the note', () => {
+    expect(TELEMETRY_EVENTS.artifact_video_comments_sent.from).toBe('renderer');
+    expect(Object.keys(TELEMETRY_EVENTS.artifact_video_comments_sent.props.shape).sort()).toEqual(['comments', 'withFrames']);
+    expect(validateTelemetryEvent('artifact_video_comments_sent', { comments: countBucket(3), withFrames: true }, 'renderer')).toEqual({
+      name: 'artifact_video_comments_sent',
+      props: { comments: '2-5', withFrames: true },
+    });
+    // Unknown keys are dropped: a comment, its time, the note or the take never leaves.
+    expect(
+      validateTelemetryEvent('artifact_video_comments_sent', { comments: '1', withFrames: false, body: 'The logo is clipped', atSec: 6, time: '0:06', note: 'Shorter', take: 2 }, 'renderer'),
+    ).toEqual({ name: 'artifact_video_comments_sent', props: { comments: '1', withFrames: false } });
+    expect(validateTelemetryEvent('artifact_video_comments_sent', { comments: 3, withFrames: true }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('artifact_video_comments_sent', { comments: '1', withFrames: 'yes' }, 'renderer')).toBeNull();
+  });
 });
 
 describe('telemetry helpers', () => {

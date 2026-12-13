@@ -287,6 +287,9 @@ export function seedVideoEvents(search: string, now = Date.now()): Record<string
     { type: 'tool-use', toolUseId: 'vid-r3', name: 'Read', input: { file_path: 'out/hook.png' } },
     { type: 'tool-result', toolUseId: 'vid-r3', isError: false, content: '[image]' },
     { type: 'assistant-text', text: 'The hook frame reads well. Rendering take 2 now.' },
+    // Take 2's delivery: the player under the call (TakePlayer, with Comment here).
+    { type: 'tool-use', toolUseId: 'vid-f2', name: 'mcp__oide__video_export_finish', input: { id: 'art-site', ok: true, note: 'Tighter intro, search scene first' } },
+    { type: 'tool-result', toolUseId: 'vid-f2', isError: false, content: JSON.stringify({ ok: true, take: 2, path: '/Users/you/Videos/oIDE site video/take-2', next: 'Take 2 is saved.' }) },
   ];
   const t0 = now - 40 * 60_000;
   return { 'video-docs': drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'video-docs', seq: i, ts: t0 + i * 20_000 })) };

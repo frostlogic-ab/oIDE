@@ -290,6 +290,12 @@ describe('videoExportBrief', () => {
     expect(text).toMatch(/only a question, answer it without rendering/);
   });
 
+  it('says comments from the player come numbered, each with a time and a frame of that take', () => {
+    const text = brief({ goal: GOAL });
+    expect(text).toContain('Comments made on the player in oIDE come as one message headed "Comments on take N:", numbered, each with its time in that take ("1. At 0:06: the logo is clipped [frame 1]")');
+    expect(text).toMatch(/"\[frame k\]" is the k-th attached image, the frame of that take on screen at that time/);
+  });
+
   it('asks for video/scenes.json before every render, with stable ids and the comment format', () => {
     for (const text of [brief({ goal: GOAL }), brief({ goal: GOAL, voice: { id: 'af_heart', speed: 1 } })]) {
       expect(text).toContain('`video/scenes.json`');

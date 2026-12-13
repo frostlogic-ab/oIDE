@@ -91,6 +91,10 @@ screenshot or `null`; `assets`: the design's images and fonts). It carries:
 - **Comments by scene:** the user's comments name the take, the scene and the moment, as in
   "Take 2 · Scene `sign-in` (0:04–0:09) · at 0:06: …". The agent changes what the comment names and leaves the other
   scenes alone; a comment that only asks a question gets an answer and no render.
+- **Comments on the player:** comments made with Comment here under a take in Focus
+  ([screen-focus › Comment on a take](screen-focus.md#comment-on-a-take)) come as one message headed
+  "Comments on take N:", numbered, each with its time ("1. At 0:06: … [frame 1]"); `[frame k]` is the k-th attached
+  image, the frame of that take on screen at that time.
 
 ## A take's scenes
 
@@ -124,18 +128,21 @@ mode and with the dev mock bridge: there is no scheme there (Export video… ans
   has `Accept-Ranges: bytes`, `Content-Length`, `video/mp4`, `nosniff` and `no-store`. Only the asked range is read,
   with `createReadStream`, so seeking in a 500 MB take reads a few chunks.
 - **CORS.** `access-control-allow-origin` only for the app's own origin (the dev server's, or `file://`
-  packaged), so Focus can later draw a frame into a canvas; never for `null` (sandboxed iframes) or another origin.
+  packaged), so Focus can draw a frame into a canvas for a comment (the player loads with `crossOrigin="anonymous"`);
+  never for `null` (sandboxed iframes) or another origin.
 
 **Where a take plays.** In Focus, under the agent's `video_export_finish` call ("Deliver take N"; `videoTakeOf` in
 `screens/Focus/model/transcript.ts` reads `{ "ok": true, "take": n }` from a finished, non-error result), as
 `TakePlayer` (`screens/Focus/components/TakePlayer.tsx`): `<video controls preload="metadata">` sized to the take's
-aspect (at most 360 px high), the take line (number, time, note), **Open large** (the same take in a dialog,
-`TakeDialog`) and **Show in folder**. On the Wall tile and the box above the Focus composer (`VideoTakes.tsx`), each
+aspect (at most 360 px high), the take line (number, time, note), **Comment here** (comments at moments, with
+frames, sent to the agent in one go: [screen-focus › Comment on a take](screen-focus.md#comment-on-a-take)),
+**Open large** (the same take in a dialog, `TakeDialog`) and **Show in folder**. On the Wall tile and the box above the Focus composer (`VideoTakes.tsx`), each
 take has **Play**, which opens that dialog. A take whose file cannot load (moved, deleted, replaced) or a window
 with no scheme (web mode) says "This take is no longer in *folder*." instead of a broken player. Starting one take
 pauses the one playing, anywhere in the window. The dev mock bridge (`lib/mock/index.ts`) plays one bundled
 1-second MP4 (`lib/mock/take-sample.mp4`, the fake agent's sample) for every take through `setSampleTakeUrl`; with
-`?video=demo` the `video-docs` agent's Focus transcript has take 1 and take 2.
+`?video=demo` the `video-docs` agent's Focus transcript ends with take 2's delivery and its player (Comment here
+included; `seedVideoEvents` in `lib/mock/wall.ts`).
 
 ## Licences
 
@@ -148,14 +155,15 @@ pauses the one playing, anywhere in the window. The dev mock bridge (`lib/mock/i
 `artifact_video_export_started`, `artifact_video_take`, `artifact_video_export_closed` ([telemetry](telemetry.md)):
 length, aspect, voice on/off and its catalogue id, take outcome and count buckets, and whether a saved take had valid,
 invalid or no scenes; `artifact_video_take_played` (renderer: the take's count bucket and `focus` or `wall`, once per
-player that starts). Never the goal, a reply, a note, a reason, a scene, a path or the design.
+player that starts); `artifact_video_comments_sent` (renderer: the comment count bucket and whether frames went).
+Never the comments or their times, the goal, a reply, a note, a reason, a scene, a path or the design.
 
 ## Tests
 
 `packages/protocol/src/video-export.test.ts`: the options refuse an empty or over-long goal, other durations, unknown
 aspects, voice ids and speeds, and any extra key; the brief names the output paths, the finish tool, the length,
 aspect and goal, the follow-up rule, and (with a voice) the helper, the voice and speed and the no-fallback rule, or
-(without) no audio; the brief asks for `video/scenes.json` before every render, with stable ids and the comment format;
+(without) no audio; the brief asks for `video/scenes.json` before every render, with stable ids and the comment format, and says comments from the player come numbered with a time and a frame;
 `VideoScenes` refuses overlapping or out-of-order scenes, `endSec <= startSec`, over-long text, a non-slug id, more than
 30 scenes and extra keys, and `checkVideoScenes` a last scene past the length + 10%; the state parses on
 `AgentSummary`; the IPC command and the three telemetry events.
