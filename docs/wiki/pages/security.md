@@ -241,6 +241,18 @@ confirmation first; nothing goes to the trash, so the dialog says it can't be un
   tokens or `ANTHROPIC_*`. On Windows a `.cmd` shim runs through `%SystemRoot%\System32\cmd.exe /d /s /c` only when its
   path has no `"` or `%` and every argument is a plain word.
 
+### Images an agent read
+
+Added 2026-12-13. `agents.readImage { agentId, toolUseId }` sends Focus the image file one of an agent's Read /
+read_file calls read ([screen-focus](screen-focus.md#images-an-agent-reads)). The window names only the call: main
+looks up that tool-use event of **that** agent in the store (`events.toolUse`; another agent's id, an unknown id or a
+call that is no Read is `not_found`) and takes the path from its stored input. `services/read-image.ts` then resolves it
+with `assertInside` against the agent's own working folder (its worktree, project folder or artifact scratch folder,
+`worktreePath`): symlinks and junctions are followed, a path outside (also through a link) is `forbidden_path`, UNC
+paths are never resolved (SEC-39). The file must be PNG, JPEG, GIF or WebP by its first bytes (`sniffImage`, not the
+extension) and at most `READ_IMAGE_MAX_BYTES` (10 MB), else `invalid_input`; a file that is gone (an archived agent's
+removed worktree) is `not_found`. Tests: `handlers/agents.test.ts`.
+
 ## Artifact preview protocol
 
 `oide-artifact://<artifact-id>/<file>` is a privileged standard scheme (`services/electron-platform.ts`).

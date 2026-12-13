@@ -41,17 +41,17 @@ async function boot() {
       if (review) useRouter.getState().replace('review', { agentId: review });
       else useRouter.getState().replace('usage', { range: usage as import('@oide/protocol').UsageRange });
     }
+    // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session).
+    const focusAgent = q.get('focus');
+    if (focusAgent) {
+      const { useRouter } = await import('./stores/router');
+      useRouter.getState().replace('focus', { agentId: focusAgent });
+    }
     // `?screen=source-control` opens Source control (dev screenshots).
     const screenName = q.get('screen');
     if (screenName === 'source-control') {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
-    }
-    // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `?video=demo&focus=video-docs` plays takes).
-    const focusAgent = q.get('focus');
-    if (focusAgent) {
-      const { useRouter } = await import('./stores/router');
-      useRouter.getState().replace('focus', { agentId: focusAgent });
     }
     // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts; `&open=0`
     // selects it in the grid with its detail pane instead (dev screenshots).

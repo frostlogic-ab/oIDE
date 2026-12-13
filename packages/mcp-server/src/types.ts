@@ -242,8 +242,11 @@ export interface ArtifactCaptureInput {
   fullPage?: boolean;
 }
 
-/** What `video_export_finish` saved: take `take` (from 1) in its folder `path`, or the failure was recorded. */
-export type VideoExportFinishResult = { saved: true; take: number; path: string } | { saved: false };
+/**
+ * What `video_export_finish` saved: take `take` (from 1) in its folder `path`, with `scenes` (how many, from a valid
+ * `video/scenes.json`) or `scenesProblem` (why it has none); or the failure was recorded.
+ */
+export type VideoExportFinishResult = { saved: true; take: number; path: string; scenes?: number; scenesProblem?: string } | { saved: false };
 
 /**
  * Implemented in main (the video export service, ADR 0052): a video export agent hands back each render as a

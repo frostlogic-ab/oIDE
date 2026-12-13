@@ -40,15 +40,33 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 
 | Event | Row |
 | --- | --- |
-| `user-text` | Right bubble; `[Request interrupted…]` and `<local-command-stdout>` become notices; `<command-name>` lines hidden; `origin: 'oide'` is the "Sent by oIDE" message, except with `notice` (an `oide-notice`, the [overlap heads-up](agent-supervisor.md#overlap-notices)): then one small oIDE line (branch icon, e.g. `oIDE told the agent that "Agent B" also changes src/x.ts`) with **Show message** revealing the text the agent read; a peer's note (`message_agent`, [agent-supervisor](agent-supervisor.md#peer-notes-message_agent)) is the same small line in both transcripts: `Message from "Agent A": …` on the agent that got it, `Note sent to "Agent B": …` (with "(held until its next message)" when B was idle) on the sender, the note itself behind **Show message**; find searches the line, Markdown export writes it under **oIDE:** (`OideNotice.test.tsx`) |
+| `user-text` | Right bubble; the CLI's own `[Image: original WxH, displayed at …]` note after an image Read is never a bubble (the parser drops it; one stored before that, right after a tool result, is hidden; see below); `[Request interrupted…]` and `<local-command-stdout>` become notices; `<command-name>` lines hidden; `origin: 'oide'` is the "Sent by oIDE" message, except with `notice` (an `oide-notice`, the [overlap heads-up](agent-supervisor.md#overlap-notices)): then one small oIDE line (branch icon, e.g. `oIDE told the agent that "Agent B" also changes src/x.ts`) with **Show message** revealing the text the agent read; a peer's note (`message_agent`, [agent-supervisor](agent-supervisor.md#peer-notes-message_agent)) is the same small line in both transcripts: `Message from "Agent A": …` on the agent that got it, `Note sent to "Agent B": …` (with "(held until its next message)" when B was idle) on the sender, the note itself behind **Show message**; find searches the line, Markdown export writes it under **oIDE:** (`OideNotice.test.tsx`) |
 | `assistant-text` | Markdown |
 | `thinking` | Collapsed "Thinking" (adjacent blocks merged); empty text (Haiku) shows "Thinking…" |
-| `tool-use` / `tool-result` | Consecutive calls share one card; results attach by id; adjacent Reads merge into "Read N files"; Edit/MultiEdit/Write show an inline diff (12 lines, Write 6, then "Show all"); a line expands to its output |
+| `tool-use` / `tool-result` | Consecutive calls share one card; results attach by id; adjacent Reads merge into "Read N files"; Edit/MultiEdit/Write show an inline diff (12 lines, Write 6, then "Show all"); a line expands to its output; a finished Read / read_file of a PNG, JPEG, GIF or WebP file shows that image under the line (see [Images an agent reads](#images-an-agent-reads)) |
 | `tool-use` Agent/Task | Subagent card (name, model · effort chip, route, status/time, Open; collapsed latest step or expanded steps + tokens/files); its `tool-result` is the report, absorbed into the card |
 | `result` | "Turn finished · N turns · 2m 13s"; errors and `/compact` results as notices |
 | `error`, `rate-limit`, `review-submitted` | Callouts / review card (Review changes) |
 | `compact`, `mode-changed`, non-zero `exit` | Notices |
 | `init`, `usage`, `status`, `todos`, `subagent*`, `permission-*`, `plan-usage`, `stderr`, `unknown` | Hidden (they feed the header, inspector and prompt) |
+
+### Images an agent reads
+
+Added 2026-12-13. When an agent Reads an image (a video export reading `assets/screens/*.png` and its own
+`npx remotion still` frames, or any agent reading a screenshot), Focus shows the picture under the Read line, as it
+shows a `capture_page` screenshot: `readImagePath(call)` in `model/transcript.ts` picks a finished, successful
+`Read` / `read_file` whose path ends in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`; `ReadImages` in
+`components/CaptureShot.tsx` loads it with `agents.readImage { agentId, toolUseId }` (one image large, a merged
+"Read N files" line as a strip of 96×64 thumbnails), with "Loading image…" and the error as the missing state; a
+click opens `ImagePreviewDialog`. `CaptureShot.tsx` is the shared loader (`ToolImage`, taking a fetcher) for both.
+Main reads the file only from inside the agent's working folder ([security](security.md#images-an-agent-read)).
+
+The CLI (2.1.333, recorded in `tools/fake-claude/fixtures/real-read-image.jsonl`) follows such a Read with its own
+`user` message flagged `isSynthetic`: `[Image: original 2600x1839, displayed at 2296x1624. Multiply coordinates by
+1.13 to map to original image.]`. The parser (`packages/agent-core/src/parser.ts`, `CLI_IMAGE_NOTE` in
+`@oide/protocol`) drops it, and the same note next to a `tool_result` (older CLIs); text the person typed is never
+touched. Transcripts stored before the fix still hold it as a `user-text` right after a `tool-result`; `buildRows`
+hides it there.
 
 Subagent view = events whose `parentToolUseId` is the subagent's Task id, between an intro (info banner,
 "Task from the lead agent") and the closing note or its report. Messages typed there go to the lead,
@@ -244,14 +262,15 @@ A pretend shell answers `terminal.*`; `scripts.list` returns six pnpm scripts an
 
 ## Tests
 
-`model/transcript.test.ts` (row mapping, Read merge, subagent cards and filtering, steps, diff,
+`model/transcript.test.ts` (row mapping, Read merge, the recorded image Read giving no user row, `readImagePath`, subagent cards and filtering, steps, diff,
 5k events < 200 ms), `model/focus.test.ts` (composer shapes, mode cycle, list order, token share,
 timeline, history merge), `Focus.test.tsx` (jsdom: permission answers use the exact id, Y/D once,
 composer sends text / command / artifact, suggested actions above the composer (Review diff, Open PR only once the work waits for review), composer drafts (kept across agent switches and remounts, cleared by a successful send, kept on failure, dropped with the agent), /compact asks, queued disables, Shift+Tab and the header mode menu → `agents.setMode`,
 subagent view and Stop subagent, compact confirm, J and Esc, the queued goal card: shows and saves an edited goal,
 Esc cancels, a `conflict` closes the editor, an open edit survives switching agents and is dropped with a toast
 when the agent starts, model picker, paused before it started, not offered once it ran or for a reviewer). Virtualized rows do not render in jsdom;
-the Playwright check covers them.
+the Playwright check covers them. `components/CaptureShot.test.tsx` (capture screenshots; an image Read shows its
+image and opens the preview, `src/a.ts` none, merged Reads a strip).
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
 `components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),

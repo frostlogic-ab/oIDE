@@ -4,6 +4,7 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import type { Services } from '../services/index.js';
 import { isClosedColumn } from '../services/board-follow.js';
 import { CardChangeError } from '../services/card-changes.js';
+import { readAgentImage, READ_TOOLS, readToolPath } from '../services/read-image.js';
 
 const OK = { ok: true as const };
 
@@ -146,6 +147,19 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     const shot = await s.capture.read(agentId, id);
     if (!shot) throw new IpcError('This screenshot is no longer available.', 'not_found');
     return { mediaType: 'image/png' as const, dataBase64: shot.png.toString('base64'), width: shot.width, height: shot.height };
+  });
+  // The image an agent read (Read / read_file), under that line in Focus: the path is the one in this
+  // agent's own stored call, sent only from inside its working folder and only as image bytes (≤ 10 MB).
+  router.register('agents.readImage', async ({ agentId, toolUseId }) => {
+    const live = a.supervisor.get(agentId);
+    const rec = live ? undefined : s.store.agents.get(agentId);
+    if (!live && !rec) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
+    const folder = live?.worktreePath ?? rec?.worktreePath ?? rec?.summary?.worktreePath;
+    const call = s.store.events.toolUse(agentId, toolUseId);
+    const path = call && READ_TOOLS.has(call.name) ? readToolPath(call.input) : undefined;
+    if (!path) throw new IpcError('This agent made no such Read call.', 'not_found');
+    if (!folder) throw new IpcError('This image is no longer available.', 'not_found');
+    return readAgentImage(folder, path);
   });
   router.register('agents.stopSubagent', ({ agentId, subagentId }) => {
     a.require(agentId);

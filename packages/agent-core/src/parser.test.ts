@@ -145,4 +145,28 @@ describe('parser against real CLI 2.1.325 recordings', () => {
     const r = parseLine(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'limit', api_error_status: 429 }));
     expect(r.events.map((e) => e.type)).toEqual(['result', 'rate-limit']);
   });
+
+  it("Read of an image (CLI 2.1.333): a tool-result, and the CLI's [Image: original …] note is no user-text", () => {
+    const ev = parseTranscript(fixture('real-read-image.jsonl'));
+    const read = byType(ev, 'tool-use').find((t) => t.name === 'Read')!;
+    expect(read.input).toMatchObject({ file_path: expect.stringMatching(/home\.png$/) });
+    const res = byType(ev, 'tool-result').find((t) => t.toolUseId === read.toolUseId)!;
+    expect(res.isError).toBe(false);
+    expect(res.content).toBe('[image]');
+    expect(byType(ev, 'user-text')).toEqual([]);
+    expect(byType(ev, 'assistant-text').map((t) => t.text)).toContain('Blue.');
+  });
+
+  it('the image note next to a tool_result (older CLIs) is dropped too; the same text from the person is kept', () => {
+    const note = '[Image: original 2600x1839, displayed at 2296x1624. Multiply coordinates by 1.13 to map to original image.]';
+    const withResult = parseLine(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'image', source: { type: 'base64', data: 'x', media_type: 'image/png' } }] }, { type: 'text', text: note }] } }));
+    expect(withResult.events.map((e) => e.type)).toEqual(['tool-result']);
+    // A user message the person typed (no tool_result, not synthetic) stays theirs, whatever it says.
+    const typed = parseLine(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: note }] } }));
+    expect(typed.events).toEqual([{ type: 'user-text', text: note }]);
+    expect(parseLine(JSON.stringify({ type: 'user', message: { role: 'user', content: note } })).events).toEqual([{ type: 'user-text', text: note }]);
+    // Other synthetic text is not touched.
+    const other = parseLine(JSON.stringify({ type: 'user', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: '[Image #1] see this' }] } }));
+    expect(other.events).toEqual([{ type: 'user-text', text: '[Image #1] see this' }]);
+  });
 });

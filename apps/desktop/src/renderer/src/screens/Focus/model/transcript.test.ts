@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
-import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
+// The real CLI 2.1.333 recording of an image Read, parsed with the app's own parser.
+import readImageRecording from '../../../../../../../../tools/fake-claude/fixtures/real-read-image.jsonl?raw';
+import { parseTranscript } from '../../../../../../../../packages/agent-core/src/parser';
+import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);
@@ -303,5 +306,44 @@ describe('toolDiff: memoized per input object', () => {
     const cached = toolDiff('Edit', e.input);
     expect(subagentSteps(events)[0]!.meta).toBe('+2 −1');
     expect(toolDiff('Edit', e.input)).toBe(cached);
+  });
+});
+
+describe('an image Read (real recording)', () => {
+  it("gives a tools row with the finished Read and no user row for the CLI's [Image: original …] note", () => {
+    const rows = buildRows(mk(parseTranscript(readImageRecording)));
+    expect(kinds(rows)).toEqual(['tools', 'thinking', 'assistant', 'result']);
+    const tools = rows[0] as Extract<TranscriptRow, { kind: 'tools' }>;
+    const read = tools.lines[0]!.calls[0]!;
+    expect(read.name).toBe('Read');
+    expect(readImagePath(read)).toMatch(/home\.png$/);
+  });
+
+  it('hides the note stored before the parser dropped it (right after a tool result), never a message typed by the person', () => {
+    const note = '[Image: original 2600x1839, displayed at 2296x1624. Multiply coordinates by 1.13 to map to original image.]';
+    const old = buildRows(
+      mk([
+        { type: 'tool-use', toolUseId: 't1', name: 'Read', input: { file_path: 'assets/screens/home.png' } },
+        { type: 'tool-result', toolUseId: 't1', isError: false, content: '[image]' },
+        { type: 'user-text', text: note },
+        { type: 'user-text', text: note },
+      ]),
+    );
+    expect(kinds(old)).toEqual(['tools', 'user']);
+    expect(kinds(buildRows(mk([{ type: 'user-text', text: note }])))).toEqual(['user']);
+  });
+});
+
+describe('readImagePath', () => {
+  const read = (file_path: string, result?: { isError: boolean }, name = 'Read') => ({ name, input: { file_path }, ...(result ? { result: { content: '', seq: 1, ...result } } : {}) });
+  it('is the path of a finished, successful Read / read_file of a PNG, JPEG, GIF or WebP file', () => {
+    expect(readImagePath(read('assets/screens/home.png', { isError: false }))).toBe('assets/screens/home.png');
+    expect(readImagePath(read('out/Frame.JPG', { isError: false }))).toBe('out/Frame.JPG');
+    expect(readImagePath({ name: 'read_file', input: { Path: 'a.webp' }, result: { content: '', isError: false, seq: 1 } })).toBe('a.webp');
+    expect(readImagePath(read('src/a.ts', { isError: false }))).toBeUndefined();
+    expect(readImagePath(read('a.png'))).toBeUndefined();
+    expect(readImagePath(read('a.png', { isError: true }))).toBeUndefined();
+    expect(readImagePath(read('a.png', { isError: false }, 'Write'))).toBeUndefined();
+    expect(readImagePath(read('logo.svg', { isError: false }))).toBeUndefined();
   });
 });

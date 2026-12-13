@@ -16,6 +16,7 @@ import { formatDuration, formatResetTime, formatTokens } from '../../../lib/form
 import { modelEffort, routeLabel, subagentStatusText, tokenCount } from '../model/focus';
 import {
   captureShotId,
+  readImagePath,
   subagentFiles,
   subagentSteps,
   toolDiff,
@@ -28,7 +29,7 @@ import {
   videoTakeOf,
 } from '../model/transcript';
 import { useExpanded } from '../model/ui';
-import { CaptureShot } from './CaptureShot';
+import { CaptureShot, ReadImages } from './CaptureShot';
 import { Markdown } from './Markdown';
 import { TakePlayer } from './TakePlayer';
 
@@ -225,6 +226,11 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const shotId = line.calls.length === 1 ? captureShotId(call) : undefined;
   // video_export_finish: the take it delivered, playable here (ADR 0052).
   const take = line.calls.length === 1 ? videoTakeOf(call) : undefined;
+  // Read / read_file of an image: the picture it read (one, or a strip for merged Reads).
+  const images = line.calls.flatMap((c) => {
+    const path = readImagePath(c);
+    return path ? [{ toolUseId: c.id, name: path }] : [];
+  });
   const output = line.calls
     .map((c) => (c.result ? (line.calls.length > 1 ? `${toolLineLabel({ key: c.id, calls: [c] })}\n${c.result.content}` : c.result.content) : ''))
     .filter(Boolean)
@@ -258,6 +264,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
       </button>
       {shotId && <CaptureShot agentId={ctx.agentId} id={shotId} name={label} />}
       {take !== undefined && <TakePlayer agentId={ctx.agentId} n={take} />}
+      {images.length > 0 && <ReadImages agentId={ctx.agentId} images={images} />}
       {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' || call.name === 'write_file' ? 6 : DIFF_PREVIEW} />}
       {open && canExpand && (
         <pre className="m-0 max-h-[240px] overflow-auto px-3 py-2 border-t border-line bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-3 whitespace-pre-wrap break-words">
