@@ -126,6 +126,17 @@ mode and with the dev mock bridge: there is no scheme there (Export video… ans
 - **CORS.** `access-control-allow-origin` only for the app's own origin (the dev server's, or `file://`
   packaged), so Focus can later draw a frame into a canvas; never for `null` (sandboxed iframes) or another origin.
 
+**Where a take plays.** In Focus, under the agent's `video_export_finish` call ("Deliver take N"; `videoTakeOf` in
+`screens/Focus/model/transcript.ts` reads `{ "ok": true, "take": n }` from a finished, non-error result), as
+`TakePlayer` (`screens/Focus/components/TakePlayer.tsx`): `<video controls preload="metadata">` sized to the take's
+aspect (at most 360 px high), the take line (number, time, note), **Open large** (the same take in a dialog,
+`TakeDialog`) and **Show in folder**. On the Wall tile and the box above the Focus composer (`VideoTakes.tsx`), each
+take has **Play**, which opens that dialog. A take whose file cannot load (moved, deleted, replaced) or a window
+with no scheme (web mode) says "This take is no longer in *folder*." instead of a broken player. Starting one take
+pauses the one playing, anywhere in the window. The dev mock bridge (`lib/mock/index.ts`) plays one bundled
+1-second MP4 (`lib/mock/take-sample.mp4`, the fake agent's sample) for every take through `setSampleTakeUrl`; with
+`?video=demo` the `video-docs` agent's Focus transcript has take 1 and take 2.
+
 ## Licences
 
 - **Remotion** is installed by the agent with npm in the scratch folder; oIDE bundles none of it. Its own licence
@@ -136,7 +147,8 @@ mode and with the dev mock bridge: there is no scheme there (Export video… ans
 
 `artifact_video_export_started`, `artifact_video_take`, `artifact_video_export_closed` ([telemetry](telemetry.md)):
 length, aspect, voice on/off and its catalogue id, take outcome and count buckets, and whether a saved take had valid,
-invalid or no scenes. Never the goal, a reply, a note, a reason, a scene, a path or the design.
+invalid or no scenes; `artifact_video_take_played` (renderer: the take's count bucket and `focus` or `wall`, once per
+player that starts). Never the goal, a reply, a note, a reason, a scene, a path or the design.
 
 ## Tests
 
@@ -168,6 +180,12 @@ Playback: `main/services/video-take.test.ts` (`videoTakeUrl`/`parseVideoTakeUrl`
 an archived agent's take, and 404 for an unknown agent, another agent's take, an unrecorded number, a non-video agent and
 a file replaced by a non-MP4; 200, 206 and 416 answers, GET only, CORS for the app origin only, and a 64 MB file
 streamed in chunks with no `readFile`), `main/security/csp.test.ts` (`media-src 'self' oide-video:` and nothing broader).
+In the app: `screens/Focus/model/transcript.test.ts` (`videoTakeOf`: the take of a finished call, nothing for `ok: false`,
+an error result or another tool; "Deliver take N"), `screens/Focus/components/TakePlayer.test.tsx` (a player under each
+delivered take with its line and Show in folder, none for a failed attempt; Open large; one take at a time and the
+telemetry event; the "no longer in" note when the file fails or there is no scheme), `VideoTakes.test.tsx` (Play opens
+the dialog with that take's `<video>`), and `e2e/artifact-video-export.spec.ts` (Focus has two players after take 2 and
+both load metadata from main; Open large and the tile's Play load too).
 End to end: `e2e/artifact-video-export.spec.ts` (Electron, fake-claude's `video-export` and `video-export-fail`
 scenarios: the dialog, the tile, takes 1 and 2 in the folder, take 1 untouched, Archive keeps both, the failure's
 reason on the tile and in a toast). A real render with a voice is checked by hand:

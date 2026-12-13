@@ -172,6 +172,21 @@ describe('telemetry catalogue', () => {
         .success,
     ).toBe(false);
   });
+
+  it('artifact_video_take_played: a take bucket and where, from the renderer; never the note, the path or the goal', () => {
+    expect(TELEMETRY_EVENTS.artifact_video_take_played.from).toBe('renderer');
+    expect(Object.keys(TELEMETRY_EVENTS.artifact_video_take_played.props.shape).sort()).toEqual(['take', 'where']);
+    expect(validateTelemetryEvent('artifact_video_take_played', { take: countBucket(2), where: 'focus' }, 'renderer')).toEqual({
+      name: 'artifact_video_take_played',
+      props: { take: '2-5', where: 'focus' },
+    });
+    // Unknown keys are dropped: a note, a path or a goal never leaves.
+    expect(
+      validateTelemetryEvent('artifact_video_take_played', { take: '1', where: 'wall', note: 'First cut', path: '/videos/take-1', goal: 'Show it' }, 'renderer'),
+    ).toEqual({ name: 'artifact_video_take_played', props: { take: '1', where: 'wall' } });
+    expect(validateTelemetryEvent('artifact_video_take_played', { take: 2, where: 'focus' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('artifact_video_take_played', { take: '1', where: 'review' }, 'renderer')).toBeNull();
+  });
 });
 
 describe('telemetry helpers', () => {

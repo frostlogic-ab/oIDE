@@ -108,6 +108,27 @@ export function captureShotId(call: Pick<ToolCall, 'name' | 'result'>): string |
   return /"id"\s*:\s*"(ev-[a-f0-9]{24})"/.exec(call.result.content)?.[1];
 }
 
+/** oIDE's `video_export_finish` (ADR 0052), as each CLI names it: a delivered take is played under the call. */
+const VIDEO_FINISH_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__video_export_finish', 'mcp_oide_video_export_finish']);
+
+/**
+ * The take number a finished `video_export_finish` delivered: its result's JSON is `{ "ok": true, "take": n, … }`.
+ * Undefined for any other tool, a call still running, an error result or a failed take (`ok: false`).
+ */
+export function videoTakeOf(call: Pick<ToolCall, 'name' | 'result'>): number | undefined {
+  if (!VIDEO_FINISH_TOOLS.has(call.name) || !call.result || call.result.isError) return undefined;
+  const text = call.result.content.trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object') return undefined;
+  const { ok, take } = parsed as { ok?: unknown; take?: unknown };
+  return ok === true && typeof take === 'number' && Number.isInteger(take) && take >= 1 ? take : undefined;
+}
+
 /** Claude Code's Read and Antigravity's read_file (ADR 0030). */
 const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'read_file']);
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
@@ -163,6 +184,9 @@ export function toolLabel(name: string, input: unknown): string {
     case 'mcp__oide__capture_page':
     case 'mcp_oide_capture_page':
       return clip(`Capture ${str(input, 'url') ?? 'a local page'}`);
+    case 'mcp__oide__video_export_finish':
+    case 'mcp_oide_video_export_finish':
+      return 'Deliver a take';
     case 'mcp__oide__artifact_capture':
     case 'mcp_oide_artifact_capture': {
       const width = input && typeof input === 'object' ? (input as Record<string, unknown>).width : undefined;
@@ -278,6 +302,8 @@ export function toolMeta(line: ToolLine): { text: string; tone: 'dim' | 'ok' | '
   const diff = toolDiff(first.name, first.input);
   if (diff) return { text: '', tone: 'diff', ...diffCounts(diff) };
   if (!first.result) return { text: 'running…', tone: 'running' };
+  // A delivered take: its player under the line says it all (the JSON would show the folder's path).
+  if (videoTakeOf(first) !== undefined) return { text: 'saved', tone: 'dim' };
   if (first.name === 'Read' || first.name === 'TodoWrite' || first.name === 'read_file' || first.name === 'update_steps') return { text: '', tone: 'dim' };
   if (first.name === 'run_command') {
     // agy's output starts "Created At: …", "Completed At: …", "Command exited with code N." (agy 1.5.20).
@@ -291,7 +317,8 @@ export function toolMeta(line: ToolLine): { text: string; tone: 'dim' | 'ok' | '
 export function toolLineLabel(line: ToolLine): string {
   if (line.calls.length > 1) return `Read ${line.calls.length} files`;
   const c = line.calls[0]!;
-  return toolLabel(c.name, c.input);
+  const take = videoTakeOf(c);
+  return take !== undefined ? `Deliver take ${take}` : toolLabel(c.name, c.input);
 }
 
 const INVISIBLE: ReadonlySet<AgentEvent['type']> = new Set([

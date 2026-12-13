@@ -3,7 +3,7 @@ import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
 // The real CLI 2.1.333 recording of an image Read, parsed with the app's own parser.
 import readImageRecording from '../../../../../../../../tools/fake-claude/fixtures/real-read-image.jsonl?raw';
 import { parseTranscript } from '../../../../../../../../packages/agent-core/src/parser';
-import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolMeta, type TranscriptRow } from './transcript';
+import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);
@@ -156,6 +156,23 @@ describe('helpers', () => {
     expect(captureShotId({ name: 'mcp__oide__artifact_capture', result: result('{"id":"ev-../../x"}') })).toBeUndefined();
     expect(toolLabel('mcp__oide__artifact_capture', {})).toBe('Capture the design');
     expect(toolLabel('mcp__oide__capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
+  });
+
+  it('finds the take a finished video_export_finish delivered, for every CLI naming', () => {
+    const result = (content: string, isError = false) => ({ content, isError, seq: 2 });
+    const ok = result('{"ok":true,"take":2,"path":"/videos/Site video/take-2","next":"Take 2 is saved."}');
+    for (const name of ['mcp__oide__video_export_finish', 'mcp_oide_video_export_finish']) expect(videoTakeOf({ name, result: ok }), name).toBe(2);
+    expect(videoTakeOf({ name: 'mcp__oide__video_export_finish', result: result('{"ok":false,"recorded":true,"next":"End your turn."}') })).toBeUndefined();
+    expect(videoTakeOf({ name: 'mcp__oide__video_export_finish', result: result(ok.content, true) })).toBeUndefined();
+    expect(videoTakeOf({ name: 'mcp__oide__video_export_finish', result: result('Invalid input: ok is required') })).toBeUndefined();
+    expect(videoTakeOf({ name: 'mcp__oide__video_export_finish' })).toBeUndefined();
+    expect(videoTakeOf({ name: 'mcp__oide__artifact_capture', result: ok })).toBeUndefined();
+    expect(videoTakeOf({ name: 'mcp__other__video_export_finish', result: ok })).toBeUndefined();
+    expect(videoTakeOf({ name: 'mcp__oide__video_export_finish', result: result('{"ok":true,"take":"2"}') })).toBeUndefined();
+    const call = { id: 't1', name: 'mcp__oide__video_export_finish', input: { id: 'art-1', ok: true, note: 'First cut' }, seq: 1 };
+    expect(toolLineLabel({ key: 't1', calls: [{ ...call, result: ok }] })).toBe('Deliver take 2');
+    expect(toolMeta({ key: 't1', calls: [{ ...call, result: ok }] })).toEqual({ text: 'saved', tone: 'dim' });
+    expect(toolLineLabel({ key: 't1', calls: [call] })).toBe('Deliver a take');
   });
 
   it('labels tools as on the canvas', () => {

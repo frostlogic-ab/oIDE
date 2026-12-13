@@ -15,6 +15,7 @@
  * - clicks on the Wall's promo card (which promo only);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
+ * - a video take starting to play in Focus or from the Wall (its number as a bucket, where);
  * - design checks run on a preview (a count bucket per rule, whether the cap was hit);
  * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
@@ -139,6 +140,12 @@ export function trackSketchDiscarded(surface: SketchSurface): void {
 export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
+/** A video take started playing in oIDE (ADR 0052): its number as a bucket and where. Never the note or the path. */
+export function trackVideoTakePlayed(take: number, where: 'focus' | 'wall'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_video_take_played', props: { take: countBucket(take), where } });
 }
 
 /** Preview › Check ran: a count bucket per rule and whether the 100-finding cap was hit. Never selectors, text or the page. */

@@ -9,8 +9,7 @@ import type { AgentSummary, VideoExportState, VideoExportTake } from '@oide/prot
 import { VIDEO_VOICES } from '@oide/protocol';
 import { Button, Dialog, cn } from '@oide/ui';
 import { archiveAgent } from '../../../stores/archive';
-import { revealExport } from '../../Artifacts/exportDesign';
-import { timeAgo } from '../../SourceControl/model';
+import { ShowInFolder, TakeDialog, takeLine, type TakePlace } from '../../Focus/components/TakePlayer';
 import { useNow } from '../actions';
 import { OpenArtifactLink } from './ReviewActions';
 
@@ -19,11 +18,6 @@ export function videoOptionsLine(o: VideoExportState['options']): string {
   const voice = o.voice ? (VIDEO_VOICES.find((v) => v.id === o.voice!.id)?.label ?? o.voice.id) : undefined;
   const speed = o.voice && o.voice.speed !== 1 ? ` at ${o.voice.speed}×` : '';
   return [`${o.durationSec} s`, o.aspect, voice ? `${voice} voice${speed}` : 'no voice'].join(' · ');
-}
-
-/** "Take 3 · 2 min ago · Warmer voice, shorter intro" */
-export function takeLine(t: VideoExportTake, now: number): string {
-  return [`Take ${t.n}`, timeAgo(t.at, now), ...(t.note ? [t.note] : [])].join(' · ');
 }
 
 /** The takes newest first (main appends them in order; a sort keeps a reordered list right). */
@@ -38,16 +32,21 @@ export function lastAttemptFailed(v: Pick<VideoExportState, 'takes' | 'lastFailu
   return !latest || v.lastFailure.at >= latest.at;
 }
 
-function ShowInFolder({ take }: { take: VideoExportTake }) {
+/** Play: the take large in a dialog (the same player as under the agent's delivery in Focus). */
+function PlayTake({ take, onPlay }: { take: VideoExportTake; onPlay: (t: VideoExportTake) => void }) {
   return (
-    <Button size={28} variant="ghost" icon="folder" className="shrink-0" aria-label={`Show take ${take.n} in folder`} onClick={() => void revealExport(take.path)}>
-      Show in folder
+    <Button size={28} variant="ghost" icon="play" className="shrink-0" aria-label={`Play take ${take.n}`} onClick={() => onPlay(take)}>
+      Play
     </Button>
   );
 }
 
-export function VideoTakes({ agent, className }: { agent: Pick<AgentSummary, 'videoExport'>; className?: string }) {
+export { takeLine };
+
+/** `where`: the Wall tile (default) or the box above the Focus composer, for telemetry. */
+export function VideoTakes({ agent, className, where = 'wall' }: { agent: Pick<AgentSummary, 'id' | 'videoExport'>; className?: string; where?: TakePlace }) {
   const now = useNow();
+  const [playing, setPlaying] = useState<VideoExportTake | null>(null);
   const v = agent.videoExport;
   if (!v) return null;
   const [latest, ...earlier] = newestFirst(v.takes);
@@ -71,6 +70,7 @@ export function VideoTakes({ agent, className }: { agent: Pick<AgentSummary, 'vi
           <span className="text-ink-2 truncate flex-1 min-w-0" title={takeLine(latest, now)} data-testid="video-latest-take">
             {takeLine(latest, now)}
           </span>
+          <PlayTake take={latest} onPlay={setPlaying} />
           <ShowInFolder take={latest} />
         </div>
       ) : (
@@ -92,12 +92,14 @@ export function VideoTakes({ agent, className }: { agent: Pick<AgentSummary, 'vi
                 <span className="text-ink-3 truncate flex-1 min-w-0" title={takeLine(t, now)}>
                   {takeLine(t, now)}
                 </span>
+                <PlayTake take={t} onPlay={setPlaying} />
                 <ShowInFolder take={t} />
               </li>
             ))}
           </ul>
         </details>
       )}
+      {playing && <TakeDialog agentId={agent.id} video={v} take={playing} where={where} onClose={() => setPlaying(null)} />}
     </section>
   );
 }

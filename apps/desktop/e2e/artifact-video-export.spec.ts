@@ -195,6 +195,35 @@ test('Export video: the tile on the Wall, take 1 on disk, a reply makes take 2, 
     await expect(tile).toBeVisible();
     expect(await videoAgent(title)).toBeDefined();
 
+    // Focus: a player under each delivered take, streaming the take's MP4 from main on oide-video:// (metadata loads).
+    await tile.getByRole('heading', { name: title }).click();
+    const players = page.getByTestId('take-player');
+    await expect(players).toHaveCount(2, { timeout: 20_000 });
+    for (const n of [1, 2]) {
+      const player = page.getByRole('group', { name: `Take ${n} player` });
+      await expect(page.getByText(`Deliver take ${n}`)).toBeVisible();
+      const video = player.locator('video');
+      await expect(video).toHaveAttribute('src', `oide-video://${agent.id}/take-${n}.mp4`);
+      await video.scrollIntoViewIfNeeded();
+      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+      await expect(player).toContainText(n === 1 ? 'First cut' : 'Shorter intro');
+      await expect(player.getByRole('button', { name: `Show take ${n} in folder` })).toBeVisible();
+    }
+    await page.screenshot({ path: join(shots, 'artifact-video-export-focus-players.png') });
+    // Open large: the same take in a dialog, loading too.
+    await page.getByRole('button', { name: 'Open take 2 large' }).click();
+    const large = page.getByRole('dialog', { name: 'Take 2' });
+    await expect.poll(() => large.locator('video').evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await expect(large).toHaveCount(0);
+    await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents', exact: true }).click();
+    // The tile's Play opens the same player.
+    await tile.getByRole('button', { name: 'Play take 2' }).click();
+    const fromWall = page.getByRole('dialog', { name: 'Take 2' });
+    await expect.poll(() => fromWall.locator('video').evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await expect(fromWall).toHaveCount(0);
+
     // Archive (asked first, naming the folder): off the Wall, both takes still on disk, take 1 untouched.
     await tile.getByRole('button', { name: `Archive ${title}` }).click();
     const ask = page.getByRole('dialog', { name: `Archive ${title}?` });

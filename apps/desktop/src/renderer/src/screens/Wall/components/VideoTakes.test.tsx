@@ -13,6 +13,7 @@ const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown>
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
 
 const NOW = Date.now();
+const AGENT = 'agt-0f6d3c1e-1111-4222-8333-444455556666';
 
 function state(over: Partial<VideoExportState> = {}): VideoExportState {
   return {
@@ -37,7 +38,7 @@ afterEach(cleanup);
 
 describe('VideoTakes', () => {
   it('with two takes: take 2 with its note and Show in folder, take 1 behind the disclosure', async () => {
-    render(<VideoTakes agent={{ videoExport: state() }} />);
+    render(<VideoTakes agent={{ id: AGENT, videoExport: state() }} />);
     const takes = screen.getByRole('region', { name: 'Video takes' });
     expect(within(takes).getByTestId('video-latest-take').textContent).toBe('Take 2 · 2 min ago · Tighter intro');
     expect(within(takes).getByText('30 s · 16:9 · Heart voice')).toBeTruthy();
@@ -58,8 +59,38 @@ describe('VideoTakes', () => {
     expect(invoke).toHaveBeenLastCalledWith('artifacts.revealExport', { path: '/videos/Site video/take-1' });
   });
 
+  it('Play opens the take large in a dialog with its <video>, for the latest take and an earlier one', () => {
+    window.oide = { invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' };
+    try {
+      render(<VideoTakes agent={{ id: AGENT, videoExport: state() }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Play take 2' }));
+      let dialog = screen.getByRole('dialog', { name: 'Take 2' });
+      let video = within(dialog).getByLabelText('Take 2') as HTMLVideoElement;
+      expect(video.tagName).toBe('VIDEO');
+      expect(video.getAttribute('src')).toBe(`oide-video://${AGENT}/take-2.mp4`);
+      expect(within(dialog).getByText('Take 2 · 2 min ago · Tighter intro')).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: /close/i }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      fireEvent.click(screen.getByText('1 earlier take'));
+      fireEvent.click(screen.getByRole('button', { name: 'Play take 1', hidden: true }));
+      dialog = screen.getByRole('dialog', { name: 'Take 1' });
+      video = within(dialog).getByLabelText('Take 1') as HTMLVideoElement;
+      expect(video.getAttribute('src')).toBe(`oide-video://${AGENT}/take-1.mp4`);
+    } finally {
+      delete window.oide;
+    }
+  });
+
+  it('Play without the oide-video scheme (web mode, no bridge) says where the take was saved', () => {
+    render(<VideoTakes agent={{ id: AGENT, videoExport: state() }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Play take 2' }));
+    const dialog = screen.getByRole('dialog', { name: 'Take 2' });
+    expect(within(dialog).getByRole('note').textContent).toBe('This take is no longer in /videos/Site video.');
+  });
+
   it("links the design's title to the design", () => {
-    render(<VideoTakes agent={{ videoExport: state() }} />);
+    render(<VideoTakes agent={{ id: AGENT, videoExport: state() }} />);
     const link = screen.getByRole('link', { name: 'Open design Site' });
     expect(link.textContent).toBe('Site');
     fireEvent.click(link);
@@ -67,26 +98,26 @@ describe('VideoTakes', () => {
   });
 
   it('with lastFailure after the latest take: shows the reason in the error colour', () => {
-    render(<VideoTakes agent={{ videoExport: state({ lastFailure: { reason: 'The voice helper failed: kokoro-js is not installed.', at: NOW - 1_000 } }) }} />);
+    render(<VideoTakes agent={{ id: AGENT, videoExport: state({ lastFailure: { reason: 'The voice helper failed: kokoro-js is not installed.', at: NOW - 1_000 } }) }} />);
     const note = screen.getByRole('note', { name: 'Last attempt failed' });
     expect(note.textContent).toBe('The voice helper failed: kokoro-js is not installed.');
     expect(note.className).toContain('text-bad');
   });
 
   it('with a failure and no take yet: the reason and "No take yet"', () => {
-    render(<VideoTakes agent={{ videoExport: state({ takes: [], lastFailure: { reason: 'Remotion could not find Chrome.', at: NOW } }) }} />);
+    render(<VideoTakes agent={{ id: AGENT, videoExport: state({ takes: [], lastFailure: { reason: 'Remotion could not find Chrome.', at: NOW } }) }} />);
     expect(screen.getByText('No take yet.')).toBeTruthy();
     expect(screen.getByRole('note', { name: 'Last attempt failed' }).textContent).toBe('Remotion could not find Chrome.');
     expect(screen.queryByText(/earlier take/)).toBeNull();
   });
 
   it('a failure before a later good take is not shown', () => {
-    render(<VideoTakes agent={{ videoExport: state({ lastFailure: { reason: 'Old failure', at: NOW - 1_800_000 } }) }} />);
+    render(<VideoTakes agent={{ id: AGENT, videoExport: state({ lastFailure: { reason: 'Old failure', at: NOW - 1_800_000 } }) }} />);
     expect(screen.queryByText('Old failure')).toBeNull();
   });
 
   it('renders nothing without a video export state', () => {
-    const { container } = render(<VideoTakes agent={{}} />);
+    const { container } = render(<VideoTakes agent={{ id: AGENT }} />);
     expect(container.textContent).toBe('');
   });
 });
