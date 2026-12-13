@@ -10,7 +10,7 @@
  * - Every row carries `v`, the seq of the newest event that changed it, so memoized row
  *   components re-render only when their own content changed.
  */
-import type { AgentEvent, CheckResult, MessageAttachment } from '@oide/protocol';
+import { CLI_IMAGE_NOTE, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
 
 export interface ToolCall {
   id: string;
@@ -106,6 +106,20 @@ const CAPTURE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__capture_page', '
 export function captureShotId(call: Pick<ToolCall, 'name' | 'result'>): string | undefined {
   if (!CAPTURE_TOOLS.has(call.name) || !call.result || call.result.isError) return undefined;
   return /"id"\s*:\s*"(ev-[a-f0-9]{24})"/.exec(call.result.content)?.[1];
+}
+
+/** Claude Code's Read and Antigravity's read_file (ADR 0030). */
+const READ_TOOLS: ReadonlySet<string> = new Set(['Read', 'read_file']);
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+/**
+ * The image path of a finished, successful Read / read_file call of a PNG, JPEG, GIF or WebP file:
+ * Focus shows that image under the line (`agents.readImage`). Undefined for any other call.
+ */
+export function readImagePath(call: Pick<ToolCall, 'name' | 'input' | 'result'>): string | undefined {
+  if (!READ_TOOLS.has(call.name) || !call.result || call.result.isError) return undefined;
+  const path = toolPath(call.input);
+  return path && IMAGE_FILE.test(path) ? path : undefined;
 }
 
 /** Canvas-style label for a tool call: "Read src/x.ts", "Bash npm test", "Edit …". */
@@ -321,7 +335,10 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
     rows.push(row);
   };
 
+  let prev: AgentEvent | undefined;
   for (const e of events) {
+    const before = prev;
+    prev = e;
     if (e.type === 'tool-result') {
       const sub = subRows.get(e.toolUseId);
       if (sub) {
@@ -370,6 +387,8 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
     const base = { key: `e:${e.seq}`, seq: e.seq, v: e.seq };
     switch (e.type) {
       case 'user-text': {
+        // Stored before the parser dropped it: the CLI's image note right after a tool result.
+        if (before?.type === 'tool-result' && !e.origin && CLI_IMAGE_NOTE.test(e.text.trim())) break;
         const c = classifyUserText(e.text);
         if (c === 'hide') break;
         if (e.origin === 'oide' && e.notice) push({ ...base, kind: 'oide-notice', line: e.notice, text: e.text });

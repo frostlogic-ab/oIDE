@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentEventDraft, TokenUsage } from '@oide/protocol';
+import { CLI_IMAGE_NOTE, type AgentEventDraft, type TokenUsage } from '@oide/protocol';
 
 /**
  * stream-json line parser. Raw shapes were verified against Claude Code CLI 2.1.325
@@ -72,13 +72,6 @@ const RawUser = z.looseObject({
   message: z.looseObject({ content: z.union([z.string(), z.array(z.unknown())]) }),
 });
 
-/**
- * The note the CLI adds after a Read of an image it resized: `[Image: original 2600x1839, displayed at
- * 2296x1624. Multiply coordinates by 1.13 to map to original image.]`. CLI 2.1.333 sends it as its own
- * `user` message flagged `isSynthetic` (tools/fake-claude/fixtures/real-read-image.jsonl); older
- * CLIs put it next to the `tool_result`. It is the CLI talking to the model, never the person.
- */
-export const CLI_IMAGE_NOTE = /^\[Image: (original|source)[^\]]*\]$/;
 
 const RawResult = z.looseObject({
   type: z.literal('result'),
@@ -451,7 +444,8 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
         }
         const t = TextBlock.safeParse(block);
         if (!t.success) continue;
-        // The CLI's own image note is not the person's message: never a user row.
+        // The CLI's own image note (CLI 2.1.333: its own isSynthetic message; older CLIs: next to the
+        // tool_result) is not the person's message: never a user row.
         if ((m.isSynthetic || hasToolResult) && CLI_IMAGE_NOTE.test(t.data.text.trim())) continue;
         events.push({ type: 'user-text', text: t.data.text, ...base });
       }

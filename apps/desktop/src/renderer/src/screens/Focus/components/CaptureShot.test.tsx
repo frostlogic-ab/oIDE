@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
 
@@ -54,5 +54,62 @@ describe('screenshots in the transcript (ADR 0041)', () => {
     ]);
     expect(invoke).not.toHaveBeenCalled();
     expect(screen.queryByRole('img')).toBeNull();
+  });
+});
+
+describe('images an agent read (Read / read_file)', () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  it('shows the image under a finished Read of assets/screens/home.png, from main; a click opens it large', async () => {
+    invoke.mockResolvedValue({ mediaType: 'image/png', dataBase64: PNG, width: 1, height: 1 });
+    renderTools([
+      { type: 'tool-use', toolUseId: 't1', name: 'Read', input: { file_path: 'assets/screens/home.png' } },
+      { type: 'tool-result', toolUseId: 't1', isError: false, content: '[image]' },
+    ]);
+    expect(screen.getByText('Read assets/screens/home.png')).toBeTruthy();
+    const img = (await screen.findByRole('img', { name: 'assets/screens/home.png' })) as HTMLImageElement;
+    expect(img.src).toBe(`data:image/png;base64,${PNG}`);
+    expect(invoke).toHaveBeenCalledWith('agents.readImage', { agentId: 'agt-1', toolUseId: 't1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open image: assets/screens/home.png' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('img', { name: 'assets/screens/home.png' })).toBeTruthy();
+  });
+
+  it('asks nothing for a Read of src/a.ts, a Read still running or a failed one; says so when the image is gone', async () => {
+    renderTools([
+      { type: 'tool-use', toolUseId: 't1', name: 'Read', input: { file_path: 'src/a.ts' } },
+      { type: 'tool-result', toolUseId: 't1', isError: false, content: 'export const a = 1;' },
+      { type: 'tool-use', toolUseId: 't2', name: 'Bash', input: { command: 'ls' } },
+      { type: 'tool-use', toolUseId: 't3', name: 'Read', input: { file_path: 'b.png' } },
+      { type: 'tool-use', toolUseId: 't4', name: 'Bash', input: { command: 'ls' } },
+      { type: 'tool-use', toolUseId: 't5', name: 'Read', input: { file_path: 'c.png' } },
+      { type: 'tool-result', toolUseId: 't5', isError: true, content: 'File does not exist.' },
+    ]);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img')).toBeNull();
+    cleanup();
+    invoke.mockRejectedValue(new Error('This image is no longer available.'));
+    renderTools([
+      { type: 'tool-use', toolUseId: 't1', name: 'Read', input: { file_path: 'home.png' } },
+      { type: 'tool-result', toolUseId: 't1', isError: false, content: '[image]' },
+    ]);
+    expect(await screen.findByText('This image is no longer available.')).toBeTruthy();
+  });
+
+  it('merged "Read 3 files": a strip of thumbnails for the two images only', async () => {
+    invoke.mockResolvedValue({ mediaType: 'image/png', dataBase64: PNG });
+    renderTools([
+      { type: 'tool-use', toolUseId: 't1', name: 'Read', input: { file_path: 'shots/a.png' } },
+      { type: 'tool-use', toolUseId: 't2', name: 'Read', input: { file_path: 'README.md' } },
+      { type: 'tool-use', toolUseId: 't3', name: 'Read', input: { file_path: 'shots/b.jpg' } },
+      { type: 'tool-result', toolUseId: 't1', isError: false, content: '[image]' },
+      { type: 'tool-result', toolUseId: 't2', isError: false, content: '# Hi' },
+      { type: 'tool-result', toolUseId: 't3', isError: false, content: '[image]' },
+    ]);
+    expect(screen.getByText('Read 3 files')).toBeTruthy();
+    const strip = screen.getByLabelText('Images read');
+    expect(await within(strip).findByRole('img', { name: 'shots/a.png' })).toBeTruthy();
+    expect(await within(strip).findByRole('img', { name: 'shots/b.jpg' })).toBeTruthy();
+    expect(invoke.mock.calls.map((c) => (c[1] as { toolUseId: string }).toolUseId).sort()).toEqual(['t1', 't3']);
   });
 });

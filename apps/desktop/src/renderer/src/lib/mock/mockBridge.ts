@@ -32,7 +32,7 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
+import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
 
@@ -63,7 +63,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       prFixHeld: { pr: 12, headSha, base: 'main', reason: 'budget', since: Date.now() },
     });
   }
-  const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents }).map(([k, v]) => [k, [...v]]));
+  const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents, ...seedVideoEvents(typeof location !== 'undefined' ? location.search : '') }).map(([k, v]) => [k, [...v]]));
   // Wall › Archived: a few finished agents (dev:web), newest first.
   const archived = new Map<string, AgentSummary>([...seedArchived(fx.agents), ...seedArtifactConversations()].map((a) => [a.id, a]));
   let scope: Scope = 'all';
@@ -519,6 +519,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
         emit('agents.summary', a);
       },
       getAgent: (id) => agents.get(id),
+      getEvents: (id) => events.get(id) ?? [],
       endAgent: (id) => {
         const a = agents.get(id);
         if (!a) return;
