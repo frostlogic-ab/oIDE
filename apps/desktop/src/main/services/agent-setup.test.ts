@@ -114,4 +114,16 @@ describe('runAgentSetup (what prepares a new agent worktree)', () => {
     expect(r.ok).toBe(true);
     expect(h.lines.map((l) => l.trim())).toEqual(['setup=1']);
   });
+
+  it('an agent removed or archived while its setup runs: the signal ends the command (a real shell), not ok', async () => {
+    const long = process.platform === 'win32' ? 'ping -n 60 127.0.0.1 > nul' : 'sleep 60';
+    const h = harness({ setup: long });
+    const deps: AgentSetupDeps = { ...h.deps, run: (dir, command, o) => runShellCommand(dir, command, { timeoutMs: o.timeoutMs, env: o.env, onOutput: o.onOutput, ...(o.signal ? { signal: o.signal } : {}) }) };
+    const ac = new AbortController();
+    const t0 = Date.now();
+    const r = runAgentSetup(deps, { ...h.input(), signal: ac.signal });
+    setTimeout(() => ac.abort(), 300);
+    expect((await r).ok).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(20_000);
+  }, 30_000);
 });

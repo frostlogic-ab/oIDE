@@ -87,6 +87,11 @@ const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-
 /** Peer notes held for one idle agent (sendOrHold); the oldest goes first when more arrive. */
 const RIDERS_MAX = 10;
 const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
+/**
+ * Remove / Archive: how long they wait for a launch in progress to unwind (its setup ended, a process that was
+ * starting disposed) before they delete the worktree anyway (it then goes to the background cleanup queue).
+ */
+const LAUNCH_UNWIND_MS = 15_000;
 /** The note that the project's checks list changed (`ChecksNoticeMessage`). */
 const isChecksNotice = (m: UserMessage): boolean => m.kind === 'oide-notice' && m.notice === 'checks';
 
@@ -130,6 +135,10 @@ interface AgentRecord {
   launchToken: number;
   /** Its new worktree's `.oide/setup` has not succeeded yet (it failed or was cancelled): the next launch runs it. */
   setupPending?: boolean;
+  /** The launch in progress: Remove / Archive abort its setup and wait until it has settled. */
+  launchRun?: { abort: AbortController; settled: Promise<void> };
+  /** Being removed or archived: no launch may start or go on (it would work in a folder about to be deleted). */
+  leaving?: boolean;
   /** True once a CLI session exists for this agent (later launches use --resume). */
   started: boolean;
   sessionId: string;
@@ -481,7 +490,7 @@ export class Supervisor {
    * (a new record or none under its id) or the app quit. It must not go on to spawn a process.
    */
   private launchAbandoned(rec: AgentRecord, token: number): boolean {
-    return this.closed || this.agents.get(rec.id) !== rec || rec.launchToken !== token || rec.reducer.summary.status === 'stopped';
+    return this.closed || rec.leaving === true || this.agents.get(rec.id) !== rec || rec.launchToken !== token || rec.reducer.summary.status === 'stopped';
   }
 
   /** An abandoned launch re-registered an agent that archive / remove already unregistered: undo that. */
@@ -512,7 +521,13 @@ export class Supervisor {
   private async launch(rec: AgentRecord, resume: boolean): Promise<void> {
     rec.launching = true;
     const token = ++rec.launchToken;
+    const abort = new AbortController();
+    let settle!: () => void;
+    const run = { abort, settled: new Promise<void>((r) => (settle = r)) };
+    rec.launchRun = run;
     try {
+      // Removed or archived while it waited for this turn: nothing starts.
+      if (rec.leaving) return;
       // A process that is no longer alive but still exiting (an ACP session that could not start): let its
       // exit land first, so it cannot overwrite this launch's status or deny this launch's prompts.
       const old = rec.handle;
@@ -543,6 +558,7 @@ export class Supervisor {
               if (rec.launchToken === token) this.emitDraft(rec, { type: 'status', status: 'starting', detail: `Setup: ${label ?? 'running .oide/setup'}` });
             },
             onOutput: (line) => this.emitDraft(rec, { type: 'stderr', text: `[setup] ${line}` }),
+            signal: abort.signal,
           });
           let setup = await runSetup(rec.worktree.path);
           // It failed on what an earlier agent left in a reused worktree, perhaps: once more in a fresh one.
@@ -558,7 +574,7 @@ export class Supervisor {
             if (this.launchAbandoned(rec, token)) {
               // Cancelled meanwhile: recorded in the transcript without touching the status (a `spawn`
               // error would mark a resumed agent errored). The next launch runs setup again.
-              this.emitDraft(rec, { type: 'stderr', text: `[oide] ${message}` });
+              this.emitDraft(rec, { type: 'stderr', text: `[oide] ${abort.signal.aborted ? 'Setup stopped: the agent was removed or archived.' : message}` });
               return;
             }
             this.emitDraft(rec, { type: 'error', message, code: 'spawn' });
@@ -722,9 +738,29 @@ export class Supervisor {
         this.emitDraft(rec, { type: 'status', status: 'error' });
       }
     } finally {
+      if (rec.launchRun === run) delete rec.launchRun;
+      settle();
       rec.launching = false;
       void this.pump();
     }
+  }
+
+  /**
+   * Remove / Archive: the launch in progress stops (its `.oide/setup` process tree is ended, a CLI that was
+   * starting is disposed). With `beforeDelete` they wait for it to unwind, bounded, before deleting the worktree:
+   * on Windows a process working in the folder keeps it from being deleted, and it stayed behind.
+   */
+  private async endLaunch(rec: AgentRecord, beforeDelete: boolean): Promise<void> {
+    rec.leaving = true;
+    rec.launchToken++;
+    const run = rec.launchRun;
+    if (!run) return;
+    run.abort.abort();
+    if (!beforeDelete) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = await Promise.race([run.settled.then(() => false), new Promise<boolean>((r) => (timer = setTimeout(() => r(true), LAUNCH_UNWIND_MS)))]);
+    clearTimeout(timer);
+    if (timedOut) this.deps.log?.('a launch in progress did not unwind in time; its worktree is deleted anyway');
   }
 
   private async consume(rec: AgentRecord, handle: AgentHandle): Promise<void> {
@@ -1547,13 +1583,19 @@ export class Supervisor {
   async remove(agentId: string, opts: { deleteWorktree?: boolean } = {}): Promise<void> {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
-    // A launch in progress (worktree, .oide/setup) stops at its next step: no process may start in the
+    // A launch in progress (worktree, .oide/setup, a CLI starting) ends first: no process may work in the
     // folder deleted below, which held it open on Windows and left it behind.
-    rec.launchToken++;
+    await this.endLaunch(rec, opts.deleteWorktree === true);
     await this.killProcess(rec);
     await this.deps.broker.unregisterAgent(agentId).catch((err) => this.deps.log?.('unregister failed', err));
     if (opts.deleteWorktree && rec.worktree && this.deps.worktrees.remove) {
-      await this.deps.worktrees.remove({ agentId, path: rec.worktree.path, projectId: rec.spec.projectId, ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}) });
+      try {
+        await this.deps.worktrees.remove({ agentId, path: rec.worktree.path, projectId: rec.spec.projectId, ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}) });
+      } catch (err) {
+        // Not removed after all: it stays, and Resume may launch it again.
+        rec.leaving = false;
+        throw err;
+      }
     }
     this.agents.delete(agentId);
     await this.deps.sink.removeAgent?.(agentId);
@@ -1573,6 +1615,8 @@ export class Supervisor {
     for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent was archived' });
     const status = rec.reducer.summary.status;
     if (ACTIVE.has(status) || status === 'queued' || status === 'paused') this.emitDraft(rec, { type: 'status', status: 'stopped' });
+    // As remove(): a launch in progress ends before the worktree is deleted.
+    await this.endLaunch(rec, opts.deleteWorktree === true);
     await this.killProcess(rec);
     await this.deps.broker.unregisterAgent(agentId).catch((err) => this.deps.log?.('unregister failed', err));
     let worktreeRemoved = false;

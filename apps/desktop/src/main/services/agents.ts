@@ -372,7 +372,7 @@ export class AgentsService {
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
       },
       // .oide/setup, else the lockfile install (agent-setup.ts); trusted projects and new worktrees only.
-      runSetup: async ({ agentId, path, spec, onStart, onOutput }) => {
+      runSetup: async ({ agentId, path, spec, onStart, onOutput, signal }) => {
         const deps: AgentSetupDeps = {
           project: (id) => o.projects.get(id),
           effective: (projectPath) => o.settings.forProject(projectPath, { trusted: true }),
@@ -383,11 +383,16 @@ export class AgentsService {
         const note = isBuilder(spec) ? o.pool : undefined;
         note?.noteSetup(agentId, 'running');
         const reused = this.reused.has(agentId);
-        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(reused ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}) }).catch((err: unknown) => {
+        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(reused ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}), ...(signal ? { signal } : {}) }).catch((err: unknown) => {
           // A fresh worktree may still do (the folder was not fit to run in).
           if (!reused) throw err;
           return { ok: false, output: err instanceof Error ? err.message : String(err) };
         });
+        // Ended because the agent was removed or archived: not a setup that failed (no timing, no fresh worktree).
+        if (signal?.aborted) {
+          note?.noteSetup(agentId, 'failed');
+          return { ok: false, ...(r.output ? { output: r.output } : {}) };
+        }
         // Each setup that ran is timed (setup-times.ts): the project's typical setup, Usage › Flow and `agent_setup`.
         if (r.ran) {
           const telemetry = o.ctx.telemetry?.service;

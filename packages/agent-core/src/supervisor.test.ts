@@ -5,7 +5,7 @@ import { OideMcpServer } from '@oide/mcp-server';
 import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
-import { ClaudeCliDriver, type DriverStartOptions } from './driver.js';
+import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
 import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { ownArtifactWrite, Supervisor } from './supervisor.js';
@@ -26,7 +26,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; onLaunch?: (launch: DriverStartOptions['launch']) => void }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
@@ -61,7 +61,18 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCr
   };
   // The real Claude Code driver (on fake-claude), seen by the test: the exact launch plan of each start.
   const real = new ClaudeCliDriver();
-  const driver = opts.onLaunch ? { start: (s: Parameters<ClaudeCliDriver['start']>[0], o?: DriverStartOptions) => (o && opts.onLaunch!(o.launch), real.start(s, o)) } : undefined;
+  // afterStart: the process runs, but start() has not returned yet (a CLI still starting up).
+  const driver =
+    opts.onLaunch || opts.afterStart
+      ? {
+          start: async (s: Parameters<ClaudeCliDriver['start']>[0], o?: DriverStartOptions) => {
+            if (o) opts.onLaunch?.(o.launch);
+            const handle = await real.start(s, o);
+            await opts.afterStart?.(handle);
+            return handle;
+          },
+        }
+      : undefined;
   const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp, ...(opts.attachments ? { attachments: opts.attachments } : {}), ...(driver ? { driver } : {}) });
   cleanups.push(async () => {
     await sup.shutdown();
@@ -533,36 +544,100 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   });
 
   it('Remove with its worktree while .oide/setup runs: no process starts in the folder being deleted', async () => {
-    let releaseSetup: () => void = () => {};
-    let releaseRemove: () => void = () => {};
     let setups = 0;
     let removing = 0;
+    let setupEnded = false;
     const h = await harness({
       extraFlags: '--fake-scenario permission',
-      runSetup: async ({ onStart }) => {
+      // A setup that still ends well after the kill (it was nearly done): the CLI must not start all the same.
+      runSetup: async ({ onStart, signal }) => {
         setups++;
         onStart?.();
-        await new Promise<void>((r) => (releaseSetup = r));
+        await new Promise<void>((r) => signal?.addEventListener('abort', () => r(), { once: true }));
+        setupEnded = true;
         return { ok: true };
       },
-      // The setup ends while the folder is still being deleted (Windows retries a held folder for seconds).
       removeWorktree: async () => {
         removing++;
-        releaseSetup();
-        await new Promise<void>((r) => (releaseRemove = r));
+        expect(setupEnded).toBe(true);
+        await new Promise((r) => setTimeout(r, 300));
         return true;
       },
     });
     const [a] = await h.sup.spawn(spec());
     await waitFor(() => setups === 1, 5000, 'setup running');
-    const removed = h.sup.remove(a!.id, { deleteWorktree: true });
-    await waitFor(() => removing === 1, 5000, 'worktree being deleted');
-    await new Promise((r) => setTimeout(r, 500));
-    const sent = h.events.some((e) => e.agentId === a!.id && (e.type === 'user-text' || e.type === 'init'));
-    releaseRemove();
-    await removed;
-    expect(sent).toBe(false);
+    await h.sup.remove(a!.id, { deleteWorktree: true });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(removing).toBe(1);
+    expect(h.events.some((e) => e.agentId === a!.id && (e.type === 'user-text' || e.type === 'init'))).toBe(false);
     expect(h.sup.get(a!.id)).toBeUndefined();
+  });
+
+  it('Remove and Archive while .oide/setup runs: the setup is stopped before the worktree is deleted', async () => {
+    for (const how of ['remove', 'archive'] as const) {
+      let setups = 0;
+      let signal: AbortSignal | undefined;
+      let setupRunningAtRemoval: boolean | undefined;
+      let setupRunning = false;
+      const h = await harness({
+        extraFlags: '--fake-scenario permission',
+        runSetup: async ({ onStart, signal: s }) => {
+          setups++;
+          signal = s;
+          setupRunning = true;
+          onStart?.();
+          // A long setup (an install): it ends only when it is killed.
+          await new Promise<void>((r) => s?.addEventListener('abort', () => r(), { once: true }));
+          setupRunning = false;
+          return { ok: false, output: 'killed' };
+        },
+        removeWorktree: async () => {
+          setupRunningAtRemoval = setupRunning;
+          return true;
+        },
+      });
+      const [a] = await h.sup.spawn(spec());
+      await waitFor(() => setups === 1, 5000, 'setup running');
+      if (how === 'remove') await h.sup.remove(a!.id, { deleteWorktree: true });
+      else {
+        const s = await h.sup.archive(a!.id, { reason: 'archived-by-user', deleteWorktree: true });
+        expect(s.status).toBe('stopped');
+        expect(s.error).toBeUndefined();
+      }
+      expect(signal?.aborted, how).toBe(true);
+      expect(setupRunningAtRemoval, how).toBe(false);
+      expect(h.events.some((e) => e.agentId === a!.id && e.type === 'error'), how).toBe(false);
+    }
+  });
+
+  it('Archive with its worktree while the CLI is starting: the process is ended before the worktree is deleted', async () => {
+    let started: AgentHandle | undefined;
+    let release: () => void = () => {};
+    let removing = 0;
+    let aliveAtRemoval: boolean | undefined;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      afterStart: async (handle) => {
+        started = handle;
+        await new Promise<void>((r) => (release = r));
+      },
+      removeWorktree: async () => {
+        removing++;
+        aliveAtRemoval = started?.alive;
+        return true;
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => started !== undefined, 5000, 'CLI starting');
+    const archived = h.sup.archive(a!.id, { reason: 'archived-by-user', deleteWorktree: true });
+    await new Promise((r) => setTimeout(r, 300));
+    // Still starting: the folder is not deleted under it.
+    expect(removing).toBe(0);
+    release();
+    const s = await archived;
+    expect(removing).toBe(1);
+    expect(aliveAtRemoval).toBe(false);
+    expect(s.archived?.worktreeRemoved).toBe(true);
   });
 
   it('Stop then Resume while .oide/setup runs: one process, not two', async () => {
