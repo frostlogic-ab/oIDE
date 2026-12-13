@@ -26,7 +26,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; onLaunch?: (launch: DriverStartOptions['launch']) => void }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; onLaunch?: (launch: DriverStartOptions['launch']) => void }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
@@ -42,6 +42,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCr
       return { path, branch: `oide/${slug}`, baseRef: 'main' };
     },
     ...(opts.runSetup ? { runSetup: opts.runSetup } : {}),
+    ...(opts.removeWorktree ? { remove: opts.removeWorktree } : {}),
   };
   const sink: EventSink = {
     append: (e, r) => {
@@ -529,6 +530,39 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(sent(a!.id)).toBe(false);
     expect(sent(b!.id)).toBe(false);
     expect(h.sup.get(b!.id)).toBeUndefined();
+  });
+
+  it('Remove with its worktree while .oide/setup runs: no process starts in the folder being deleted', async () => {
+    let releaseSetup: () => void = () => {};
+    let releaseRemove: () => void = () => {};
+    let setups = 0;
+    let removing = 0;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async ({ onStart }) => {
+        setups++;
+        onStart?.();
+        await new Promise<void>((r) => (releaseSetup = r));
+        return { ok: true };
+      },
+      // The setup ends while the folder is still being deleted (Windows retries a held folder for seconds).
+      removeWorktree: async () => {
+        removing++;
+        releaseSetup();
+        await new Promise<void>((r) => (releaseRemove = r));
+        return true;
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => setups === 1, 5000, 'setup running');
+    const removed = h.sup.remove(a!.id, { deleteWorktree: true });
+    await waitFor(() => removing === 1, 5000, 'worktree being deleted');
+    await new Promise((r) => setTimeout(r, 500));
+    const sent = h.events.some((e) => e.agentId === a!.id && (e.type === 'user-text' || e.type === 'init'));
+    releaseRemove();
+    await removed;
+    expect(sent).toBe(false);
+    expect(h.sup.get(a!.id)).toBeUndefined();
   });
 
   it('Stop then Resume while .oide/setup runs: one process, not two', async () => {

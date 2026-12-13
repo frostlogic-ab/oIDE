@@ -1547,6 +1547,9 @@ export class Supervisor {
   async remove(agentId: string, opts: { deleteWorktree?: boolean } = {}): Promise<void> {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
+    // A launch in progress (worktree, .oide/setup) stops at its next step: no process may start in the
+    // folder deleted below, which held it open on Windows and left it behind.
+    rec.launchToken++;
     await this.killProcess(rec);
     await this.deps.broker.unregisterAgent(agentId).catch((err) => this.deps.log?.('unregister failed', err));
     if (opts.deleteWorktree && rec.worktree && this.deps.worktrees.remove) {
