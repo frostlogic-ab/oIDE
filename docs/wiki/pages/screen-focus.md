@@ -22,8 +22,9 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `model/ui.ts` | Expanded/collapsed state (subagent cards, tool output, thinking, long diffs) outside the rows, so it survives virtualization |
 | `components/Transcript.tsx` | `@tanstack/react-virtual` list with measured rows; sticks to the bottom until the user scrolls up ("Jump to latest"); top reach loads the previous page and keeps position |
 | `components/rows.tsx` | Row components memoized on `key` + `v` (seq of the newest event that changed the row) + the stable shared context; `subEvents` and `now` (change every batch) come from `RowLiveContext`, read only by subagent cards. `toolDiff` is cached per input object |
-| `components/TakePlayer.tsx` | A video export agent's take (ADR 0052) under its `video_export_finish` call, labelled "Deliver take N" (`videoTakeOf` in `model/transcript.ts`: a finished, non-error result `{ "ok": true, "take": n }`; a failed attempt gets no player): `<video controls preload="metadata">` on `oide-video://<agentId>/take-<n>.mp4` (`takeVideoUrl`), sized to the take's aspect (at most 360 px high), the take line (number, time, note), **Open large** (`TakeDialog`, also opened by Play in `VideoTakes.tsx`) and **Show in folder**. A file that cannot load, or no scheme (web mode), reads "This take is no longer in *folder*."; starting a take pauses the one playing. The player loads with `crossOrigin="anonymous"` (once more without it if that load fails) and, for a live agent, has **Comment here**: see [Comment on a take](#comment-on-a-take). See [video export](video-export.md#playing-a-take-in-the-app-oide-video) |
-| `components/TakeComments.tsx`, `videoComments.ts`, `videoFrame.ts`, `model/videoComments.ts` | [Comments on a take](#comment-on-a-take) at its moments: the editor, timeline markers, list and Send to agent; the per-agent drafts (zustand); `grabFrame` (the frame on screen as a JPEG); `videoCommentsMessage` (the one message) |
+| `components/TakePlayer.tsx` | A video export agent's take (ADR 0052) under its `video_export_finish` call, labelled "Deliver take N" (`videoTakeOf` in `model/transcript.ts`: a finished, non-error result `{ "ok": true, "take": n }`; a failed attempt gets no player): `<video controls preload="metadata">` on `oide-video://<agentId>/take-<n>.mp4` (`takeVideoUrl`), sized to the take's aspect (at most 360 px high), the take line (number, time, note), **Open large** (`TakeDialog`, also opened by Play in `VideoTakes.tsx`) and **Show in folder**. A file that cannot load, or no scheme (web mode), reads "This take is no longer in *folder*."; starting a take pauses the one playing. The player loads with `crossOrigin="anonymous"` (once more without it if that load fails) and, for a live agent, has **Comment here**: see [Comment on a take](#comment-on-a-take). A take with scenes gets the scene strip and a **Scenes** toggle: see [Step through a take's scenes](#step-through-a-takes-scenes). See [video export](video-export.md#playing-a-take-in-the-app-oide-video) |
+| `components/TakeComments.tsx`, `videoComments.ts`, `videoFrame.ts`, `model/videoComments.ts` | [Comments on a take](#comment-on-a-take) at its moments: the editor, timeline markers, list and Send to agent; the per-agent drafts (zustand); `grabFrame` (the frame on screen as a JPEG); `videoCommentsMessage` (the one message), `sceneIndexAt` / `sceneStep` / `sceneRange` |
+| `components/TakeScenes.tsx` | [Step through a take's scenes](#step-through-a-takes-scenes): `SceneStrip` (chips, Previous / Next scene), `ScenesView` (a row per scene with its frame, copy, narration, screen and comment box), `useSceneFrames` (each scene's middle frame from a hidden second `<video>`) |
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openLink` (http/https; main confirms a site off the allow-list first, see [security](security.md#window-hardening)); a refused link shows a toast |
 | `components/AgentList.tsx` | Mini wall: needs permission first, then other needs-you, review, running; current agent shows its lead + subagent tree |
@@ -166,8 +167,37 @@ moments, so a reply says *where* in the video something is wrong (`components/Ta
   ways says it is no longer in its folder and hides Comment here.
 - The video export brief tells the agent how these come: numbered, each with a time and a frame of that take
   ([video export › The brief](video-export.md#the-brief-videoexportbrief)).
-- Telemetry: `artifact_video_comments_sent` (renderer; comment count bucket, `withFrames`), never the comments,
-  their times, the note or the take.
+- Telemetry: `artifact_video_comments_sent` (renderer; comment count bucket, `withFrames`, `withScenes`), never the
+  comments, their times, their scenes, the note or the take.
+
+## Step through a take's scenes
+
+A take that recorded valid scenes (`VideoExportTake.scenes`, its `video/scenes.json`:
+[video export › A take's scenes](video-export.md#a-takes-scenes)) can be gone through screen by screen instead of
+scrubbing (`components/TakeScenes.tsx`, wired in `TakePlayer`). Without scenes (an older take, or one whose
+`scenes.json` was invalid), or when the take cannot play, none of this shows and time comments work as before.
+
+- **Scene strip** under the player: one chip per scene with its title and `m:ss–m:ss` (`sceneRange`; tenths when not
+  whole), the scene playing highlighted (`aria-current`, accent border) as `timeupdate` / `seeked` move the take
+  (`sceneIndexAt`: a scene holds `[startSec, endSec)`, the last one its end too; none between scenes). A chip seeks to
+  the scene's start and pauses there. **Previous / Next scene** (chevrons) and `[` / `]` on the player or the strip
+  (not while typing, not with Ctrl/Cmd/Alt) step to the scene before or after (`sceneStep`: from inside scene i to
+  i∓1; from a gap, the nearest one that way); they are disabled at the ends. The strip scrolls itself (never the
+  transcript) to keep the current chip in view. An archived agent's take steps through its scenes too.
+- **Scenes** (toggle next to Comment here, `aria-pressed`): one row per scene with a frame from its middle (a click
+  seeks to the scene's start), title, range and id, "On screen", "Narration" and "Shows" (its `screen`), the scene's
+  comments, and **Comment on this scene** (a live agent only), which opens the editor in that row pinned at the
+  scene's start with the row's frame. The frames come from a second `<video>` of the take that is never in the page
+  (`useSceneFrames`: loaded once the view opens, seeked to each midpoint, drawn at most 640 px wide by `grabFrame`),
+  so the person's place in the player never moves; a frame that cannot be drawn is left out. Closing the view with
+  unsaved text in a row's editor keeps it open (the same rule as the other editors).
+- **Scene comments** go in the same `videoComments` store with `sceneId` set: every comment made inside a scene
+  carries it (Comment here or `C` while the take is in a scene, `atSec` the paused moment; a row in the Scenes view,
+  `atSec` the scene's start). The editor reads "At 0:06 · Sign in in one tap: …", the list row shows "Scene: *title*".
+- **The message** names the scene by its stable id, title and range, so the agent finds it in `video/scenes.json`:
+  `1. At 0:06 · Scene sign-in "Sign in in one tap" (0:04–0:09): The button is hard to read. [frame 1]`. A time
+  comment outside every scene reads as before (`2. At 0:21: …`). The video brief describes this line.
+- Dev: `?video=demo` gives take 2 five scenes (take 1 none), so the strip and the Scenes view show in `pnpm dev`.
 
 ## Decisions and deviations
 

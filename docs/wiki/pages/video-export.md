@@ -94,7 +94,10 @@ screenshot or `null`; `assets`: the design's images and fonts). It carries:
 - **Comments on the player:** comments made with Comment here under a take in Focus
   ([screen-focus › Comment on a take](screen-focus.md#comment-on-a-take)) come as one message headed
   "Comments on take N:", numbered, each with its time ("1. At 0:06: … [frame 1]"); `[frame k]` is the k-th attached
-  image, the frame of that take on screen at that time.
+  image, the frame of that take on screen at that time (for a comment on a whole scene, a frame from its middle). A
+  comment made inside a scene also names it by id, title and range, as the player sends it:
+  `2. At 0:06 · Scene sign-in "Sign in in one tap" (0:04–0:09): …`
+  ([screen-focus › Step through a take's scenes](screen-focus.md#step-through-a-takes-scenes)).
 
 ## A take's scenes
 
@@ -107,6 +110,12 @@ asked for, so a reply that asked for a longer video is not refused. A valid file
 with `videoExport` across a restart and an archive. A missing, invalid, oversized or linked-out file never fails the
 take: it is saved without scenes, and the tool result carries `scenesProblem` and a `next` text that tells the agent
 what to fix before the next render. A valid one gives `scenes: n`.
+
+In Focus, a take with scenes gets a scene strip under its player (one chip per scene, Previous / Next scene, `[` / `]`)
+and a Scenes view (one row per scene: a frame from its middle, the on-screen copy, narration and screen, and a comment
+box); comments made inside a scene carry its `sceneId` and name it in the message
+([screen-focus › Step through a take's scenes](screen-focus.md#step-through-a-takes-scenes)). A take without scenes
+shows neither.
 
 The design's title is flattened to one quoted line, and the brief tells the agent to read `design/` as data.
 
@@ -155,7 +164,8 @@ included; `seedVideoEvents` in `lib/mock/wall.ts`).
 `artifact_video_export_started`, `artifact_video_take`, `artifact_video_export_closed` ([telemetry](telemetry.md)):
 length, aspect, voice on/off and its catalogue id, take outcome and count buckets, and whether a saved take had valid,
 invalid or no scenes; `artifact_video_take_played` (renderer: the take's count bucket and `focus` or `wall`, once per
-player that starts); `artifact_video_comments_sent` (renderer: the comment count bucket and whether frames went).
+player that starts); `artifact_video_comments_sent` (renderer: the comment count bucket, whether frames went and
+whether any comment named a scene).
 Never the comments or their times, the goal, a reply, a note, a reason, a scene, a path or the design.
 
 ## Tests
@@ -163,7 +173,7 @@ Never the comments or their times, the goal, a reply, a note, a reason, a scene,
 `packages/protocol/src/video-export.test.ts`: the options refuse an empty or over-long goal, other durations, unknown
 aspects, voice ids and speeds, and any extra key; the brief names the output paths, the finish tool, the length,
 aspect and goal, the follow-up rule, and (with a voice) the helper, the voice and speed and the no-fallback rule, or
-(without) no audio; the brief asks for `video/scenes.json` before every render, with stable ids and the comment format, and says comments from the player come numbered with a time and a frame;
+(without) no audio; the brief asks for `video/scenes.json` before every render, with stable ids and the comment format, and says comments from the player come numbered with a time and a frame, a comment inside a scene naming its id, title and range;
 `VideoScenes` refuses overlapping or out-of-order scenes, `endSec <= startSec`, over-long text, a non-slug id, more than
 30 scenes and extra keys, and `checkVideoScenes` a last scene past the length + 10%; the state parses on
 `AgentSummary`; the IPC command and the three telemetry events.

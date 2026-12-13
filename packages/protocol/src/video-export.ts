@@ -446,7 +446,7 @@ export function videoExportBrief(input: VideoExportBriefInput): string {
     '',
     `The user's comments may name a take, a scene of its \`${P.scenes}\` and a moment, like this: "Take 2 · Scene \`sign-in\` (${videoTime(4)}–${videoTime(9)}) · at ${videoTime(6)}: the button is hard to read". Change what the comment names (that scene, around that moment, as it is in that take) and leave the other scenes as they are; keep the scene's id. A comment that only asks a question gets an answer, with no render.`,
     '',
-    `Comments made on the player in oIDE come as one message headed "Comments on take N:", numbered, each with its time in that take ("1. At ${videoTime(6)}: the logo is clipped [frame 1]"); "[frame k]" is the k-th attached image, the frame of that take on screen at that time. Look at the frame to see what the comment means.`,
+    `Comments made on the player in oIDE come as one message headed "Comments on take N:", numbered, each with its time in that take ("1. At ${videoTime(6)}: the logo is clipped [frame 1]"); "[frame k]" is the k-th attached image, the frame of that take on screen at that time (for a comment on a whole scene, a frame from its middle). Look at the frame to see what the comment means. A comment made inside a scene also names the scene by its id, title and range, as in that take's \`${P.scenes}\` (\`2. At ${videoTime(6)} · Scene sign-in "Sign in in one tap" (${videoTime(4)}–${videoTime(9)}): the button is hard to read\`); find the scene by its id.`,
   );
   return lines.join('\n');
 }

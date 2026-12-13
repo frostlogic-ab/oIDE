@@ -217,6 +217,15 @@ export function seedLiveArtifactConversations(search: string, now = Date.now()):
   ];
 }
 
+/** Take 2's scenes in `?video=demo`, as the agent writes `video/scenes.json`. */
+const DEMO_SCENES = [
+  { id: 'hook', title: 'Every agent, one window', startSec: 0, endSec: 4, onScreen: 'Headline "Every agent, one window" over the Wall', narration: 'Run every coding agent you have in one window.', screen: 'assets/screens/wall.png' },
+  { id: 'search', title: 'Find anything', startSec: 4, endSec: 10, onScreen: 'The docs search, typing "worktree"', narration: 'Find any page in a keystroke.', screen: 'docs/search.html' },
+  { id: 'sign-in', title: 'Sign in in one tap', startSec: 10, endSec: 15, onScreen: 'The sign-in page with one button: Sign in with Claude Code CLI', narration: 'Sign in with the CLI you already use.', screen: 'sign-in.html' },
+  { id: 'dark-mode', title: 'Dark by default', startSec: 15, endSec: 23, onScreen: 'The docs page switching to the dark theme', narration: 'Easy on the eyes, all day.', screen: 'docs/index.html' },
+  { id: 'closing', title: 'oIDE', startSec: 23, endSec: 30, onScreen: 'Logo and "oide.dev"', narration: 'oIDE. Get it at oide dot dev.', screen: 'assets/screens/logo.png' },
+];
+
 /**
  * `?video=demo` (dev screenshots of video export sessions on the Wall, ADR 0052): one session of the oIDE site design
  * with two takes, waiting for the user's reply, and one whose last attempt failed.
@@ -243,7 +252,8 @@ export function seedVideoSessions(search: string, now = Date.now()): AgentSummar
         folder: '/Users/you/Videos/oIDE site video',
         takes: [
           { n: 1, path: '/Users/you/Videos/oIDE site video/take-1', at: now - 30 * 60_000, note: 'First cut: hook, search, dark mode, closing' },
-          { n: 2, path: '/Users/you/Videos/oIDE site video/take-2', at: now - 2 * 60_000, note: 'Tighter intro, search scene first' },
+          // Take 2 recorded its scenes (video/scenes.json), so Focus shows the scene strip and the Scenes view; take 1 did not.
+          { n: 2, path: '/Users/you/Videos/oIDE site video/take-2', at: now - 2 * 60_000, note: 'Tighter intro, search scene first', scenes: DEMO_SCENES },
         ],
       },
     }),

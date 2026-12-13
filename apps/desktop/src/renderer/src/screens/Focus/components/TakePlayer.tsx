@@ -8,6 +8,9 @@
  * The player loads with `crossOrigin="anonymous"` (the scheme answers the app's origin with
  * `access-control-allow-origin`) so Comment here can draw its frame into a canvas (TakeComments.tsx). Should that
  * load fail, it loads once more without CORS: the take still plays, and its comments go without frames.
+ *
+ * A take with scenes (`take.scenes`, its valid `video/scenes.json`) gets the scene strip under the player and a
+ * Scenes toggle (TakeScenes.tsx); `[` / `]` on the player step to the previous / next scene. Without scenes, neither.
  */
 import { useRef, useState, type KeyboardEvent, type Ref, type SyntheticEvent } from 'react';
 import type { AgentSummary, VideoAspect, VideoExportState, VideoExportTake } from '@oide/protocol';
@@ -21,7 +24,9 @@ import { revealExport } from '../../Artifacts/exportDesign';
 import { timeAgo } from '../../SourceControl/model';
 import { useNow } from '../../Wall/actions';
 import { toast } from '../../../stores/ui';
+import { sceneIndexAt, sceneStep } from '../model/videoComments';
 import { COMMENT_EDITOR_ATTR, draftDirty, startComment, TakeComments, type CommentDraft } from './TakeComments';
+import { SceneStrip, ScenesView, useSceneFrames } from './TakeScenes';
 
 export type TakePlace = 'focus' | 'wall';
 
@@ -65,6 +70,7 @@ function TakeVideo({
   autoPlay,
   videoRef,
   onDuration,
+  onTime,
   onUnavailable,
 }: {
   agentId: string;
@@ -77,6 +83,8 @@ function TakeVideo({
   videoRef?: Ref<HTMLVideoElement>;
   /** The take's length in seconds, once the player knows it. */
   onDuration?: (sec: number) => void;
+  /** Where the take is now, in seconds: as it plays and after each seek. */
+  onTime?: (sec: number) => void;
   /** The take cannot load (its file is gone). */
   onUnavailable?: () => void;
 }) {
@@ -117,6 +125,8 @@ function TakeVideo({
         const d = e.currentTarget.duration;
         if (Number.isFinite(d) && d > 0) onDuration?.(d);
       }}
+      onTimeUpdate={onTime ? (e) => onTime(e.currentTarget.currentTime) : undefined}
+      onSeeked={onTime ? (e) => onTime(e.currentTarget.currentTime) : undefined}
       onError={() => {
         if (cors) return setCors(false);
         setFailed(true);
@@ -176,10 +186,18 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
   const [unavailable, setUnavailable] = useState(false);
   // Comments go to a live agent only (an archived one is read-only), and need a take that can play.
   const live = useAgent(agentId) !== undefined;
-  const canComment = live && !unavailable && takeVideoUrl(agentId, n) !== undefined;
+  const playable = !unavailable && takeVideoUrl(agentId, n) !== undefined;
+  const canComment = live && playable;
   // The summary may lag the transcript by an event: the call's own number still names the take.
   const take: VideoExportTake = video?.takes.find((t) => t.n === n) ?? { n, path: '', at: 0 };
   const known = take.path !== '';
+  // The take's scenes, when it recorded valid ones and can play (nothing to step through otherwise).
+  const scenes = playable && take.scenes?.length ? take.scenes : undefined;
+  // Where the take is (for the current scene): from `timeupdate` and `seeked`, and set at once when a scene is picked.
+  const [atSec, setAtSec] = useState(0);
+  const [showScenes, setShowScenes] = useState(false);
+  const frames = useSceneFrames(takeVideoUrl(agentId, n), n, scenes, showScenes);
+  const current = sceneIndexAt(scenes, atSec);
   const root = useRef<HTMLDivElement>(null);
   /** Open another editor, unless the open one has unsaved text: then it keeps focus and nothing is lost. */
   const mayOpen = (): boolean => {
@@ -193,20 +211,70 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
   };
   const commentHere = () => {
     if (!canComment || !mayOpen()) return;
-    setDraft(startComment(videoRef.current, n));
+    setDraft(startComment(videoRef.current, n, scenes));
   };
-  // `C` while the player has focus (not while typing in a field), as Comment here.
+  /** Scene `i`: seek to its start and pause there. */
+  const goScene = (i: number) => {
+    const s = scenes?.[i];
+    if (!s) return;
+    const v = videoRef.current;
+    if (v) {
+      if (!v.paused) v.pause();
+      v.currentTime = s.startSec;
+    }
+    setAtSec(s.startSec);
+  };
+  const position = (): number => {
+    const t = videoRef.current?.currentTime;
+    return t !== undefined && Number.isFinite(t) ? t : atSec;
+  };
+  const step = (dir: -1 | 1) => goScene(sceneStep(scenes, position(), dir));
+  // Closing the Scenes view closes a scene row's editor with it, unless it has unsaved text.
+  const toggleScenes = () => {
+    if (showScenes && draft?.kind === 'new' && draft.place === 'scenes') {
+      if (!mayOpen()) return;
+      setDraft(null);
+    }
+    setShowScenes((on) => !on);
+  };
+  // On the player or the strip (not while typing in a field): `C` as Comment here, `[` / `]` the previous / next scene.
   const onPlayerKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'c' && e.key !== 'C') return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const comment = canComment && (e.key === 'c' || e.key === 'C');
+    const scene = scenes !== undefined && (e.key === '[' || e.key === ']');
+    if (!comment && !scene) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || (comment && e.repeat)) return;
     if (e.target instanceof HTMLElement && e.target.closest('input, textarea, [contenteditable="true"]')) return;
     e.preventDefault();
-    commentHere();
+    if (comment) commentHere();
+    else step(e.key === '[' ? -1 : 1);
   };
   return (
     <div ref={root} className="px-3 py-2 border-t border-line bg-chrome flex flex-col gap-1.5 min-w-0" data-testid="take-player" aria-label={`Take ${n} player`} role="group">
-      <div onKeyDown={canComment ? onPlayerKey : undefined}>
-        <TakeVideo agentId={agentId} n={n} aspect={video?.options.aspect ?? DEFAULT_VIDEO_ASPECT} folder={takeFolder(video, known ? take : undefined)} where="focus" maxHeight={360} videoRef={videoRef} onDuration={setDuration} onUnavailable={() => setUnavailable(true)} />
+      <div onKeyDown={canComment || scenes ? onPlayerKey : undefined} className="flex flex-col gap-1.5 min-w-0">
+        <TakeVideo
+          agentId={agentId}
+          n={n}
+          aspect={video?.options.aspect ?? DEFAULT_VIDEO_ASPECT}
+          folder={takeFolder(video, known ? take : undefined)}
+          where="focus"
+          maxHeight={360}
+          videoRef={videoRef}
+          onDuration={setDuration}
+          {...(scenes ? { onTime: setAtSec } : {})}
+          onUnavailable={() => setUnavailable(true)}
+        />
+        {scenes && (
+          <SceneStrip
+            take={n}
+            scenes={scenes}
+            current={current}
+            canPrev={sceneStep(scenes, atSec, -1) >= 0}
+            canNext={sceneStep(scenes, atSec, 1) >= 0}
+            onGo={goScene}
+            onPrev={() => step(-1)}
+            onNext={() => step(1)}
+          />
+        )}
       </div>
       <div className="flex items-center gap-2 min-w-0 text-[12px]">
         <span className="text-ink-2 truncate flex-1 min-w-0" title={known ? takeLine(take, now) : `Take ${n}`}>
@@ -217,12 +285,20 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
             Comment here
           </Button>
         )}
+        {scenes && (
+          <Button size={28} variant="ghost" icon="layers" className="shrink-0" aria-label={`Scenes view of take ${n}`} aria-pressed={showScenes} title="One row per scene, with its copy, narration and a comment box" onClick={toggleScenes}>
+            Scenes
+          </Button>
+        )}
         <Button size={28} variant="ghost" icon="zoom-in" className="shrink-0" aria-label={`Open take ${n} large`} onClick={() => setLarge(true)}>
           Open large
         </Button>
         {known && <ShowInFolder take={take} />}
       </div>
-      {canComment && <TakeComments agentId={agentId} take={n} videoRef={videoRef} duration={duration} draft={draft} setDraft={setDraft} openDraft={openDraft} />}
+      {scenes && showScenes && (
+        <ScenesView agentId={agentId} take={n} scenes={scenes} frames={frames} current={current} canComment={canComment} draft={draft} setDraft={setDraft} openDraft={openDraft} onGo={goScene} />
+      )}
+      {canComment && <TakeComments agentId={agentId} take={n} videoRef={videoRef} duration={duration} scenes={scenes} draft={draft} setDraft={setDraft} openDraft={openDraft} />}
       {large && <TakeDialog agentId={agentId} video={video} take={take} where="focus" onClose={() => setLarge(false)} />}
     </div>
   );

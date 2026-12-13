@@ -97,8 +97,8 @@ export const ARTIFACT_EVENTS = {
   artifact_video_comments_sent: def({
     from: 'renderer',
     question:
-      'Do people comment on a take at its moments (Comment here under the player in Focus) and send the comments to the agent, how many at once, and do they send frames with them? Never the comments, their times, the note or the take.',
-    props: z.object({ comments: CountBucket, withFrames: z.boolean() }),
+      'Do people comment on a take at its moments (Comment here under the player in Focus) and send the comments to the agent, how many at once, do they send frames with them, and do they comment scene by scene (a comment naming a scene of video/scenes.json)? Never the comments, their times, the scenes, the note or the take.',
+    props: z.object({ comments: CountBucket, withFrames: z.boolean(), withScenes: z.boolean() }),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',
