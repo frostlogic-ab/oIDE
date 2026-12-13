@@ -1490,12 +1490,17 @@ export class OideMcpServer {
     if (!out.saved) {
       return text(JSON.stringify({ ok: false, recorded: true, next: 'oIDE told the user why. End your turn; when they reply, change the project and deliver a new take.' }));
     }
+    const scenes =
+      out.scenes !== undefined
+        ? `It has ${out.scenes} scene${out.scenes === 1 ? '' : 's'} from video/scenes.json; keep their ids for the scenes that stay.`
+        : `It has no scenes: ${out.scenesProblem ?? 'video/scenes.json was not usable.'} Fix video/scenes.json before the next render so the user can comment scene by scene.`;
     return text(
       JSON.stringify({
         ok: true,
         take: out.take,
         path: out.path,
-        next: `Take ${out.take} is saved. End your turn with one or two sentences on what it shows. When the user replies with changes, edit this project, render again and call ${VIDEO_EXPORT_FINISH_TOOL} for the next take.`,
+        ...(out.scenes !== undefined ? { scenes: out.scenes } : { scenesProblem: out.scenesProblem ?? 'video/scenes.json was not usable.' }),
+        next: `Take ${out.take} is saved. ${scenes} End your turn with one or two sentences on what it shows. When the user replies with changes, edit this project, render again and call ${VIDEO_EXPORT_FINISH_TOOL} for the next take.`,
       }),
     );
   }

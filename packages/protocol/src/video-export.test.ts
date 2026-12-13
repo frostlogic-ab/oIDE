@@ -10,8 +10,13 @@ import {
   VideoExportFinish,
   VideoExportOptions,
   VideoExportState,
+  VIDEO_SCENE_LIMITS,
+  VideoScene,
+  VideoScenes,
+  checkVideoScenes,
   videoExportBrief,
   videoFrameSize,
+  videoTime,
   type VideoExportBriefInput,
   type VideoExportOptionsInput,
 } from './video-export.js';
@@ -162,6 +167,90 @@ describe('VideoExportState and VideoExportFinish', () => {
   });
 });
 
+const SCENES = [
+  { id: 'hook', title: 'The hook', startSec: 0, endSec: 4, onScreen: 'Ship faster', screen: 'assets/screens/index.png' },
+  { id: 'sign-in', title: 'Sign in', startSec: 4, endSec: 9, narration: 'Sign in with one click.' },
+  { id: 'closing', title: 'Closing', startSec: 9, endSec: 30 },
+];
+
+describe('VideoScenes', () => {
+  it('takes scenes in order, back to back or with gaps, with their optional text', () => {
+    expect(VideoScenes.parse(SCENES)).toEqual(SCENES);
+    expect(VideoScenes.safeParse([SCENES[0], { ...SCENES[2], startSec: 12 }]).success).toBe(true);
+    expect(VideoScene.safeParse({ id: 'a_1', title: 'A', startSec: 0, endSec: 0.5 }).success).toBe(true);
+  });
+
+  it('refuses overlapping or out-of-order scenes, and a repeated id', () => {
+    expect(VideoScenes.safeParse([SCENES[0], { ...SCENES[1], startSec: 3 }]).success).toBe(false);
+    expect(VideoScenes.safeParse([SCENES[1], SCENES[0]]).success).toBe(false);
+    expect(VideoScenes.safeParse([SCENES[0], { ...SCENES[1], id: 'hook' }]).success).toBe(false);
+  });
+
+  it('refuses endSec <= startSec, a negative start and a non-number', () => {
+    expect(VideoScene.safeParse({ ...SCENES[0], endSec: 0 }).success).toBe(false);
+    expect(VideoScene.safeParse({ ...SCENES[0], startSec: 4, endSec: 3 }).success).toBe(false);
+    expect(VideoScene.safeParse({ ...SCENES[0], startSec: -1 }).success).toBe(false);
+    expect(VideoScene.safeParse({ ...SCENES[0], endSec: '4' }).success).toBe(false);
+    expect(VideoScene.safeParse({ ...SCENES[0], endSec: Infinity }).success).toBe(false);
+  });
+
+  it('refuses over-long text and an id that is not a slug', () => {
+    const L = VIDEO_SCENE_LIMITS;
+    for (const [key, max] of [
+      ['id', L.id],
+      ['title', L.title],
+      ['onScreen', L.onScreen],
+      ['narration', L.narration],
+      ['screen', L.screen],
+    ] as const) {
+      expect(VideoScene.safeParse({ ...SCENES[0], [key]: 'a'.repeat(max) }).success, key).toBe(true);
+      expect(VideoScene.safeParse({ ...SCENES[0], [key]: 'a'.repeat(max + 1) }).success, key).toBe(false);
+    }
+    for (const id of ['Sign In', 'sign in', '-x', 'x-', '', 'ä', '../x'])
+      expect(VideoScene.safeParse({ ...SCENES[0], id }).success, id).toBe(false);
+    expect(VideoScene.safeParse({ ...SCENES[0], title: '  ' }).success).toBe(false);
+  });
+
+  it('refuses no scene, more than 30, and extra keys', () => {
+    expect(VideoScenes.safeParse([]).success).toBe(false);
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, title: `S${i}`, startSec: i, endSec: i + 1 }));
+    expect(VideoScenes.safeParse(many(30)).success).toBe(true);
+    expect(VideoScenes.safeParse(many(31)).success).toBe(false);
+    expect(VideoScene.safeParse({ ...SCENES[0], durationSec: 4 }).success).toBe(false);
+    expect(VideoScenes.safeParse({ scenes: SCENES }).success).toBe(false);
+  });
+
+  it('checkVideoScenes: the last scene ends within the take length + 10%, and a problem names what is wrong', () => {
+    expect(checkVideoScenes(SCENES, 30)).toEqual({ ok: true, scenes: SCENES });
+    expect(checkVideoScenes(SCENES, 27.3).ok).toBe(true);
+    const long = checkVideoScenes(SCENES, 27);
+    expect(long).toMatchObject({ ok: false });
+    expect(!long.ok && long.problem).toMatch(/"closing" ends at 30 s, past the video's 27 s \(at most 29.7 s\)/);
+    const overlap = checkVideoScenes([SCENES[0], { ...SCENES[1], startSec: 3 }], 30);
+    expect(!overlap.ok && overlap.problem).toMatch(/^\[1\]\.startSec: Scene "sign-in" starts at 3 s, before "hook" ends/);
+    const extra = checkVideoScenes([{ ...SCENES[0], extra: 1 }], 30);
+    expect(!extra.ok && extra.problem).toMatch(/extra/);
+    const bad = checkVideoScenes(Array.from({ length: 10 }, () => ({ id: 'X' })), 30);
+    expect(!bad.ok && bad.problem.length).toBeLessThanOrEqual(VIDEO_SCENE_LIMITS.problem);
+    expect(!bad.ok && bad.problem).toMatch(/and \d+ more/);
+  });
+
+  it('is recorded on a take and refused there when invalid', () => {
+    const take = { n: 1, path: '/v/take-1', at: 1, scenes: SCENES };
+    expect(VideoExportState.parse({ artifactId: 'art-1', artifactTitle: 'X', options: { goal: GOAL }, takes: [take] }).takes[0]?.scenes).toEqual(SCENES);
+    expect(VideoExportState.safeParse({ artifactId: 'art-1', artifactTitle: 'X', options: { goal: GOAL }, takes: [{ ...take, scenes: [SCENES[1], SCENES[0]] }] }).success).toBe(false);
+    expect(VIDEO_EXPORT_PATHS.scenes).toBe('video/scenes.json');
+  });
+
+  it('videoTime writes m:ss, with tenths when not whole', () => {
+    expect(videoTime(0)).toBe('0:00');
+    expect(videoTime(4)).toBe('0:04');
+    expect(videoTime(62.5)).toBe('1:02.5');
+    expect(videoTime(59.96)).toBe('1:00');
+    expect(videoTime(-1)).toBe('0:00');
+  });
+});
+
 describe('videoExportBrief', () => {
   it("names the four output paths, the finish tool, the duration, the aspect and the user's goal", () => {
     const text = brief({ goal: GOAL, durationSec: 60, aspect: '9:16' });
@@ -199,6 +288,20 @@ describe('videoExportBrief', () => {
     expect(text).toMatch(/earlier takes are never overwritten/);
     expect(text).toMatch(/Never start a new project unless the user asks/);
     expect(text).toMatch(/only a question, answer it without rendering/);
+  });
+
+  it('asks for video/scenes.json before every render, with stable ids and the comment format', () => {
+    for (const text of [brief({ goal: GOAL }), brief({ goal: GOAL, voice: { id: 'af_heart', speed: 1 } })]) {
+      expect(text).toContain('`video/scenes.json`');
+      expect(text).toMatch(/Before every render, write `video\/scenes\.json` from the storyboard and the final timings/);
+      expect(text).toMatch(/Keep a scene's `id` from take to take while the scene stays/);
+      expect(text).toMatch(/update `video\/scenes\.json` to the new timings, re-render/);
+      expect(text).toContain('"Take 2 · Scene `sign-in` (0:04–0:09) · at 0:06: ');
+      expect(text).toMatch(/Change what the comment names/);
+      expect(text).toMatch(/only asks a question gets an answer, with no render/);
+    }
+    expect(brief({ goal: GOAL, voice: { id: 'af_heart', speed: 1 } })).toMatch(/after the voice-over fitting/);
+    expect(brief({ goal: GOAL })).not.toMatch(/after the voice-over fitting/);
   });
 
   it('with a voice: names tools/speak.mjs, the voice id and speed, the ±10% fit, captions, and fails rather than falls back', () => {

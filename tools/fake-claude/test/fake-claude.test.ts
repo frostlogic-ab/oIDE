@@ -134,6 +134,14 @@ describe('fake-claude', () => {
       expect(content).toContain('revision: 2,');
       expect(content).toContain("id: 'intro', seconds: 3,");
       expect(content).toContain('width: 1080, height: 1920');
+      // scenes.json follows content.ts: the same three ids, the intro a second shorter after the reply.
+      const scenes = JSON.parse(readFileSync(join(cwd, 'video/scenes.json'), 'utf8')) as Array<{ id: string; startSec: number; endSec: number; narration?: string }>;
+      expect(scenes.map((s) => [s.id, s.startSec, s.endSec])).toEqual([
+        ['intro', 0, 3],
+        ['features', 3, 11],
+        ['closing', 11, 14],
+      ]);
+      expect(scenes[0]?.narration).toBe('Meet Landing.');
       expect(calls(log).map((c) => c.arguments)).toEqual([
         { id: 'art-1', ok: true, note: 'First cut' },
         { id: 'art-1', ok: true, note: 'Shorter intro' },
