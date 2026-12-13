@@ -141,7 +141,8 @@ take has **Play**, which opens that dialog. A take whose file cannot load (moved
 with no scheme (web mode) says "This take is no longer in *folder*." instead of a broken player. Starting one take
 pauses the one playing, anywhere in the window. The dev mock bridge (`lib/mock/index.ts`) plays one bundled
 1-second MP4 (`lib/mock/take-sample.mp4`, the fake agent's sample) for every take through `setSampleTakeUrl`; with
-`?video=demo` the `video-docs` agent's Focus transcript has take 1 and take 2.
+`?video=demo` the `video-docs` agent's Focus transcript ends with take 2's delivery and its player (Comment here
+included; `seedVideoEvents` in `lib/mock/wall.ts`).
 
 ## Licences
 
