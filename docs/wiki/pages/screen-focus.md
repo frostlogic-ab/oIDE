@@ -22,7 +22,8 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `model/ui.ts` | Expanded/collapsed state (subagent cards, tool output, thinking, long diffs) outside the rows, so it survives virtualization |
 | `components/Transcript.tsx` | `@tanstack/react-virtual` list with measured rows; sticks to the bottom until the user scrolls up ("Jump to latest"); top reach loads the previous page and keeps position |
 | `components/rows.tsx` | Row components memoized on `key` + `v` (seq of the newest event that changed the row) + the stable shared context; `subEvents` and `now` (change every batch) come from `RowLiveContext`, read only by subagent cards. `toolDiff` is cached per input object |
-| `components/TakePlayer.tsx` | A video export agent's take (ADR 0052) under its `video_export_finish` call, labelled "Deliver take N" (`videoTakeOf` in `model/transcript.ts`: a finished, non-error result `{ "ok": true, "take": n }`; a failed attempt gets no player): `<video controls preload="metadata">` on `oide-video://<agentId>/take-<n>.mp4` (`takeVideoUrl`), sized to the take's aspect (at most 360 px high), the take line (number, time, note), **Open large** (`TakeDialog`, also opened by Play in `VideoTakes.tsx`) and **Show in folder**. A file that cannot load, or no scheme (web mode), reads "This take is no longer in *folder*."; starting a take pauses the one playing. See [video export](video-export.md#playing-a-take-in-the-app-oide-video) |
+| `components/TakePlayer.tsx` | A video export agent's take (ADR 0052) under its `video_export_finish` call, labelled "Deliver take N" (`videoTakeOf` in `model/transcript.ts`: a finished, non-error result `{ "ok": true, "take": n }`; a failed attempt gets no player): `<video controls preload="metadata">` on `oide-video://<agentId>/take-<n>.mp4` (`takeVideoUrl`), sized to the take's aspect (at most 360 px high), the take line (number, time, note), **Open large** (`TakeDialog`, also opened by Play in `VideoTakes.tsx`) and **Show in folder**. A file that cannot load, or no scheme (web mode), reads "This take is no longer in *folder*."; starting a take pauses the one playing. The player loads with `crossOrigin="anonymous"` (once more without it if that load fails) and, for a live agent, has **Comment here**: see [Comment on a take](#comment-on-a-take). See [video export](video-export.md#playing-a-take-in-the-app-oide-video) |
+| `components/TakeComments.tsx`, `videoComments.ts`, `videoFrame.ts`, `model/videoComments.ts` | [Comments on a take](#comment-on-a-take) at its moments: the editor, timeline markers, list and Send to agent; the per-agent drafts (zustand); `grabFrame` (the frame on screen as a JPEG); `videoCommentsMessage` (the one message) |
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openLink` (http/https; main confirms a site off the allow-list first, see [security](security.md#window-hardening)); a refused link shows a toast |
 | `components/AgentList.tsx` | Mini wall: needs permission first, then other needs-you, review, running; current agent shows its lead + subagent tree |
@@ -132,6 +133,38 @@ note? }`, plan order); a successful send clears them.
 - The plan-approval prompt (Start, edit automatically / Start, ask before edits / Keep planning) also offers
   **Comment on plan**, which opens the Plan tab. Keep planning sends a fixed reason; comments send yours.
 - Telemetry: `plan_feedback_sent` (main; comment count bucket, `has_note`), never the comments or the plan.
+
+## Comment on a take
+
+A video export agent's take in Focus (`TakePlayer`, under its `video_export_finish` call) takes comments at its
+moments, so a reply says *where* in the video something is wrong (`components/TakeComments.tsx`).
+
+- **Comment here** (or `C` while the player has focus; not while typing, not with Ctrl/Cmd/Alt) pauses the take,
+  draws the frame on screen into a canvas (`grabFrame` in `videoFrame.ts`: a JPEG, scaled to at most 1280 px wide)
+  and opens an inline editor pinned at that moment's `m:ss` ("At 0:06: what is wrong, or what do you want to ask?",
+  with the frame; Ctrl/Cmd+Enter saves, Esc cancels). A comment can be a change or only a question.
+- Saved comments show as accent markers on a thin timeline under the player (a click seeks the take there) and as a
+  list: the time (also seeks), the frame thumbnail, the text, Edit and Delete; then an optional overall note,
+  Discard and **Send to agent**. While the agent runs, the bar says "Sends when the agent finishes." (the message
+  goes through `agents.send` as the composer's does).
+- **Send to agent** sends one `text` message built by `videoCommentsMessage(take, comments, note)`:
+  `Comments on take 2:` then `1. At 0:06: The logo is clipped on the left. [frame 1]`, one numbered line per
+  comment in time order, then the note after a blank line. Each frame is an `image` attachment in the order of the
+  comments (`[frame k]` is the k-th); frames past the attachment limits (`ATTACHMENT_LIMITS`: count, per image and
+  total bytes) are left out with their reference. A successful send clears that take's comments and the note; a
+  failed one keeps them, with the error toast.
+- Drafts are per agent in `videoComments.ts` (zustand, in memory, like the plan comments): `{ id, take, atSec,
+  body, frame? }` kept in time order (take, then moment), plus one overall note; `add / update / remove / setNote /
+  clear(agentId, take?)`. Removing or archiving the agent drops them; an archived agent's takes offer no comments.
+- **Frames and CORS.** The `<video>` loads with `crossOrigin="anonymous"`; `oide-video:` answers the app's own
+  origin with `access-control-allow-origin` ([video export](video-export.md#playing-a-take-in-the-app-oide-video)),
+  so the canvas is not tainted. Should a CORS load fail, the player loads the take once more without it: it plays,
+  and its comments go without frames (`grabFrame` returns nothing for a tainted canvas). A take that fails both
+  ways says it is no longer in its folder and hides Comment here.
+- The video export brief tells the agent how these come: numbered, each with a time and a frame of that take
+  ([video export › The brief](video-export.md#the-brief-videoexportbrief)).
+- Telemetry: `artifact_video_comments_sent` (renderer; comment count bucket, `withFrames`), never the comments,
+  their times, the note or the take.
 
 ## Decisions and deviations
 
@@ -287,6 +320,14 @@ Add, plan order, Send makes one `plan-feedback` and clears, edit / delete / Esc,
 drafts and older-plan comments), agent-core `messages.test.ts` (`planFeedbackText`) and `supervisor.test.ts`
 (fake-claude `plan-approval` scenario: comments deny the pending ExitPlanMode and the agent keeps planning; with
 nothing pending they go as a message).
+
+Comment on a take: `videoComments.test.ts` (the store: time order, update / remove / clear by take, per-agent
+isolation, an agent leaving the Wall), `model/videoComments.test.ts` (`videoCommentsMessage`: numbering, `m:ss`, the
+note, `[frame k]` in attachment order, a question-only comment, the attachment limits) and
+`components/TakeComments.test.tsx` (jsdom with a stubbed canvas: Comment here pauses and draws a 1280 px frame, the
+editor at the moment, `C`, Save adds a marker and a row, markers and times seek, edit / delete, Send makes one
+`agents.send` with N image attachments, clears and reports a bucket; a failed send keeps them; the running hint; a
+tainted canvas saves no frame; none on an archived agent).
 
 ## Known gaps
 
