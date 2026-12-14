@@ -531,10 +531,10 @@ describe('ChecksService: queueing and cancelling', () => {
 
   it('beforeStart: a queued gate run the gate cancels while it looks (main moved, it conflicts now) leaves the queue without starting', async () => {
     const f = fakeRunner();
-    let svc!: ChecksService;
-    const beforeStart = vi.fn((id: string) => (id === 'a1' ? Promise.resolve().then(() => void svc.cancel(id)) : undefined));
+    const gate: { svc?: ChecksService } = {};
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? Promise.resolve().then(() => void gate.svc?.cancel(id)) : undefined));
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
-    svc = s.svc;
+    gate.svc = s.svc;
     await s.accept();
     await s.svc.run('a2', 'manual');
     await s.svc.run('a1', 'submit', { rerunFailed: true });
