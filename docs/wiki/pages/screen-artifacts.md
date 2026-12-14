@@ -1352,6 +1352,38 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   answer older than a local change is dropped. History and restore work
   as for every artifact.
 
+## Folders
+
+[ADR 0053](../../adr/0053-artifact-folders.md). Folders are the person's own organisation of the library, kept in
+oIDE's database only: never in `artifact.json`, never under `.oide/artifacts/` (a repo artifact travels by git, its
+folder does not; the same reasoning as comment pins). The screen does not show them yet: folder tiles, the
+breadcrumb, New folder, drag and drop and context menus come in later changes on top of this contract.
+
+- **Data model** (migration 15, `packages/store/src/artifact-folders.ts`, `Store.artifactFolders`):
+  `artifact_folders (id, name, parent_id → artifact_folders, created_at, updated_at)` and
+  `artifact_folder_items (artifact_id PK → artifacts ON DELETE CASCADE, folder_id → artifact_folders)`.
+  An artifact sits in at most one folder; no row is the root. Deleting an artifact (or a rescan dropping one whose
+  folder is gone) drops its row. `artifacts.move` and `artifacts.rename` keep the id, so the artifact keeps its folder.
+- **Rules** (`ArtifactFoldersRepo`, `ARTIFACT_FOLDER_LIMITS`): library-wide, not per project (a project scope still
+  shows every folder; counts follow the filters). At most 8 deep (a top-level folder is depth 1) and 500 folders.
+  Names are trimmed, 1–100 characters and unique among siblings without case: `create` gives a taken name ` 2`,
+  ` 3`, …; `rename` and `move` refuse it (`conflict`). `move` refuses a cycle and anything past the depth.
+  `delete` never deletes artifacts: in one transaction its artifacts and subfolders move to its parent (a subfolder
+  whose name is taken there gets a suffix) and it returns how many moved.
+- **Protocol** (`ArtifactFolder { id, name, parentId?, createdAt }`, `ArtifactFolders`, `ArtifactFiledVia`):
+  `artifacts.folders` → `{ folders, placement: Record<artifactId, folderId> }`, `artifacts.folderCreate { name,
+  parentId? }`, `artifacts.folderRename { id, name }`, `artifacts.folderMove { id, parentId | null }`,
+  `artifacts.folderDelete { id }` → `{ ok, artifacts, folders }` and `artifacts.place { ids (1–500), folderId | null,
+  via?: drag | menu }`. Each change sends `artifacts.changed { change: 'folders' }`; a refused one sends nothing.
+  Unknown artifact ids refuse the whole `place` with `invalid_input`; an unknown folder is `not_found`. `ArtifactMeta`
+  is unchanged.
+- **Telemetry** ([telemetry.md](telemetry.md)): `artifact_folder_created { nested }`, `artifact_folder_deleted
+  { artifacts, subfolders }` and `artifacts_filed { count, via, to }` (only when `via` is given), observed in main.
+  Never names or ids.
+- **Tests**: `packages/store/test/artifact-folders.test.ts` (create, nesting, names, cycle and depth, delete,
+  place, cascade, move to the repo), `main/handlers/artifacts.test.ts` › artifact folders (every command, refused
+  input, the event, `artifact.json` after a move) and `main/telemetry/observers/artifacts.test.ts`.
+
 ## Data flow
 
 | What | IPC |
