@@ -5,12 +5,12 @@
  * Wiki: screen-files.md.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, ContextMenu, EmptyState, Icon, Spinner } from '@oide/ui';
+import { Button, EmptyState, Icon, Spinner, useContextMenu } from '@oide/ui';
 import { NEEDS_YOU, type AgentSummary, type ArtifactMeta, type CommitInfo, type ContentMatch, type LspDiagnostic, type Project } from '@oide/protocol';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
-import { trackDependencyUpgrade, trackDiffView, trackMarkdownView, trackProblemFix } from '../../lib/telemetry';
+import { trackContextMenuOpened, trackDependencyUpgrade, trackDiffView, trackMarkdownView, trackProblemFix } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -399,7 +399,7 @@ export default function FilesScreen() {
   const labels = tabLabels(files.tabs.map((t) => ({ id: t.id, path: t.path, context: tabContext(t) })));
 
   // Right-click (or the Menu key / Shift+F10) on a tab: Close, Close all to the right, Close all.
-  const [tabMenu, setTabMenu] = useState<{ at: { x: number; y: number }; tab: FileTab }>();
+  const tabMenu = useContextMenu<FileTab>({ onOpen: (via) => trackContextMenuOpened('files_tab', via) });
   const tabMenuItems = (t: FileTab) => {
     const right = files.tabs.slice(files.tabs.findIndex((x) => x.id === t.id) + 1);
     return [
@@ -438,10 +438,7 @@ export default function FilesScreen() {
                 <div
                   key={t.id}
                   className={`group flex items-center shrink-0 border-t-2 ${selected ? 'border-accent bg-ground' : 'border-transparent'}`}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setTabMenu({ at: { x: e.clientX, y: e.clientY }, tab: t });
-                  }}
+                  onContextMenu={tabMenu.bind(t).onContextMenu}
                   // Middle click closes the tab (mousedown is cancelled so it does not start autoscroll).
                   onMouseDown={(e) => {
                     if (e.button === 1) e.preventDefault();
@@ -462,13 +459,7 @@ export default function FilesScreen() {
                     onClick={() => files.setActive(t.id)}
                     // A preview tab (italic) is kept open by a double click, like VS Code.
                     onDoubleClick={() => files.pinTab(t.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-                        e.preventDefault();
-                        const b = e.currentTarget.getBoundingClientRect();
-                        setTabMenu({ at: { x: b.left + 12, y: b.bottom }, tab: t });
-                      }
-                    }}
+                    onKeyDown={tabMenu.bind(t).onKeyDown}
                     className={`h-[34px] pl-3.5 pr-1.5 border-0 bg-transparent font-mono text-[12px] whitespace-nowrap cursor-pointer ${selected ? 'text-ink' : 'text-ink-3 hover:text-ink-2'}`}
                   >
                     <span className={t.preview ? 'italic' : undefined}>{base}</span>
@@ -492,7 +483,7 @@ export default function FilesScreen() {
               );
             })}
           </div>
-          {tabMenu && <ContextMenu at={tabMenu.at} label={`Actions for ${tabMenu.tab.path.split('/').pop()}`} items={tabMenuItems(tabMenu.tab)} onClose={() => setTabMenu(undefined)} />}
+          {tabMenu.target && tabMenu.menu(tabMenuItems(tabMenu.target), `Actions for ${tabMenu.target.path.split('/').pop()}`)}
         </div>
 
         {active && editor && (

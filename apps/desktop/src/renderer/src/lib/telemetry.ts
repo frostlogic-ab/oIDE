@@ -30,6 +30,7 @@ import {
   memoryBucket,
   TELEMETRY_SCREENS,
   type ArtifactKind,
+  type ContextMenuSurface,
   type DesignCheckRule,
   type SketchSurface,
   type TelemetryScreen,
@@ -421,6 +422,12 @@ export function trackNotificationsSnoozed(duration: '1h' | '4h' | 'tomorrow' | '
 export function trackShortcutsOverlay(via: 'key' | 'command'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'shortcuts_overlay_opened', props: { via } });
+}
+
+/** A right-click menu opened (`useContextMenu`'s `onOpen`): which surface, and by pointer or keyboard. Never the row. */
+export function trackContextMenuOpened(surface: ContextMenuSurface, via: 'pointer' | 'key'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'context_menu_opened', props: { surface, via } });
 }
 
 /** Spawn › Minimize, and the status bar dock tab: restore or discard. Never the goal. */

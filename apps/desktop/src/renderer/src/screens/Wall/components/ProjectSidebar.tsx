@@ -1,7 +1,7 @@
 import { memo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '@oide/protocol';
-import { ContextMenu, Icon, IconButton, SectionLabel, Spinner, StatusDot, cn } from '@oide/ui';
+import { Icon, IconButton, SectionLabel, Spinner, StatusDot, cn, useContextMenu } from '@oide/ui';
 import { onWall, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
 import { openNewProject } from '../../../stores/newProject';
@@ -11,6 +11,7 @@ import { tileDomId } from './AgentTile';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { OnceTip } from '../../../components/OnceTip';
 import { PANELS } from '../../../lib/panels';
+import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { useGit, useSyncStates } from '../../SourceControl/gitStore';
 import { runSync } from '../../SourceControl/actions';
 import { CommitDialog } from '../../SourceControl/CommitDialog';
@@ -95,7 +96,7 @@ function LegendRow({ color, children }: { color: string; children: string }) {
 
 function ProjectGroup({ project, selected, first, onDialog }: { project: Project; selected: boolean; first: boolean; onDialog: (d: ProjectDialog) => void }) {
   const ids = useAgents(useShallow((s) => s.order.filter((id) => { const a = s.byId[id]; return !!a && a.projectId === project.id && onWall(a); })));
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
+  const menu = useContextMenu({ keyOffset: 24, onOpen: (via) => trackContextMenuOpened('wall_project', via) });
   const rowRef = useRef<HTMLButtonElement>(null);
   return (
     <div className={cn('flex flex-col gap-0.5', !first && 'mt-1.5')} role="group" aria-label={project.name}>
@@ -107,21 +108,11 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
           title={`Show only ${project.name}`}
           aria-haspopup="menu"
           onClick={() => void useScope.getState().setScope(selected ? 'all' : project.id)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setMenuAt({ x: e.clientX, y: e.clientY });
-          }}
-          onKeyDown={(e) => {
-            // The keyboard's way in: the Menu key or Shift+F10 opens it under the row.
-            if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-              e.preventDefault();
-              const b = e.currentTarget.getBoundingClientRect();
-              setMenuAt({ x: b.left + 24, y: b.bottom });
-            }
-          }}
+          // Right click, or the keyboard's way in: the Menu key or Shift+F10 opens it under the row.
+          {...menu.bind()}
           className={cn(
             'flex flex-1 min-w-0 items-center gap-2 p-1.5 rounded-sm border-0 font-semibold text-[13px] text-left',
-            selected || menuAt ? 'bg-selected text-ink' : 'bg-transparent text-ink hover:bg-raised',
+            selected || menu.open ? 'bg-selected text-ink' : 'bg-transparent text-ink hover:bg-raised',
           )}
         >
           <Icon name="folder" className="text-ink-3" />
@@ -130,14 +121,7 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
         </button>
         <PullButton project={project} />
       </div>
-      {menuAt && (
-        <ContextMenu
-          at={menuAt}
-          label={`Actions for ${project.name}`}
-          items={projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog)}
-          onClose={() => setMenuAt(undefined)}
-        />
-      )}
+      {menu.open && menu.menu(projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog), `Actions for ${project.name}`)}
       {ids.map((id) => (
         <SidebarAgent key={id} agentId={id} />
       ))}

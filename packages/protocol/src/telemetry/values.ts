@@ -220,3 +220,7 @@ export const CliEventType = z.string().regex(/^[a-z][a-z0-9_]{0,39}(?:\/[a-z][a-
 /** Why `message_agent` refused a note (ADR 0049 amendment 2026-12-09): `agent_message_sent` sends it as an enum. */
 export const AgentMessageRefusal = z.enum(['not_available', 'empty', 'too_long', 'self', 'unknown', 'other_project', 'not_branch_agent', 'sender_cap', 'rate', 'failed']);
 export type AgentMessageRefusal = z.infer<typeof AgentMessageRefusal>;
+
+/** Surfaces with a right-click menu (`useContextMenu` in @oide/ui). Add one per new right-click menu. */
+export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project'] as const;
+export type ContextMenuSurface = (typeof CONTEXT_MENU_SURFACES)[number];
