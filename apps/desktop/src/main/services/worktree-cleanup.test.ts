@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '@oide/protocol';
 import { WorktreeManager } from '@oide/git';
+import { CleanupQueue, CleanupScheduler } from '../reliability/cleanup-queue.js';
 import { GitService } from './git.js';
 
 /**
@@ -228,6 +229,100 @@ describe('Clean up worktrees: every archived agent (real repositories)', { timeo
     expect(t.tracked).toEqual([{ name: 'worktree_cleanup', props: { reason: 'completed', when: 'after_7_days', outcome: 'failed' } }]);
     expect(await t.svc.sweepArchived()).toEqual(['a1']);
     expect(existsSync(t.wt)).toBe(false);
+    await t.svc.dispose();
+  });
+});
+
+describe('Worktree cleanup never gets lost: the sweep on every cleanup tick, no restart', { timeout: 60_000 }, () => {
+  /** The 5-minute CleanupScheduler tick as core wires it: the archived-agent sweep at the injected `now`. */
+  const ticker = (svc: GitService, now: () => number) => new CleanupScheduler({ queue: new CleanupQueue(mkdtempSync(join(tmpdir(), 'oide-cleanup-q-'))), sweep: () => svc.sweepArchived(now(), { dueOnly: true }) });
+
+  it('After 7 days with oIDE left running: a scheduler tick after the 7 days removes the worktree', async () => {
+    const t = setup({ cleanup: 'after-7-days', reason: 'completed' });
+    t.svc.noteArchived(t.row.summary, 'completed');
+    const { at } = t.kv.get('wtcleanup:a1') as { at: number };
+    let clock = at + DAY;
+    const s = ticker(t.svc, () => clock);
+    await s.tick();
+    expect(existsSync(t.wt)).toBe(true);
+    clock = at + 7 * DAY - 60_000;
+    await s.tick();
+    expect(existsSync(t.wt)).toBe(true);
+    expect(t.removeWorktreeOf).not.toHaveBeenCalled();
+    clock = at + 7 * DAY + 5 * 60_000;
+    await s.tick();
+    expect(existsSync(t.wt)).toBe(false);
+    expect(t.row.summary.archived?.worktreeRemoved).toBe(true);
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
+    expect(run(t.main, 'rev-parse', 'oide/a1').trim()).toBe(t.work);
+    expect(t.tracked).toEqual([{ name: 'worktree_cleanup', props: { reason: 'completed', when: 'after_7_days', outcome: 'removed' } }]);
+    await t.svc.dispose();
+  });
+
+  it('a reviewer’s worktree whose delete fails is retried by the background sweep (whatever the setting), after its backoff, until the folder is gone', async () => {
+    // "Never" does not apply: the reviewer's cleanup decided the delete.
+    const t = setup({ cleanup: 'never', reason: 'completed' });
+    // Uncommitted leftovers never keep a reviewer's worktree: it is throwaway.
+    writeFileSync(join(t.wt, 'review-notes.md'), 'scratch\n');
+    t.removeWorktreeOf.mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }));
+    const started = Date.now();
+    expect(await t.svc.deleteDecided('a1')).toBe(false);
+    expect(existsSync(t.wt)).toBe(true);
+    const entry = t.kv.get('wtcleanup:a1') as { decided?: boolean; tries?: number; nextAt?: number };
+    expect(entry).toMatchObject({ decided: true, tries: 1 });
+    expect(entry.nextAt).toBeGreaterThanOrEqual(started + 5 * 60_000);
+    let clock = started + 60_000;
+    const s = ticker(t.svc, () => clock);
+    // Not due yet: the backoff holds the tick back.
+    await s.tick();
+    expect(t.removeWorktreeOf).toHaveBeenCalledTimes(1);
+    clock = entry.nextAt! + 1;
+    await s.tick();
+    expect(t.removeWorktreeOf).toHaveBeenCalledTimes(2);
+    expect(t.removeWorktreeOf).toHaveBeenLastCalledWith('a1', { archivedOnly: true });
+    expect(existsSync(t.wt)).toBe(false);
+    expect(t.row.summary.archived?.worktreeRemoved).toBe(true);
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
+    // The archive's own delete: no Clean up worktrees event; the retry that finished it is counted.
+    expect(t.tracked).toEqual([{ name: 'worktree_delete_retried_ok', props: { attempts: expect.any(String), source: 'sweep' } }]);
+    await t.svc.dispose();
+  });
+
+  it('a delete that fails again backs off further, and the start-up sweep tries it at once', async () => {
+    const t = setup({ cleanup: 'right-away', reason: 'completed' });
+    const busy = () => Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    t.removeWorktreeOf.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy());
+    t.kv.set('wtcleanup:a1', { at: 1, reason: 'completed' });
+    const now = Date.now();
+    expect(await t.svc.sweepArchived(now, { dueOnly: true })).toEqual([]);
+    expect(await t.svc.sweepArchived(now + 6 * 60_000, { dueOnly: true })).toEqual([]);
+    const e = t.kv.get('wtcleanup:a1') as { tries: number; nextAt: number };
+    expect(e.tries).toBe(2);
+    expect(e.nextAt).toBe(now + 6 * 60_000 + 10 * 60_000);
+    // Counted once, not per retry.
+    expect(t.tracked.filter((x) => (x.props as { outcome?: string }).outcome === 'failed')).toHaveLength(1);
+    expect(await t.svc.sweepArchived(now + 7 * 60_000, { dueOnly: true })).toEqual([]);
+    expect(t.removeWorktreeOf).toHaveBeenCalledTimes(2);
+    // A start ignores the backoff.
+    expect(await t.svc.sweepArchived(now + 7 * 60_000)).toEqual(['a1']);
+    expect(existsSync(t.wt)).toBe(false);
+    await t.svc.dispose();
+  });
+
+  it('one sweep at a time, and never two deletes of one agent at once', async () => {
+    const t = setup({ cleanup: 'right-away', reason: 'completed' });
+    t.kv.set('wtcleanup:a1', { at: 1, reason: 'completed' });
+    let finish: (v: boolean) => void = () => {};
+    t.removeWorktreeOf.mockImplementationOnce(() => new Promise<boolean>((r) => (finish = r)));
+    const first = t.svc.sweepArchived();
+    expect(t.svc.sweepArchived()).toBe(first);
+    await vi.waitFor(() => expect(t.removeWorktreeOf).toHaveBeenCalledTimes(1));
+    // Right away's own delete while the sweep's runs: it leaves the key to the running one.
+    t.svc.noteArchived(t.row.summary, 'completed');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(t.removeWorktreeOf).toHaveBeenCalledTimes(1);
+    finish(true);
+    expect(await first).toEqual(['a1']);
     await t.svc.dispose();
   });
 });

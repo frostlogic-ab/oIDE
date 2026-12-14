@@ -95,7 +95,9 @@ export const PendingCleanupInfo = z.object({
   addedAt: z.number(),
   attempts: z.number().int(),
   nextAttemptAt: z.number().optional(),
-  lastError: z.enum(['locked', 'denied']).optional(),
+  lastError: z.enum(['locked', 'denied', 'other']).optional(),
+  /** oIDE stopped trying on its own; Retry now still tries it. */
+  gaveUp: z.boolean().optional(),
   /** Friendly names of the programs last seen holding it. */
   holders: z.array(z.string()).default([]),
 });

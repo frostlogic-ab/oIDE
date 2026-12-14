@@ -101,6 +101,7 @@ import type { SettingsService, Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { isAllowedExternalUrl } from '../security/external.js';
+import { cleanupBackoffMs } from '../reliability/cleanup-queue.js';
 import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
 import { LeftoversService } from './leftovers.js';
@@ -180,9 +181,12 @@ async function gitState(worktreePath: string, branch: string | undefined): Promi
 }
 
 /**
- * Settings › Agents › Clean up worktrees: one key per archived agent whose worktree is to go, `{ at, reason }` (the
- * archive time and why it was archived). Written before or right after the archive and kept until the delete
- * settles, so a quit or a failure mid-delete is finished by the next start's sweep (`sweepArchived`).
+ * One key per archived agent whose worktree is to go, `{ at, reason }` (the archive time and why it was archived):
+ * Settings › Agents › Clean up worktrees, or a delete decided already (`decided`: reviewer and retrieval agents, an
+ * artifact agent whose artifact went, Discard with its folder), which goes whatever the setting says. Written before
+ * the delete starts and kept until the folder is gone, so a quit or a failure mid-delete is finished by the sweep
+ * (`sweepArchived`: at start and on every cleanup tick, 5 minutes). `tries` and `nextAt`: failed tries so far, and the
+ * earliest next background try (the backoff of the cleanup queue; the start-up sweep ignores it).
  */
 const CLEANUP_KEY = (agentId: string) => `wtcleanup:${agentId}`;
 const CLEANUP_PREFIX = 'wtcleanup:';
@@ -190,7 +194,7 @@ const CLEANUP_PREFIX = 'wtcleanup:';
 const LEGACY_MERGED_PREFIX = 'merged:';
 export type CleanupReason = 'merged' | 'pr-merged' | 'completed' | 'archived-by-user';
 const CLEANUP_REASONS: readonly CleanupReason[] = ['merged', 'pr-merged', 'completed', 'archived-by-user'];
-type CleanupEntry = { at: number; reason: CleanupReason };
+type CleanupEntry = { at: number; reason: CleanupReason; decided?: true; tries?: number; nextAt?: number };
 export type CleanupOutcome = 'removed' | 'kept_uncommitted' | 'recycled' | 'failed';
 const CLEANUP_REASON_PROP = { merged: 'merged', 'pr-merged': 'pr_merged', completed: 'completed', 'archived-by-user': 'archived_by_user' } as const;
 /** `prCache` key: the project and the branch (branch names repeat across projects). */
@@ -404,6 +408,10 @@ export class GitService {
   private closed = false;
   /** Background git work (diff refreshes, periodic fetch) that dispose() waits for. */
   private readonly inflight = new Set<Promise<unknown>>();
+  /** Agents whose worktree cleanup is running (one at a time per agent: the running one settles the key). */
+  private readonly cleaning = new Set<string>();
+  /** The archived-agent sweep in flight (one at a time: start and cleanup ticks share it). */
+  private sweeping: Promise<string[]> | undefined;
   /** Merge predictions per agent, valid while the main checkout's HEAD and the branch stay on the same commits. */
   private readonly predictions = new Map<string, { key: string; forecast: MergeForecast }>();
   /** Files the last real merge of each agent stopped on (prediction missed it, or git is too old to predict). */
@@ -1731,11 +1739,43 @@ export class GitService {
     return cleanup;
   }
 
+  /**
+   * A worktree delete decided already (AgentsService.archiveAgent with its folder, reviewer and retrieval cleanup):
+   * stamped before the delete starts, whatever Settings › Agents › Clean up worktrees says, and kept until the folder
+   * is gone (`clearCleanup`), so a delete that fails or a quit interrupts is retried by the background sweep.
+   */
+  markDecided(agentId: string, reason: CleanupReason = 'completed'): void {
+    this.o.store.ui.kv.set(CLEANUP_KEY(agentId), { at: Date.now(), reason, decided: true } satisfies CleanupEntry);
+  }
+
+  /** The folder is gone (or handed to the warm pool): nothing left to retry. */
+  clearCleanup(agentId: string): void {
+    this.dropCleanup(agentId);
+  }
+
+  /**
+   * Reviewer and retrieval cleanup of an agent archived already: a decided delete, through the sweep's own path (key
+   * first, cleared once the folder is gone). A failure is logged and left to the background sweep; never throws. True
+   * when the folder went (or went to the warm pool).
+   */
+  async deleteDecided(agentId: string): Promise<boolean> {
+    this.markDecided(agentId);
+    try {
+      const outcome = await this.track(() => this.cleanUpNow(agentId, 'right_away', Date.now()));
+      return outcome === 'removed' || outcome === 'recycled';
+    } catch (err) {
+      this.o.ctx.log.warn('worktree delete failed; the background sweep tries again', err instanceof Error ? err.message : err);
+      return false;
+    }
+  }
+
   private cleanupEntry(agentId: string): CleanupEntry | undefined {
     const v = this.o.store.ui.kv.get<unknown>(CLEANUP_KEY(agentId));
     if (v && typeof v === 'object') {
-      const { at, reason } = v as Partial<CleanupEntry>;
-      if (typeof at === 'number' && CLEANUP_REASONS.includes(reason as CleanupReason)) return { at, reason: reason as CleanupReason };
+      const { at, reason, decided, tries, nextAt } = v as Partial<CleanupEntry>;
+      if (typeof at === 'number' && CLEANUP_REASONS.includes(reason as CleanupReason)) {
+        return { at, reason: reason as CleanupReason, ...(decided === true ? { decided } : {}), ...(typeof tries === 'number' ? { tries } : {}), ...(typeof nextAt === 'number' ? { nextAt } : {}) };
+      }
     }
     const legacy = this.o.store.ui.kv.get<unknown>(`${LEGACY_MERGED_PREFIX}${agentId}`);
     return typeof legacy === 'number' ? { at: legacy, reason: 'merged' } : undefined;
@@ -1749,37 +1789,57 @@ export class GitService {
   /**
    * Clean up "Right away": delete the archived agent's worktree in the background (the agent row is updated and
    * `agents.archived` emitted when the folder is gone). The cleanup key stays until the delete settles, so a quit
-   * or a failure mid-delete is finished by the next start's sweep. Called right after the archive.
+   * or a failure mid-delete is finished by the sweep (the next cleanup tick, or the next start). Called right after
+   * the archive.
    */
   private cleanUpInBackground(agentId: string): void {
-    void this.track(() => this.cleanUpNow(agentId, 'right_away')).catch((err: unknown) => this.o.ctx.log.warn('worktree cleanup after the archive failed; trying again on the next start', err));
+    void this.track(() => this.cleanUpNow(agentId, 'right_away', Date.now())).catch((err: unknown) => this.o.ctx.log.warn('worktree cleanup after the archive failed; the background sweep tries again', err));
   }
 
   /**
    * Delete one archived agent's worktree, never losing work: a worktree with uncommitted or untracked (not ignored)
    * files is kept, as is a locked one or one another agent works in; its branch is kept with its commits unless they
-   * are all in the main checkout. The cleanup key goes once this settles (kept when the delete throws). Undefined
-   * when there was nothing of this agent's to delete (back on the Wall, deleted already, no worktree of its own).
+   * are all in the main checkout. A decided delete (`markDecided`) skips those checks but the busy one, as the archive
+   * that decided it did. The cleanup key goes once this settles; when the delete throws it is kept, with its try count
+   * and backoff, for the sweep. Undefined when there was nothing of this agent's to delete (back on the Wall, deleted
+   * already, no worktree of its own), or its cleanup is running already (that one settles the key).
    */
-  private async cleanUpNow(agentId: string, when: 'right_away' | 'after_7_days'): Promise<CleanupOutcome | undefined> {
-    const reason = this.cleanupEntry(agentId)?.reason ?? 'merged';
+  private async cleanUpNow(agentId: string, when: 'right_away' | 'after_7_days', now: number): Promise<CleanupOutcome | undefined> {
+    if (this.cleaning.has(agentId)) return undefined;
+    this.cleaning.add(agentId);
+    try {
+      return await this.cleanUpOnce(agentId, when, now);
+    } finally {
+      this.cleaning.delete(agentId);
+    }
+  }
+
+  private async cleanUpOnce(agentId: string, when: 'right_away' | 'after_7_days', now: number): Promise<CleanupOutcome | undefined> {
+    const entry = this.cleanupEntry(agentId);
+    const reason = entry?.reason ?? 'merged';
+    const decided = entry?.decided === true;
     const row = this.o.store.agents.get(agentId);
     const s = row?.summary;
     const p = row ? this.o.projects.get(row.projectId) : undefined;
     const wt = s?.worktreePath;
-    if (!row || !s?.archived || s.archived.worktreeRemoved || !p || !wt || !this.ownsWorktree({ ...s, projectId: row.projectId })) {
+    // A decided delete may be an artifact agent's scratch folder; never the project folder itself.
+    const ours = !!row && !!s && !!wt && (decided ? !(p && samePath(wt, p.path)) : !!p && this.ownsWorktree({ ...s, projectId: row.projectId }));
+    if (!row || !s?.archived || s.archived.worktreeRemoved || !wt || !ours) {
       this.dropCleanup(agentId);
       return undefined;
     }
-    const track = (outcome: CleanupOutcome) => this.o.ctx.telemetry?.service.track('worktree_cleanup', { reason: CLEANUP_REASON_PROP[reason], when, outcome });
+    // Settings' cleanup is counted; a decided delete is the archive's own (its failures are `worktree_delete_failed`).
+    const track = (outcome: CleanupOutcome) => {
+      if (!decided) this.o.ctx.telemetry?.service.track('worktree_cleanup', { reason: CLEANUP_REASON_PROP[reason], when, outcome });
+    };
     const busy = this.o.agents.list().some((a) => a.id !== agentId && a.worktreePath && samePath(a.worktreePath, wt));
     if (existsSync(wt)) {
-      if (busy || (await this.worktreeLocked(p.path, wt))) {
+      if (busy || (!decided && p && (await this.worktreeLocked(p.path, wt)))) {
         this.o.ctx.log.debug('worktree cleanup: the worktree is locked or another agent works in it, so it is kept', { agent: agentId });
         this.dropCleanup(agentId);
         return undefined;
       }
-      if (await this.hasLocalChanges(wt).catch(() => true)) {
+      if (!decided && (await this.hasLocalChanges(wt).catch(() => true))) {
         this.o.ctx.log.warn('worktree cleanup: the worktree has uncommitted changes, so it is kept', { agent: agentId });
         this.dropCleanup(agentId);
         track('kept_uncommitted');
@@ -1787,19 +1847,24 @@ export class GitService {
       }
     }
     // Unmerged commits stay on their branch (`oide/<slug>`); one whose commits are all in main goes with the folder.
-    const deleteBranch = !!s.branch && (await this.fullyMerged(p.path, wt, s.branch));
+    // A decided delete takes its branch as the archive would have.
+    const deleteBranch = decided ? undefined : !!s.branch && !!p && (await this.fullyMerged(p.path, wt, s.branch));
+    const tries = entry?.tries ?? 0;
     let removed: boolean | 'recycled';
     try {
-      removed = await this.o.removeWorktreeOf(agentId, { archivedOnly: true, deleteBranch });
+      removed = await this.o.removeWorktreeOf(agentId, { archivedOnly: true, ...(deleteBranch !== undefined ? { deleteBranch } : {}) });
     } catch (err) {
-      // Kept for the next start: a file held open (Windows) or a busy disk clears up later.
-      track('failed');
+      // Kept for the sweep: a file held open (Windows) or a busy disk clears up later. Counted once, not per retry.
+      if (tries === 0) track('failed');
+      const still = this.cleanupEntry(agentId);
+      if (still) this.o.store.ui.kv.set(CLEANUP_KEY(agentId), { ...still, tries: tries + 1, nextAt: now + cleanupBackoffMs(tries + 1) } satisfies CleanupEntry);
       throw err;
     }
     this.dropCleanup(agentId);
     if (!removed) return undefined;
     const outcome = removed === 'recycled' ? 'recycled' : 'removed';
     track(outcome);
+    if (tries > 0) this.o.ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(tries + 1), source: 'sweep' });
     return outcome;
   }
 
@@ -1813,25 +1878,34 @@ export class GitService {
   }
 
   /**
-   * Startup sweep (core runs it in the background, tracked for dispose): archived agents (merged, done, archived by
-   * hand, a merged PR) archived more than 7 days ago lose their worktree (cleanup "After 7 days"); with "Right away",
-   * a delete that a quit or a failure interrupted is finished now. Only for agents still archived (one put back on the
-   * Wall keeps its worktree). Keys an older version wrote for merged agents (`merged:<id>`) count as `merged`.
+   * The archived-agent sweep: at start (core, in the background) and on every cleanup tick (CleanupScheduler, every
+   * 5 minutes, `dueOnly`), tracked for dispose, one run at a time. Archived agents (merged, done, archived by hand, a
+   * merged PR) archived more than 7 days ago lose their worktree (cleanup "After 7 days", no restart needed); with
+   * "Right away", a delete that a quit or a failure interrupted is finished. Decided deletes (`markDecided`) are
+   * finished whatever the setting. Only for agents still archived (one put back on the Wall keeps its worktree). A
+   * delete that failed waits out its backoff on a tick (`dueOnly`); the start-up sweep tries it at once. Keys an older
+   * version wrote for merged agents (`merged:<id>`) count as `merged`.
    */
-  sweepArchived(now = Date.now()): Promise<string[]> {
-    return this.track(() => this.sweepArchivedNow(now));
+  sweepArchived(now = Date.now(), opts: { dueOnly?: boolean } = {}): Promise<string[]> {
+    if (this.sweeping) return this.sweeping;
+    const p = this.track(() => this.sweepArchivedNow(now, opts.dueOnly === true)).finally(() => {
+      if (this.sweeping === p) this.sweeping = undefined;
+    });
+    this.sweeping = p;
+    return p;
   }
 
-  private async sweepArchivedNow(now: number): Promise<string[]> {
+  private async sweepArchivedNow(now: number, dueOnly: boolean): Promise<string[]> {
     const cleanup = this.o.settings.get().agents.cleanup;
-    if (cleanup === 'never') return [];
     const kv = this.o.store.ui.kv;
     // An upgrade: what the old version left to delete is not lost.
-    for (const key of kv.keys().filter((k) => k.startsWith(LEGACY_MERGED_PREFIX))) {
-      const agentId = key.slice(LEGACY_MERGED_PREFIX.length);
-      const at = kv.get<unknown>(key);
-      if (!kv.get<unknown>(CLEANUP_KEY(agentId))) kv.set(CLEANUP_KEY(agentId), { at: typeof at === 'number' ? at : now, reason: 'merged' } satisfies CleanupEntry);
-      kv.delete(key);
+    if (cleanup !== 'never') {
+      for (const key of kv.keys().filter((k) => k.startsWith(LEGACY_MERGED_PREFIX))) {
+        const agentId = key.slice(LEGACY_MERGED_PREFIX.length);
+        const at = kv.get<unknown>(key);
+        if (!kv.get<unknown>(CLEANUP_KEY(agentId))) kv.set(CLEANUP_KEY(agentId), { at: typeof at === 'number' ? at : now, reason: 'merged' } satisfies CleanupEntry);
+        kv.delete(key);
+      }
     }
     const rightAway = cleanup === 'right-away';
     const keep = rightAway ? 0 : 7 * DAY;
@@ -1840,12 +1914,16 @@ export class GitService {
       if (this.closed) break;
       const agentId = key.slice(CLEANUP_PREFIX.length);
       const entry = this.cleanupEntry(agentId);
-      if (entry && now - entry.at < keep) continue;
+      if (!entry?.decided) {
+        if (cleanup === 'never') continue;
+        if (entry && now - entry.at < keep) continue;
+      }
+      if (dueOnly && entry?.nextAt !== undefined && entry.nextAt > now) continue;
       try {
-        const outcome = await this.cleanUpNow(agentId, rightAway ? 'right_away' : 'after_7_days');
+        const outcome = await this.cleanUpNow(agentId, rightAway ? 'right_away' : 'after_7_days', now);
         if (outcome === 'removed' || outcome === 'recycled') removed.push(agentId);
       } catch (err) {
-        this.o.ctx.log.warn('worktree cleanup failed; trying again on the next start', err);
+        this.o.ctx.log.warn('worktree cleanup failed; the background sweep tries again', err);
       }
     }
     return removed;

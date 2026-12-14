@@ -119,7 +119,14 @@ anything; there is no crash server. When on:
   (com.docker.backend.exe) still has this folder open. Quit it, and oIDE will finish removing the
   folder." Without holders the notice stays generic. `CleanupScheduler` retries every 5 minutes
   (per-folder backoff 5 min × 2ⁿ, at most 2 h) and at every start (then `git worktree prune`); a
-  success says "Finished removing <name>"; after 20 tries (or another error) oIDE gives up and says so.
+  success says "Finished removing <name>". Any other error that leaves a worktree folder on disk inside oIDE's
+  worktree roots is queued too (`lastError: 'other'`: a git timeout, `worktree prune` failing). After 20 tries (3 for
+  an `other` error) oIDE stops trying on its own and says so, but the entry is **kept**, marked `gaveUp`: the
+  background tick and the start-up run skip it, Settings › Diagnostics still lists it ("oIDE stopped trying"), and
+  Retry now still tries it (scheduling the same folder again starts it afresh). The same 5-minute tick then runs the
+  archived-agent worktree sweep and the worktree-trash sweep (`CleanupScheduler` `sweep`, one run at a time), so
+  Clean up "After 7 days" and a failed or interrupted delete never wait for a restart
+  ([git-worktrees](git-worktrees.md#how-a-worktree-is-deleted)).
   Settings › Diagnostics › Folders waiting to be removed lists them with **Retry now** and **Show
   holders** (`app.pendingCleanups`, `app.retryCleanup`, `app.cleanupHolders`; main accepts only paths
   already in the queue). After an agent stops or is archived, the same scan warns in the agent's log

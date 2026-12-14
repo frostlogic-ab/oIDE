@@ -1627,7 +1627,8 @@ export class Supervisor {
         // The folder is the next agent's now: nothing may read or delete it through this one.
         if (r === 'recycled') delete rec.reducer.summary.worktreePath;
       } catch (err) {
-        // Archive anyway: the folder stays (it is not an orphan) and the user can delete it later.
+        // Archive anyway, with `worktreeRemoved: false`: the folder stays (it is not an orphan). The app stamped the
+        // delete before this started (its cleanup key), so its background sweep tries again.
         this.deps.log?.('worktree removal failed while archiving', err);
       }
     }
