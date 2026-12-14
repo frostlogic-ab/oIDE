@@ -70,7 +70,12 @@ const RawUser = z.looseObject({
   isReplay: z.boolean().optional(),
   isSynthetic: z.boolean().optional(),
   message: z.looseObject({ content: z.union([z.string(), z.array(z.unknown())]) }),
+  /** The tool's structured result next to the tool_result block; only its background task id is read. */
+  tool_use_result: z.unknown().optional(),
 });
+
+/** Bash's structured result (CLI 2.1.333): `backgroundTaskId` once the command runs on in the background. */
+const RawBashResult = z.looseObject({ backgroundTaskId: z.string().min(1).max(200) });
 
 
 const RawResult = z.looseObject({
@@ -132,6 +137,9 @@ const RawTask = z.looseObject({
   last_tool_name: z.string().optional(),
   usage: z.looseObject({ total_tokens: z.number().optional() }).optional(),
   patch: z.looseObject({ status: z.string().optional() }).optional(),
+  task_type: z.string().max(64).optional().catch(undefined),
+  is_backgrounded: z.boolean().optional().catch(undefined),
+  output_file: z.string().max(4096).optional().catch(undefined),
 });
 
 const RawStatus = z.looseObject({
@@ -152,6 +160,12 @@ const RawBackgroundTasks = z.looseObject({
   type: z.literal('system'),
   subtype: z.literal('background_tasks_changed'),
   tasks: z.array(z.unknown()).default([]),
+});
+/** One entry of `background_tasks_changed.tasks` (CLI 2.1.333): `{task_id, run_id, task_type, description}`. */
+const RawBackgroundTask = z.looseObject({
+  task_id: z.string().min(1).max(200),
+  task_type: z.string().max(64).optional().catch(undefined),
+  description: z.string().optional().catch(undefined),
 });
 
 export const RawControlResponse = z.looseObject({
@@ -320,7 +334,16 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
       if (subtype === 'background_tasks_changed') {
         const r = RawBackgroundTasks.safeParse(json);
         if (!r.success) return unknown(r.error.message);
-        return { events: [{ type: 'background-tasks', count: r.data.tasks.length }] };
+        const tasks = r.data.tasks.flatMap((t) => {
+          const x = RawBackgroundTask.safeParse(t);
+          if (!x.success) {
+            log?.('ignoring a background task entry of an unknown shape');
+            return [];
+          }
+          return [{ taskId: x.data.task_id, ...(x.data.task_type ? { taskType: x.data.task_type } : {}), ...(x.data.description ? { description: x.data.description.slice(0, 2000) } : {}) }];
+        });
+        // The list is only kept when every entry was understood: a partial list would read as tasks gone.
+        return { events: [{ type: 'background-tasks', count: r.data.tasks.length, ...(tasks.length === r.data.tasks.length && tasks.length <= 500 ? { tasks } : {}) }] };
       }
       if (subtype === 'task_started' || subtype === 'task_progress' || subtype === 'task_updated' || subtype === 'task_notification') {
         const r = RawTask.safeParse(json);
@@ -341,6 +364,9 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
               ...(t.summary ? { summary: t.summary } : {}),
               ...(t.last_tool_name ? { lastToolName: t.last_tool_name } : {}),
               ...(t.usage?.total_tokens !== undefined ? { totalTokens: t.usage.total_tokens } : {}),
+              ...(t.task_type ? { taskType: t.task_type } : {}),
+              ...(t.is_backgrounded !== undefined ? { backgrounded: t.is_backgrounded } : {}),
+              ...(t.output_file ? { outputFile: t.output_file } : {}),
             },
           ],
         };
@@ -435,11 +461,15 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
         events.push({ type: 'user-text', text: content, ...base });
         return { events };
       }
-      const hasToolResult = content.some((b) => ToolResultBlock.safeParse(b).success);
+      const toolResults = content.filter((b) => ToolResultBlock.safeParse(b).success).length;
+      const hasToolResult = toolResults > 0;
+      // The structured result belongs to the message's one tool_result (the CLI sends one per message).
+      const bash = toolResults === 1 ? RawBashResult.safeParse(m.tool_use_result) : undefined;
+      const backgroundTaskId = bash?.success ? { backgroundTaskId: bash.data.backgroundTaskId } : {};
       for (const block of content) {
         const tr = ToolResultBlock.safeParse(block);
         if (tr.success) {
-          events.push({ type: 'tool-result', toolUseId: tr.data.tool_use_id, isError: tr.data.is_error ?? false, content: toolResultText(tr.data.content), ...base });
+          events.push({ type: 'tool-result', toolUseId: tr.data.tool_use_id, isError: tr.data.is_error ?? false, content: toolResultText(tr.data.content), ...backgroundTaskId, ...base });
           continue;
         }
         const t = TextBlock.safeParse(block);

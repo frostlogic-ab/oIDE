@@ -19,6 +19,7 @@ const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary =>
   subagents: [],
   todos: [],
   backgroundTasks: 0,
+  backgroundCommands: [],
   createdAt: 1,
   updatedAt: 1,
   ...patch,
