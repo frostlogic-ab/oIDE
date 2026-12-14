@@ -273,6 +273,14 @@ summaries; builders answer with timers) and the check command.
 ## E2E (Playwright for Electron, `apps/desktop/e2e/`)
 
 `pnpm --filter @oide/desktop e2e` builds, then runs the built app with a temp `OIDE_USER_DATA`.
+
+**Run one spec by its path, never by a bare name.** From `apps/desktop`, `pnpm exec playwright test
+e2e/files-search.spec.ts` runs that file only (4 tests, 37 s). `playwright test files-search` does not: Playwright
+reads a bare filter as a regex on each spec's full path, and an oIDE worktree folder is named after its card
+(`…\e2e-files-search-ctrl-k-finds-a-file-by\…`), so the filter matched every spec and ran all 88 tests (14.3 min).
+Vitest's name filter is a substring of the path, with the same trap. The launch prompt's "a single test file" line
+(`gateChecksContract`, [verification](verification.md)) and the board planner's acceptance-criteria rule
+(`boardPlanBrief`, [kanban boards](kanban-boards.md)) both say to pass the path; so does CLAUDE.md. Card c_1l4lwpdlty.
 `launchApp(env)` takes extra env: `OIDE_CLAUDE_PATH` (CLI override; `FAKE_CLAUDE` is
 `tools/fake-claude/bin/fake-claude.cmd` on Windows, `.mjs` elsewhere) and `OIDE_E2E_TRUST=trust|untrusted`
 (answers the first-open trust dialog; honoured only by unpackaged builds).
