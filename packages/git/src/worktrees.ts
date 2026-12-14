@@ -69,6 +69,9 @@ export class WorktreeInUseError extends Error {}
 /** `restore`: the branch is gone (merged and deleted, discarded), so there is nothing to put a worktree on. */
 export class BranchGoneError extends Error {}
 
+/** `restore` with `onlyPath`: the old folder is taken (a folder there, a worktree git lists, or `avoid` claims it). */
+export class WorktreePathTakenError extends Error {}
+
 export interface RestoreWorktreeOptions {
   projectPath: string;
   projectId: string;
@@ -79,6 +82,11 @@ export interface RestoreWorktreeOptions {
   path?: string;
   /** Paths that are someone else's even when no folder is there now (another agent's recorded worktree, the pool's). */
   avoid?: (path: string) => boolean;
+  /**
+   * Only `path`, never a fresh name: `WorktreePathTakenError` when it is taken. Unarchive asks this, because an agent
+   * CLI keeps its sessions per folder (Claude Code: per working directory), so `--resume` finds one only there.
+   */
+  onlyPath?: boolean;
 }
 
 export interface RestoredWorktree {
@@ -354,7 +362,8 @@ export class WorktreeManager {
    * A worktree again for an archived agent whose folder was deleted while its branch was kept (Unarchive): `git
    * worktree add <path> <branch>`, at the branch's tip. The old `path` when nothing is there, else the project's
    * worktree folder with the branch's slug and the same unique-name rules as `create` (`-2`, `-3`, …); never a folder
-   * that exists, one git still lists, or one `avoid` claims. Throws `BranchGoneError` when the branch no longer exists,
+   * that exists, one git still lists, or one `avoid` claims (with `onlyPath`, `WorktreePathTakenError` instead of a fresh
+   * name). Throws `BranchGoneError` when the branch no longer exists,
    * and an Error when it is not an agent branch or is checked out in another worktree (git refuses that too).
    */
   restore(opts: RestoreWorktreeOptions): Promise<RestoredWorktree> {
@@ -374,6 +383,7 @@ export class WorktreeManager {
       const registered = entries.map((w) => pathKey(w.path));
       const free = (p: string) => !existsSync(p) && !registered.includes(pathKey(p)) && !opts.avoid?.(p) && !samePath(p, opts.projectPath);
       let path = opts.path && free(opts.path) ? opts.path : undefined;
+      if (!path && opts.onlyPath) throw new WorktreePathTakenError(opts.path ? `${opts.path} is taken.` : 'No earlier worktree path to use.');
       if (!path) {
         const root = this.root(opts.projectId, opts.projectPath, opts.location);
         const base = slugify(branch.slice(BRANCH_PREFIX.length));

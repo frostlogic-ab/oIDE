@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { BranchGoneError, WorktreeManager, defaultBranch, isLockError, parseWorktreeList, pushState, removeTree, slugify } from '../src/worktrees.js';
+import { BranchGoneError, WorktreeManager, WorktreePathTakenError, defaultBranch, isLockError, parseWorktreeList, pushState, removeTree, slugify } from '../src/worktrees.js';
 import { detectOverlaps, intersectChangedFiles } from '../src/overlaps.js';
 import { isInside, samePath } from '../src/paths.js';
 import { parsePrView, GhCli } from '../src/gh.js';
@@ -210,6 +210,10 @@ describe('WorktreeManager', () => {
     expect(sh(again.path, 'rev-parse', 'HEAD').trim()).toBe(tip);
     await wm.remove(repo, again.path, { force: true, deleteBranch: false });
     mkdirSync(wt.path, { recursive: true });
+    // onlyPath (Unarchive: the CLI finds its session only in the old folder): the taken path is refused, nothing made.
+    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path, onlyPath: true })).rejects.toBeInstanceOf(WorktreePathTakenError);
+    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, onlyPath: true })).rejects.toBeInstanceOf(WorktreePathTakenError);
+    expect((await wm.list(repo)).map((w) => w.branch)).toEqual(['main']);
     const third = await wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path });
     expect(samePath(third.path, wt.path)).toBe(false);
   });

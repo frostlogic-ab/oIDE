@@ -7,7 +7,7 @@ import { WORKTREE_GONE } from '@oide/agent-core';
 import { WorktreeManager, samePath } from '@oide/git';
 import type { AgentSummary, Project } from '@oide/protocol';
 import { defaultSettings, openStore } from '@oide/store';
-import { AgentsService } from './agents.js';
+import { AgentsService, worktreeFolderTaken } from './agents.js';
 
 /**
  * Unarchive of an agent whose worktree was cleaned up (Settings › Agents › Clean up worktrees, Right away): a
@@ -139,7 +139,7 @@ describe('Unarchive recreates a cleaned-up worktree from its kept branch (real r
     expect((await t.worktrees.list(t.repo)).length).toBe(1);
   });
 
-  it('never reuses a path the pool handed to another agent: a fresh folder on the branch instead', async () => {
+  it('never reuses a path the pool handed to another agent: Resume stays blocked, nothing is made', async () => {
     const t = setup();
     const wt = await t.archivedAgent('a1', 'shared-slug');
     // The warm pool handed this agent's folder to agent b (recycled): a1's path was cleared, b's row has it now.
@@ -149,11 +149,51 @@ describe('Unarchive recreates a cleaned-up worktree from its kept branch (real r
     t.db.agents.insert({ id: 'b', projectId: t.project.id, spec, status: 'stopped', worktreePath: wt.path, branch: 'oide/b' });
 
     const back = await t.svc.unarchive('a1');
-    expect(back.resumeBlocked).toBeUndefined();
-    expect(samePath(back.worktreePath!, wt.path)).toBe(false);
-    expect(sh(back.worktreePath!, 'rev-parse', 'HEAD')).toBe(wt.tip);
-    // b's folder was never made by this unarchive.
+    expect(back.resumeBlocked).toBe(WORKTREE_GONE);
+    expect(back.worktreeRecreated).toBeUndefined();
+    // b's folder was never made by this unarchive, nor any other.
     expect(existsSync(wt.path)).toBe(false);
+    expect((await t.worktrees.list(t.repo)).length).toBe(1);
+  });
+
+  it("its old folder is someone else's now: no worktree in a new folder (the CLI would not find the session there), Resume blocked", async () => {
+    const t = setup();
+    const wt = await t.archivedAgent('a1', 'taken');
+    // Another agent's row records that folder (it may be made at any time), or something is there already.
+    const spec = { projectId: t.project.id, title: 'c', goal: 'c', strategy: { kind: 'single' as const, lead: { model: 'sonnet' } } };
+    t.db.agents.insert({ id: 'c', projectId: t.project.id, spec, status: 'stopped', worktreePath: wt.path, branch: 'oide/c' });
+
+    const back = await t.svc.unarchive('a1');
+    expect(back.resumeBlocked).toBe(worktreeFolderTaken('oide/taken'));
+    expect(back.worktreeRecreated).toBeUndefined();
+    expect(existsSync(wt.path)).toBe(false);
+    expect((await t.worktrees.list(t.repo)).length).toBe(1);
+    // The branch is still there with its commits.
+    expect(sh(t.repo, 'rev-parse', 'oide/taken')).toBe(wt.tip);
+  });
+
+  it('Delete permanently waits for an Unarchive that is making the worktree; a row deleted meanwhile takes the new folder with it', async () => {
+    const t = setup();
+    const wt = await t.archivedAgent('a1', 'raced');
+    const pending = t.svc.unarchive('a1');
+    await expect(t.svc.deletePermanently('a1')).rejects.toThrow(/being unarchived/);
+    expect((await pending).resumeBlocked).toBeUndefined();
+
+    // A row that goes another way while `git worktree add` runs: nothing comes back, the folder goes, the branch stays.
+    const u = setup();
+    const wt2 = await u.archivedAgent('a2', 'raced-two');
+    const restore = u.worktrees.restore.bind(u.worktrees);
+    u.worktrees.restore = async (o) => {
+      const made = await restore(o);
+      u.db.agents.remove('a2');
+      return made;
+    };
+    await expect(u.svc.unarchive('a2')).rejects.toThrow(/No archived agent/);
+    expect(u.svc.supervisor.get('a2')).toBeUndefined();
+    expect(existsSync(wt2.path)).toBe(false);
+    expect((await u.worktrees.list(u.repo)).length).toBe(1);
+    expect(sh(u.repo, 'rev-parse', 'oide/raced-two')).toBe(wt2.tip);
+    expect(existsSync(wt.path)).toBe(true);
   });
 
   it('an untrusted project keeps today\'s behaviour (no setup could run there)', async () => {

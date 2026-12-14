@@ -188,17 +188,23 @@ Injected interfaces (`ports.ts`):
 - Unarchive of a cleaned-up worktree (main, `AgentsService.unarchive`): when the archived summary says
   `worktreeRemoved` (or the folder is gone), the agent worked in a worktree (`worktree-from-main` /
   `-current`), its `oide/*` branch still exists and the project is open and trusted, main makes the worktree
-  again with `WorktreeManager.restore` ([git-worktrees](git-worktrees.md)): the old path when nothing is there
-  and no other agent's row or the warm pool claims it (the Claude Code CLI keeps a session per folder, so the
-  same path lets `--resume` find it), else a fresh name in the worktree folder. Never a recycled worktree: an
-  agent whose folder the pool handed on has no `worktreePath` any more, and the folder is in the other agent's
-  row. The root is registered, the new `worktreePath` stored, `resumeBlocked` cleared and
+  again with `WorktreeManager.restore({ …, onlyPath: true })` ([git-worktrees](git-worktrees.md)) at its old
+  path, and only there: the Claude Code CLI keeps its sessions per working directory
+  (`~/.claude/projects/<encoded cwd>`), so `--resume` finds the session in that folder and nowhere else, and
+  oIDE never copies or moves the CLI's own session files. When the old folder is taken (something is there,
+  git lists a worktree there, another agent's row records it, or the warm pool has it) nothing is made and
+  Resume stays blocked with "Its worktree was deleted and its folder is in use now, so this session cannot be
+  resumed. Its branch oide/<slug> is kept." (`worktreeFolderTaken`). Never a recycled worktree: an agent whose
+  folder the pool handed on has no `worktreePath` any more (the folder is in the other agent's row), so it
+  keeps `WORKTREE_GONE`. The root is registered, the new `worktreePath` stored, `resumeBlocked` cleared and
   `summary.worktreeRecreated = { at, branch }` set. The supervisor owes such an agent its setup
   (`setupPending` from `worktreeRecreated` in `newRecord`, so also after a restart): `.oide/setup` or the
   lockfile install runs before its next turn, as for a new worktree, and `worktreeRecreated` is cleared once
   it succeeded. Always a fresh worktree, never one from the pool. A deleted branch (merged and deleted,
   discarded), an untrusted project, or git refusing (the branch checked out elsewhere) keeps
-  `resumeBlocked: WORKTREE_GONE`. Two Unarchive calls at once share one answer. Focus shows "Worktree
+  `resumeBlocked: WORKTREE_GONE`. Two Unarchive calls at once share one answer; Delete permanently is refused
+  (`conflict`) while one runs, and a row that is deleted (or an agent put back on the Wall another way) while
+  `git worktree add` runs makes Unarchive remove the new folder again (branch kept) and bring nothing back. Focus shows "Worktree
   recreated from oide/<slug>; setup runs before the next turn" while `worktreeRecreated` is set; telemetry
   `agent_unarchived.worktree_recreated`. Tests: `unarchive-worktree.test.ts` (main, real repository),
   `supervisor-archive.test.ts` (setup before the next turn, also after a restart).
