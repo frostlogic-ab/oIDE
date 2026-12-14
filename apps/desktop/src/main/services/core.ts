@@ -36,6 +36,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { CheckedTrees } from './checked-trees.js';
+import { headOf, wholeListWhy } from './checks-carry.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
@@ -956,6 +957,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     batches: gateBatches,
     // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
+    // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).
+    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now) },
     log: ctx.log,
   });
   agents.checks = checks;

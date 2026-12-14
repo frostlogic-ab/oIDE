@@ -1101,6 +1101,13 @@ export const ChecksRunCheck = z.object({
    * `rerunFiles`, one file at a time) instead of the whole check: those files, relative to the worktree.
    */
   rerunFiles: z.array(z.string().max(300)).max(10).optional(),
+  /**
+   * Not run in this run: a fix round after a check failure reruns only the checks that failed (wiki verification.md ›
+   * Fix rounds, Settings › Agents › After a fix, rerun only the checks that failed). This check passed in gate round
+   * `round` (1 = the first submit's checks), finished at `at` (ms), and keeps that result: `status` is `passed` and
+   * `durationMs` that run's. Never in a whole-list answer (CheckedTrees); landing runs the full list again.
+   */
+  carried: z.object({ round: z.number().int().min(1).max(99), at: z.number() }).optional(),
 });
 export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
 

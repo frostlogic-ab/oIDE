@@ -168,6 +168,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
+  'agents.verification.rerunOnlyFailed',
   'agents.verification.reviewWhileChecking',
   'agents.verification.gateBatch',
   'agents.landing.mode',

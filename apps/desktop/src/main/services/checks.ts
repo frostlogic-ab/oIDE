@@ -10,6 +10,7 @@ import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedChe
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
+import { headOf, wholeListWhy, type RunPoint, type WholeListWhy } from './checks-carry.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
@@ -66,6 +67,11 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   batch already passed with this list and setup (`passedBefore`; main fixers never) does not run: it ends `done` with
  *   those rows, each output saying so. That is the landing queue's recheck of work with main merged in, when main is
  *   what the batch stacked it onto.
+ * - Fix rounds (wiki verification.md › Fix rounds): a gate run after a check-failure send-back (`onlyFailed`) runs only
+ *   the checks that did not pass in the agent's last gate run alone, when that run used this same list and nothing that
+ *   prepares a check changed since (`carryOf`, checks-carry.ts: setup, checks.json and lockfiles; no merge commit; the
+ *   same history). The others keep their pass as `carried` rows (their output files stay). It runs alone (`alone:
+ *   'fix-round'`), never in a gate batch, and never as a kept whole-list answer. Without `carry` (tests) it never carries.
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -109,6 +115,7 @@ export interface ChecksServiceOptions {
     checks: ReturnType<typeof countBucket>;
     flaky: ReturnType<typeof countBucket>;
     file_reruns: ReturnType<typeof countBucket>;
+    carried?: ReturnType<typeof countBucket>;
     fast_first?: 'ended' | 'passed';
   }) => void;
   /** Queued runs wait because the project's list changed and is not accepted: once per project and list. */
@@ -128,6 +135,14 @@ export interface ChecksServiceOptions {
   defaultInstall?: (dir: string) => Promise<DefaultInstall | undefined>;
   mainFile?: typeof readFileOnDefaultBranch;
   fingerprint?: (cwd: string) => Promise<string>;
+  /**
+   * Fix rounds (checks-carry.ts): the commit HEAD is on, and why the whole list must run rather than only the checks
+   * that failed at `from`. Unset: a fix round always runs the whole list (as before).
+   */
+  carry?: {
+    head(cwd: string): Promise<string | undefined>;
+    wholeListWhy(cwd: string, from: RunPoint, nowTree: string): Promise<WholeListWhy | undefined>;
+  };
   /** Gate batches (ADR 0050, gate-batch.ts). Unset: every gate run runs alone, as before. */
   batches?: GateBatcher;
   /** A kept passed answer for this list on worktree tree `tree` (checked-trees.ts): the gate run need not run. */
@@ -325,6 +340,11 @@ interface Entry {
   reused?: boolean;
   /** It runs in a gate batch now, not in its own worktree. */
   inBatch?: boolean;
+  /**
+   * A fix round (`onlyFailed`): the checks of list `hash` that keep their earlier pass, by id, as their rows show. Dropped
+   * when the list changes before the run starts (the whole list runs then).
+   */
+  carry?: { hash: string; rows: Map<string, ChecksRunCheck> };
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -344,6 +364,11 @@ const NO_CHECKS = 'This project declares no checks (.oide/checks.json).';
 /** The rows of a run that has not started: what will run. */
 function pendingChecks(checks: readonly ProjectCheck[]): ChecksRunCheck[] {
   return checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' }));
+}
+
+/** The rows of a run that has not started: what will run, and a fix round's carried passes in their place. */
+function rowsOf(checks: readonly ProjectCheck[], carry: Entry['carry']): ChecksRunCheck[] {
+  return checks.map((c) => carry?.rows.get(c.id) ?? { id: c.id, name: c.name, status: 'pending' });
 }
 
 /** A builder whose launch still reads the list (`gateChecksAtLaunch`). */
@@ -406,6 +431,8 @@ export class ChecksService {
   private readonly told = new Map<string, string>();
   /** Per agent: the list its last started run used. */
   private readonly lastList = new Map<string, ProjectChecksInfo>();
+  /** Per agent: the commit HEAD was on when its last gate run alone started (fix rounds, `carry`). */
+  private readonly lastHead = new Map<string, string>();
   private readonly maxConcurrent: number;
   private readonly runCommand: typeof runShellCommand;
   private readonly fingerprintOf: (cwd: string) => Promise<string>;
@@ -552,6 +579,11 @@ export class ChecksService {
       const held = e.run.waiting === 'accept';
       if (e.hash === list.hash && held === !list.accepted) continue;
       e.hash = list.hash;
+      // A fix round's carried passes are of the list it was planned with: another list runs whole (and may be batched).
+      if (e.carry && e.carry.hash !== list.hash) {
+        delete e.carry;
+        if (e.alone === 'fix-round') delete e.alone;
+      }
       const { waiting, waitingUntil, ...rest } = e.run;
       if (!list.accepted) e.heldSince ??= this.now();
       else if (e.heldSince !== undefined) {
@@ -561,7 +593,7 @@ export class ChecksService {
         released = true;
       }
       const still = list.accepted ? (held ? undefined : waiting) : ('accept' as const);
-      e.run = { ...rest, ...(still ? { waiting: still } : {}), ...(still === 'batch' && waitingUntil !== undefined ? { waitingUntil } : {}), checks: pendingChecks(list.checks) };
+      e.run = { ...rest, ...(still ? { waiting: still } : {}), ...(still === 'batch' && waitingUntil !== undefined ? { waitingUntil } : {}), checks: rowsOf(list.checks, e.carry) };
       this.publish(e);
     }
     const first = list.accepted ? undefined : this.queuedOf(projectId)[0];
@@ -633,8 +665,10 @@ export class ChecksService {
   /**
    * Queue a run of the project's checks on the agent's worktree. Refuses with an IpcError (see `prepare`).
    * `rerunFailed`: the verification gate's runs (when Settings › Agents allows it) run a failed check once more.
+   * `onlyFailed`: a fix round after the gate sent check failures back in round `round` (wiki verification.md › Fix
+   * rounds): run only the checks that did not pass in the agent's last gate run, when that is safe (`carryOf`).
    */
-  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean } = {}): Promise<void> {
+  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean; onlyFailed?: { round: number } } = {}): Promise<void> {
     const gate = trigger === 'submit' && opts.rerunFailed !== undefined;
     // A cancelled run that has not ended yet (the gate batch it was in stops first, which takes git work): the new run
     // waits for it instead of being refused, so a quick submit after a person's message is checked, not `checks-missing`.
@@ -659,11 +693,15 @@ export class ChecksService {
     }
     if (this.disposed) throw new IpcError('oIDE is quitting', 'unavailable');
     if (this.entries.has(agentId) || this.preparing.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
+    // The run a fix round would carry passes from: the agent's last one, before this one replaces it.
+    const prev = gate && opts.onlyFailed ? this.o.agents.get(agentId)?.checksRun : undefined;
     this.preparing.add(agentId);
     let plan: Plan;
+    let carry: Entry['carry'];
     try {
       plan = await this.prepare(agentId);
       if (!plan.list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
+      if (opts.onlyFailed) carry = await this.carryOf(agentId, plan, prev, opts.onlyFailed.round);
     } finally {
       this.preparing.delete(agentId);
     }
@@ -676,11 +714,13 @@ export class ChecksService {
       projectId: plan.projectId,
       hash: plan.list.hash,
       ctrl: new AbortController(),
-      run: { state: 'queued', trigger, startedAt: this.now(), checks: pendingChecks(plan.checks), ...(failedBatch ? { failedBatch } : {}) },
+      run: { state: 'queued', trigger, startedAt: this.now(), checks: rowsOf(plan.checks, carry), ...(failedBatch ? { failedBatch } : {}) },
       rerunFailed: opts.rerunFailed === true,
       queuedAt: this.now(),
       gate,
-      ...(failedBatch ? { alone: 'failed' } : {}),
+      // A fix round checks only some of the list: never stacked into a whole-list gate batch.
+      ...(failedBatch ? { alone: 'failed' } : carry ? { alone: 'fix-round' } : {}),
+      ...(carry ? { carry } : {}),
       done,
       resolveDone,
     };
@@ -689,6 +729,40 @@ export class ChecksService {
     this.publish(entry);
     this.queue.push(agentId);
     this.pump();
+  }
+
+  /**
+   * Fix rounds: the checks of `plan` that keep their pass from `prev`, the agent's last run, because only the failed ones
+   * need to run again. Undefined (the whole list runs) when `prev` is not a finished gate run of this agent's own work
+   * alone (a batch, a run that looked like the machine, a manual run), it ran another list, nothing or everything would
+   * be carried, or what prepares a check changed since (checks-carry.ts). A row carried before keeps its round.
+   */
+  private async carryOf(agentId: string, plan: Plan, prev: ChecksRun | undefined, round: number): Promise<Entry['carry']> {
+    const carry = this.o.carry;
+    const why = (reason: string): undefined => {
+      this.o.log?.debug('fix round: the whole list runs', agentId, reason);
+      return undefined;
+    };
+    if (!carry) return undefined;
+    if (!prev || prev.state !== 'done' || prev.trigger !== 'submit' || prev.batch || prev.environment || !prev.fingerprint) return why('no-run');
+    if (this.lastList.get(agentId)?.hash !== plan.list.hash) return why('list');
+    const head = this.lastHead.get(agentId);
+    if (!head) return why('no-head');
+    const before = new Map(prev.checks.map((c) => [c.id, c]));
+    const at = prev.finishedAt ?? prev.startedAt;
+    const rows = new Map<string, ChecksRunCheck>();
+    for (const c of plan.checks) {
+      const r = before.get(c.id);
+      // Only a pass on the first try: a flaky check (failed, then passed) runs again.
+      if (r?.status !== 'passed' || r.firstTry || r.rerunFiles) continue;
+      rows.set(c.id, { id: c.id, name: c.name, status: 'passed', ...(r.durationMs !== undefined ? { durationMs: r.durationMs } : {}), carried: r.carried ?? { round: Math.min(99, Math.max(1, round)), at } });
+    }
+    if (!rows.size || rows.size >= plan.checks.length) return why('nothing-to-carry');
+    const now = await this.fingerprintSafe(agentId, plan.cwd);
+    if (!now) return why('no-fingerprint');
+    const changed = await carry.wholeListWhy(plan.cwd, { tree: prev.fingerprint, head }, now).catch((): WholeListWhy => 'unknown');
+    if (changed) return why(changed);
+    return { hash: plan.list.hash, rows };
   }
 
   /**
@@ -1275,6 +1349,8 @@ export class ChecksService {
       this.queue.unshift(agentId);
       return this.applyList(plan.projectId, plan.list);
     }
+    // A fix round planned with another list: the whole list runs.
+    if (e.carry && e.carry.hash !== plan.list.hash) delete e.carry;
     // A tree that already passed the whole list: its kept answer, no fast checks alone either.
     if (e.gate && (await this.reuse(e, plan))) return;
     if (e.fastRunning) {
@@ -1295,29 +1371,40 @@ export class ChecksService {
       startedAt: this.now(),
       ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}),
       ...(e.fastRunning ? { fastOnly: true as const } : {}),
-      checks: pendingChecks(plan.checks),
+      checks: rowsOf(plan.checks, e.carry),
     };
     this.lastFailingFiles.delete(agentId);
     this.publish(e);
+    const carried = e.carry?.rows;
     const dir = this.outputDir(agentId);
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    // A fix round keeps the carried checks' output (Review still shows it): only the others' files go.
+    if (carried) await Promise.all(plan.checks.filter((c) => !carried.has(c.id)).map((c) => this.removeOutput(agentId, c.id)));
+    else await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     await mkdir(dir, { recursive: true });
     // A report left by an earlier run must never name this run's failures: remove it first. One that
     // cannot be removed is not read.
     const reports = new Set<number>();
     if (e.rerunFailed) {
       for (const [i, c] of plan.checks.entries()) {
+        if (carried?.has(c.id)) continue;
         if (c.rerunFiles && (await removeReport(plan.cwd, c.rerunFiles.report))) reports.add(i);
       }
     }
     // A rerun needs proof that the worktree stayed the same: its fingerprint before and after the first pass.
     const before = e.rerunFailed ? await this.fingerprintSafe(agentId, plan.cwd) : undefined;
     if (before !== undefined) e.startedOn = before;
+    // Where a later fix round compares from (checks-carry.ts): the gate's own runs alone only.
+    if (e.gate && this.o.carry) {
+      const head = await this.o.carry.head(plan.cwd).catch(() => undefined);
+      if (head) this.lastHead.set(agentId, head);
+      else this.lastHead.delete(agentId);
+    }
     /** The failing test files each failed check's report named, read right after the check ran. */
     const files = new Map<number, string[]>();
     for (let i = 0; i < plan.checks.length; i++) {
       const c = plan.checks[i]!;
       if (ctrl.signal.aborted) break;
+      if (carried?.has(c.id)) continue;
       this.setCheck(e, i, { status: 'running' });
       const r = await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
       await this.writeOutput(agentId, c.id, r);
@@ -1408,12 +1495,13 @@ export class ChecksService {
     const environment = classifyFailure(failed);
     if (environment) e.run = { ...e.run, environment };
     if (files.size) this.lastFailingFiles.set(e.agentId, [...files].sort().slice(0, 20));
-    // Whole-check passes only: a flaky pass or a rerun by files says nothing about the usual time.
+    // Whole-check passes only: a flaky pass or a rerun by files says nothing about the usual time, and a carried row
+    // is an earlier run's sample, already counted.
     // The whole list: a run of the fast checks alone keeps the others' samples.
     const ids = new Set(plan.list.checks.map((c) => c.id));
     let changed = false;
     for (const c of e.run.checks) {
-      if (c.status !== 'passed' || c.durationMs === undefined || !ids.has(c.id)) continue;
+      if (c.status !== 'passed' || c.durationMs === undefined || c.carried || !ids.has(c.id)) continue;
       typical = { ...typical, [c.id]: addSample(samplesOf(c.id), c.durationMs) };
       changed = true;
     }
@@ -1476,6 +1564,13 @@ export class ChecksService {
     }
   }
 
+  /** One check's output files (both tries) from an earlier run. */
+  private async removeOutput(agentId: string, checkId: string): Promise<void> {
+    for (const f of [this.outputFile(agentId, checkId), this.truncatedMarker(agentId, checkId), this.outputFile(agentId, checkId, 'first'), this.truncatedMarker(agentId, checkId, 'first')]) {
+      await rm(f, { force: true }).catch(() => undefined);
+    }
+  }
+
   private async writeOutput(agentId: string, checkId: string, r: { output: string; truncated: boolean } | { text: string; truncated: boolean }): Promise<void> {
     await writeFile(this.outputFile(agentId, checkId), 'output' in r ? r.output : r.text, 'utf8').catch(() => undefined);
     if (r.truncated) await writeFile(this.truncatedMarker(agentId, checkId), '', 'utf8').catch(() => undefined);
@@ -1512,6 +1607,7 @@ export class ChecksService {
               : 'passed';
     const flaky = cancelled ? 0 : checks.filter((c) => c.status === 'flaky').length;
     const fileReruns = checks.filter((c) => c.rerunFiles).length;
+    const carriedCount = checks.filter((c) => c.carried).length;
     try {
       this.o.track?.({
         trigger: e.run.trigger,
@@ -1520,6 +1616,8 @@ export class ChecksService {
         checks: countBucket(checks.length),
         flaky: countBucket(flaky),
         file_reruns: countBucket(fileReruns),
+        // Only on a fix round that carried checks (unset: every check ran).
+        ...(carriedCount ? { carried: countBucket(carriedCount) } : {}),
         ...(e.run.fastOnly ? { fast_first: 'ended' as const } : e.fastPassed ? { fast_first: 'passed' as const } : {}),
       });
     } catch {}
@@ -1631,6 +1729,7 @@ export class ChecksService {
     this.lastFailingFiles.delete(agentId);
     this.lastEnd.delete(agentId);
     this.lastList.delete(agentId);
+    this.lastHead.delete(agentId);
     this.told.delete(agentId);
     if (e) await e.done;
     await rm(this.outputDir(agentId), { recursive: true, force: true }).catch(() => undefined);
