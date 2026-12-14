@@ -5,9 +5,13 @@
  * Keys: J / K next / previous file, ] / [ next / previous hunk. Wiki: screen-review.md.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ArchiveReason } from '@oide/protocol';
-import { Button, EmptyState, Spinner } from '@oide/ui';
+import type { ArchiveReason, FileDiff } from '@oide/protocol';
+import { Button, EmptyState, Spinner, useContextMenu, type ContextMenuEntry } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
+import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { trackContextMenuOpened } from '../../lib/telemetry';
+import { joinPath } from '../Files/filesStore';
+import { copyText, revealLabel } from '../Files/TreeActions';
 import { keymap } from '../../lib/keymap';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgent } from '../../stores/agents';
@@ -186,6 +190,54 @@ export default function ReviewScreen() {
     diffRef.current?.scrollToHunk(next);
   };
 
+  // Right-click (or the Menu key on) a file in the list: open it in Files, copy its path, reveal it,
+  // or mark it viewed without opening it.
+  const fileMenu = useContextMenu<FileDiff>({ keyOffset: 24, onOpen: (via) => trackContextMenuOpened('review_file', via) });
+  const fileMenuItems = (f: FileDiff | undefined): ContextMenuEntry[] => {
+    if (!f) return [];
+    const deleted = f.status === 'deleted';
+    const notOnDisk = deleted ? 'This file was deleted in this change' : !root ? "This agent's worktree is gone" : undefined;
+    const seen = viewed.has(f.path);
+    return [
+      {
+        id: 'open',
+        label: 'Open in Files',
+        icon: 'file',
+        disabled: Boolean(notOnDisk),
+        title: notOnDisk,
+        onSelect: () => root && navigate('files', { root, path: f.path }),
+      },
+      { id: 'sep-1', separator: true },
+      { id: 'copy-rel', label: 'Copy relative path', onSelect: () => void copyText(f.path, 'relative path') },
+      {
+        id: 'copy-path',
+        label: 'Copy full path',
+        icon: 'link',
+        disabled: !root,
+        title: root ? undefined : "This agent's worktree is gone",
+        onSelect: () => root && void copyText(joinPath(root, f.path), 'path'),
+      },
+      {
+        id: 'reveal',
+        label: revealLabel(),
+        icon: 'external-link',
+        disabled: Boolean(notOnDisk),
+        title: notOnDisk,
+        onSelect: () => {
+          if (!root) return;
+          oide.invoke('shell.revealPath', { path: joinPath(root, f.path) }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
+        },
+      },
+      { id: 'sep-2', separator: true },
+      {
+        id: 'viewed',
+        label: seen ? 'Mark as not viewed' : 'Mark as viewed',
+        icon: 'check',
+        onSelect: () => void review.toggleViewed(f.path, !seen),
+      },
+    ];
+  };
+
   useKeymapScope('review', {
     'review.nextFile': () => selectFile(selected + 1),
     'review.prevFile': () => selectFile(selected - 1),
@@ -261,8 +313,9 @@ export default function ReviewScreen() {
                   aria-current={current ? 'true' : undefined}
                   title={f.path}
                   onClick={() => selectFile(i)}
+                  {...fileMenu.bind(f)}
                   className={`w-full flex gap-2 items-center px-2 py-1.5 border-0 rounded-sm text-left font-mono text-[11.5px] cursor-pointer ${
-                    current ? 'bg-selected text-ink' : `bg-transparent hover:bg-raised ${seen ? 'text-ink-3' : 'text-ink-2'}`
+                    current || (fileMenu.open && fileMenu.target === f) ? 'bg-selected text-ink' : `bg-transparent hover:bg-raised ${seen ? 'text-ink-3' : 'text-ink-2'}`
                   }`}
                 >
                   {current ? (
@@ -289,6 +342,7 @@ export default function ReviewScreen() {
             );
           })}
         </ul>
+        {fileMenu.menu(fileMenuItems, (f) => (f ? `Actions for ${f.path}` : 'File actions'))}
         <div className="flex-1" />
         <div role="group" aria-label="Diff view" className="flex gap-1 p-1 rounded-md bg-card mt-2">
           {(['unified', 'split'] as const).map((v) => (

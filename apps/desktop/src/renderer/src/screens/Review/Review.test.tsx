@@ -419,6 +419,67 @@ describe('Review screen', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.setViewed', { agentId: 'a-webhook', path: 'src/webhooks/retry.ts', viewed: false }));
   });
 
+  describe('right-click on a changed file', () => {
+    const row = (path: string) => within(screen.getByRole('list', { name: 'Files' })).getByTitle(path);
+    const item = (name: string) => within(screen.getByRole('menu')).getByRole('menuitem', { name });
+
+    it('copies the relative path, and the full path in the worktree', async () => {
+      await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+      const writeText = vi.fn(async (_text: string) => {});
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      render(<ReviewScreen />);
+      await screen.findByTitle('src/webhooks/handler.ts');
+      fireEvent.contextMenu(row('src/webhooks/handler.ts'));
+      expect(screen.getByRole('menu', { name: 'Actions for src/webhooks/handler.ts' })).toBeTruthy();
+      fireEvent.click(item('Copy relative path'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('src/webhooks/handler.ts'));
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.contextMenu(row('src/webhooks/handler.ts'));
+      fireEvent.click(item('Copy full path'));
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/billing-api[\\/]webhook-retry[\\/]src[\\/]webhooks[\\/]handler\.ts$/)));
+    });
+
+    it('Mark as viewed adds the check mark to the row, Mark as not viewed removes it', async () => {
+      const { invoke } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+      render(<ReviewScreen />);
+      await screen.findByTitle('src/webhooks/handler.ts');
+      expect(within(row('src/webhooks/handler.ts')).queryByRole('img', { name: 'Viewed' })).toBeNull();
+      // The Menu key opens the same menu from the keyboard.
+      fireEvent.keyDown(row('src/webhooks/handler.ts'), { key: 'ContextMenu' });
+      fireEvent.click(item('Mark as viewed'));
+      expect(within(row('src/webhooks/handler.ts')).getByRole('img', { name: 'Viewed' })).toBeTruthy();
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.setViewed', { agentId: 'a-webhook', path: 'src/webhooks/handler.ts', viewed: true }));
+      fireEvent.contextMenu(row('src/webhooks/handler.ts'));
+      fireEvent.click(item('Mark as not viewed'));
+      expect(within(row('src/webhooks/handler.ts')).queryByRole('img', { name: 'Viewed' })).toBeNull();
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.setViewed', { agentId: 'a-webhook', path: 'src/webhooks/handler.ts', viewed: false }));
+    });
+
+    it("Open in Files opens the file from the agent's worktree; a deleted file cannot be opened and says why", async () => {
+      const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+      invoke.mockImplementation((async (command: string, input: unknown) => {
+        const out = await real(command as never, input as never);
+        if (command !== 'git.diff') return out;
+        return [...(out as FileDiff[]), { path: 'src/old.ts', status: 'deleted', additions: 0, deletions: 4, binary: false, patch: '' }];
+      }) as never);
+      render(<ReviewScreen />);
+      await screen.findByTitle('src/old.ts');
+
+      fireEvent.contextMenu(row('src/old.ts'));
+      const open = item('Open in Files');
+      expect(open.getAttribute('aria-disabled') ?? String((open as HTMLButtonElement).disabled)).toBe('true');
+      expect(open.getAttribute('title')).toBe('This file was deleted in this change');
+      fireEvent.keyDown(open, { key: 'Escape' });
+
+      fireEvent.contextMenu(row('src/webhooks/handler.ts'));
+      fireEvent.click(item('Open in Files'));
+      expect(useRouter.getState().route).toEqual({
+        screen: 'files',
+        params: { root: expect.stringMatching(/billing-api[\\/]webhook-retry$/), path: 'src/webhooks/handler.ts' },
+      });
+    });
+  });
+
   it('with nothing to push, offers Archive session instead of a pull request or a merge', async () => {
     const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
     invoke.mockImplementation((async (command: string, input: unknown) => {
