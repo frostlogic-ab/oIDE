@@ -5,6 +5,7 @@ import {
   slashCommandOf,
   type AgentSpec,
   type ArchiveReason,
+  type BackgroundStopResult,
   type MessageAttachment,
   type PermissionAnswer,
   type PermissionMode,
@@ -90,6 +91,11 @@ const commands: CommandHandlers = {
   },
   'agents.deletePermanently': (ctx, { output }) => {
     if ((output as { deleted?: boolean }).deleted) ctx.emit('agent_deleted', {});
+  },
+  // One background command stopped from oIDE (ADR 0054): the CLI, the outcome and how long it ran; never the command.
+  'agents.stopBackgroundCommand': (ctx, { output }) => {
+    const o = output as BackgroundStopResult;
+    ctx.emit('background_command_stopped', { cli: o.cli, outcome: o.outcome, ran_for: durationBucket(o.ranForMs) });
   },
   'shell.openLink': (ctx, { output }) => {
     // A link in the chat. Never the URL: only whether it opened and whether main had to ask first.

@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { AgentEvent, PermissionMode, type AgentEventDraft, type AgentSpec, type UserMessage } from '@oide/protocol';
+import { AgentEvent, PermissionMode, type AgentEventDraft, type AgentSpec, type BackgroundCommandInfo, type UserMessage } from '@oide/protocol';
 import { resolveSpawn } from '../cli.js';
 import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
+import { endProcessTree, findCommandRoot, systemProcessLister } from '../process-tree.js';
 import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
 import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest, type JsonRpcSettled } from './jsonrpc.js';
 import { agyOideTool, type AcpLaunch } from './launch.js';
@@ -547,6 +548,37 @@ class AcpAgentHandle implements AgentHandle {
   }
 
   // ------------------------------------------------------------ controls
+
+  /**
+   * agy has no request for it (ADR 0054): end the command's process tree, found by walking down from this agent's
+   * own agy process (never up from a match, never agy itself). agy then ends the `run_command` call itself
+   * ("Command exited with code 1"). Throws, stopping nothing, when no single process under agy runs the command.
+   */
+  async stopBackgroundCommand(cmd: BackgroundCommandInfo): Promise<'sent'> {
+    const root = this.child.pid;
+    if (!this.isAlive || root === undefined) throw new ControlError('The agent process is not running');
+    const tree = this.opts.processTree;
+    const list = tree?.list ?? systemProcessLister(this.platform);
+    let found: ReturnType<typeof findCommandRoot>;
+    try {
+      found = findCommandRoot(await list(), root, cmd.command, cmd.startedAt);
+    } catch (err) {
+      throw new ControlError(`Could not list this computer's processes: ${(err as Error).message}`);
+    }
+    if ('error' in found) {
+      throw new ControlError(
+        found.error === 'ambiguous'
+          ? 'More than one running command matches it under the agent’s agy process, so oIDE stopped none. Ask the agent to stop it.'
+          : 'oIDE found no process for this command under the agent’s agy process, so it stopped nothing.',
+      );
+    }
+    try {
+      await endProcessTree({ rootPid: root, target: found.proc, list, platform: this.platform, ...(tree?.killer ? { killer: tree.killer } : {}), ...(tree?.graceMs !== undefined ? { graceMs: tree.graceMs } : {}) });
+    } catch (err) {
+      throw new ControlError((err as Error).message);
+    }
+    return 'sent';
+  }
 
   /** `session/cancel`: the turn ends with stopReason `cancelled`; open prompts are answered `cancelled`. */
   async interrupt(): Promise<void> {
