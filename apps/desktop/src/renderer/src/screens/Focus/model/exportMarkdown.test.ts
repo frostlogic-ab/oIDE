@@ -31,9 +31,28 @@ describe('exportMarkdown', () => {
     );
     expect(md).toContain('**You:**\n\nFix the bug');
     expect(md).toContain('\n\nLooking at it.\n\n');
-    expect(md).toContain('> - Tool: Read a.ts\n> - Tool: Bash npm test (failed)');
+    expect(md).toContain('> - Tool: Read a.ts\n> - Tool: Bash (failed)\n>\n>   ```sh\n>   npm test\n>   ```');
     expect(md).toContain('_Turn finished · 3 turns · 2m 13s_');
     expect(md).not.toMatch(/secret plan|partialdelta|boom/);
+  });
+
+  it('writes the full command of Bash, PowerShell and run_command lines in a fence, not the clipped label', () => {
+    const long = 'cd "C:/Users/someone/AppData/Roaming/oIDE/worktrees/agt-f45bb519-ad22-4886-939d-fdb9c0000000/ready-2" && ls -la --color=never apps/desktop/src/renderer';
+    const md = exportMarkdown(
+      mk([
+        { type: 'tool-use', toolUseId: 't1', name: 'Bash', input: { command: long, description: 'List files' } },
+        { type: 'tool-result', toolUseId: 't1', isError: false, content: 'total 51172' },
+        { type: 'tool-use', toolUseId: 't2', name: 'PowerShell', input: { command: 'Get-ChildItem\n  | Select-Object Name' } },
+        { type: 'tool-use', toolUseId: 't3', name: 'run_command', input: { CommandLine: 'echo ```x```', toolSummary: 'Echo' } },
+      ]),
+      meta,
+    );
+    expect(long.length).toBeGreaterThan(120);
+    expect(md).toContain(`> - Tool: Bash\n>\n>   \`\`\`sh\n>   ${long}\n>   \`\`\``);
+    expect(md).toContain('> - Tool: PowerShell\n>\n>   ```powershell\n>   Get-ChildItem\n>     | Select-Object Name\n>   ```');
+    // A command with backticks gets a longer fence.
+    expect(md).toContain('> - Tool: Run\n>\n>   ````sh\n>   echo ```x```\n>   ````');
+    expect(md).not.toContain('total 51172');
   });
 
   it('keeps only lead events and orders them by seq', () => {

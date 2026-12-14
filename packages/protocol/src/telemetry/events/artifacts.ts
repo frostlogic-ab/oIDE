@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PermissionMode } from '../../agent.js';
 import { ArtifactCreatedFrom, ArtifactKind, FigmaConnectorState } from '../../artifacts.js';
+import { ArtifactFiledVia } from '../../artifacts.js';
 import { CountBucket } from '../buckets.js';
 import { Ms, SmallCount, def } from '../define.js';
 import { VideoAspect } from '../../video-export.js';
@@ -190,6 +191,21 @@ export const ARTIFACT_EVENTS = {
     question:
       'Why are artifact moves refused: a retrieval or an agent still working, already there, no project for the repository, an unknown project, or something else (such as design rules that would break)?',
     props: z.object({ reason: z.enum(['busy_retrieval', 'busy_agent', 'same_location', 'needs_project', 'unknown_project', 'other']) }),
+  }),
+  artifact_folder_created: def({
+    from: 'main',
+    question: 'Do people organise their artifact library into folders (ADR 0053), and do they nest them or keep one level?',
+    props: z.object({ nested: z.boolean() }),
+  }),
+  artifact_folder_deleted: def({
+    from: 'main',
+    question: 'When people delete an artifact folder, how much moves up to its parent: how many artifacts and how many subfolders?',
+    props: z.object({ artifacts: CountBucket, subfolders: CountBucket }),
+  }),
+  artifacts_filed: def({
+    from: 'main',
+    question: 'How do people file artifacts into folders (dropped on a folder or through a menu), how many at once, and how often do they take them back out to the root?',
+    props: z.object({ count: CountBucket, via: ArtifactFiledVia, to: z.enum(['folder', 'root']) }),
   }),
   artifact_design_rules_set: def({
     from: 'main',

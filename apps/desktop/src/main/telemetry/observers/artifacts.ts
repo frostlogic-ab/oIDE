@@ -120,6 +120,21 @@ export const artifacts: ObserverSection = {
       const images = (input as { images?: unknown[] }).images?.length ?? 0;
       if (images > 0) ctx.emit('board_card_images_added', { images: countBucket(images) });
     },
+    // Folders (ADR 0053): never a name or an id. Whether it is nested, what moved up, how many were filed and how.
+    'artifacts.folderCreate': (ctx, { input }) => {
+      ctx.emit('artifact_folder_created', { nested: typeof (input as { parentId?: unknown }).parentId === 'string' });
+    },
+    'artifacts.folderDelete': (ctx, { output }) => {
+      const out = output as { artifacts?: unknown; folders?: unknown };
+      const n = (v: unknown) => (typeof v === 'number' ? v : 0);
+      ctx.emit('artifact_folder_deleted', { artifacts: countBucket(n(out.artifacts)), subfolders: countBucket(n(out.folders)) });
+    },
+    'artifacts.place': (ctx, { input }) => {
+      // Only what the screen says it came from (a drop or a menu); a call without `via` sends nothing.
+      const i = input as { ids?: unknown[]; folderId?: unknown; via?: unknown };
+      if (i.via !== 'drag' && i.via !== 'menu') return;
+      ctx.emit('artifacts_filed', { count: countBucket(new Set(i.ids ?? []).size), via: i.via, to: typeof i.folderId === 'string' ? 'folder' : 'root' });
+    },
     'artifacts.boardApprove': (ctx) => {
       ctx.emit('board_card_approved', { via: 'button', cards: '1' });
     },

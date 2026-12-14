@@ -24,6 +24,28 @@ describe('artifacts', () => {
     expect(JSON.stringify(events)).not.toMatch(/secret-plan|doc-1|d1|p1|a1/);
   });
 
+  it('artifact folders: nested or not, what moved up and how many were filed, never names or ids (ADR 0053)', () => {
+    const { o, events } = make();
+    o.command('artifacts.folderCreate', { name: 'Secret folder' }, { id: 'fold-secret', name: 'Secret folder', createdAt: 1 });
+    o.command('artifacts.folderCreate', { name: 'Secret child', parentId: 'fold-secret' }, { id: 'fold-child', name: 'Secret child', parentId: 'fold-secret', createdAt: 2 });
+    // Renames and moves are not measured.
+    o.command('artifacts.folderRename', { id: 'fold-child', name: 'Secret renamed' }, { id: 'fold-child', name: 'Secret renamed', createdAt: 2 });
+    o.command('artifacts.folderMove', { id: 'fold-child', parentId: null }, { id: 'fold-child', name: 'Secret renamed', createdAt: 2 });
+    o.command('artifacts.folderDelete', { id: 'fold-secret' }, { ok: true, artifacts: 3, folders: 1 });
+    o.command('artifacts.place', { ids: ['art-secret-1', 'art-secret-2', 'art-secret-1'], folderId: 'fold-child', via: 'drag' }, { ok: true });
+    o.command('artifacts.place', { ids: ['art-secret-1'], folderId: null, via: 'menu' }, { ok: true });
+    // Without `via` nothing says how: nothing is sent.
+    o.command('artifacts.place', { ids: ['art-secret-1'], folderId: 'fold-child' }, { ok: true });
+    expect(events).toEqual([
+      { name: 'artifact_folder_created', props: { nested: false } },
+      { name: 'artifact_folder_created', props: { nested: true } },
+      { name: 'artifact_folder_deleted', props: { artifacts: '2-5', subfolders: '1' } },
+      { name: 'artifacts_filed', props: { count: '2-5', via: 'drag', to: 'folder' } },
+      { name: 'artifacts_filed', props: { count: '1', via: 'menu', to: 'root' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|fold-|art-secret/);
+  });
+
   it('artifact_created gives the kind, where it lives and what it started from, never the title or project', () => {
     const { o, events } = make();
     o.command('artifacts.create', { title: 'Secret plan', kind: 'doc', projectId: 'acme', location: 'repo' }, { kind: 'doc', location: 'repo', title: 'Secret plan', projectId: 'acme' });

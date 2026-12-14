@@ -7,10 +7,11 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { hostname, release, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron';
 import { openStore, type Store } from '@oide/store';
 import { AppVersion, appVersionValue, cliVersionBucket, countBucket, screenBucket, telemetryTarget, TIP_IDS, type AgentEvent, type WindowOpenTrigger } from '@oide/protocol';
 import { buildAppMenuTemplate, type AppMenuDeps } from './app-menu.js';
+import { attachEditContextMenu } from './edit-context-menu.js';
 import type { MainContext } from './context.js';
 import { createAgentEventBatcher, createEmitter } from './ipc/emit.js';
 import { attachRouter, IpcRouter, type Logger } from './ipc/router.js';
@@ -22,6 +23,8 @@ import { shellPathWanted, StartupShellPath } from './shell-path.js';
 import { filesFromArgv } from './services/open-files.js';
 import { closeSnapshotWindows, registerArtifactScheme } from './services/electron-platform.js';
 import { isAllowedExternalUrl } from './security/external.js';
+import { confirmNative } from './security/confirm.js';
+import { openLink } from './security/open-link.js';
 import { hardenApp } from './security/hardening.js';
 import { AllowedRoots } from './security/roots.js';
 import { loadWindowState, MIN_HEIGHT, MIN_WIDTH, trackWindowState } from './window-state.js';
@@ -463,6 +466,16 @@ async function start(): Promise<void> {
   const openWindow = (from?: BrowserWindow): BrowserWindow => {
     const win = createWindow(userDataDir, from);
     windows.add(win);
+    // Cut / Copy / Paste, selected text and links on right-click in the app page (edit-context-menu.ts).
+    attachEditContextMenu(win.webContents, {
+      isAppUrl,
+      openLink: (url) =>
+        void openLink(url, { confirm: (o) => confirmNative(ctx, o), open: (u) => shell.openExternal(u) }).catch((err: unknown) =>
+          log.warn('could not open a link from the edit menu', { error: String(err) }),
+        ),
+      writeClipboard: (text) => clipboard.writeText(text),
+      popup: (template) => Menu.buildFromTemplate(template).popup({ window: win }),
+    });
     win.on('closed', () => {
       windows.remove(win);
       // A hidden snapshot window (artifact thumbnails) must not keep oIDE running.
