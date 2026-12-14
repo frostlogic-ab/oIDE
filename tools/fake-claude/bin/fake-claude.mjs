@@ -6,6 +6,8 @@
 // Scenario: --fake-scenario <name[,name…]> or FAKE_CLAUDE_SCENARIO. One name per user turn; the last repeats.
 //   basic | exit-plan | plan-approval | tools | permission | review | subagents | rate-limit | crash | slow | auth | replay:<fixture.jsonl>
 //   commit-work | address-feedback | commit-all | mcp-tool | artifacts   (milestone gate tests, test/gates)
+//   mcp-permission-call (asks the prompt tool for the exact tool and input of the real CLI's recorded call in
+//   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   resolve-conflicts (runs the `git merge <ref>` an oIDE merge-conflicts message names, keeps both sides, commits,
@@ -760,6 +762,16 @@ const SCENARIOS = {
   async permission() {
     const t = await useTool('Bash', { command: 'npm test', description: 'Run tests' });
     const text = t.ok ? `Tests ran: ${t.text}` : `I could not run the tests: ${t.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /** The real CLI's call to the prompt tool, replayed: its tool and input as fixtures/real-mcp-permission-calls.jsonl recorded them. */
+  async 'mcp-permission-call'() {
+    const recorded = readFileSync(join(FIXTURES, 'real-mcp-permission-calls.jsonl'), 'utf8').split(/\r?\n/).map(safeJson).find((o) => o?.call === 'permission_prompt');
+    const { tool_name: name, input } = recorded.args;
+    const t = await useTool(name, input);
+    const text = t.ok ? `Ran ${input.command}: ${t.text}` : `I could not run ${input.command}: ${t.text}`;
     await assistant([{ type: 'text', text }]);
     await result(text);
   },
