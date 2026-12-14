@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TIP_IDS, type AgentVerification, type OideBridge, type TipId } from '@oide/protocol';
+import { TIP_IDS, type AgentSummary, type AgentVerification, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
@@ -18,6 +18,7 @@ import { useWall } from './wallState';
 import { GATE_TIPS, REVIEWER_TIP } from '../../lib/badgeTips';
 import { useGit } from '../SourceControl/gitStore';
 import { trackWallSearch } from '../../lib/telemetry';
+import { useUi } from '../../stores/ui';
 
 vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn() }));
 // The Sketch canvas (a lazy chunk with Excalidraw) as a light stand-in: plain text, a canvas and Cancel.
@@ -35,7 +36,7 @@ vi.mock('../../components/SketchDialog', () => ({
 }));
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
-  if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume') return { ok: true };
+  if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume' || command === 'agents.stop') return { ok: true };
   if (command === 'agents.archive') {
     const { agentId } = _input as { agentId: string };
     return { ...useAgents.getState().byId[agentId]!, archived: { at: Date.now(), reason: 'archived-by-user', worktreeRemoved: false } };
@@ -1102,5 +1103,73 @@ describe('Verification gate tips on the Wall (ADR 0036)', () => {
     expect(within(tile('a-webhook')).getByText('Needs a person')).toBeTruthy();
     await new Promise((r) => setTimeout(r, 800));
     for (const t of TITLES) expect(tipTitled(t)).toBeNull();
+  });
+});
+
+describe('Wall tile: right-click menu', () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  beforeEach(() => {
+    writeText.mockClear();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    useUi.setState({ toasts: [] });
+  });
+  const items = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((b) => b.textContent);
+  const pick = async (label: string) => {
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: label }));
+    });
+  };
+  const setStatus = (id: string, status: AgentSummary['status']) => act(() => useAgents.setState((s) => ({ byId: { ...s.byId, [id]: { ...s.byId[id]!, status } } })));
+
+  it('opens "Actions for <title>" on a right-click and from the keyboard; items follow the status', () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(tile('a-shell'));
+    expect(screen.getByRole('menu').getAttribute('aria-label')).toBe('Actions for Build the window shell layout');
+    expect(items()).toEqual(expect.arrayContaining(['Pause', 'Stop']));
+    expect(items()).not.toContain('Archive');
+    fireEvent.keyDown(screen.getAllByRole('menuitem')[0]!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    setStatus('a-shell', 'stopped');
+    tile('a-shell').focus();
+    fireEvent.keyDown(tile('a-shell'), { key: 'F10', shiftKey: true });
+    expect(items()).toEqual(expect.arrayContaining(['Resume', 'Run again', 'Archive']));
+    expect(items()).not.toContain('Stop');
+    fireEvent.keyDown(screen.getAllByRole('menuitem')[0]!, { key: 'Escape' });
+    fireEvent.keyDown(tile('a-shell'), { key: 'ContextMenu' });
+    expect(screen.getByRole('menu', { name: 'Actions for Build the window shell layout' })).toBeTruthy();
+  });
+
+  it('a right-click on a control inside the tile keeps the default behaviour', () => {
+    render(<WallScreen />);
+    const open = within(tile('a-webhook')).getByRole('link', { name: 'Review diff' });
+    expect(fireEvent.contextMenu(open)).toBe(true); // not prevented
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('Stop stops the agent, like the Focus header', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(tile('a-shell'));
+    await pick('Stop');
+    expect(invoke).toHaveBeenCalledWith('agents.stop', { agentId: 'a-shell' });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('Archive archives with an Undo toast', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(tile('a-webhook'));
+    await pick('Archive');
+    expect(invoke).toHaveBeenCalledWith('agents.archive', { agentId: 'a-webhook' });
+    const toast = useUi.getState().toasts.at(-1)!;
+    expect(toast.message).toBe('Archived "Retry failed Stripe webhooks"');
+    expect(toast.action?.label).toBe('Undo');
+  });
+
+  it('Copy branch name copies the branch', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(tile('a-shell'));
+    await pick('Copy branch name');
+    expect(writeText).toHaveBeenCalledWith('oide/shell-layout');
+    expect(useUi.getState().toasts.at(-1)?.message).toBe('Branch name copied');
   });
 });
