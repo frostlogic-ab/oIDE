@@ -357,7 +357,9 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   `board_read`, then the project read-only (Read, Grep, Glob in the project folder, its README, CLAUDE.md,
   AGENTS.md, CONTRIBUTING.md); split the goal into cards one agent can finish and verify in one sitting;
   add each with `add_card` into the plan column with a body of `## Why`, `## What to build` and
-  `## Acceptance criteria` (a `- [ ]` list, each item testable), and the board's own Priority and Effort
+  `## Acceptance criteria` (a `- [ ]` list, each item testable; a command that runs one test file names it by its path, e.g.
+  `e2e/login.spec.ts`, never a bare name, which the worktree folder named after the card would make match every
+  file), and the board's own Priority and Effort
   options; then `update_card { blockedBy }` for real dependencies only (the ids `add_card` returned, or
   cards already on the board); end with the cards in the order they can be done. When the goal's context
   has designs (main passes the `design` artifacts among the context chips as `designs`), one line under

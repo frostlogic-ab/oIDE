@@ -87,7 +87,9 @@ docs/wiki/               The product wiki (see below); docs/adr/ holds ADRs
 - Parse, don't trust: every IPC message and every CLI line goes through a Zod schema. Unknown CLI
   event types are logged and ignored, never thrown.
 - Tests: Vitest (`pnpm test`), co-located `*.test.ts`. Agent tests run against `tools/fake-claude`.
-  E2E: Playwright for Electron (`pnpm e2e`).
+  E2E: Playwright for Electron (`pnpm e2e`). One spec: pass its path from `apps/desktop`
+  (`pnpm exec playwright test e2e/files-search.spec.ts`), never a bare name: it is a regex on the full path, and
+  an oIDE worktree folder named after the card (`…\e2e-files-search-…`) makes it match every spec.
 - Commands: `pnpm install`, `pnpm dev`, `pnpm typecheck`, `pnpm test`, `pnpm lint`, `pnpm e2e`.
 - Any decision that departs from the build brief gets a short ADR in `docs/adr/`. Create it with
   `pnpm adr:new "<title>"`: it fetches `origin/main` and picks the next free number (ADR 0042). Never
