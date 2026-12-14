@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import SourceControlScreen from './index';
 import { ProjectCard } from './ProjectCard';
@@ -124,6 +125,79 @@ describe('Source control screen', () => {
     expect(invoke).toHaveBeenCalledWith('git.discard', { projectId: 'oide', files: undefined });
     await waitFor(() => expect(within(oide).queryByText(/uncommitted file/)).toBeNull());
     expect(screen.queryByRole('dialog', { name: 'Revert changes on main?' })).toBeNull();
+  });
+});
+
+describe('Source control worktree row menu', () => {
+  it('right-clicking a row opens Review, Focus, copy, folder and git actions; Copy branch name copies it', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    const oide = await screen.findByRole('region', { name: 'oide' });
+    const row = within(oide).getByText('Build the window shell layout').closest('li')!;
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
+
+    const menu = screen.getByRole('menu', { name: 'Actions for Build the window shell layout' });
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Review',
+      'Open in Focus',
+      'Copy branch name',
+      'Copy worktree path',
+      'Open in Files',
+      'Open folder',
+      expect.stringMatching(/^Reconcile/),
+      'Remove worktree…',
+    ]);
+    expect(within(menu).getAllByRole('separator')).toHaveLength(2);
+    expect(row.className).toContain('bg-selected');
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Copy branch name' }));
+    const branch = within(row).getByText(/ · /, { selector: 'span.font-mono' }).textContent!.split(' · ')[0];
+    expect(writeText).toHaveBeenCalledWith(branch);
+    expect(screen.queryByRole('menu', { name: /^Actions for/ })).toBeNull();
+
+    // the ··· menu lists the same actions, in the same order
+    fireEvent.click(within(row).getByRole('button', { name: 'More actions for Build the window shell layout' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Review',
+      'Open in Focus',
+      'Copy branch name',
+      'Copy worktree path',
+      'Open in Files',
+      'Open folder',
+      expect.stringMatching(/^Reconcile/),
+      'Remove worktree…',
+    ]);
+  });
+
+  it('Open in Files opens the worktree, and Remove still asks first', async () => {
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    const oide = await screen.findByRole('region', { name: 'oide' });
+    const row = within(oide).getByText('Build the window shell layout').closest('li')!;
+    fireEvent.contextMenu(row);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove worktree…' }));
+    expect(screen.getByRole('dialog', { name: 'Remove this worktree?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Files' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'files', params: { root: expect.any(String) } });
+  });
+
+  it('an orphaned worktree has no agent items and its folder items are disabled', () => {
+    const project = { id: 'p1', name: 'oide', path: '/r/oide', trusted: true, createdAt: 0 };
+    const wt = { projectId: 'p1', path: '/w/oide/gone', branch: 'oide/gone', baseRef: 'main', ahead: 0, behind: 0, changedFiles: [], orphaned: true };
+    render(
+      <ProjectCard project={project} agents={{}} open onToggle={() => {}} logOpen={false} onToggleLog={() => {}} git={{ worktrees: [wt], log: [], overlaps: [], loading: false, loadedAt: 1 }} />,
+    );
+    fireEvent.contextMenu(screen.getByText('oide/gone', { selector: 'span.truncate' }).closest('li')!);
+    const menu = screen.getByRole('menu', { name: 'Actions for oide/gone' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Review' })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: 'Open in Files' }).hasAttribute('disabled')).toBe(true);
+    expect(within(menu).getByRole('menuitem', { name: 'Open folder' }).hasAttribute('disabled')).toBe(true);
+    expect(within(menu).getByRole('menuitem', { name: 'Copy worktree path' }).hasAttribute('disabled')).toBe(false);
   });
 });
 
