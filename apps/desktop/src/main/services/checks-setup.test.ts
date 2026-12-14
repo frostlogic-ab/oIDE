@@ -64,7 +64,7 @@ function harness(o: { project: string; worktree: string; trusted?: boolean; inst
   const track = vi.fn();
   const runCommand: typeof runShellCommand = async (cwd, command, opts = {}) => {
     commands.push(command);
-    opts.onOutput?.(`ran ${command}\n`);
+    opts.onOutput?.(`ran ${command}\n`, 'stdout');
     if (command === INSTALL) {
       if (o.setupExit) return { exitCode: o.setupExit, signal: null };
       mkdirSync(join(cwd, 'node_modules'), { recursive: true });
