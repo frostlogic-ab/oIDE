@@ -259,7 +259,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           </select>
         )}
       </Row>
-      <Row title="Clean up worktrees" desc="After an agent's work is merged or discarded.">
+      <Row title="Clean up worktrees" desc="After an agent is archived: merged, done or archived by hand. A worktree with uncommitted changes is kept; unmerged commits stay on their branch.">
         {({ titleId, descId }) => (
           <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={a.cleanup} onChange={(e) => void savePatch({ agents: { cleanup: e.target.value } })}>
             <option value="after-7-days">After 7 days</option>

@@ -2185,8 +2185,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
-  // In the background: a large worktree delete (one a quit interrupted, cleanup "Right away") must not hold up the start.
-  void git.sweepMerged().catch((err) => ctx.log.warn('merged worktree sweep failed', err));
+  // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
+  void git.sweepArchived().catch((err) => ctx.log.warn('archived worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   prewarmer.start();

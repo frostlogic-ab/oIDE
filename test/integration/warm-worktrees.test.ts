@@ -208,8 +208,9 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(arch.archived).toMatchObject({ reason: 'merged', worktreeRemoved: false });
     expect(same(arch.worktreePath, a.worktreePath)).toBe(true);
     expect(h.services.pool.paths(p.id)).toEqual([]);
-    const key = h.services.store.ui.kv.keys().find((k) => k.startsWith('merged:'))!;
-    h.services.store.ui.kv.set(key, Date.now() - 8 * 24 * 60 * 60_000);
+    const key = h.services.store.ui.kv.keys().find((k) => k.startsWith('wtcleanup:'))!;
+    expect(h.services.store.ui.kv.get(key)).toMatchObject({ reason: 'merged' });
+    h.services.store.ui.kv.set(key, { at: Date.now() - 8 * 24 * 60 * 60_000, reason: 'merged' });
     const { userData } = h;
     await open.pop()!.close();
 
