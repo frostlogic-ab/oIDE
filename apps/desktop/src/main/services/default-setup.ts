@@ -108,6 +108,29 @@ export async function setupKeyAt(dir: string, ref: string, source: { setup?: str
       return m ? [[m[2]!, m[1]!]] : [];
     }),
   );
+  return keyOf(blobs, source);
+}
+
+/**
+ * `setupKeyAt` for the files in worktree `dir` now, committed or not: their blob ids as `git hash-object` gives them (the
+ * clean filters and line endings applied as `git add` would), so it equals `setupKeyAt(dir, 'HEAD', …)` while the
+ * lockfiles are those of HEAD. ChecksService compares it with the key the worktree's setup last ran for.
+ */
+export async function setupKeyOfWorktree(dir: string, source: { setup?: string; installDependencies: boolean }): Promise<string | undefined> {
+  const present: string[] = [];
+  for (const name of SETUP_FILES) if (await isFile(join(dir, name))) present.push(name);
+  const ids = present.length ? (await new Git({ cwd: dir }).out(['hash-object', '--', ...present])).split(/\r?\n/).filter(Boolean) : [];
+  if (ids.length !== present.length) throw new Error('git hash-object gave no id for every lockfile');
+  return keyOf(new Map(present.map((name, i) => [name, ids[i]!])), source);
+}
+
+/** The setup command of a key from `setupKeyAt` or `setupKeyOfWorktree` (the hash after the last `|` has none). */
+export function setupCommandOfKey(key: string): string {
+  return key.slice(0, key.lastIndexOf('|'));
+}
+
+/** `<command>|<hash of the lockfiles' blob ids>`, or undefined when nothing would run. */
+async function keyOf(blobs: ReadonlyMap<string, string>, source: { setup?: string; installDependencies: boolean }): Promise<string | undefined> {
   const command = source.setup || (source.installDependencies ? (await installFor(async (name) => blobs.has(name)))?.command : undefined);
   if (!command) return undefined;
   const h = createHash('sha256');

@@ -232,7 +232,7 @@ export const SOURCE_CONTROL_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, and how often the fast checks run alone before a gate batch stop bad work from joining it?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, how often the fast checks run alone before a gate batch stop bad work from joining it, and how often oIDE had to install an agent worktree's dependencies again first (its lockfile changed since its setup) and whether that worked?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       /** `environment`: it failed, but like the machine, not the code (timeouts, far slower than usual, load errors only). */
@@ -249,6 +249,11 @@ export const SOURCE_CONTROL_EVENTS = {
        * there); `passed` its fast checks passed alone first, then the whole list ran (in a batch or alone). Unset otherwise.
        */
       fast_first: z.enum(['ended', 'passed']).optional(),
+      /**
+       * Dependencies before checks: oIDE ran the worktree's setup again before the checks (its lockfile or setup changed
+       * since the worktree's dependencies were installed, or `node_modules` was gone), and how it ended. Unset: none ran.
+       */
+      setup: z.enum(['passed', 'failed', 'cancelled']).optional(),
     }),
   }),
   checks_list_changed: def({

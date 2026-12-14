@@ -46,8 +46,9 @@ export function checksRunLine(run: ChecksRun): { text: string; tone: ChecksTone 
   if (batch) return { text: `Checks: ${batch}`, tone: 'running' };
   if (run.state === 'queued' && run.waiting === 'accept') return { text: 'Checks changed: accept them', tone: 'warn' };
   if (run.state === 'queued' && run.waiting === 'machine') return { text: 'Checks waiting for the machine', tone: 'running' };
-  if (runActive(run)) return { text: 'oIDE checks: running…', tone: 'running' };
+  if (runActive(run)) return { text: run.setup?.status === 'running' ? 'oIDE checks: updating dependencies…' : 'oIDE checks: running…', tone: 'running' };
   if (run.state === 'cancelled') return { text: 'oIDE checks: cancelled', tone: 'muted' };
+  if (run.environment === 'setup') return { text: 'oIDE checks: dependencies could not be installed · looks like the machine', tone: 'bad' };
   const total = run.checks.length;
   const failed = run.checks.filter(checkFailed).length;
   if (failed > 0) return { text: `oIDE checks: ${failed} of ${total} failed${run.environment ? ' · looks like the machine' : ''}`, tone: 'bad' };

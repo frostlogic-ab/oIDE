@@ -156,6 +156,7 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
       const c = agents.get(agentId)?.checksRun?.checks.find((x) => x.id === checkId);
       return c?.firstTry ? { ...out, first: { text: FIRST_TRY_OUTPUT, truncated: false } } : out;
     },
+    'checks.setupOutput': () => ({ text: '(mock) pnpm install --frozen-lockfile --prefer-offline\nLockfile is up to date, resolution step is skipped\nDone in 2.1s\n', truncated: false }),
     // The pretend worktree never changes after a run.
     'checks.changed': () => ({ changed: false }),
     // The verification gate (ADR 0036): nothing in the mock changes a Verified worktree either.
