@@ -2232,7 +2232,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
   // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
-  void git.sweepArchived().catch((err) => ctx.log.warn('archived worktree sweep failed', err));
+  // `start`: keys of agents restored on the Wall (an archive a quit cut short) are dropped first.
+  void git.sweepArchived(Date.now(), { start: true }).catch((err) => ctx.log.warn('archived worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   prewarmer.start();

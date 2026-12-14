@@ -330,6 +330,38 @@ describe('Worktree cleanup never gets lost: the sweep on every cleanup tick, no 
     await t.svc.dispose();
   });
 
+  it('at start, the key of an agent restored on the Wall (an archive a quit cut short) is dropped before anything runs', async () => {
+    const t = setup({ cleanup: 'never', reason: 'completed' });
+    t.kv.set('wtcleanup:a1', { at: 1, reason: 'completed', decided: true });
+    delete (t.row.summary as { archived?: unknown }).archived;
+    t.live.on = true;
+    // A tick keeps it (an archive may be running); the start-up sweep does not: none can be at that point.
+    await t.svc.sweepArchived(Date.now(), { dueOnly: true });
+    expect(t.kv.has('wtcleanup:a1')).toBe(true);
+    const sweeping = t.svc.sweepArchived(Date.now(), { start: true });
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
+    expect(await sweeping).toEqual([]);
+    // The person keeps working, then archives by hand with the folder kept: the next tick leaves it alone.
+    writeFileSync(join(t.wt, 'work.txt'), 'uncommitted\n');
+    t.row.summary = { ...t.row.summary, archived: { at: 2, reason: 'archived-by-user', worktreeRemoved: false } };
+    t.live.on = false;
+    await t.svc.sweepArchived(Date.now() + 30 * DAY, { dueOnly: true });
+    expect(t.removeWorktreeOf).not.toHaveBeenCalled();
+    expect(existsSync(t.wt)).toBe(true);
+    await t.svc.dispose();
+  });
+
+  it('dropDecided drops only a decided key: a Clean up worktrees key stamped by Merge stays', async () => {
+    const t = setup({ cleanup: 'after-7-days', reason: 'completed' });
+    t.kv.set('wtcleanup:a1', { at: 1, reason: 'merged' });
+    t.svc.dropDecided('a1');
+    expect(t.kv.get('wtcleanup:a1')).toEqual({ at: 1, reason: 'merged' });
+    t.svc.markDecided('a1');
+    t.svc.dropDecided('a1');
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
+    await t.svc.dispose();
+  });
+
   it('one sweep at a time, and never two deletes of one agent at once', async () => {
     const t = setup({ cleanup: 'right-away', reason: 'completed' });
     t.kv.set('wtcleanup:a1', { at: 1, reason: 'completed' });

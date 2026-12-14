@@ -18,5 +18,8 @@ Review round 1: a tick that lands while an archive is still deleting the folder 
 agent is live and not yet archived, so the sweep skips it; Unarchive drops the key itself), and a gave-up queue entry
 whose folder the person deleted is dropped at the next start or tick.
 
+Review round 2: a `decided` key left by an archive a quit cut short no longer deletes a folder the person later keeps.
+The start-up sweep drops keys of agents restored on the Wall, and an archive that keeps its folder drops a decided key.
+
 Pages: [git-worktrees](../pages/git-worktrees.md#how-a-worktree-is-deleted),
 [reliability](../pages/reliability.md#windows), [telemetry](../pages/telemetry.md).

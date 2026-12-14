@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
@@ -108,6 +108,37 @@ describe('worktree cleanup never gets lost (main services, fake-claude)', () => 
     expect((await h.services.agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true })).archived?.worktreeRemoved).toBe(false);
     expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toMatchObject({ decided: true });
     await h.call('agents.unarchive', { agentId: id });
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
+    await h.services.cleanup.tick();
+    expect(existsSync(wt)).toBe(true);
+  }, 120_000);
+
+  it('restart: a decided key left by an archive a quit cut short never deletes the folder of a later archive that keeps it', async () => {
+    const { h, id, wt } = await idleAgent('never');
+    // archiveAgent stamped its decided delete, then oIDE quit before Supervisor.archive saved the archive.
+    h.services.git.markDecided(id);
+    open.splice(open.indexOf(h), 1);
+    await h.close();
+
+    const h2 = await startHarness({ confirm: 'accept', userData: h.userData });
+    open.push(h2);
+    expect((await h2.call('agents.list', undefined)).map((a) => a.id)).toContain(id);
+    // Restored on the Wall, not archived: the start-up sweep drops the stale key.
+    expect(h2.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
+
+    // The person keeps working (uncommitted), then Discards with "Keep the folder".
+    writeFileSync(join(wt, 'notes.md'), 'work in progress\n');
+    await h2.call('agents.remove', { agentId: id, deleteWorktree: false });
+    expect((await h2.call('agents.getArchived', { agentId: id })).archived?.reason).toBe('discarded');
+    await h2.services.cleanup.tick();
+    expect(existsSync(join(wt, 'notes.md'))).toBe(true);
+    expect(h2.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
+  }, 120_000);
+
+  it('an archive that keeps the folder drops a decided key an earlier archive left (Discard with "Keep the folder")', async () => {
+    const { h, id, wt } = await idleAgent('never');
+    h.services.git.markDecided(id);
+    await h.call('agents.remove', { agentId: id, deleteWorktree: false });
     expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
     await h.services.cleanup.tick();
     expect(existsSync(wt)).toBe(true);

@@ -1889,13 +1889,35 @@ export class GitService {
    * delete that failed waits out its backoff on a tick (`dueOnly`); the start-up sweep tries it at once. Keys an older
    * version wrote for merged agents (`merged:<id>`) count as `merged`.
    */
-  sweepArchived(now = Date.now(), opts: { dueOnly?: boolean } = {}): Promise<string[]> {
+  sweepArchived(now = Date.now(), opts: { dueOnly?: boolean; start?: boolean } = {}): Promise<string[]> {
+    // Before anything else, and before the first await: no archive can have started yet at this point of the start.
+    if (opts.start) this.dropStaleKeys();
     if (this.sweeping) return this.sweeping;
     const p = this.track(() => this.sweepArchivedNow(now, opts.dueOnly === true)).finally(() => {
       if (this.sweeping === p) this.sweeping = undefined;
     });
     this.sweeping = p;
     return p;
+  }
+
+  /**
+   * At start: a key whose agent is back on the Wall and not archived belongs to an archive a quit or a crash cut short.
+   * The person may now keep that worktree (Discard with "Keep the folder", Clean up Never), so the key goes: a
+   * `decided` key would otherwise delete the folder, uncommitted work included, at the next archive.
+   */
+  private dropStaleKeys(): void {
+    for (const key of this.o.store.ui.kv.keys().filter((k) => k.startsWith(CLEANUP_PREFIX) || k.startsWith(LEGACY_MERGED_PREFIX))) {
+      const agentId = key.slice((key.startsWith(CLEANUP_PREFIX) ? CLEANUP_PREFIX : LEGACY_MERGED_PREFIX).length);
+      if (this.o.agents.get(agentId) && !this.o.store.agents.get(agentId)?.summary?.archived) this.dropCleanup(agentId);
+    }
+  }
+
+  /**
+   * An archive that keeps the folder (AgentsService.archiveAgent without `deleteWorktree`): a `decided` key left from an
+   * earlier archive that never finished must not delete it. A Clean up worktrees key (stamped by Merge just before) stays.
+   */
+  dropDecided(agentId: string): void {
+    if (this.cleanupEntry(agentId)?.decided) this.dropCleanup(agentId);
   }
 
   private async sweepArchivedNow(now: number, dueOnly: boolean): Promise<string[]> {

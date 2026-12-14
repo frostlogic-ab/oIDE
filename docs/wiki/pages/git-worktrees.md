@@ -87,7 +87,11 @@ under 11 ms with the delete in a helper process.
    remove the folder the agent is archived anyway with `worktreeRemoved: false` and the key stays, so the
    archived-agent sweep tries again. A sweep that finds a key whose agent is still live and not yet archived (its
    archive is still killing the process or deleting the folder) leaves the key alone for that archive; Unarchive
-   drops the key of an agent put back on the Wall, and a failed archive (the agent stays) drops its decided key.
+   drops the key of an agent put back on the Wall, and a failed archive (the agent stays) drops its decided key. A
+   decided key never outlives the choice it stood for: an archive that keeps the folder (Discard with "Keep the
+   folder", Archive by hand) drops one an earlier archive left (`dropDecided`), and the start-up sweep first drops the
+   key of every agent restored on the Wall, not archived (an archive a quit or a crash cut short), before it awaits
+   anything, so it can never touch a key of an archive started after it.
    `AgentsService.deleteWorktreeFolder` queues the folder in
    `pending-cleanup.json` for *any* error that leaves it on disk inside the project's worktree roots (`lastError:
    'other'` for one that is no lock or denial: a git timeout, `worktree prune` failing), instead of throwing; the

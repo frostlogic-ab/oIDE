@@ -1272,6 +1272,8 @@ export class AgentsService {
     // starts and cleared once the folder is gone: one that fails is retried by the background sweep, never dropped.
     const decided = !!opts.deleteWorktree && !!a.worktreePath;
     if (decided) this.git?.markDecided(agentId, DECIDED_REASON[opts.reason]);
+    // Kept this time: a decided delete an earlier archive left behind (a quit cut it short) must not take the folder.
+    else this.git?.dropDecided(agentId);
     const out = await this.supervisor
       .archive(agentId, opts)
       .catch((err: unknown) => {
