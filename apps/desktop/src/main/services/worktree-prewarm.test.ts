@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorktreeInUseError } from '@oide/git';
-import type { AutopilotBoardStatus, ReadyWorktrees, Settings } from '@oide/protocol';
+import type { AutopilotBoardStatus, AutopilotHoldReason, ReadyWorktrees, Settings } from '@oide/protocol';
 import { WorktreePool } from './worktree-pool.js';
-import { PREWARM_WAIT_MS, WorktreePrewarmer } from './worktree-prewarm.js';
+import { PREWARM_WAIT_MS, WorktreePrewarmer, wanted } from './worktree-prewarm.js';
 
 /**
  * Pre-warming on the real pool, with a fake Autopilot status, fake git and a fake setup command the test ends (real git
@@ -29,13 +29,13 @@ interface Setup {
   signal: AbortSignal;
 }
 
-function harness(opts: { eligible?: number; slots?: number; size?: number } = {}) {
+function harness(opts: { eligible?: number; slots?: number; size?: number; holding?: AutopilotHoldReason } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'oide-prewarm-'));
   dirs.push(root);
   const worktrees = join(root, 'worktrees');
   const projectPath = join(root, 'repo');
   mkdirSync(projectPath);
-  const state = { trusted: true, open: true, size: opts.size ?? 2, eligible: opts.eligible ?? 3, paused: false, slots: opts.slots ?? 2, cpu: 0.1 as number | undefined, main: 'k1', refreshError: undefined as Error | undefined, unreadable: false, onRefresh: undefined as (() => void) | undefined };
+  const state = { trusted: true, open: true, size: opts.size ?? 2, eligible: opts.eligible ?? 3, paused: false, holding: opts.holding as AutopilotHoldReason | undefined, slots: opts.slots ?? 2, cpu: 0.1 as number | undefined, main: 'k1', refreshError: undefined as Error | undefined, unreadable: false, onRefresh: undefined as (() => void) | undefined };
   const store = new Map<string, string>();
   const setups: Setup[] = [];
   const events: string[] = [];
@@ -87,7 +87,7 @@ function harness(opts: { eligible?: number; slots?: number; size?: number } = {}
     const prewarmer = new WorktreePrewarmer({
       pool,
       projects: () => (state.open ? [{ id: 'p1', path: projectPath, trusted: state.trusted }] : []),
-      autopilot: async () => ({ paused: state.paused, boards: [{ boardId: 'b1', projectId: 'p1', enabled: true, eligible: state.eligible, waiting: 0, unapproved: 0, running: 0, startsToday: 0 } as AutopilotBoardStatus, { boardId: 'b2', projectId: 'other', enabled: true, eligible: 9 } as AutopilotBoardStatus] }),
+      autopilot: async () => ({ paused: state.paused, boards: [{ boardId: 'b1', projectId: 'p1', enabled: true, eligible: state.eligible, ...(state.holding ? { holding: state.holding } : {}), waiting: 0, unapproved: 0, running: 0, startsToday: 0 } as AutopilotBoardStatus, { boardId: 'b2', projectId: 'other', enabled: true, eligible: 9 } as AutopilotBoardStatus] }),
       freeSlots: () => state.slots,
       setupKey: mainNeeds,
       cpuLoad: () => state.cpu,
@@ -126,9 +126,9 @@ describe('pre-warming', () => {
     expect(h.pool.status('p1')).toEqual({ projectId: 'p1', ready: 2, preparing: false });
     expect(h.statuses.at(-1)).toBe('2');
 
-    // Autopilot starts a card: one slot and one card fewer, so one ready worktree is enough.
-    h.state.slots = 1;
-    h.state.eligible = 2;
+    // Autopilot starts two cards: one card is left, so one ready worktree is enough.
+    h.state.slots = 0;
+    h.state.eligible = 1;
     expect((await h.take())?.path).toBe(h.setups[0]!.path);
     await soon(5 * 60_000);
     expect(h.setups).toHaveLength(2);
@@ -141,8 +141,10 @@ describe('pre-warming', () => {
     ['the project is not trusted', { trusted: false }],
     ['the pool is at 0', { size: 0 }],
     ['no card is eligible', { eligible: 0 }],
-    ['no slot is free', { slots: 0 }],
+    ['no slot is free on a board held by another reason', { slots: 0, holding: 'review_wip' }],
     ['Autopilot is paused', { paused: true }],
+    ['Autopilot is paused, with every slot taken', { paused: true, slots: 0, holding: 'no_slot' }],
+    ['the board holds on paused', { holding: 'paused' }],
     ['the project has nothing to install', { main: '' }],
   ])('prepares nothing while %s', async (_why, off) => {
     const h = harness();
@@ -151,9 +153,67 @@ describe('pre-warming', () => {
     expect(h.setups).toEqual([]);
     expect(existsSync(h.worktrees)).toBe(false);
     // Over: it starts with the next look.
-    Object.assign(h.state, { cpu: 0.1, trusted: true, size: 2, eligible: 3, slots: 2, paused: false, main: 'k1' });
+    Object.assign(h.state, { cpu: 0.1, trusted: true, size: 2, eligible: 3, slots: 2, paused: false, holding: undefined, main: 'k1' });
     await soon(61_000);
     expect(h.setups).toHaveLength(1);
+  });
+
+  it('Max running 1, its one slot taken, two eligible cards on a board that holds on no_slot, Keep up to 2: both are prepared', async () => {
+    const h = harness({ slots: 0, eligible: 2, holding: 'no_slot' });
+    await soon();
+    expect(h.setups).toHaveLength(1);
+    await h.setups[0]!.end(true);
+    await soon();
+    expect(h.setups).toHaveLength(2);
+    await h.setups[1]!.end(true);
+    await soon(5 * 60_000);
+    // Never more than Keep up to N, though more cards wait.
+    h.state.eligible = 5;
+    h.prewarmer.poke();
+    await soon(5 * 60_000);
+    expect(h.setups).toHaveLength(2);
+    expect(h.pool.status('p1')).toEqual({ projectId: 'p1', ready: 2, preparing: false });
+    // The builder ends its turn: the card Autopilot starts takes a ready one.
+    expect((await h.take())?.path).toBe(h.setups[0]!.path);
+    expect(h.events).toEqual(['prepared', 'prepared', 'reused prewarmed']);
+  });
+
+  it('every slot taken on a no_slot board: a busy machine still stops the preparation, and it waits before going on', async () => {
+    const h = harness({ slots: 0, holding: 'no_slot' });
+    await soon();
+    expect(h.setups).toHaveLength(1);
+    h.state.cpu = 0.95;
+    await soon(5_000);
+    expect(h.setups[0]!.signal.aborted).toBe(true);
+    h.state.cpu = 0.1;
+    await soon(PREWARM_WAIT_MS - 20_000);
+    expect(h.setups).toHaveLength(1);
+    await soon(2 * 60_000);
+    expect(h.setups).toHaveLength(2);
+    expect(h.events).toEqual(['prepare_stopped']);
+  });
+
+  it.each(['main_failing', 'review_wip', 'daily_cap', 'usage_ceiling', 'rate_limited', 'signed_out', 'untrusted'] as const)(
+    'a board held by %s wants no more ready worktrees than there are free slots',
+    async (holding) => {
+      const h = harness({ slots: 1, eligible: 3, holding });
+      await soon();
+      await h.setups[0]!.end(true);
+      await soon(5 * 60_000);
+      expect(h.setups).toHaveLength(1);
+      expect(h.pool.ready('p1')).toHaveLength(1);
+    },
+  );
+
+  it('wanted: no_slot and unheld boards count every eligible card, other holds only up to the free slots', () => {
+    const b = (holding: AutopilotHoldReason | undefined, eligible: number, extra: Partial<AutopilotBoardStatus> = {}) => ({ projectId: 'p1', enabled: true, eligible, ...(holding ? { holding } : {}), ...extra });
+    expect(wanted([b('no_slot', 2)], 'p1', 0)).toBe(2);
+    expect(wanted([b(undefined, 2)], 'p1', 0)).toBe(2);
+    expect(wanted([b('review_wip', 3)], 'p1', 1)).toBe(1);
+    expect(wanted([b('review_wip', 3)], 'p1', -2)).toBe(0);
+    expect(wanted([b('paused', 3)], 'p1', 3)).toBe(0);
+    expect(wanted([b('no_slot', 2), b('daily_cap', 4), b('main_failing', 4)], 'p1', 1)).toBe(3);
+    expect(wanted([b('no_slot', 2, { enabled: false }), b('no_slot', 2, { projectId: 'other' })], 'p1', 3)).toBe(0);
   });
 
   it('a machine that gets busy stops it at once; it goes on in the same folder later, with a longer wait each time', async () => {

@@ -400,7 +400,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     an agent on a custom model shows its model name instead), **Permission mode** (Focus's
     `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
     (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
-    pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
+    pinned above the composer, and `Composer` (its `compact` prop gives the text the full width and puts Attach file, Sketch, Attach
+    artifact (an icon) and Send on a "Message tools" row beneath it, Send at the right end; Focus keeps one row;
     its picker ticks several artifacts for one message and never lists the conversation's own
     artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;
     Shift+Tab cycles the mode). The panel is a size container, so the
@@ -1561,6 +1562,15 @@ it shows the Agent panel (`useArtifactFeedback.setPanelOpen(true)`) and navigate
 
 Review never shows one (it does not submit for review): a review route with an artifact agent's id says the agent
 is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot) are worktree agents on the Wall.
+
+A conversation's tab in the Agent panel carries an amber "!" (`conversation-needs-you`; ", needs you" in its name and
+tooltip) while it waits and another tab is selected. In the panel's width the prompt's buttons wrap (Allow once,
+Always in <project>, Deny on their own lines), so a long project name never pushes Deny out of sight. The whole path
+for a person on the Wall is tested: `test/integration/artifact-agent.test.ts` (the `notify` event, the desktop
+notification whose click sends `artifacts.openRequested`, the badge and taskbar flash, the exact request id resuming
+the turn) and `e2e/artifacts.spec.ts` (the toast's Open, the rail mark, the prompt in the panel, the tab mark, Allow
+finishing the turn), both on fake-claude's `mcp-permission-call` (the real CLI's recorded prompt-tool call). No
+recording shows Auto mode leaving an action to the person yet, so that case is not covered.
 
 ## Protocol additions (this screen)
 

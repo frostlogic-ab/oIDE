@@ -3,7 +3,7 @@ import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
@@ -36,6 +36,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { CheckedTrees } from './checked-trees.js';
+import { headOf, wholeListWhy } from './checks-carry.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
@@ -962,6 +963,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     batches: gateBatches,
     // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
+    // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).
+    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now) },
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1682,8 +1685,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
         return resolvedBaseMerge(s.worktreePath, { reviewed, current, base: s.baseRef.replace(/^origin\//, '') });
       },
+      // Follow-up review (ADR 0034 amendment 2026-12-14): the change since the commit an earlier failed review judged.
+      since: async (id, commit) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+        return gitDiffSince(s.worktreePath, commit);
+      },
     },
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
+    comments: (builderId) => store.review.comments(builderId),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
     // The board card that links the builder (the user started it from that card), in its own project.
     // The criteria the builder last received through Send the changes, if it was sent any.

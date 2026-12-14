@@ -445,6 +445,9 @@ export class AgentReducer {
         break;
       case 'background-tasks':
         s.backgroundTasks = e.count;
+        // A shell command left running (a dev server, a watcher) is not the agent working: it is shown on its own
+        // (backgroundCommands). Without the list (an entry did not parse) every task counts, as before.
+        s.workingBackgroundTasks = e.tasks ? e.tasks.filter((t) => t.taskType !== 'local_bash').length : e.count;
         break;
       case 'permission-request':
         s.pendingPermission = e.request;
@@ -514,6 +517,7 @@ export class AgentReducer {
         s.exitCode = e.code;
         delete s.pendingPermission;
         s.backgroundTasks = 0;
+        if (s.workingBackgroundTasks !== undefined) s.workingBackgroundTasks = 0;
         if (s.status === 'stopped' || s.status === 'paused') {
           s.status = 'stopped';
         } else if (SETTLED.has(s.status)) {
@@ -553,7 +557,7 @@ export class AgentReducer {
     if (s.status === 'error' && s.error) return 'error';
     if (s.pendingPermission) return 'needs-permission';
     if (this.reviewSinceSend) return 'ready-for-review';
-    if ((s.backgroundTasks ?? 0) > 0) return 'running';
+    if ((s.workingBackgroundTasks ?? s.backgroundTasks ?? 0) > 0) return 'running';
     if (e.isError && e.subtype !== 'error_during_execution' && e.apiErrorStatus) return 'error';
     // A follow-up turn after an earlier submit_for_review that only reports back (no question) leaves
     // the submitted work standing: it is ready for review again, not waiting on an answer.
