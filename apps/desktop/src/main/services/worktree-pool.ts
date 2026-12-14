@@ -206,9 +206,9 @@ export class WorktreePool {
 
   /**
    * The project's oldest ready worktree with the new agent's branch in it, or undefined: the caller makes a fresh one.
-   * One that git refuses is deleted.
+   * One that git refuses is deleted. `prewarmed`: oIDE prepared it ahead (pre-warming), no agent worked in it before.
    */
-  async take(opts: CreateWorktreeOptions): Promise<CreatedWorktree | undefined> {
+  async take(opts: CreateWorktreeOptions): Promise<(CreatedWorktree & { prewarmed: boolean }) | undefined> {
     if (this.limit(opts.projectId) === 0) return undefined;
     // Main may have dropped its lockfile since the pre-warmer looked: no setup would take the old dependencies out.
     if (this.ready(opts.projectId).some((x) => x.setupKey)) {
@@ -227,7 +227,7 @@ export class WorktreePool {
       const wt = await this.o.worktrees.adopt({ ...opts, path: e.path });
       this.o.track?.('reused', !!e.prewarmed);
       this.o.log?.debug('agent starts in a ready worktree', { project: e.projectId, setupKey: e.setupKey ? 'known' : 'none' });
-      return wt;
+      return { ...wt, prewarmed: !!e.prewarmed };
     } catch (err) {
       this.o.track?.('reuse_failed', !!e.prewarmed);
       this.o.log?.warn('a ready worktree could not be used; making a fresh one', { project: e.projectId, error: message(err) });

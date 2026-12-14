@@ -6,6 +6,8 @@
 // Scenario: --fake-scenario <name[,name…]> or FAKE_CLAUDE_SCENARIO. One name per user turn; the last repeats.
 //   basic | exit-plan | plan-approval | tools | permission | review | subagents | rate-limit | crash | slow | auth | replay:<fixture.jsonl>
 //   commit-work | address-feedback | commit-all | mcp-tool | artifacts   (milestone gate tests, test/gates)
+//   mcp-permission-call (asks the prompt tool for the exact tool and input of the real CLI's recorded call in
+//   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   resolve-conflicts (runs the `git merge <ref>` an oIDE merge-conflicts message names, keeps both sides, commits,
@@ -17,6 +19,7 @@
 //   "Acceptance criteria not met" when the reviewer left a criterion unmet, "The built screens do not match" for a
 //   design mismatch)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
+//   reviewer-two-findings (a reviewer: fails the work with two findings, one on a changed line and one on the change as a whole, until review-fixed.txt is there)
 //   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
 //   reviewer-design (a reviewer: counts the images and design renders on its first message; with renders, a design
 //   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
@@ -641,6 +644,29 @@ const SCENARIOS = {
   },
 
   /**
+   * A reviewer for a follow-up review (ADR 0034 amendment 2026-12-14): like reviewer-until-fixed, but fails with two
+   * findings, a major one on the first changed line and a blocker on the change as a whole.
+   */
+  async 'reviewer-two-findings'() {
+    const d = await useTool('mcp__oide__review_diff', {});
+    const file = firstDiffFile(d.text);
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const r = fixed
+      ? await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Both findings are resolved.', findings: [] })
+      : await useTool('mcp__oide__submit_verdict', {
+          verdict: 'fail',
+          summary: 'Two problems.',
+          findings: [
+            { ...(file ? { path: file.path, ...(file.line ? { line: file.line, side: 'new' } : {}) } : {}), severity: 'major', body: 'The first line is wrong.' },
+            { severity: 'blocker', body: 'Add review-fixed.txt.' },
+          ],
+        });
+    const text = r.ok ? `Verdict submitted (${fixed ? 'pass' : 'fail'}).` : `Could not submit the verdict: ${r.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
    * A reviewer of work with acceptance criteria: counts the numbered criteria its first message lists,
    * first answers all but the last (refused with the reason), then answers each, the last one unmet
    * with a note (the verdict is stored as fail), until review-fixed.txt is in its worktree (the builder's
@@ -736,6 +762,16 @@ const SCENARIOS = {
   async permission() {
     const t = await useTool('Bash', { command: 'npm test', description: 'Run tests' });
     const text = t.ok ? `Tests ran: ${t.text}` : `I could not run the tests: ${t.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /** The real CLI's call to the prompt tool, replayed: its tool and input as fixtures/real-mcp-permission-calls.jsonl recorded them. */
+  async 'mcp-permission-call'() {
+    const recorded = readFileSync(join(FIXTURES, 'real-mcp-permission-calls.jsonl'), 'utf8').split(/\r?\n/).map(safeJson).find((o) => o?.call === 'permission_prompt');
+    const { tool_name: name, input } = recorded.args;
+    const t = await useTool(name, input);
+    const text = t.ok ? `Ran ${input.command}: ${t.text}` : `I could not run ${input.command}: ${t.text}`;
     await assistant([{ type: 'text', text }]);
     await result(text);
   },

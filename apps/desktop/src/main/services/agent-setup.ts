@@ -68,7 +68,7 @@ export async function agentSetupCommand(deps: AgentSetupDeps, input: Pick<AgentS
 export async function runAgentSetup(deps: AgentSetupDeps, input: AgentSetupInput): Promise<AgentSetupResult> {
   const setup = await agentSetupCommand(deps, input);
   if (!setup) return { ok: true };
-  input.onStart?.(input.how === 'reused' ? 'updating dependencies (reused worktree)' : setup.label);
+  input.onStart?.(input.how === 'reused' || input.how === 'prewarmed' ? 'updating dependencies (reused worktree)' : setup.label);
   let buf = '';
   let tail = '';
   const now = deps.now ?? Date.now;

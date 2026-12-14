@@ -3,6 +3,7 @@ import { dirname, join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary, Project } from '../../packages/protocol/src/index.js';
 import { samePath } from '../../packages/git/src/index.js';
+import { SETUP_TYPICAL_KEY } from '../../apps/desktop/src/main/services/setup-times.js';
 import { cleanup, deleted, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
@@ -337,6 +338,39 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     await h.services.pool.idle();
     await deleted(h, a.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
+  });
+
+  it('Max running 1, its one slot held by an Autopilot builder: the next cards still get ready worktrees, and the next start takes one, prewarmed', async () => {
+    const clock = { now: Date.now() };
+    const h = await harness({ autopilotNow: () => clock.now });
+    const { p } = await project(h, { agents: { maxRunning: 1 } });
+    // The builder asks before running a command: it holds the slot until it is answered.
+    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario permission' } } });
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    await h.call('artifacts.boardApply', { id: board.id, ops: ['One', 'Two', 'Three'].map((title) => ({ op: 'add_card' as const, title, column: 'Approved', body: 'hi' })) });
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+
+    const builder = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.status === 'needs-permission' && a.pendingPermission), 'the builder holds the only slot');
+    const ready = () => h.services.pool.ready(p.id);
+    await waitFor(() => ready().length === 2, 'two worktrees prepared without a free slot');
+    expect((await h.services.autopilot.status()).boards.find((b) => b.boardId === board.id)).toMatchObject({ holding: 'no_slot', eligible: 2 });
+    expect(h.services.agents.supervisor.runningCount()).toBe(1);
+    const first = ready()[0]!.path;
+
+    // The builder ends its turn: the next card starts in a ready worktree.
+    const before = new Set((await h.call('agents.list', undefined)).map((a) => a.id));
+    await h.call('agents.answerPermission', { agentId: builder.id, answer: { requestId: builder.pendingPermission!.requestId, behavior: 'deny' } });
+    await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.id === builder.id)?.status === 'has-question', 'the builder ends its turn');
+    clock.now += 61_000;
+    await h.services.autopilot.evaluate();
+    const next = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => !before.has(a.id) && a.worktreePath), 'the next Autopilot agent');
+    expect(same(next.worktreePath, first)).toBe(true);
+    const hows = () => (h.services.store.ui.kv.get(SETUP_TYPICAL_KEY(p.id)) as { recent: Array<{ how: string }> } | undefined)?.recent.map((r) => r.how) ?? [];
+    await waitFor(() => hows().length === 2, 'its setup recorded');
+    expect(hows()).toEqual(['fresh', 'prewarmed']);
+    // Never more than Keep up to 2.
+    expect(h.services.pool.paths(p.id).length).toBeLessThanOrEqual(2);
+    expect(h.emitErrors).toEqual([]);
   });
 
   it('prepares worktrees ahead for the cards Autopilot will start: the next start takes one, and a lockfile change on main refreshes the rest', async () => {

@@ -400,7 +400,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     an agent on a custom model shows its model name instead), **Permission mode** (Focus's
     `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
     (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
-    pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
+    pinned above the composer, and `Composer` (its `compact` prop gives the text the full width and puts Attach file, Sketch, Attach
+    artifact (an icon) and Send on a "Message tools" row beneath it, Send at the right end; Focus keeps one row;
     its picker ticks several artifacts for one message and never lists the conversation's own
     artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;
     Shift+Tab cycles the mode). The panel is a size container, so the
@@ -828,6 +829,11 @@ or a copy of a reusable block, without a prompt.
   change its copies." Each block's menu (…): **Rename** (in place; a taken name is refused as above),
   **Stop being a block** (both pending `block` edits of its element, on whichever page it is, saved by
   its source) and **Select original** (on the page shown; another page's block says where it is).
+  A **right click on a block** (or the Menu key / Shift+F10 on it) opens **Insert at selection** and
+  then the same items (`blockItems`); on an **image**, Insert at selection only (`context_menu_opened`
+  surface `design_asset`). While nothing can be inserted (`blocked`: the note on top says why) the rows
+  are `aria-disabled`, not `disabled`, so they stay focusable and keep this menu: Insert at selection,
+  Rename and Stop being a block are disabled there with that reason as their hint.
   **Images**: the design's image files at any path (`img/logo.png` too) with a thumbnail of the image
   itself (`oide-artifact://<id>/<path>` in a sandboxed frame without scripts: the app's CSP keeps `img`
   to its own files) and their size. Enter or a click inserts a copy at the selection (as the tools do).
@@ -1032,7 +1038,10 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   shows the page and "Show index.html" to go back to the entry). Its **⋯ menu** sets the size
   (Desktop 1440, Tablet 768, Mobile 390, "Current" on the one it has, or **Custom width…**, a dialog),
   **Show full page height** / **Show device height**, **Duplicate frame** (a copy right of the frames on
-  its row; not at 12), **Zoom to frame** and **Remove frame**. **Full height**: the picker posts the
+  its row; not at 12), **Zoom to frame** and **Remove frame**. A **right click on the label** opens the
+  same items (one list, `frameItems`) under **Open in Preview**, as the Layers rows do
+  ([design-system › Right-click menus](design-system.md#right-click-menus); `context_menu_opened` surface
+  `design_frame`); the label keeps `bg-selected` while it is open. **Full height**: the picker posts the
   page's height with the viewport height it measured it at (`oide-page-height { h, vh }`: the body's own
   height, so a frame can shrink again; again whenever the page or the frame changes size). The Canvas
   keeps only a measurement made while the frame was at its **device height** (`withPageHeight`): inside
@@ -1556,6 +1565,15 @@ it shows the Agent panel (`useArtifactFeedback.setPanelOpen(true)`) and navigate
 
 Review never shows one (it does not submit for review): a review route with an artifact agent's id says the agent
 is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot) are worktree agents on the Wall.
+
+A conversation's tab in the Agent panel carries an amber "!" (`conversation-needs-you`; ", needs you" in its name and
+tooltip) while it waits and another tab is selected. In the panel's width the prompt's buttons wrap (Allow once,
+Always in <project>, Deny on their own lines), so a long project name never pushes Deny out of sight. The whole path
+for a person on the Wall is tested: `test/integration/artifact-agent.test.ts` (the `notify` event, the desktop
+notification whose click sends `artifacts.openRequested`, the badge and taskbar flash, the exact request id resuming
+the turn) and `e2e/artifacts.spec.ts` (the toast's Open, the rail mark, the prompt in the panel, the tab mark, Allow
+finishing the turn), both on fake-claude's `mcp-permission-call` (the real CLI's recorded prompt-tool call). No
+recording shows Auto mode leaving an action to the person yet, so that case is not covered.
 
 ## Protocol additions (this screen)
 
