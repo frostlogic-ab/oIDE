@@ -203,6 +203,28 @@ describe('CodexDriver (replayed real Codex sessions)', () => {
     expect(sent(r.log).some((m) => m.method === 'thread/compact/start')).toBe(true);
   });
 
+  it('stops one background command with thread/backgroundTerminals/terminate (experimentalApi), and a second stop finds it ended (ADR 0054)', async () => {
+    const r = await start('background-terminate');
+    await r.turn();
+    const use = r.events.find((e) => e.type === 'tool-use' && e.name === 'Bash') as Extract<AgentEvent, { type: 'tool-use' }>;
+    const processId = (use.input as { processId?: string }).processId!;
+    expect(processId).toBe('29384');
+    const cmd = { id: processId, agentId: 'agt-1', toolUseId: use.toolUseId, command: 'node tick.js', status: 'running' as const, startedAt: use.ts };
+    expect(await r.handle.stopBackgroundCommand!(cmd)).toBe('sent');
+    // Codex then completes the command's item failed, exit -1.
+    await vi.waitFor(() => expect(r.events.some((e) => e.type === 'tool-result' && e.toolUseId === use.toolUseId && e.exitCode === -1)).toBe(true));
+    expect(await r.handle.stopBackgroundCommand!(cmd)).toBe('ended');
+    const msgs = sent(r.log);
+    expect(msgs.find((m) => m.method === 'initialize')!.params).toMatchObject({ capabilities: { experimentalApi: true } });
+    expect(msgs.filter((m) => m.method === 'thread/backgroundTerminals/terminate').map((m) => m.params)).toEqual([
+      { threadId: expect.any(String), processId: '29384' },
+      { threadId: expect.any(String), processId: '29384' },
+    ]);
+    // The agent keeps running: it takes the next message.
+    r.handle.send({ kind: 'text', text: 'In one line: what happened to the watcher you started, and how do you know? Do not start it again.' });
+    expect(await r.turn()).toMatchObject({ isError: false });
+  });
+
   it('sends an attached image as a data URL', async () => {
     const r = await start('image', {
       spec: spec({ goal: 'What colour is this image? One word.', attachments: [{ kind: 'image', name: 'red.png', mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==' }] }),

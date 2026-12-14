@@ -22,13 +22,19 @@ export function findAgent(agentId: string): AgentSummary | undefined {
 // ---------- rename ----------
 
 /**
- * "Rename agent" from the command bar: the header title turns into its input. `nonce` makes a second
- * request for the same agent count; the header acts on a request it has not seen yet.
+ * "Rename agent" from the command bar or the agent menu: the header title turns into its input. `nonce` makes a
+ * second request for the same agent count. The header `take`s a pending request for its agent (also as it
+ * mounts, when the request came before Focus opened); a request is taken once.
  */
-export const useRenameRequest = create<{ agentId: string | null; nonce: number; request(agentId: string): void }>()((set, get) => ({
+export const useRenameRequest = create<{ agentId: string | null; nonce: number; request(agentId: string): void; take(agentId: string): boolean }>()((set, get) => ({
   agentId: null,
   nonce: 0,
   request: (agentId) => set({ agentId, nonce: get().nonce + 1 }),
+  take: (agentId) => {
+    if (get().agentId !== agentId) return false;
+    set({ agentId: null });
+    return true;
+  },
 }));
 
 /** Save a new title. Empty or unchanged titles make no call. Resolves true when it was saved. */

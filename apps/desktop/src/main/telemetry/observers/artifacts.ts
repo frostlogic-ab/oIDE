@@ -135,6 +135,12 @@ export const artifacts: ObserverSection = {
       if (i.via !== 'drag' && i.via !== 'menu') return;
       ctx.emit('artifacts_filed', { count: countBucket(new Set(i.ids ?? []).size), via: i.via, to: typeof i.folderId === 'string' ? 'folder' : 'root' });
     },
+    'artifacts.folderMove': (ctx, { input }) => {
+      // Only a move the screen says it made (a drop); Undo sends no `via`, so it sends nothing.
+      const i = input as { parentId?: unknown; via?: unknown };
+      if (i.via !== 'drag' && i.via !== 'menu') return;
+      ctx.emit('artifact_folder_moved', { via: i.via, to: typeof i.parentId === 'string' ? 'folder' : 'root' });
+    },
     'artifacts.boardApprove': (ctx) => {
       ctx.emit('board_card_approved', { via: 'button', cards: '1' });
     },

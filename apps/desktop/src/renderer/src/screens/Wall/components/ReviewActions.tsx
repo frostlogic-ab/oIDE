@@ -83,6 +83,9 @@ export function CommitArtifactAction({ agent }: { agent: AgentSummary }) {
 
 /** `git.prAvailable` per project, cached for the session (hidden when gh is missing or signed out). */
 const prAvailability = new Map<string, Promise<{ available: boolean; reason?: string }>>();
+const prAvailabilityKnown = new Map<string, boolean>();
+/** What `git.prAvailable` said for the project, once a tile asked (undefined until then): the agent menu hides Open pull request on false. */
+export const knownPrAvailable = (projectId: string): boolean | undefined => prAvailabilityKnown.get(projectId);
 function usePrAvailable(projectId: string): { available: boolean; reason?: string } {
   const [state, setState] = useState<{ available: boolean; reason?: string }>({ available: true });
   useEffect(() => {
@@ -90,6 +93,7 @@ function usePrAvailable(projectId: string): { available: boolean; reason?: strin
     let p = prAvailability.get(projectId);
     if (!p) {
       p = invokeOr('git.prAvailable', { projectId }, { available: true }).catch(() => ({ available: true }));
+      void p.then((r) => prAvailabilityKnown.set(projectId, r.available));
       prAvailability.set(projectId, p);
     }
     void p.then((r) => !cancelled && setState(r));

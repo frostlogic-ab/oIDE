@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CleanupQueue, CleanupScheduler, MAX_ATTEMPTS, cleanupBackoffMs, isLockedFileError, isRetryableDeleteError, lockedFolderMessage } from './cleanup-queue.js';
+import { CleanupQueue, CleanupScheduler, MAX_ATTEMPTS, OTHER_ERROR_TRIES, cleanupBackoffMs, isLockedFileError, isRetryableDeleteError, lockedFolderMessage } from './cleanup-queue.js';
 import { groupHolders } from './folder-holders.js';
 import { removeSync } from './fs-safe.js';
 import { runShutdown } from './shutdown.js';
@@ -150,7 +150,7 @@ describe('cleanup queue (Windows locked worktree folders)', () => {
     expect(q.find(join(userData, 'elsewhere'))).toBeUndefined();
   });
 
-  it('keeps a denied folder for later and gives up after MAX_ATTEMPTS', async () => {
+  it('keeps a denied folder for later and stops trying after MAX_ATTEMPTS (kept, marked gave-up)', async () => {
     const userData = tmp();
     const q = new CleanupQueue(userData, { rm: async () => { throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); } });
     q.schedule(userData);
@@ -159,7 +159,7 @@ describe('cleanup queue (Windows locked worktree folders)', () => {
     expect(q.list()[0]!.lastError).toBe('denied');
     for (let i = 1; i < MAX_ATTEMPTS - 1; i++) await q.runPending();
     expect((await q.runPending()).gaveUp).toEqual([userData]);
-    expect(q.list()).toEqual([]);
+    expect(q.list()).toEqual([expect.objectContaining({ path: userData, attempts: MAX_ATTEMPTS, lastError: 'denied', gaveUp: true })]);
   });
 
   it('persists scheduled folders and retries them on the next start', async () => {
@@ -197,11 +197,14 @@ describe('cleanup queue (Windows locked worktree folders)', () => {
     expect(() => removeSync(root)).not.toThrow();
   });
 
-  it('gives up on non-lock errors', async () => {
+  it('stops trying on non-lock errors after OTHER_ERROR_TRIES (kept, marked gave-up)', async () => {
     const userData = tmp();
     const q = new CleanupQueue(userData, { rm: async () => { throw new Error('weird'); } });
     q.schedule(userData);
+    for (let i = 1; i < OTHER_ERROR_TRIES; i++) expect((await q.runPending()).stillLocked).toEqual([userData]);
+    expect(q.list()[0]).toMatchObject({ attempts: OTHER_ERROR_TRIES - 1, lastError: 'other' });
     expect((await q.runPending()).gaveUp).toEqual([userData]);
+    expect(q.list()).toEqual([expect.objectContaining({ path: userData, lastError: 'other', gaveUp: true })]);
   });
 });
 

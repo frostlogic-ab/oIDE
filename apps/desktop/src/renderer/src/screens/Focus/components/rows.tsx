@@ -6,7 +6,8 @@
  * The context is split by how often it changes. `StableRowContext` (agent id, subagent infos, the
  * pending permission, callbacks) is a prop and part of the memo comparison. `RowLive` (the
  * per-batch subagent event map and the clock) is a React context read only by `SubagentCard`, so a
- * 16 ms event batch or a clock tick re-renders subagent cards but not the other rows.
+ * 16 ms event batch or a clock tick re-renders subagent cards but not the other rows. A running
+ * command's elapsed time has its own once-a-second clock (`RunningMeta`), mounted only on that line.
  */
 import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { AgentEvent, MessageAttachment, SubagentInfo } from '@oide/protocol';
@@ -16,6 +17,7 @@ import { formatDuration, formatResetTime, formatTokens } from '../../../lib/form
 import { modelEffort, routeLabel, subagentStatusText, tokenCount } from '../model/focus';
 import {
   captureShotId,
+  isRunningCommand,
   readImagePath,
   subagentFiles,
   subagentSteps,
@@ -27,6 +29,7 @@ import {
   type StepState,
   type ToolInputDetail,
   type ToolLine,
+  type ToolMeta,
   type TranscriptRow,
   videoTakeOf,
 } from '../model/transcript';
@@ -265,8 +268,10 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
           </span>
         ) : state === 'need' ? (
           <span className="shrink-0 text-warn text-[11px]">waiting for you</span>
+        ) : state === 'run' && isRunningCommand(line) ? (
+          <RunningMeta line={line} />
         ) : meta.text ? (
-          <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : 'text-ink-3'}`}>{meta.text}</span>
+          <MetaText meta={meta} />
         ) : null}
       </button>
       {shotId && <CaptureShot agentId={ctx.agentId} id={shotId} name={label} />}
@@ -281,6 +286,29 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
       )}
     </>
   );
+}
+
+function MetaText({ meta }: { meta: ToolMeta }) {
+  return <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : 'text-ink-3'}`}>{meta.text}</span>;
+}
+
+/** The clock, floored to the second, ticking once a second while mounted (only running command lines mount it). */
+function useSecondClock(): number {
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000) * 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Math.floor(Date.now() / 1000) * 1000), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+/**
+ * A running command's "running 1m 12s · times out in 3m 48s". It owns its once-a-second clock, so the
+ * tick re-renders this span only: the line around it, and every finished line, stay memoized.
+ */
+function RunningMeta({ line }: { line: ToolLine }) {
+  const now = useSecondClock();
+  return <MetaText meta={toolMeta(line, now)} />;
 }
 
 /** The expanded line's "Command" / "Input" block: what the call asked for, in full, with a Copy button. */

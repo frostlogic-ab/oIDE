@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { TREE_DELETE_WORKER_SOURCE, WorktreeManager, isLockError, type TreeDeleteRequest } from '@oide/git';
-import { CleanupQueue, isLockedFileError, isRetryableDeleteError } from './cleanup-queue.js';
+import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from './cleanup-queue.js';
 import { HELPER_EXITED, TreeDeleter, nodeDeleteHelper, type DeleteHelper } from './tree-deleter.js';
 
 // Plain Node runs the worker from source: `.js` imports resolve to `.ts` (test/setup/ts-resolve.mjs).
@@ -270,4 +270,46 @@ describe('WorktreeManager with the TreeDeleter', () => {
     await d.idle();
     expect(readdirSync(trashDir)).toEqual(['held~def']);
   }, 30_000);
+
+  it('a trash folder a helper exit left behind is swept on a cleanup tick, not only at start, and never deleted twice at once', async () => {
+    const h = fakeHelper();
+    const trashDir = join(tempDir(), 'worktree-trash');
+    const failed: unknown[] = [];
+    const d = deleter({ fork: h.fork, trashDir, onTrashFailed: (_p, err) => void failed.push(err) });
+    const wt = join(tempDir(), 'agent-wt');
+    write(wt, 'node_modules/x.js');
+    await d.deleteTree(wt);
+    // The path is free at once; the helper exits before the trash folder is deleted.
+    expect(existsSync(wt)).toBe(false);
+    const [trashed] = readdirSync(trashDir);
+    expect(h.requests).toEqual([{ id: 1, path: join(trashDir, trashed!) }]);
+    h.crash(1);
+    await d.idle();
+    expect((failed[0] as NodeJS.ErrnoException).code).toBe(HELPER_EXITED);
+    expect(readdirSync(trashDir)).toEqual([trashed]);
+
+    // The next 5-minute tick, while oIDE keeps running: a new helper deletes it.
+    const queue = new CleanupQueue(tempDir());
+    const s = new CleanupScheduler({ queue, sweep: () => d.sweepTrash((p) => queue.find(p) !== undefined) });
+    await s.tick();
+    expect(h.forks).toBe(2);
+    expect(h.requests.slice(1)).toEqual([{ id: 2, path: join(trashDir, trashed!) }]);
+    // A tick while that delete runs starts no second one.
+    await s.tick();
+    expect(h.requests).toHaveLength(2);
+    h.reply({ id: 2, ok: true, ms: 1 });
+    await d.idle();
+    // A queued trash folder is the queue's: the sweep leaves it alone.
+    queue.schedule(join(trashDir, trashed!));
+    await s.tick();
+    expect(h.requests).toHaveLength(2);
+  });
+
+  it('sweepTrash does nothing once disposed', async () => {
+    const trashDir = join(tempDir(), 'worktree-trash');
+    write(join(trashDir, 'left~abc'), 'f.txt');
+    const d = deleter({ fork: fakeHelper().fork, trashDir });
+    d.dispose();
+    expect(await d.sweepTrash()).toBe(0);
+  });
 });
