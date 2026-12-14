@@ -118,6 +118,7 @@ function setup(opts: { rerunOnlyFailed?: boolean; fixesMain?: boolean } = {}) {
     sendFeedback: () => false,
     fingerprint: (id) => worktreeFingerprint(agents.get(id)!.worktreePath!),
     fixesMain: () => opts.fixesMain === true,
+    notifyReady: () => undefined,
   });
   const settle = async () => {
     await flush();
@@ -180,7 +181,7 @@ describe('fix rounds: after a check-failure send-back the gate reruns only the c
       ['test', 'passed', undefined],
     ]);
     // Never a whole-list answer: landing runs the full list on the merged tree.
-    expect(wholePass([{ id: 'lint', name: 'lint', command: 'x' }, { id: 'typecheck', name: 'typecheck', command: 'x' }, { id: 'test', name: 'test', command: 'x' }], rows)).toBe(false);
+    expect(wholePass(['lint', 'typecheck', 'test'].map((id) => ({ id, name: id, command: 'x', timeoutSec: 60 })), rows)).toBe(false);
     // The carried checks keep their output for Review.
     expect((await s.checks.output('a1', 'lint')).text).toContain('lint ran');
     expect(s.track).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'passed', checks: '2-5', carried: '2-5' }));

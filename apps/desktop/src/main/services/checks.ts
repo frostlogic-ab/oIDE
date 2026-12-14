@@ -10,7 +10,7 @@ import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedChe
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
-import { headOf, wholeListWhy, type RunPoint, type WholeListWhy } from './checks-carry.js';
+import type { RunPoint, WholeListWhy } from './checks-carry.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
