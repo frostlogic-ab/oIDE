@@ -224,6 +224,64 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(await promptOf(n.id)).not.toMatch(/artifact_capture/);
   }, 60_000);
 
+  it("its permission prompt reaches a person who is not on the Artifacts screen: toast event, desktop notification that opens the artifact, badge; the exact id resumes the turn", async () => {
+    // Off the Wall (ADR 0017, amendment 2026-12-07): main's notify event (the toast), the desktop
+    // notification and the icon badge with a taskbar flash are how the person learns it waits.
+    const desktop: Array<{ title: string; body: string; onClick?: () => void }> = [];
+    const attention: Array<{ count: number; flash: boolean }> = [];
+    const h = await startHarness({
+      confirm: 'accept',
+      platform: {
+        notify: (title, body, onClick) => void desktop.push({ title, body, ...(onClick ? { onClick } : {}) }),
+        setAttention: (count, flash) => void attention.push({ count, flash }),
+      },
+    });
+    open.push(h);
+    dirs.push(h.userData);
+    // A window to bring forward when the notification is clicked (plain Node has none).
+    const focused: string[] = [];
+    h.ctx.getWindow = () => ({ isDestroyed: () => false, isMinimized: () => false, restore: () => undefined, focus: () => void focused.push('focus') }) as unknown as ReturnType<typeof h.ctx.getWindow>;
+    const p = await project(h);
+    const art = await h.call('artifacts.create', { title: 'Landing page', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Hi</h1>' });
+
+    // The fake asks the prompt tool for the tool and input the real CLI asked for (fixtures/real-mcp-permission-calls.jsonl).
+    const a = await h.call('artifacts.startAgent', { id: art.id, text: 'Make a folder for the assets.\n[fake-scenario:mcp-permission-call]', mode: 'default' });
+    expect(a).toMatchObject({ artifactId: art.id, mode: 'default' });
+    const asking = await waitFor(async () => {
+      const s = await agentOf(h, a.id);
+      return s?.status === 'needs-permission' && s.pendingPermission && s;
+    }, 'a permission prompt');
+    expect(asking.pendingPermission).toMatchObject({ toolName: 'Bash', input: { command: 'mkdir deny-me-dir' } });
+    const requestId = asking.pendingPermission!.requestId;
+
+    // The toast: a warning notify event for this agent and this exact prompt.
+    expect(h.eventsOf('notify').filter((n) => n.agentId === a.id && n.kind === 'needs-permission')).toEqual([
+      expect.objectContaining({ level: 'warning', agentId: a.id, kind: 'needs-permission', requestId, message: expect.stringMatching(/^Make a folder for the assets\. needs permission: /) }),
+    ]);
+    // The badge counts it and the taskbar flashes as it starts to wait.
+    expect(attention.at(-1)).toEqual({ count: 1, flash: true });
+    // The desktop notification; its click opens the artifact with this conversation, never Focus.
+    const note = desktop.find((d) => d.title === 'Make a folder for the assets. needs permission');
+    expect(note?.onClick).toBeDefined();
+    const opened = h.eventsOf('artifacts.openRequested').length;
+    note!.onClick!();
+    expect(focused).toEqual(['focus']);
+    expect(h.eventsOf('artifacts.openRequested').slice(opened)).toEqual([{ id: art.id, agentId: a.id }]);
+
+    // Only the exact pending id is accepted; Allow lets the turn go on and end ready for review.
+    expect(await h.fails('agents.answerPermission', { agentId: a.id, answer: { requestId: 'perm-bogus', behavior: 'allow' } })).toBe('not_found');
+    await h.call('agents.answerPermission', { agentId: a.id, answer: { requestId, behavior: 'allow' } });
+    const done = await waitFor(async () => {
+      const s = await agentOf(h, a.id);
+      return s && s.status === 'ready-for-review' && s;
+    }, 'the turn goes on');
+    expect(done.pendingPermission).toBeUndefined();
+    expect(done.lastMessage).toBe('Ran mkdir deny-me-dir: done');
+    // Nothing waits any more: the badge clears.
+    await waitFor(() => attention.at(-1)?.count === 0, 'badge cleared');
+    expect(h.emitErrors).toEqual([]);
+  }, 60_000);
+
   it('a personal artifact needs a project to run under', async () => {
     const h = await harness();
     const p = await project(h);

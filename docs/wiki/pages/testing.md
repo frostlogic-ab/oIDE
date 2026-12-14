@@ -396,6 +396,7 @@ exercised end to end.
 | `basic` | thinking, streamed text "Hello from fake-claude. You said: …", `rate_limit_event` (allowed), result. With `--resume <id>` the first reply is "Resumed session <id>." |
 | `tools` | TodoWrite, Read, Write + Edit of `fake-output.txt` in cwd (real file changes for diffs), Bash `npm test` (prompted) |
 | `permission` | Bash `npm test` through the prompt tool; reply depends on allow / deny |
+| `mcp-permission-call` | The tool and input of the real CLI's recorded prompt-tool call (`fixtures/real-mcp-permission-calls.jsonl`: Bash `mkdir deny-me-dir`) through the prompt tool; "Ran mkdir deny-me-dir: done" on allow |
 | `review` | Write `feature.txt`, Bash `npm test`, `mcp__oide__submit_for_review` over MCP |
 | `review-workflow` | As `review`, and also Write `.github/workflows/ci.yml` (a path that always needs a person, ADR 0035; `test/integration/autopilot-line.test.ts`) |
 | `subagents` | foreground `Agent` (report as tool_result) and async `Agent` (lead result first, then tagged subagent events, a prompted Bash with the subagent's tool_use id, `task_notification`, a woken lead turn) |

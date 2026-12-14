@@ -153,7 +153,8 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
           )}
         </div>
       ) : (
-      <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0">
+      // Wraps in a narrow place (an artifact's Agent panel): a long project name pushed Deny out of sight.
+      <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0 flex-wrap">
       <Button variant="warn" size={32} kbd={allowKey || undefined} disabled={busy} onClick={() => answer('allow')}>
         Allow once
       </Button>

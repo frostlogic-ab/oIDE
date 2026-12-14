@@ -390,6 +390,20 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
       <Row
+        title="After a fix, rerun only the checks that failed"
+        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed. The others keep their pass and show as not run again. The whole list runs when the checks list, the setup or a lockfile changed, the agent merged main, or the last round was a review. The full list always runs before work lands."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.verification.rerunOnlyFailed}
+            disabled={!a.verification.checks}
+            onChange={(on) => void savePatch({ agents: { verification: { rerunOnlyFailed: on } } })}
+          />
+        )}
+      </Row>
+      <Row
         title="Ask an independent reviewer"
         desc="After the checks, a read-only reviewer agent reads the work and gives a verdict. It uses your plan. The Adversarial review technique does a similar job inside the builder's own session."
       >
