@@ -18,6 +18,11 @@ transcripts there. oIDE only chooses the folder and never reads what the CLI wri
   ([protocol](protocol.md), `packages/protocol/src/accounts.ts`). At most 16 extra accounts.
 - **Spec:** `AgentSpec.accountId` (unset = default). It is fixed for the agent's life: its session
   is in that account's folder, so a resume must use the same one.
+- **Default for new agents** (`spawnDefault`): Spawn preselects it, and agents main starts for the user
+  run on it too: Autopilot's Claude Code starts (from its pool), and the **Combine diverged** and
+  **Reconcile** agents of [source control](screen-source-control.md) (`git.resolveDiverged`, `git.reconcile`
+  in `handlers/git.ts`). An account that was removed, or a custom-model lead (no Claude plan), means no
+  `accountId`: the CLI's own account.
 - **Launch:** `SettingsProvider.accountConfigDir(id)` → `LaunchContext.claudeConfigDir` →
   `buildLaunch` sets `env.CLAUDE_CONFIG_DIR` after extension env, so an extension cannot pick another
   sign-in ([agent-supervisor](agent-supervisor.md)). A removed account fails spawn and resume with a
