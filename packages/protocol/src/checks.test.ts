@@ -171,6 +171,13 @@ describe('checks.* IPC commands', () => {
     const out = Commands['checks.forProject'].output.parse({ checks: [check], trusted: true, accepted: false, hash, exists: true });
     expect(out.errors).toEqual([]);
     expect(out.checks[0]?.timeoutSec).toBe(900);
+    expect(out.typicalMs).toBeUndefined();
+  });
+
+  it("checks.forProject may answer each check's typical duration in whole, non-negative ms", () => {
+    const base = { checks: [check], trusted: true, accepted: true, hash, exists: true };
+    expect(Commands['checks.forProject'].output.parse({ ...base, typicalMs: { test: 300_000 } }).typicalMs).toEqual({ test: 300_000 });
+    for (const typicalMs of [{ test: -1 }, { test: 1.5 }, { test: '300000' }, { ['x'.repeat(41)]: 1 }]) expect(Commands['checks.forProject'].output.safeParse({ ...base, typicalMs }).success, JSON.stringify(typicalMs)).toBe(false);
   });
 
   it('checks.accept wants a full lower-case sha-256 hex hash', () => {

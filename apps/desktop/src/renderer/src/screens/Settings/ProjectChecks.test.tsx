@@ -54,6 +54,86 @@ describe('Settings › Projects › Checks', () => {
     await waitFor(() => expect(save.disabled).toBe(true));
   });
 
+  it('adds, keeps, changes and removes a check’s rerun of failing test files, and flags a slow check without one', async () => {
+    const { invoke } = await setupMockApp();
+    projectsSection();
+    const list = await checksOf('oide');
+    const section = list.closest('section')!;
+    const save = within(section).getByRole('button', { name: 'Save checks' }) as HTMLButtonElement;
+    const saved = () => invoke.mock.calls.filter(([c]) => c === 'checks.save').at(-1)![1] as { checks: Array<{ id: string; rerunFiles?: unknown }> };
+    const rerunOf = (id: string) => saved().checks.find((c) => c.id === id)!.rerunFiles;
+    const hint = /^A flaky test reruns this whole check \(about 5 min\)/;
+
+    // Tests typically take 5 min and have no rerun: the hint. Typecheck and Lint are quick: none.
+    expect(within(list).getAllByText(hint)).toHaveLength(1);
+    expect(within(within(list).getAllByRole('listitem')[2]!).getByText(hint)).toBeTruthy();
+
+    // Collapsed by default; a real button opens it.
+    const toggle = within(section).getByRole('button', { name: 'Rerun only the failing test files of Tests' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(section).queryByRole('textbox', { name: 'Rerun command of Tests' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const command = within(section).getByRole('textbox', { name: 'Rerun command of Tests' });
+    const report = within(section).getByRole('textbox', { name: 'Report file of Tests' });
+    expect(command.closest('label')!.textContent).toContain('Rerun command');
+    expect(report.closest('label')!.textContent).toContain('Report file');
+
+    // No {files}: cannot be saved, and the field says why.
+    fireEvent.change(command, { target: { value: 'pnpm vitest run' } });
+    expect(save.disabled).toBe(true);
+    expect(command.getAttribute('aria-invalid')).toBe('true');
+    expect(within(section).getByText(/Rerun command: Must contain \{files\}/)).toBeTruthy();
+    expect(within(section).getByText(/Report file: Enter the report file/)).toBeTruthy();
+    fireEvent.change(command, { target: { value: 'pnpm vitest run {files}' } });
+    // A report outside the worktree, or too long.
+    fireEvent.change(report, { target: { value: '../report.json' } });
+    expect(save.disabled).toBe(true);
+    expect(report.getAttribute('aria-invalid')).toBe('true');
+    expect(within(section).getByText('Report file: Must stay inside the worktree: no ..')).toBeTruthy();
+    fireEvent.change(report, { target: { value: 'r'.repeat(301) } });
+    expect(save.disabled).toBe(true);
+    expect(within(section).getByText('Report file: At most 300 characters')).toBeTruthy();
+    fireEvent.change(report, { target: { value: 'test-results/vitest.json' } });
+    expect(save.disabled).toBe(false);
+    // Set: no hint any more.
+    expect(within(list).queryByText(hint)).toBeNull();
+    fireEvent.click(save);
+    await waitFor(() => expect(rerunOf('tests')).toEqual({ command: 'pnpm vitest run {files}', report: 'test-results/vitest.json' }));
+    expect(rerunOf('lint')).toBeUndefined();
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    // Loaded with it and left untouched: another row's edit keeps it.
+    fireEvent.change(within(section).getByRole('textbox', { name: 'Name of Lint' }), { target: { value: 'ESLint' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(saved().checks.find((c) => c.id === 'lint')).toMatchObject({ name: 'ESLint' }));
+    expect(rerunOf('tests')).toEqual({ command: 'pnpm vitest run {files}', report: 'test-results/vitest.json' });
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    // Changed: an edit marks the editor dirty.
+    const command2 = () => within(section).getByRole('textbox', { name: 'Rerun command of Tests' });
+    // Still open after the saves; collapsed, the command shows beside the toggle.
+    const toggleTests = () => within(section).getByRole('button', { name: 'Rerun only the failing test files of Tests' });
+    expect(toggleTests().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggleTests());
+    expect(within(section).queryByRole('textbox', { name: 'Rerun command of Tests' })).toBeNull();
+    expect(within(list).getByText('pnpm vitest run {files}')).toBeTruthy();
+    fireEvent.click(toggleTests());
+    fireEvent.change(command2(), { target: { value: 'npx vitest run {files}' } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(rerunOf('tests')).toEqual({ command: 'npx vitest run {files}', report: 'test-results/vitest.json' }));
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    // Cleared both: removed, and the hint is back.
+    fireEvent.change(command2(), { target: { value: '' } });
+    fireEvent.change(within(section).getByRole('textbox', { name: 'Report file of Tests' }), { target: { value: '' } });
+    expect(save.disabled).toBe(false);
+    expect(within(list).getByText(hint)).toBeTruthy();
+    fireEvent.click(save);
+    await waitFor(() => expect(saved().checks.find((c) => c.id === 'tests')).not.toHaveProperty('rerunFiles'));
+  });
+
   it('refuses a timeout out of range', async () => {
     await setupMockApp();
     projectsSection();
