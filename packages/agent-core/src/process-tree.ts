@@ -196,7 +196,8 @@ export async function endProcessTree(o: EndTreeOptions): Promise<void> {
   await new Promise((r) => setTimeout(r, grace).unref?.());
   const after = await o.list().catch(() => [] as ProcInfo[]);
   for (const p of tree.reverse()) {
+    // The same process (pid and start time) as found under the root, even if its shell is gone and it was reparented.
     const still = after.find((a) => a.pid === p.pid && a.startedAt === p.startedAt);
-    if (still && isUnder(after, o.rootPid, p.pid)) killer.signal(p.pid, 'SIGKILL');
+    if (still && (p.startedAt > 0 || isUnder(after, o.rootPid, p.pid))) killer.signal(p.pid, 'SIGKILL');
   }
 }
