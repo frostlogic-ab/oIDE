@@ -7,7 +7,8 @@ import type { PrepareStop, WorktreePool } from './worktree-pool.js';
  * so an agent Autopilot starts finds its dependencies installed.
  *
  * - **A new one** while a trusted project has fewer ready worktrees than the least of: its eligible Autopilot cards
- *   (`AutopilotService.status()`, over its boards; none while Autopilot is paused), the free Max running slots, and
+ *   (`AutopilotService.status()`, over its boards, whatever holds them: a slot kept free for work being verified,
+ *   `gate_reserve`, counts like `no_slot`; none while Autopilot is paused), the free Max running slots, and
  *   Settings › Projects › Keep up to N ready worktrees.
  * - **A refresh** of one whose dependencies are not those of main's tip (`setupKey`), whatever the cards say.
  * - One at a time per project, each started only while the CPU is under the checks' threshold. The machine getting busy,

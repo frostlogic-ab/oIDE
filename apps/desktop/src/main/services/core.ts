@@ -1523,10 +1523,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }
     return undefined;
   };
-  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall.
+  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall. A machine
+  // retry and a checks list waiting for an accept count too: they decide whether the gate keeps a slot free (gate_reserve).
   const autopilotSeen = new Map<string, string>();
   agents.supervisor.on('summary', (s) => {
-    const key = `${s.status}|${s.verification?.state ?? ''}`;
+    const key = `${s.status}|${s.verification?.state ?? ''}|${s.verification?.retry ? 'retry' : ''}|${s.checksRun?.waiting === 'accept' ? 'accept' : ''}`;
     if (autopilotSeen.get(s.id) === key) return;
     autopilotSeen.set(s.id, key);
     autopilot.poke();

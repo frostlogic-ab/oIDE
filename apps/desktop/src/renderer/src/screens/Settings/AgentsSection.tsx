@@ -502,6 +502,16 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
         onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
       />
+      <NumberSetting
+        title="Keep running slots free for work being verified"
+        desc="While work waits for its checks with the reviewer on, Autopilot keeps this many running slots free, so the reviewer or the agent's fix starts at once instead of waiting behind a new card. Only with Max running 3 or more; 0 turns it off. A busy board runs one agent fewer: raise Max running by one to keep the same number."
+        value={a.autopilot?.gateReserve ?? 1}
+        min={0}
+        max={4}
+        suffix="slots"
+        validate={(n) => (n < 0 || n > 4 ? 'Choose between 0 and 4' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { gateReserve: n } } })}
+      />
       <Row
         title="Hold starts while main fails a check"
         desc="When the verification gate finds that one of the project's checks fails on main too, Autopilot starts no new agent for that project until it passes there again. A new agent would start from a broken base."

@@ -769,6 +769,115 @@ async function firePoke(h: ReturnType<typeof harness>) {
   t!.fn();
 }
 
+describe('Autopilot keeps a running slot free for work being verified (ADR 0039 amendment 2026-12-14)', () => {
+  /** Max running 3 by default, the reviewer on, and the given builders on the Wall. */
+  function gate(o: Opts & { reviewer?: boolean; gateReserve?: number } = {}) {
+    const h = harness({ maxRunning: 3, ...o });
+    Object.assign(h.settings.agents, { verification: { reviewer: o.reviewer ?? true } });
+    if (o.gateReserve !== undefined) Object.assign(h.settings.agents.autopilot, { gateReserve: o.gateReserve });
+    const builder = (id: string, extra: Partial<AgentSummary> = {}) => {
+      const a = summary(id, extra);
+      h.live.push(a);
+      return a;
+    };
+    /** A builder that submitted: its turn ended, its gate runs the checks. */
+    const checking = (id: string, extra: Partial<AgentSummary> = {}) => builder(id, { status: 'ready-for-review', verification: { state: 'checking', round: 0 } as never, ...extra });
+    return { h, builder, checking };
+  }
+
+  it('Max running 3, two builders running and a third checking: the card holds (gate_reserve); the reviewer takes the free slot; Verified starts the card', async () => {
+    const { h, builder, checking } = gate();
+    builder('b1');
+    builder('b2');
+    const b3 = checking('b3');
+    await ready(h, 'First');
+    expect(h.spawned).toEqual([]);
+    expect(await h.status()).toMatchObject({ holding: 'gate_reserve', next: h.cardOf('First') });
+    // The slot is free: the gate's reviewer (queued under Max running) gets it at once.
+    expect(h.deps.runningCount()).toBe(2);
+    b3.verification = { state: 'reviewing', round: 0 } as never;
+    builder('rev', { reviewOf: 'b3' });
+    await h.svc.evaluate();
+    expect(h.spawned).toEqual([]);
+    expect((await h.status()).holding).toBe('no_slot');
+    // The reviewer is done and the gate ends Verified: the next evaluation starts the card.
+    h.live.splice(h.live.findIndex((a) => a.id === 'rev'), 1);
+    b3.verification = { state: 'verified', round: 0 } as never;
+    await h.svc.evaluate();
+    expect(h.spawned.map((s) => s.title)).toEqual(['First']);
+  });
+
+  it('a card starts while more slots are free than the reserve; the reserve is at most the gates that wait', async () => {
+    const { h, builder, checking } = gate({ maxRunning: 4, gateReserve: 2 });
+    builder('b1');
+    checking('b2');
+    await ready(h, 'First', 'Second');
+    // 3 free slots, one gate waiting: one kept, the card starts (then the pace holds the second).
+    expect(h.spawned.map((s) => s.title)).toEqual(['First']);
+    h.clock.now += 61_000;
+    checking('b3');
+    await h.svc.evaluate();
+    // b1 and First run, so 2 slots are free and both are kept for the two gates that wait: held.
+    expect(h.deps.runningCount()).toBe(2);
+    expect(h.spawned).toHaveLength(1);
+    expect((await h.status()).holding).toBe('gate_reserve');
+  });
+
+  it('with gateReserve 0, with Max running 1 or 2, or with the reviewer off, cards start as before', async () => {
+    for (const o of [{ gateReserve: 0 }, { reviewer: false }, { maxRunning: 2 }]) {
+      const { h, checking } = gate(o);
+      checking('b1');
+      await ready(h, 'First');
+      expect(h.spawned.map((s) => s.title)).toEqual(['First']);
+    }
+    // Max running 1: the free slot is not kept either.
+    const { h, checking } = gate({ maxRunning: 1 });
+    checking('b1');
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('a gate waiting for a machine retry, or for a person to accept the checks list, reserves nothing', async () => {
+    const retry = gate();
+    retry.builder('b1');
+    retry.builder('b2');
+    retry.checking('b3', { verification: { state: 'checking', round: 0, retry: { attempt: 1, at: T0 + 60_000 } } as never });
+    await ready(retry.h, 'First');
+    expect(retry.h.spawned).toHaveLength(1);
+
+    const accept = gate();
+    accept.builder('b1');
+    accept.builder('b2');
+    accept.checking('b3', { checksRun: { state: 'queued', trigger: 'submit', startedAt: T0, checks: [], waiting: 'accept' } });
+    await ready(accept.h, 'First');
+    expect(accept.h.spawned).toHaveLength(1);
+  });
+
+  it('counts builders only: not reviewers, artifact agents, builders still in their turn or archived ones', async () => {
+    const { h, builder, checking } = gate();
+    builder('b1');
+    builder('b2');
+    // A builder still working with its gate checking (it answered), an archived one, a reviewer and an artifact agent.
+    builder('b3', { verification: { state: 'checking', round: 1 } as never, status: 'needs-permission' });
+    checking('b4', { archived: { at: 1, reason: 'completed', worktreeRemoved: true } });
+    checking('b5', { reviewOf: 'b1' });
+    checking('b6');
+    h.specs['b6'] = { workIn: 'artifact-folder' } as AgentSpec;
+    h.settings.agents.maxRunning = 4;
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('records the hold in telemetry as gate_reserve', async () => {
+    const { h, builder, checking } = gate();
+    builder('b1');
+    builder('b2');
+    checking('b3');
+    await ready(h, 'First');
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'held', reason: 'gate_reserve' } });
+  });
+});
+
 describe('Autopilot and the hold on main (BaseChecksService)', () => {
   it('a local commit on main that fixes the check ends the hold, and Autopilot starts the next card at once (no restart)', async () => {
     const h = harness();
@@ -955,6 +1064,20 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(h.spawned).toHaveLength(1);
     expect(h.spawned[0]!.autopilot?.mainFix).toBe(true);
     svc.dispose();
+  });
+
+  it('starts despite the slot kept free for work being verified; Pause still holds it', async () => {
+    const { h, fix } = fixing();
+    Object.assign(h.settings.agents, { verification: { reviewer: true } });
+    h.live.push(summary('b1'), summary('b2'), summary('b3', { status: 'ready-for-review', verification: { state: 'checking', round: 0 } as never }));
+    await ready(h, 'First');
+    await h.svc.setPaused(true);
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.spawned).toEqual([]);
+    await h.svc.setPaused(false);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.autopilot?.mainFix).toBe(true);
   });
 
   it('a fixer card someone edited is no longer approved by the setting', async () => {

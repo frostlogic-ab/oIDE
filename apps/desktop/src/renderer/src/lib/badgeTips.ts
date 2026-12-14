@@ -131,11 +131,12 @@ export const NEXT_CHIP_TIP: TipText = {
 export const NEXT_CHIP_HELD_TIP = 'Autopilot starts this card first once it can. The line beside the Autopilot switch says what it waits for.';
 
 /**
- * The Next chip's tooltip. It promises a start only while what holds the card is a slot or the plan
- * (or nothing); paused, untrusted, signed out, the day's starts or the review limit point at the line.
+ * The Next chip's tooltip. It promises a start only while what holds the card is a slot (a full computer, or one kept
+ * free for work being verified) or the plan (or nothing); paused, untrusted, signed out, the day's starts or the review
+ * limit point at the line.
  */
 export function nextChipTip(holding: AutopilotHoldReason | undefined): string {
-  return !holding || holding === 'no_slot' || holding === 'rate_limited' || holding === 'usage_ceiling' ? NEXT_CHIP_TIP.body : NEXT_CHIP_HELD_TIP;
+  return !holding || holding === 'no_slot' || holding === 'gate_reserve' || holding === 'rate_limited' || holding === 'usage_ceiling' ? NEXT_CHIP_TIP.body : NEXT_CHIP_HELD_TIP;
 }
 
 /** The board header's state line while Autopilot holds (`board.autopilot-holding`). */
@@ -170,6 +171,12 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   no_slot: (n) => [
     n.maxRunning !== undefined ? `Every running slot is in use (Max running ${n.maxRunning}), an agent is queued, or Autopilot started one less than a minute ago.` : 'Every running slot is in use, an agent is queued, or Autopilot started one less than a minute ago.',
     'It starts the next card when a slot frees up.',
+  ],
+  gate_reserve: (n) => [
+    n.maxRunning !== undefined
+      ? `A running slot is kept free (Max running ${n.maxRunning}) for work whose checks are running, so its reviewer or its fix starts at once instead of waiting behind a new card.`
+      : 'A running slot is kept free for work whose checks are running, so its reviewer or its fix starts at once instead of waiting behind a new card.',
+    'Autopilot starts the next card once that work is verified or sent back (Settings › Agents › Autopilot).',
   ],
   rate_limited: () => ['The plan is rate-limited.', 'Autopilot waits until two minutes after the reset; it never retries in a loop.'],
   usage_ceiling: (n) => {

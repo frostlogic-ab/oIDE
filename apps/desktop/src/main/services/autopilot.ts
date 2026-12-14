@@ -15,6 +15,7 @@ import {
   poolMemberLabel,
   poolMembers,
   resolveRoles,
+  takesRunningSlot,
   tightestWindow,
   type AccountUsage,
   type AgentProvider,
@@ -72,6 +73,11 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * check (`MainFixService`) is approved by the person's setting while it reads as oIDE wrote it. It starts
  * before every other card and despite the `main_failing` hold; Pause, the usage ceiling and the account lines
  * still apply, the daily cap and the review limit do not, and it is not counted in the starts of the day.
+ *
+ * Keep a slot free for work being verified (ADR 0039 amendment 2026-12-14): Autopilot's own line, like the pace. While
+ * builders are idle with their gate checking and the reviewer is on, the gate's next turn (the reviewer, or the builder's
+ * fix) needs a slot minutes from now; with Max running 3 or more, up to `gateReserve` of the free slots stay free for it
+ * (`gate_reserve`). It only holds starts back, so Max running is never exceeded; the fixer of a failing main starts past it.
  */
 
 /** Per-board state kept in oIDE's own database (ui_state): never in a repository. */
@@ -214,6 +220,22 @@ const GATE_BUSY = new Set(['checking', 'reviewing', 'fixing']);
 const WORKING = new Set(['queued', 'starting', 'running']);
 /** Agents whose work no longer competes for files (merged, or stopped for good). */
 const ENDED = new Set(['done', 'stopped']);
+/** Statuses that hold or wait for a running slot: a builder in one of them is not idle. */
+const IN_TURN = new Set(['queued', 'starting', 'running', 'needs-permission']);
+/** Below this Max running, the gate reserve keeps nothing free (one builder fewer would be too many). */
+export const GATE_RESERVE_MIN_RUNNING = 3;
+
+/**
+ * A builder whose gate will need an agent turn soon: it takes a running slot, its turn ended, and its checks run (or wait
+ * for a slot to run). A gate waiting for a machine retry or for a person to accept the checks list needs no turn soon.
+ */
+export function awaitsGateTurn(a: AgentSummary, spec: AgentSpec | undefined): boolean {
+  if (a.reviewOf || a.archived || ENDED.has(a.status) || IN_TURN.has(a.status)) return false;
+  if (!takesRunningSlot(spec ?? a)) return false;
+  const v = a.verification;
+  if (v?.state !== 'checking' || v.retry) return false;
+  return !(a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept');
+}
 
 /**
  * An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a
@@ -551,6 +573,19 @@ export class AutopilotService {
     return pool?.configured ? { pick: pool.pick, pool: poolBucket(pool.members.length) } : {};
   }
 
+  /**
+   * The running slots Autopilot keeps free for work being verified: `min(gateReserve, builders awaiting a gate turn)`,
+   * only while the reviewer is on and Max running is 3 or more. 0: the line does not apply.
+   */
+  private gateReserve(): number {
+    const s = this.d.settings();
+    const want = s.agents.autopilot.gateReserve ?? 1;
+    if (want <= 0 || s.agents.verification?.reviewer !== true || s.agents.maxRunning < GATE_RESERVE_MIN_RUNNING) return 0;
+    let n = 0;
+    for (const a of this.d.agents()) if (awaitsGateTurn(a, this.d.spec(a.id))) n++;
+    return Math.min(want, n);
+  }
+
   /** The board's status (without the governor's global lines) and its eligible cards in order. */
   private async evalBoard(meta: ArtifactMeta, enabled: boolean): Promise<BoardEval> {
     const base: AutopilotBoardStatus = {
@@ -698,6 +733,9 @@ export class AutopilotService {
       choice?.member && pool.pick !== 'spawn_default' ? { provider: choice.member.provider, label: poolMemberLabel(s.accounts, choice.member) } : undefined;
     const poolSize = pool.members.length > 1 ? pool.members.length : undefined;
     const cap = s.agents.autopilot.startsPerDay;
+    // Keep a slot free for work being verified: only when the account lines let a start go ahead (a full computer is `no_slot`).
+    const reserve = choice?.member ? this.gateReserve() : 0;
+    const reserveHolds = reserve > 0 && s.agents.maxRunning - this.d.runningCount() <= reserve;
     for (const ev of evals) {
       if (ev.status.holding === 'untrusted') continue;
       if (poolSize !== undefined) ev.status.poolSize = poolSize;
@@ -708,7 +746,7 @@ export class AutopilotService {
       else if (account) {
         ev.status.holding = account.reason;
         if (account.usage !== undefined) ev.status.usage = account.usage;
-      }
+      } else if (reserveHolds && !fixerFirst(ev)) ev.status.holding = 'gate_reserve';
     }
     // One start per evaluation, and the boards take turns (round robin): a fixer of a failing main goes
     // first, whatever board it is on; then the board with the fewest live Autopilot agents (one with
