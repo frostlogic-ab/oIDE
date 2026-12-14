@@ -425,6 +425,66 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.saved.get(a!.id)!.backgroundCommands).toEqual([expected]);
   });
 
+  it('stopBackgroundCommand (real recording): stop_task ends the running command, it becomes stopped, and the agent takes the next message', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario replay:real-background-stop-task.jsonl' });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 10_000, 'first turn done');
+    const cmd = () => h.get(a!.id).backgroundCommands.find((c) => c.id === 'bpg1ken5h');
+    expect(cmd()).toMatchObject({ command: 'node tick.js', status: 'running' });
+    // Unknown id: refused, nothing sent.
+    expect(await h.sup.stopBackgroundCommand(a!.id, 'no-such-task')).toBeUndefined();
+    const stop = h.sup.stopBackgroundCommand(a!.id, 'bpg1ken5h');
+    // Marked at once, before the CLI's report.
+    expect(cmd()).toMatchObject({ status: 'running', stopRequested: true });
+    const r = await stop;
+    expect(r).toMatchObject({ outcome: 'stopped', provider: 'claude' });
+    expect(r!.ranForMs).toBeGreaterThanOrEqual(0);
+    expect(cmd()).toMatchObject({ status: 'stopped', stopRequested: true });
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'user-text' && e.origin === 'oide' && e.notice === 'You stopped node tick.js')).toBe(true);
+    // Finished now: a second stop is refused.
+    expect(await h.sup.stopBackgroundCommand(a!.id, 'bpg1ken5h')).toBeUndefined();
+    // The agent's CLI process is alive and answers the next message (the CLI itself tells it the task was stopped).
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'exit')).toBe(false);
+    const results = () => h.events.filter((e) => e.agentId === a!.id && e.type === 'result').length;
+    const before = results();
+    h.sup.send(a!.id, { kind: 'text', text: 'In one line: what happened to the background command you started?' });
+    await waitFor(() => results() > before, 10_000, 'the agent answered after the stop');
+    const said = h.events.filter((e) => e.agentId === a!.id && e.type === 'assistant-text').map((e) => (e as { text: string }).text).join('');
+    expect(said).toContain('stopped by the user or by the app');
+  });
+
+  it('stopBackgroundCommand reports failed, and the command stays running, when the CLI never reports the end', async () => {
+    // FAKE_CLAUDE_NO_CONTROL-like: the handle swallows the stop.
+    const h = await harness({
+      extraFlags: '--fake-scenario replay:real-background-stop-task.jsonl',
+      afterStart: async (handle) => {
+        (handle as AgentHandle).stopBackgroundCommand = async () => 'sent';
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 10_000, 'first turn done');
+    const r = await h.sup.stopBackgroundCommand(a!.id, 'bpg1ken5h', { waitMs: 200 });
+    expect(r).toMatchObject({ outcome: 'failed', provider: 'claude', message: expect.stringContaining('still running') });
+    const c = h.get(a!.id).backgroundCommands.find((x) => x.id === 'bpg1ken5h')!;
+    expect(c.status).toBe('running');
+    expect(c.stopRequested).toBeUndefined();
+  });
+
+  it('stopBackgroundCommand shows the CLI refusal as is and leaves the command running', async () => {
+    const h = await harness({
+      extraFlags: '--fake-scenario replay:real-background-stop-task.jsonl',
+      afterStart: async (handle) => {
+        (handle as AgentHandle).stopBackgroundCommand = async () => {
+          throw new Error('stop_task is not supported in this context');
+        };
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 10_000, 'first turn done');
+    expect(await h.sup.stopBackgroundCommand(a!.id, 'bpg1ken5h')).toMatchObject({ outcome: 'failed', message: 'stop_task is not supported in this context' });
+    expect(h.get(a!.id).backgroundCommands.find((x) => x.id === 'bpg1ken5h')!.status).toBe('running');
+  });
+
   it('a reply to an idle agent goes straight out when a slot is free', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 2 });
     const [a] = await h.sup.spawn(spec());
