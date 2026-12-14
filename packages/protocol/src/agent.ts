@@ -389,6 +389,44 @@ export const SubagentInfo = z.object({
 });
 export type SubagentInfo = z.infer<typeof SubagentInfo>;
 
+/**
+ * A background command's state (ADR 0054). `stopped`: ended by the agent's kill tool, by oIDE, or by the agent's
+ * process ending; `timed-out`: the CLI killed it at its time limit.
+ */
+export const BackgroundCommandStatus = z.enum(['running', 'done', 'failed', 'timed-out', 'stopped']);
+export type BackgroundCommandStatus = z.infer<typeof BackgroundCommandStatus>;
+
+/** How much of a background command's output a summary keeps (its end). */
+export const BACKGROUND_OUTPUT_TAIL = 4096;
+
+/**
+ * One command an agent left running in the background (Claude Code's Bash `run_in_background`, or a foreground one
+ * moved there past its timeout; a Codex unified-exec terminal; an agy `run_command` past `WaitMsBeforeAsync`),
+ * built from the CLI's stream by agent-core's BackgroundCommandTracker.
+ */
+export const BackgroundCommandInfo = z.object({
+  /** The CLI's own id: Claude Code's task id, Codex's `processId`; the tool call id where the CLI has none (agy). */
+  id: z.string().min(1).max(200),
+  agentId: Id,
+  /** The tool call that started it (Bash / run_command). */
+  toolUseId: z.string(),
+  /** Started by a subagent: that subagent's id (the lead's Agent tool_use id, as `SubagentInfo.id`). */
+  subagentId: z.string().optional(),
+  command: z.string(),
+  description: z.string().optional(),
+  status: BackgroundCommandStatus,
+  startedAt: z.number(),
+  endedAt: z.number().optional(),
+  /** The limit the CLI kills it at, when known. */
+  timeoutMs: z.number().int().positive().optional(),
+  exitCode: z.number().int().optional(),
+  /** The last ~4 KB of output oIDE has seen (the agent's reads of its output, or the final result). */
+  outputTail: z.string().max(BACKGROUND_OUTPUT_TAIL * 2).optional(),
+  /** oIDE asked the CLI to stop it (ADR 0054). */
+  stopRequested: z.boolean().optional(),
+});
+export type BackgroundCommandInfo = z.infer<typeof BackgroundCommandInfo>;
+
 export const PermissionRequest = z.object({
   /** Unique id of this pending request; answers must quote it exactly. */
   requestId: Id,
@@ -1510,8 +1548,10 @@ export const AgentSummary = z.object({
    * the user sends the agent a message. Tile and Focus say "send a message to continue".
    */
   interruptedPermission: z.object({ toolName: z.string(), summary: z.string().optional(), at: z.number() }).optional(),
-  /** Background subagent tasks still running after the lead's turn ended (`system/background_tasks_changed`). */
+  /** How many background tasks (subagents and commands) the CLI lists as live (`system/background_tasks_changed`). Kept for older readers; see `backgroundCommands`. */
   backgroundTasks: z.number().int().nonnegative().default(0),
+  /** Commands the agent left running in the background, and how they ended (oldest first). */
+  backgroundCommands: z.array(BackgroundCommandInfo).default([]),
   /** Archived agents only (Archived view); never set on the Wall. */
   archived: AgentArchiveInfo.optional(),
   /** Stopped by an oIDE restart or crash while working (see AgentInterruption). */
@@ -1587,7 +1627,7 @@ export interface SummaryRepair {
 /**
  * Parse a stored or live summary that may not match the current contract (written by an older
  * build, or a reducer bug). Drops what is invalid where the contract allows it: optional and
- * defaulted fields, and single bad items of the activity, subagents and todos lists. Required
+ * defaulted fields, and single bad items of the activity, subagents, todos and backgroundCommands lists. Required
  * fields (id, projectId, title, status, mode, model, createdAt, updatedAt) cannot be dropped.
  * One bad agent must never hide the others (2026-11-25).
  */

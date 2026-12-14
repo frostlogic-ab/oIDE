@@ -255,3 +255,27 @@ describe('parser against real CLI 2.1.333 background-command recordings', () => 
     expect(byType(ev, 'result')).toHaveLength(2);
   });
 });
+
+describe('background commands (real CLI 2.1.333 recordings)', () => {
+  it('carries the task list, the shell task lifecycle and the launch result’s task id as typed fields', () => {
+    const ev = parseTranscript(fixture('real-background-finish.jsonl'));
+    expect(byType(ev, 'background-tasks').map((e) => e.tasks)).toEqual([
+      [{ taskId: 'bqcm7mzjh', taskType: 'local_bash', description: 'Run finish.js in background' }],
+      [],
+    ]);
+    expect(byType(ev, 'subagent-task')).toEqual([
+      expect.objectContaining({ phase: 'started', taskId: 'bqcm7mzjh', toolUseId: 'toolu_0001', taskType: 'local_bash', backgrounded: true }),
+      expect.objectContaining({ phase: 'updated', taskId: 'bqcm7mzjh', status: 'failed' }),
+      expect.objectContaining({ phase: 'notification', taskId: 'bqcm7mzjh', status: 'failed', outputFile: '/tmp/scratch', summary: 'Background command "Run finish.js in background" failed with exit code 3' }),
+    ]);
+    const results = byType(ev, 'tool-result');
+    expect(results[0]).toMatchObject({ toolUseId: 'toolu_0001', backgroundTaskId: 'bqcm7mzjh' });
+    // A Read's structured result (`tool_use_result.file`) names no task.
+    expect(results.slice(1).every((r) => r.backgroundTaskId === undefined)).toBe(true);
+  });
+
+  it('a task list entry of an unknown shape keeps the count and drops the list (never read as tasks gone)', () => {
+    const [e] = parseLine(JSON.stringify({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }, { id: 7 }] })).events;
+    expect(e).toEqual({ type: 'background-tasks', count: 2 });
+  });
+});

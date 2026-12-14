@@ -19,6 +19,7 @@ import {
 import { z } from 'zod';
 import type { TierInfo } from './args.js';
 import { ContextWindowBook } from './context-window.js';
+import { BackgroundCommandTracker } from './background.js';
 import { SubagentTracker } from './subagents.js';
 
 /**
@@ -214,6 +215,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     subagents: [],
     todos: [],
     backgroundTasks: 0,
+    backgroundCommands: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -236,6 +238,8 @@ export interface ApplyResult {
 export class AgentReducer {
   summary: AgentSummary;
   readonly tracker: SubagentTracker;
+  /** The agent's background commands (ADR 0054). */
+  readonly background: BackgroundCommandTracker;
   private readonly activityLimit: number;
   private readonly seenUsage = new Set<string>();
   private reviewSinceSend = false;
@@ -256,6 +260,13 @@ export class AgentReducer {
       this.windows.learn(initial.model, initial.contextWindow);
     }
     this.tracker = new SubagentTracker(initial.id, { ...(opts.tiers ? { tiers: opts.tiers } : {}), windowFor: (m) => this.windows.get(m) });
+    // A new reducer has no process behind it yet: commands the summary lists as running ended with the old one.
+    this.background = new BackgroundCommandTracker(initial.id, {
+      ...(initial.provider ? { provider: initial.provider } : {}),
+      initial: initial.backgroundCommands ?? [],
+      now: initial.updatedAt,
+    });
+    this.summary.backgroundCommands = this.background.list();
     this.activityLimit = opts.activityLimit ?? 6;
     if (initial.review) this.reviewSinceSend = initial.status === 'ready-for-review';
     this.artifactTurnDone = Boolean(initial.artifactId) && initial.status === 'ready-for-review';
@@ -300,6 +311,7 @@ export class AgentReducer {
     const before = this.summary;
     const s: AgentSummary = { ...this.summary, activity: [...this.summary.activity] };
     const subChanges = this.tracker.onEvent(e);
+    const commandChanges = this.background.onEvent(e);
     const lead = !e.parentToolUseId;
 
     const pushActivity = (line: string, ephemeral = false) => {
@@ -528,6 +540,7 @@ export class AgentReducer {
     }
 
     if (subChanges.length) s.subagents = this.tracker.list();
+    if (commandChanges.length) s.backgroundCommands = this.background.list();
     const changed = summaryChanged(before, s);
     if (changed) s.updatedAt = e.ts;
     this.summary = s;
