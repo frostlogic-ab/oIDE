@@ -4,6 +4,7 @@
 //
 //   node tools/fake-claude/record.mjs --out <dir>                 # version + help (no sign-in needed)
 //   node tools/fake-claude/record.mjs --out <dir> --session       # also a scripted stream-json session
+//   node tools/fake-claude/record.mjs --out <dir> --background [name ...]   # background-command sessions
 //   options: --claude <path>   CLI to run (default: `claude` on PATH)
 //            --model <alias>   model for --session (default: haiku, the cheapest)
 //            --timeout <sec>   per turn (default: 120)
@@ -18,7 +19,9 @@
 // anything that looks like a token are replaced with stable placeholders.
 //
 // Output (one folder): meta.json, version.txt, help.txt and, with --session, session-basic.jsonl
-// (replayable with fake-claude `--fake-scenario replay:<file>`) and session-stderr.txt.
+// (replayable with fake-claude `--fake-scenario replay:<file>`) and session-stderr.txt. With
+// --background, one background-<name>.jsonl (+ background-<name>-stderr.txt) per BACKGROUND_SCENARIOS
+// entry: copied to fixtures/real-background-<name>.jsonl (wiki: cli-integration, "Background commands").
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -180,7 +183,8 @@ export function createSanitizer(ctx = {}) {
       u.toLowerCase() === PLACEHOLDER.sessionId ? u : stable('uuid', u.toLowerCase(), (n) => `00000000-0000-4000-8000-${pad(n, 12)}`),
     );
     s = s.replace(/\btoolu_[A-Za-z0-9_]+/g, (t) => stable('toolu', t, (n) => `toolu_${pad(n, 4)}`));
-    s = s.replace(/\bmsg_[A-Za-z0-9_]+/g, (t) => stable('msg', t, (n) => `msg_${pad(n, 4)}`));
+    // Message ids hold a digit and no underscore, so names like the init capability `msg_lifecycle_v1` stay.
+    s = s.replace(/\bmsg_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]+\b/g, (t) => stable('msg', t, (n) => `msg_${pad(n, 4)}`));
     s = s.replace(/\breq_[A-Za-z0-9_]+/g, (t) => stable('req', t, (n) => `req_${pad(n, 4)}`));
     s = s.replace(/(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+_-]*\d)(?=[A-Za-z0-9+_-]*[A-Za-z])[A-Za-z0-9+_-]{40,}={0,2}/g, PLACEHOLDER.secret);
     return s;
@@ -264,31 +268,145 @@ export const SESSION_TURNS = [
   'Use the Read tool to read notes.txt in the current folder, then reply with its first word only.',
 ];
 
-function runSession(cli, { model, timeoutMs, cwd, sessionId }) {
-  const args = ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages', '--forward-subagent-text', '--model', model, '--permission-mode', 'default', '--session-id', sessionId];
+/**
+ * Background-command scenarios (Bash `run_in_background`, the output and stop tools, `timeout`, and the
+ * `get_task_output` / `stop_task` control requests). Each is one session in a scratch folder holding
+ * BACKGROUND_FILES. A step is a user message (the next step waits for its `result`) or a control
+ * request built from what the session printed so far (waits for its `control_response`); `delayMs`
+ * waits before a step. After the last step the session stays open until stdout has been quiet for
+ * `lingerMs`, so lines the CLI prints after a turn (a task ending, a turn it starts by itself) are kept.
+ */
+export const BACKGROUND_FILES = {
+  'finish.js': "for (let i = 1; i <= 3; i++) setTimeout(() => console.log('step ' + i), i * 1000);\nsetTimeout(() => { console.log('finish done'); process.exit(3); }, 4000);\n",
+  'tick.js': "let n = 0;\nsetInterval(() => console.log('tick ' + ++n), 1000);\n",
+  'sleep.js': "console.log('sleeping');\nsetTimeout(() => console.log('woke'), 120000);\n",
+  'later.js': "console.log('later started');\nsetTimeout(() => { console.log('later done'); process.exit(0); }, 15000);\n",
+};
+const firstTaskId = (st) => st.tasks.find((t) => t.task_type === 'local_bash')?.task_id ?? st.tasks[0]?.task_id ?? 'none';
+export const BACKGROUND_SCENARIOS = {
+  finish: {
+    lingerMs: 10_000,
+    steps: [{ user: 'Use the Bash tool with run_in_background: true to run `node finish.js` (it prints a few lines and exits after about 4 seconds). Then wait for it to finish, reading its output with your tool for background output, and reply with its exit code and last line only.' }],
+  },
+  kill: {
+    lingerMs: 10_000,
+    steps: [{ user: 'Use the Bash tool with run_in_background: true to run `node sleep.js` (it never ends by itself). Then stop it with your tool for stopping background tasks, and reply with the single word: stopped.' }],
+  },
+  timeout: {
+    lingerMs: 10_000,
+    steps: [
+      { user: 'Use the Bash tool (not in the background) to run `node sleep.js` with timeout: 3000. Then reply with one line saying what happened.' },
+      { user: 'Now use the Bash tool with run_in_background: true and timeout: 3000 to run `node sleep.js`. Wait about 6 seconds (Bash `sleep 6`), then read its output with your tool for background output and reply with one line saying whether it is still running.' },
+    ],
+  },
+  watcher: {
+    lingerMs: 10_000,
+    steps: [{ user: 'Use the Bash tool with run_in_background: true to run `node tick.js` (a watcher that prints a line every second). Read its output three times with your tool for background output, running Bash `sleep 2` between reads. Then stop it with your tool for stopping background tasks and reply with the last line you saw.' }],
+  },
+  'turn-end': {
+    lingerMs: 25_000,
+    steps: [{ user: 'Use the Bash tool with run_in_background: true to run `node later.js` (it ends by itself after about 15 seconds). Do not wait for it and do not read its output: end your turn right away with the single word: started.' }],
+  },
+  'stop-task': {
+    lingerMs: 12_000,
+    steps: [
+      { user: 'Use the Bash tool with run_in_background: true to run `node tick.js` (a watcher that never ends). Do not wait for it and do not read its output: end your turn right away with the single word: started.' },
+      { delayMs: 3000, control: (st) => ({ subtype: 'get_task_output', task_id: firstTaskId(st) }) },
+      { control: (st) => ({ subtype: 'stop_task', task_id: firstTaskId(st) }) },
+      { delayMs: 3000, control: () => ({ subtype: 'stop_task', task_id: 'no-such-task' }) },
+      { user: 'In one line: what happened to the background command you started, and how do you know?' },
+    ],
+  },
+};
+/** Tools a background scenario may use without a prompt (the session has no prompt tool). */
+const BACKGROUND_ALLOWED = 'Bash,PowerShell,TaskOutput,TaskStop,KillShell,BashOutput,Monitor';
+
+/**
+ * Fixture trim for the background recordings: drops lines that carry the user's own setup and nothing
+ * about background commands (`system/hook_*` output, `system/commands_changed`, streamed tool-input
+ * chunks), and in `system/init`
+ * empties the user's skill, slash-command, plugin and MCP server lists, drops `mcp__*` tools and
+ * removes local paths (memory folder, messaging pipe, PowerShell path). Returns undefined for a dropped line.
+ */
+export function trimFixtureLine(line) {
+  let m;
+  try {
+    m = JSON.parse(line);
+  } catch {
+    return line;
+  }
+  if (m?.type === 'system' && (/^hook_/.test(m.subtype ?? '') || m.subtype === 'commands_changed')) return undefined;
+  // Streamed tool-input chunks split paths mid-word (`C:\\Users\\Ad` + `a\\AppData`), past what the
+  // sanitizer can see; the whole input is in the sanitized `assistant` line anyway.
+  if (m?.type === 'stream_event' && m.event?.delta?.type === 'input_json_delta') return undefined;
+  if (m?.type === 'system' && m.subtype === 'init') {
+    for (const k of ['slash_commands', 'terminal_slash_commands', 'skills', 'plugins']) if (Array.isArray(m[k])) m[k] = [];
+    for (const k of ['memory_paths', 'messaging_socket_path', 'powershell_path']) delete m[k];
+    // The user's connectors (claude.ai and local MCP servers) and their tools.
+    if (Array.isArray(m.mcp_servers)) m.mcp_servers = [];
+    if (Array.isArray(m.tools)) m.tools = m.tools.filter((t) => typeof t !== 'string' || !t.startsWith('mcp__'));
+    return JSON.stringify(m);
+  }
+  return line;
+}
+
+/**
+ * One stream-json session. `steps`: user messages (strings or { user }) and control steps (see
+ * BACKGROUND_SCENARIOS). Resolves with every stdout line (raw), stderr and the exit code.
+ */
+function runSession(cli, { model, timeoutMs, cwd, sessionId, steps = SESSION_TURNS, lingerMs = 0, extraArgs = [] }) {
+  const args = ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages', '--forward-subagent-text', '--model', model, '--permission-mode', 'default', '--session-id', sessionId, ...extraArgs];
+  const plan = steps.map((st) => (typeof st === 'string' ? { user: st } : st));
   return new Promise((done) => {
     const child = spawnCli(cli, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     const lines = [];
+    const state = { tasks: [] };
     let buf = '';
     let stderr = '';
-    let turn = 0;
+    let next = 0;
+    let waiting = null; // { kind: 'result' } or { kind: 'control', id }
     let timer;
+    let quiet;
+    let ended = false;
     const arm = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        stderr += `\n[record] turn ${turn} timed out after ${timeoutMs} ms\n`;
+        stderr += `\n[record] step ${next} timed out after ${timeoutMs} ms\n`;
         child.kill();
       }, timeoutMs);
     };
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      clearTimeout(quiet);
+      child.stdin.end();
+    };
+    const linger = () => {
+      clearTimeout(quiet);
+      if (next >= plan.length && !waiting && !ended) quiet = setTimeout(finish, lingerMs);
+    };
     const send = () => {
-      if (turn >= SESSION_TURNS.length) {
+      if (next >= plan.length) {
         clearTimeout(timer);
-        child.stdin.end();
+        if (lingerMs > 0) linger();
+        else finish();
         return;
       }
-      child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: SESSION_TURNS[turn] } })}\n`);
-      turn++;
-      arm();
+      const step = plan[next++];
+      const go = () => {
+        if (step.user !== undefined) {
+          waiting = { kind: 'result' };
+          child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: step.user } })}\n`);
+        } else {
+          const id = `req-rec-${next}`;
+          waiting = { kind: 'control', id };
+          child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: step.control(state) })}\n`);
+        }
+        arm();
+      };
+      if (step.delayMs) setTimeout(go, step.delayMs);
+      else go();
     };
     child.stdout.on('data', (d) => {
       buf += d;
@@ -298,8 +416,17 @@ function runSession(cli, { model, timeoutMs, cwd, sessionId }) {
         buf = buf.slice(i + 1);
         if (!l.trim()) continue;
         lines.push(l);
+        linger();
         try {
-          if (JSON.parse(l).type === 'result') send();
+          const m = JSON.parse(l);
+          if (m.type === 'system' && m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks) && m.tasks.length) state.tasks = m.tasks;
+          if (waiting?.kind === 'result' && m.type === 'result') {
+            waiting = null;
+            send();
+          } else if (waiting?.kind === 'control' && m.type === 'control_response' && m.response?.request_id === waiting.id) {
+            waiting = null;
+            send();
+          }
         } catch {
           // non-JSON stdout is kept as-is
         }
@@ -308,10 +435,12 @@ function runSession(cli, { model, timeoutMs, cwd, sessionId }) {
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', (err) => {
       clearTimeout(timer);
+      clearTimeout(quiet);
       done({ code: -1, lines, stderr: stderr + String(err) });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      clearTimeout(quiet);
       if (buf.trim()) lines.push(buf.trim());
       done({ code, lines, stderr });
     });
@@ -322,11 +451,16 @@ function runSession(cli, { model, timeoutMs, cwd, sessionId }) {
 /* ------------------------------------------------------------------ main */
 
 function parseArgs(argv) {
-  const o = { out: undefined, session: false, claude: undefined, model: 'haiku', timeout: 120 };
+  const o = { out: undefined, session: false, background: undefined, claude: undefined, model: 'haiku', timeout: 120 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--session') o.session = true;
-    else if (a === '--out') o.out = argv[++i];
+    else if (a === '--background') {
+      o.background = [];
+      while (argv[i + 1] && !argv[i + 1].startsWith('--')) o.background.push(argv[++i]);
+      if (!o.background.length) o.background = Object.keys(BACKGROUND_SCENARIOS);
+      for (const n of o.background) if (!BACKGROUND_SCENARIOS[n]) throw new Error(`Unknown background scenario ${n}`);
+    } else if (a === '--out') o.out = argv[++i];
     else if (a === '--claude') o.claude = argv[++i];
     else if (a === '--model') o.model = argv[++i];
     else if (a === '--timeout') o.timeout = Number(argv[++i]) || 120;
@@ -339,7 +473,7 @@ function parseArgs(argv) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help || !o.out) {
-    process.stdout.write('usage: node tools/fake-claude/record.mjs --out <dir> [--session] [--claude <path>] [--model haiku] [--timeout 120]\n');
+    process.stdout.write('usage: node tools/fake-claude/record.mjs --out <dir> [--session] [--background [name ...]] [--claude <path>] [--model haiku] [--timeout 120]\n');
     process.exit(o.help ? 0 : 2);
   }
   const out = resolve(o.out);
@@ -383,6 +517,22 @@ async function main() {
       meta.sessionLines = r.lines.length;
       meta.model = o.model;
       meta.turns = SESSION_TURNS.length;
+    }
+    if (o.background) {
+      meta.background = {};
+      for (const [name, content] of Object.entries(BACKGROUND_FILES)) writeFileSync(join(cwd, name), content);
+      for (const name of o.background) {
+        const sc = BACKGROUND_SCENARIOS[name];
+        const sid = randomUUID();
+        const sb = createSanitizer({ home: homedir(), user, host: hostname(), cwd, tmp: tmpdir(), sessionId: sid });
+        const r = await runSession(cli, { model: o.model, timeoutMs: o.timeout * 1000, cwd, sessionId: sid, steps: sc.steps, lingerMs: sc.lingerMs, extraArgs: ['--allowedTools', BACKGROUND_ALLOWED] });
+        const kept = r.lines.map((l) => trimFixtureLine(sb.line(l))).filter((l) => l !== undefined);
+        writeFileSync(join(out, `background-${name}.jsonl`), kept.join('\n') + (kept.length ? '\n' : ''));
+        writeFileSync(join(out, `background-${name}-stderr.txt`), sb.text(r.stderr));
+        meta.background[name] = { exitCode: r.code, lines: r.lines.length };
+        process.stdout.write(`record: background ${name}: ${r.lines.length} lines, exit ${r.code}\n`);
+      }
+      meta.model = o.model;
     }
     writeFileSync(join(out, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
     process.stdout.write(`record: CLI ${version} → ${out}${o.session ? ` (${meta.sessionLines} session lines)` : ''}\n`);

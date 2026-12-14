@@ -231,6 +231,30 @@ since `mcp_oide_<x>_<y>` would look like oIDE's own tools.
 agy asked before shell commands and oIDE's MCP tools. It did not ask before workspace edits under the
 user's agy settings. This is why Antigravity agents stay in worktrees.
 
+## Background commands
+
+agy does report commands left running. Recorded with **agy 1.5.30** on 2026-12-14, Windows 11 (`record.mjs
+background` and `background-kill-tree`; fixtures `real-background.jsonl`, `real-background-kill-tree.jsonl`; the
+other fixtures stay 1.5.20). How oIDE stops one: [ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md).
+
+- **Launch.** `run_command` (`kind: "execute"`, title = the command) with `rawInput {CommandLine, WaitMsBeforeAsync:
+  2000, IsDaemon?: true, NotificationTimeoutSeconds?: 30, toolSummary}`. Once `WaitMsBeforeAsync` passes the call stays
+  `in_progress`, past the end of the turn; there is no launch result with an id.
+- **Status and stop by the agent.** `manage_task` (`kind: "other"`, title "Run manage_task") with `{Action: "status" |
+  "kill", TaskId: "<conversation id>/task-<n>"}`; its own update carries no output. After a kill the `run_command` call
+  ends `failed` with `rawOutput {output: "Command was terminated by signal or canceled.\n\nCommand output:\n…",
+  exit_code: -1}`.
+- **End on its own.** `tool_call_update {status: "completed", rawOutput {output: "Duration: 15s\nCommand exited with
+  code 0.\n\nCommand output:\n…", exit_code: 0}}`. With `NotificationTimeoutSeconds`, the prompt's turn stayed open
+  until the command ended and the agent answered about it in the same turn. The model points at a log file under
+  agy's `brain/<conversation>/.system_generated/tasks/task-<n>.log`.
+- **Ended from outside** (ADR 0054's stop): on Windows the command runs as `agy.exe acp` → `pwsh.exe -Command …` →
+  `node.exe tick.js`. `taskkill /T /F` on that pwsh made agy end the call `completed` with "Command exited with code
+  1." (exit_code 1), and agy woke the agent with a completion notice on its own (message chunks with no prompt open,
+  as in [Session](#session)). Nothing tells the agent it was a stop.
+- ACP's client `terminal/*` methods are not used (oIDE sends `terminal: false`), and agy offers no ACP or `_`-method to
+  list or stop a command.
+
 ## Feature parity
 
 | oIDE feature | Antigravity |
@@ -265,5 +289,8 @@ These could not be recorded:
   `write_file` itself; a reviewer that falls back to Default (an agy without Plan) has not been recorded, and there agy
   may write to its throwaway worktree.
 - **A reviewer's `edit_file`** call: denied by name like `write_file`, but agy never tried it in a recording.
+- **Background commands on macOS and Linux**: the shell agy starts there, its process group, and what agy reports
+  after the tree is ended (ADR 0054's POSIX steps are unverified). Also whether `session/cancel` ends commands left
+  running.
 
 Re-record with `node tools/agy-fixtures/record.mjs` when agy changes.
