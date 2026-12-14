@@ -79,6 +79,8 @@ describe('boardPlanBrief', () => {
     expect(text).toContain('`## Why`');
     expect(text).toContain('`## What to build`');
     expect(text).toContain('`## Acceptance criteria`');
+    // A bare test name is a regex on the full path: in a worktree named after the card it matches every file.
+    expect(text).toContain('names it by its path, e.g. `e2e/login.spec.ts`, never by a bare name');
     expect(text).toContain('Priority (P0, P1, P2, P3) and Effort (S, M, L)');
     expect(text).toContain('never into "Approved"');
     expect(text).toMatch(/blockedBy/);

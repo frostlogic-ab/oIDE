@@ -208,6 +208,42 @@ describe('the verification gate (main services, fake-claude)', () => {
     expect(h.emitErrors).toEqual([]);
   }, 180_000);
 
+  it('a review after a send-back starts from the earlier findings: round 2 quotes both of them and the diff since, as data', async () => {
+    const { h, project } = await setup({ checks: [PASSING_CHECK], verification: { reviewer: true } });
+    // Every CLI oIDE starts (the builder and both reviewers) records what it was sent.
+    const record = join(h.userData, 'fake-claude-record.jsonl');
+    await h.call('settings.update', { patch: { claude: { extraFlags: `--fake-record ${JSON.stringify(record)}` } } });
+    const id = await spawn(h, project.id, 'Add feature.txt [fake-scenario:review] [fake-reviewer:reviewer-two-findings]');
+
+    const done = await until(h, id, (s) => s.verification?.state === 'verified' || s.verification?.state === 'failed', 'gate ended', 120_000);
+    expect(done.verification).toMatchObject({ state: 'verified', round: 1, reviewer: 'pass' });
+    const firstCommit = h.eventsOf('agents.summary').find((s) => s.id === id && s.reviewVerdict?.result === 'fail')?.reviewVerdict?.commit;
+    expect(firstCommit).toMatch(/^[0-9a-f]{40}$/);
+    // The second review was a follow-up of the first, on a later commit.
+    expect(done.reviewVerdict).toMatchObject({ result: 'pass', trigger: 'gate', followUp: { of: firstCommit, findings: 2 } });
+    expect(done.reviewVerdict?.commit).not.toBe(firstCommit);
+
+    const goals = readFileSync(record, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { stdin?: { message?: { content?: Array<{ type: string; text?: string }> } } })
+      .flatMap((r) => r.stdin?.message?.content?.flatMap((b) => (b.type === 'text' && b.text ? [b.text] : [])) ?? [])
+      .filter((t) => t.startsWith('[Sent by oIDE] Review the work'));
+    expect(goals).toHaveLength(2);
+    // Round 1: a full review, as before.
+    expect(goals[0]).not.toContain('The earlier review');
+    // Round 2: both findings and the diff since the reviewed commit, each inside a <data> block, and the brief.
+    const at = firstCommit!.slice(0, 12);
+    const earlier = new RegExp(`<data label="The earlier review \\(commit ${at}\\)">\\n([\\s\\S]*?)\\n</data>`).exec(goals[1]!)?.[1];
+    expect(earlier).toContain('- [major] feature.txt:1: The first line is wrong.');
+    expect(earlier).toContain('- [blocker] Add review-fixed.txt.');
+    const since = new RegExp(`<data label="The change since the earlier review \\(commit ${at} to the branch now\\)">\\n([\\s\\S]*?)\\n</data>`).exec(goals[1]!)?.[1];
+    expect(since).toContain('review-fixed.txt');
+    expect(since).not.toContain('b/feature.txt');
+    expect(goals[1]).toContain('First check that each earlier finding is resolved, then read what changed since for new problems.');
+    expect(h.emitErrors).toEqual([]);
+  }, 180_000);
+
   it('the bound: a check that keeps failing is sent back maxRounds times, then the gate fails and sends nothing more', async () => {
     const { h, project } = await setup({ checks: [BROKEN_CHECK], verification: { maxRounds: 2 } });
     const id = await spawn(h, project.id, 'Add feature.txt [fake-scenario:review]');

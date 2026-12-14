@@ -10,9 +10,10 @@
  *   laid out at their CSS width and scaled by the canvas's CSS transform. A frame more than
  *   `MOUNT_MARGIN` px off screen is unloaded (paused) until it comes back.
  * - Frames: "Add frame" (page and size, at most 12), drag a label to move a frame, double-click it (or
- *   its Open in Preview button) to open that page and size in Preview. Its menu changes the size
- *   (Desktop, Tablet, Mobile, Custom), turns Full height on (the frame grows to its page's height, as
- *   the picker measures it: `oide-page-height`) and duplicates it; its right edge drags to any width.
+ *   its Open in Preview button) to open that page and size in Preview. Its menu (`···`, or a right
+ *   click on the label, which adds Open in Preview on top) changes the size (Desktop, Tablet, Mobile,
+ *   Custom), turns Full height on (the frame grows to its page's height, as the picker measures it:
+ *   `oide-page-height`) and duplicates it; its right edge drags to any width.
  *   × removes it, with Undo on the toast. An emptied canvas offers Add frame and Add all pages.
  * - The frames show the saved version. Unsaved edits (the Design panel's in Preview, Code's) are named
  *   above the canvas with Save, never silently missing.
@@ -25,9 +26,9 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
-import { Button, Dialog, Icon, Menu, Select, TextField, cn } from '@oide/ui';
+import { Button, Dialog, Icon, Menu, Select, TextField, cn, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
 import { invokeOr, isMac } from '../../lib/bridge';
-import { trackDesignCanvasFrame, trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry';
+import { trackContextMenuOpened, trackDesignCanvasFrame, trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { toast } from '../../stores/ui';
 import { CommentForm } from './Comments';
@@ -593,6 +594,33 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     saveFrames(setFullHeight(frames, f.id, !f.full));
     if (!f.full) trackDesignCanvasFrame('full_height');
   };
+  /** A frame's actions: its `···` menu, and (under Open in Preview) its label's right-click menu. */
+  const frameItems = (f: CanvasFrame): MenuItem[] => {
+    const inline = sources[f.id] === 'inline';
+    const custom = !CANVAS_SIZES.some((sz) => sz.width === f.width);
+    return [
+      ...CANVAS_SIZES.map((sz) => ({ id: sz.value, label: `${sz.label} ${sz.width}`, ...(f.width === sz.width ? { hint: 'Current' } : {}), onSelect: () => setSize(f, sz.width) })),
+      { id: 'custom', label: custom ? `Custom ${f.width}…` : 'Custom width…', ...(custom ? { hint: 'Current' } : {}), onSelect: () => setCustomFor(f) },
+      {
+        id: 'full',
+        label: f.full ? 'Show device height' : 'Show full page height',
+        disabled: !f.full && inline,
+        ...(!f.full && inline ? { title: 'The page is shown without the live preview here, so its height cannot be measured.' } : {}),
+        onSelect: () => toggleFull(f),
+      },
+      { id: 'duplicate', label: 'Duplicate frame', icon: 'copy', disabled: full, ...(full ? { title: `A canvas holds at most ${CANVAS_MAX_FRAMES} frames.` } : {}), onSelect: () => duplicate(f) },
+      { id: 'zoom', label: 'Zoom to frame', onSelect: () => setView(zoomToFrame(f, box)) },
+      { id: 'remove', label: 'Remove frame', icon: 'trash', danger: true, onSelect: () => remove(f.id) },
+    ];
+  };
+  /** Right click on a frame's label (its id): Open in Preview, then the `···` items. */
+  const frameMenu = useContextMenu<string>({ onOpen: (via) => trackContextMenuOpened('design_frame', via) });
+  const menuFrame = frameMenu.target === undefined ? undefined : frames.find((f) => f.id === frameMenu.target);
+  const frameMenuItems = (f: CanvasFrame): ContextMenuEntry[] => [
+    { id: 'preview', label: 'Open in Preview', icon: 'eye', onSelect: () => onOpenInPreview(f.page, f.width) },
+    { id: 'sep', separator: true },
+    ...frameItems(f),
+  ];
   /** Reset layout / Add all pages: a row per page at Desktop and Mobile, as a new canvas starts. */
   const resetLayout = () => {
     const before = framesRef.current;
@@ -742,16 +770,15 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             const r = frameOnScreen(f, v);
             if (r.x + r.w < -200 || r.x > box.w + 200 || r.y < -LABEL_H - 200 || r.y > box.h + 200) return null;
             const label = frameLabel(f);
-            const inline = sources[f.id] === 'inline';
-            const sizeItems = CANVAS_SIZES.map((sz) => ({ id: sz.value, label: `${sz.label} ${sz.width}`, ...(f.width === sz.width ? { hint: 'Current' } : {}), onSelect: () => setSize(f, sz.width) }));
-            const custom = !CANVAS_SIZES.some((sz) => sz.width === f.width);
+            const menuOpen = frameMenu.open && frameMenu.target === f.id;
             return (
               <div key={f.id} role="group" aria-label={label} className="group absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 150), height: LABEL_H }}>
                 <span
-                  className={cn('min-w-0 truncate cursor-move px-0.5', active === f.id && tool ? 'text-accent' : 'text-ink-2')}
-                  title={`${label}. Drag to move; double-click to open in Preview.`}
+                  className={cn('min-w-0 truncate cursor-move px-0.5 rounded-sm', active === f.id && tool ? 'text-accent' : 'text-ink-2', menuOpen && 'bg-selected')}
+                  title={`${label}. Drag to move; double-click to open in Preview; right-click for its actions.`}
                   onPointerDown={(e) => startFrameDrag(e, f.id)}
                   onDoubleClick={() => onOpenInPreview(f.page, f.width)}
+                  {...frameMenu.bind(f.id)}
                 >
                   {label}
                 </span>
@@ -766,20 +793,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
                     triggerTitle="Size, full height, duplicate"
                     triggerClassName="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised"
                     trigger={<Icon name="more" size={12} />}
-                    items={[
-                      ...sizeItems,
-                      { id: 'custom', label: custom ? `Custom ${f.width}…` : 'Custom width…', ...(custom ? { hint: 'Current' } : {}), onSelect: () => setCustomFor(f) },
-                      {
-                        id: 'full',
-                        label: f.full ? 'Show device height' : 'Show full page height',
-                        disabled: !f.full && inline,
-                        ...(!f.full && inline ? { title: 'The page is shown without the live preview here, so its height cannot be measured.' } : {}),
-                        onSelect: () => toggleFull(f),
-                      },
-                      { id: 'duplicate', label: 'Duplicate frame', icon: 'copy', disabled: full, ...(full ? { title: `A canvas holds at most ${CANVAS_MAX_FRAMES} frames.` } : {}), onSelect: () => duplicate(f) },
-                      { id: 'zoom', label: 'Zoom to frame', onSelect: () => setView(zoomToFrame(f, box)) },
-                      { id: 'remove', label: 'Remove frame', icon: 'trash', danger: true, onSelect: () => remove(f.id) },
-                    ]}
+                    items={frameItems(f)}
                   />
                   <button type="button" aria-label={`Remove ${label}`} title="Remove frame" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => remove(f.id)}>
                     <Icon name="close" size={12} />
@@ -788,6 +802,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
               </div>
             );
           })}
+          {menuFrame && frameMenu.menu(frameMenuItems(menuFrame), `Frame options for ${frameLabel(menuFrame)}`)}
           {/* The right edges: drag to any width (arrow keys too: 10px, Shift 100px). */}
           {!space &&
             !panning &&
