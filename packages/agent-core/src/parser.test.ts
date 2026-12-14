@@ -170,3 +170,88 @@ describe('parser against real CLI 2.1.325 recordings', () => {
     expect(other.events).toEqual([{ type: 'user-text', text: '[Image #1] see this' }]);
   });
 });
+
+/**
+ * Background commands, recorded from the real CLI 2.1.333 with `record.mjs --background` (wiki:
+ * cli-integration, "Background commands"). Shell tasks arrive as the same `system/task_*` lines as
+ * subagents (task_type local_bash); oIDE keeps only the count for now, so these tests pin that every
+ * line parses and nothing is thrown on or turned into `unknown`.
+ */
+describe('parser against real CLI 2.1.333 background-command recordings', () => {
+  const BACKGROUND = ['finish', 'kill', 'timeout', 'watcher', 'turn-end', 'stop-task'];
+  const counts = (ev: ReturnType<typeof parseTranscript>) => byType(ev, 'background-tasks').map((e) => e.count);
+  const ends = (ev: ReturnType<typeof parseTranscript>) =>
+    byType(ev, 'subagent-task')
+      .filter((e) => e.phase === 'notification')
+      .map((e) => e.status);
+
+  it('replays each background fixture: no line throws, no unknown event, nothing logged as unknown', () => {
+    const files = readdirSync(FIXTURES).filter((n) => n.startsWith('real-background-') && n.endsWith('.jsonl'));
+    expect(files.sort()).toEqual(BACKGROUND.map((n) => `real-background-${n}.jsonl`).sort());
+    for (const f of files) {
+      const logs: string[] = [];
+      const lines = fixture(f).split('\n').filter(Boolean);
+      for (const [i, line] of lines.entries()) {
+        let parsed: ReturnType<typeof parseLine> | undefined;
+        expect(() => (parsed = parseLine(line, (m) => logs.push(m))), `${f} line ${i + 1}`).not.toThrow();
+        expect(parsed!.events.filter((e) => e.type === 'unknown'), `${f} line ${i + 1}`).toEqual([]);
+        for (const [j, d] of parsed!.events.entries()) expect(AgentEvent.safeParse({ ...d, agentId: 'a', seq: j, ts: 0 }).success, `${f} line ${i + 1}`).toBe(true);
+      }
+      expect(logs.filter((m) => m.startsWith('unknown')), f).toEqual([]);
+    }
+  });
+
+  it('finish: the launch result names the task, then it ends on its own with exit code 3 (status failed)', () => {
+    const ev = parseTranscript(fixture('real-background-finish.jsonl'));
+    const bash = byType(ev, 'tool-use').find((t) => t.name === 'Bash')!;
+    expect(bash.input).toMatchObject({ command: 'node finish.js', run_in_background: true });
+    const launch = byType(ev, 'tool-result').find((r) => r.toolUseId === bash.toolUseId)!;
+    expect(launch.content).toMatch(/^Command running in background with ID: \w+\./);
+    expect(counts(ev)).toEqual([1, 0]);
+    expect(ends(ev)).toEqual(['failed']);
+    expect(byType(ev, 'subagent-task').find((e) => e.phase === 'notification')!.summary).toMatch(/failed with exit code 3/);
+  });
+
+  it('kill and watcher: the agent stops the task with TaskStop (killed, then a stopped notification)', () => {
+    for (const f of ['real-background-kill.jsonl', 'real-background-watcher.jsonl']) {
+      const ev = parseTranscript(fixture(f));
+      const stop = byType(ev, 'tool-use').find((t) => t.name === 'TaskStop')!;
+      expect(byType(ev, 'tool-result').find((r) => r.toolUseId === stop.toolUseId)!.content).toMatch(/Successfully stopped task/);
+      expect(byType(ev, 'subagent-task').filter((e) => e.phase === 'updated').map((e) => e.status)).toEqual(['killed']);
+      expect(ends(ev)).toEqual(['stopped']);
+      expect(counts(ev).at(-1)).toBe(0);
+    }
+  });
+
+  it('timeout: a foreground command past its timeout moves to the background; a background one is stopped', () => {
+    const ev = parseTranscript(fixture('real-background-timeout.jsonl'));
+    expect(byType(ev, 'tool-result').some((r) => /did not complete within its 3s timeout and was moved to the background/.test(r.content))).toBe(true);
+    const notes = byType(ev, 'subagent-task').filter((e) => e.phase === 'notification');
+    expect(notes.some((e) => e.status === 'stopped' && /background time limit/.test(e.summary ?? ''))).toBe(true);
+    expect(notes.at(-1)!.status).toBe('completed');
+    expect(counts(ev)).toContain(2);
+  });
+
+  it('turn-end: the task ends after the turn, and the CLI starts a turn of its own to tell the agent', () => {
+    const ev = parseTranscript(fixture('real-background-turn-end.jsonl'));
+    const results = byType(ev, 'result');
+    expect(results).toHaveLength(2);
+    const firstResult = ev.indexOf(results[0]!);
+    const done = ev.findIndex((e) => e.type === 'subagent-task' && e.phase === 'notification');
+    expect(done).toBeGreaterThan(firstResult);
+    expect(ends(ev)).toEqual(['completed']);
+    expect(byType(ev, 'user-text')).toEqual([]);
+  });
+
+  it('stop-task: get_task_output and stop_task control requests answer success; the stop ends the task', () => {
+    const lines = fixture('real-background-stop-task.jsonl').split('\n').filter(Boolean);
+    const controls = lines.map((l) => parseLine(l).control).filter((c) => c !== undefined);
+    expect(controls.map((c) => c.response.subtype)).toEqual(['success', 'success', 'success']);
+    expect(controls[0]!.response.response).toMatchObject({ output: expect.stringMatching(/^tick 1\n/), truncated: false });
+    // stop_task of an unknown id is answered success with an empty object too.
+    expect(controls[2]!.response.response).toEqual({});
+    const ev = parseTranscript(lines.join('\n'));
+    expect(ends(ev)).toEqual(['stopped']);
+    expect(byType(ev, 'result')).toHaveLength(2);
+  });
+});

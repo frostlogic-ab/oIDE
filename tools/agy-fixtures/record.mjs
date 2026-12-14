@@ -258,6 +258,18 @@ async function record(scenario) {
       // No verdict in that turn (in Plan mode agy refuses write_file and ends the turn): oIDE nudges once, as ReviewerService does.
       if (!log.some((e) => e.dir === 'mcp-http' && e.msg.body?.params?.name === 'submit_verdict')) await prompt(sid, REVIEW_NUDGE);
       break;
+    case 'background':
+      // Background commands: run_command going async after WaitMsBeforeAsync, read and stopped by the agent with its
+      // command_status / send_command_input tools, and a command that ends after its turn. Pauses keep what agy
+      // prints between turns.
+      for (const [f, text] of Object.entries(BACKGROUND_FILES)) writeFileSync(join(cwd, f), text);
+      await prompt(sid, 'Run `node tick.js` (a watcher that prints a line every second and never ends) with your run_command tool so that it keeps running in the background: set WaitMsBeforeAsync to 2000 and do not wait for it to end. Reply with just: started');
+      await wait(5000);
+      await prompt(sid, 'Check the status and latest output of that running watcher once with your command status tool, without starting a new one. Then stop it (your tool for sending input to a command can terminate it) and reply with the last line you saw.');
+      await prompt(sid, 'Run `node later.js` (it ends by itself after about 15 seconds) with your run_command tool so that it keeps running in the background: set WaitMsBeforeAsync to 2000, do not wait for it and do not check it. Reply with just: started');
+      await wait(25_000);
+      await prompt(sid, 'Check the status of the later.js command once with your command status tool and reply with its status and exit code only.');
+      break;
     case 'quota':
       // Recorded while the quota was used up: agy answers every prompt with its quota notice.
       await prompt(sid, '/credits');
@@ -273,7 +285,13 @@ async function record(scenario) {
   return { log, cwd, mcpUrl };
 }
 
-const SCENARIOS = ['basic', 'tools', 'deny', 'bypass', 'mcp', 'cancel', 'modes', 'badmodel', 'subagent', 'search', 'quota', 'review'];
+const SCENARIOS = ['basic', 'tools', 'deny', 'bypass', 'mcp', 'cancel', 'modes', 'badmodel', 'subagent', 'search', 'quota', 'review', 'background'];
+
+/** Scripts the `background` scenario runs (the same as tools/fake-claude record.mjs BACKGROUND_FILES). */
+const BACKGROUND_FILES = {
+  'tick.js': "let n = 0;\nsetInterval(() => console.log('tick ' + ++n), 1000);\n",
+  'later.js': "console.log('later started');\nsetTimeout(() => { console.log('later done'); process.exit(0); }, 15000);\n",
+};
 
 const readFixture = (name) => readFileSync(join(FIXTURES, `real-${name}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 

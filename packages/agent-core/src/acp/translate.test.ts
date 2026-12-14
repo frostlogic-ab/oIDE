@@ -213,3 +213,41 @@ describe('agy quota notice (real-quota.jsonl, real-load-subagents.jsonl)', () =>
     expect(t.hasOpenTools()).toBe(false);
   });
 });
+
+/**
+ * Background commands, recorded with agy 1.5.30 (`record.mjs background`; wiki: antigravity, "Background commands").
+ * run_command with WaitMsBeforeAsync goes async and its tool call stays in_progress past the turn; manage_task
+ * {Action: status | kill} reads or stops it; the run_command call ends later with rawOutput {output, exit_code}.
+ * Each prompt's response ends a turn, as in the driver.
+ */
+describe('AcpTranslator on the real agy 1.5.30 background recording', () => {
+  function runTurns(name: string): AgentEventDraft[] {
+    const file = fileURLToPath(new URL(`../../../../tools/agy-fixtures/fixtures/real-${name}.jsonl`, import.meta.url));
+    const t = new AcpTranslator();
+    const out: AgentEventDraft[] = [];
+    for (const l of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+      const e = JSON.parse(l) as { dir: string; msg: { method?: string; params?: unknown; result?: { stopReason?: string } } };
+      if (e.dir !== 'in') continue;
+      if (e.msg.method === 'session/update') out.push(...t.update(e.msg.params));
+      else if (!e.msg.method && e.msg.result?.stopReason) out.push(...t.endTurn(e.msg.result as { stopReason: string }));
+    }
+    return out;
+  }
+  const uses = (ev: AgentEventDraft[]) => ev.filter((e): e is Extract<AgentEventDraft, { type: 'tool-use' }> => e.type === 'tool-use');
+  const resultOf = (ev: AgentEventDraft[], id: string) => ev.filter((e): e is Extract<AgentEventDraft, { type: 'tool-result' }> => e.type === 'tool-result' && e.toolUseId === id);
+
+  it('replays without throwing or unknown events; a killed watcher ends failed in the next turn, a finished one with exit 0', () => {
+    let ev: AgentEventDraft[] = [];
+    expect(() => (ev = runTurns('background'))).not.toThrow();
+    expect(ev.filter((e) => e.type === 'unknown')).toEqual([]);
+    const tick = uses(ev).find((u) => u.name === 'run_command' && (u.input as { CommandLine?: string }).CommandLine === 'node tick.js')!;
+    expect(tick.input).toMatchObject({ WaitMsBeforeAsync: 2000 });
+    const tickEnd = resultOf(ev, tick.toolUseId);
+    expect(tickEnd).toEqual([expect.objectContaining({ isError: true, content: expect.stringMatching(/^Command was terminated by signal or canceled\./) })]);
+    expect(ev.indexOf(tickEnd[0]!)).toBeGreaterThan(ev.findIndex((e) => e.type === 'result'));
+    const tasks = uses(ev).filter((u) => u.name === 'manage_task').map((u) => (u.input as { Action: string }).Action);
+    expect(tasks).toEqual(['status', 'kill', 'status']);
+    const later = uses(ev).find((u) => (u.input as { CommandLine?: string }).CommandLine === 'node later.js')!;
+    expect(resultOf(ev, later.toolUseId)).toEqual([expect.objectContaining({ isError: false, content: expect.stringMatching(/Command exited with code 0\./) })]);
+  });
+});
