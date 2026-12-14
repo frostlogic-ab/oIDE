@@ -414,4 +414,26 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 15,
+    name: 'artifact folders',
+    // ADR 0053: the person's own folders for the artifact library, in oIDE's database only (never in
+    // artifact.json). An artifact sits in at most one folder; no row means the root. Its row goes with it.
+    up: `
+CREATE TABLE artifact_folders (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  parent_id TEXT REFERENCES artifact_folders(id),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX artifact_folders_parent ON artifact_folders(parent_id);
+
+CREATE TABLE artifact_folder_items (
+  artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+  folder_id TEXT NOT NULL REFERENCES artifact_folders(id)
+);
+CREATE INDEX artifact_folder_items_folder ON artifact_folder_items(folder_id);
+`,
+  },
 ];
