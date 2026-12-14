@@ -91,6 +91,8 @@ export interface Opts {
    * counted in `gateTrees`) and landing batches keep their passed answers in one store, and landing reuses them.
    */
   trees?: boolean;
+  /** The gate's check of an agent waits for this before it looks at the worktree (a re-check held up by the machine). */
+  checksWait?: (id: string) => Promise<void> | undefined;
 }
 
 export async function setup(opts: Opts = {}) {
@@ -233,6 +235,7 @@ export async function setup(opts: Opts = {}) {
     checks: {
       planned: async () => ({ run: true }),
       run: async (id) => {
+        await opts.checksWait?.(id);
         const a = live.get(id)!;
         const seen = files(a.worktreePath!);
         checkedTrees.push({ agent: id, files: seen });

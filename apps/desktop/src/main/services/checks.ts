@@ -43,7 +43,9 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   the look every few seconds while runs wait) is applied to its queued runs (`applyList`), so they show and
  *   run the new one. While that list is not accepted they wait (`waiting: 'accept'`) and start once it is. A
  *   run that started keeps its list. Working builders whose prompt lists other checks are told (`tellBuilders`).
- * - Who gets a free slot (`pump`): landing batches first, then a gate batch that is ready, then single runs. Projects
+ * - Who gets a free slot (`pump`): landing batches first, then a run that goes first (`goesFirst`: landing's re-check
+ *   with the target merged in, a Fix main agent's run; in queue order, whole list, never batched; while one waits for the
+ *   CPU nothing else starts), then a gate batch that is ready, then single runs. Projects
  *   take turns: one that had a slot while others waited lets them go first, so a busy project cannot starve another.
  *   A slot the planner holds for more submissions is only left unused: any other run that is ready takes it.
  * - Gate batches (ADR 0050, `batches`, gate-batch.ts): when a gate run is next and a slot is free, the batcher may take
@@ -159,6 +161,12 @@ export interface ChecksServiceOptions {
   busyAgents?: number;
   machinePollMs?: number;
   maxMachineWaitMs?: number;
+  /**
+   * The agent's queued run goes first (asked on every look at the queue): the landing queue's re-check of its work with
+   * the target merged in (LocalLandingService.rechecking), or a Fix main agent's run (MainFixService.isFixer). It still
+   * waits for a slot and the CPU, but never behind other runs: while it waits for the CPU nothing else starts.
+   */
+  goesFirst?: (agentId: string) => boolean;
   now?: () => number;
 }
 
@@ -878,7 +886,10 @@ export class ChecksService {
     let holds = new Map<string, number>();
     while (this.running < limit) {
       holds = new Map();
-      const next = this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
+      // Landing's re-check and a main fixer's run: first in line, and nothing passes one that waits for the CPU.
+      const first = this.firstInLine(cpu);
+      if (first === 'held') break;
+      const next = first ?? this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
       if (!next) break;
       this.startReady(next);
     }
@@ -895,6 +906,27 @@ export class ChecksService {
       }
     }
     if (this.queue.length || this.slotWaiters.length) this.lookAgainSoon();
+  }
+
+  /**
+   * The oldest queued run that goes first (`goesFirst`), as a run on its own with its whole list; `held` when it waits
+   * for the CPU (nothing else may start before it then); undefined when none waits.
+   */
+  private firstInLine(cpu: CpuCheck): Ready | 'held' | undefined {
+    const ask = this.o.goesFirst;
+    if (!ask) return undefined;
+    for (const id of this.queue) {
+      const e = this.entries.get(id);
+      if (!e || e.run.waiting === 'accept') continue;
+      let first = false;
+      try {
+        first = ask(id);
+      } catch {}
+      if (!first) continue;
+      const c = cpu(e);
+      return c === 'holds' ? 'held' : { projectId: e.projectId, entries: [e], gated: c === 'ok' };
+    }
+    return undefined;
   }
 
   /** The waiting gate run may be checked with others of its project now. */

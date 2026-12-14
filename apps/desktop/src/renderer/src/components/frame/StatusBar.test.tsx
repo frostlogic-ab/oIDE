@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Settings, TIP_IDS, type AccountUsage, type ChecksRun, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { formatResetTime } from '../../lib/format';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
 import { useAutopilot } from '../../stores/autopilot';
@@ -239,6 +240,14 @@ describe('StatusBar', () => {
     useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: true, current: { agentId: 'x1', step: 'batch-checking' }, batch: ['x1', 'x2', 'x3'], queued: [a!, b!] }] } });
     render(<StatusBar />);
     expect(screen.getByTestId('landing-status').textContent).toBe('Landing · checking 3 together · 2 waiting');
+    cleanup();
+    // The queue waits on the gate checking one again with main merged in: who, and since when.
+    const since = new Date(2026, 11, 14, 22, 0).getTime();
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: true, current: { agentId: a!, step: 'checking', since }, queued: [b!] }] } });
+    render(<StatusBar />);
+    const [fullLine, shortLine] = [...screen.getByTestId('landing-status').children] as HTMLElement[];
+    expect(fullLine!.textContent).toBe(`Landing: checking ${title} with main merged in (since ${formatResetTime(since)}) · 1 waiting`);
+    expect(shortLine!.textContent).toBe(`Landing: checking (since ${formatResetTime(since)}) · 1 waiting`);
     cleanup();
     useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty' }] } });
     render(<StatusBar />);

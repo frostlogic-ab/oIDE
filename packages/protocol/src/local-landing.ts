@@ -73,8 +73,11 @@ export type LocalLandingCheckoutBehind = z.infer<typeof LocalLandingCheckoutBehi
 export const LocalLandingProjectStatus = z.object({
   projectId: Id,
   push: z.boolean(),
-  /** The agent the queue works on now, and the step. */
-  current: z.object({ agentId: Id, step: LocalLandingStep }).optional(),
+  /**
+   * The agent the queue works on now, and the step. `since`: step `checking`, when the gate was asked to check it again
+   * with the target merged in (the whole queue waits on that re-check).
+   */
+  current: z.object({ agentId: Id, step: LocalLandingStep, since: z.number().int().nonnegative().optional() }).optional(),
   /** The agents being checked (then landed) together, in the order they land; `current` is the first (ADR 0038, Batches). */
   batch: z.array(Id).min(2).max(LOCAL_LANDING_BATCH_MAX).optional(),
   /** Verified agents waiting their turn, oldest first (the current one, or the batch, not included). */

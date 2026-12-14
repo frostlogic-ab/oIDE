@@ -52,7 +52,13 @@ import type { LandingCheckResult } from './landing-checks.js';
  * `HOLD_NOTIFY_MS` with Verified work waiting a person is told once.
  *
  * A fixer of a failing main (Fix main on its own, `fixesMain`) goes first in its project's queue; after each
- * merge `onMerged` lets main's state be looked at again at once.
+ * merge `onMerged` lets main's state be looked at again at once. It does not wait behind another agent's re-check
+ * (step 3): while the queue waits on one, a Verified fixer lands at once (`passFixer`); that re-check is then stale (the
+ * target moved), and the agent is merged with the new target and checked again on a later pass. Ordinary work waits.
+ *
+ * A wait on a re-check shows too: the status names the agent and since when (`current.since`), main.log gets one line
+ * when it starts and one when it ends, and after `HOLD_NOTIFY_MS` with other Verified work waiting a person is told
+ * once. The gate's run for it goes first in ChecksService's queue (`rechecking`).
  *
  * Conflicts (the target into the branch) go to the agent on their own as a gated round (`onConflicts`) when its work
  * lands on its own (`landsOnItsOwn`: under Autopilot, or linked to a card on a board with Autopilot on) or Keep
@@ -100,7 +106,8 @@ export type LocalLandingOutcome =
   | 'retried'
   | 'checkout_followed'
   | 'checkout_behind'
-  | 'remote_moved';
+  | 'remote_moved'
+  | 'fixer_passed';
 
 /** Tries per (agent, fingerprint) for work skipped for a reason that clears, the first one included. */
 export const RETRY_MAX = 3;
@@ -226,6 +233,20 @@ export interface LandingBatchDeps {
 }
 export type LandingBatchOutcome = 'landed' | 'failed' | 'abandoned' | 'remote_moved';
 
+/** What a project's queue works on now. */
+interface Current {
+  agentId: string;
+  step: LocalLandingStep;
+  /** The fingerprint it was Verified on before the target came in. */
+  fromFp?: string;
+  /** Step `checking`: when the gate was asked to check it again with the target merged in. */
+  since?: number;
+  /** The wait on that re-check was said in main.log (its end is said once too). */
+  waitSaid?: boolean;
+  /** A person was told the queue waits on it (after `HOLD_NOTIFY_MS` with other Verified work waiting). */
+  notified?: boolean;
+}
+
 /** A batch being checked, or landed. */
 interface Batch {
   base: string;
@@ -348,7 +369,7 @@ export function blockedMessage(title: string, files: string[]): string {
 export class LocalLandingService {
   private paused: boolean;
   /** Per project: the agent the queue works on, the step, and the fingerprint it was Verified on before main came in. */
-  private readonly current = new Map<string, { agentId: string; step: LocalLandingStep; fromFp?: string }>();
+  private readonly current = new Map<string, Current>();
   /** Per project: why its queue holds, since when, and whether a person was told. */
   private readonly holds = new Map<string, HoldRecord>();
   /**
@@ -432,7 +453,7 @@ export class LocalLandingService {
   async evaluate(): Promise<void> {
     if (this.closed) return;
     const on = new Set(this.projectsOn());
-    for (const id of [...this.current.keys()]) if (!on.has(id)) this.current.delete(id);
+    for (const [id, c] of [...this.current]) if (!on.has(id)) this.endCurrent(id, c, 'landing_off');
     // One being landed right now looks at the settings itself, right before the target moves.
     for (const [id, b] of [...this.batches]) if (!on.has(id) && b.step === 'batch-checking') this.dropBatch(id, b, 'abandoned');
     this.o.batch?.retain(new Set([...on].filter((id) => landingBatchOf(this.o.settings(), id) > 1)));
@@ -458,7 +479,7 @@ export class LocalLandingService {
       projects: this.projectsOn().map((projectId): LocalLandingProjectStatus => {
         const batch = this.batches.get(projectId);
         const together = batch?.members.map((m) => m.agentId);
-        const cur = batch ? { agentId: batch.members[0]!.agentId, step: batch.step } : this.current.get(projectId);
+        const cur: Pick<Current, 'agentId' | 'step' | 'since'> | undefined = batch ? { agentId: batch.members[0]!.agentId, step: batch.step } : this.current.get(projectId);
         const queued = this.candidates(projectId)
           .filter((a) => a.id !== cur?.agentId && !together?.includes(a.id))
           .map((a) => a.id)
@@ -469,7 +490,7 @@ export class LocalLandingService {
         return {
           projectId,
           push: this.cfg(projectId).push === true,
-          ...(cur ? { current: { agentId: cur.agentId, step: cur.step } } : {}),
+          ...(cur ? { current: { agentId: cur.agentId, step: cur.step, ...(cur.step === 'checking' && cur.since !== undefined ? { since: cur.since } : {}) } } : {}),
           ...(together ? { batch: together } : {}),
           queued,
           ...(holding ? { holding } : {}),
@@ -479,6 +500,15 @@ export class LocalLandingService {
         };
       }),
     };
+  }
+
+  /**
+   * The queue waits on the gate checking this agent again with the target merged in: its gate run goes first in the
+   * checks queue (ChecksService.goesFirst).
+   */
+  rechecking(agentId: string): boolean {
+    for (const c of this.current.values()) if (c.agentId === agentId && c.step === 'checking') return true;
+    return false;
   }
 
   setPaused(paused: boolean): LocalLandingStatus {
@@ -602,7 +632,11 @@ export class LocalLandingService {
     if (this.batches.has(projectId) && !(await this.followBatch(projectId))) return;
     // Paused: the status says so; a hold already known stays as it is (and is not told) until Resume.
     if (!this.stillOn(projectId)) return;
-    if (!this.followGate(projectId)) return;
+    if (!this.followGate(projectId)) {
+      // A fixer of a failing main does not wait behind another agent's re-check.
+      await this.passFixer(projectId);
+      return;
+    }
     // Work waits to be tried again once the target moves: look at it (nothing else may move it into view).
     const waiting = this.o.git.targetHead ? this.o.agents().find((a) => a.projectId === projectId && this.retryPending(a.id)) : undefined;
     const waitBase = waiting && baseBranchOf(waiting);
@@ -659,17 +693,86 @@ export class LocalLandingService {
         if (await this.startBatch(this.o.batch, projectId, base, main.head, push, passed)) return;
         if (!this.stillOn(projectId)) return;
       }
-      const skip = this.skipped.get(a.id);
-      if (skip && skip.fp === a.verification?.fingerprint && skip.tries !== undefined) {
-        // A retry: not due again until main moves once more or the backoff runs out, whatever this try does.
-        this.skipped.set(a.id, { ...skip, at: this.now, head: main.head });
-        this.info('Landing tries again', { project: projectId, agent: a.id, tries: skip.tries });
-        this.o.track('retried');
-      }
+      this.noteRetry(projectId, a, main.head);
       const done = await this.land(projectId, a, base, main.head, main.ref ?? base, push, passed);
       if (done === 'wait') return;
     }
     this.again.add(projectId);
+  }
+
+  /** A retry: not due again until main moves once more or the backoff runs out, whatever this try does. */
+  private noteRetry(projectId: string, a: AgentSummary, head: string): void {
+    const skip = this.skipped.get(a.id);
+    if (!skip || skip.fp !== a.verification?.fingerprint || skip.tries === undefined) return;
+    this.skipped.set(a.id, { ...skip, at: this.now, head });
+    this.info('Landing tries again', { project: projectId, agent: a.id, tries: skip.tries });
+    this.o.track('retried');
+  }
+
+  /**
+   * The queue waits on another agent's re-check: a Verified fixer of a failing main of the project lands now (the usual
+   * target checks and `mayLand`), or is merged with the target and checked itself. The re-check it passed is stale once
+   * the target moved; the queue goes on waiting for it (ordinary work keeps its order), unless the fixer's own re-check
+   * took its place, and that agent is merged with the new target and checked again on a later pass (`land`: the target
+   * must be in the branch).
+   */
+  private async passFixer(projectId: string): Promise<void> {
+    const cur = this.current.get(projectId);
+    if (!cur || cur.step !== 'checking' || !this.o.fixesMain) return;
+    const f = this.candidates(projectId).find((a) => a.id !== cur.agentId && this.o.fixesMain!(a.id));
+    if (!f) return;
+    const base = baseBranchOf(f)!;
+    const push = this.cfg(projectId).push === true;
+    if (!(await this.o.hasChecks(projectId).catch(() => false)) || !this.stillOn(projectId)) return;
+    // A hold is the next ordinary pass's to say: here nothing lands unless the target is fine.
+    const main = await this.o.git.mainCheck(projectId, base, push).catch(() => undefined);
+    if (!main?.ok || !this.stillOn(projectId) || this.current.get(projectId) !== cur) return;
+    if (push && this.pushRefused.get(projectId) === main.head) return;
+    const b = this.blocked.get(f.id);
+    if (b && b.fp === f.verification?.fingerprint) return;
+    this.info('Landing: a fixer of main goes ahead of a re-check', { project: projectId, agent: f.id, waits_on: cur.agentId });
+    this.o.track('fixer_passed');
+    this.current.delete(projectId);
+    this.lastHead.set(projectId, main.head);
+    this.noteRetry(projectId, f, main.head);
+    try {
+      await this.land(projectId, f, base, main.head, main.ref ?? base, push, new Set());
+    } finally {
+      const now = this.current.get(projectId);
+      // The fixer landed, or did not and waits on nothing: the wait on the other agent's re-check goes on.
+      if (!now) this.current.set(projectId, cur);
+      // The fixer's own re-check: the queue waits on that one now.
+      else if (now.agentId !== cur.agentId) this.endCurrent(projectId, cur, 'fixer_went_ahead', false);
+    }
+  }
+
+  /**
+   * The queue no longer waits on `c` (`why`: how that wait ended, for main.log); `drop` false: it was replaced already.
+   * A wait on a re-check that was said to start is said to end, once.
+   */
+  private endCurrent(projectId: string, c: Current, why: string, drop = true): void {
+    if (drop && this.current.get(projectId) === c) this.current.delete(projectId);
+    if (!c.waitSaid) return;
+    c.waitSaid = false;
+    this.info('Landing re-check wait ended', { project: projectId, agent: c.agentId, ended: why, after_ms: Math.max(0, this.now - (c.since ?? this.now)) });
+  }
+
+  /**
+   * The queue still waits on `c`'s re-check: after `HOLD_NOTIFY_MS` with other Verified work waiting, a person is told
+   * once, as for a hold.
+   */
+  private waitGoesOn(projectId: string, c: Current, title: string): void {
+    if (c.notified || c.since === undefined || this.now - c.since < HOLD_NOTIFY_MS) return;
+    const queued = this.candidates(projectId).filter((a) => a.id !== c.agentId).length;
+    if (queued === 0) return;
+    c.notified = true;
+    const name = this.o.project(projectId)?.name;
+    const min = Math.floor((this.now - c.since) / 60_000);
+    this.o.notify({
+      level: 'warning',
+      message: `Landing waits${name ? ` in ${name}` : ''}: ${title} is being checked again with main merged in, for ${min} min now. ${queued} Verified ${queued === 1 ? 'agent waits' : 'agents wait'} behind it. Its checks wait for the machine; they go first once it has room.`,
+      agentId: c.agentId,
+    });
   }
 
   /** Work skipped for a reason that clears, with tries left. */
@@ -702,13 +805,15 @@ export class LocalLandingService {
     const a = this.o.agent(cur.agentId);
     const v = a?.verification;
     if (!a || a.archived) {
-      this.current.delete(projectId);
+      this.endCurrent(projectId, cur, 'gone');
       return true;
     }
-    if (v?.state === 'checking' || v?.state === 'reviewing') return false;
-    // The gate was asked to run but has not published its first step yet.
-    if (v?.state === 'verified' && v.fingerprint === cur.fromFp && this.o.gateActive(a.id)) return false;
-    this.current.delete(projectId);
+    // The gate is checking it, or was asked to run but has not published its first step yet.
+    if (v?.state === 'checking' || v?.state === 'reviewing' || (v?.state === 'verified' && v.fingerprint === cur.fromFp && this.o.gateActive(a.id))) {
+      this.waitGoesOn(projectId, cur, a.title);
+      return false;
+    }
+    this.endCurrent(projectId, cur, v?.state ?? 'none');
     // Verified again on the merged tree: it is a candidate again (still the oldest).
     if (v?.state === 'verified' && v.fingerprint !== cur.fromFp) {
       // Checked with main merged in on its own already: it lands on its own.
@@ -829,9 +934,14 @@ export class LocalLandingService {
 
   /** Main was merged into the branch: the gate runs again on that tree, and the queue waits for it. */
   private async recheck(projectId: string, a: AgentSummary, base: string, fp: string): Promise<'wait' | 'next'> {
-    this.current.set(projectId, { agentId: a.id, step: 'checking', fromFp: fp });
+    const cur: Current = { agentId: a.id, step: 'checking', fromFp: fp, since: this.now };
+    this.current.set(projectId, cur);
     this.emitIfChanged();
-    if (await this.o.reverify(a.id).catch(() => false)) return 'wait';
+    if (await this.o.reverify(a.id).catch(() => false)) {
+      cur.waitSaid = true;
+      this.info('Landing waits on a re-check with main merged in', { project: projectId, agent: a.id, queued: this.candidates(projectId).filter((x) => x.id !== a.id).length });
+      return 'wait';
+    }
     this.clock.notChecked(a.id);
     this.current.delete(projectId);
     // The gate did not start again (busy, rate-limited): tried again later. The merge of main stays in the
