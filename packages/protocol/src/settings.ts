@@ -433,6 +433,9 @@ export const Settings = z.object({
      * Settings › Codex › Model.
      * `rerunFailedChecks`: in a gate run, the checks that failed or timed out run once more on the same
      * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
+     * `rerunOnlyFailed` (on by default): when the builder submits again after a check-failure send-back, the gate runs
+     * only the checks that failed; those that passed are carried (`ChecksRunCheck.carried`). The whole list runs when
+     * the list, the setup or a lockfile changed, the builder merged its base, or the round was not a check failure.
      * `gateBatch`, per project id (ADR 0050, `gateBatchOf`): how many submissions the gate may check together on one
      * stacked tree. `auto` (every project not listed) lets oIDE pick up to `GATE_BATCH_AUTO_CAP` from the recent
      * failure rate; a number 1..10 is the most it takes, still shrunk by that rate; 1 turns batching off.
@@ -450,10 +453,11 @@ export const Settings = z.object({
         reviewerOrder: z.array(AgentProvider).max(AgentProvider.options.length).optional(),
         reviewerAgyModel: z.string().max(200).optional(),
         rerunFailedChecks: z.boolean().default(true),
+        rerunOnlyFailed: z.boolean().default(true),
         gateBatch: z.record(Id, GateBatch).default({}),
         reviewWhileChecking: z.boolean().default(false),
       })
-      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {}, reviewWhileChecking: false }),
+      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true, rerunOnlyFailed: true, gateBatch: {}, reviewWhileChecking: false }),
     /**
      * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. Local settings only:
      * nothing in a repository can switch any of it on.
