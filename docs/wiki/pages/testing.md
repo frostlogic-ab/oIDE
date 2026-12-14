@@ -134,6 +134,10 @@ through the gate, so the suite must pass under load.
   passing state reads it from the emitted `agents.summary` events (as `verification-gate.test.ts` does), and what
   was true at that moment from what was emitted before it (here the board version saved last). To reproduce, add a
   400 ms pause to the poll.
+  The same test failed again (2026-12-14, `eee3ceb`): the card is linked after the agent started, and on a slow
+  runner the fake agent submitted before board-follow moved the card, so the version before `checking` still said
+  Approved. A test that links a card to a running agent holds the agent at its permission prompt until the card
+  shows the start, then answers it.
   The lower priority was not enough: the same file timed out beside the soak again (`3adc5fb`, one test 23.8 s, usually
   about 1 s). Without stored timings Vitest starts files by size, largest first, and these two are nearly the same size,
   so with 2 workers they almost always ran together. On 4 CPUs or fewer the soak now starts last (`SoakLast` in
@@ -269,6 +273,14 @@ summaries; builders answer with timers) and the check command.
 ## E2E (Playwright for Electron, `apps/desktop/e2e/`)
 
 `pnpm --filter @oide/desktop e2e` builds, then runs the built app with a temp `OIDE_USER_DATA`.
+
+**Run one spec by its path, never by a bare name.** From `apps/desktop`, `pnpm exec playwright test
+e2e/files-search.spec.ts` runs that file only (4 tests, 37 s). `playwright test files-search` does not: Playwright
+reads a bare filter as a regex on each spec's full path, and an oIDE worktree folder is named after its card
+(`…\e2e-files-search-ctrl-k-finds-a-file-by\…`), so the filter matched every spec and ran all 88 tests (14.3 min).
+Vitest's name filter is a substring of the path, with the same trap. The launch prompt's "a single test file" line
+(`gateChecksContract`, [verification](verification.md)) and the board planner's acceptance-criteria rule
+(`boardPlanBrief`, [kanban boards](kanban-boards.md)) both say to pass the path; so does CLAUDE.md. Card c_1l4lwpdlty.
 `launchApp(env)` takes extra env: `OIDE_CLAUDE_PATH` (CLI override; `FAKE_CLAUDE` is
 `tools/fake-claude/bin/fake-claude.cmd` on Windows, `.mjs` elsewhere) and `OIDE_E2E_TRUST=trust|untrusted`
 (answers the first-open trust dialog; honoured only by unpackaged builds).
