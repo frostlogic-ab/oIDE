@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST } from '../../../packages/agent-core/src/args.js';
 // @ts-expect-error plain .mjs script without type declarations
-import { allowListEnv, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER } from '../record.mjs';
+import { allowListEnv, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, trimFixtureLine } from '../record.mjs';
 
 const RECORD = fileURLToPath(new URL('../record.mjs', import.meta.url));
 
@@ -126,6 +126,29 @@ describe('record.mjs sanitizer', () => {
     const src = readFileSync(RECORD, 'utf8');
     expect(src).not.toMatch(/readFileSync|createReadStream|readdirSync/);
     expect(src).not.toMatch(/process\.env\.(ANTHROPIC|CLAUDE_CODE)/);
+  });
+
+  it('keeps capability names that start with msg_ (only message ids are mapped)', () => {
+    const s = createSanitizer(ctx);
+    const out = JSON.parse(s.line(JSON.stringify({ capabilities: ['msg_lifecycle_v1'], id: 'msg_01XyZ' })));
+    expect(out.capabilities).toEqual(['msg_lifecycle_v1']);
+    expect(out.id).toBe('msg_0001');
+  });
+
+  it("trims the user's own setup out of background fixtures", () => {
+    expect(trimFixtureLine(JSON.stringify({ type: 'system', subtype: 'hook_started' }))).toBeUndefined();
+    expect(trimFixtureLine(JSON.stringify({ type: 'system', subtype: 'commands_changed', commands: [] }))).toBeUndefined();
+    const init = JSON.parse(
+      trimFixtureLine(
+        JSON.stringify({ type: 'system', subtype: 'init', tools: ['Bash', 'mcp__x__y'], mcp_servers: [{ name: 'x' }], skills: ['mine'], slash_commands: ['mine'], plugins: [{ name: 'p' }], memory_paths: { auto: 'x' }, model: 'm' }),
+      )!,
+    );
+    expect(init).toEqual({ type: 'system', subtype: 'init', tools: ['Bash'], mcp_servers: [], skills: [], slash_commands: [], plugins: [], model: 'm' });
+    expect(trimFixtureLine(JSON.stringify({ type: 'stream_event', event: { delta: { type: 'input_json_delta', partial_json: 'a\\\\AppData' } } }))).toBeUndefined();
+    const text = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'hi' } } });
+    expect(trimFixtureLine(text)).toBe(text);
+    expect(trimFixtureLine('not json')).toBe('not json');
+    expect(Object.keys(BACKGROUND_SCENARIOS).sort()).toEqual(['finish', 'kill', 'stop-task', 'timeout', 'turn-end', 'watcher']);
   });
 
   it('prints usage without running anything', () => {
