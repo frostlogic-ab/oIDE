@@ -1833,7 +1833,36 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
         case 'artifacts.place': {
           const { ids, folderId } = input as { ids: string[]; folderId: string | null };
           for (const id of ids) if (folderId) placement[id] = folderId;
+          else delete placement[id];
           return { ok: true };
+        }
+        case 'artifacts.folderMove': {
+          const { id, parentId } = input as { id: string; parentId: string | null };
+          const f = folders.find((x) => x.id === id)!;
+          if (parentId) f.parentId = parentId;
+          else delete f.parentId;
+          return { ...f };
+        }
+        case 'artifacts.folderDelete': {
+          // As main: its artifacts and subfolders move to its parent.
+          const { id } = input as { id: string };
+          const gone = folders.find((x) => x.id === id)!;
+          let a = 0;
+          let n = 0;
+          for (const [art, at] of Object.entries(placement))
+            if (at === id) {
+              a++;
+              if (gone.parentId) placement[art] = gone.parentId;
+              else delete placement[art];
+            }
+          for (const f of folders)
+            if (f.parentId === id) {
+              n++;
+              if (gone.parentId) f.parentId = gone.parentId;
+              else delete f.parentId;
+            }
+          folders = folders.filter((x) => x.id !== id);
+          return { ok: true, artifacts: a, folders: n };
         }
         default:
           return base(command, input);
@@ -1982,5 +2011,198 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     emit('artifacts.changed', { id: 'b-created', change: 'created' });
     await waitFor(() => expect(tiles()).toEqual(['Sprint notes']));
     expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-created', folderId: 'f-s2' } });
+  });
+
+  describe('Right-click menus (screen-artifacts.md › Folders › Context menus)', () => {
+    const menu = () => screen.getByRole('menu');
+    const items = () => within(menu()).getAllByRole('menuitem').map((m) => m.textContent);
+    const item = (name: string) => within(menu()).getByRole('menuitem', { name: new RegExp(`^${name.replace(/[…?]/g, '.')}`) });
+    const rightClick = async (title: RegExp) => {
+      fireEvent.contextMenu(await cardOf(title), { clientX: 40, clientY: 40 });
+      return menu();
+    };
+    const placeCalls = () => invoke.mock.calls.filter(([c]) => c === 'artifacts.place').map(([, i]) => i);
+    let writeText: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      writeText = vi.fn(async () => undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    });
+
+    it("a card's menu lists its actions, selects the card, and each item opens its dialog or runs its command", async () => {
+      useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-acme' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      await rightClick(/Webhook retry design/);
+      expect(menu().getAttribute('aria-label')).toBe('Actions for Webhook retry design');
+      expect(items()).toEqual(['Open', 'Give to an agent…', 'Rename…F2', 'Move to folder…', 'Move to parent folder', 'Move to Personal…', 'Copy artifact id', 'Delete…Del']);
+      expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', folderId: 'f-acme' } });
+
+      fireEvent.click(item('Rename…'));
+      expect(await screen.findByRole('dialog', { name: 'Rename Webhook retry design' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Move to Personal…'));
+      expect(await screen.findByRole('dialog', { name: 'Move Webhook retry design to Personal?' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Move to folder…'));
+      expect(await screen.findByRole('dialog', { name: 'Move Webhook retry design to a folder' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Delete…'));
+      expect(await screen.findByRole('dialog', { name: 'Delete Webhook retry design?' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Copy artifact id'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('a-doc'));
+
+      // Move to parent folder: from Acme up to Clients, through the menu.
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Move to parent folder'));
+      await waitFor(() => expect(placeCalls()).toEqual([{ ids: ['a-doc'], folderId: 'f-clients', via: 'menu' }]));
+      expect(await screen.findByText('This folder is empty.')).toBeTruthy();
+      expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-acme' } });
+
+      // Open, in the folder it went to.
+      act(() => router().replace('artifacts', { folderId: 'f-clients' }));
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Open'));
+      expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true, folderId: 'f-clients' } });
+    });
+
+    it('Give to an agent… opens Spawn with the artifact attached', async () => {
+      render(<ArtifactsScreen />);
+      await rightClick(/Main window v2/);
+      fireEvent.click(item('Give to an agent…'));
+      expect(router().route).toEqual({ screen: 'spawn', params: { projectId: 'oide', context: [{ kind: 'artifact', id: 'a-design', title: 'Main window v2' }] } });
+    });
+
+    it('Move to parent folder is absent at the root; Show in folder is only in search results and opens its folder with the card selected', async () => {
+      render(<ArtifactsScreen />);
+      await rightClick(/Main window v2/);
+      expect(items()).not.toContain('Move to parent folder');
+      expect(items()).not.toContain('Show in folder');
+      fireEvent.keyDown(item('Open'), { key: 'Escape' });
+
+      fireEvent.change(screen.getByLabelText('Search artifacts'), { target: { value: 'webhook' } });
+      await rightClick(/Webhook retry design/);
+      fireEvent.click(item('Show in folder'));
+      expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', folderId: 'f-acme' } });
+      expect((screen.getByLabelText('Search artifacts') as HTMLInputElement).value).toBe('');
+      await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+      expect((await cardOf(/Webhook retry design/)).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('Move to folder… files the artifact where it is picked', async () => {
+      render(<ArtifactsScreen />);
+      await rightClick(/Main window v2/);
+      fireEvent.click(item('Move to folder…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Move Main window v2 to a folder' });
+      // It is at the root: the root is disabled.
+      expect(within(dialog).getByRole('option', { name: 'Artifacts (root)' }).getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(within(dialog).getByRole('option', { name: 'Sprint 2' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(placeCalls()).toEqual([{ ids: ['a-design'], folderId: 'f-s2', via: 'menu' }]);
+      expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2']);
+      expect(useUi.getState().toasts.map((t) => t.message)).toContain('Moved Main window v2 to Sprint 2');
+    });
+
+    it('Move to repository… / Move to Personal… is disabled, with why as its title, while an agent works on the artifact', async () => {
+      useAgents.setState({ byId: { 'ag-w': agent('ag-w', 'running', { title: 'Polish the doc', artifactId: 'a-design', workIn: 'artifact-folder' }) }, order: ['ag-w'], loaded: true });
+      render(<ArtifactsScreen />);
+      await rightClick(/Main window v2/);
+      const move = item('Move to Personal…') as HTMLButtonElement;
+      expect(move.disabled).toBe(true);
+      expect(move.getAttribute('title')).toBe('Polish the doc is still working on this artifact. Move it once its turn ends.');
+    });
+
+    it("a folder's menu: Open, New folder inside, Rename, Move to folder…, and Delete folder… naming what moves to its parent", async () => {
+      render(<ArtifactsScreen />);
+      fireEvent.contextMenu(await tile('Clients'), { clientX: 10, clientY: 10 });
+      expect(menu().getAttribute('aria-label')).toBe('Actions for the folder Clients');
+      // A top-level folder has no parent folder to move to.
+      expect(items()).toEqual(['Open', 'New folder inside', 'RenameF2', 'Move to folder…', 'Delete folder…Del']);
+      fireEvent.click(item('Delete folder…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete the folder Clients?' });
+      expect(dialog.textContent).toContain('The 1 artifact and 1 folder in it move to Artifacts. No artifact is deleted.');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete folder' }));
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.folderDelete', { id: 'f-clients' }));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'folder:Sprint 2', 'Main window v2', 'Session lifecycle']));
+
+      // Rename (inline) and New folder inside.
+      fireEvent.contextMenu(await tile('Acme'));
+      fireEvent.click(item('Rename'));
+      expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('Acme');
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Folder name' }), { key: 'Escape' });
+      fireEvent.contextMenu(await tile('Acme'));
+      fireEvent.click(item('New folder inside'));
+      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-acme' } }));
+      expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder', parentId: 'f-acme' });
+      expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('New folder');
+    });
+
+    it('a subfolder moves to its parent folder, or anywhere but inside itself', async () => {
+      useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      fireEvent.contextMenu(await tile('Acme'));
+      fireEvent.click(item('Move to folder…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Move Acme to a folder' });
+      expect(within(dialog).getByRole('option', { name: 'Acme' }).getAttribute('aria-disabled')).toBe('true');
+      expect(within(dialog).getByRole('option', { name: 'Clients' }).getAttribute('aria-disabled')).toBe('true');
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      fireEvent.contextMenu(await tile('Acme'));
+      fireEvent.click(item('Move to parent folder'));
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.folderMove', { id: 'f-acme', parentId: null }));
+      await waitFor(() => expect(tiles()).toEqual(['Session lifecycle']));
+    });
+
+    it('empty grid space has New artifact… and New folder', async () => {
+      render(<ArtifactsScreen />);
+      await tile('Clients');
+      fireEvent.contextMenu(grid(), { clientX: 5, clientY: 5 });
+      expect(menu().getAttribute('aria-label')).toBe('Artifacts');
+      expect(items()).toEqual(['New artifact…', 'New folder']);
+      fireEvent.click(item('New artifact…'));
+      expect(await screen.findByRole('dialog', { name: 'New artifact' })).toBeTruthy();
+    });
+
+    it('Shift+F10 and the Menu key open the menu on the focused card', async () => {
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Main window v2/);
+      card.focus();
+      fireEvent.keyDown(card, { key: 'F10', shiftKey: true });
+      expect(menu().getAttribute('aria-label')).toBe('Actions for Main window v2');
+      await waitFor(() => expect(document.activeElement).toBe(item('Open')));
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.keyDown(await tile('Clients'), { key: 'ContextMenu' });
+      expect(menu().getAttribute('aria-label')).toBe('Actions for the folder Clients');
+    });
+
+    it('F2 and Delete act on the focused card or tile, and not in the search box', async () => {
+      render(<ArtifactsScreen />);
+      const search = screen.getByLabelText('Search artifacts');
+      fireEvent.keyDown(search, { key: 'F2' });
+      fireEvent.keyDown(search, { key: 'Delete' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      fireEvent.keyDown(await cardOf(/Main window v2/), { key: 'F2' });
+      expect(await screen.findByRole('dialog', { name: 'Rename Main window v2' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      fireEvent.keyDown(await cardOf(/Main window v2/), { key: 'Delete' });
+      expect(await screen.findByRole('dialog', { name: 'Delete Main window v2?' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+      fireEvent.keyDown(await tile('Sprint 2'), { key: 'F2' });
+      expect(await screen.findByRole('textbox', { name: 'Folder name' })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Folder name' }), { key: 'Escape' });
+      fireEvent.keyDown(await tile('Sprint 2'), { key: 'Delete' });
+      const dialog = await screen.findByRole('dialog', { name: 'Delete the folder Sprint 2?' });
+      expect(dialog.textContent).toContain('It is empty. No artifact is deleted.');
+    });
   });
 });

@@ -1357,8 +1357,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 [ADR 0053](../../adr/0053-artifact-folders.md). Folders are the person's own organisation of the library, kept in
 oIDE's database only: never in `artifact.json`, never under `.oide/artifacts/` (a repo artifact travels by git, its
-folder does not; the same reasoning as comment pins). The grid browses them (below); drag and drop and context
-menus come in later changes on top of this contract.
+folder does not; the same reasoning as comment pins). The grid browses them (below) and right-click menus manage
+them ([Context menus](#context-menus)); drag and drop comes in a later change on top of this contract.
 
 - **Layout** (`FolderTiles.tsx`, pure model in `folders.ts`):
   - **Breadcrumb** above the grid (`<nav aria-label="Folder">`): `Artifacts › Clients › Acme`, every segment a real
@@ -1390,6 +1390,46 @@ menus come in later changes on top of this contract.
   A folder that no longer exists (Back to one deleted since) is replaced by the root, without an error.
 - **Loading**: `useLibrary` reads `artifacts.folders` with the list and again on `artifacts.changed` (only the folders
   on `change: 'folders'`). A failed read keeps the last folders; the grid still lists every artifact.
+
+### Context menus
+
+Right-click menus on the grid (`index.tsx`, the shared `ContextMenu` through `useContextMenu` from `@oide/ui`, as the
+Files tree does: [design-system › Right-click menus](design-system.md#right-click-menus)). Each opens on a right click,
+the Menu key and Shift+F10, and gives focus back to its card or tile on Esc.
+
+- **Artifact card** (`Actions for <title>`; opening it selects the card first): **Open**, **Give to an agent…** (the
+  detail pane's action: Spawn with it attached), separator, **Rename…** (F2), **Move to folder…**, **Move to parent
+  folder** (only when the artifact sits in a folder: to that folder's parent, or the root), **Move to repository… /
+  Move to Personal…** (`moveMenuItems`, move.ts: disabled with its reason as the item's title while an agent works on
+  it or it is being retrieved; absent for a linked artifact with no files), separator, **Copy artifact id**, **Show in
+  folder** (search results only: clears the search and opens its folder with the card selected), separator,
+  **Delete…** (danger, Del). Rename, Move and Delete open the same `RenameDialog`, `MoveArtifactDialog` and
+  `DeleteDialog` as the detail pane, for the right-clicked artifact (its list meta until its detail loads).
+- **Folder tile** (`Actions for the folder <name>`): **Open**, **New folder inside** (steps into it, the new tile in
+  inline rename), **Rename** (inline, F2), **Move to folder…**, **Move to parent folder** (a subfolder only:
+  `artifacts.folderMove` to its grandparent), separator, **Delete folder…** (danger, Del): `FolderDeleteDialog`
+  says "The N artifacts and M folders in it move to <parent>. No artifact is deleted." (direct contents; "It is
+  empty." when there are none) and calls `artifacts.folderDelete`.
+- **Empty grid space** (`Artifacts`; not over a card, tile or control): **New artifact…**, **New folder**.
+- **Move to folder…** (`MoveToFolderDialog`, Dialogs.tsx): a search field (`combobox`) over a tree (`listbox`
+  "Folders", indented by depth) with **Artifacts (root)** first and a **New folder** button (a name field, made inside
+  the picked folder or the root, then picked). Disabled: where it is now, and for a folder the folder itself and every
+  folder below it (`subtreeOf`). A search keeps the parents of a match (`folderTree`) and picks the first match; arrow
+  keys move the pick over the enabled rows, Enter (or a double-click) moves, Esc closes. A refusal from main shows in
+  the dialog, which stays open. An artifact is filed with `artifacts.place { via: 'menu' }`, shown at once (a refusal
+  puts it back); moving the selected card out of the folder shown keeps the grid where it is.
+- **Keyboard**: on a focused card F2 renames and Delete asks to delete; on a focused tile F2 starts the inline rename
+  and Delete asks to delete the folder. The keys are handled on the card or tile, so typing in the search box never
+  triggers them.
+- **Telemetry**: `context_menu_opened` with `surface` `artifacts_card`, `artifacts_folder` or `artifacts_grid`.
+- **Tests**: `Artifacts.test.tsx` › "Folders" › "Right-click menus" (the card menu's items and each one's dialog or
+  command, Move to parent folder absent at the root, Show in folder only while searching, Move to folder… filing it,
+  Move to repository disabled with its reason while an agent works, the folder menu with the Delete confirmation's
+  counts and `artifacts.folderDelete`, Rename and New folder inside, a subfolder's moves, the empty-space menu,
+  Shift+F10 and the Menu key, F2 and Delete on the focused card or tile and not in the search box),
+  `Dialogs.test.tsx` › "MoveToFolderDialog" (the tree and the current folder disabled, filtering, disabled
+  descendants and arrow keys, the root, New folder, a refusal and Esc) and `folders.test.ts` (`folderTree`,
+  `subtreeOf`, `folderDeleteSummary`).
 
 - **Data model** (migration 15, `packages/store/src/artifact-folders.ts`, `Store.artifactFolders`):
   `artifact_folders (id, name, parent_id → artifact_folders, created_at, updated_at)` and
@@ -1628,7 +1668,8 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 ## Tests
 
 Folders: `folders.test.ts`, `Artifacts.test.tsx` › "Folders" and `stores/router.test.ts` › "folders" (what
-each covers: [Folders](#folders) › Tests).
+each covers: [Folders](#folders) › Tests). Right-click menus: `Artifacts.test.tsx` › "Folders" › "Right-click menus"
+and `Dialogs.test.tsx` › "MoveToFolderDialog" (what each covers: [Context menus](#context-menus) › Tests).
 
 Move: `Dialogs.test.tsx` › "MoveArtifactDialog" (both directions' text and command, the project picker
 before Move is enabled, a refusal inline with the dialog kept open) and `Artifacts.test.tsx` › "Move to

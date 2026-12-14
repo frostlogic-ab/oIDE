@@ -2,9 +2,9 @@
  * Artifacts grid › folders (ADR 0053, screen-artifacts.md › Folders): the breadcrumb above the grid and the
  * folder tiles before the artifacts, with a tile's inline rename (New folder opens in it).
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { ARTIFACT_FOLDER_LIMITS, type ArtifactFolder } from '@oide/protocol';
-import { Icon, cn } from '@oide/ui';
+import { Icon, cn, isContextMenuKey } from '@oide/ui';
 import { artifactCount } from './folders';
 
 /** `Artifacts › Clients › Acme`: every segment a button, the current folder last with `aria-current`. */
@@ -57,12 +57,18 @@ interface FolderTileProps {
   /** Save a new name: resolves to why it was refused, or null once saved (or unchanged). */
   onRename: (name: string) => Promise<string | null>;
   onCancelRename: () => void;
+  /** Its right-click menu (`useContextMenu().bind(folder)`); the Menu key and Shift+F10 open it too. */
+  menu?: { onContextMenu: (e: MouseEvent<Element>) => void; onKeyDown: (e: KeyboardEvent<Element>) => void };
+  /** F2 on the focused tile. */
+  onRenameKey?: () => void;
+  /** Delete on the focused tile. */
+  onDeleteKey?: () => void;
 }
 
 const TILE = 'flex items-center gap-3 h-[60px] px-3 rounded-xl border bg-card text-left text-ink box-border';
 
-/** A folder: double-click or Enter opens it; a click selects it. */
-export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename }: FolderTileProps) {
+/** A folder: double-click or Enter opens it; a click selects it; F2 renames, Delete asks to delete, right-click has the rest. */
+export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename, menu, onRenameKey, onDeleteKey }: FolderTileProps) {
   const ref = useRef<HTMLButtonElement>(null);
   // Back on the tile once a rename ends, so the keyboard stays where it was.
   const wasRenaming = useRef(renaming);
@@ -100,10 +106,25 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
       data-folder-id={folder.id}
       onClick={onSelect}
       onDoubleClick={onOpen}
+      onContextMenu={(e) => {
+        // The grid's own menu (New artifact…, New folder) is for empty space only.
+        e.stopPropagation();
+        onSelect();
+        menu?.onContextMenu(e);
+      }}
       onKeyDown={(e) => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        onOpen();
+        const run = e.key === 'Enter' ? onOpen : e.key === 'F2' ? onRenameKey : e.key === 'Delete' ? onDeleteKey : undefined;
+        if (run) {
+          e.preventDefault();
+          e.stopPropagation();
+          run();
+          return;
+        }
+        if (menu && isContextMenuKey(e)) {
+          e.stopPropagation();
+          onSelect();
+          menu.onKeyDown(e);
+        }
       }}
       className={cn(TILE, selected ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
     >

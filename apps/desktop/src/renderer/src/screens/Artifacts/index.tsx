@@ -8,10 +8,12 @@
  * (ADR 0014): the card and the detail pane show it retrieving, or why it failed. Open shows the
  * editor for the kind (Viewer.tsx). Folders (ADR 0053): a breadcrumb, folder tiles before the cards and New folder
  * (FolderTiles.tsx, folders.ts); the route's `folderId` is the folder shown, so Back and Forward step through them.
+ * Right-click menus (screen-artifacts.md › Folders › Context menus): a card's, a folder tile's and the empty grid's,
+ * also from the Menu key and Shift+F10; F2 renames and Delete asks to delete the focused card or tile.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentSummary, ArtifactFolders, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
-import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn } from '@oide/ui';
+import type { AgentSummary, ArtifactFolder, ArtifactFolders, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
+import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn, isContextMenuKey, useContextMenu, type ContextMenuEntry } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
 import { artifactAgentMarks, useAgents, type ArtifactAgentMark } from '../../stores/agents';
@@ -19,9 +21,10 @@ import { projectName as nameOf, useProjects } from '../../stores/projects';
 import { artifactGrid, closeArtifactViewer, navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
-import { trackArtifactVersionRestored } from '../../lib/telemetry';
-import { DeleteDialog, MoveArtifactDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
-import { placeLabel } from './move';
+import { trackArtifactVersionRestored, trackContextMenuOpened } from '../../lib/telemetry';
+import { copyText } from '../Files/TreeActions';
+import { DeleteDialog, FolderDeleteDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { moveMenuItems, placeLabel } from './move';
 import { commitArtifact } from '../../components/ArtifactCommit';
 import { openArtifactAgent } from './openArtifactAgent';
 import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
@@ -114,7 +117,7 @@ function useLibrary() {
     return oide.on('artifacts.changed', (e) => void (e.change === 'folders' ? loadFolders() : load()));
   }, [load, loadFolders]);
 
-  return { list, loaded, uses, error, reload: load, folders, foldersLoaded, setFolders };
+  return { list, loaded, uses, error, reload: load, folders, foldersLoaded, setFolders, reloadFolders: loadFolders };
 }
 
 function useDetail(id: string | undefined) {
@@ -161,10 +164,12 @@ export default function ArtifactsScreen() {
   const agents = useAgents((s) => s.byId);
   // Artifact agents are not on the Wall: the card says when one works or needs you (ADR 0017, amendment 2026-12-07).
   const marks = useMemo(() => artifactAgentMarks(Object.values(agents)), [agents]);
-  const { list, loaded, uses, error: listError, reload: reloadList, folders: lib, foldersLoaded, setFolders } = useLibrary();
+  const { list, loaded, uses, error: listError, reload: reloadList, folders: lib, foldersLoaded, setFolders, reloadFolders } = useLibrary();
   const [kind, setKind] = useState<KindTab>('all');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<'new' | 'rename' | 'move' | 'delete' | null>(null);
+  /** Move to folder… (an artifact or a folder) and Delete folder…, from the right-click menus. */
+  const [folderDialog, setFolderDialog] = useState<{ kind: 'move-artifact' | 'move-folder' | 'delete-folder'; id: string } | null>(null);
   /** How the open Viewer was asked to show (Compare from History); whether it is open is the route's. */
   const [openAs, setOpenAs] = useState<(OpenAs & { id: string }) | null>(null);
   /** Files dropped on the grid, handed to the New artifact dialog (Files). */
@@ -186,9 +191,13 @@ export default function ArtifactsScreen() {
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   /** The folder whose name is in inline rename (New folder). */
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  /** New folder inside (a tile's menu) steps into that folder: the new tile opens in rename there. */
+  const pendingRename = useRef<string | null>(null);
   useEffect(() => {
-    setSelectedFolder(null);
-    setRenamingFolder(null);
+    const made = pendingRename.current;
+    pendingRename.current = null;
+    setSelectedFolder(made);
+    setRenamingFolder(made);
   }, [folderId]);
   // A route to a folder deleted since (Back to it, another window): the root, without an error.
   const routeFolderGone = Boolean(routeFolder) && foldersLoaded && !folders.some((f) => f.id === routeFolder);
@@ -276,11 +285,13 @@ export default function ArtifactsScreen() {
     closeArtifactViewer();
   };
 
-  const actionDialogs = shown && (
+  // A dialog opened from a card's menu or key acts on the card just selected: its meta from the list until its detail loads.
+  const actionMeta = shown?.meta ?? (list ?? []).find((a) => a.id === selectedId);
+  const actionDialogs = actionMeta && (
     <>
       <RenameDialog
         open={dialog === 'rename'}
-        meta={shown.meta}
+        meta={actionMeta}
         onClose={() => setDialog(null)}
         onRenamed={(meta) => {
           setDialog(null);
@@ -290,7 +301,7 @@ export default function ArtifactsScreen() {
       />
       <MoveArtifactDialog
         open={dialog === 'move'}
-        meta={shown.meta}
+        meta={actionMeta}
         projects={projects}
         onClose={() => setDialog(null)}
         onMoved={(meta, to) => {
@@ -310,16 +321,16 @@ export default function ArtifactsScreen() {
       />
       <DeleteDialog
         open={dialog === 'delete'}
-        meta={shown.meta}
+        meta={actionMeta}
         onClose={() => setDialog(null)}
         onDeleted={() => {
           setDialog(null);
           closeViewer();
           setDetail(null);
-          useArtifactDrafts.getState().clear(shown.meta.id);
-          useArtifactDrafts.getState().setDesign(shown.meta.id, null);
-          toast(`Deleted ${shown.meta.title}`, 'success');
-          const next = visible.find((a) => a.id !== shown.meta.id);
+          useArtifactDrafts.getState().clear(actionMeta.id);
+          useArtifactDrafts.getState().setDesign(actionMeta.id, null);
+          toast(`Deleted ${actionMeta.title}`, 'success');
+          const next = visible.find((a) => a.id !== actionMeta.id);
           useRouter.getState().replace('artifacts', artifactGrid(next?.id, folderId).params);
         }}
       />
@@ -340,17 +351,58 @@ export default function ArtifactsScreen() {
     });
   };
   /** New folder: "New folder" (main makes it "New folder 2", … when taken) in the current folder, in inline rename. */
-  const newFolder = async () => {
+  const createFolder = async (name: string, parentId: string | undefined): Promise<ArtifactFolder> => {
+    const made = await oide.invoke('artifacts.folderCreate', { name, ...(parentId ? { parentId } : {}) });
+    setFolders((f) => (f.folders.some((x) => x.id === made.id) ? f : { ...f, folders: [...f.folders, made] }));
+    return made;
+  };
+  /** New folder in `parent` (the current folder by default); another folder (New folder inside) is stepped into first. */
+  const newFolder = async (parent = folderId) => {
     try {
-      const made = await oide.invoke('artifacts.folderCreate', { name: 'New folder', ...(folderId ? { parentId: folderId } : {}) });
+      const made = await createFolder('New folder', parent);
       setQuery('');
-      setFolders((f) => (f.folders.some((x) => x.id === made.id) ? f : { ...f, folders: [...f.folders, made] }));
+      if (parent !== folderId) {
+        pendingRename.current = made.id;
+        goToFolder(parent);
+        return;
+      }
       setSelectedFolder(made.id);
       setRenamingFolder(made.id);
     } catch (err) {
       toast(`Couldn't create the folder: ${ipcErrorMessage(err)}`, 'error');
     }
   };
+  const folderName = (id: string | null | undefined) => (id ? (folders.find((f) => f.id === id)?.name ?? 'Artifacts') : 'Artifacts');
+  /** The folder an artifact sits in (undefined: the root, or a folder that is gone). */
+  const folderOfArtifact = (id: string) => {
+    const at = placement[id];
+    return at && folders.some((f) => f.id === at) ? at : undefined;
+  };
+  /** File an artifact into a folder (`null`: the root), shown at once; a refusal puts it back and rejects. */
+  const placeArtifact = async (a: ArtifactMeta, to: string | null) => {
+    const was = placement[a.id];
+    const put = (at: string | undefined) =>
+      setFolders((f) => {
+        const { [a.id]: _old, ...rest } = f.placement;
+        return { ...f, placement: at ? { ...rest, [a.id]: at } : rest };
+      });
+    put(to ?? undefined);
+    try {
+      await oide.invoke('artifacts.place', { ids: [a.id], folderId: to, via: 'menu' });
+      // The selected card left the folder shown: the grid stays here (a route without a folder follows its artifact).
+      if (a.id === selectedId && (to ?? undefined) !== folderId) useRouter.getState().replace('artifacts', artifactGrid(undefined, folderId).params);
+      toast(`Moved ${a.title} to ${folderName(to)}`, 'success');
+    } catch (err) {
+      put(was);
+      throw err;
+    }
+  };
+  const moveFolder = async (f: ArtifactFolder, parentId: string | null) => {
+    const next = await oide.invoke('artifacts.folderMove', { id: f.id, parentId });
+    setFolders((l) => ({ ...l, folders: l.folders.map((x) => (x.id === f.id ? next : x)) }));
+    toast(`Moved ${f.name} to ${folderName(parentId)}`, 'success');
+  };
+  const failed = (what: string) => (err: unknown) => toast(`Couldn't move ${what}: ${ipcErrorMessage(err)}`, 'error');
   const renameFolder = async (id: string, name: string): Promise<string | null> => {
     const was = folders.find((f) => f.id === id);
     if (was && was.name === name) {
@@ -387,6 +439,92 @@ export default function ArtifactsScreen() {
     await reloadList();
     openArtifactAgent(meta.id, agent?.id);
   };
+
+  // Right-click menus (screen-artifacts.md › Folders › Context menus). Opening a card's selects it first.
+  const cardMenu = useContextMenu<ArtifactMeta>({
+    onOpen: (via, a) => {
+      if (a) select(a.id);
+      trackContextMenuOpened('artifacts_card', via);
+    },
+  });
+  const folderMenu = useContextMenu<ArtifactFolder>({ onOpen: (via) => trackContextMenuOpened('artifacts_folder', via) });
+  const gridMenu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('artifacts_grid', via) });
+  const askRename = (a: ArtifactMeta) => {
+    select(a.id);
+    setDialog('rename');
+  };
+  const askDelete = (a: ArtifactMeta) => {
+    select(a.id);
+    setDialog('delete');
+  };
+  const cardItems = (a: ArtifactMeta | undefined): ContextMenuEntry[] => {
+    if (!a) return [];
+    const at = folderOfArtifact(a.id);
+    return [
+      { id: 'open', label: 'Open', onSelect: () => openViewer(a.id) },
+      { id: 'give', label: 'Give to an agent…', onSelect: () => giveToAgent(a) },
+      { id: 'sep-edit', separator: true },
+      { id: 'rename', label: 'Rename…', hint: 'F2', onSelect: () => askRename(a) },
+      { id: 'move-folder', label: 'Move to folder…', onSelect: () => setFolderDialog({ kind: 'move-artifact', id: a.id }) },
+      ...(at
+        ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => void placeArtifact(a, folders.find((f) => f.id === at)?.parentId ?? null).catch(failed(a.title)) }]
+        : []),
+      ...moveMenuItems(a, Object.values(agents), () => {
+        select(a.id);
+        setDialog('move');
+      }),
+      { id: 'sep-copy', separator: true },
+      { id: 'copy-id', label: 'Copy artifact id', onSelect: () => void copyText(a.id, 'the artifact id') },
+      ...(searching
+        ? [
+            {
+              id: 'show',
+              label: 'Show in folder',
+              onSelect: () => {
+                setQuery('');
+                navigate('artifacts', artifactGrid(a.id, at).params);
+              },
+            },
+          ]
+        : []),
+      { id: 'sep-delete', separator: true },
+      { id: 'delete', label: 'Delete…', danger: true, hint: 'Del', onSelect: () => askDelete(a) },
+    ];
+  };
+  const folderItems = (f: ArtifactFolder | undefined): ContextMenuEntry[] =>
+    f
+      ? [
+          { id: 'open', label: 'Open', onSelect: () => goToFolder(f.id) },
+          { id: 'new-inside', label: 'New folder inside', onSelect: () => void newFolder(f.id) },
+          { id: 'rename', label: 'Rename', hint: 'F2', onSelect: () => setRenamingFolder(f.id) },
+          { id: 'move-folder', label: 'Move to folder…', onSelect: () => setFolderDialog({ kind: 'move-folder', id: f.id }) },
+          ...(f.parentId
+            ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => void moveFolder(f, folders.find((x) => x.id === f.parentId)?.parentId ?? null).catch(failed(f.name)) }]
+            : []),
+          { id: 'sep-delete', separator: true },
+          { id: 'delete', label: 'Delete folder…', danger: true, hint: 'Del', onSelect: () => setFolderDialog({ kind: 'delete-folder', id: f.id }) },
+        ]
+      : [];
+  const gridItems: ContextMenuEntry[] = [
+    { id: 'new-artifact', label: 'New artifact…', onSelect: () => setDialog('new') },
+    { id: 'new-folder', label: 'New folder', icon: 'folder-plus', onSelect: () => void newFolder() },
+  ];
+  /** A card's keys: F2 renames, Delete asks to delete, the Menu key and Shift+F10 open its menu. */
+  const cardKey = (e: KeyboardEvent<HTMLButtonElement>, a: ArtifactMeta) => {
+    if (e.key === 'F2' || e.key === 'Delete') {
+      e.preventDefault();
+      e.stopPropagation();
+      return e.key === 'F2' ? askRename(a) : askDelete(a);
+    }
+    if (isContextMenuKey(e)) {
+      e.stopPropagation();
+      cardMenu.bind(a).onKeyDown(e);
+    }
+  };
+  /** Empty grid space only: a card, a tile or a control has its own menu (or the system's). */
+  const onEmptySpace = (e: { target: EventTarget }) => !(e.target as Element).closest('button, input, select, textarea, a, [role="tab"]');
+  const movingArtifact = folderDialog?.kind === 'move-artifact' ? (list ?? []).find((a) => a.id === folderDialog.id) : undefined;
+  const dialogFolder = folderDialog && folderDialog.kind !== 'move-artifact' ? folders.find((f) => f.id === folderDialog.id) : undefined;
 
   const { dragging, dropProps } = useFileDrop((r) => {
     if ('error' in r) return toast(r.error, 'error');
@@ -448,7 +586,11 @@ export default function ArtifactsScreen() {
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search artifacts" className="w-[180px] bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3" />
           </label>
       </HeaderSlot>
-      <main {...dropProps} className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4')}>
+      <main
+        {...dropProps}
+        onContextMenu={(e) => onEmptySpace(e) && gridMenu.bind().onContextMenu(e)}
+        onKeyDown={(e) => isContextMenuKey(e) && onEmptySpace(e) && gridMenu.bind().onKeyDown(e)}
+        className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4')}>
         {dragging && (
           <div aria-hidden="true" className="absolute inset-4 z-10 rounded-xl bg-ground/80 flex items-center justify-center text-[13px] text-ink pointer-events-none">
             Drop files to make an artifact of them, or screenshots to start a design
@@ -527,6 +669,9 @@ export default function ArtifactsScreen() {
                     onOpen={() => goToFolder(f.id)}
                     onRename={(name) => renameFolder(f.id, name)}
                     onCancelRename={() => setRenamingFolder(null)}
+                    menu={folderMenu.bind(f)}
+                    onRenameKey={() => setRenamingFolder(f.id)}
+                    onDeleteKey={() => setFolderDialog({ kind: 'delete-folder', id: f.id })}
                   />
                 ))}
               </div>
@@ -548,6 +693,11 @@ export default function ArtifactsScreen() {
                         select(a.id);
                         openViewer(a.id);
                       }}
+                      onContextMenu={(e) => {
+                        e.stopPropagation();
+                        cardMenu.bind(a).onContextMenu(e);
+                      }}
+                      onKeyDown={(e) => cardKey(e, a)}
                       className={cn('flex flex-col p-0 rounded-xl border bg-card overflow-hidden text-left text-ink', sel ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
                     >
                       <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />
@@ -600,6 +750,54 @@ export default function ArtifactsScreen() {
         onDelete={() => setDialog('delete')}
       />
       {actionDialogs}
+      {cardMenu.menu(cardItems, (a) => `Actions for ${a?.title ?? 'artifact'}`)}
+      {folderMenu.menu(folderItems, (f) => `Actions for the folder ${f?.name ?? ''}`)}
+      {gridMenu.menu(gridItems, 'Artifacts')}
+      {movingArtifact && (
+        <MoveToFolderDialog
+          open
+          name={movingArtifact.title}
+          folders={folders}
+          current={folderOfArtifact(movingArtifact.id)}
+          onClose={() => setFolderDialog(null)}
+          onMove={async (to) => {
+            await placeArtifact(movingArtifact, to);
+            setFolderDialog(null);
+          }}
+          onCreateFolder={createFolder}
+        />
+      )}
+      {folderDialog?.kind === 'move-folder' && dialogFolder && (
+        <MoveToFolderDialog
+          open
+          name={dialogFolder.name}
+          folders={folders}
+          current={dialogFolder.parentId}
+          moving={dialogFolder.id}
+          onClose={() => setFolderDialog(null)}
+          onMove={async (to) => {
+            await moveFolder(dialogFolder, to);
+            setFolderDialog(null);
+          }}
+          onCreateFolder={createFolder}
+        />
+      )}
+      {folderDialog?.kind === 'delete-folder' && dialogFolder && (
+        <FolderDeleteDialog
+          open
+          folder={dialogFolder}
+          artifacts={artifactsIn(dialogFolder.id, list ?? [], placement, folders).length}
+          subfolders={childrenOf(folders, dialogFolder.id).length}
+          parentName={folderName(dialogFolder.parentId)}
+          onClose={() => setFolderDialog(null)}
+          onDeleted={() => {
+            setFolderDialog(null);
+            setSelectedFolder(null);
+            void reloadFolders();
+            toast(`Deleted the folder ${dialogFolder.name}`, 'success');
+          }}
+        />
+      )}
 
       <NewArtifactDialog
         open={dialog === 'new'}
@@ -619,6 +817,11 @@ export default function ArtifactsScreen() {
       />
     </>
   );
+}
+
+/** Give to an agent: Spawn with the artifact attached as context (the detail pane's button and a card's menu). */
+function giveToAgent(meta: ArtifactMeta) {
+  navigate('spawn', { projectId: meta.projectId, context: [{ kind: 'artifact', id: meta.id, title: meta.title }] });
 }
 
 /** Detail after one of our own saves (until the artifacts.changed reload brings the real versions list). */
@@ -809,7 +1012,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
           className="rounded-md"
           onClick={(e) => {
             e.preventDefault();
-            navigate('spawn', { projectId: meta.projectId, context: [{ kind: 'artifact', id: meta.id, title: meta.title }] });
+            giveToAgent(meta);
           }}
         >
           Give to an agent
