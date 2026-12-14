@@ -6,6 +6,25 @@ import type { AgentSummary, ChecksRun } from '@oide/protocol';
  * failed on its own and the others were cleared). Agents of the seed stand in, put in review.
  */
 export function applyGateBatchDemo(agents: Map<string, AgentSummary>, kind: string | null): void {
+  // `?checks=carried`: the webhook agent's fix round reran only its failed Tests; Typecheck and Lint were carried.
+  if (kind === 'carried') {
+    const a = agents.get('a-webhook');
+    const at = Date.now() - 9 * 60_000;
+    if (a?.checksRun) {
+      agents.set(a.id, {
+        ...a,
+        checksRun: {
+          ...a.checksRun,
+          checks: [
+            { id: 'typecheck', name: 'Typecheck', status: 'passed', exitCode: 0, durationMs: 8_400, carried: { round: 1, at } },
+            { id: 'lint', name: 'Lint', status: 'passed', exitCode: 0, durationMs: 5_100, carried: { round: 1, at } },
+            { id: 'tests', name: 'Tests', status: 'passed', exitCode: 0, durationMs: 23_400 },
+          ],
+        },
+      });
+    }
+    return;
+  }
   if (kind !== 'batch' && kind !== 'batch-done') return;
   const now = Date.now();
   const ids = [...agents.values()].filter((a) => a.branch && !a.artifactId && !a.reviewOf).map((a) => a.id).slice(0, 6);
