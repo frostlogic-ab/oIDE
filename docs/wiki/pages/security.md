@@ -17,6 +17,13 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   at once, any other only after main's own native "Open link?" confirmation, which shows the site and
   the whole URL with hidden characters escaped (Cancel is the default; web mode asks the browser).
   Other schemes and URLs with a user name or password are refused ([ADR 0044](../../adr/0044-chat-links-open-any-http-s-site-after.md)). Permissions are denied except `clipboard-sanitized-write` (every frame) and `clipboard-read` for the app's own top-level page only (`security/permissions.ts`; the editor's right-click Paste reads through `navigator.clipboard`; artifact previews and extension panels are iframes and are refused).
+- The native edit menu (`edit-context-menu.ts`, [desktop shell](desktop-shell.md)) offers Open link only for
+  an `http`/`https` link without credentials (`isOpenableLink`) and opens it through the same `openLink`
+  rule (allow-listed at once, others after the native "Open link?" confirmation), in the system browser,
+  never by navigating the window; `javascript:`, `file:` and other schemes get only Copy link address. The
+  menu is shown only for the app's own top-level page: right-clicks in subframes (sandboxed artifact and
+  extension iframes) or a non-app page (the page-capture windows, which are separate windows anyway) get no
+  menu and can open nothing.
 - CSP (`security/csp.ts`, injected as `<meta>` at build and as a header for the dev server):
   `script-src 'self'` (no inline, no eval), `object-src 'none'`, `base-uri 'none'`,
   `form-action 'none'`, `frame-src oide-artifact: oide-ext:` (artifact previews and extension panels only,
