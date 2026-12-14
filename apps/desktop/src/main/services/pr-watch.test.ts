@@ -47,7 +47,7 @@ class FakeGh {
 }
 
 function agent(id: string, extra: Partial<AgentSummary> = {}): AgentSummary {
-  return { id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', mode: 'auto', model: 'opus', branch: `oide/${id}`, worktreePath: `/wt/${id}`, activity: [], contextUsed: 0, contextWindow: 200_000, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, subagents: [], todos: [], backgroundTasks: 0, createdAt: 1, updatedAt: 1, ...extra };
+  return { id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', mode: 'auto', model: 'opus', branch: `oide/${id}`, worktreePath: `/wt/${id}`, activity: [], contextUsed: 0, contextWindow: 200_000, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, subagents: [], todos: [], backgroundTasks: 0, backgroundCommands: [], createdAt: 1, updatedAt: 1, ...extra };
 }
 
 function watcher(list: AgentSummary[], opts: { online?: boolean; trusted?: boolean; interval?: number } = {}) {

@@ -29,6 +29,25 @@ describe('repairAgentSummary', () => {
     expect(r.issues.length).toBeGreaterThan(0);
   });
 
+  it('backgroundCommands: an older summary without them parses to []; a bad entry is dropped, the rest kept', () => {
+    const old = repairAgentSummary({ ...base });
+    expect(old.summary!.backgroundCommands).toEqual([]);
+    expect(old.summary!.backgroundTasks).toBe(0);
+    const good = { id: 'bqcm7mzjh', agentId: 'a1', toolUseId: 'toolu_1', command: 'node finish.js', status: 'failed', startedAt: 1, endedAt: 2, exitCode: 3, outputTail: 'step 1\n' };
+    const r = repairAgentSummary({ ...base, backgroundCommands: [good, { ...good, id: 'b2', status: 'exploded' }] });
+    expect(r.summary!.backgroundCommands).toEqual([good]);
+    expect(r.dropped).toEqual(['backgroundCommands[1]']);
+    expect(repairAgentSummary({ ...base, backgroundCommands: 'nope' }).summary!.backgroundCommands).toEqual([]);
+  });
+
+  it('backgroundCommands reach the renderer through agents.list and the agents.summary update', () => {
+    const cmd = { id: 'bqho35tj9', agentId: 'a1', toolUseId: 'toolu_1', subagentId: 'toolu_agent', command: 'node later.js', status: 'running', startedAt: 1, timeoutMs: 3000 };
+    const s = { ...base, backgroundCommands: [cmd] };
+    expect(Commands['agents.list'].output.parse([s])[0]!.backgroundCommands).toEqual([cmd]);
+    expect(Events['agents.summary'].parse(s).backgroundCommands).toEqual([cmd]);
+    expect(Events['agents.summary'].parse(base).backgroundCommands).toEqual([]);
+  });
+
   it('cannot invent required fields', () => {
     expect(repairAgentSummary({ ...base, status: 'exploded' }).summary).toBeUndefined();
     expect(repairAgentSummary({ ...base, id: undefined }).summary).toBeUndefined();
