@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BaseMergeResolution } from '@oide/git';
 import { CliInfo, reviewedByLine, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type FileDiff, type ReviewComment, type ReviewerCli, type ReviewVerdict } from '@oide/protocol';
 // The recorder's reviewer goal must be the one oIDE sends (checked below).
@@ -605,6 +605,25 @@ describe('ReviewerService (ADR 0034)', () => {
     (h.svc as unknown as { o: { agents: ReviewerAgents } }).o.agents.spec = ((orig) => (id: string) => (id === 'agt-old' ? ({ reviewOf: 'agt-b' } as AgentSpec) : orig(id)))((h.svc as unknown as { o: { agents: ReviewerAgents } }).o.agents.spec);
     await h.svc.recover();
     expect(h.cleaned).toEqual(['agt-old']);
+  });
+
+  it('recover() does not wait for the leftover reviewers to be archived, and they still are, one after another', async () => {
+    const h = harness();
+    const port = (h.svc as unknown as { o: { agents: ReviewerAgents } }).o.agents;
+    for (const id of ['agt-old1', 'agt-old2']) h.agents.set(id, summary({ id, status: 'stopped', reviewOf: 'agt-b' }));
+    port.spec = ((orig) => (id: string) => (id.startsWith('agt-old') ? ({ reviewOf: 'agt-b' } as AgentSpec) : orig(id)))(port.spec);
+    const started: string[] = [];
+    const finish: Array<() => void> = [];
+    port.cleanup = (id) => {
+      started.push(id);
+      return new Promise<void>((r) => void finish.push(r));
+    };
+    await h.svc.recover();
+    // Resolved while the first archive still runs; the second waits for it.
+    expect(started).toEqual(['agt-old1']);
+    finish[0]!();
+    await vi.waitFor(() => expect(started).toEqual(['agt-old1', 'agt-old2']));
+    finish[1]!();
   });
 });
 

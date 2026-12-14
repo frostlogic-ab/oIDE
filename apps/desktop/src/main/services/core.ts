@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
-import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
+import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
@@ -60,6 +60,7 @@ import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
+import { cleanupNotices, runStartupCleanup } from './startup-cleanup.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { checksPlan, RECHECKED_STATES, VerificationService, verifiedWithoutChecks } from './verification.js';
 import { CardBudgetService } from './card-budget.js';
@@ -496,6 +497,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const { ctx, platform } = opts;
   const store = opts.store ?? openStore(opts.dbFile ?? join(ctx.userDataDir, 'oide.db'), { backupDir: join(ctx.userDataDir, 'backups') });
   const notices: Services['notices'] = [];
+  // A notice known after the window flushed `notices` (the background start-up cleanup) is sent at once; before, it waits.
+  let noticesFlushed = false;
+  const notify = (n: Services['notices'][number]) => {
+    if (noticesFlushed) ctx.emit('notify', n);
+    else notices.push(n);
+  };
   const settings = store.settings;
   for (const e of settings.loadErrors) notices.push({ level: 'warning', message: e });
   const secrets = new SqliteSecretStore(store.database, platform.cipher);
@@ -796,7 +803,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     onRemoved: (e) => {
       // A trashed folder's worktree was already gone for the person: no second "Finished removing".
-      if (!treeDeleter.isTrash(e.path)) ctx.emit('notify', { level: 'info', message: `Finished removing ${folderName(e.path)}` });
+      if (!treeDeleter.isTrash(e.path)) notify(cleanupNotices.removed(e.path));
       ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
     },
     // Every tick, after the queue: archived agents' worktrees (After 7 days comes without a restart; a failed or
@@ -805,7 +812,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await git.sweepArchived(Date.now(), { dueOnly: true });
       await treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined);
     },
-    onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` }),
+    onGaveUp: (p) => notify(cleanupNotices.gaveUp(p)),
     log: ctx.log,
   });
   const git = new GitService({
@@ -2177,28 +2184,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const list = await projects.restore();
   // Ready worktrees from the last run: gone folders are dropped, what is over the limit is deleted (in the background).
   pool.restore();
-  // Worktree folders a program kept us from deleting last time; then every 5 minutes (backoff per folder).
-  const pending = await cleanup.runPending(async (e) => {
-    if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
-    ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
-  });
-  if (pending.removed.length) ctx.log.debug('finished removing worktree folders from last run', pending.removed.length);
-  for (const p of pending.removed) if (!treeDeleter.isTrash(p)) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
-  // Folders a quit left in the worktree trash (their worktrees were already removed): deleted in the background.
-  void treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined).catch((err: unknown) => ctx.log.warn('sweeping the worktree trash failed', (err as Error).message));
-  for (const p of pending.stillLocked) notices.push({ level: 'warning', message: `Still could not delete ${p}: a program is using a file in it. Close programs using this folder; oIDE keeps trying in the background (Settings › Diagnostics shows which programs).` });
-  for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` });
+  // Worktree folders a program kept us from deleting: every 5 minutes (backoff per folder); the start-up try of every
+  // one of them runs in the background once agents are restored (startup-cleanup.ts).
   if (platform.background) cleanupScheduler.start();
-  for (const p of list) {
-    if (!existsSync(p.path)) {
-      notices.push({ level: 'warning', message: `Project folder not found: ${p.path}` });
-      continue;
-    }
-    await worktrees.prune(p.path).catch(() => undefined);
-    const known = [...store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : [])), ...pool.paths(p.id)];
-    const orphans = await worktrees.orphans(p.path, p.id, known).catch(() => []);
-    if (orphans.length) notices.push({ level: 'info', message: `${p.name}: ${orphans.length} orphaned worktree${orphans.length === 1 ? '' : 's'} found. Clean them up in Settings › Projects › Agent branches and worktrees.` });
-  }
   try {
     store.events.compactOlderThan(30);
     // Older samples are summed per day into usage_daily first (the Usage screen's year view).
@@ -2212,6 +2200,32 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
   await agents.restore();
+  // Before anything can archive an agent (the window, Autopilot, the reviewer recovery): keys of archives a quit cut short.
+  git.dropStaleCleanupKeys();
+  // In the background, not before the window opens (none of it is needed first): pending folder deletes, then each
+  // project's `git worktree prune` and orphan scan (2 at a time), then the worktree trash and archived agents' worktrees.
+  // "Project folder not found" is reported at once. Nothing below needs the prune: a new worktree never takes a path or
+  // branch git still lists, and Unarchive prunes its project itself (WorktreeManager.restore).
+  void runStartupCleanup({
+    runPendingAtStart: () => cleanupScheduler.runAtStart(),
+    projects: list,
+    exists: existsSync,
+    prune: (path) => worktrees.prune(path),
+    orphans: (p) => {
+      const known = [...store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : [])), ...pool.paths(p.id)];
+      return worktrees.orphans(p.path, p.id, known);
+    },
+    sweeps: [
+      // Folders a quit left in the worktree trash (their worktrees were already removed); queued folders are skipped.
+      { name: 'sweeping the worktree trash', run: () => treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined) },
+      // Archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted).
+      { name: 'archived worktree sweep', run: () => git.sweepArchived(Date.now()) },
+    ],
+    notify,
+    log: ctx.log,
+    // Set first by dispose.
+    stopped: () => cleanupScheduler.stopped,
+  }).catch((err: unknown) => ctx.log.warn('start-up worktree cleanup failed', err));
   // Restored agents on a card: followed from where they are (agents from an older build are baselined).
   boardFollow.afterRestore();
   // Restored agents on a card: baselined (first seen) or compared with what they last received.
@@ -2227,13 +2241,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
   // Video export sessions live on their agents (`videoExport`): watched from here, stale staging dropped.
   await videoExport.recover().catch((err) => ctx.log.warn('video export recovery failed', err));
-  // Reviewers left from the last run have no review any more: archived, worktrees deleted.
+  // Reviewers left from the last run have no review any more: archived, worktrees deleted (in the background).
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
-  // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
-  // `start`: keys of agents restored on the Wall (an archive a quit cut short) are dropped first.
-  void git.sweepArchived(Date.now(), { start: true }).catch((err) => ctx.log.warn('archived worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   prewarmer.start();
@@ -2319,6 +2330,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }),
     notices,
     flushNotices() {
+      noticesFlushed = true;
       for (const n of notices.splice(0)) ctx.emit('notify', n);
     },
     async dispose() {

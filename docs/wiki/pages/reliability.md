@@ -118,7 +118,8 @@ anything; there is no crash server. When on:
   installed modules never slow it down, typically 1-2 s): "Docker Desktop
   (com.docker.backend.exe) still has this folder open. Quit it, and oIDE will finish removing the
   folder." Without holders the notice stays generic. `CleanupScheduler` retries every 5 minutes
-  (per-folder backoff 5 min × 2ⁿ, at most 2 h) and at every start (then `git worktree prune`); a
+  (per-folder backoff 5 min × 2ⁿ, at most 2 h) and at every start, in the background once the window is open (then
+  `git worktree prune`; [git-worktrees › Start-up cleanup](git-worktrees.md#start-up-cleanup)); a
   success says "Finished removing <name>". Any other error that leaves a worktree folder on disk inside oIDE's
   worktree roots is queued too (`lastError: 'other'`: a git timeout, `worktree prune` failing). After 20 tries (3 for
   an `other` error) oIDE stops trying on its own and says so, but the entry is **kept**, marked `gaveUp`: the

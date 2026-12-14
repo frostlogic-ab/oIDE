@@ -1892,8 +1892,21 @@ export class GitService {
   sweepArchived(now = Date.now(), opts: { dueOnly?: boolean; start?: boolean } = {}): Promise<string[]> {
     // Before anything else, and before the first await: no archive can have started yet at this point of the start.
     if (opts.start) this.dropStaleKeys();
+    return this.sweepArchivedOnce(now, opts.dueOnly === true);
+  }
+
+  /**
+   * At start, right after agents are restored and before anything can archive one (the window, Autopilot, the reviewer
+   * recovery): the keys of archives a quit cut short go (`dropStaleKeys`). The start-up sweep itself runs later, in the
+   * background (services/startup-cleanup.ts), when an archive may already be running.
+   */
+  dropStaleCleanupKeys(): void {
+    this.dropStaleKeys();
+  }
+
+  private sweepArchivedOnce(now: number, dueOnly: boolean): Promise<string[]> {
     if (this.sweeping) return this.sweeping;
-    const p = this.track(() => this.sweepArchivedNow(now, opts.dueOnly === true)).finally(() => {
+    const p = this.track(() => this.sweepArchivedNow(now, dueOnly)).finally(() => {
       if (this.sweeping === p) this.sweeping = undefined;
     });
     this.sweeping = p;
