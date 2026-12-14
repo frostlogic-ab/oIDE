@@ -400,7 +400,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     an agent on a custom model shows its model name instead), **Permission mode** (Focus's
     `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
     (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
-    pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
+    pinned above the composer, and `Composer` (its `compact` prop gives the text the full width and puts Attach file, Sketch, Attach
+    artifact (an icon) and Send on a "Message tools" row beneath it, Send at the right end; Focus keeps one row;
     its picker ticks several artifacts for one message and never lists the conversation's own
     artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;
     Shift+Tab cycles the mode). The panel is a size container, so the
