@@ -134,6 +134,10 @@ through the gate, so the suite must pass under load.
   passing state reads it from the emitted `agents.summary` events (as `verification-gate.test.ts` does), and what
   was true at that moment from what was emitted before it (here the board version saved last). To reproduce, add a
   400 ms pause to the poll.
+  The same test failed again (2026-12-14, `eee3ceb`): the card is linked after the agent started, and on a slow
+  runner the fake agent submitted before board-follow moved the card, so the version before `checking` still said
+  Approved. A test that links a card to a running agent holds the agent at its permission prompt until the card
+  shows the start, then answers it.
   The lower priority was not enough: the same file timed out beside the soak again (`3adc5fb`, one test 23.8 s, usually
   about 1 s). Without stored timings Vitest starts files by size, largest first, and these two are nearly the same size,
   so with 2 workers they almost always ran together. On 4 CPUs or fewer the soak now starts last (`SoakLast` in
