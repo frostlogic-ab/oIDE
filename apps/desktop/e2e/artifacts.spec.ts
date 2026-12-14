@@ -1,7 +1,9 @@
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 
 /**
  * Artifact editors in the built app (production CSP, file:// renderer, lazy chunks): edit a doc in
@@ -1146,4 +1148,101 @@ test('Variations: Explore variations… fills the composer, a grid of three live
     expect(shared).toContain('rgb(20, 20, 20)');
   }
   await page.screenshot({ path: join(shots, 'artifact-variations-preview.png') });
+});
+
+/**
+ * An artifact agent is off the Wall (ADR 0017, amendment 2026-12-07): when it asks for permission while
+ * the person is on the Wall, a toast with Open, the Artifacts rail item's needs-you mark and its
+ * conversation tab's mark are how they see it. Its own app, on tools/fake-claude replaying the real
+ * CLI's recorded prompt-tool call (fixtures/real-mcp-permission-calls.jsonl).
+ */
+test.describe('an artifact agent that needs permission while the person is on the Wall', () => {
+  let agentCtx: LaunchedApp;
+  let repo: string;
+
+  test.beforeAll(async () => {
+    repo = mkdtempSync(join(tmpdir(), 'oide-e2e-artifact-perm-'));
+    const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+    gitIn('init', '-q', '-b', 'main');
+    gitIn('config', 'user.name', 'oIDE E2E');
+    gitIn('config', 'user.email', 'e2e@oide.invalid');
+    gitIn('config', 'commit.gpgsign', 'false');
+    writeFileSync(join(repo, 'README.md'), '# fixture\n');
+    gitIn('add', '-A');
+    gitIn('commit', '-q', '-m', 'init');
+    // Test-only stand-ins for the folder pick (SEC-08) and the trust dialog.
+    agentCtx = await launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: repo, OIDE_E2E_CONFIRM: 'accept' });
+    const win = await agentCtx.app.browserWindow(agentCtx.page);
+    await win.evaluate((w) => w.setContentSize(1440, 900));
+  });
+
+  test.afterAll(async () => {
+    await agentCtx?.close();
+    if (repo) rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  });
+
+  test("the toast's Open shows its prompt in the Agent panel, the rail and its tab carry the needs-you mark, Allow lets it finish", async () => {
+    const { page } = agentCtx;
+    const invoke = (command: string, input: unknown) =>
+      page.evaluate(([c, i]) => (window as unknown as { oide: { invoke: Invoke } }).oide.invoke(c as string, i), [command, input] as const);
+    type Summary = { id: string; status: string };
+    const statusOf = async (id: string) => ((await invoke('agents.list', undefined)) as Summary[]).find((a) => a.id === id)?.status;
+
+    const project = (await invoke('projects.open', { path: repo })) as { id: string };
+    const art = (await invoke('artifacts.create', { title: 'E2E asset notes', kind: 'doc', projectId: project.id, location: 'app-data', content: '# Assets' })) as { id: string };
+    // A first conversation that asks nothing: the one the panel would otherwise show.
+    const first = (await invoke('artifacts.startAgent', { id: art.id, text: 'Say hello.' })) as { id: string };
+    await expect.poll(() => statusOf(first.id), { timeout: 30_000 }).toBe('ready-for-review');
+
+    // The person is on the Wall when the second conversation asks for permission.
+    const rail = page.getByRole('navigation', { name: 'Primary' });
+    await rail.getByRole('button', { name: 'Agents', exact: true }).click();
+    const asking = (await invoke('artifacts.startAgent', { id: art.id, text: 'Make a folder for the assets.\n[fake-scenario:mcp-permission-call]', mode: 'default' })) as { id: string };
+    await expect.poll(() => statusOf(asking.id), { timeout: 30_000 }).toBe('needs-permission');
+
+    // The toast, with Open (an artifact agent has no tile on the Wall).
+    const toast = page.getByTestId('toasts').getByRole('status').filter({ hasText: /Make a folder for the assets\. needs permission/ });
+    await expect(toast).toBeVisible({ timeout: 20_000 });
+    // The Artifacts rail item carries its needs-you mark.
+    await expect(rail.getByRole('button', { name: 'Artifacts: an artifact agent needs you' })).toBeVisible();
+    await expect(rail.getByTestId('rail-artifacts-needs')).toHaveText('1');
+    await page.screenshot({ path: join(shots, 'artifact-agent-permission-wall.png') });
+
+    // Open: the artifact, with this conversation selected and its prompt in the Agent panel.
+    await toast.getByRole('button', { name: 'Open', exact: true }).click();
+    const viewer = page.getByRole('region', { name: 'E2E asset notes (open)' });
+    await expect(viewer).toBeVisible({ timeout: 20_000 });
+    const tabs = viewer.getByRole('tablist', { name: 'Conversations' });
+    const askingTab = tabs.getByRole('tab', { name: /^Make a folder for the assets\./ });
+    const firstTab = tabs.getByRole('tab', { name: /^Say hello\./ });
+    await expect(askingTab).toHaveAttribute('aria-selected', 'true');
+    const prompt = viewer.getByRole('group', { name: 'Permission request' });
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toContainText('mkdir deny-me-dir');
+    // Every answer fits the Agent panel (its buttons wrap; Deny was cut off at the panel's width).
+    const panel = (await viewer.getByRole('complementary', { name: 'Agent' }).boundingBox())!;
+    for (const name of [/^Allow once/, /^Always in /, /^Deny/]) {
+      const box = (await prompt.getByRole('button', { name }).boundingBox())!;
+      expect(box.x + box.width, String(name)).toBeLessThanOrEqual(panel.x + panel.width);
+    }
+    await page.screenshot({ path: join(shots, 'artifact-agent-permission-panel.png') });
+
+    // Another conversation selected: the waiting one's tab still says it needs you.
+    await firstTab.click();
+    await expect(firstTab).toHaveAttribute('aria-selected', 'true');
+    await expect(askingTab.getByTestId('conversation-needs-you')).toBeVisible();
+    await expect(askingTab).toHaveAttribute('title', /needs you/);
+
+    // Back to it; Allow once lets the turn go on and end.
+    await askingTab.click();
+    await prompt.getByRole('button', { name: /Allow once/ }).click();
+    await expect.poll(() => statusOf(asking.id), { timeout: 30_000 }).toBe('ready-for-review');
+    await expect(viewer.getByText('Ran mkdir deny-me-dir: done')).toBeVisible({ timeout: 20_000 });
+    // Nothing waits any more: the toast, the rail mark and the tab mark are gone.
+    await expect(page.getByTestId('toasts').getByText(/needs permission/)).toHaveCount(0, { timeout: 10_000 });
+    await expect(rail.getByTestId('rail-artifacts-needs')).toHaveCount(0);
+    await expect(rail.getByRole('button', { name: 'Artifacts', exact: true })).toBeVisible();
+    await firstTab.click();
+    await expect(askingTab.getByTestId('conversation-needs-you')).toHaveCount(0);
+  });
 });

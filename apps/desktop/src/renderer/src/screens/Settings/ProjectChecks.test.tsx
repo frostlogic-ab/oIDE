@@ -128,7 +128,7 @@ describe('Settings › Agents › checks on submit', () => {
     expect(screen.getByText(/Then the work is handed to you/)).toBeTruthy();
     fireEvent.change(rounds, { target: { value: '1' } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { maxRounds: 1 } } } }));
-    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true, gateBatch: {}, reviewWhileChecking: false });
+    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true, rerunOnlyFailed: true, gateBatch: {}, reviewWhileChecking: false });
     rerender(<AgentsSection settings={useSettings.getState().settings!} />);
     expect(screen.getByText('round')).toBeTruthy();
   });
@@ -159,5 +159,19 @@ describe('Settings › Agents › checks on submit', () => {
     await useSettings.getState().update({ agents: { verification: { checks: false } } });
     rerender(<AgentsSection settings={useSettings.getState().settings!} />);
     expect((screen.getByRole('switch', { name: 'Rerun a failed check once' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('"After a fix, rerun only the checks that failed" is on by default, saves as a patch, and is off-limits while checks are off', async () => {
+    const { invoke } = await setupMockApp();
+    await useSettings.getState().load();
+    const { rerender } = render(<AgentsSection settings={useSettings.getState().settings!} />);
+    const only = () => screen.getByRole('switch', { name: 'After a fix, rerun only the checks that failed' }) as HTMLButtonElement;
+    expect(only().getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/The full list always runs before work lands/)).toBeTruthy();
+    fireEvent.click(only());
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { rerunOnlyFailed: false } } } }));
+    await useSettings.getState().update({ agents: { verification: { checks: false } } });
+    rerender(<AgentsSection settings={useSettings.getState().settings!} />);
+    expect(only().disabled).toBe(true);
   });
 });

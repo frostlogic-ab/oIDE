@@ -196,6 +196,27 @@ describe('Review › Checks oIDE ran', () => {
     expect(screen.getByLabelText('Output of Tests, rerun (passed)').textContent).toBe('all 120 passed');
   });
 
+  it('says a check a fix round did not run again passed in an earlier round, beside its duration', async () => {
+    await setupMockApp();
+    panel(
+      agentWith({
+        checksRun: {
+          state: 'done',
+          trigger: 'submit',
+          startedAt: 1,
+          finishedAt: 2,
+          checks: [
+            { id: 'lint', name: 'Lint', status: 'passed', durationMs: 4_000, carried: { round: 1, at: 1 } },
+            { id: 'tests', name: 'Tests', status: 'passed', exitCode: 0, durationMs: 23_400 },
+          ],
+        },
+      }),
+    );
+    const rows = within(await screen.findByRole('list', { name: 'Checks oIDE ran' })).getAllByRole('listitem');
+    expect(rows[0]!.textContent).toContain('Passed in round 1, not run again · 4.0 s');
+    expect(rows[1]!.textContent).not.toContain('not run again');
+  });
+
   it('shows which failing files the gate ran again on their own', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(
