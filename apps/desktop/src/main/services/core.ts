@@ -514,9 +514,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(platform.forkTreeDelete ? { fork: platform.forkTreeDelete } : {}),
     trashDir: join(ctx.userDataDir, 'worktree-trash'),
     log: ctx.log,
-    // A trashed folder still held open: retried by the cleanup queue (every 5 minutes and at the next start).
+    // A trashed folder that could not be deleted: retried by the cleanup queue (every 5 minutes and at the next start).
     onTrashFailed: (p, err) => {
-      if (isRetryableDeleteError(err)) cleanup.schedule(p, undefined, { lastError: isLockedFileError(err) ? 'locked' : 'denied' });
+      cleanup.schedule(p, undefined, { lastError: isLockedFileError(err) ? 'locked' : isRetryableDeleteError(err) ? 'denied' : 'other' });
     },
   });
   // Worktree folders a program kept us from deleting: retried in the folder-delete helper too.
@@ -797,9 +797,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onRemoved: (e) => {
       // A trashed folder's worktree was already gone for the person: no second "Finished removing".
       if (!treeDeleter.isTrash(e.path)) ctx.emit('notify', { level: 'info', message: `Finished removing ${folderName(e.path)}` });
-      ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts) });
+      ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
     },
-    onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE gave up deleting ${p}. Delete the folder yourself when no program is using it.` }),
+    // Every tick, after the queue: archived agents' worktrees (After 7 days comes without a restart; a failed or
+    // interrupted delete is finished), then what a helper exit left in the worktree trash (queued folders skipped).
+    sweep: async () => {
+      await git.sweepArchived(Date.now(), { dueOnly: true });
+      await treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined);
+    },
+    onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` }),
     log: ctx.log,
   });
   const git = new GitService({
@@ -1591,9 +1597,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       excludeFromFlow: (id) => agents.excludeFromFlow(id),
       get: (id) => agents.supervisor.get(id),
       stop: (id) => agents.supervisor.stop(id),
+      // A decided delete either way: stamped before it starts, retried by the background sweep when it fails.
       cleanup: async (id) => {
         if (agents.supervisor.get(id)) await agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });
-        else await agents.removeWorktreeOf(id);
+        else await git.deleteDecided(id);
       },
       onSummary: (fn) => agents.supervisor.on('summary', fn),
       onGone: (fn) => {
@@ -1647,9 +1654,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       spec: (id) => agents.supervisor.spec(id),
       list: () => agents.supervisor.list(),
       send: (id, text) => void agents.send(id, { kind: 'text', text }),
+      // A decided delete either way: stamped before it starts, retried by the background sweep when it fails.
       cleanup: async (id) => {
         if (agents.supervisor.get(id)) await agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });
-        else await agents.removeWorktreeOf(id);
+        else await git.deleteDecided(id);
       },
       setVerdict: (id, v) => agents.supervisor.setReviewVerdict(id, v),
       onSummary: (fn) => agents.supervisor.on('summary', fn),
@@ -2172,14 +2180,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Worktree folders a program kept us from deleting last time; then every 5 minutes (backoff per folder).
   const pending = await cleanup.runPending(async (e) => {
     if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
-    ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts) });
+    ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
   });
   if (pending.removed.length) ctx.log.debug('finished removing worktree folders from last run', pending.removed.length);
   for (const p of pending.removed) if (!treeDeleter.isTrash(p)) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
   // Folders a quit left in the worktree trash (their worktrees were already removed): deleted in the background.
   void treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined).catch((err: unknown) => ctx.log.warn('sweeping the worktree trash failed', (err as Error).message));
   for (const p of pending.stillLocked) notices.push({ level: 'warning', message: `Still could not delete ${p}: a program is using a file in it. Close programs using this folder; oIDE keeps trying in the background (Settings › Diagnostics shows which programs).` });
-  for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE gave up deleting ${p}. Delete the folder yourself when no program is using it.` });
+  for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` });
   if (platform.background) cleanupScheduler.start();
   for (const p of list) {
     if (!existsSync(p.path)) {
@@ -2224,7 +2232,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
   // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
-  void git.sweepArchived().catch((err) => ctx.log.warn('archived worktree sweep failed', err));
+  // `start`: keys of agents restored on the Wall (an archive a quit cut short) are dropped first.
+  void git.sweepArchived(Date.now(), { start: true }).catch((err) => ctx.log.warn('archived worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   prewarmer.start();
