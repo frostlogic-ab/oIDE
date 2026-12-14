@@ -251,7 +251,8 @@ function rerunNote(c: ChecksRunCheck): string | undefined {
 
 /**
  * One check of the run: icon, name, result detail and duration; View output for finished ones. A check
- * the gate ran a second time shows both outputs (first try, then rerun); a flaky one has a Flaky chip.
+ * the gate ran a second time shows both outputs (first try, then rerun); a flaky one has a Flaky chip. A check a
+ * fix round carried says "Passed in round N, not run again" beside that run's duration, and its output is that run's.
  */
 function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck }) {
   const [output, setOutput] = useState<{ state: 'loading' } | { state: 'error'; message: string } | ({ state: 'ok'; first?: Output } & Output) | null>(null);
@@ -260,8 +261,10 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
     c.status === 'pending' ? 'waiting' : c.status === 'running' ? (c.firstTry ? undefined : 'running…') : c.status === 'timed-out' ? 'timed out' : c.status === 'cancelled' ? 'cancelled' : undefined,
     rerunNote(c),
     c.status === 'failed' && c.exitCode !== undefined ? `exit code ${c.exitCode}` : undefined,
-    c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' ? formatDuration(c.durationMs) : undefined,
+    c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' && !c.carried ? formatDuration(c.durationMs) : undefined,
   ].filter(Boolean);
+  // A fix round reran only the failed checks: this one kept its earlier pass (on its own line, so the name keeps its room).
+  const carried = c.carried ? [`Passed in round ${c.carried.round}, not run again`, ...(c.durationMs !== undefined ? [formatDuration(c.durationMs)] : [])].join(' · ') : undefined;
   const outputId = `check-output-${agentId}-${c.id}`;
 
   const toggle = async () => {
@@ -304,6 +307,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
           </button>
         )}
       </div>
+      {carried && <span className="pl-6 text-[12px] text-ink-3">{carried}</span>}
       {c.firstTry && c.rerunFiles && c.rerunFiles.length > 0 && (
         <div className="pl-6 flex flex-col gap-0.5 min-w-0 text-[12px] text-ink-3">
           <span>Ran again on their own, one at a time:</span>
