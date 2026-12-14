@@ -197,7 +197,9 @@ adds its id to `CONTEXT_MENU_SURFACES`. The convention:
 - **Same items as `···`.** When the row also has a visible `···` menu, both list the same actions in the
   same order (build both from one item list).
 - **No native menu on top.** A right click on a bound row always calls `preventDefault`, so the native
-  edit menu does not open as well.
+  edit menu does not open as well. The one exception is a row of read-only text (the Focus transcript's
+  messages and tool lines): over selected text or a link it leaves the event alone, so the native Copy /
+  Open link menu opens and the row menu stays shut.
 
 ## Teaching tips
 

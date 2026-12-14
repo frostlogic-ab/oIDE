@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentEvent, type AgentEventDraft, type SubagentInfo } from '@oide/protocol';
+import { AgentEvent, type AgentEventDraft, type AgentSummary, type SubagentInfo } from '@oide/protocol';
 
 const toolMetaCalls = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../model/transcript', async (importOriginal) => {
@@ -16,6 +16,9 @@ vi.mock('../model/transcript', async (importOriginal) => {
 });
 
 import { buildRows } from '../model/transcript';
+import { clearDraft, getDraft, onDraftChange, setDraft } from '../composerDrafts';
+import { useAgents } from '../../../stores/agents';
+import { useRouter } from '../../../stores/router';
 import { Transcript } from './Transcript';
 import type { RowContext } from './rows';
 
@@ -165,5 +168,91 @@ describe('a tool line shows the full command it ran', () => {
     const ev = mk([{ type: 'tool-use', toolUseId: 'r1', name: 'Read', input: { file_path: 'src/a.ts' } }]);
     render(<Transcript rows={buildRows(ev)} ctx={ctxOf()} resetKey="read" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />);
     expect(screen.getByRole('button', { name: /^Read src\/a.ts/ }).getAttribute('aria-expanded')).toBeNull();
+  });
+});
+
+describe('right-click menus on transcript rows', () => {
+  // The clipboard mock the block above installed.
+  const writeText = vi.mocked(navigator.clipboard.writeText);
+  const at = (ev: AgentEvent[]) => <Transcript rows={buildRows(ev)} ctx={ctxOf()} resetKey="menu" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />;
+  const pick = (name: string) => fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name }));
+
+  it('a Bash line offers Copy command, which copies exactly the command', async () => {
+    writeText.mockClear();
+    const command = 'pnpm --filter @oide/desktop exec vitest run "src/a b.test.ts" && echo $?';
+    render(at(mk([{ type: 'tool-use', toolUseId: 'b1', name: 'Bash', input: { command, description: 'Run one test' } }, { type: 'tool-result', toolUseId: 'b1', isError: false, content: 'passed' }])));
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^Bash / }));
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Copy command', 'Copy output', 'Expand']);
+    pick('Copy command');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it("an agy write_file line offers Copy path and Open in Files, which opens the file from the agent's worktree", async () => {
+    writeText.mockClear();
+    const root = String.raw`C:\wt\agent`;
+    useAgents.setState({ byId: { a1: { id: 'a1', worktreePath: root } as AgentSummary } });
+    // As agy 1.5 sends it (tools/agy-fixtures): an absolute Windows Path and the Content.
+    const path = String.raw`C:\wt\agent\docs\notes.txt`;
+    render(at(mk([{ type: 'tool-use', toolUseId: 'w1', name: 'write_file', input: { Path: path, Content: 'hello' } }])));
+    const line = screen.getByRole('button', { name: /notes\.txt/ });
+    fireEvent.contextMenu(line);
+    pick('Copy path');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(path));
+    fireEvent.contextMenu(line);
+    pick('Open in Files');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'files', params: { root, path: 'docs/notes.txt' } });
+  });
+
+  it('an Edit line outside the worktree offers Copy path, and Open in Files is disabled', () => {
+    useAgents.setState({ byId: { a1: { id: 'a1', worktreePath: '/wt/agent' } as AgentSummary } });
+    render(at(mk([{ type: 'tool-use', toolUseId: 'e1', name: 'Edit', input: { file_path: '/etc/hosts', old_string: 'a', new_string: 'b' } }])));
+    fireEvent.contextMenu(screen.getByRole('button', { name: /hosts/ }));
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Copy path' })).toBeTruthy();
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open in Files' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it("the user's message offers Put in composer, which fills the draft without sending", () => {
+    clearDraft('a1');
+    const shown = vi.fn();
+    const off = onDraftChange(shown);
+    render(at(mk([{ type: 'user-text', text: 'Fix the flaky\ntest please' }])));
+    fireEvent.contextMenu(screen.getByText(/Fix the flaky/));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Copy text', 'Copy as Markdown', 'Put in composer']);
+    pick('Put in composer');
+    // The draft is filled and the open Composer told (it shows it); nothing is sent.
+    expect(getDraft('a1')).toBe('Fix the flaky\ntest please');
+    expect(shown).toHaveBeenCalledWith('a1', 'Fix the flaky\ntest please');
+    // A draft already typed is kept: the message goes after it.
+    setDraft('a1', 'First this');
+    fireEvent.contextMenu(screen.getByText(/Fix the flaky/));
+    pick('Put in composer');
+    expect(getDraft('a1')).toBe('First this\n\nFix the flaky\ntest please');
+    off();
+    clearDraft('a1');
+  });
+
+  it("the agent's message offers Copy text and Copy as Markdown, not Put in composer", async () => {
+    writeText.mockClear();
+    render(at(mk([{ type: 'assistant-text', text: 'Done: **all** tests pass.' }])));
+    fireEvent.contextMenu(screen.getByText(/tests pass/));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Copy text', 'Copy as Markdown']);
+    pick('Copy as Markdown');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Done: **all** tests pass.'));
+  });
+
+  it('with text selected in a message, a right-click is left to the native menu', () => {
+    render(at(mk([{ type: 'user-text', text: 'select some of this' }])));
+    const bubble = screen.getByText('select some of this');
+    const range = document.createRange();
+    range.selectNodeContents(bubble);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    bubble.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(screen.queryByRole('menu')).toBeNull();
+    window.getSelection()!.removeAllRanges();
   });
 });
