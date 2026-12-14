@@ -103,7 +103,8 @@ oIDE adds the flag only where bypass is allowed anyway (Settings › Allow Bypas
 launched before Allow Bypass was turned on still gets there through the `--resume` fallback.
 
 The init `capabilities` list (`interrupt_receipt_v1`, `msg_lifecycle_v1`, …) hints at more control
-messages; oIDE uses only the two above. If the CLI sends a `control_request` to us (for example
+messages; oIDE uses only the two above. `stop_task` and `get_task_output` (background commands, recorded on
+2.1.333) are under [Background commands](#background-commands). If the CLI sends a `control_request` to us (for example
 `can_use_tool` without a prompt tool), the driver answers with an error response.
 
 ## stdout event shapes
@@ -114,8 +115,8 @@ messages; oIDE uses only the two above. If the CLI sends a `control_request` to 
 | `system/status` | `status` (`requesting`, `compacting`, null), `permissionMode`, `compact_result` | `mode-changed`, `compact` |
 | `system/compact_boundary` | `compact_metadata.pre_tokens/post_tokens` | `compact` (done) |
 | `system/task_started` / `task_progress` / `task_updated` / `task_notification` | `task_id, tool_use_id, description, subagent_type, status, summary, usage.total_tokens` | `subagent-task` |
-| `system/background_tasks_changed` | `tasks[]` | `background-tasks` (count) |
-| `system/hook_*`, `commands_changed`, `thinking_tokens` | (ignored; hook output may hold user data and is not stored as events) | none |
+| `system/background_tasks_changed` | `tasks[]` (`task_id, run_id, task_type, description`; see [Background commands](#background-commands)) | `background-tasks` (count) |
+| `system/hook_*`, `commands_changed`, `thinking_tokens`, `keep_alive` | (ignored; hook output may hold user data and is not stored as events) | none |
 | `stream_event` | `event.delta.{text_delta,thinking_delta,input_json_delta}`, `parent_tool_use_id`, `api_message_id` | `partial` (not persisted) |
 | `assistant` | `message.{id,model,content[],usage}`, `parent_tool_use_id`, `error` | `assistant-text`, `thinking`, `tool-use`, `usage`, plus `error`/`rate-limit` |
 | `user` | `message.content` (string or blocks), `tool_result{tool_use_id,content,is_error}`, `parent_tool_use_id` | `user-text`, `tool-result` |
@@ -158,6 +159,81 @@ Details worth knowing:
   assistant `error:"rate_limit"` and `api_error_status:429` as a limit hit (shapes partly guessed).
 - Plan mode on this account switched the model to Sonnet (the user's own `opusplan`-style setting); the
   model in `message.model` is the truth, not the `--model` flag.
+
+## Background commands
+
+Recorded 2026-12-14 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, Bash allowed with
+`--allowedTools`) by `node tools/fake-claude/record.mjs --out <dir> --background`, which runs six scripted sessions
+in a scratch folder holding small Node scripts (`finish.js` prints three lines and exits 3 after 4 s, `tick.js`
+prints a line a second forever, `sleep.js` waits 120 s, `later.js` ends after 15 s). Fixtures:
+`tools/fake-claude/fixtures/real-background-{finish,kill,timeout,watcher,turn-end,stop-task}.jsonl`. They are
+sanitized like the others and also trimmed (`trimFixtureLine`): no hook lines, no `commands_changed`, no streamed
+tool-input chunks (`input_json_delta` splits paths mid-word, past the sanitizer), and `init` without the user's
+skills, plugins, connectors or local paths. Every output-file path reads `/tmp/scratch` after sanitizing; on disk it
+is a `.output` file under the CLI's temp folder, `…\claude\<project>\<session>\tasks\<task id>.output`. How oIDE
+stops one: [ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md).
+
+**Launch.** The model calls `Bash {command, description, run_in_background: true[, timeout]}`. In order, the CLI prints:
+
+```json
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bdpwxn9z2","run_id":"0mxnduxbq-c2352f63","task_type":"local_bash","description":"Run finish.js in background"}]}
+{"type":"system","subtype":"task_started","task_id":"bdpwxn9z2","run_id":"…","tool_use_id":"toolu_…","description":"Run finish.js in background","is_backgrounded":true,"task_type":"local_bash"}
+user tool_result: "Command running in background with ID: bdpwxn9z2. Output is being written to: <output file> You will be notified when it completes. To check interim output, use Read on that file path."
+  tool_use_result: {stdout:"", stderr:"", interrupted:false, isImage:false, noOutputExpected:false, backgroundTaskId:"bdpwxn9z2"}
+```
+
+- The task id is 9 characters (`b` + 8). `description` is the Bash call's `description`, not the command; the command
+  itself is only in the `tool_use` input (and in TaskStop's result). `tasks[]` holds every live background task
+  (REPLACE semantics: swap the whole set), the same list that carries subagents (`local_agent`).
+- Shell tasks use the same `system/task_*` lines as subagents, told apart by `task_type: "local_bash"`. The parser
+  turns them into `subagent-task` events; `SubagentTracker` ignores ids that are no Agent/Task tool call, so they
+  show nowhere yet. `background_tasks_changed` stays a count (`background-tasks`).
+
+**Output.** There is no output tool in 2.1.333: the model reads the output file with `Read` (`real-background-watcher`:
+three Reads two seconds apart, each longer). The file ends with a marker once the command is over:
+`[exited with code 3]` or `[killed]`. oIDE can read the output itself with the `get_task_output` control request
+(below). `Monitor` is listed in `init.tools` but was not used.
+
+**End on its own** (`finish`): `task_updated {patch:{status:"failed", end_time}}` (`completed` for exit 0), then
+`task_notification {task_id, tool_use_id, status:"failed", output_file, summary:"Background command \"Run finish.js in background\" failed with exit code 3"}`
+(exit 0: `completed (exit code 0)`), then `background_tasks_changed` without it. The exit code is only in the summary
+text and the output file.
+
+**Stopped by the agent** (`kill`, `watcher`): the model loads `TaskStop` with `ToolSearch select:TaskStop` (it is
+deferred) and calls `TaskStop {task_id}`. The CLI prints `task_updated {status:"killed"}`, `task_notification
+{status:"stopped", summary:<description>}`, the shorter task list, then the tool result
+`{"message":"Successfully stopped task: bwytgk1c5 (node sleep.js)","task_id":"…","task_type":"local_bash","command":"node sleep.js"}`.
+
+**Timeout** (`timeout`): a *foreground* Bash past its `timeout` is not killed: it moves to the background
+(`task_started` with `is_backgrounded:true`) and the result reads `sleeping\nCommand did not complete within its 3s
+timeout and was moved to the background (ID: …). … If it is still running after 30m in the background, it will be
+stopped …`, with `tool_use_result.timedOutAfterMs: 3000`. A *background* Bash with `timeout` is killed when it runs
+out: `task_updated {status:"killed"}`, `task_notification {status:"stopped", summary:"Background command \"…\" was
+stopped after reaching its background time limit"}`, and the output file ends in `[killed]`. A foreground command of
+a few seconds (`sleep 6`) also got `task_started {is_backgrounded:false}` and `task_notification {status:"completed",
+output_file:""}`, with no `background_tasks_changed`; two-second ones (`sleep 2`) got none.
+
+**Turn ended while running** (`turn-end`, and the moved command in `timeout`): after `result`, the task's
+`task_updated` / `task_notification` / `background_tasks_changed` arrive between turns, then **the CLI starts a turn
+by itself**: `system/init`, the model's reply about the task, and a second `result` (`num_turns: 1`), with no user
+message printed. Stops (TaskStop or `stop_task`) start no such turn. `{"type":"keep_alive"}` lines arrive while the
+CLI waits (ignored).
+
+**oIDE's control requests** (`stop-task`; the CLI's own schema calls `stop_task` "Stops a running task"):
+
+```json
+{"type":"control_request","request_id":"r2","request":{"subtype":"get_task_output","task_id":"bpg1ken5h"}}
+→ {"type":"control_response","response":{"subtype":"success","request_id":"r2","response":{"output":"tick 1\ntick 2\ntick 3\ntick 4\n","total_bytes":28,"truncated":false,"results_hooked":false}}}
+{"type":"control_request","request_id":"r3","request":{"subtype":"stop_task","task_id":"bpg1ken5h"}}
+→ task_updated {status:"killed"}, task_notification {status:"stopped"}, background_tasks_changed {tasks:[]}
+→ {"type":"control_response","response":{"subtype":"success","request_id":"r3","response":{}}}
+```
+
+`stop_task` with an unknown id also answers `success {}`, so only the task's own lines confirm a stop. The agent is
+not woken; asked at its next turn, it said the task-notification reported it "stopped by the user or by the app
+connected to this session". The schema also lists `background_tasks {tool_use_id?}` (move foreground commands to
+the background, Ctrl+B) and `send_task_message`; neither was recorded. No node process of the recordings was left
+running afterwards (checked with `Get-CimInstance Win32_Process`).
 
 ## Permission prompt tool contract
 
@@ -222,6 +298,7 @@ with Node directly (`node` from PATH inside Electron). Other shims get newlines 
 | --- | --- | --- |
 | Mode change (Focus mode menu, Shift+Tab) | `set_permission_mode` control request | interrupt + dispose, respawn with `--resume` and the new mode |
 | Stop / Pause | `interrupt` control request | SIGINT (on Windows this terminates the process); `dispose` then kills the tree (`taskkill /T /F`) |
+| Stop one background command ([ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md)) | `stop_task` control request | none: an `error` answer is shown as is |
 | Auto mode | `--permission-mode auto` | `default` plus oIDE allow rules, when help lacks `auto` |
 | Effort | `--effort` | hidden when help lacks it |
 | `.cmd` shim on Windows | spawn without a shell | `cmd.exe /d /s /c` with cross-spawn style escaping (tested with `& | % ^ " ( ) !`) |

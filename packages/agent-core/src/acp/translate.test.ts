@@ -250,4 +250,14 @@ describe('AcpTranslator on the real agy 1.5.30 background recording', () => {
     const later = uses(ev).find((u) => (u.input as { CommandLine?: string }).CommandLine === 'node later.js')!;
     expect(resultOf(ev, later.toolUseId)).toEqual([expect.objectContaining({ isError: false, content: expect.stringMatching(/Command exited with code 0\./) })]);
   });
+
+  it('a process tree ended from outside agy (ADR 0054) reads as an ordinary exit with code 1, and agy wakes the agent', () => {
+    let ev: AgentEventDraft[] = [];
+    expect(() => (ev = runTurns('background-kill-tree'))).not.toThrow();
+    expect(ev.filter((e) => e.type === 'unknown')).toEqual([]);
+    const tick = uses(ev).find((u) => u.name === 'run_command')!;
+    // agy says "completed": nothing in the update tells a stop from a crash.
+    expect(resultOf(ev, tick.toolUseId)).toEqual([expect.objectContaining({ isError: false, content: expect.stringMatching(/^Duration: \d+s\nCommand exited with code 1\./) })]);
+    expect(uses(ev).some((u) => u.name === 'manage_task')).toBe(false);
+  });
 });

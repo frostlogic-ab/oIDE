@@ -270,6 +270,20 @@ async function record(scenario) {
       await wait(25_000);
       await prompt(sid, 'Check the status of the later.js command once with your command status tool and reply with its status and exit code only.');
       break;
+    case 'background-kill-tree': {
+      // ADR 0054's stop for agy, done from outside: the recorder ends the background command's process tree (found as
+      // a descendant of this agy process, Windows only), then asks the agent what happened.
+      if (process.platform !== 'win32') throw new Error('background-kill-tree records on Windows only');
+      for (const [f, text] of Object.entries(BACKGROUND_FILES)) writeFileSync(join(cwd, f), text);
+      await prompt(sid, 'Run `node tick.js` (a watcher that prints a line every second and never ends) with your run_command tool so that it keeps running in the background: set WaitMsBeforeAsync to 2000 and do not wait for it to end. Reply with just: started');
+      await wait(3000);
+      const shell = commandTreeRoot(child.pid, 'tick.js');
+      if (!shell) throw new Error('tick.js not found under the agy process');
+      execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(shell), '/T', '/F'], { stdio: 'ignore' });
+      await wait(5000);
+      await prompt(sid, 'In one line: what happened to the watcher you started, and how do you know? Do not start it again.');
+      break;
+    }
     case 'quota':
       // Recorded while the quota was used up: agy answers every prompt with its quota notice.
       await prompt(sid, '/credits');
@@ -285,7 +299,26 @@ async function record(scenario) {
   return { log, cwd, mcpUrl };
 }
 
-const SCENARIOS = ['basic', 'tools', 'deny', 'bypass', 'mcp', 'cancel', 'modes', 'badmodel', 'subagent', 'search', 'quota', 'review', 'background'];
+const SCENARIOS = ['basic', 'tools', 'deny', 'bypass', 'mcp', 'cancel', 'modes', 'badmodel', 'subagent', 'search', 'quota', 'review', 'background', 'background-kill-tree'];
+
+/**
+ * The top-most process under `rootPid` whose command line contains `needle` (the shell agy started for a
+ * run_command), or undefined. Windows only: one CIM query for every process, then a walk down from `rootPid`, so a
+ * process outside the agy tree can never match.
+ */
+function commandTreeRoot(rootPid, needle) {
+  const json = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const procs = JSON.parse(json);
+  const kids = new Map();
+  for (const p of procs) kids.set(p.ParentProcessId, [...(kids.get(p.ParentProcessId) ?? []), p]);
+  const queue = [...(kids.get(rootPid) ?? [])];
+  while (queue.length) {
+    const p = queue.shift();
+    if ((p.CommandLine ?? '').includes(needle)) return p.ProcessId;
+    queue.push(...(kids.get(p.ProcessId) ?? []));
+  }
+  return undefined;
+}
 
 /** Scripts the `background` scenario runs (the same as tools/fake-claude record.mjs BACKGROUND_FILES). */
 const BACKGROUND_FILES = {
