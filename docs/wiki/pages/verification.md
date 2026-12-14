@@ -782,7 +782,9 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
   oIDE runs these after you submit and sends back any failure; do not run them yourself as a final pass,
   and do not run the whole test suite; while you work, run what you need to make progress (a test file
-  you wrote or changed, a typecheck of one package); acceptance criteria that name these commands are
+  you wrote or changed, passed by its path such as `e2e/login.spec.ts` and never a bare name, because runners
+  match a name against the full path and the worktree folder is named after the task, so `login` can match
+  every file and run the whole suite; a typecheck of one package); acceptance criteria that name these commands are
   met by oIDE's run; a check not in the list is not covered (run it yourself if the task or the project
   asks); list under `checks` in `submit_for_review` only what you actually ran. The merge-before-submit
   rule (`syncContract`) no longer asks to "re-run the project's checks" either: the gate checks the merged branch.
