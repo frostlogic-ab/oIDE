@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from '../../agent.js';
+import { AgentProvider, ArchiveReason, BackgroundStopOutcome, Effort, PermissionMode, WorkIn } from '../../agent.js';
 import { AgentSetupHow } from '../../settings.js';
 import { CountBucket, SketchSurface, DurationBucket, TokenBucket } from '../buckets.js';
 import { ModelFamilyValue, ToolCategory, BUILTIN_SLASH_COMMANDS } from '../values.js';
@@ -117,8 +117,9 @@ export const AGENT_EVENTS = {
   }),
   agent_unarchived: def({
     from: 'main',
-    question: "Do people bring archived agents back to the Wall, and do they continue an artifact's earlier conversation from its Agent panel's History (`artifact`)?",
-    props: z.object({ artifact: z.boolean() }),
+    question:
+      "Do people bring archived agents back to the Wall, do they continue an artifact's earlier conversation from its Agent panel's History (`artifact`), and how often does Unarchive recreate a cleaned-up worktree from its kept branch (`worktree_recreated`)?",
+    props: z.object({ artifact: z.boolean(), worktree_recreated: z.boolean() }),
   }),
   agent_deleted: def({
     from: 'main',
@@ -191,5 +192,16 @@ export const AGENT_EVENTS = {
     from: 'renderer',
     question: 'Do people start an agent again with the same goal, and from which state (archived, error, stopped)?',
     props: z.object({ from: z.enum(['archived', 'error', 'stopped', 'other']) }),
+  }),
+  background_command_stopped: def({
+    from: 'main',
+    question:
+      'Do people stop a command an agent left running (a watcher, a dev server) without stopping the agent, on which CLI, does the stop take, and how long had the command run? (Never the command or its output.)',
+    props: z.object({
+      cli: AgentProvider,
+      /** `failed`: the CLI refused, or the command still ran a few seconds later; `already_ended`: it ended by itself first. */
+      outcome: BackgroundStopOutcome,
+      ran_for: DurationBucket,
+    }),
   }),
 } as const;
