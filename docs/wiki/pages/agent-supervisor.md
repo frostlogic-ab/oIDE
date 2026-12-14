@@ -221,7 +221,7 @@ Injected interfaces (`ports.ts`):
 | Status | Rule |
 | --- | --- |
 | queued / starting / paused / stopped | Set by the supervisor (`status` events). |
-| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `backgroundTasks > 0` (async subagents); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
+| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `workingBackgroundTasks > 0` (live background tasks other than shell commands: async subagents, `local_agent`; a dev server or watcher left running, `local_bash`, does not count, so the turn still ends as has-question / ready-for-review; every task counts when the CLI's list could not be read, and a summary stored before falls back to `backgroundTasks`); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
 | needs-permission | A `permission-request` is pending; back to running on `permission-resolved` for that id. |
 | has-question | `result` and no `submit_for_review` since the last user message, unless the next row applies. |
 | ready-for-review | `review-submitted` since the last user message (kept through `/compact`); or a `result` after a review from an earlier turn whose final message asks nothing (`asksUser`: no `?` outside code and links, no "let me know"), [ADR 0016](../../adr/0016-follow-up-turns-return-to-ready-for-review.md). |
@@ -284,6 +284,8 @@ the last 4 KB of output seen (`outputTail`) and `stopRequested` (set by oIDE's s
   restart, unarchive) takes the summary's running entries as stopped at the summary's `updatedAt`. Nothing new is
   stored: the list lives in the summary, built from the events.
 - `backgroundTasks` (the CLI's count) stays for older readers.
+- `workingBackgroundTasks` is that count without `local_bash` entries; only it decides whether a turn's end keeps
+  the agent running (a command left running is not the agent working: it is shown in this list instead).
 
 ### Stopping one background command
 

@@ -5,8 +5,11 @@
  * picture. Enter or a click on one inserts a copy at the selection (inside it when it can hold
  * elements, else after it; at the end of the page with nothing selected); dragging one onto the
  * preview inserts it where it is dropped. An inserted block is a plain copy (a note says so). Each
- * block's menu: Rename, Stop being a block (pending edits of its element, on whichever page it is)
- * and Select original (on the page shown).
+ * block's menu (`···`, or a right click on it, which adds Insert at selection on top): Rename, Stop
+ * being a block (pending edits of its element, on whichever page it is) and Select original (on the
+ * page shown). A right click on an image offers Insert at selection. While nothing can be inserted
+ * (`blocked`) the rows are `aria-disabled` (not `disabled`), so they keep focus and their right-click
+ * menu, which says why.
  *
  * A block's thumbnail is its page served with `?oide-map=off&oide-block=<name>` (main shows only
  * that element, the page's styles still applying) in a sandboxed frame, scaled down, decorative. An
@@ -15,8 +18,9 @@
  */
 import { useEffect, useId, useState, type DragEvent } from 'react';
 import type { DesignBlock } from '@oide/protocol';
-import { Icon, Menu, cn, type MenuItem } from '@oide/ui';
+import { Icon, Menu, cn, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
+import { trackContextMenuOpened } from '../../lib/telemetry';
 import { blockNameTaken, cleanBlockName } from './useDesignEditing';
 
 /** What a drag from Assets carries (the preview's drop target reads it). */
@@ -63,6 +67,16 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
       },
     ];
   };
+  /** Insert at selection: the row's click, on top of its right-click menu. */
+  const insertItem = (run: () => void): MenuItem => ({ id: 'insert', label: 'Insert at selection', icon: 'plus', disabled: !!blocked, ...(blocked ? { title: blocked } : {}), onSelect: run });
+  const assetMenu = useContextMenu<{ block: DesignBlock } | { image: string }>({ onOpen: (via) => trackContextMenuOpened('design_asset', via) });
+  const assetMenuItems = (t: { block: DesignBlock } | { image: string } | undefined): ContextMenuEntry[] => {
+    if (!t) return [];
+    if ('image' in t) return [insertItem(() => onInsertImage(t.image))];
+    return [insertItem(() => onInsertBlock(t.block)), { id: 'sep', separator: true }, ...blockItems(t.block)];
+  };
+  const menuOn = (t: { block: DesignBlock } | { image: string }) =>
+    assetMenu.open && !!assetMenu.target && ('block' in t ? 'block' in assetMenu.target && assetMenu.target.block.src === t.block.src : 'image' in assetMenu.target && assetMenu.target.image === t.image);
   const drag = (e: DragEvent<HTMLElement>, item: { block: DesignBlock } | { image: string }) => {
     if (blocked) {
       e.preventDefault();
@@ -72,7 +86,7 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
     e.dataTransfer.effectAllowed = 'copy';
     onDrag(item);
   };
-  const row = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-md border border-transparent text-left text-[12.5px] text-ink bg-transparent hover:bg-raised focus-visible:border-accent outline-none disabled:opacity-60';
+  const row = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-md border border-transparent text-left text-[12.5px] text-ink hover:bg-raised focus-visible:border-accent outline-none aria-disabled:opacity-60';
   return (
     <div className="flex-1 min-h-0 overflow-auto py-1">
       {blocked && (
@@ -110,12 +124,14 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
               <li key={b.src} className="group/block relative flex items-center">
                 <button
                   type="button"
-                  className={row}
-                  disabled={!!blocked}
+                  className={cn(row, menuOn({ block: b }) ? 'bg-selected' : 'bg-transparent')}
+                  aria-disabled={blocked ? true : undefined}
+                  aria-haspopup="menu"
                   draggable={!blocked}
                   onDragStart={(e) => drag(e, { block: b })}
                   onDragEnd={() => onDrag(null)}
-                  onClick={() => onInsertBlock(b)}
+                  onClick={() => !blocked && onInsertBlock(b)}
+                  {...assetMenu.bind({ block: b })}
                   title={`Insert a copy of ${b.name} at the selection (Enter), or drag it onto the preview`}
                   aria-label={`${b.name}, block from ${b.file}`}
                 >
@@ -156,12 +172,14 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
               <li key={i.path}>
                 <button
                   type="button"
-                  className={row}
-                  disabled={!!blocked}
+                  className={cn(row, menuOn({ image: i.path }) ? 'bg-selected' : 'bg-transparent')}
+                  aria-disabled={blocked ? true : undefined}
+                  aria-haspopup="menu"
                   draggable={!blocked}
                   onDragStart={(e) => drag(e, { image: i.path })}
                   onDragEnd={() => onDrag(null)}
-                  onClick={() => onInsertImage(i.path)}
+                  onClick={() => !blocked && onInsertImage(i.path)}
+                  {...assetMenu.bind({ image: i.path })}
                   title={`Insert ${i.path} at the selection (Enter), or drag it onto the preview`}
                 >
                   <ImageThumb artifactId={artifactId} path={i.path} />
@@ -173,6 +191,7 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
           </ul>
         )}
       </section>
+      {assetMenu.menu(assetMenuItems, (t) => (t && 'block' in t ? `Actions for the block ${t.block.name}` : `Actions for ${t?.image ?? 'the asset'}`))}
     </div>
   );
 }
