@@ -39,8 +39,9 @@ import { IpcError } from '../ipc/router.js';
  * reviews, the first in the preference order that can run), falling back to the builder's own CLI when none
  * can, and the verdict says why. It works read-only in a throwaway worktree of the builder's branch, reads the change
  * with `mcp__oide__review_diff` and hands one verdict over with `mcp__oide__submit_verdict`. Main records
- * the verdict on the builder (`AgentSummary.reviewVerdict`), turns findings into review comments, then
- * archives the reviewer and deletes its worktree and branch. A verdict never merges anything by itself.
+ * the verdict on the builder (`AgentSummary.reviewVerdict`), turns findings into review comments and tells the
+ * verification gate at once (`onEnded`), then archives the reviewer and deletes its worktree and branch a moment
+ * later (`archiveAfterMs`), without waiting for its closing words. A verdict never merges anything by itself.
  */
 
 export type ReviewTrigger = ReviewVerdict['trigger'];
@@ -132,7 +133,13 @@ export interface ReviewerOptions {
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   log?: { warn: (...a: unknown[]) => void };
   now?: () => number;
-  /** How long a reviewer that gave its verdict gets to end its turn before it is archived anyway (default 60 s). */
+  /**
+   * How long after an accepted verdict the reviewer is archived (default 2 s): long enough for the tool's answer to
+   * reach its transcript, and never before the `onEnded` listeners acted on the verdict (a send-back queues the builder
+   * while the reviewer still holds its slot). Ending its turn earlier archives it at once.
+   */
+  archiveAfterMs?: number;
+  /** The backstop: a reviewer that gave its verdict is archived after this at the latest (default 60 s). */
   cleanupAfterMs?: number;
 }
 
@@ -168,6 +175,8 @@ interface Review {
    */
   resolution?: { files: string[]; featureReviewedAt: string; criteria?: ReviewVerdict['criteria'] };
   nudged: boolean;
+  /** Settles `archiveAfterMs` after the verdict was accepted: the tool's answer had time to reach the transcript. */
+  grace?: Promise<void>;
   ending: boolean;
   /** While `ending`: settles once the reviewer is archived and its worktree is gone. */
   ended?: Promise<void>;
@@ -182,6 +191,21 @@ const BUILDER_CANCELS: ReadonlySet<AgentStatus> = new Set(['queued', 'starting',
 const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'done']);
 /** The reviewer is still working on its turn. */
 const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
+
+/** What `onEnded` hears: a review that gave its verdict is told at once, while its reviewer still holds its slot. */
+export interface ReviewEndedEvent {
+  builderId: string;
+  trigger: ReviewTrigger;
+  outcome: ReviewOutcome;
+  verdict?: ReviewVerdict;
+  provider: AgentProvider;
+}
+
+/**
+ * A listener of `onEnded`. A promise it returns says when it acted on the verdict (the send-back went out): the
+ * reviewer is not archived before that (nor after `cleanupAfterMs`), so its slot goes to a builder queued meanwhile.
+ */
+export type ReviewEndedListener = (e: ReviewEndedEvent) => void | Promise<unknown>;
 
 /** A review cancelled while it was being started (commit, design renders, spawn): nothing is left running. */
 const CANCELLED_AT_START = 'The review was cancelled before it started.';
@@ -477,13 +501,16 @@ export class ReviewerService {
   /** Builders whose cross-vendor reviewer could not run and whose fallback review is being started: Cancel stops it. */
   private readonly fallingBack = new Map<string, { cancelled: boolean; settled?: Promise<void> }>();
   private readonly unsubscribe: Array<() => void> = [];
-  private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict; provider: AgentProvider }) => void>();
+  private readonly endedListeners = new Set<ReviewEndedListener>();
   private closed = false;
 
   constructor(private readonly o: ReviewerOptions) {}
 
-  /** A review ended (verdict, no verdict, cancelled or error): the verification gate listens (ADR 0036). */
-  onEnded(fn: (e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict; provider: AgentProvider }) => void): () => void {
+  /**
+   * A review ended (verdict, no verdict, cancelled or error): the verification gate listens (ADR 0036). A verdict is
+   * told as soon as it is accepted, while the reviewer is still being archived; any other end once it is gone.
+   */
+  onEnded(fn: ReviewEndedListener): () => void {
     this.endedListeners.add(fn);
     return () => this.endedListeners.delete(fn);
   }
@@ -497,9 +524,10 @@ export class ReviewerService {
     return this.o.agents.spec(agentId)?.reviewOf !== undefined || this.byReviewer.has(agentId);
   }
 
-  /** The live reviewer of this builder, if a review runs. */
+  /** The live reviewer of this builder, if a review runs (one that gave its verdict is only being archived). */
   reviewerOf(builderId: string): string | undefined {
-    return this.byBuilder.get(builderId)?.reviewerId;
+    const review = this.byBuilder.get(builderId);
+    return review && !review.verdict ? review.reviewerId : undefined;
   }
 
   /**
@@ -532,7 +560,8 @@ export class ReviewerService {
     const trusted = this.o.trusted(b.projectId);
     if (trusted === undefined) return 'Its project is not open in oIDE.';
     if (!trusted) return 'This project is not trusted. Trust it to request a review.';
-    if (this.byBuilder.has(builderId) || this.starting.has(builderId) || this.fallingBack.has(builderId)) return 'A review of this agent is already running.';
+    // A review that gave its verdict is over; its reviewer is only being archived, and the next review waits for that (`start`).
+    if (this.reviewerOf(builderId) || this.starting.has(builderId) || this.fallingBack.has(builderId)) return 'A review of this agent is already running.';
     if (BUILDER_BUSY.has(b.status)) return `${b.title} is still working. Request a review once it stops or submits for review.`;
     if (b.diff && b.diff.files === 0) return 'There is nothing to review: this agent has no changes yet.';
     return undefined;
@@ -569,6 +598,13 @@ export class ReviewerService {
     };
     let choice: { provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string } | undefined;
     try {
+      // The last review gave its verdict and its reviewer is still being archived: this one starts once that one is gone.
+      const prior = this.byBuilder.get(builderId);
+      if (prior?.verdict) {
+        await prior.grace;
+        await this.end(prior, prior.verdict.result);
+        stillWanted();
+      }
       await this.o.git.commitForReview(builderId);
       const builder = this.o.agents.get(builderId);
       if (!builder?.branch) throw new IpcError('The agent left the Wall before its review could start.', 'conflict');
@@ -770,7 +806,8 @@ export class ReviewerService {
    * unmet acceptance criterion, makes it fail), findings become review comments on the builder (or
    * lines of the summary), and the builder's summary carries the verdict. A review with criteria
    * refuses a verdict without one answer per criterion, with a reason the reviewer can act on (it
-   * may call again). The reviewer is archived once it ends its turn.
+   * may call again). The `onEnded` listeners hear the verdict at once; the reviewer is archived a moment later
+   * (`archiveAfterMs`, once they acted on it), or as soon as it ends its turn, and after `cleanupAfterMs` at the latest.
    */
   async submitVerdict(reviewerId: string, input: ReviewVerdictInput): Promise<{ result: 'pass' | 'fail'; findings: number; comments: number; inSummary: number }> {
     const review = this.requireReview(reviewerId);
@@ -817,11 +854,20 @@ export class ReviewerService {
     const comments = placed.comments.length ? this.o.addComments(review.builderId, placed.comments) : [];
     this.o.agents.setVerdict(review.builderId, verdict);
     if (comments.length) this.o.onCommentsChanged?.(review.builderId);
-    // Archived once it ends its turn; a reviewer that keeps going is archived after a while anyway.
+    // The gate goes on now (Verified, or the send-back), while the reviewer still holds its slot: a builder sent back
+    // queues for it instead of losing it to the next card.
+    const heard = this.emitEnded(review, result);
+    review.grace = new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, this.o.archiveAfterMs ?? 2_000);
+      (t as { unref?: () => void }).unref?.();
+    });
+    // Archived once its answer reached the transcript and the gate acted on the verdict, or once it ends its turn
+    // (onSummary); the backstop archives one whose listeners never settle.
+    void Promise.all([review.grace, heard]).then(() => {
+      if (!this.closed) void this.end(review, result);
+    });
     review.timer = setTimeout(() => void this.end(review, result), this.o.cleanupAfterMs ?? 60_000);
     (review.timer as { unref?: () => void }).unref?.();
-    const s = this.o.agents.get(reviewerId);
-    if (s && !REVIEWER_WORKING.has(s.status)) void this.end(review, result);
     return { result, findings: input.findings.length, comments: comments.length, inSummary: placed.inSummary.length };
   }
 
@@ -850,9 +896,10 @@ export class ReviewerService {
   private onSummary(s: AgentSummary): void {
     if (this.closed) return;
     const asBuilder = this.byBuilder.get(s.id);
-    if (asBuilder && !asBuilder.ending && s.status !== asBuilder.builderStatus) {
+    // After the verdict the builder may work again (the send-back) while its reviewer is being archived: that cancels nothing.
+    if (asBuilder && !asBuilder.ending && !asBuilder.verdict && s.status !== asBuilder.builderStatus) {
       // A message to the builder (it works again) or Stop on it cancels the review.
-      if (BUILDER_CANCELS.has(s.status)) void this.end(asBuilder, asBuilder.verdict?.result ?? 'cancelled');
+      if (BUILDER_CANCELS.has(s.status)) void this.end(asBuilder, 'cancelled');
       else asBuilder.builderStatus = s.status;
     }
     const review = this.byReviewer.get(s.id);
@@ -951,14 +998,18 @@ export class ReviewerService {
     }
   }
 
-  private emitEnded(review: Review, outcome: ReviewOutcome): void {
+  /** Tell the listeners; settles once those that return a promise acted on it (never rejects). */
+  private emitEnded(review: Review, outcome: ReviewOutcome): Promise<void> {
+    const acting: Array<Promise<unknown>> = [];
     for (const fn of [...this.endedListeners]) {
       try {
-        fn({ builderId: review.builderId, trigger: review.trigger, outcome, provider: review.provider, ...(review.verdict ? { verdict: review.verdict } : {}) });
+        const r = fn({ builderId: review.builderId, trigger: review.trigger, outcome, provider: review.provider, ...(review.verdict ? { verdict: review.verdict } : {}) });
+        if (r) acting.push(Promise.resolve(r).catch((err: unknown) => this.o.log?.warn('a review listener failed', err)));
       } catch (err) {
         this.o.log?.warn('a review listener failed', err);
       }
     }
+    return Promise.all(acting).then(() => undefined);
   }
 
   /** The review is over: count it, tell the user when there is no verdict, archive the reviewer and delete its worktree. */
@@ -996,7 +1047,8 @@ export class ReviewerService {
       if (this.byBuilder.get(review.builderId) === review) this.byBuilder.delete(review.builderId);
       this.byReviewer.delete(review.reviewerId);
     }
-    // After the reviewer is gone, so a gate that starts the next round finds no live review.
-    if (!opts.fallback) this.emitEnded(review, outcome);
+    // After the reviewer is gone, so a gate that starts the next round finds no live review. A verdict was told when it
+    // was accepted (submitVerdict).
+    if (!opts.fallback && !review.verdict) void this.emitEnded(review, outcome);
   }
 }
