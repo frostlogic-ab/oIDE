@@ -529,6 +529,48 @@ describe('ChecksService: queueing and cancelling', () => {
     expect(f.started).toEqual(['A']);
   });
 
+  it('beforeStart: a queued gate run the gate cancels while it looks (main moved, it conflicts now) leaves the queue without starting', async () => {
+    const f = fakeRunner();
+    let svc!: ChecksService;
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? Promise.resolve().then(() => void svc.cancel(id)) : undefined));
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
+    svc = s.svc;
+    await s.accept();
+    await s.svc.run('a2', 'manual');
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('queued');
+    // A manual run is never looked at; the gate run is, once its turn comes.
+    f.release('A');
+    await vi.waitFor(() => expect(s.agent.checksRun?.state).toBe('cancelled'));
+    expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    await s.svc.idle();
+    expect(f.started).toEqual(['A']);
+  });
+
+  it('beforeStart: the run waits for the look without a slot (another run goes first), then starts, looked at once', async () => {
+    const f = fakeRunner();
+    let answer!: () => void;
+    const look = new Promise<void>((r) => (answer = r));
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? look : undefined));
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await s.svc.run('a2', 'manual');
+    await f.until(1);
+    // a1 was first in the queue, but the gate still looks: a2 took the slot.
+    expect(s.agentsList[1]!.checksRun?.state).toBe('running');
+    expect(s.agent.checksRun?.state).toBe('queued');
+    answer();
+    f.release('A');
+    await f.until(2);
+    expect(s.agent.checksRun?.state).toBe('running');
+    f.release('A');
+    await s.svc.idle();
+    expect(beforeStart).toHaveBeenCalledTimes(1);
+    expect(s.agent.checksRun?.state).toBe('done');
+  });
+
   it('dispose cancels every run', async () => {
     const f = fakeRunner();
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });

@@ -140,6 +140,15 @@ export type ChecksMissing = NonNullable<AgentVerification['missing']>;
 export const CONFLICTS_NOTE = 'Main no longer merges cleanly into this branch, so oIDE asked the agent to resolve the conflicts.';
 /** What the gate's pre-flight found (telemetry `gate_preflight`). */
 export type PreflightOutcome = 'clean' | 'behind_clean' | 'conflicts_sent' | 'kept_both' | 'error';
+/**
+ * When the pre-flight looked: at the `start` of a pass, after main moved while the pass's checks waited, ran or the
+ * reviewer was on it (`main_moved`), or just before its queued run took a slot (`dequeue`).
+ */
+export type PreflightWhen = 'start' | 'main_moved' | 'dequeue';
+/** What a look after main moved stopped when it sent the conflicts: the run waiting in the queue, the running one, or no run (the reviewer). */
+export type PreflightStopped = 'queued' | 'running' | 'none';
+/** Quiet time after main moves before the gate looks again: two landings a few seconds apart are one look per agent. */
+export const MAIN_MOVED_DEBOUNCE_MS = 5_000;
 
 /** A review started while the checks wait (`reviewWhileChecking`). */
 interface EarlyReview {
@@ -220,6 +229,10 @@ interface Gate {
   checkedOn?: string;
   /** Verdicts in a row that did not count because the work had changed. */
   missedVerdicts?: number;
+  /** The head of what the branch lands on, as this pass's pre-flight last saw it: a look after main moved skips while it is the same. */
+  mainAt?: string;
+  /** The pass (its token) whose run main's move stopped before ChecksService had it: cancelled as soon as it is queued. */
+  stopRun?: number;
 }
 
 type FailedCheck = { id: string; name: string; status: string; exitCode?: number };
@@ -395,9 +408,24 @@ export interface VerificationOptions {
     resolve(agentId: string, pf: BaseConflictPreflight): Promise<'kept_both' | 'needs_agent'>;
     /** Send "Conflicts with main" to the agent (GitService.askToResolve 'keep-current'). */
     send(agentId: string): Promise<unknown>;
-    /** What the pre-flight found (telemetry `gate_preflight`; a card comment when the conflicts were sent). */
-    onOutcome?(agentId: string, outcome: PreflightOutcome): void;
+    /**
+     * GitService.landingSha: the head of what the branch lands on now (cheap). A look after main moved, or before a
+     * queued run takes a slot, ends there when it is the head this pass already saw (no `merge-tree`). Not set: it looks.
+     */
+    target?(agentId: string): Promise<string | undefined>;
+    /**
+     * GitService.preflightKeepsBoth (read-only): keeping both sides would resolve every conflict. A look while the checks
+     * wait or run leaves such work alone (nothing is merged under a run): landing keeps both, as before.
+     */
+    keepsBoth?(agentId: string, pf: BaseConflictPreflight): Promise<boolean>;
+    /**
+     * What the pre-flight found and when it looked (telemetry `gate_preflight`; a card comment when the conflicts were
+     * sent). `stopped`: what a look after main moved stopped when it sent them.
+     */
+    onOutcome?(agentId: string, outcome: PreflightOutcome, at: { when: PreflightWhen; stopped?: PreflightStopped }): void;
   };
+  /** Tests: the quiet time after main moves before the gate looks again (default MAIN_MOVED_DEBOUNCE_MS). */
+  mainMovedDebounceMs?: number;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   /** Tests: the waits before a retry after a failure that looks like the machine (default ENV_RETRY_DELAYS_MS). */
@@ -547,6 +575,12 @@ export class VerificationService {
   private readonly heldLists = new Set<string>();
   /** Per agent: the early reviewer being cancelled (its worktree goes): no other review of it starts before that. */
   private readonly stopping = new Map<string, Promise<void>>();
+  /** Per project: the quiet time after main moved, before its gated agents are looked at again. */
+  private readonly moveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Looks after main moved, one after another (never one `merge-tree` per gated agent at once). */
+  private looks: Promise<void> = Promise.resolve();
+  /** Agents with a look after main moved waiting its turn: a second move meanwhile adds none. */
+  private readonly lookQueued = new Set<string>();
   private closed = false;
 
   constructor(private readonly o: VerificationOptions) {
@@ -829,6 +863,8 @@ export class VerificationService {
     this.gates.clear();
     for (const t of this.reverifyTimers.values()) clearTimeout(t);
     this.reverifyTimers.clear();
+    for (const t of this.moveTimers.values()) clearTimeout(t);
+    this.moveTimers.clear();
   }
 
   // ------------------------------------------------------------ re-verify on its own
@@ -1221,6 +1257,12 @@ export class VerificationService {
       const onlyFailed = sentBackChecks && v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id) ? { onlyFailed: { round: g.round } } : {};
       try {
         await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed });
+        // Main moved and the branch conflicts with it now (`preflightAgain`) while this run was being queued: it never starts.
+        if (g.stopRun === token) {
+          delete g.stopRun;
+          this.o.checks.cancel(id);
+          return;
+        }
         if (token === g.token) this.startEarly(g);
         await this.o.checks.idle(id);
       } catch (err) {
@@ -1769,9 +1811,10 @@ export class VerificationService {
     if (!applies) return false;
     const error = (step: string, err: unknown): false => {
       this.o.log?.debug(`verification gate: pre-flight ${step} failed, running the checks`, { agent: id, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
-      this.preflightOutcome(id, 'error');
+      this.preflightOutcome(id, 'error', 'start');
       return false;
     };
+    delete g.mainAt;
     let pf: BaseConflictPreflight | undefined;
     try {
       pf = await p.check(id);
@@ -1780,8 +1823,9 @@ export class VerificationService {
     }
     if (token !== g.token) return true;
     if (!pf) return false;
+    if (pf.target) g.mainAt = pf.target.sha;
     if (!pf.conflicts) {
-      this.preflightOutcome(id, pf.behind ? 'behind_clean' : 'clean');
+      this.preflightOutcome(id, pf.behind ? 'behind_clean' : 'clean', 'start');
       return false;
     }
     let r: 'kept_both' | 'needs_agent';
@@ -1793,15 +1837,15 @@ export class VerificationService {
     if (token !== g.token) return true;
     if (r === 'kept_both') {
       this.o.log?.debug('verification gate: pre-flight kept both sides of conflicts with main, running the checks', { agent: id, files: pf.files.length });
-      this.preflightOutcome(id, 'kept_both');
+      this.preflightOutcome(id, 'kept_both', 'start');
       return false;
     }
-    await this.sendConflicts(g, token, pf.files.length);
+    await this.sendConflicts(g, token, pf.files.length, { when: 'start' });
     return true;
   }
 
   /** The pre-flight's conflicts with main go to the agent as this gate's round (Ask to resolve › keep-current). */
-  private async sendConflicts(g: Gate, token: number, files: number): Promise<void> {
+  private async sendConflicts(g: Gate, token: number, files: number, at: { when: PreflightWhen; stopped?: PreflightStopped }): Promise<void> {
     this.stopEarly(g);
     if (!(await this.mayAsk(g, 'conflicts')) || token !== g.token) return;
     g.phase = 'fixing';
@@ -1816,14 +1860,147 @@ export class VerificationService {
       await this.fail(g, 'oIDE could not send the conflicts with main to the agent. Ask to resolve, or merge it yourself.', err instanceof Error ? err.message : 'send failed');
       return;
     }
-    this.preflightOutcome(g.agentId, 'conflicts_sent');
-    this.o.log?.debug('verification gate: pre-flight sent the conflicts with main before the checks', { agent: g.agentId, round: g.round, files });
+    this.preflightOutcome(g.agentId, 'conflicts_sent', at.when, at.stopped);
+    this.o.log?.debug('verification gate: pre-flight sent the conflicts with main', { agent: g.agentId, round: g.round, files, when: at.when, stopped: at.stopped });
   }
 
-  private preflightOutcome(agentId: string, outcome: PreflightOutcome): void {
+  private preflightOutcome(agentId: string, outcome: PreflightOutcome, when: PreflightWhen, stopped?: PreflightStopped): void {
     try {
-      this.o.preflight?.onOutcome?.(agentId, outcome);
+      this.o.preflight?.onOutcome?.(agentId, outcome, { when, ...(stopped ? { stopped } : {}) });
     } catch {}
+  }
+
+  // ------------------------------------------------------------ pre-flight again: main moved while the work is in the gate
+
+  /**
+   * A branch agents land on moved (GitService `onBaseMoved`: a landing, a fetch, pull or push). Once the project has been
+   * quiet for `MAIN_MOVED_DEBOUNCE_MS` (two landings seconds apart are one look), each of its agents whose pass waits in
+   * the checks queue, runs its checks or is with the reviewer is looked at again (`preflightAgain`), one after another.
+   */
+  noteBaseMoved(move: { projectId: string }): void {
+    if (this.closed || !this.o.preflight) return;
+    const { projectId } = move;
+    const t = this.moveTimers.get(projectId);
+    if (t) clearTimeout(t);
+    const timer = setTimeout(() => {
+      this.moveTimers.delete(projectId);
+      for (const g of [...this.gates.values()]) {
+        if (this.o.agents.get(g.agentId)?.projectId !== projectId || !this.inFlight(g) || this.lookQueued.has(g.agentId)) continue;
+        this.lookQueued.add(g.agentId);
+        const id = g.agentId;
+        this.looks = this.looks
+          .then(() => {
+            this.lookQueued.delete(id);
+            return this.preflightAgain(id, 'main_moved');
+          })
+          .catch((err: unknown) => this.o.log?.warn('looking at gated work again after main moved failed', err instanceof Error ? err.name : 'error'));
+      }
+    }, this.o.mainMovedDebounceMs ?? MAIN_MOVED_DEBOUNCE_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.moveTimers.set(projectId, timer);
+  }
+
+  /**
+   * ChecksService, just before the agent's queued gate run takes a slot: the pre-flight looks again when what the branch
+   * lands on moved since the pass looked (a move the event missed, or one still in its quiet time). The run starts once
+   * this settles, unless the conflicts went to the agent (its run then left the queue). Undefined: nothing to look at.
+   */
+  beforeChecksStart(agentId: string): Promise<void> | undefined {
+    const g = this.gates.get(agentId);
+    if (this.closed || !g || !this.inFlight(g) || g.phase !== 'checking' || !this.preflightApplies(agentId)) return undefined;
+    return this.preflightAgain(agentId, 'dequeue').catch((err: unknown) => this.o.log?.warn('looking at gated work before its checks failed', err instanceof Error ? err.name : 'error'));
+  }
+
+  /** The pass's checks wait in the queue or run, or the reviewer is on it: what a look after main moved may stop. */
+  private inFlight(g: Gate): boolean {
+    return (g.phase === 'checking' && g.checks === 'running') || g.phase === 'reviewing';
+  }
+
+  private preflightApplies(agentId: string): boolean {
+    if (!this.o.preflight) return false;
+    try {
+      return this.o.preflight.applies(agentId);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The pre-flight once more, for a pass already past its start (verification.md › Pre-flight). Clean, behind but clean, or
+   * conflicts that keeping both sides resolves (landing keeps both): nothing changes, the run goes on. Conflicts the agent
+   * must resolve: its checks run is cancelled (a queued one leaves the queue; one in a gate batch leaves it, and the
+   * others are batched again without it), an early reviewer or the reviewer stops, and the conflicts go to the agent as
+   * this gate's round (`sendConflicts`), as at the start of a pass. Not a person's cancel: no hand-over, no retry.
+   */
+  private async preflightAgain(agentId: string, when: Exclude<PreflightWhen, 'start'>): Promise<void> {
+    const g = this.gates.get(agentId);
+    const p = this.o.preflight;
+    if (this.closed || !g || !p || !this.inFlight(g) || !this.preflightApplies(agentId)) return;
+    const token = g.token;
+    const still = () => !this.closed && token === g.token && this.gates.get(agentId) === g && this.inFlight(g);
+    if (p.target && g.mainAt) {
+      const sha = await p.target(agentId).catch(() => undefined);
+      if (!still() || sha === g.mainAt) return;
+    }
+    let pf: BaseConflictPreflight | undefined;
+    try {
+      pf = await p.check(agentId);
+    } catch (err) {
+      if (!still()) return;
+      this.o.log?.debug('verification gate: pre-flight after main moved could not tell, the run goes on', { agent: agentId, when, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      return this.preflightOutcome(agentId, 'error', when);
+    }
+    if (!still() || !pf) return;
+    if (pf.target) g.mainAt = pf.target.sha;
+    if (!pf.conflicts) return this.preflightOutcome(agentId, pf.behind ? 'behind_clean' : 'clean', when);
+    const keepsBoth = p.keepsBoth ? await p.keepsBoth(agentId, pf).catch(() => false) : false;
+    if (!still()) return;
+    if (keepsBoth) return this.preflightOutcome(agentId, 'kept_both', when);
+    const stopped = this.stopForConflicts(g);
+    const now = g.token;
+    this.o.log?.debug('verification gate: main moved and the branch conflicts with it now, stopping its pass', { agent: agentId, when, stopped, files: pf.files.length });
+    let r: 'kept_both' | 'needs_agent';
+    try {
+      r = await p.resolve(agentId, pf);
+    } catch (err) {
+      if (now !== g.token || this.gates.get(agentId) !== g) return;
+      this.o.log?.debug('verification gate: conflicts with main could not be set, checking the work again', { agent: agentId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      this.preflightOutcome(agentId, 'error', when);
+      return this.passAgain(g);
+    }
+    if (now !== g.token || this.gates.get(agentId) !== g) return;
+    // Nothing ran on the worktree any more, and keeping both resolved it after all: the pass starts again on the merged tree.
+    if (r === 'kept_both') {
+      this.preflightOutcome(agentId, 'kept_both', when);
+      return this.passAgain(g);
+    }
+    await this.sendConflicts(g, now, pf.files.length, { when, stopped });
+  }
+
+  /** Stop the pass for conflicts with main: its checks run and any reviewer. What was stopped, for telemetry and the card. */
+  private stopForConflicts(g: Gate): PreflightStopped {
+    const id = g.agentId;
+    const pass = g.token;
+    g.token++;
+    let stopped: PreflightStopped = 'none';
+    const reviewing = g.phase === 'reviewing';
+    if (!reviewing) stopped = this.o.agents.get(id)?.checksRun?.state === 'queued' ? 'queued' : 'running';
+    // Nothing of this pass shows as running any more (and no early reviewer starts on a run that is going).
+    g.phase = 'checking';
+    g.checks = 'pending';
+    this.stopEarly(g);
+    g.reviewer = this.settings.reviewer ? 'pending' : 'off';
+    if (reviewing) void this.o.reviewer.cancel(id).catch(() => undefined);
+    // Not queued yet (ChecksService still reads the list): cancelled as soon as it is (`runPass`).
+    else if (!this.o.checks.cancel(id)) g.stopRun = pass;
+    return stopped;
+  }
+
+  /** Run the pass again from its start (pre-flight included), as after a retry. */
+  private passAgain(g: Gate): void {
+    g.phase = 'turn-ended';
+    const a = this.o.agents.get(g.agentId);
+    if (a) this.maybeStart(a);
   }
 
   // ------------------------------------------------------------ not caused by this branch

@@ -145,6 +145,12 @@ export interface ChecksServiceOptions {
   };
   /** Gate batches (ADR 0050, gate-batch.ts). Unset: every gate run runs alone, as before. */
   batches?: GateBatcher;
+  /**
+   * Just before a queued gate run takes its first slot (VerificationService.beforeChecksStart): the gate looks once more
+   * whether the branch conflicts with what it lands on, when that moved since its pass looked. A promise: the run waits
+   * (no slot taken) until it settles, then starts, unless the gate cancelled it meanwhile. Undefined: it starts now.
+   */
+  beforeStart?: (agentId: string) => Promise<unknown> | undefined;
   /** A kept passed answer for this list on worktree tree `tree` (checked-trees.ts): the gate run need not run. */
   passedBefore?: (e: { agentId: string; projectId: string; tree: string; checks: readonly ProjectCheck[] }) => Promise<CheckedTree | undefined>;
   /** Runs at once in the app (default 2). */
@@ -340,6 +346,9 @@ interface Entry {
   reused?: boolean;
   /** It runs in a gate batch now, not in its own worktree. */
   inBatch?: boolean;
+  /** `beforeStart`: the gate looks at it before it takes a slot (`vetting`), and once it did (`vetted`), never again. */
+  vetting?: boolean;
+  vetted?: boolean;
   /**
    * A fix round (`onlyFailed`): the checks of list `hash` that keep their earlier pass, by id, as their rows show. Dropped
    * when the list changes before the run starts (the whole list runs then).
@@ -880,6 +889,8 @@ export class ChecksService {
       holds = new Map();
       const next = this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
       if (!next) break;
+      // The gate looks first: those runs wait for its answer (no slot taken), and the slot goes to the next one meanwhile.
+      if (this.vetFirst(next.entries)) continue;
       this.startReady(next);
     }
     // With every slot taken nothing is held: those runs wait for a slot like the others.
@@ -895,6 +906,36 @@ export class ChecksService {
       }
     }
     if (this.queue.length || this.slotWaiters.length) this.lookAgainSoon();
+  }
+
+  /**
+   * `beforeStart` for the gate runs about to take a slot that were not looked at yet. True when one of them waits for the
+   * gate's answer: nothing of `entries` starts now, and the queue is looked at again once it settles.
+   */
+  private vetFirst(entries: readonly Entry[]): boolean {
+    const hook = this.o.beforeStart;
+    if (!hook) return false;
+    let waits = false;
+    for (const e of entries) {
+      if (!e.gate || e.vetted || e.vetting) continue;
+      e.vetted = true;
+      let look: Promise<unknown> | undefined;
+      try {
+        look = hook(e.agentId);
+      } catch (err) {
+        this.o.log?.debug('looking at a gate run before it starts failed', err instanceof Error ? err.name : 'error');
+      }
+      if (!look) continue;
+      waits = true;
+      e.vetting = true;
+      void look
+        .catch(() => undefined)
+        .finally(() => {
+          e.vetting = false;
+          this.pump();
+        });
+    }
+    return waits;
   }
 
   /** The waiting gate run may be checked with others of its project now. */
@@ -941,14 +982,14 @@ export class ChecksService {
    * slot is held, so the batch is planned from every run that may join it.
    */
   private readyOf(projectId: string, waiting: readonly Entry[], limit: number, cpu: CpuCheck, holds: Map<string, number>): Ready | undefined {
-    // Not the members of a failed batch that wait while others of it are checked.
-    const may = waiting.filter((e) => !this.waitsForBatch(e) && cpu(e) !== 'holds');
+    // Not the members of a failed batch that wait while others of it are checked, nor runs the gate looks at first.
+    const may = waiting.filter((e) => !e.vetting && !this.waitsForBatch(e) && cpu(e) !== 'holds');
     const fast = may.find((e) => this.fastDue(e));
     if (fast) return { projectId, entries: [fast], fast: true, gated: cpu(fast) === 'ok' };
     const single = may.find((e) => !this.joins(e));
     const asks = may.find((e) => this.joins(e));
     if (asks) {
-      const plan = this.planBatch(asks, waiting.filter((e) => this.joins(e)), limit);
+      const plan = this.planBatch(asks, waiting.filter((e) => !e.vetting && this.joins(e)), limit);
       if ('until' in plan) holds.set(projectId, plan.until);
       else if (plan.start.length) {
         const first = !single || (plan.start.length > 1 ? !this.turns.get(projectId)?.batch : may.indexOf(asks) < may.indexOf(single));
