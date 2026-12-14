@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { baseConflictHeldLine, designMismatch, designVerdictLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
+import { baseConflictHeldLine, designMismatch, designVerdictLine, followUpLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -613,6 +613,11 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
           {verdict.resolution && (
             <span className="text-[12px] text-ink-3" data-testid="review-verdict-scope">
               {resolutionLine(verdict)}: {verdict.resolution.files.join(', ')}
+            </span>
+          )}
+          {verdict.followUp && (
+            <span className="text-[12px] text-ink-3" data-testid="review-verdict-follow-up">
+              {followUpLine(verdict)}
             </span>
           )}
           <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>

@@ -107,7 +107,7 @@ export const AUTOPILOT_EVENTS = {
   review_agent_run: def({
     from: 'main',
     question:
-      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), how often does it fall back to the builder’s own CLI, and how often does a merge of main with resolved conflicts get a resolution review instead of a full one? With the opt-in “Review while the checks wait”, how many reviews start before the checks finish, and how many of those are cancelled?',
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), how often does it fall back to the builder’s own CLI, how often does a merge of main with resolved conflicts get a resolution review instead of a full one, and how often does a gate review after a send-back start from the earlier findings (a follow-up review)? With the opt-in “Review while the checks wait”, how many reviews start before the checks finish, and how many of those are cancelled?',
     props: z.object({
       trigger: z.enum(['manual', 'gate']),
       outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
@@ -124,8 +124,11 @@ export const AUTOPILOT_EVENTS = {
       fallback: z.boolean(),
       /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */
       evidence: CountBucket.optional(),
-      /** The whole change (`full`), or only how a merge of main with conflicts was resolved (`resolution`, ADR 0036). */
-      scope: z.enum(['full', 'resolution']).optional(),
+      /**
+       * The whole change (`full`), only how a merge of main with conflicts was resolved (`resolution`, ADR 0036), or a gate
+       * review after a send-back shown the earlier findings and the diff since (`follow_up`, ADR 0034 amendment 2026-12-14).
+       */
+      scope: z.enum(['full', 'resolution', 'follow_up']).optional(),
       /** It started while the gate's checks on the same work still waited or ran in a batch (`reviewWhileChecking`). */
       parallel: z.boolean(),
     }),
