@@ -877,7 +877,12 @@ installed, real PNG, 2× PNG, full-page and PDF renders that reach nothing on lo
 Tool contract: [mcp-server.md](mcp-server.md). Main's backend (`mcpArtifacts` in `services/core.ts`)
 keeps SEC-26 (an agent sees only its project's artifacts and project-less ones, never a repo artifact of
 an untrusted project), resolves `fromFile` against the calling agent's own worktree, and routes the
-retrieval tools to the retrieval service. When an artifact is a Spawn context chip, the agent is told its
+retrieval tools to the retrieval service. **Folders** (ADR 0053 amendment 2026-12-14): `extras.folders` (the store's
+`ArtifactFoldersRepo`) gives `list` each artifact's folder path (`artifactPaths()`), and `create` files the new artifact:
+a named path is made where missing (`ensurePath`, before the artifact is created, so a refused path creates nothing),
+`sameAs` uses the parent artifact's folder (`folderOf`). `parentArtifactOf` is the spec's `artifactId`, else the board of
+the card the agent was started for (board-follow). Filing sends `artifacts.changed { change: 'folders' }` and
+`agent_artifact_filed { how, made_folders }`. The folder is oIDE's own record: never in `artifact.json`. When an artifact is a Spawn context chip, the agent is told its
 entry file's path (and, for a multi-file artifact, that its other files sit next to it); a version-0
 artifact is described as not retrieved yet.
 
