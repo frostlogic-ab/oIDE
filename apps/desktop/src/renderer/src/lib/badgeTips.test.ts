@@ -74,6 +74,9 @@ describe('badge tooltips: one source of wording', () => {
     expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);
     // A resolution review (ADR 0036) says what it covered.
     expect(verdictTip({ result: 'pass', summary: 'Both rows kept.', provider: 'claude', resolution: { files: ['a.md'], featureReviewedAt: 'abcdef1234567890abcdef1234567890abcdef12' } })[1]).toBe('Resolution reviewed (1 file); feature reviewed at abcdef1.');
+    // A follow-up review after a send-back (ADR 0034 amendment 2026-12-14) says how many earlier findings it checked.
+    expect(verdictTip({ result: 'pass', summary: 'Fixed.', provider: 'claude', followUp: { of: 'a'.repeat(40), findings: 3 } })[1]).toBe('Follow-up review: 3 earlier findings checked.');
+    expect(verdictTip({ result: 'pass', summary: 'Fixed.', provider: 'claude', followUp: { of: 'a'.repeat(40), findings: 1 } })[1]).toBe('Follow-up review: 1 earlier finding checked.');
     expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started by Autopilot for the card Dark mode, which you approved.');
     // Budget per card (ADR 0039): the spend so far, on the Autopilot and schedule badges.
     const budget = { tokens: 1_234_567, workingMs: 40 * 60_000, maxTokens: 2_000_000, maxMs: 3 * 3_600_000, budgets: 1 };

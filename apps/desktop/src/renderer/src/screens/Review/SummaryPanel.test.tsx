@@ -208,8 +208,14 @@ describe('SummaryPanel independent review', () => {
     unmountFallback();
     // A resolution review (ADR 0036) says what it covered.
     const scoped = { ...cross, reviewVerdict: verdict({ provider: 'claude', builderProvider: 'claude', resolution: { files: ['docs/a.md', 'docs/b.md'], featureReviewedAt: '1a2b3c4d'.repeat(5) } }) };
-    render(panel(scoped));
+    const { unmount: unmountScoped } = render(panel(scoped));
     expect((await screen.findByTestId('review-verdict-scope')).textContent).toBe('Resolution reviewed (2 files); feature reviewed at 1a2b3c4: docs/a.md, docs/b.md');
+    expect(screen.queryByTestId('review-verdict-follow-up')).toBeNull();
+    unmountScoped();
+    // A follow-up review after a send-back (ADR 0034 amendment 2026-12-14) says how many earlier findings it checked.
+    const followUp = { ...cross, reviewVerdict: verdict({ provider: 'claude', builderProvider: 'claude', followUp: { of: 'a'.repeat(40), findings: 3 } }) };
+    render(panel(followUp));
+    expect((await screen.findByTestId('review-verdict-follow-up')).textContent).toBe('Follow-up review: 3 earlier findings checked');
   });
 
   it('shows Pass in green and no "changed" note for an up-to-date review', async () => {

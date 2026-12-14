@@ -152,9 +152,16 @@ worktrees, which never enter the pool.
 Recycling helps only once an agent has finished. `WorktreePrewarmer` (`services/worktree-prewarm.ts`) also has the pool
 make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopilot starts finds its dependencies there.
 
-- **A new one**, while a trusted project has fewer ready worktrees than the least of: the eligible cards of its boards
-  with Autopilot on (`AutopilotService.status()`, `eligible`; none while Autopilot is paused), the free Max running
-  slots (less the agents queued for one), and the project's Keep up to N. `WorktreeManager.prepare`: detached on the
+- **A new one**, while a trusted project has fewer ready worktrees than the least of: the cards Autopilot will start
+  next (`wanted`), and the project's Keep up to N. Those are the eligible cards of its boards with Autopilot on
+  (`AutopilotService.status()`, `eligible`; none while Autopilot is paused, or on a board held by `paused`). A board
+  that holds on nothing, on `no_slot` or on `gate_reserve` (a slot kept free for work being verified,
+  [autopilot › The governor](autopilot.md#the-governor-hard-rule-6)) counts all of them, whether or not a running slot is free now: its next
+  card starts the moment a builder ends its turn, too soon for a worktree to be made then, so they are made while
+  every slot is busy. A board held by anything else (`main_failing`, `review_wip`, `daily_cap`, `usage_ceiling`,
+  `rate_limited`, `signed_out`, `untrusted`) counts only as many as there are free Max running slots (less the agents
+  queued for one). An agent that starts in one has its setup noted as `prewarmed` (`take` says so; a finished agent's
+  worktree is `reused`). `WorktreeManager.prepare`: detached on the
   default branch, in the project's worktree folder (`ready`, `ready-2`, ...). Then the project's setup, the same
   command, time limit and trust rule as an agent's (`runAgentSetup`).
 - **A refresh** of a ready one whose setup key is not that of main's tip, whatever the cards say:
