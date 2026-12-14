@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WorktreeManager, removeTree } from '@oide/git';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
+import { CleanupQueue, CleanupScheduler } from '../reliability/cleanup-queue.js';
 import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, ciNotRunComment, ciOnlyNotRun } from './git.js';
 
 /**
@@ -1592,7 +1594,8 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     t.kv.set('merged:a1', now - 8 * 24 * 60 * 60_000);
     t.removeWorktreeOf.mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }));
     expect(await t.svc.sweepArchived(now)).toEqual([]);
-    expect(t.kv.get('wtcleanup:a1')).toEqual({ at: now - 8 * 24 * 60 * 60_000, reason: 'merged' });
+    // Kept with its try count and backoff for the background sweep (every 5 minutes).
+    expect(t.kv.get('wtcleanup:a1')).toEqual({ at: now - 8 * 24 * 60 * 60_000, reason: 'merged', tries: 1, nextAt: now + 5 * 60_000 });
     t.removeWorktreeOf.mockResolvedValueOnce(true);
     expect(await t.svc.sweepArchived(now)).toEqual(['a1']);
     expect(t.kv.has('wtcleanup:a1')).toBe(false);
@@ -2210,6 +2213,101 @@ describe('GitService switchBranch', () => {
     // A stopped one does not hold the folder.
     (holder as { status: string }).status = 'stopped';
     expect((await svc.switchBranch('p1', 'feature', 'local')).branch).toBe('feature');
+    await svc.dispose();
+  });
+});
+
+describe('GitService: a PR merged on the forge, Clean up "Right away", never loses its worktree delete', { timeout: 60_000 }, () => {
+  const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+  it('a delete that fails once (EBUSY) is finished by the next cleanup tick: folder gone, agent marked worktreeRemoved, no restart', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'oide-prmerged-'));
+    dirs.push(root);
+    const main = join(root, 'main');
+    const wt = join(root, 'wt');
+    run(root, 'init', '-q', '-b', 'main', main);
+    for (const [k, v] of [['user.name', 't'], ['user.email', 't@t.invalid'], ['commit.gpgsign', 'false']] as const) run(main, 'config', k, v);
+    writeFileSync(join(main, 'f.txt'), 'base\n');
+    run(main, 'add', '-A');
+    run(main, 'commit', '-q', '-m', 'base');
+    run(main, 'worktree', 'add', '-q', '-b', 'oide/a1', wt, 'main');
+    writeFileSync(join(wt, 'work.txt'), 'agent work\n');
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', 'agent work');
+
+    // A program holds a file the first time (Windows); the second delete goes through.
+    let deletes = 0;
+    const deleteTree = vi.fn(async (path: string, o: { retries: number; delayMs: number }) => {
+      if (deletes++ === 0) throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), { code: 'EBUSY' });
+      await removeTree(path, o);
+    });
+    const worktrees = new WorktreeManager({ appDataDir: join(root, 'appdata'), deleteTree });
+    const agent = { id: 'a1', projectId: 'p1', title: 'Agent a1', status: 'ready-for-review', branch: 'oide/a1', baseRef: 'main', worktreePath: wt } as AgentSummary;
+    let live = true;
+    const row = { projectId: 'p1', summary: agent };
+    const kv = new Map<string, unknown>();
+    const tracked: Array<{ name: string; props: unknown }> = [];
+    const warnings: unknown[][] = [];
+    const project = { id: 'p1', name: 'P', path: main, trusted: true };
+    const archiveMerged = vi.fn(async (_id: string, o: { mergeCommit?: string; deleteWorktree: boolean }) => {
+      live = false;
+      row.summary = { ...agent, archived: { at: Date.now(), reason: 'merged', ...(o.mergeCommit ? { mergeCommit: o.mergeCommit } : {}), worktreeRemoved: false } };
+    });
+    // As AgentsService.removeWorktreeOf: the folder goes, then the row says so.
+    const removeWorktreeOf = vi.fn(async (_id: string, o: { archivedOnly?: boolean; deleteBranch?: boolean } = {}): Promise<boolean | 'recycled'> => {
+      if (!row.summary.archived || row.summary.archived.worktreeRemoved) return false;
+      await worktrees.remove(main, wt, { force: true, deleteBranch: o.deleteBranch ?? true });
+      row.summary = { ...row.summary, archived: { ...row.summary.archived, worktreeRemoved: true }, resumeBlocked: 'gone' };
+      return true;
+    });
+    const svc = new GitService({
+      ctx: {
+        log: { debug: () => {}, info: () => {}, warn: (...a: unknown[]) => void warnings.push(a), error: () => {} },
+        emit: () => true,
+        telemetry: { service: { track: (name: string, props: unknown) => void tracked.push({ name, props }) } },
+      } as never,
+      store: {
+        ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] } },
+        agents: { get: (id: string) => (id === 'a1' ? row : undefined), archivedWorktrees: () => [] },
+      } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'right-away', autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
+      worktrees,
+      projects: { get: () => project, require: () => project } as never,
+      agents: { list: () => (live ? [agent] : []), get: () => (live ? agent : undefined), setDiff: () => {} },
+      archiveMerged,
+      removeWorktreeOf,
+    });
+    const pr = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'merged', mergeCommit: 'abc1234', checkedAt: 1 } as NonNullable<AgentSummary['pr']>;
+    // PrWatcher's onMerged.
+    await (svc as unknown as { archiveForMergedPr(a: AgentSummary, p: typeof pr): Promise<void> }).archiveForMergedPr(agent, pr);
+    expect(archiveMerged).toHaveBeenCalledWith('a1', { mergeCommit: 'abc1234', deleteWorktree: false });
+
+    // The background delete right after the archive fails; the key stays, with its backoff.
+    await vi.waitFor(() => expect(warnings).toHaveLength(1));
+    expect(deleteTree).toHaveBeenCalledTimes(1);
+    expect(existsSync(wt)).toBe(true);
+    expect(row.summary.archived?.worktreeRemoved).toBe(false);
+    const entry = kv.get('wtcleanup:a1') as { reason: string; tries: number; nextAt: number };
+    expect(entry).toMatchObject({ reason: 'pr-merged', tries: 1 });
+
+    // oIDE stays open: the CleanupScheduler tick (every 5 minutes) runs the sweep once the backoff has passed.
+    let clock = entry.nextAt - 60_000;
+    const scheduler = new CleanupScheduler({ queue: new CleanupQueue(join(root, 'userdata')), sweep: () => svc.sweepArchived(clock, { dueOnly: true }) });
+    await scheduler.tick();
+    expect(existsSync(wt)).toBe(true);
+    clock = entry.nextAt + 1;
+    await scheduler.tick();
+    expect(deleteTree).toHaveBeenCalledTimes(2);
+    expect(existsSync(wt)).toBe(false);
+    expect(row.summary.archived?.worktreeRemoved).toBe(true);
+    expect(kv.has('wtcleanup:a1')).toBe(false);
+    // Not in main locally: the branch keeps its commits.
+    expect(run(main, 'branch', '--list', 'oide/a1').trim()).not.toBe('');
+    expect(tracked).toEqual([
+      { name: 'worktree_cleanup', props: { reason: 'pr_merged', when: 'right_away', outcome: 'failed' } },
+      { name: 'worktree_cleanup', props: { reason: 'pr_merged', when: 'right_away', outcome: 'removed' } },
+      { name: 'worktree_delete_retried_ok', props: { attempts: expect.any(String), source: 'sweep' } },
+    ]);
     await svc.dispose();
   });
 });

@@ -37,6 +37,8 @@ const RESUME_KEY = 'agents:resume-on-start';
 const MCP_DOWN = "oIDE's MCP server is not running, so agents cannot ask for permission. Restart oIDE.";
 const WORKTREE_BEING_DELETED = 'Its worktree is still being deleted after the merge. Try again in a moment.';
 /** Statuses an agent can be archived from by hand: its process is not working on a turn. */
+/** The cleanup key's reason for a worktree delete the archive decided (Discard is the person's own, as by hand). */
+const DECIDED_REASON = { merged: 'merged', discarded: 'archived-by-user', completed: 'completed', 'archived-by-user': 'archived-by-user' } as const satisfies Record<ArchiveReason, 'merged' | 'completed' | 'archived-by-user'>;
 const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
 /** How long after a stop the leftover-process check waits (taskkill /T finishing). */
 const LEFTOVER_CHECK_DELAY_MS = 3000;
@@ -480,20 +482,38 @@ export class AgentsService {
   }
 
   /**
-   * Delete a worktree folder. A program that still holds it open (or Windows denying a file, after `removeTree`'s
-   * retries) does not fail this: the holders are named, and the cleanup queue keeps retrying in the background.
+   * Delete a worktree folder. An error that leaves the folder on disk inside oIDE's worktree roots does not fail this:
+   * the folder goes into the cleanup queue, which keeps retrying in the background and at start. A program that still
+   * holds it open (or Windows denying a file, after `removeTree`'s retries) is named; any other error (a git timeout,
+   * `worktree prune` failing, an unexpected errno) is queued as `other`. A folder outside those roots still throws.
    */
   async deleteWorktreeFolder(projectPath: string, path: string, deleteBranch: boolean): Promise<void> {
     const { o } = this;
     try {
       await o.worktrees.remove(projectPath, path, { force: true, deleteBranch });
     } catch (err) {
-      if (!o.cleanup || !existsSync(path) || !isRetryableDeleteError(err)) throw err;
+      if (!o.cleanup || !existsSync(path) || !this.inWorktreeRoots(projectPath, path)) throw err;
+      const retryable = isRetryableDeleteError(err);
       const locked = isLockedFileError(err);
-      o.cleanup.schedule(path, projectPath, { lastError: locked ? 'locked' : 'denied' });
+      o.cleanup.schedule(path, projectPath, { lastError: locked ? 'locked' : retryable ? 'denied' : 'other' });
       o.ctx.log.warn('worktree folder could not be deleted; retrying in the background', { path, error: err });
-      void this.reportStuckFolder(path, locked);
+      if (retryable) {
+        void this.reportStuckFolder(path, locked);
+        return;
+      }
+      o.ctx.emit('notify', { level: 'warning', message: `Could not delete the worktree folder ${path} yet. oIDE keeps trying in the background and at the next start (Settings › Diagnostics).` });
+      o.ctx.telemetry?.service.track('worktree_delete_failed', { holder: 'unknown' });
     }
+  }
+
+  /** A folder in one of the project's worktree roots (app data or next to the project): oIDE's own to retry. */
+  private inWorktreeRoots(projectPath: string, path: string): boolean {
+    const p = this.o.projects.list().find((x) => samePath(x.path, projectPath));
+    if (!p) return false;
+    return (['app-data', 'sibling'] as const).some((loc) => {
+      const root = this.o.worktrees.root(p.id, p.path, loc);
+      return isInside(root, path) && !samePath(root, path);
+    });
   }
 
   /** Archived agent whose folder went: no longer a root, unless the folder stayed for another agent. */
@@ -1248,12 +1268,26 @@ export class AgentsService {
     // End its check commands first: the result is kept with the archive, and the worktree may go.
     await this.checks?.cancelAndWait(agentId);
     if (opts.reason === 'merged' || opts.reason === 'discarded') this.mayKeep.set(agentId, opts.reason);
-    const out = await this.supervisor.archive(agentId, opts).finally(() => this.mayKeep.delete(agentId));
+    // A delete decided here (reviewers, retrievals, an artifact agent, Discard with its folder) is stamped before it
+    // starts and cleared once the folder is gone: one that fails is retried by the background sweep, never dropped.
+    const decided = !!opts.deleteWorktree && !!a.worktreePath;
+    if (decided) this.git?.markDecided(agentId, DECIDED_REASON[opts.reason]);
+    // Kept this time: a decided delete an earlier archive left behind (a quit cut it short) must not take the folder.
+    else this.git?.dropDecided(agentId);
+    const out = await this.supervisor
+      .archive(agentId, opts)
+      .catch((err: unknown) => {
+        // Not archived after all (the agent stays on the Wall): nothing was decided.
+        if (decided && this.supervisor.get(agentId)) this.git?.clearCleanup(agentId);
+        throw err;
+      })
+      .finally(() => this.mayKeep.delete(agentId));
     if (a.worktreePath && out.archived?.worktreeRemoved) this.dropRoot(a.worktreePath);
+    if (decided && (out.archived?.worktreeRemoved || !existsSync(a.worktreePath!))) this.git?.clearCleanup(agentId);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
     // Done or archived by hand: its worktree follows Settings › Agents › Clean up worktrees, deleted in the background
     // after this returns (merged agents are GitService's own; Discard keeps its dialog's choice).
-    if ((opts.reason === 'completed' || opts.reason === 'archived-by-user') && !out.archived?.worktreeRemoved) this.git?.noteArchived(out, opts.reason);
+    if (!decided && (opts.reason === 'completed' || opts.reason === 'archived-by-user') && !out.archived?.worktreeRemoved) this.git?.noteArchived(out, opts.reason);
     return this.contractSafe(out) ?? out;
   }
 
@@ -1394,6 +1428,8 @@ export class AgentsService {
       ...(gone ? { resumeBlocked: WORKTREE_GONE } : noSession ? { resumeBlocked: 'This agent never started a session, so there is nothing to resume.' } : {}),
     });
     this.lastStatus.set(agentId, back.status);
+    // Back on the Wall, its worktree is in use again: no sweep may delete it (the sweep leaves a live agent's key alone).
+    this.git?.clearCleanup(agentId);
     // Flow: back on the Wall, it is open again (a merge stays: the first merge counts).
     try {
       this.o.store.flow.deleteAgent(agentId, ['discarded', 'archived']);
