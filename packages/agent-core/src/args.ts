@@ -90,6 +90,12 @@ export interface LaunchContext {
    * the gate. Empty or unset: the prompt is as without the gate.
    */
   gateChecks?: readonly GateCheck[];
+  /**
+   * The contract asks for a pull request draft (`pr` in submit_for_review) and how to write one
+   * (`prContract`). Default true. Main says false for a project whose How work lands is Merge into main
+   * (`SettingsProvider.prDraft`): oIDE opens no pull request there, so nobody reads the draft.
+   */
+  prDraft?: boolean;
 }
 
 /** One check the verification gate runs after a submit (from `.oide/checks.json`, as accepted). */
@@ -531,8 +537,8 @@ export function syncContract(opts: { branch?: string; baseRef?: string; gateChec
  * Pull requests follow the project's own rules: the agent looks them up and drafts the PR in
  * submit_for_review (`pr`), which oIDE uses when the user opens the PR. Only for agents on a branch.
  */
-export function prContract(opts: { branch?: string }): string[] {
-  if (!opts.branch) return [];
+export function prContract(opts: { branch?: string; prDraft?: boolean }): string[] {
+  if (!opts.branch || opts.prDraft === false) return [];
   return [
     "- Whenever you write a pull request title or description (in submit_for_review, or when the user asks you to open a pull request), first look in the project for how pull requests should look and follow it: a PR template (.github/pull_request_template.md, .github/PULL_REQUEST_TEMPLATE/, PULL_REQUEST_TEMPLATE.md, docs/pull_request_template.md), CONTRIBUTING.md, CLAUDE.md or AGENTS.md, title rules (Conventional Commits through commitlint, release-please or semantic-release config, a PR title check in .github/workflows), and the style of recent commits on the base branch. Keep the template's headings and checklists, fill in every section, and tick only the boxes you actually did.",
     '- In submit_for_review also pass `pr` with `title` and `body`: the pull request this branch would be opened with, written that way. Do not open a pull request yourself unless the user asks; oIDE opens it from your draft.',
@@ -632,7 +638,7 @@ export const PEERS_CONTRACT = [
   '- Use mcp__oide__message_agent only when you and a peer must agree on a shared file or name; keep it to one or two sentences.',
 ] as const;
 
-export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[] }): string {
+export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[]; prDraft?: boolean }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
     `You work in ${opts.branch ? `your own git worktree on branch ${opts.branch}` : 'this directory'} (${opts.cwd}). Other agents work in parallel in their own worktrees; stay inside yours.`,
@@ -1194,7 +1200,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       ? videoExportContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, routed })
       : spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
-      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}) }),
+      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');
