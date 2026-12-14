@@ -4,11 +4,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useContextMenu, type ContextMenuVia } from './useContextMenu.js';
 
-function Row({ onOpen, keyOffset }: { onOpen?: (via: ContextMenuVia, target: string | undefined) => void; keyOffset?: number }) {
+function Row({ onOpen, keyOffset, onParentKey }: { onOpen?: (via: ContextMenuVia, target: string | undefined) => void; keyOffset?: number; onParentKey?: (key: string) => void }) {
   const cm = useContextMenu<string>({ onOpen, keyOffset });
   return createElement(
     'div',
-    null,
+    { onKeyDown: (e: { key: string }) => onParentKey?.(e.key) },
     createElement('button', { type: 'button', className: cm.open ? 'bg-selected' : '', ...cm.bind('row-1') }, 'index.ts'),
     cm.menu((t) => [{ id: 'open', label: `Open ${t}`, onSelect: () => undefined }], 'Actions for index.ts'),
   );
@@ -60,6 +60,15 @@ describe('useContextMenu', () => {
     expect(menu()).toBeNull();
     fireEvent.keyDown(row, { key: 'ContextMenu' });
     expect(menu()!.style.left).toBe('52px');
+  });
+
+  it('lets the key bubble on to a parent key handler (it only prevents the default)', () => {
+    const onParentKey = vi.fn();
+    const row = mount({ onParentKey });
+    const ev = fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+    expect(ev).toBe(false);
+    expect(menu()).toBeTruthy();
+    expect(onParentKey).toHaveBeenCalledWith('F10');
   });
 
   it('Esc closes it and gives focus back to the element', () => {

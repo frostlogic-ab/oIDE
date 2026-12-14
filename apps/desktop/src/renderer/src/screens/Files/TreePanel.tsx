@@ -387,6 +387,7 @@ function ProjectTree({
       return;
     }
     if (isContextMenuKey(e)) {
+      e.stopPropagation();
       menu.bind(r).onKeyDown(e);
       return;
     }

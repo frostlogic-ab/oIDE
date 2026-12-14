@@ -60,8 +60,9 @@ export function useContextMenu<T = undefined>(options: UseContextMenuOptions<T> 
     },
     onKeyDown: (e) => {
       if (!isContextMenuKey(e)) return;
+      // preventDefault only: the key still bubbles, so a parent's key handler sees it (one that must
+      // not, like the Files tree's arrow-key handler, stops it itself).
       e.preventDefault();
-      e.stopPropagation();
       const b = e.currentTarget.getBoundingClientRect();
       show({ x: b.left + (opts.current.keyOffset ?? 12), y: b.bottom }, target, 'key');
     },
