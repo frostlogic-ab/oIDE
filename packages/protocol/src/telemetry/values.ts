@@ -168,6 +168,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
+  'agents.verification.rerunOnlyFailed',
   'agents.verification.reviewWhileChecking',
   'agents.verification.gateBatch',
   'agents.landing.mode',
@@ -222,5 +223,5 @@ export const AgentMessageRefusal = z.enum(['not_available', 'empty', 'too_long',
 export type AgentMessageRefusal = z.infer<typeof AgentMessageRefusal>;
 
 /** Surfaces with a right-click menu (`useContextMenu` in @oide/ui). Add one per new right-click menu. */
-export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project', 'review_file', 'wall_tile', 'design_frame', 'design_asset'] as const;
+export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project', 'review_file', 'wall_tile', 'source_control_worktree', 'design_frame', 'design_asset'] as const;
 export type ContextMenuSurface = (typeof CONTEXT_MENU_SURFACES)[number];

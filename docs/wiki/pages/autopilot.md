@@ -183,6 +183,15 @@ plus a 60 second safety net (`AUTOPILOT_TICK_MS`) and a wake-up at the end of th
 Events are coalesced (250 ms). A failed start counts toward the pace. A rate-limited agent is never
 resumed by oIDE.
 
+## Fix rounds rerun only the failed checks
+
+When an Autopilot builder answers a check-failure send-back, the gate reruns only the checks that failed; those that
+passed show as carried ("Passed in round N, not run again"), so a one-file fix does not wait for the whole suite again
+under load ([fix rounds](verification.md#fix-rounds-rerun-only-the-checks-that-failed)). The whole list runs when the
+fix touched the setup, `.oide/checks.json` or a lockfile, the list changed, the builder merged main, after a review
+send-back, and always for a Fix main agent. Landing still runs the full list on the merged tree before anything merges,
+so a carried pass never lands work unchecked. Settings › Agents › "After a fix, rerun only the checks that failed" (on).
+
 ## Gate failed work comes back when main moves
 
 A card whose agent ended **Gate failed** only because of main (every check-failure round answered with
