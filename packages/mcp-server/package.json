@@ -16,5 +16,8 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@oide/protocol": "workspace:*",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@oide/store": "workspace:*"
   }
 }
