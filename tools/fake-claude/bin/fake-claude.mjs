@@ -17,7 +17,8 @@
 //   "Acceptance criteria not met" when the reviewer left a criterion unmet, "The built screens do not match" for a
 //   design mismatch)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
-//   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
+//   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there;
+//   `[fake-linger:<ms>]` in its first message: it keeps going that long after its verdict before it ends its turn)
 //   reviewer-design (a reviewer: counts the images and design renders on its first message; with renders, a design
 //   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
 //   build-with-evidence (writes feature.txt, then as capture-evidence: captures each loopback URL and submits with them)
@@ -654,6 +655,9 @@ const SCENARIOS = {
     const answers = Array.from({ length: n }, (_, i) => (fixed || i < n - 1 ? { index: i + 1, met: true, note: 'Done in the change.' } : { index: i + 1, met: false, note: 'No test covers it.' }));
     const first = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers.slice(0, -1) });
     const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers });
+    // Closing words that take a while: oIDE goes on at the verdict and archives the reviewer meanwhile.
+    const linger = Number(/\[fake-linger:(\d+)\]/.exec(String(userText ?? ''))?.[1] ?? 0);
+    if (linger) await sleep(Math.min(linger, 120_000));
     const text = `criteria: ${n} | first: ${first.ok ? 'ok' : 'refused'} (${first.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
     await assistant([{ type: 'text', text }]);
     await result(text);
