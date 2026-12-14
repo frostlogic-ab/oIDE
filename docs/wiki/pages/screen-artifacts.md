@@ -1358,8 +1358,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 [ADR 0053](../../adr/0053-artifact-folders.md). Folders are the person's own organisation of the library, kept in
 oIDE's database only: never in `artifact.json`, never under `.oide/artifacts/` (a repo artifact travels by git, its
-folder does not; the same reasoning as comment pins). The grid browses them (below); drag and drop and context
-menus come in later changes on top of this contract.
+folder does not; the same reasoning as comment pins). The grid browses them and files things by drag and drop
+(below); context menus come in a later change on top of this contract.
 
 - **Layout** (`FolderTiles.tsx`, pure model in `folders.ts`):
   - **Breadcrumb** above the grid (`<nav aria-label="Folder">`): `Artifacts › Clients › Acme`, every segment a real
@@ -1391,6 +1391,42 @@ menus come in later changes on top of this contract.
   A folder that no longer exists (Back to one deleted since) is replaced by the root, without an error.
 - **Loading**: `useLibrary` reads `artifacts.folders` with the list and again on `artifacts.changed` (only the folders
   on `change: 'folders'`). A failed read keeps the last folders; the grid still lists every artifact.
+
+### Drag and drop
+
+Filing by dragging (`useGridDrag.ts`, pure rules in `dragMove.ts`):
+
+- **Sources**: artifact cards (not while searching) and folder tiles are `draggable`. A drag carries the custom type
+  `application/x-oide-artifacts` with `{ artifacts: id[], folders: id[] }`, `effectAllowed: move`, and a drag image: a
+  small card chip (card `#15181D`, accent border, radius 8) with the title, or "N items".
+- **Targets**: a folder tile; every breadcrumb segment but the current folder (how things move up to a parent or to
+  `Artifacts`, the root); an **Up to <parent>** zone (dashed, arrow-up icon) shown above the grid only while dragging
+  inside a folder; and the grid of the folder shown, so a drag that opened a folder by hovering can land in it (not
+  while searching).
+- **Highlight**: a target a drag hovers and accepts shows a 2px accent outline (`data-drop-over`). **Refused** drops never
+  highlight and set `dropEffect: none` (the `not-allowed` cursor): a folder onto itself or one of its descendants
+  (`isDescendant`), or anything onto the folder it is already in (`movesOnto`; of several things, only those not
+  already there move). A target never lets an internal drag through to the grid behind it.
+- **Auto-open**: hovering a folder tile or a breadcrumb segment that would take the drop for 700 ms (`AUTO_OPEN_MS`)
+  opens it (a `navigate`), so a drag reaches a nested folder. The drag survives its card leaving the page (the
+  `dragend` listener is on the node itself).
+- **On drop**: shown at once (`applyMove`), then `artifacts.place { ids, folderId | null, via: 'drag' }` for the
+  artifacts and `artifacts.folderMove { id, parentId | null, via: 'drag' }` for each folder. A success toast says
+  "Moved <title> to <folder>" (the root is "Artifacts") with **Undo**, which puts everything back where it was
+  (`originOf` / `applyOrigin`; one `place` per former folder, a `folderMove` per folder, no `via`). A refusal is an
+  error toast ("Couldn't move … to …: <reason>") and the folders are read again.
+- **Files from the computer stay separate**: `useFileDrop` (`drop.ts`, `isFileDrag`) ignores any drag carrying the
+  internal type, even one that also lists `Files`, so "Drop files to make an artifact…" never shows for an internal
+  drag; a drop of files still opens New artifact › Files.
+- **Telemetry**: `artifacts_filed { via: drag }` (existing) and `artifact_folder_moved { via, to }` for a folder
+  move carrying `via` ([telemetry.md](telemetry.md)); Undo sends neither.
+- **Tests**: `dragMove.test.ts` (payload, refusals, apply and undo), `drop.test.ts` (an internal drag is ignored, files
+  still show the overlay), `Artifacts.test.tsx` › "drag and drop" (a card onto a tile calls `artifacts.place` with the
+  drag image and outline, a breadcrumb segment moves it up and the root's takes it out, Up to <parent>, a folder onto a
+  folder calls `artifacts.folderMove`, Undo for both, a folder onto itself or its descendant and anything onto its own
+  folder refused with no call, no file-drop overlay for an internal drag, auto-open after a hover, a refusal's error
+  toast) and `e2e/artifact-folders.spec.ts` (two folders made with New folder, an artifact dragged into one, that
+  folder into the other, the artifact back to the root by the breadcrumb, all of it after a restart).
 
 - **Data model** (migration 15, `packages/store/src/artifact-folders.ts`, `Store.artifactFolders`):
   `artifact_folders (id, name, parent_id → artifact_folders, created_at, updated_at)` and
@@ -1653,7 +1689,8 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 ## Tests
 
 Folders: `folders.test.ts`, `Artifacts.test.tsx` › "Folders" and `stores/router.test.ts` › "folders" (what
-each covers: [Folders](#folders) › Tests).
+each covers: [Folders](#folders) › Tests). Drag and drop: `dragMove.test.ts`, `drop.test.ts`, `Artifacts.test.tsx` ›
+"drag and drop" and `e2e/artifact-folders.spec.ts` (what each covers: [Drag and drop](#drag-and-drop) › Tests).
 
 Move: `Dialogs.test.tsx` › "MoveArtifactDialog" (both directions' text and command, the project picker
 before Move is enabled, a refusal inline with the dialog kept open) and `Artifacts.test.tsx` › "Move to
