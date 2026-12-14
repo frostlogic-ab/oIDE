@@ -7,6 +7,7 @@ import { useFiles } from './Files/filesStore';
 import FilesScreen from './Files/index';
 import ReviewScreen from './Review/index';
 import { ProjectSidebar } from './Wall/components/ProjectSidebar';
+import WallScreen from './Wall/index';
 
 // Each right-click menu reports its own surface (`useContextMenu`'s onOpen → context_menu_opened).
 vi.mock('../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../lib/telemetry')>()), trackContextMenuOpened: vi.fn() }));
@@ -33,6 +34,20 @@ describe('right-click menu surfaces', () => {
     expect(tracked.mock.calls).toEqual([
       ['wall_project', 'pointer'],
       ['wall_project', 'key'],
+    ]);
+  });
+
+  it('Wall tiles report wall_tile, by pointer and by key', async () => {
+    await setupMockApp();
+    render(<WallScreen />);
+    const tile = await screen.findByRole('article', { name: 'Build the window shell layout' });
+    fireEvent.contextMenu(tile);
+    expect(menu().getAttribute('aria-label')).toBe('Actions for Build the window shell layout');
+    closeMenu();
+    fireEvent.keyDown(tile, { key: 'ContextMenu' });
+    expect(tracked.mock.calls).toEqual([
+      ['wall_tile', 'pointer'],
+      ['wall_tile', 'key'],
     ]);
   });
 

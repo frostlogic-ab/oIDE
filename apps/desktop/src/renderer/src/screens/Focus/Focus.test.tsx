@@ -626,6 +626,15 @@ describe('Focus header: rename, Run again and More actions', () => {
     expect(screen.getByRole('textbox', { name: 'Agent title' })).toBeTruthy();
   });
 
+  it('enters edit mode when the request came before Focus opened (Rename… in the agent menu), once', () => {
+    useRenameRequest.getState().request('a-bridge');
+    const { unmount } = render(<FocusScreen />);
+    expect(screen.getByRole('textbox', { name: 'Agent title' })).toBeTruthy();
+    unmount();
+    render(<FocusScreen />);
+    expect(screen.queryByRole('textbox', { name: 'Agent title' })).toBeNull();
+  });
+
   it('offers Run again for an errored agent and opens Spawn with its goal', async () => {
     act(() => useAgents.setState({ byId: { [bridge.id]: AgentSummary.parse({ ...bridge, status: 'error', pendingPermission: undefined }) } }));
     render(<FocusScreen />);

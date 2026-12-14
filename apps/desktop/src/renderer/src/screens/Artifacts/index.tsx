@@ -8,6 +8,7 @@
  * (ADR 0014): the card and the detail pane show it retrieving, or why it failed. Open shows the
  * editor for the kind (Viewer.tsx). Folders (ADR 0053): a breadcrumb, folder tiles before the cards and New folder
  * (FolderTiles.tsx, folders.ts); the route's `folderId` is the folder shown, so Back and Forward step through them.
+ * Sort (Last edited, Name, Kind, Created) and the folder shown last are remembered on this computer (viewStore.ts).
  * Cards and folder tiles drag onto a folder tile, a breadcrumb segment, "Up to <parent>" or the folder shown
  * (useGridDrag.ts, dragMove.ts), with Undo on the toast.
  */
@@ -40,8 +41,10 @@ import { artifactsIn, childrenOf, countIn, folderLabel, pathOf } from './folders
 import { applyMove, applyOrigin, dragLabel, movesOnto, originOf, placeGroups, type DragItems, type MoveOrigin } from './dragMove';
 import { useGridDrag } from './useGridDrag';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
+import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
 import {
+  ARTIFACT_SORTS,
   KIND_LABEL,
   KIND_TABS,
   activeRetrieval,
@@ -49,8 +52,11 @@ import {
   openLinkOf,
   canUpdateFromLink,
   filterArtifacts,
+  isArtifactSort,
+  kindCounts,
   relativeTime,
   retrievalLine,
+  sortArtifacts,
   usageLine,
   versionLabel,
   type KindTab,
@@ -182,10 +188,19 @@ export default function ArtifactsScreen() {
   const wantedFolder = routeFolder ?? (routeId ? placement[routeId] : undefined);
   const folderId = wantedFolder && folders.some((f) => f.id === wantedFolder) ? wantedFolder : undefined;
   const searching = query.trim() !== '';
+  const sort = useArtifactsView((s) => s.sort);
   /** Every artifact that matches the kind, project and search, in any folder (what folder counts count). */
   const matching = useMemo(() => filterArtifacts(list ?? [], { kind, project: scope, query }, projectName), [list, kind, scope, query, projectName]);
   // A search looks through every folder; otherwise the grid is the current folder's artifacts, after its subfolders.
-  const visible = useMemo(() => (searching ? matching : artifactsIn(folderId, matching, placement, folders)), [searching, matching, folderId, placement, folders]);
+  const visible = useMemo(
+    () => sortArtifacts(searching ? matching : artifactsIn(folderId, matching, placement, folders), sort),
+    [searching, matching, folderId, placement, folders, sort],
+  );
+  /** "Designs 4": what each kind tab would show here (the project and search applied, in this folder or all when searching). */
+  const tabCounts = useMemo(() => {
+    const any = filterArtifacts(list ?? [], { kind: 'all', project: scope, query }, projectName);
+    return kindCounts(searching ? any : artifactsIn(folderId, any, placement, folders));
+  }, [list, scope, query, projectName, searching, folderId, placement, folders]);
   const subfolders = useMemo(() => (searching ? [] : childrenOf(folders, folderId)), [searching, folders, folderId]);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   /** The folder whose name is in inline rename (New folder). */
@@ -196,6 +211,20 @@ export default function ArtifactsScreen() {
   }, [folderId]);
   // A route to a folder deleted since (Back to it, another window): the root, without an error.
   const routeFolderGone = Boolean(routeFolder) && foldersLoaded && !folders.some((f) => f.id === routeFolder);
+  // Back from the rail or Ctrl+K (a route naming no folder and no artifact, and not a step of Back or Forward): the
+  // folder shown last. One that is gone since falls back to the root (above); a route naming an artifact opens its folder.
+  const [lastFolder] = useState(() => {
+    const { route: r, forward } = useRouter.getState();
+    const bare = r.screen === 'artifacts' && !r.params.folderId && !r.params.artifactId && forward.length === 0;
+    return bare ? useArtifactsView.getState().folderId : null;
+  });
+  useEffect(() => {
+    if (lastFolder) useRouter.getState().replace('artifacts', { folderId: lastFolder });
+  }, [lastFolder]);
+  // Remember the folder shown, once folders are known (before that every folder looks gone).
+  useEffect(() => {
+    if (foldersLoaded) useArtifactsView.getState().setFolder(folderId ?? null);
+  }, [foldersLoaded, folderId]);
   useEffect(() => {
     if (!routeFolderGone || route.screen !== 'artifacts') return;
     const { folderId: _gone, ...rest } = route.params;
@@ -522,7 +551,7 @@ export default function ArtifactsScreen() {
         )}
         <div className="flex items-center gap-3 flex-wrap">
           <h1 className="m-0 text-[18px] font-semibold">Artifacts</h1>
-          <KindTabs value={kind} onChange={setKind} />
+          <KindTabs value={kind} counts={tabCounts} onChange={setKind} />
           <div className="flex-1" />
           <label htmlFor="aproj" className="text-[12px] text-ink-3">
             Project
@@ -537,6 +566,21 @@ export default function ArtifactsScreen() {
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="asort" className="text-[12px] text-ink-3">
+            Sort
+          </label>
+          <select
+            id="asort"
+            value={sort}
+            onChange={(e) => isArtifactSort(e.target.value) && useArtifactsView.getState().setSort(e.target.value)}
+            className="h-[30px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+          >
+            {ARTIFACT_SORTS.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
               </option>
             ))}
           </select>
@@ -723,7 +767,7 @@ function AgentMark({ mark }: { mark: ArtifactAgentMark }) {
   );
 }
 
-function KindTabs({ value, onChange }: { value: KindTab; onChange: (k: KindTab) => void }) {
+function KindTabs({ value, counts, onChange }: { value: KindTab; counts: Record<KindTab, number>; onChange: (k: KindTab) => void }) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -751,7 +795,7 @@ function KindTabs({ value, onChange }: { value: KindTab; onChange: (k: KindTab) 
             onClick={() => onChange(t.id)}
             className={cn('h-7 px-3 rounded-[14px] border text-[12px]', on ? 'border-line-3 bg-selected text-ink' : 'border-line-2 bg-transparent text-ink-2 hover:bg-raised')}
           >
-            {t.label}
+            {t.label} <span className={on ? 'text-ink-2' : 'text-ink-3'}>{counts[t.id]}</span>
           </button>
         );
       })}

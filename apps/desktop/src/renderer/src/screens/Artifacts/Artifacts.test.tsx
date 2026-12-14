@@ -10,6 +10,7 @@ import { useScope } from '../../stores/scope';
 import { useUi } from '../../stores/ui';
 import { draftIdsKey, useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
+import { ARTIFACTS_VIEW_KEY, readArtifactsView, useArtifactsView } from './viewStore';
 import ArtifactsScreen from './index';
 import { connectArtifactOpenRequests } from './openArtifactAgent';
 import { DesignCardsStrip } from './DesignCards';
@@ -35,10 +36,11 @@ const now = Date.now();
 const meta = (id: string, title: string, kind: ArtifactMeta['kind'], projectId: string | undefined, extra: Partial<ArtifactMeta> = {}) =>
   ArtifactMeta.parse({ id, slug: id, title, kind, projectId, location: 'repo', version: 1, entry: 'x', createdAt: now, updatedAt: now, ...extra });
 
+// Last edited first (the grid's default Sort): the design, then the doc, then the whiteboard.
 const list = [
   meta('a-design', 'Main window v2', 'design', 'oide', { importedFrom: 'https://claude.ai/public/artifacts/abc', version: 2 }),
-  meta('a-doc', 'Webhook retry design', 'doc', 'billing-api'),
-  meta('a-board', 'Session lifecycle', 'whiteboard', 'oide'),
+  meta('a-doc', 'Webhook retry design', 'doc', 'billing-api', { updatedAt: now - 1000, createdAt: now - 3000 }),
+  meta('a-board', 'Session lifecycle', 'whiteboard', 'oide', { updatedAt: now - 2000, createdAt: now - 1000 }),
 ];
 
 /** What `artifacts.designCards` answers (the design's "On cards"); empty unless a test sets it. */
@@ -128,6 +130,7 @@ beforeEach(() => {
   useAgents.setState({ byId: {}, order: [], loaded: true });
   useUi.setState({ toasts: [] });
   useArtifactDrafts.getState().reset();
+  useArtifactsView.getState().reset();
   // The header's actions slot (the search field renders there).
   const slot = document.createElement('div');
   document.body.appendChild(slot);
@@ -159,10 +162,12 @@ describe('Artifacts screen', () => {
     await waitFor(() => expect(cardTitles()).toEqual(['Main window v2', 'Webhook retry design', 'Session lifecycle']));
     expect(screen.getByText('Read by 2 agents')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Docs' }));
+    // Each kind tab counts its matches here.
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 3', 'Designs 1', 'Docs 1', 'Whiteboards 1', 'Boards 0']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Docs 1' }));
     expect(cardTitles()).toEqual(['Webhook retry design']);
 
-    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'oide' } });
     await waitFor(() => expect(cardTitles()).toEqual(['Main window v2', 'Session lifecycle']));
     expect(invoke).toHaveBeenCalledWith('scope.set', { scope: 'oide' });
@@ -1980,6 +1985,102 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
     expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('New folder 2');
     expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder' });
+  });
+
+  describe('Sort and the folder shown last (screen-artifacts.md › Sort and the last folder)', () => {
+    /** The app's screen switch, reduced to Artifacts and a stand-in for any other screen. */
+    function Routed() {
+      const id = useRouter((s) => s.route.screen);
+      return id === 'artifacts' ? <ArtifactsScreen /> : <div data-testid={`screen-${id}`} />;
+    }
+    const sortSelect = () => screen.getByLabelText('Sort') as HTMLSelectElement;
+    const stored = () => JSON.parse(localStorage.getItem(ARTIFACTS_VIEW_KEY) ?? 'null');
+
+    it('changing the sort reorders the cards while folders stay first, by name', async () => {
+      placement = {};
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Webhook retry design', 'Session lifecycle']));
+      expect(sortSelect().value).toBe('edited');
+      expect([...sortSelect().options].map((o) => o.textContent)).toEqual(['Last edited', 'Name', 'Kind', 'Created']);
+
+      fireEvent.change(sortSelect(), { target: { value: 'name' } });
+      expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Session lifecycle', 'Webhook retry design']);
+      fireEvent.change(sortSelect(), { target: { value: 'kind' } });
+      expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Webhook retry design', 'Session lifecycle']);
+      fireEvent.change(sortSelect(), { target: { value: 'created' } });
+      expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Session lifecycle', 'Webhook retry design']);
+      expect(stored()).toEqual({ sort: 'created', folderId: null });
+
+      // Search results follow the sort too.
+      fireEvent.change(sortSelect(), { target: { value: 'name' } });
+      fireEvent.change(screen.getByLabelText('Search artifacts'), { target: { value: 'e' } });
+      expect(tiles()).toEqual(['Main window v2', 'Session lifecycle', 'Webhook retry design']);
+    });
+
+    it('remounting the screen (the rail, Ctrl+K, a restart) restores the last folder and sort', async () => {
+      const { unmount } = render(<Routed />);
+      fireEvent.doubleClick(await tile('Clients'));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+      fireEvent.change(sortSelect(), { target: { value: 'name' } });
+      await waitFor(() => expect(stored()).toEqual({ sort: 'name', folderId: 'f-clients' }));
+
+      // Away to the Wall, and back from the rail: a route naming no folder.
+      act(() => router().navigate('wall'));
+      expect(screen.getByTestId('screen-wall')).toBeTruthy();
+      act(() => router().navigate('artifacts', {}));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+      expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } });
+      expect(sortSelect().value).toBe('name');
+
+      // After a restart the view comes from storage.
+      unmount();
+      const saved = localStorage.getItem(ARTIFACTS_VIEW_KEY)!;
+      useArtifactsView.getState().reset();
+      localStorage.setItem(ARTIFACTS_VIEW_KEY, saved);
+      useArtifactsView.setState(readArtifactsView());
+      useRouter.setState({ route: { screen: 'artifacts', params: {} }, back: [], forward: [] });
+      render(<Routed />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+      expect(sortSelect().value).toBe('name');
+    });
+
+    it('Back to the root grid stays at the root', async () => {
+      render(<Routed />);
+      fireEvent.doubleClick(await tile('Clients'));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+      act(() => router().goBack());
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+      act(() => router().navigate('wall'));
+      act(() => router().goBack());
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+      expect(router().route).toEqual({ screen: 'artifacts', params: {} });
+    });
+
+    it('a remembered folder deleted since falls back to the root', async () => {
+      useArtifactsView.getState().setFolder('f-gone');
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: {} }));
+      await waitFor(() => expect(useArtifactsView.getState().folderId).toBeNull());
+      expect(useUi.getState().toasts).toEqual([]);
+    });
+
+    it("a route naming an artifact opens that artifact's folder, not the remembered one", async () => {
+      useArtifactsView.getState().setFolder('f-s2');
+      useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+      expect(crumbs().map((b) => b.textContent)).toEqual(['Artifacts', 'Clients', 'Acme']);
+      expect((await cardOf(/Webhook retry design/)).getAttribute('aria-pressed')).toBe('true');
+      await waitFor(() => expect(useArtifactsView.getState().folderId).toBe('f-acme'));
+    });
+
+    it('kind tabs count the matches in the current folder', async () => {
+      useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+      expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 1', 'Designs 0', 'Docs 0', 'Whiteboards 1', 'Boards 0']);
+    });
   });
 
   it('a new artifact made inside a folder lands in it', async () => {
