@@ -1886,7 +1886,7 @@ describe('VerificationService: fix rounds rerun only the checks that failed', ()
     expect(h.ver()).toMatchObject({ state: 'verified' });
   });
 
-  it('the whole list after a review send-back', async () => {
+  it('a delta round after a review send-back (ChecksService decides what it runs), the whole list with the setting off or for a main fixer', async () => {
     const h = harness({ verification: { reviewer: true } });
     await h.submit();
     h.endReview('fail', verdict('fail'));
@@ -1895,7 +1895,27 @@ describe('VerificationService: fix rounds rerun only the checks that failed', ()
     h.work();
     h.setFingerprint('fp-2');
     await h.submit();
-    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true, delta: { round: 1 } });
+    for (const off of [harness({ verification: { reviewer: true, rerunOnlyFailed: false } }), harness({ verification: { reviewer: true }, fixesMain: true })]) {
+      await off.submit();
+      off.endReview('fail', verdict('fail'));
+      await flush();
+      off.work();
+      off.setFingerprint('fp-2');
+      await off.submit();
+      expect(off.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+    }
+  });
+
+  it('a delta round after a conflict round', async () => {
+    const h = harness();
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+    expect(await h.svc.conflictRound('a1', async () => undefined)).toBe(true);
+    h.work();
+    h.setFingerprint('fp-2');
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true, delta: { round: 1 } });
   });
 
   it('the whole list with the setting off, and for a main fixer', async () => {

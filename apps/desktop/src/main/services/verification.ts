@@ -268,8 +268,10 @@ export interface VerificationOptions {
     /**
      * `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). `onlyFailed`: a
      * fix round after a check-failure send-back in round `round`: run only the checks that failed, when that is safe.
+     * `delta`: a resubmit after a review send-back or a conflict round: run only what the change since the checks last
+     * passed affects, when that is safe.
      */
-    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean; onlyFailed?: { round: number } }): Promise<void>;
+    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean; onlyFailed?: { round: number }; delta?: { round: number } }): Promise<void>;
     idle(agentId: string): Promise<void>;
     cancel(agentId: string): boolean;
     output(agentId: string, checkId: string): Promise<{ text: string }>;
@@ -1179,6 +1181,8 @@ export class VerificationService {
     delete g.checkedOn;
     delete g.earlyTried;
     const sentBackChecks = g.fixing === 'checks' ? g.lastSend : undefined;
+    // An answer to a review send-back or a conflict round: the checks passed on the work before it (a delta round).
+    const afterRound = g.fixing === 'review' || g.fixing === 'conflicts';
     delete g.fixing;
     delete g.reason;
     delete g.lastSend;
@@ -1222,10 +1226,12 @@ export class VerificationService {
       else delete g.passOn;
       g.checks = 'running';
       this.publish(g, 'checking');
-      // Fix rounds (verification.md): an answer to a check-failure send-back reruns only the checks that failed. A review
-      // send-back, a main fixer, or the setting off runs the whole list; ChecksService also does when the list, the setup
-      // or a lockfile changed, or main was merged in, since the failed run.
-      const onlyFailed = sentBackChecks && v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id) ? { onlyFailed: { round: g.round } } : {};
+      // Fix rounds (verification.md): an answer to a check-failure send-back reruns only the checks that failed; one to a
+      // review send-back or a conflict round runs only what its change affects (a delta round). A main fixer, or the
+      // setting off, runs the whole list; ChecksService also does when the list, the setup, a lockfile (or, for a delta
+      // round, a config file) changed, or history was rewritten, since the run it compares with.
+      const narrow = v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id);
+      const onlyFailed = sentBackChecks && narrow ? { onlyFailed: { round: g.round } } : !sentBackChecks && afterRound && narrow ? { delta: { round: g.round } } : {};
       try {
         await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed });
         if (token === g.token) this.startEarly(g);

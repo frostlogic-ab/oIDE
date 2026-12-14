@@ -232,7 +232,7 @@ export const SOURCE_CONTROL_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, how many checks a fix round did not run again (carried), and how often the fast checks run alone before a gate batch stop bad work from joining it?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, how many checks a fix round did not run again (carried), how often a resubmit after a review send-back or a conflict round ran only what its change affects (delta), and how often the fast checks run alone before a gate batch stop bad work from joining it?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       /** `environment`: it failed, but like the machine, not the code (timeouts, far slower than usual, load errors only). */
@@ -254,6 +254,14 @@ export const SOURCE_CONTROL_EVENTS = {
        * there); `passed` its fast checks passed alone first, then the whole list ran (in a batch or alone). Unset otherwise.
        */
       fast_first: z.enum(['ended', 'passed']).optional(),
+      /**
+       * Delta rounds (a resubmit after a review send-back or a conflict round, verification.md › Fix rounds): `prose` only
+       * prose changed since the checks last passed (the checks that read it ran, the others were carried); `code` code
+       * changed (`related_files` checks ran on the changed files only). Unset: not a delta round, or the whole list ran.
+       */
+      delta: z.enum(['prose', 'code']).optional(),
+      /** Checks that ran on some changed files only (`relatedFiles`), not as a whole. Unset when none did. */
+      related_files: CountBucket.optional(),
     }),
   }),
   checks_list_changed: def({
