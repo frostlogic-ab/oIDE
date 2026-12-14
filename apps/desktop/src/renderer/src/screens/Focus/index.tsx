@@ -23,6 +23,7 @@ import { useSetting } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { copyTranscript, renameAgent, runAgain, worktreeAction } from './actions';
 import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote';
+import { WorktreeRecreatedNote } from '../../components/WorktreeRecreatedNote';
 import { BudgetNote } from '../../components/BudgetNote';
 import { AgentList } from './components/AgentList';
 import { CompactDialog } from './components/CompactDialog';
@@ -352,6 +353,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
                 </span>
               </div>
             )}
+            {!readOnly && !sub && <WorktreeRecreatedNote agent={agent} />}
             {!readOnly && !sub && <StoppedForNote agent={agent} />}
             {!readOnly && !sub && <BudgetNote agent={agent} compact />}
             {!readOnly && !sub && <CardChangeNote agent={agent} />}
@@ -360,7 +362,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
             {readOnly ? (
               <div role="note" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-line bg-card text-[12.5px] text-ink-3">
                 <span className="flex-1">
-                  This agent is archived; its transcript is read-only.{agent.resumeBlocked ? ' Its worktree was deleted, so it cannot be resumed.' : ' Unarchive it to put it back on the Wall and resume it.'}
+                  This agent is archived; its transcript is read-only.{agent.resumeBlocked ? ' Its worktree was deleted; Unarchive makes it again from its branch while the branch is kept.' : ' Unarchive it to put it back on the Wall and resume it.'}
                 </span>
               </div>
             ) : (

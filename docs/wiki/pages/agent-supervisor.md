@@ -185,6 +185,23 @@ Injected interfaces (`ports.ts`):
   agent (event `archived`). `unarchive({ spec, summary, lastSeq, resumeBlocked? })` brings it back
   stopped. `resume`/`send` throw `LaunchError` while `summary.resumeBlocked` is set (worktree gone).
   See [screen-wall](screen-wall.md#archived-agents).
+- Unarchive of a cleaned-up worktree (main, `AgentsService.unarchive`): when the archived summary says
+  `worktreeRemoved` (or the folder is gone), the agent worked in a worktree (`worktree-from-main` /
+  `-current`), its `oide/*` branch still exists and the project is open and trusted, main makes the worktree
+  again with `WorktreeManager.restore` ([git-worktrees](git-worktrees.md)): the old path when nothing is there
+  and no other agent's row or the warm pool claims it (the Claude Code CLI keeps a session per folder, so the
+  same path lets `--resume` find it), else a fresh name in the worktree folder. Never a recycled worktree: an
+  agent whose folder the pool handed on has no `worktreePath` any more, and the folder is in the other agent's
+  row. The root is registered, the new `worktreePath` stored, `resumeBlocked` cleared and
+  `summary.worktreeRecreated = { at, branch }` set. The supervisor owes such an agent its setup
+  (`setupPending` from `worktreeRecreated` in `newRecord`, so also after a restart): `.oide/setup` or the
+  lockfile install runs before its next turn, as for a new worktree, and `worktreeRecreated` is cleared once
+  it succeeded. Always a fresh worktree, never one from the pool. A deleted branch (merged and deleted,
+  discarded), an untrusted project, or git refusing (the branch checked out elsewhere) keeps
+  `resumeBlocked: WORKTREE_GONE`. Two Unarchive calls at once share one answer. Focus shows "Worktree
+  recreated from oide/<slug>; setup runs before the next turn" while `worktreeRecreated` is set; telemetry
+  `agent_unarchived.worktree_recreated`. Tests: `unarchive-worktree.test.ts` (main, real repository),
+  `supervisor-archive.test.ts` (setup before the next turn, also after a restart).
 - `setPr(agentId, pr)` (main's gh lookups) and `summary.costUsd` (the CLI's per-process cumulative
   `total_cost_usd`, summed across processes by the reducer).
 
