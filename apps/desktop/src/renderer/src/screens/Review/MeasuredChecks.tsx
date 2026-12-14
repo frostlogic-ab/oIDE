@@ -260,11 +260,11 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
   const detail = [
     c.status === 'pending' ? 'waiting' : c.status === 'running' ? (c.firstTry ? undefined : 'running…') : c.status === 'timed-out' ? 'timed out' : c.status === 'cancelled' ? 'cancelled' : undefined,
     rerunNote(c),
-    // A fix round reran only the failed checks: this one kept its earlier pass.
-    c.carried ? `Passed in round ${c.carried.round}, not run again` : undefined,
     c.status === 'failed' && c.exitCode !== undefined ? `exit code ${c.exitCode}` : undefined,
-    c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' ? formatDuration(c.durationMs) : undefined,
+    c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' && !c.carried ? formatDuration(c.durationMs) : undefined,
   ].filter(Boolean);
+  // A fix round reran only the failed checks: this one kept its earlier pass (on its own line, so the name keeps its room).
+  const carried = c.carried ? [`Passed in round ${c.carried.round}, not run again`, ...(c.durationMs !== undefined ? [formatDuration(c.durationMs)] : [])].join(' · ') : undefined;
   const outputId = `check-output-${agentId}-${c.id}`;
 
   const toggle = async () => {
@@ -307,6 +307,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
           </button>
         )}
       </div>
+      {carried && <span className="pl-6 text-[12px] text-ink-3">{carried}</span>}
       {c.firstTry && c.rerunFiles && c.rerunFiles.length > 0 && (
         <div className="pl-6 flex flex-col gap-0.5 min-w-0 text-[12px] text-ink-3">
           <span>Ran again on their own, one at a time:</span>
