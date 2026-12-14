@@ -1456,6 +1456,9 @@ Filing by dragging (`useGridDrag.ts`, pure rules in `dragMove.ts`):
   folder), `stores/router.test.ts` › "folders", `packages/store/test/artifact-folders.test.ts` (create, nesting, names, cycle and depth, delete,
   place, cascade, move to the repo), `main/handlers/artifacts.test.ts` › artifact folders (every command, refused
   input, the event, `artifact.json` after a move) and `main/telemetry/observers/artifacts.test.ts`.
+- **Agents** (ADR 0053 amendment 2026-12-14): `artifacts_list` shows each artifact's folder path and `artifacts_create`
+  takes `folder` (made where missing with `ArtifactFoldersRepo.ensurePath`); agents never move, rename or delete
+  folders. See [mcp-server.md](mcp-server.md) and [artifacts.md › MCP tools and agents](artifacts.md#mcp-tools-and-agents).
 
 ## Data flow
 
