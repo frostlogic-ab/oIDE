@@ -12,7 +12,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 ## Layout (as designed)
 
 - **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Whiteboards (28px pills,
-  `role="tab"`, arrow keys), Project select, and one accent **+ New artifact** (the design's
+  `role="tab"`, arrow keys, each with its count of matches here: "Designs 4"), Project select, Sort select (see
+  [Sort and the last folder](#sort-and-the-last-folder)), and one accent **+ New artifact** (the design's
   "Import from claude.ai" button is gone: importing is a secondary path inside New artifact), with
   **New folder** (folder-plus icon) just before it (see [Folders](#folders)).
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
@@ -1420,6 +1421,27 @@ menus come in later changes on top of this contract.
   folder), `stores/router.test.ts` › "folders", `packages/store/test/artifact-folders.test.ts` (create, nesting, names, cycle and depth, delete,
   place, cascade, move to the repo), `main/handlers/artifacts.test.ts` › artifact folders (every command, refused
   input, the event, `artifact.json` after a move) and `main/telemetry/observers/artifacts.test.ts`.
+
+### Sort and the last folder
+
+- **Sort** (`<select>` labelled "Sort", right of Project): Last edited (default, newest first), Name (A to Z, without
+  case, "Sprint 2" before "Sprint 10"), Kind (the tabs' order, then by name), Created (newest first). Ties go by id, so
+  the order never depends on how main listed them. `sortArtifacts` in `model.ts`. It orders the current folder's cards
+  and search results alike; folder tiles always come first, by name (`childrenOf`).
+- **Kind tab counts**: each tab shows how many artifacts it would show here: the project and search applied, in the
+  current folder (every folder while searching). `kindCounts` in `model.ts`. Folder tiles' counts follow the filters
+  as before.
+- **Remembered view** (`viewStore.ts`, localStorage `oide.artifacts.view`, like `previewSizeStore.ts`): `{ sort,
+  folderId }`. The folder is written once folders have loaded, whenever the folder shown changes. Coming back from the
+  rail or Ctrl+K (an Artifacts route naming no folder and no artifact, and not a Back or Forward step) replaces the
+  route with the remembered folder; one deleted since falls back to the root (the gone-folder rule above). A route
+  naming an artifact opens that artifact's folder instead, and that becomes the remembered one. Back to a root step
+  stays at the root.
+- **Telemetry**: none. The order is a view preference on this computer; no product question needs it yet.
+- **Tests**: `model.test.ts` › "sortArtifacts" (each order, tie by id, input order and the input left unchanged) and
+  "counts each kind tab"; `Artifacts.test.tsx` › "Sort and the folder shown last" (sorting with folders first and in
+  search results, remount from the rail and after a restart restoring folder and sort, Back to the root staying
+  there, a deleted remembered folder, a route naming an artifact, tab counts in a folder).
 
 ## Data flow
 
