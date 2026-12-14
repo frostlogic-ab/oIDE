@@ -6,10 +6,11 @@
  * agent), Open in claude.ai (or Figma), Rename, Delete, Agents using it and History (view, restore or compare
  * versions); one New artifact dialog (from a link, files, or blank). A link is retrieved by an agent
  * (ADR 0014): the card and the detail pane show it retrieving, or why it failed. Open shows the
- * editor for the kind (Viewer.tsx).
+ * editor for the kind (Viewer.tsx). Folders (ADR 0053): a breadcrumb, folder tiles before the cards and New folder
+ * (FolderTiles.tsx, folders.ts); the route's `folderId` is the folder shown, so Back and Forward step through them.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentSummary, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
+import type { AgentSummary, ArtifactFolders, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
@@ -32,6 +33,8 @@ import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from 
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
 import { DesignCardsSection } from './DesignCards';
+import { FolderBreadcrumb, FolderTile } from './FolderTiles';
+import { artifactsIn, childrenOf, countIn, folderLabel, pathOf } from './folders';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
 import { OnceTip } from '../../components/OnceTip';
 import {
@@ -55,21 +58,40 @@ import { PANELS } from '../../lib/panels';
 type Detail = CommandOutput<'artifacts.get'>;
 type OpenAs = { mode?: ViewerMode; compare?: { from: CompareSide; to: CompareSide } };
 
-/** List + uses log, refreshed on `artifacts.changed`. */
+const NO_FOLDERS: ArtifactFolders = { folders: [], placement: {} };
+
+/** List + uses log + folders (ADR 0053), refreshed on `artifacts.changed`. */
 function useLibrary() {
   const [list, setList] = useState<ArtifactMeta[] | null>(null);
   const [uses, setUses] = useState<Record<string, ArtifactUse[]>>({});
   const [error, setError] = useState<string | null>(null);
   /** True once a list came back from main. A failed first load leaves `list` empty but not `loaded`. */
   const [loaded, setLoaded] = useState(false);
+  const [folders, setFolders] = useState<ArtifactFolders>(NO_FOLDERS);
+  /** True once folders came back (or failed): a route's folder that is not among them is gone. */
+  const [foldersLoaded, setFoldersLoaded] = useState(false);
   /**
    * Loads overlap (an import's `created` then a rename's `renamed`), and `artifacts.list` reads files
    * for never-edited imports, so an older load can resolve last: only the latest one is applied.
    */
   const seq = useRef(0);
+  const folderSeq = useRef(0);
+
+  const loadFolders = useCallback(async () => {
+    const mine = ++folderSeq.current;
+    try {
+      const f = await invokeOr('artifacts.folders', {}, NO_FOLDERS);
+      if (mine === folderSeq.current) setFolders(f);
+    } catch {
+      // Folders are an extra: a failed read keeps the last ones, and the grid still lists every artifact.
+    } finally {
+      if (mine === folderSeq.current) setFoldersLoaded(true);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
+    void loadFolders();
     try {
       const l = await invokeOr('artifacts.list', {}, []);
       if (mine !== seq.current) return;
@@ -84,14 +106,15 @@ function useLibrary() {
       setList((prev) => prev ?? []);
       setError(ipcErrorMessage(err));
     }
-  }, []);
+  }, [loadFolders]);
 
   useEffect(() => {
     void load();
-    return oide.on('artifacts.changed', () => void load());
-  }, [load]);
+    // A folder change (create, rename, place…) touches no artifact: only the folders are read again.
+    return oide.on('artifacts.changed', (e) => void (e.change === 'folders' ? loadFolders() : load()));
+  }, [load, loadFolders]);
 
-  return { list, loaded, uses, error, reload: load };
+  return { list, loaded, uses, error, reload: load, folders, foldersLoaded, setFolders };
 }
 
 function useDetail(id: string | undefined) {
@@ -138,7 +161,7 @@ export default function ArtifactsScreen() {
   const agents = useAgents((s) => s.byId);
   // Artifact agents are not on the Wall: the card says when one works or needs you (ADR 0017, amendment 2026-12-07).
   const marks = useMemo(() => artifactAgentMarks(Object.values(agents)), [agents]);
-  const { list, loaded, uses, error: listError, reload: reloadList } = useLibrary();
+  const { list, loaded, uses, error: listError, reload: reloadList, folders: lib, foldersLoaded, setFolders } = useLibrary();
   const [kind, setKind] = useState<KindTab>('all');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<'new' | 'rename' | 'move' | 'delete' | null>(null);
@@ -148,17 +171,44 @@ export default function ArtifactsScreen() {
   const [dropped, setDropped] = useState<DroppedFiles | null>(null);
 
   const projectName = useCallback((id: string | undefined) => (id ? nameOf(projects, id) : 'Personal'), [projects]);
-  const visible = useMemo(() => filterArtifacts(list ?? [], { kind, project: scope, query }, projectName), [list, kind, scope, query, projectName]);
+  // Folders (ADR 0053). The route's folder, else (an artifact opened from elsewhere) the selected artifact's, else the
+  // root; a folder that is gone is the root.
+  const { folders, placement } = lib;
+  const routeFolder = route.screen === 'artifacts' ? route.params.folderId : undefined;
+  const wantedFolder = routeFolder ?? (routeId ? placement[routeId] : undefined);
+  const folderId = wantedFolder && folders.some((f) => f.id === wantedFolder) ? wantedFolder : undefined;
+  const searching = query.trim() !== '';
+  /** Every artifact that matches the kind, project and search, in any folder (what folder counts count). */
+  const matching = useMemo(() => filterArtifacts(list ?? [], { kind, project: scope, query }, projectName), [list, kind, scope, query, projectName]);
+  // A search looks through every folder; otherwise the grid is the current folder's artifacts, after its subfolders.
+  const visible = useMemo(() => (searching ? matching : artifactsIn(folderId, matching, placement, folders)), [searching, matching, folderId, placement, folders]);
+  const subfolders = useMemo(() => (searching ? [] : childrenOf(folders, folderId)), [searching, folders, folderId]);
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  /** The folder whose name is in inline rename (New folder). */
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  useEffect(() => {
+    setSelectedFolder(null);
+    setRenamingFolder(null);
+  }, [folderId]);
+  // A route to a folder deleted since (Back to it, another window): the root, without an error.
+  const routeFolderGone = Boolean(routeFolder) && foldersLoaded && !folders.some((f) => f.id === routeFolder);
+  useEffect(() => {
+    if (!routeFolderGone || route.screen !== 'artifacts') return;
+    const { folderId: _gone, ...rest } = route.params;
+    useRouter.getState().replace('artifacts', rest);
+  }, [routeFolderGone, route]);
   const selectedId = routeId && (list ?? []).some((a) => a.id === routeId) ? routeId : visible[0]?.id;
   const { detail, setDetail, reload } = useDetail(selectedId);
-  const select = (id: string) => useRouter.getState().replace('artifacts', { artifactId: id });
+  const select = (id: string) => useRouter.getState().replace('artifacts', artifactGrid(id, folderId).params);
+  /** Step into a folder (or up to one, or the root): a step in history, so Back comes back here. */
+  const goToFolder = (id: string | undefined) => navigate('artifacts', id ? { folderId: id } : {});
   // The Viewer is open while the route says so (`open`), so Back and Forward step through it: opening is a
-  // `navigate` (the grid is the step before), closing goes back to the grid (router.ts).
+  // `navigate` (the grid is the step before), closing goes back to the grid (router.ts). It keeps the folder.
   const routeOpen = route.screen === 'artifacts' && route.params.open === true && Boolean(routeId) && routeId === selectedId;
   const opened: false | OpenAs = routeOpen ? (openAs && openAs.id === selectedId ? openAs : {}) : false;
   const openViewer = (id: string, o?: OpenAs) => {
     setOpenAs(o ? { ...o, id } : null);
-    navigate('artifacts', { artifactId: id, open: true });
+    navigate('artifacts', { artifactId: id, open: true, ...(folderId ? { folderId } : {}) });
   };
   useEffect(() => {
     if (!routeOpen) setOpenAs(null);
@@ -208,8 +258,8 @@ export default function ArtifactsScreen() {
   // An open artifact that is gone (deleted since this step was in history): the grid, without an error.
   const routeOpenMissing = route.screen === 'artifacts' && route.params.open === true && loaded && Boolean(list) && !(list ?? []).some((a) => a.id === routeId);
   useEffect(() => {
-    if (routeOpenMissing) useRouter.getState().replace('artifacts', {});
-  }, [routeOpenMissing]);
+    if (routeOpenMissing) useRouter.getState().replace('artifacts', routeFolder ? { folderId: routeFolder } : {});
+  }, [routeOpenMissing, routeFolder]);
   const shown = detail?.meta.id === selectedId ? detail : null;
   // Remember which Viewer is open so leaving the screen mid-edit can bring it back. Derived from what is
   // actually rendered (not the route), so a selection change while open never records an artifact
@@ -270,11 +320,52 @@ export default function ArtifactsScreen() {
           useArtifactDrafts.getState().setDesign(shown.meta.id, null);
           toast(`Deleted ${shown.meta.title}`, 'success');
           const next = visible.find((a) => a.id !== shown.meta.id);
-          useRouter.getState().replace('artifacts', artifactGrid(next?.id).params);
+          useRouter.getState().replace('artifacts', artifactGrid(next?.id, folderId).params);
         }}
       />
     </>
   );
+
+  /** A new artifact made while inside a folder lands in it. */
+  const placeNew = (meta: ArtifactMeta) => {
+    if (!folderId) return;
+    const to = folderId;
+    setFolders((f) => ({ ...f, placement: { ...f.placement, [meta.id]: to } }));
+    oide.invoke('artifacts.place', { ids: [meta.id], folderId: to }).catch((err: unknown) => {
+      toast(`Couldn't put ${meta.title} in the folder: ${ipcErrorMessage(err)}`, 'error');
+      setFolders((f) => {
+        const { [meta.id]: _undo, ...placement } = f.placement;
+        return { ...f, placement };
+      });
+    });
+  };
+  /** New folder: "New folder" (main makes it "New folder 2", … when taken) in the current folder, in inline rename. */
+  const newFolder = async () => {
+    try {
+      const made = await oide.invoke('artifacts.folderCreate', { name: 'New folder', ...(folderId ? { parentId: folderId } : {}) });
+      setQuery('');
+      setFolders((f) => (f.folders.some((x) => x.id === made.id) ? f : { ...f, folders: [...f.folders, made] }));
+      setSelectedFolder(made.id);
+      setRenamingFolder(made.id);
+    } catch (err) {
+      toast(`Couldn't create the folder: ${ipcErrorMessage(err)}`, 'error');
+    }
+  };
+  const renameFolder = async (id: string, name: string): Promise<string | null> => {
+    const was = folders.find((f) => f.id === id);
+    if (was && was.name === name) {
+      setRenamingFolder(null);
+      return null;
+    }
+    try {
+      const next = await oide.invoke('artifacts.folderRename', { id, name });
+      setFolders((f) => ({ ...f, folders: f.folders.map((x) => (x.id === id ? next : x)) }));
+      setRenamingFolder(null);
+      return null;
+    } catch (err) {
+      return ipcErrorMessage(err);
+    }
+  };
 
   const created = (meta: ArtifactMeta) => {
     setDialog(null);
@@ -383,10 +474,14 @@ export default function ArtifactsScreen() {
               </option>
             ))}
           </select>
+          <Button size={32} icon="folder-plus" className="rounded-md px-3" onClick={() => void newFolder()}>
+            New folder
+          </Button>
           <Button size={32} variant="primary" className="rounded-md px-3.5" onClick={() => setDialog('new')}>
             + New artifact
           </Button>
         </div>
+        {(folderId || searching || folders.length > 0) && <FolderBreadcrumb path={pathOf(folders, folderId)} searching={searching} onGo={goToFolder} />}
 
         {list === null ? (
           <div className="flex-1 flex items-center justify-center">
@@ -406,51 +501,86 @@ export default function ArtifactsScreen() {
             }
             className="flex-1"
           />
-        ) : visible.length === 0 ? (
-          <EmptyState
-            icon="artifacts"
-            title={list.length ? 'No artifacts match' : 'No artifacts yet'}
-            description={list.length ? 'Try another type, project or search.' : 'Start a design, doc, whiteboard or kanban board from a claude.ai or Figma link, from files, or blank. Agents read and write them through oIDE.'}
-            className="flex-1"
-          />
+        ) : visible.length === 0 && subfolders.length === 0 ? (
+          folderId && !searching && artifactsIn(folderId, list, placement, folders).length === 0 ? (
+            <EmptyState icon="folder" title="This folder is empty." description="Drag artifacts here or create one." className="flex-1" />
+          ) : (
+            <EmptyState
+              icon="artifacts"
+              title={list.length ? 'No artifacts match' : 'No artifacts yet'}
+              description={list.length ? 'Try another type, project or search.' : 'Start a design, doc, whiteboard or kanban board from a claude.ai or Figma link, from files, or blank. Agents read and write them through oIDE.'}
+              className="flex-1"
+            />
+          )
         ) : (
-          <div id="artifact-grid" role="tabpanel" aria-label="Artifacts" className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
-            {visible.map((a) => {
-              const line = usageLine(uses[a.id], agents);
-              const sel = a.id === selectedId;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  aria-pressed={sel}
-                  onClick={() => select(a.id)}
-                  onDoubleClick={() => {
-                    select(a.id);
-                    openViewer(a.id);
-                  }}
-                  className={cn('flex flex-col p-0 rounded-xl border bg-card overflow-hidden text-left text-ink', sel ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
-                >
-                  <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />
-                  <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-semibold truncate" title={a.title}>{a.title}</span>
-                      {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
-                      {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
-                    </span>
-                    <span className="text-[12px] text-ink-3">
-                      {KIND_LABEL[a.kind]} · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
-                    </span>
-                    {retrievalLine(a) ? (
-                      <RetrievalCardLine meta={a} />
-                    ) : a.brokenImport ? (
-                      <BrokenImportBadge />
-                    ) : (
-                      <span className={cn('text-[11.5px]', line.live ? 'text-ok' : 'text-ink-3')}>{line.text}</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+          <div id="artifact-grid" role="tabpanel" aria-label="Artifacts" className="flex flex-col gap-3">
+            {subfolders.length > 0 && (
+              <div role="group" aria-label="Folders" className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+                {subfolders.map((f) => (
+                  <FolderTile
+                    key={f.id}
+                    folder={f}
+                    count={countIn(f.id, placement, matching, folders)}
+                    selected={selectedFolder === f.id}
+                    renaming={renamingFolder === f.id}
+                    onSelect={() => setSelectedFolder(f.id)}
+                    onOpen={() => goToFolder(f.id)}
+                    onRename={(name) => renameFolder(f.id, name)}
+                    onCancelRename={() => setRenamingFolder(null)}
+                  />
+                ))}
+              </div>
+            )}
+            {visible.length > 0 && (
+              <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+                {visible.map((a) => {
+                  const line = usageLine(uses[a.id], agents);
+                  const sel = a.id === selectedId;
+                  // A search result says which folder it is in.
+                  const where = searching ? folderLabel(folders, placement[a.id]) : '';
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      aria-pressed={sel}
+                      onClick={() => select(a.id)}
+                      onDoubleClick={() => {
+                        select(a.id);
+                        openViewer(a.id);
+                      }}
+                      className={cn('flex flex-col p-0 rounded-xl border bg-card overflow-hidden text-left text-ink', sel ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
+                    >
+                      <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />
+                      <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold truncate" title={a.title}>{a.title}</span>
+                          {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
+                          {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
+                        </span>
+                        <span className="text-[12px] text-ink-3">
+                          {KIND_LABEL[a.kind]} · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
+                          {where && (
+                            <>
+                              {' · '}
+                              <span className="text-ink-2" title={`In ${where}`}>
+                                {where}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                        {retrievalLine(a) ? (
+                          <RetrievalCardLine meta={a} />
+                        ) : a.brokenImport ? (
+                          <BrokenImportBadge />
+                        ) : (
+                          <span className={cn('text-[11.5px]', line.live ? 'text-ok' : 'text-ink-3')}>{line.text}</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -481,6 +611,7 @@ export default function ArtifactsScreen() {
         defaultProjectId={scope === 'all' ? undefined : scope}
         onCreated={(meta, agent) => {
           setDropped(null);
+          placeNew(meta);
           if (agent !== undefined) void startedWithAgent(meta, agent);
           else created(meta);
         }}
