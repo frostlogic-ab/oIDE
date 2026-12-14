@@ -157,6 +157,7 @@ describe('agents', () => {
     );
     o.command('agents.unarchive', { agentId: 'a1' }, summary({}));
     o.command('agents.unarchive', { agentId: 'a2' }, summary({ artifactId: 'art-1' }));
+    o.command('agents.unarchive', { agentId: 'a3' }, summary({ worktreeRecreated: { at: 1, branch: 'oide/secret-branch' } }));
     o.emitted(
       'agents.archived',
       summary({ archived: { at: 3, reason: 'archived-by-user', worktreeRemoved: false } }),
@@ -165,12 +166,13 @@ describe('agents', () => {
     o.command('agents.deletePermanently', { agentId: 'a1' }, { deleted: true });
     expect(events).toEqual([
       { name: 'agent_archived', props: { reason: 'completed' } },
-      { name: 'agent_unarchived', props: { artifact: false } },
-      { name: 'agent_unarchived', props: { artifact: true } },
+      { name: 'agent_unarchived', props: { artifact: false, worktree_recreated: false } },
+      { name: 'agent_unarchived', props: { artifact: true, worktree_recreated: false } },
+      { name: 'agent_unarchived', props: { artifact: false, worktree_recreated: true } },
       { name: 'agent_archived', props: { reason: 'archived-by-user' } },
       { name: 'agent_deleted', props: {} },
     ]);
-    expect(JSON.stringify(events)).not.toMatch(/ACME|Secret/);
+    expect(JSON.stringify(events)).not.toMatch(/ACME|Secret|secret-branch/);
   });
 
   it('agent_mode_changed: from and to modes only, right even when the summary changed before setMode returned', () => {

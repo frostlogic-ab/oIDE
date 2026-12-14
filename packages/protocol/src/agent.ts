@@ -1576,6 +1576,11 @@ export const AgentSummary = z.object({
   interrupted: AgentInterruption.optional(),
   /** Why Resume cannot work, e.g. the worktree was deleted. Resume is hidden while this is set. */
   resumeBlocked: z.string().optional(),
+  /**
+   * Unarchive made its worktree again from its kept branch (the folder had been cleaned up). Set until the project's
+   * setup has run there (it runs before the next turn, also after a restart); Focus shows a line while it is set.
+   */
+  worktreeRecreated: z.object({ at: z.number(), branch: z.string() }).optional(),
   /** The branch's pull request, when there is one (tile "View PR #12", Focus, Review). */
   pr: AgentPrInfo.optional(),
   /** It pushed its work to another branch's pull request (one that was open before it): see AgentPushedTo. */
