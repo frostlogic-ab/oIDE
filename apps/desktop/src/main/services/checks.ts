@@ -11,6 +11,7 @@ import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
 import type { RunPoint, WholeListWhy } from './checks-carry.js';
+import { RELATED_MAX_COMMAND, relatedCommand, relatedScope, type RelatedSides } from './checks-related.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, tailBytes } from './check-run.js';
 import { defaultInstall, type DefaultInstall } from './default-setup.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
@@ -72,6 +73,11 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   prepares a check changed since (`carryOf`, checks-carry.ts: setup, checks.json and lockfiles; no merge commit; the
  *   same history). The others keep their pass as `carried` rows (their output files stay). It runs alone (`alone:
  *   'fix-round'`), never in a gate batch, and never as a kept whole-list answer. Without `carry` (tests) it never carries.
+ * - Related tests only (wiki verification.md › Local landing, checks-related.ts): a gate run on a recheck after main was
+ *   merged in cleanly (`related`, the files either side changed) runs each check with `relatedFiles` as its
+ *   `relatedFiles.command` with those files, the other checks whole. It runs alone (`alone: 'related'`), never in a gate
+ *   batch, and is never a whole-list answer (CheckedTrees). Too many files, a lockfile, the setup, the checks list or a
+ *   test or build config changed on either side: every check runs whole.
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -117,6 +123,7 @@ export interface ChecksServiceOptions {
     file_reruns: ReturnType<typeof countBucket>;
     carried?: ReturnType<typeof countBucket>;
     fast_first?: 'ended' | 'passed';
+    related?: ReturnType<typeof countBucket>;
   }) => void;
   /** Queued runs wait because the project's list changed and is not accepted: once per project and list. */
   onAcceptNeeded?: (projectId: string, agentId: string) => void;
@@ -345,6 +352,8 @@ interface Entry {
    * when the list changes before the run starts (the whole list runs then).
    */
   carry?: { hash: string; rows: Map<string, ChecksRunCheck> };
+  /** A recheck after main was merged in cleanly: checks with `relatedFiles` run only the tests related to these files. */
+  related?: { files: string[] };
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -667,8 +676,10 @@ export class ChecksService {
    * `rerunFailed`: the verification gate's runs (when Settings › Agents allows it) run a failed check once more.
    * `onlyFailed`: a fix round after the gate sent check failures back in round `round` (wiki verification.md › Fix
    * rounds): run only the checks that did not pass in the agent's last gate run, when that is safe (`carryOf`).
+   * `related`: a recheck after main was merged in cleanly, with the files either side changed: checks with `relatedFiles`
+   * run only the related tests, when that is safe (checks-related.ts). Never with `onlyFailed`.
    */
-  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean; onlyFailed?: { round: number } } = {}): Promise<void> {
+  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean; onlyFailed?: { round: number }; related?: RelatedSides } = {}): Promise<void> {
     const gate = trigger === 'submit' && opts.rerunFailed !== undefined;
     // A cancelled run that has not ended yet (the gate batch it was in stops first, which takes git work): the new run
     // waits for it instead of being refused, so a quick submit after a person's message is checked, not `checks-missing`.
@@ -698,10 +709,12 @@ export class ChecksService {
     this.preparing.add(agentId);
     let plan: Plan;
     let carry: Entry['carry'];
+    let related: Entry['related'];
     try {
       plan = await this.prepare(agentId);
       if (!plan.list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
       if (opts.onlyFailed) carry = await this.carryOf(agentId, plan, prev, opts.onlyFailed.round);
+      else if (gate && opts.related) related = this.relatedOf(agentId, plan, opts.related);
     } finally {
       this.preparing.delete(agentId);
     }
@@ -719,8 +732,10 @@ export class ChecksService {
       queuedAt: this.now(),
       gate,
       // A fix round checks only some of the list: never stacked into a whole-list gate batch.
-      ...(failedBatch ? { alone: 'failed' } : carry ? { alone: 'fix-round' } : {}),
+      // So is a run of the related tests only.
+      ...(failedBatch ? { alone: 'failed' } : carry ? { alone: 'fix-round' } : related ? { alone: 'related' } : {}),
       ...(carry ? { carry } : {}),
+      ...(related ? { related } : {}),
       done,
       resolveDone,
     };
@@ -754,7 +769,7 @@ export class ChecksService {
     for (const c of plan.checks) {
       const r = before.get(c.id);
       // Only a pass on the first try: a flaky check (failed, then passed) runs again.
-      if (r?.status !== 'passed' || r.firstTry || r.rerunFiles) continue;
+      if (r?.status !== 'passed' || r.firstTry || r.rerunFiles || r.related) continue;
       rows.set(c.id, { id: c.id, name: c.name, status: 'passed', ...(r.durationMs !== undefined ? { durationMs: r.durationMs } : {}), carried: r.carried ?? { round: Math.min(99, Math.max(1, round)), at } });
     }
     if (!rows.size || rows.size >= plan.checks.length) return why('nothing-to-carry');
@@ -763,6 +778,20 @@ export class ChecksService {
     const changed = await carry.wholeListWhy(plan.cwd, { tree: prev.fingerprint, head }, now).catch((): WholeListWhy => 'unknown');
     if (changed) return why(changed);
     return { hash: plan.list.hash, rows };
+  }
+
+  /**
+   * A recheck after main was merged in cleanly: the files the checks with `relatedFiles` run their related tests for, or
+   * undefined (every check runs whole) when no check declares it or that is not safe (checks-related.ts).
+   */
+  private relatedOf(agentId: string, plan: Plan, sides: RelatedSides): Entry['related'] {
+    if (!plan.checks.some((c) => c.relatedFiles)) return undefined;
+    const scope = relatedScope(sides, (f) => existsSync(join(plan.cwd, f)));
+    if ('whole' in scope) {
+      this.o.log?.debug('main merged in: every check runs whole', agentId, scope.whole);
+      return undefined;
+    }
+    return { files: scope.files };
   }
 
   /**
@@ -1405,10 +1434,12 @@ export class ChecksService {
       const c = plan.checks[i]!;
       if (ctrl.signal.aborted) break;
       if (carried?.has(c.id)) continue;
-      this.setCheck(e, i, { status: 'running' });
-      const r = await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
-      await this.writeOutput(agentId, c.id, r);
-      this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}) });
+      const rel = this.relatedLine(e, c);
+      const relRow = rel ? { related: { files: rel.files, why: 'merged-in' as const } } : {};
+      this.setCheck(e, i, { status: 'running', ...relRow });
+      const r = await runCheckCommand(this.runCommand, plan.cwd, rel?.command ?? c.command, c.timeoutSec, ctrl.signal);
+      await this.writeOutput(agentId, c.id, rel ? { output: rel.note + r.output, truncated: r.truncated } : r);
+      this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), ...relRow });
       if (c.rerunFiles && reports.has(i) && r.status === 'failed') {
         const list = await filesToRerun(plan.cwd, c.rerunFiles.report);
         if (list) files.set(i, list);
@@ -1430,6 +1461,15 @@ export class ChecksService {
     }
     e.fastRunning = false;
     this.finish(e, ctrl.signal.aborted);
+  }
+
+  /** Check `c` of run `e` runs only its related tests: the command line, how many files, and the line its output starts with. */
+  private relatedLine(e: Entry, c: ProjectCheck): { command: string; files: number; note: string } | undefined {
+    if (!e.related || !c.relatedFiles) return undefined;
+    const command = relatedCommand(c.relatedFiles.command, e.related.files);
+    if (command.length > RELATED_MAX_COMMAND) return undefined;
+    const n = e.related.files.length;
+    return { command, files: n, note: `[oIDE] Main was merged in cleanly since this work was Verified: only the tests related to the ${n} file${n === 1 ? '' : 's'} either side changed run (relatedFiles).\n` };
   }
 
   /**
@@ -1501,7 +1541,7 @@ export class ChecksService {
     const ids = new Set(plan.list.checks.map((c) => c.id));
     let changed = false;
     for (const c of e.run.checks) {
-      if (c.status !== 'passed' || c.durationMs === undefined || c.carried || !ids.has(c.id)) continue;
+      if (c.status !== 'passed' || c.durationMs === undefined || c.carried || c.related || !ids.has(c.id)) continue;
       typical = { ...typical, [c.id]: addSample(samplesOf(c.id), c.durationMs) };
       changed = true;
     }
@@ -1535,10 +1575,12 @@ export class ChecksService {
       await rename(this.outputFile(agentId, c.id), this.outputFile(agentId, c.id, 'first')).catch(() => undefined);
       await rename(this.truncatedMarker(agentId, c.id), this.truncatedMarker(agentId, c.id, 'first')).catch(() => undefined);
       const list = c.rerunFiles ? files.get(i) : undefined;
-      const byFiles = list ? { rerunFiles: list } : {};
+      // A related run without failing files from a report runs its related tests again, not the whole check.
+      const rel = prev.related && !list ? this.relatedLine(e, c) : undefined;
+      const byFiles = { ...(list ? { rerunFiles: list } : {}), ...(prev.related ? { related: prev.related } : {}) };
       this.replaceCheck(e, i, { id: prev.id, name: prev.name, status: 'running', firstTry, ...byFiles });
-      const r = c.rerunFiles && list ? await runCheckFiles(this.runCommand, plan.cwd, c, c.rerunFiles.command, list, ctrl.signal) : await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
-      await this.writeOutput(agentId, c.id, r);
+      const r = c.rerunFiles && list ? await runCheckFiles(this.runCommand, plan.cwd, c, c.rerunFiles.command, list, ctrl.signal) : await runCheckCommand(this.runCommand, plan.cwd, rel?.command ?? c.command, c.timeoutSec, ctrl.signal);
+      await this.writeOutput(agentId, c.id, rel ? { output: rel.note + r.output, truncated: r.truncated } : r);
       const status = r.status === 'passed' ? 'flaky' : r.status;
       this.replaceCheck(e, i, { id: prev.id, name: prev.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), firstTry, ...byFiles });
     }
@@ -1549,7 +1591,7 @@ export class ChecksService {
       for (const [i, t] of firstTries) {
         const c = e.run.checks[i]!;
         if (c.status !== 'flaky') continue;
-        this.replaceCheck(e, i, { id: c.id, name: c.name, status: t.status, ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}), ...(t.durationMs !== undefined ? { durationMs: t.durationMs } : {}), firstTry: t, ...(c.rerunFiles ? { rerunFiles: c.rerunFiles } : {}) });
+        this.replaceCheck(e, i, { id: c.id, name: c.name, status: t.status, ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}), ...(t.durationMs !== undefined ? { durationMs: t.durationMs } : {}), firstTry: t, ...(c.rerunFiles ? { rerunFiles: c.rerunFiles } : {}), ...(c.related ? { related: c.related } : {}) });
       }
     }
     return after;
@@ -1608,6 +1650,7 @@ export class ChecksService {
     const flaky = cancelled ? 0 : checks.filter((c) => c.status === 'flaky').length;
     const fileReruns = checks.filter((c) => c.rerunFiles).length;
     const carriedCount = checks.filter((c) => c.carried).length;
+    const relatedCount = checks.filter((c) => c.related).length;
     try {
       this.o.track?.({
         trigger: e.run.trigger,
@@ -1618,6 +1661,8 @@ export class ChecksService {
         file_reruns: countBucket(fileReruns),
         // Only on a fix round that carried checks (unset: every check ran).
         ...(carriedCount ? { carried: countBucket(carriedCount) } : {}),
+        // Only on a recheck that ran some checks on their related tests (unset: every check ran whole).
+        ...(relatedCount ? { related: countBucket(relatedCount) } : {}),
         ...(e.run.fastOnly ? { fast_first: 'ended' as const } : e.fastPassed ? { fast_first: 'passed' as const } : {}),
       });
     } catch {}

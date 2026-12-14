@@ -7,9 +7,20 @@ import type { Services } from '../services/index.js';
 
 const OK = { ok: true as const };
 
-/** The commands as a confirmation shows them: one per line, escaped, long ones shortened. */
-function commandList(checks: readonly ProjectCheck[]): string {
-  return checks.map((c) => `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`).join('\n');
+/**
+ * The commands as a confirmation shows them: one per line, escaped, long ones shortened. Every command that may run is
+ * shown: a check's own, and the ones the gate runs instead of it (`rerunFiles`, `relatedFiles`) on their own lines.
+ */
+export function commandList(checks: readonly ProjectCheck[]): string {
+  return checks
+    .map((c) =>
+      [
+        `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`,
+        ...(c.rerunFiles ? [`   failing files again: ${safeDialogText(c.rerunFiles.command, { max: 300 })}`] : []),
+        ...(c.relatedFiles ? [`   related tests only: ${safeDialogText(c.relatedFiles.command, { max: 300 })}`] : []),
+      ].join('\n'),
+    )
+    .join('\n');
 }
 
 /**

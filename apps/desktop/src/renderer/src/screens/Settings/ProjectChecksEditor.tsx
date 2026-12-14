@@ -20,11 +20,13 @@ interface Draft {
   timeout: string;
   /** Kept as on disk: the editor has no field for it (wiki verification.md). */
   rerunFiles?: ProjectCheck['rerunFiles'];
+  /** Kept as on disk too (related tests only after main was merged in, wiki verification.md › Local landing). */
+  relatedFiles?: ProjectCheck['relatedFiles'];
 }
 
 const L = PROJECT_CHECK_LIMITS;
 let nextKey = 1;
-const toDraft = (c: ProjectCheck): Draft => ({ key: nextKey++, id: c.id, name: c.name, command: c.command, timeout: String(c.timeoutSec), ...(c.rerunFiles ? { rerunFiles: c.rerunFiles } : {}) });
+const toDraft = (c: ProjectCheck): Draft => ({ key: nextKey++, id: c.id, name: c.name, command: c.command, timeout: String(c.timeoutSec), ...(c.rerunFiles ? { rerunFiles: c.rerunFiles } : {}), ...(c.relatedFiles ? { relatedFiles: c.relatedFiles } : {}) });
 
 /** Why a row cannot be saved, per field (undefined when fine). */
 function rowErrors(d: Draft): { name?: string; command?: string; timeout?: string } {
@@ -45,7 +47,7 @@ function toChecks(drafts: Draft[]): ProjectCheck[] {
       id = checkIdFromName(d.name, taken);
       taken.add(id);
     }
-    return { id, name: d.name.trim(), command: d.command, timeoutSec: Number(d.timeout), ...(d.rerunFiles ? { rerunFiles: d.rerunFiles } : {}) };
+    return { id, name: d.name.trim(), command: d.command, timeoutSec: Number(d.timeout), ...(d.rerunFiles ? { rerunFiles: d.rerunFiles } : {}), ...(d.relatedFiles ? { relatedFiles: d.relatedFiles } : {}) };
   });
 }
 

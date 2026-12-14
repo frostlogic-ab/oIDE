@@ -217,6 +217,27 @@ describe('Review › Checks oIDE ran', () => {
     expect(rows[1]!.textContent).not.toContain('not run again');
   });
 
+  it('says a check that ran only its related tests after main was merged in how many files it ran them for', async () => {
+    await setupMockApp();
+    panel(
+      agentWith({
+        checksRun: {
+          state: 'done',
+          trigger: 'submit',
+          startedAt: 1,
+          finishedAt: 2,
+          checks: [
+            { id: 'lint', name: 'Lint', status: 'passed', durationMs: 4_000 },
+            { id: 'test', name: 'Test', status: 'passed', exitCode: 0, durationMs: 23_400, related: { files: 14, why: 'merged-in' } },
+          ],
+        },
+      }),
+    );
+    const rows = within(await screen.findByRole('list', { name: 'Checks oIDE ran' })).getAllByRole('listitem');
+    expect(rows[1]!.textContent).toContain('14 related files (main merged in) · 23.4 s');
+    expect(rows[0]!.textContent).not.toContain('related');
+  });
+
   it('shows which failing files the gate ran again on their own', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(

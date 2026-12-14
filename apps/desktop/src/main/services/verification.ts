@@ -173,6 +173,11 @@ interface Gate {
   auto?: Exclude<GateTrigger, 'submit'>;
   /** Only main was merged in cleanly: passing checks keep the reviewer's earlier pass. */
   keepReview?: boolean;
+  /**
+   * Only main was merged in cleanly since the work was Verified: the files each side changed. The first pass's checks with
+   * `relatedFiles` run only the related tests (wiki verification.md › Local landing); never after a send-back.
+   */
+  related?: { branch: string[]; base: string[] };
   /** Started again on its own from `base-failing` (its submit never reached a person). */
   afterBase?: boolean;
   /** The last check-failure send-back: the worktree it was on and what failed (a no-change answer). */
@@ -269,7 +274,7 @@ export interface VerificationOptions {
      * `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). `onlyFailed`: a
      * fix round after a check-failure send-back in round `round`: run only the checks that failed, when that is safe.
      */
-    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean; onlyFailed?: { round: number } }): Promise<void>;
+    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean; onlyFailed?: { round: number }; related?: { branch: string[]; base: string[] } }): Promise<void>;
     idle(agentId: string): Promise<void>;
     cancel(agentId: string): boolean;
     output(agentId: string, checkId: string): Promise<{ text: string }>;
@@ -332,6 +337,11 @@ export interface VerificationOptions {
    * own diff against the merge base unchanged (`onlyBaseMergedIn`). False when it cannot tell.
    */
   mergedMainOnly?(agentId: string, from: string, now: string): Promise<boolean>;
+  /**
+   * When `mergedMainOnly` holds: the files the branch changed against the merge base, and those main changed since the
+   * merge base the work was Verified on (`baseMergedInFiles`). Undefined otherwise, or when git cannot tell.
+   */
+  mergedMainFiles?(agentId: string, from: string, now: string): Promise<{ branch: string[]; base: string[] } | undefined>;
   /**
    * The only change since the work was Verified on `from` is main merged in, conflicts resolved or not,
    * with the branch's own changes the same (`mergedInOnly`): what was merged. Undefined otherwise.
@@ -909,6 +919,9 @@ export class VerificationService {
     if (!now || now === v.fingerprint || (this.reverified.get(agentId) ?? []).includes(now)) return;
     const s = this.settings;
     const keepReview = v.state === 'verified' && v.reviewer === 'pass' && s.reviewer && s.checks && this.o.mergedMainOnly ? await this.o.mergedMainOnly(agentId, v.fingerprint, now).catch(() => false) : false;
+    // Only main merged in cleanly: the checks with `relatedFiles` run only the tests related to what either side changed.
+    // Never for a fixer of a failing main (its failing check must pass whole).
+    const related = v.state === 'verified' && s.checks && this.o.mergedMainFiles && !this.o.fixesMain?.(agentId) ? await this.o.mergedMainFiles(agentId, v.fingerprint, now).catch(() => undefined) : undefined;
     // Still the same idle agent, in the same state, after the awaits.
     const cur = this.o.agents.get(agentId);
     const cv = cur?.verification;
@@ -929,6 +942,7 @@ export class VerificationService {
       reviewer: 'off',
       auto: 'changed',
       ...(keepReview ? { keepReview, keptReviewer: keptReviewer(v) } : {}),
+      ...(related ? { related } : {}),
       ...(afterBase ? { afterBase } : {}),
       ...(afterMissing ? { afterMissing } : {}),
       // Merge-only detection compares with the Verified worktree; work left `base-failing` was never Verified.
@@ -1226,8 +1240,12 @@ export class VerificationService {
       // send-back, a main fixer, or the setting off runs the whole list; ChecksService also does when the list, the setup
       // or a lockfile changed, or main was merged in, since the failed run.
       const onlyFailed = sentBackChecks && v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id) ? { onlyFailed: { round: g.round } } : {};
+      // A recheck after main was merged in cleanly (Local landing): its first pass runs the related tests only. Never a
+      // fix round, a submit, or once something was sent back.
+      if (sentBackChecks || g.sentBack || g.round > 0 || this.o.fixesMain?.(id)) delete g.related;
+      const related = g.related && !sentBackChecks ? { related: g.related } : {};
       try {
-        await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed });
+        await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed, ...related });
         if (token === g.token) this.startEarly(g);
         await this.o.checks.idle(id);
       } catch (err) {

@@ -37,6 +37,9 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   (`packages/store/src/oide-files.ts`); JSON Schema `packages/protocol/schemas/oide-checks.schema.json`.
 - At most 20 checks. `id`: letters, digits, `-`, `_`, unique. `command`: one line, 1 to 2000
   characters. `timeoutSec`: default 900, at most 3600.
+- `relatedFiles` (optional, `ProjectCheckRelatedFiles`): `command`, one line with a `{files}` placeholder, run instead
+  of the whole check on [the landing recheck](#the-landing-recheck-related-tests-only-relatedfiles) with the files
+  either side changed, space-separated (`"pnpm vitest related --run --passWithNoTests {files}"`).
 - `rerunFiles` (optional, `ProjectCheckRerunFiles`): how the gate's flaky rerun runs only the failing
   test files instead of the whole check ([below](#rerun-only-the-failing-test-files-rerunfiles)).
   `command`: one line with a `{files}` placeholder. `report`: the Vitest JSON or JUnit XML file the
@@ -70,7 +73,8 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   a repository counts as unreadable, never as "no file"). The [gate](#the-verification-gate) never skips
   declared checks: when none ran the result is `checks-missing`, never Verified.
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
-  of `id`, `name`, `command`, `timeoutSec`, and `rerunFiles.command` and `.report` when set, in order) per project in its database (`ui_state` key
+  of `id`, `name`, `command`, `timeoutSec`, `rerunFiles.command` and `.report` when set, and `relatedFiles.command` when set, in order; the
+  accept dialog lists all three commands) per project in its database (`ui_state` key
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
   changed file (a pull, a merged PR) shows "This project's checks changed" in Review and Settings,
   with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
@@ -98,6 +102,8 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
 - Test declares `rerunFiles`: `pnpm vitest run --maxWorkers=1 {files}` with the report
   `test-results/oide-check-test.json` (git-ignored). A flake under load then costs seconds (the failing
   files alone) instead of another six-minute suite.
+- Test declares `relatedFiles`: `pnpm vitest related --run --passWithNoTests {files}`, so the landing recheck after main
+  merged in cleanly costs the tests that import what changed, not the whole suite.
 - `test/oide-own-checks.test.ts` keeps both files valid and in step with the root `package.json`
   scripts: a bad file reads as "no checks" and would quietly turn the gate off.
 - **Accept once per machine.** The list runs only after a person accepts it: Review (or Settings ›
@@ -1787,7 +1793,8 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      main brought only what the branch already had (the same edit on both sides), the merge commit leaves the
      worktree's tree, so its fingerprint, as it was: the verified tree is the merged tree, there is no recheck,
      and it goes straight to step 4 (before, the gate published nothing new and the queue warned it "could not
-     check" the work again);
+     check" the work again). On that recheck a check that declares `relatedFiles` (Test) runs only the tests related
+     to the files either side changed, the others whole ([below](#the-landing-recheck-related-tests-only-relatedfiles));
   4. Verified again on the merged tree: `GitService.landCommit`, described next.
 - **Landing does not go through the project folder** (ADR 0038 amendment 2026-12-10). The merge commit is built
   with git, with no checkout: under the agent's `serialPush`, leftovers are committed (`commitPending`), the branch
@@ -1977,3 +1984,36 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   gate verifies it and the queue merges it with no click), `git.test.ts` (`mergeMainIntoBranch` sets `baseConflict`
   on a real conflict with the worktree unchanged; an add/add conflict kept both sets none), `settings.test.ts`,
   `StatusBar.test.tsx`, `stores/ui.test.tsx`, `ProjectLanding.test.tsx`.
+
+### The landing recheck: related tests only (`relatedFiles`)
+
+Why: the recheck after local landing merges main into Verified work ran the whole list, and Test costs about seven
+minutes each time. Of the eight check-failure send-backs that followed a Verified with no new submit (oIDE's own
+database, to 2026-12-14), five were a stale `node_modules`, one a flaky test, and two real merge breaks: a missing
+property (Typecheck) and a test label main renamed (Test). A typecheck catches most real breaks; Test only needs the
+tests that touch code either side changed.
+
+- **When.** The gate's `recheck` of Verified work whose only change since is main merged in cleanly (the same rule
+  that keeps the reviewer's pass, `onlyBaseMergedIn`): `mergedMainFiles` (core, `baseMergedInFiles` in
+  `packages/git/src/base-merge.ts`) gives the files the branch changed against the merge base and the files main
+  changed since the merge base the work was Verified on. Only the gate's first pass: never a submit, a fix round, a
+  pass after anything was sent back, or a fixer of a failing main (its failing check must pass whole).
+- **What runs.** Every check without `relatedFiles` runs whole (Typecheck, Lint, Build: cached, seconds). A check with
+  it runs `relatedFiles.command` once, `{files}` replaced by the union of both sides (sorted, files that no longer exist
+  dropped). Both directions are covered: a branch test importing something main changed, and a main test importing
+  something the branch changed. Its output starts with an `[oIDE]` line saying so. A failure there gets the usual flaky
+  rerun: its failing files when the report names them, else the related tests again.
+- **The whole check instead** (`apps/desktop/src/main/services/checks-related.ts`, `relatedScope`): more than 200 files
+  or a command line over 7000 characters (cmd.exe), a lockfile, `.oide/setup` or `.oide/checks.json` on either side
+  (`touchesSetup`), a test or build config on either side (`package.json`, `tsconfig*.json`, `vitest.config.*`,
+  `vitest.workspace.*`, `vite.config.*`, any folder), a path oIDE would not put into a shell line, or no file left.
+- **Shown.** The row carries `related: { files, why: 'merged-in' }`; Review says "Test · 14 related files (main merged
+  in) · 1m 2s" and the card's gate line "Verified · checks 4/4 · Test: 14 related files (main merged in)".
+- **Never a whole-list answer.** The run goes alone (`alone: 'related'`, never in a gate batch); `wholePass` is false
+  for a related row, so the tree is not kept in `CheckedTrees`; a related row is not carried by a later fix round and
+  is not a sample of the check's typical time. Landing still lands on this gate's Verified; the landing batch, when one
+  runs, checks the whole list on its stacked tree.
+- **Telemetry.** `checks_run.related`: count bucket of checks that ran their related tests only.
+- **Tests.** `checks-related.test.ts` (real git, the real ChecksService and gate: Typecheck, Lint and Build whole, Test
+  through `relatedFiles` with the union; a lockfile on main, a fixer of main, or an edit of its own runs Test whole),
+  `base-merge.test.ts` (`baseMergedInFiles`), `handlers/checks.test.ts` (the accept dialog lists every command).
