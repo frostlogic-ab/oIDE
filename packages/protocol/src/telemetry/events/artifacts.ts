@@ -207,6 +207,11 @@ export const ARTIFACT_EVENTS = {
     question: 'How do people file artifacts into folders (dropped on a folder or through a menu), how many at once, and how often do they take them back out to the root?',
     props: z.object({ count: CountBucket, via: ArtifactFiledVia, to: z.enum(['folder', 'root']) }),
   }),
+  artifact_folder_moved: def({
+    from: 'main',
+    question: 'Do people reorganise their artifact folders after making them (a folder dragged into another, or back to the top), and how often?',
+    props: z.object({ via: ArtifactFiledVia, to: z.enum(['folder', 'root']) }),
+  }),
   agent_artifact_filed: def({
     from: 'main',
     question:

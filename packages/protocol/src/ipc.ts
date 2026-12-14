@@ -95,7 +95,9 @@ export const PendingCleanupInfo = z.object({
   addedAt: z.number(),
   attempts: z.number().int(),
   nextAttemptAt: z.number().optional(),
-  lastError: z.enum(['locked', 'denied']).optional(),
+  lastError: z.enum(['locked', 'denied', 'other']).optional(),
+  /** oIDE stopped trying on its own; Retry now still tries it. */
+  gaveUp: z.boolean().optional(),
   /** Friendly names of the programs last seen holding it. */
   holders: z.array(z.string()).default([]),
 });
@@ -906,8 +908,11 @@ export const Commands = {
   'artifacts.folderCreate': cmd(z.object({ name: ArtifactFolderName, parentId: Id.optional() }).strict(), ArtifactFolder),
   /** Rename a folder; a name taken among its siblings (without case) is refused with `conflict`. */
   'artifacts.folderRename': cmd(z.object({ id: Id, name: ArtifactFolderName }).strict(), ArtifactFolder),
-  /** Move a folder into `parentId` (`null`: the top). Refused for a cycle, past 8 deep, or onto a taken name. */
-  'artifacts.folderMove': cmd(z.object({ id: Id, parentId: Id.nullable() }).strict(), ArtifactFolder),
+  /**
+   * Move a folder into `parentId` (`null`: the top). Refused for a cycle, past 8 deep, or onto a taken name.
+   * `via`: how, for telemetry only (`artifact_folder_moved`).
+   */
+  'artifacts.folderMove': cmd(z.object({ id: Id, parentId: Id.nullable(), via: ArtifactFiledVia.optional() }).strict(), ArtifactFolder),
   /** Delete a folder. Never its artifacts: they and its subfolders move to its parent, in one transaction. */
   'artifacts.folderDelete': cmd(z.object({ id: Id }).strict(), z.object({ ok: z.literal(true), artifacts: z.number().int().nonnegative(), folders: z.number().int().nonnegative() })),
   /**

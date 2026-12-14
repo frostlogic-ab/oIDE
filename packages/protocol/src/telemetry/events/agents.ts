@@ -117,8 +117,9 @@ export const AGENT_EVENTS = {
   }),
   agent_unarchived: def({
     from: 'main',
-    question: "Do people bring archived agents back to the Wall, and do they continue an artifact's earlier conversation from its Agent panel's History (`artifact`)?",
-    props: z.object({ artifact: z.boolean() }),
+    question:
+      "Do people bring archived agents back to the Wall, do they continue an artifact's earlier conversation from its Agent panel's History (`artifact`), and how often does Unarchive recreate a cleaned-up worktree from its kept branch (`worktree_recreated`)?",
+    props: z.object({ artifact: z.boolean(), worktree_recreated: z.boolean() }),
   }),
   agent_deleted: def({
     from: 'main',
