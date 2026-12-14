@@ -143,9 +143,13 @@ export function readImagePath(call: Pick<ToolCall, 'name' | 'input' | 'result'>)
   return path && IMAGE_FILE.test(path) ? path : undefined;
 }
 
-/** Canvas-style label for a tool call: "Read src/x.ts", "Bash npm test", "Edit …". */
-export function toolLabel(name: string, input: unknown): string {
+/**
+ * Canvas-style label for a tool call: "Read src/x.ts", "Bash npm test", "Edit …". Clipped to `max`
+ * characters on one line; `toolLabel(name, input, Infinity)` is the whole label (the line's tooltip).
+ */
+export function toolLabel(name: string, input: unknown, max = 120): string {
   const path = toolPath(input);
+  const cut = (s: string): string => clip(s, max);
   switch (name) {
     case 'Read':
       return `Read ${path ?? 'file'}`;
@@ -157,15 +161,15 @@ export function toolLabel(name: string, input: unknown): string {
       return `Write ${path ?? 'file'}`;
     case 'Bash':
     case 'PowerShell':
-      return clip(`${name} ${str(input, 'command', 'description') ?? ''}`);
+      return cut(`${name} ${str(input, 'command', 'description') ?? ''}`);
     case 'Grep':
-      return clip(`Grep ${str(input, 'pattern') ?? ''}${str(input, 'path') ? ` in ${str(input, 'path')}` : ''}`);
+      return cut(`Grep ${str(input, 'pattern') ?? ''}${str(input, 'path') ? ` in ${str(input, 'path')}` : ''}`);
     case 'Glob':
-      return clip(`Glob ${str(input, 'pattern') ?? ''}`);
+      return cut(`Glob ${str(input, 'pattern') ?? ''}`);
     case 'WebFetch':
-      return clip(`Fetch ${str(input, 'url') ?? ''}`);
+      return cut(`Fetch ${str(input, 'url') ?? ''}`);
     case 'WebSearch':
-      return clip(`Search the web for ${str(input, 'query') ?? ''}`);
+      return cut(`Search the web for ${str(input, 'query') ?? ''}`);
     case 'TodoWrite':
       return 'Update plan';
     case 'ExitPlanMode':
@@ -174,27 +178,27 @@ export function toolLabel(name: string, input: unknown): string {
       return 'Load tools';
     case 'Task':
     case 'Agent':
-      return clip(`Delegate ${str(input, 'description', 'subagent_type') ?? 'a task'}`);
+      return cut(`Delegate ${str(input, 'description', 'subagent_type') ?? 'a task'}`);
     case 'mcp__oide__submit_for_review':
     case 'mcp_oide_submit_for_review':
       return 'Submit for review';
     case 'mcp__oide__set_title':
     case 'mcp_oide_set_title':
-      return clip(`Set title: ${str(input, 'title') ?? ''}`);
+      return cut(`Set title: ${str(input, 'title') ?? ''}`);
     case 'mcp__oide__capture_page':
     case 'mcp_oide_capture_page':
-      return clip(`Capture ${str(input, 'url') ?? 'a local page'}`);
+      return cut(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp__oide__video_export_finish':
     case 'mcp_oide_video_export_finish':
       return 'Deliver a take';
     case 'mcp__oide__artifact_capture':
     case 'mcp_oide_artifact_capture': {
       const width = input && typeof input === 'object' ? (input as Record<string, unknown>).width : undefined;
-      return clip(`Capture the design${str(input, 'page') ? `: ${str(input, 'page')}` : ''}${typeof width === 'number' ? ` at ${width}px` : ''}`);
+      return cut(`Capture the design${str(input, 'page') ? `: ${str(input, 'page')}` : ''}${typeof width === 'number' ? ` at ${width}px` : ''}`);
     }
     // Antigravity's own tools (agy 1.5.20, ADR 0030).
     case 'run_command':
-      return clip(`Run ${str(input, 'CommandLine', 'toolSummary') ?? ''}`);
+      return cut(`Run ${str(input, 'CommandLine', 'toolSummary') ?? ''}`);
     case 'read_file':
       return `Read ${path ?? 'file'}`;
     case 'edit_file':
@@ -204,13 +208,13 @@ export function toolLabel(name: string, input: unknown): string {
     case 'update_steps':
       return 'Update plan';
     case 'invoke_subagent':
-      return clip(`Delegate ${str(input, 'Role', 'TypeName') ?? 'a task'}`);
+      return cut(`Delegate ${str(input, 'Role', 'TypeName') ?? 'a task'}`);
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(name);
-      if (m) return clip(`${m[1]}: ${m[2]!.replace(/_/g, ' ')}`);
+      if (m) return cut(`${m[1]}: ${m[2]!.replace(/_/g, ' ')}`);
       // agy names MCP tools mcp_<server>_<tool>; its own tools carry a short `toolSummary`.
-      if (name.startsWith('mcp_')) return clip(`MCP: ${name.slice(4).replace(/_/g, ' ')}`);
-      return clip(str(input, 'toolSummary') ?? name);
+      if (name.startsWith('mcp_')) return cut(`MCP: ${name.slice(4).replace(/_/g, ' ')}`);
+      return cut(str(input, 'toolSummary') ?? name);
     }
   }
 }
@@ -314,11 +318,129 @@ export function toolMeta(line: ToolLine): { text: string; tone: 'dim' | 'ok' | '
 }
 
 /** Title of a tool line; merged Reads (Claude Code's Read, agy's read_file) read "Read 4 files". */
-export function toolLineLabel(line: ToolLine): string {
+export function toolLineLabel(line: ToolLine, max = 120): string {
   if (line.calls.length > 1) return `Read ${line.calls.length} files`;
   const c = line.calls[0]!;
   const take = videoTakeOf(c);
-  return take !== undefined ? `Deliver take ${take}` : toolLabel(c.name, c.input);
+  return take !== undefined ? `Deliver take ${take}` : toolLabel(c.name, c.input, max);
+}
+
+// ---------- what a tool call asked for, unclipped (the expanded line's Command / Input block) ----------
+
+/** What a tool call asked for, in full: shown above its output when the line is expanded. */
+export interface ToolInputDetail {
+  /** "Command" for a shell command (copy button "Copy command"), "Input" for the rest. */
+  kind: 'command' | 'input';
+  /** The command line, pattern, URL, query or MCP arguments (pretty JSON), unclipped. Copy copies exactly this. */
+  text: string;
+  /** Short facts about the call, one per line: its description, "in /wt", "timeout 2m", "in the background", flags. */
+  notes: string[];
+}
+
+/** MCP arguments longer than this are cut, with "… N more characters". */
+export const MCP_INPUT_MAX = 4000;
+
+/** Tools a person reads as a command line: Claude Code's Bash / PowerShell, Codex's commands (translated to `Bash`), agy's run_command. */
+const COMMAND_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell', 'run_command']);
+
+/** The full command line of a Bash / PowerShell / run_command call, or undefined for any other call. */
+export function toolCommand(name: string, input: unknown): string | undefined {
+  if (!COMMAND_TOOLS.has(name)) return undefined;
+  const command = name === 'run_command' ? str(input, 'CommandLine') : str(input, 'command');
+  return command?.trim() ? command : undefined;
+}
+
+/** "timeout 2m", "timeout 1m 30s", "timeout 45s", "timeout 500ms" (Claude Code's `timeout` is in milliseconds). */
+function timeoutNote(ms: number): string {
+  if (ms < 1000) return `timeout ${ms}ms`;
+  const s = Math.round(ms / 1000);
+  const m = Math.floor(s / 60);
+  if (m === 0) return `timeout ${s}s`;
+  return `timeout ${m}m${s % 60 ? ` ${s % 60}s` : ''}`;
+}
+
+const field = (input: unknown, key: string): unknown => (input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined);
+
+/** Grep flags as the person would have typed them: "-i", "-n", "-C 3", "multiline", "output content", "first 20". */
+function grepNotes(input: unknown): string[] {
+  const notes: string[] = [];
+  const path = str(input, 'path');
+  if (path) notes.push(`in ${path}`);
+  const glob = str(input, 'glob');
+  if (glob) notes.push(`glob ${glob}`);
+  const type = str(input, 'type');
+  if (type) notes.push(`type ${type}`);
+  for (const flag of ['-i', '-n']) if (field(input, flag) === true) notes.push(flag);
+  for (const flag of ['-A', '-B', '-C', 'context']) {
+    const n = field(input, flag);
+    if (typeof n === 'number') notes.push(`${flag === 'context' ? '-C' : flag} ${n}`);
+  }
+  if (field(input, 'multiline') === true) notes.push('multiline');
+  const mode = str(input, 'output_mode');
+  if (mode) notes.push(`output ${mode}`);
+  const head = field(input, 'head_limit');
+  if (typeof head === 'number') notes.push(`first ${head}`);
+  return notes;
+}
+
+/** MCP arguments as pretty JSON, capped at `MCP_INPUT_MAX` characters. Undefined for no arguments. */
+function mcpArgs(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object' || Object.keys(input).length === 0) return undefined;
+  let json: string;
+  try {
+    json = JSON.stringify(input, null, 2);
+  } catch {
+    return undefined;
+  }
+  return json.length > MCP_INPUT_MAX ? `${json.slice(0, MCP_INPUT_MAX)}\n… ${json.length - MCP_INPUT_MAX} more characters` : json;
+}
+
+/**
+ * What a tool call asked for, unclipped: the full command (with its description, working folder,
+ * timeout and "in the background"), a search's pattern and flags, a fetch's URL and prompt, a web
+ * search's query, or an MCP tool's arguments. Undefined for calls whose line already shows them in
+ * full (Read, Edit, Write and their agy forms, captures, takes) or that asked for nothing.
+ */
+export function toolInputDetail(name: string, input: unknown): ToolInputDetail | undefined {
+  const command = toolCommand(name, input);
+  if (command !== undefined) {
+    const notes: string[] = [];
+    const description = str(input, 'description');
+    if (description) notes.push(description);
+    const cwd = str(input, 'cwd', 'Cwd');
+    if (cwd) notes.push(`in ${cwd}`);
+    const timeout = field(input, 'timeout');
+    if (typeof timeout === 'number' && timeout > 0) notes.push(timeoutNote(timeout));
+    if (field(input, 'run_in_background') === true) notes.push('in the background');
+    return { kind: 'command', text: command, notes };
+  }
+  switch (name) {
+    case 'Grep': {
+      const pattern = str(input, 'pattern');
+      return pattern ? { kind: 'input', text: pattern, notes: grepNotes(input) } : undefined;
+    }
+    case 'Glob': {
+      const pattern = str(input, 'pattern');
+      const path = str(input, 'path');
+      return pattern ? { kind: 'input', text: pattern, notes: path ? [`in ${path}`] : [] } : undefined;
+    }
+    case 'WebFetch': {
+      const url = str(input, 'url');
+      const prompt = str(input, 'prompt');
+      return url ? { kind: 'input', text: url, notes: prompt ? [prompt] : [] } : undefined;
+    }
+    case 'WebSearch': {
+      const query = str(input, 'query');
+      return query ? { kind: 'input', text: query, notes: [] } : undefined;
+    }
+  }
+  // Captures and takes already show their result in full under the line.
+  if (CAPTURE_TOOLS.has(name) || VIDEO_FINISH_TOOLS.has(name)) return undefined;
+  if (/^mcp__.+?__.+$/.test(name) || name.startsWith('mcp_')) {
+    const text = mcpArgs(input);
+    return text ? { kind: 'input', text, notes: [] } : undefined;
+  }
+  return undefined;
 }
 
 const INVISIBLE: ReadonlySet<AgentEvent['type']> = new Set([
@@ -503,6 +625,8 @@ export interface SubagentStep {
   key: string;
   state: StepState;
   text: string;
+  /** The whole text, unclipped: the step's tooltip. */
+  full: string;
   meta: string;
 }
 
@@ -526,6 +650,7 @@ export function subagentSteps(
         key: e.toolUseId,
         state: 'run',
         text: toolLabel(e.name, e.input),
+        full: toolLabel(e.name, e.input, Infinity),
         meta: counts ? [counts.additions ? `+${counts.additions}` : '', counts.deletions ? `−${counts.deletions}` : ''].filter(Boolean).join(' ') : '',
       };
       steps.push(step);
@@ -555,8 +680,11 @@ export function subagentSteps(
     }
   }
   if (!active) for (const s of steps) if (s.state === 'run') s.state = 'done';
-  if (active && trailing && opts.status === 'running') steps.push({ key: 'trailing', state: 'run', text: clip(trailing, 90), meta: '' });
-  if (opts.status === 'done' && opts.report) steps.push({ key: 'report', state: 'done', text: clip(opts.report.split('\n')[0] ?? opts.report, 90), meta: '' });
+  if (active && trailing && opts.status === 'running') steps.push({ key: 'trailing', state: 'run', text: clip(trailing, 90), full: clip(trailing, 2000), meta: '' });
+  if (opts.status === 'done' && opts.report) {
+    const first = opts.report.split('\n')[0] ?? opts.report;
+    steps.push({ key: 'report', state: 'done', text: clip(first, 90), full: clip(first, 2000), meta: '' });
+  }
   return steps;
 }
 
