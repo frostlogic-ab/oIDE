@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, VIDEO_EXPORT_LIMITS, type ArtifactKind, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { ARTIFACT_FOLDER_LIMITS, criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, VIDEO_EXPORT_LIMITS, type ArtifactKind, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { ArtifactStore, openStore } from '@oide/store';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
 import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest, VideoExportBackend } from './types.js';
@@ -1531,5 +1532,127 @@ describe('propose_card (found on the way)', () => {
     expect((await free.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'review_diff', 'submit_verdict']);
     expect((await free.callTool({ name: 'propose_card', arguments: args })).isError).toBe(true);
     expect(calls).toEqual([{ agentId: 'agent-rev', title: args.title }]);
+  });
+});
+
+describe('artifact folders for agents (ADR 0053, amendment 2026-12-14)', () => {
+  /** A backend over a real artifact store and folders repo, wired like main's `mcpArtifacts`. */
+  async function folderSetup() {
+    const s = openStore(':memory:');
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-folders-'));
+    const store = new ArtifactStore({ db: s.database, appDataDir, projectPath: () => undefined });
+    const folders = s.artifactFolders;
+    const parents: Record<string, string> = {};
+    const created: string[] = [];
+    const backend: ArtifactsBackend = {
+      list: async (_c, f) => {
+        const paths = folders.artifactPaths();
+        return (await store.list({ ...(f.kind ? { kind: f.kind } : {}) })).map((m) => (paths[m.id] ? { ...m, folder: paths[m.id] } : m));
+      },
+      read: async (_c, id) => store.read(id),
+      write: async (c, id, content) => store.write(id, content, c.agentId),
+      create: async (c, input) => {
+        let folderId: string | undefined;
+        if (input.folder && 'path' in input.folder) folderId = input.folder.path.length ? folders.ensurePath(input.folder.path).id : undefined;
+        else if (input.folder) folderId = folders.folderOf(input.folder.sameAs);
+        const meta = await store.createForAgent({ title: input.title, kind: input.kind, ...(input.content !== undefined ? { content: input.content } : {}) }, c.agentId);
+        created.push(meta.id);
+        if (folderId === undefined) return meta;
+        folders.place([meta.id], folderId);
+        return { ...meta, folder: folders.pathOf(folderId) };
+      },
+      parentArtifactOf: (c) => parents[c.agentId],
+    };
+    const server = new OideMcpServer({ appDataDir, artifacts: backend });
+    servers.push(server);
+    await server.start();
+    const client = async (agentId: string) => {
+      const reg = await server.registerAgent(agentId, recorder().handlers);
+      return connect(reg.url, reg.secret);
+    };
+    return { store, folders, parents, created, client };
+  }
+  const call = async (client: Client, name: string, args: Record<string, unknown>) => {
+    const r = await client.callTool({ name, arguments: args });
+    return { isError: r.isError === true, text: textOf(r) };
+  };
+
+  it('artifacts_list gives each artifact its folder path, empty at the root', async () => {
+    const { store, folders, client } = await folderSetup();
+    const spec = await store.create({ title: 'Spec', kind: 'doc', content: '# Spec' });
+    const loose = await store.create({ title: 'Loose', kind: 'doc', content: '# Loose' });
+    folders.place([spec.id], folders.create('Acme', folders.create('Clients').id).id);
+    const c = await client('agent-1');
+    const list = JSON.parse((await call(c, 'artifacts_list', {})).text) as Array<{ id: string; folder: string }>;
+    expect(list.find((a) => a.id === spec.id)?.folder).toBe('Clients/Acme');
+    expect(list.find((a) => a.id === loose.id)?.folder).toBe('');
+    expect((await c.listTools()).tools.find((t) => t.name === 'artifacts_list')?.description).toMatch(/folder/);
+    await c.close();
+  });
+
+  it('artifacts_create with folder uses existing folders, makes the missing ones and files the artifact there, never in artifact.json', async () => {
+    const { store, folders, client } = await folderSetup();
+    const clients = folders.create('Clients');
+    const c = await client('agent-1');
+    const out = JSON.parse((await call(c, 'artifacts_create', { title: 'Specs', kind: 'doc', content: '# Specs', folder: ' clients/Acme/ ' })).text) as { ok: boolean; id: string; folder: string };
+    expect(out).toMatchObject({ ok: true, folder: 'Clients/Acme' });
+    const acme = folders.list().folders.find((f) => f.name === 'Acme');
+    expect(acme?.parentId).toBe(clients.id);
+    expect(folders.list().folders).toHaveLength(2);
+    expect(folders.folderOf(out.id)).toBe(acme!.id);
+    // The folder is oIDE's own record: nothing about it reaches the artifact's folder on disk.
+    const json = readFileSync(join(store.dirOf(out.id), 'artifact.json'), 'utf8');
+    expect(json).not.toMatch(/folder|Clients|Acme/i);
+    expect(json).not.toContain(acme!.id);
+    const tool = (await c.listTools()).tools.find((t) => t.name === 'artifacts_create');
+    expect(tool?.description).toMatch(/cannot move or delete folders/);
+    expect(JSON.stringify(tool?.inputSchema)).toContain('folder');
+    await c.close();
+  });
+
+  it('refuses an invalid folder path with a reason, creating nothing', async () => {
+    const { folders, created, client } = await folderSetup();
+    const c = await client('agent-1');
+    const deep = Array.from({ length: ARTIFACT_FOLDER_LIMITS.depth + 1 }, (_, i) => `L${i}`).join('/');
+    const cases: Array<[string, RegExp]> = [
+      ['Clients//Acme', /a folder name is empty/],
+      ['Clients\\Acme', /use "\/" between folder names/],
+      [deep, /nest at most 8 deep/],
+      [`Clients/${'x'.repeat(ARTIFACT_FOLDER_LIMITS.name + 1)}`, /at most 100 characters/],
+      ['Clients/\u0007', /control character/],
+    ];
+    for (const [folder, why] of cases) {
+      const r = await call(c, 'artifacts_create', { title: 'Specs', kind: 'doc', content: '# Specs', folder });
+      expect(r.isError, folder).toBe(true);
+      expect(r.text).toMatch(/is not a folder path/);
+      expect(r.text).toMatch(why);
+    }
+    expect(created).toEqual([]);
+    expect(folders.list().folders).toEqual([]);
+    await c.close();
+  });
+
+  it("an artifact made by an artifact agent lands in its parent artifact's folder; a named path wins; others go to the root", async () => {
+    const { store, folders, parents, client } = await folderSetup();
+    const design = await store.create({ title: 'Login', kind: 'design', content: '<h1>Login</h1>' });
+    const acme = folders.ensurePath(['Clients', 'Acme']).id;
+    folders.place([design.id], acme);
+    parents['agent-art'] = design.id;
+    const art = await client('agent-art');
+    const child = JSON.parse((await call(art, 'artifacts_create', { title: 'Login notes', kind: 'doc', content: '# Notes' })).text) as { id: string; folder: string };
+    expect(child.folder).toBe('Clients/Acme');
+    expect(folders.folderOf(child.id)).toBe(acme);
+    expect(readFileSync(join(store.dirOf(child.id), 'artifact.json'), 'utf8')).not.toMatch(/folder|Clients|Acme/i);
+    // A named path wins over the parent's folder; "" files it at the root.
+    const top = JSON.parse((await call(art, 'artifacts_create', { title: 'Top', kind: 'doc', content: '# Top', folder: '' })).text) as { id: string; folder: string };
+    expect(top.folder).toBe('');
+    expect(folders.folderOf(top.id)).toBeUndefined();
+    // An agent that works on no artifact: the root.
+    const other = await client('agent-1');
+    const loose = JSON.parse((await call(other, 'artifacts_create', { title: 'Loose', kind: 'doc', content: '# Loose' })).text) as { id: string; folder: string };
+    expect(loose.folder).toBe('');
+    expect(folders.folderOf(loose.id)).toBeUndefined();
+    await art.close();
+    await other.close();
   });
 });
