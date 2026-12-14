@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ContextMenu, Icon, IconButton, Menu, SectionLabel, Spinner, type MenuItem } from '@oide/ui';
+import { Icon, IconButton, Menu, SectionLabel, Spinner, isContextMenuKey, useContextMenu, type MenuItem } from '@oide/ui';
 import type { Project, ProjectScript, WorktreeInfo } from '@oide/protocol';
 import { shortBranch } from '../SourceControl/model';
 import { DRAFT_KEY, ancestorDirs, tabId, useFiles, visibleRows, type TreeRow } from './filesStore';
@@ -10,6 +10,7 @@ import { problemSummary, problemsOf, useLsp } from './lspStore';
 import { FileIcon } from './fileIcons';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
+import { trackContextMenuOpened } from '../../lib/telemetry';
 import { useTerminals } from '../../stores/terminals';
 import { useScripts } from './scriptsStore';
 import { liveCheckout } from './liveCheckout';
@@ -310,12 +311,15 @@ function ProjectTree({
   const focusIndex = Math.max(0, rows.findIndex((r) => r.key === (focusKey ?? selectedKey)));
   const treeId = `files-tree-${p.id}`;
   const actions = useTreeActions(p.id, root);
-  const [menu, setMenu] = useState<{ at: { x: number; y: number }; row?: TreeRow }>();
+  // One right-click menu for the tree: a row's actions, or (no row) the project header's folder actions.
+  const menu = useContextMenu<TreeRow>({
+    keyOffset: 24,
+    onOpen: (via, row) => {
+      if (!row) s.setProjectOpen(p.id, true);
+      trackContextMenuOpened('files_tree', via);
+    },
+  });
   const clip = s.clipboard?.cut && s.clipboard.root === root ? s.clipboard : undefined;
-  const openMenuAt = (el: Element, row?: TreeRow) => {
-    const b = el.getBoundingClientRect();
-    setMenu({ at: { x: b.left + 24, y: b.bottom }, row });
-  };
   // The name field closed from the keyboard: the tree gets focus back (the new or renamed row once
   // it shows, else the row that had it).
   const afterEdit = () => {
@@ -382,10 +386,8 @@ function ProjectTree({
       e.stopPropagation();
       return;
     }
-    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-      e.preventDefault();
-      e.stopPropagation();
-      openMenuAt(e.currentTarget, r);
+    if (isContextMenuKey(e)) {
+      menu.bind(r).onKeyDown(e);
       return;
     }
     switch (e.key) {
@@ -466,11 +468,7 @@ function ProjectTree({
       <div
         className="flex items-center gap-1 pr-2 pl-1"
         style={{ height: HEADER_H, boxSizing: 'border-box' }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          s.setProjectOpen(p.id, true);
-          setMenu({ at: { x: e.clientX, y: e.clientY } });
-        }}
+        onContextMenu={menu.bind().onContextMenu}
       >
         <button
           type="button"
@@ -582,10 +580,9 @@ function ProjectTree({
                   if (!r.draft && r.kind === 'file' && !r.ghost) s.pinTab(tabId(root, r.path));
                 }}
                 onContextMenu={(e) => {
-                  e.preventDefault();
-                  if (r.draft) return;
+                  if (r.draft) return e.preventDefault();
                   setFocusKey(r.key);
-                  setMenu({ at: { x: e.clientX, y: e.clientY }, row: r });
+                  menu.bind(r).onContextMenu(e);
                 }}
                 onKeyDown={(e) => onKey(e, r, i)}
                 onFocus={() => setFocusKey(r.key)}
@@ -673,14 +670,7 @@ function ProjectTree({
           })}
         </div>
       )}
-      {menu && (
-        <ContextMenu
-          at={menu.at}
-          label={menu.row ? `Actions for ${menu.row.label}` : `Actions for ${p.name}`}
-          items={actions.menu(menu.row)}
-          onClose={() => setMenu(undefined)}
-        />
-      )}
+      {menu.menu(actions.menu, (row) => (row ? `Actions for ${row.label}` : `Actions for ${p.name}`))}
       <DiscardDialog root={root} pending={actions.discarding} onClose={() => actions.setDiscarding(undefined)} />
       <DeleteDialog
         root={root}
