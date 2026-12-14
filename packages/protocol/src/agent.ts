@@ -631,6 +631,11 @@ export const ReviewVerdict = z.object({
   fallbackReason: z.string().max(300).optional(),
   /** The builder's work the review saw (its branch tip and pending changes): "Changed since this review". */
   fingerprint: z.string().min(1).max(200),
+  /**
+   * The commit the review judged: the branch tip the reviewer's worktree was made from (oIDE commits the builder's
+   * pending files first). A later follow-up review (`followUp`) is shown the diff from it to the branch then.
+   */
+  commit: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
   /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */
   trigger: z.enum(['manual', 'gate']).default('manual'),
   at: z.number(),
@@ -650,6 +655,12 @@ export const ReviewVerdict = z.object({
    * the conflicted files, and the commit the feature itself was reviewed at.
    */
   resolution: z.object({ files: z.array(z.string().min(1).max(4096)).max(500), featureReviewedAt: z.string().min(1).max(200) }).optional(),
+  /**
+   * A follow-up review (ADR 0034, amendment 2026-12-14): the gate sent an earlier failed verdict back, the builder fixed
+   * it, and this reviewer was shown that verdict's findings and the diff since the commit it judged (`of`), checking
+   * each finding first. `findings`: the earlier findings it was shown.
+   */
+  followUp: z.object({ of: z.string().regex(/^[0-9a-f]{40,64}$/), findings: z.number().int().nonnegative().max(1000) }).optional(),
   /** The built screens against the design linked on the card; absent when the card links none (or a resolution review). */
   design: ReviewDesignVerdict.optional(),
   /** A design mismatch went to the builder with Send feedback (it goes once). */
@@ -678,6 +689,16 @@ export function resolutionLine(v: Pick<ReviewVerdict, 'resolution'> | undefined)
   if (!r) return undefined;
   const at = /^[0-9a-f]{40,64}$/.test(r.featureReviewedAt) ? r.featureReviewedAt.slice(0, 7) : r.featureReviewedAt;
   return `Resolution reviewed (${r.files.length} file${r.files.length === 1 ? '' : 's'}); feature reviewed at ${at}`;
+}
+
+/**
+ * What a follow-up review covered, as Review and the tile's tooltip say it: "Follow-up review: 3 earlier findings
+ * checked". Undefined for any other review.
+ */
+export function followUpLine(v: Pick<ReviewVerdict, 'followUp'> | undefined): string | undefined {
+  const f = v?.followUp;
+  if (!f) return undefined;
+  return `Follow-up review: ${f.findings} earlier finding${f.findings === 1 ? '' : 's'} checked`;
 }
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */

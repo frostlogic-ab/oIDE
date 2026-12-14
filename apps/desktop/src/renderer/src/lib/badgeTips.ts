@@ -7,7 +7,7 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, budgetSpendText, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, budgetSpendText, followUpLine, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -77,9 +77,9 @@ export const VERDICT_TIPS: Record<ReviewVerdict['result'], string> = {
 };
 
 /** A builder tile's verdict badge: who reviewed it and its summary, then what the verdict means. */
-export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason' | 'resolution'>): string[] {
+export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason' | 'resolution' | 'followUp'>): string[] {
   const summary = v.summary.trim().slice(0, 200);
-  const scoped = resolutionLine(v);
+  const scoped = resolutionLine(v) ?? followUpLine(v);
   return [`${reviewedByLine(v)}.`, ...(scoped ? [`${scoped}.`] : []), ...(summary ? [summary] : []), VERDICT_TIPS[v.result]];
 }
 

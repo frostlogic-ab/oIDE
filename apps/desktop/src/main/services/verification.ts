@@ -187,6 +187,8 @@ interface Gate {
   checkRounds?: number;
   changedRounds?: number;
   reviewRounds?: number;
+  /** This gate sent a failed review back (kept across a restart while `fixing: review`): its next review is a follow-up. */
+  reviewSentBack?: true;
   /** The worktree fingerprint this pass's checks ran on, and the one a check-failure send-back went out on. */
   passOn?: string;
   failedOn?: string;
@@ -289,7 +291,11 @@ export interface VerificationOptions {
   reviewer: {
     whyNot(builderId: string): string | undefined;
     /** `parallel`: it starts before the checks finish, so its first message says they are still running. */
-    start(builderId: string, trigger: 'gate', opts?: { parallel?: boolean }): Promise<unknown>;
+    /**
+     * `followUp`: this gate sent a failed review back before, so the reviewer starts from that review's findings and the
+     * diff since (ADR 0034 amendment 2026-12-14) when the reviewer service can show them; otherwise a full review.
+     */
+    start(builderId: string, trigger: 'gate', opts?: { parallel?: boolean; followUp?: boolean }): Promise<unknown>;
     cancel(builderId: string): Promise<void>;
     /** The work a verdict judged (`ReviewVerdict.fingerprint`, a commit) as a worktree fingerprint (`fingerprint`, the commit's tree). */
     reviewedWork?(builderId: string, verdictFingerprint: string): Promise<string | undefined>;
@@ -663,6 +669,7 @@ export class VerificationService {
       const round = prev?.state === 'fixing' ? prev.round : 0;
       const since = this.verifiedSince(agentId, prev);
       g = { agentId, phase: 'submitted', round, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(since ? { since } : {}) };
+      if (prev?.state === 'fixing' && prev.fixing === 'review') g.reviewSentBack = true;
       if (prev?.state === 'fixing' && prev.fixing === 'checks' && prev.sent) {
         g.fixing = 'checks';
         g.lastSend = { fingerprint: prev.sent.fingerprint, failed: prev.sent.checks.map((c) => ({ id: c.id, name: c.name, status: 'failed' })) };
@@ -1300,7 +1307,7 @@ export class VerificationService {
     g.reviewer = 'running';
     this.publish(g, 'reviewing');
     try {
-      await this.o.reviewer.start(id, 'gate');
+      await (g.reviewSentBack ? this.o.reviewer.start(id, 'gate', { followUp: true }) : this.o.reviewer.start(id, 'gate'));
     } catch (err) {
       if (token !== g.token) return;
       g.reviewer = 'skipped';
@@ -1326,7 +1333,7 @@ export class VerificationService {
     g.early = early;
     g.earlyTried = true;
     g.reviewer = 'running';
-    early.started = this.o.reviewer.start(id, 'gate', { parallel: true }).then(
+    early.started = this.o.reviewer.start(id, 'gate', { parallel: true, ...(g.reviewSentBack ? { followUp: true } : {}) }).then(
       () => undefined,
       (err: unknown) => {
         early.failed = true;
@@ -1983,6 +1990,7 @@ export class VerificationService {
     g.sentBack = true;
     g.round = round;
     g.reviewRounds = (g.reviewRounds ?? 0) + 1;
+    g.reviewSentBack = true;
     g.sawWorking = false;
     this.publish(g, 'fixing');
     try {
