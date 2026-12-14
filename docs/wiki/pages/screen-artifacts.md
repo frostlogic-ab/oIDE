@@ -13,7 +13,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 
 - **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Whiteboards (28px pills,
   `role="tab"`, arrow keys), Project select, and one accent **+ New artifact** (the design's
-  "Import from claude.ai" button is gone: importing is a secondary path inside New artifact).
+  "Import from claude.ai" button is gone: importing is a secondary path inside New artifact), with
+  **New folder** (folder-plus icon) just before it (see [Folders](#folders)).
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
   fifth control would wrap the designed toolbar at 1440px.
 - **Grid**: `repeat(auto-fill, minmax(220px, 1fr))`, 12px gap. Each card is a `<button>` with a
@@ -1361,8 +1362,39 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 [ADR 0053](../../adr/0053-artifact-folders.md). Folders are the person's own organisation of the library, kept in
 oIDE's database only: never in `artifact.json`, never under `.oide/artifacts/` (a repo artifact travels by git, its
-folder does not; the same reasoning as comment pins). The screen does not show them yet: folder tiles, the
-breadcrumb, New folder, drag and drop and context menus come in later changes on top of this contract.
+folder does not; the same reasoning as comment pins). The grid browses them (below); drag and drop and context
+menus come in later changes on top of this contract.
+
+- **Layout** (`FolderTiles.tsx`, pure model in `folders.ts`):
+  - **Breadcrumb** above the grid (`<nav aria-label="Folder">`): `Artifacts › Clients › Acme`, every segment a real
+    `<button>` (12.5px, ink-3, hover ink on raised), the current folder last in ink with `aria-current="page"`. Shown in
+    a folder, while searching, and at the root once the library has a folder. A non-empty search says **Results in
+    all folders** instead.
+  - **Folder tiles** first, in their own grid row (same `minmax(220px, 1fr)` columns, `role="group"
+    aria-label="Folders"`): card `#15181D`, radius 12, 60px tall, the stroke `folder` icon from `@oide/ui`, the name
+    (semibold, truncated) and "N artifacts" (12px, ink-3): the artifacts in it **and below** that match the kind,
+    project and search filters (`countIn`), so switching project scope keeps every folder and changes its count.
+    Sorted by name without case, numbers in order ("Sprint 2" before "Sprint 10", `childrenOf`). A click selects a
+    tile (accent border, `aria-pressed`); a double-click or Enter opens it. Then the artifacts placed directly in the
+    current folder (`artifactsIn`; one placed in a folder that is gone is at the root).
+  - **Search** looks through every folder: no tiles, every match, and each card's second line ends with its folder
+    path (`Design · oide · Clients › Acme`, `folderLabel`). Kind and project filters apply inside the current folder.
+  - **New folder** creates "New folder" in the current folder (main numbers a taken name: "New folder 2", …), clears
+    the search and puts the tile in inline rename (`Folder name` field, focused and selected): Enter saves
+    (`artifacts.folderRename`), Esc cancels (the folder keeps the name it was made with), leaving the field saves a
+    valid name, an empty name is refused ("Give the folder a name."), and a refusal from main (a sibling's name) shows
+    under the field. Focus returns to the tile.
+  - **New artifact** made while inside a folder lands in it: `artifacts.place { ids: [id], folderId }` right after
+    `onCreated` (shown at once; a refusal toasts and puts it back at the root).
+  - **Empty states**: an empty folder says "This folder is empty." / "Drag artifacts here or create one."; a folder
+    whose artifacts the filters hide says "No artifacts match"; the root keeps its wording.
+- **Route**: `artifacts { folderId? }` (`stores/router.ts`). Stepping into a folder (tile, breadcrumb) is a `navigate`,
+  so Back and Forward step through folders; selecting a card is a `replace` that keeps the folder. Opening an
+  artifact keeps it (`artifactGrid(id, folderId)` is the step before), so Back or closing the Viewer returns to that
+  folder. No `folderId` with an artifact (opened from the Wall, Focus, a notification): the artifact's own folder.
+  A folder that no longer exists (Back to one deleted since) is replaced by the root, without an error.
+- **Loading**: `useLibrary` reads `artifacts.folders` with the list and again on `artifacts.changed` (only the folders
+  on `change: 'folders'`). A failed read keeps the last folders; the grid still lists every artifact.
 
 - **Data model** (migration 15, `packages/store/src/artifact-folders.ts`, `Store.artifactFolders`):
   `artifact_folders (id, name, parent_id → artifact_folders, created_at, updated_at)` and
@@ -1385,7 +1417,12 @@ breadcrumb, New folder, drag and drop and context menus come in later changes on
 - **Telemetry** ([telemetry.md](telemetry.md)): `artifact_folder_created { nested }`, `artifact_folder_deleted
   { artifacts, subfolders }` and `artifacts_filed { count, via, to }` (only when `via` is given), observed in main.
   Never names or ids.
-- **Tests**: `packages/store/test/artifact-folders.test.ts` (create, nesting, names, cycle and depth, delete,
+- **Tests**: `folders.test.ts` (sorting with numbers, paths, descendants, cycles, filtered counts, `artifactsIn`),
+  `Artifacts.test.tsx` › "Folders" (tiles before artifacts and counts following the project, double-click and Enter
+  open a folder, the breadcrumb back to a parent, Back and Forward through folders and a deleted folder falling back
+  to the root, an opened artifact keeping its folder, search across folders with paths and the empty folder, New
+  folder in rename mode with Enter, Esc, an empty and a taken name, a numbered name, a new artifact landing in the
+  folder), `stores/router.test.ts` › "folders", `packages/store/test/artifact-folders.test.ts` (create, nesting, names, cycle and depth, delete,
   place, cascade, move to the repo), `main/handlers/artifacts.test.ts` › artifact folders (every command, refused
   input, the event, `artifact.json` after a move) and `main/telemetry/observers/artifacts.test.ts`.
 
@@ -1594,6 +1631,9 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
   pane's toolbar instead of tabs in the header.
 
 ## Tests
+
+Folders: `folders.test.ts`, `Artifacts.test.tsx` › "Folders" and `stores/router.test.ts` › "folders" (what
+each covers: [Folders](#folders) › Tests).
 
 Move: `Dialogs.test.tsx` › "MoveArtifactDialog" (both directions' text and command, the project picker
 before Move is enabled, a refusal inline with the dialog kept open) and `Artifacts.test.tsx` › "Move to

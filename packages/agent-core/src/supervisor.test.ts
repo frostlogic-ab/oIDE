@@ -415,6 +415,16 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await waitFor(() => mine().some((e) => e.type === 'user-text' && e.text === typed), 10_000, 'typed message shown');
   });
 
+  it("an agent's background command (real recording) is in its summary: agents.list and the saved summary", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario replay:real-background-finish.jsonl' });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 10_000, 'replay done');
+    const expected = expect.objectContaining({ id: 'bqcm7mzjh', agentId: a!.id, command: 'node finish.js', status: 'failed', exitCode: 3, outputTail: 'step 1\nstep 2\nstep 3\nfinish done\n' });
+    expect(h.sup.list().find((s) => s.id === a!.id)!.backgroundCommands).toEqual([expected]);
+    await waitFor(() => h.saved.get(a!.id)?.backgroundCommands.length === 1, 5_000, 'summary saved');
+    expect(h.saved.get(a!.id)!.backgroundCommands).toEqual([expected]);
+  });
+
   it('a reply to an idle agent goes straight out when a slot is free', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 2 });
     const [a] = await h.sup.spawn(spec());

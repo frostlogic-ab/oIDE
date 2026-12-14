@@ -10,6 +10,14 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
 - Left (260px, "Changed files"): "8 files changed" with +/− totals, one button per `FileDiff`
   (current = accent dot, viewed = small check and dimmer text; names drop a leading `src/` as
   drawn, full path in the tooltip), Unified / Split toggle (`aria-pressed`).
+- Right-click a file in the list, or press the Menu key / Shift+F10 on it (`useContextMenu`,
+  [design-system › Right-click menus](design-system.md#right-click-menus); surface `review_file`), for
+  "Actions for <path>": **Open in Files** (→ Files with `{ root: worktree, path }`, as "Open in editor";
+  disabled with a title giving the reason for a deleted file or when the agent's worktree is gone),
+  **Copy relative path**, **Copy full path** (worktree + path), **Reveal in File Explorer / Finder /
+  Open containing folder** (`shell.revealPath`; disabled like Open in Files), then **Mark as viewed** /
+  **Mark as not viewed**, which toggles the same Viewed state as the checkbox (`review.setViewed`)
+  without opening the file. The row shows `bg-selected` while its menu is open.
 - The optional route `path` (set by clicking a changed file in the Focus Inspector's Changes tab) selects that file when Review opens. It is applied once per navigation, so picking another file afterwards sticks, and it falls back to the first file when the path is not in the diff.
 - Middle: file path, Viewed checkbox (`review.setViewed`, initial state from `review.viewed`),
   "Open in editor" (→ Files with `{ root: worktree, path }`), then the diff.

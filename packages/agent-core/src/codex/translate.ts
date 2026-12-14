@@ -273,12 +273,15 @@ export class CodexTranslator {
         return [{ type: 'compact', phase: completed ? 'done' : 'started' }];
       case 'commandExecution': {
         const command = codexCommandText(it);
-        const out = this.toolUse(it.id, 'Bash', { command, ...(it.cwd ? { cwd: it.cwd } : {}) });
+        // `processId` is Codex's own session number (not an OS pid): the id of a command left running (ADR 0054).
+        const processId = (it as { processId?: unknown }).processId;
+        const out = this.toolUse(it.id, 'Bash', { command, ...(it.cwd ? { cwd: it.cwd } : {}), ...(typeof processId === 'string' && processId ? { processId } : {}) });
         if (completed) {
           const output = (it.aggregatedOutput ?? '').replace(/\s+$/, '');
           const failed = it.status === 'failed' || it.status === 'declined' || (typeof it.exitCode === 'number' && it.exitCode !== 0);
           const exit = typeof it.exitCode === 'number' ? `exit ${it.exitCode}` : it.status === 'declined' ? 'declined' : '';
-          out.push(...this.toolResult(it.id, failed, [output, exit && failed ? `(${exit})` : ''].filter(Boolean).join('\n')));
+          const exitCode = typeof it.exitCode === 'number' && Number.isInteger(it.exitCode) ? it.exitCode : undefined;
+          out.push(...this.toolResult(it.id, failed, [output, exit && failed ? `(${exit})` : ''].filter(Boolean).join('\n'), exitCode));
         }
         return out;
       }
@@ -316,12 +319,12 @@ export class CodexTranslator {
     return [{ type: 'tool-use', toolUseId: id, name, input }];
   }
 
-  private toolResult(id: string, isError: boolean, content: string): AgentEventDraft[] {
+  private toolResult(id: string, isError: boolean, content: string, exitCode?: number): AgentEventDraft[] {
     const t = this.tools.get(id);
     if (!t || t.done) return [];
     t.done = true;
     this.openTools.delete(id);
-    return [{ type: 'tool-result', toolUseId: id, isError, content: cap(content) }];
+    return [{ type: 'tool-result', toolUseId: id, isError, content: cap(content), ...(exitCode !== undefined ? { exitCode } : {}) }];
   }
 
   private tokens(params: unknown): AgentEventDraft[] {

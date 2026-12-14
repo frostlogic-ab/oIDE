@@ -81,3 +81,10 @@ Fields added after the first cut (all optional or defaulted):
   `artifacts.startAgent { …, provider? }`, event `providers.cliChanged`; telemetry `agent_spawned.provider`,
   `app_started.agy_found` / `agy_version`, model family `gemini`, setting keys `antigravity.*` and `spawn.defaultProvider`,
   settings section `antigravity`. See [antigravity](antigravity.md).
+- Background commands (2026-12-14, [ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md)):
+  `BackgroundCommandInfo` / `BackgroundCommandStatus` (`running`, `done`, `failed`, `timed-out`, `stopped`),
+  `BACKGROUND_OUTPUT_TAIL` (4096) and `AgentSummary.backgroundCommands` (default `[]`, so older summaries parse;
+  `repairAgentSummary` drops a bad entry alone); `background-tasks.tasks` (`{taskId, taskType?, description?}`, only
+  when every entry parsed); `subagent-task.taskType`, `.backgrounded`, `.outputFile`; `tool-result.exitCode` (Codex,
+  agy) and `.backgroundTaskId` (Claude Code). Built by agent-core's `BackgroundCommandTracker`
+  ([agent-supervisor](agent-supervisor.md#background-commands)).
