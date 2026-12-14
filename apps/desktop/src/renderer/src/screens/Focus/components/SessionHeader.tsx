@@ -14,6 +14,8 @@ import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
 import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
 import { budgetTip, startedByAutopilotTip, startedByScheduleTip } from '../../../lib/badgeTips';
+// The status sets the header and the agent's right-click menu share.
+import { PAUSABLE, RERUNNABLE, RESUMABLE, STOPPABLE } from '../../../lib/agentMenu';
 
 const SEP = (
   <span aria-hidden="true" className="text-ink-3 shrink-0">
@@ -62,14 +64,6 @@ export interface LeadHeaderProps {
   onWorktreeAction?(action: WorktreeAction): void;
 }
 
-/** Statuses where "Run again" sits in the header (archived agents always have it). */
-const RERUNNABLE = new Set(['error', 'stopped']);
-
-const RESUMABLE = new Set(['paused', 'stopped', 'error', 'rate-limited']);
-/** Statuses where supervisor.pause() means something (a queued agent is shown disabled). Done, review and question states have nothing to pause. */
-const PAUSABLE = new Set(['running', 'starting', 'needs-permission', 'queued']);
-const STOPPABLE = new Set(['running', 'starting', 'needs-permission', 'queued']);
-
 /**
  * The permission mode in the meta line: a menu of every mode, so any mode can be picked at any
  * time (Plan, then Manual after the plan is approved, then Auto or Bypass). Shift+Tab still cycles.
@@ -110,7 +104,6 @@ function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title:
   const refocus = useRef(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const nonce = useRenameRequest((s) => s.nonce);
-  const seen = useRef(nonce);
 
   const start = () => {
     if (!onRename) return;
@@ -118,12 +111,13 @@ function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title:
     setDraft(agent.title);
     setEditing(true);
   };
+  // A request for this agent, also one made just before Focus opened (the agent menu's Rename… navigates, then
+  // asks): taken once, so a later mount does not act on it again.
   useEffect(() => {
-    if (nonce === seen.current) return;
-    seen.current = nonce;
-    if (useRenameRequest.getState().agentId === agent.id) start();
+    if (!onRename || !useRenameRequest.getState().take(agent.id)) return;
+    start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nonce]);
+  }, [nonce, agent.id]);
   useEffect(() => {
     if (!editing && refocus.current) {
       refocus.current = false;
