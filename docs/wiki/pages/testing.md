@@ -302,6 +302,16 @@ pass on the retry. Bring the toggle to the state you need by its `aria-pressed` 
 `artifacts.spec.ts`: click only while it is not pressed, then expect it pressed). A test must also pass when
 run alone (`-g`), since a retry is.
 
+**Start a shortcut from a known state, never a click at fixed coordinates.** What sits at a point depends on
+the screen and on which empty state is showing (the Wall's "Start a project" or "No agents yet" buttons fill
+the middle of a 1440x900 window), so a click "to focus the page" can open Spawn or a dialog first. Wait until
+the app is ready, expect no open dialog (a modal keymap scope swallows Ctrl+K), dismiss toasts and blur to
+the body (`knownState(page)` in `files-search.spec.ts`). Command bar result sections are `role="group"`
+named by their heading: find a result as `bar.getByRole('group', { name: 'Files', exact: true }).getByRole('option', …)`,
+not by loose "Files" text. To run one spec, pass its path (`npx playwright test e2e/files-search.spec.ts`):
+a bare filter like `files-search` is matched against the full path, and an oIDE worktree folder named after
+the card matches every spec.
+
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
 - `agents.spec.ts`: `projects.open({ path })` at the IPC level (the native picker can't be driven),
