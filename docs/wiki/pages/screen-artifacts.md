@@ -829,6 +829,11 @@ or a copy of a reusable block, without a prompt.
   change its copies." Each block's menu (…): **Rename** (in place; a taken name is refused as above),
   **Stop being a block** (both pending `block` edits of its element, on whichever page it is, saved by
   its source) and **Select original** (on the page shown; another page's block says where it is).
+  A **right click on a block** (or the Menu key / Shift+F10 on it) opens **Insert at selection** and
+  then the same items (`blockItems`); on an **image**, Insert at selection only (`context_menu_opened`
+  surface `design_asset`). While nothing can be inserted (`blocked`: the note on top says why) the rows
+  are `aria-disabled`, not `disabled`, so they stay focusable and keep this menu: Insert at selection,
+  Rename and Stop being a block are disabled there with that reason as their hint.
   **Images**: the design's image files at any path (`img/logo.png` too) with a thumbnail of the image
   itself (`oide-artifact://<id>/<path>` in a sandboxed frame without scripts: the app's CSP keeps `img`
   to its own files) and their size. Enter or a click inserts a copy at the selection (as the tools do).
@@ -1033,7 +1038,10 @@ Designs only (not extension types), from the View switch: **Preview | Canvas | C
   shows the page and "Show index.html" to go back to the entry). Its **⋯ menu** sets the size
   (Desktop 1440, Tablet 768, Mobile 390, "Current" on the one it has, or **Custom width…**, a dialog),
   **Show full page height** / **Show device height**, **Duplicate frame** (a copy right of the frames on
-  its row; not at 12), **Zoom to frame** and **Remove frame**. **Full height**: the picker posts the
+  its row; not at 12), **Zoom to frame** and **Remove frame**. A **right click on the label** opens the
+  same items (one list, `frameItems`) under **Open in Preview**, as the Layers rows do
+  ([design-system › Right-click menus](design-system.md#right-click-menus); `context_menu_opened` surface
+  `design_frame`); the label keeps `bg-selected` while it is open. **Full height**: the picker posts the
   page's height with the viewport height it measured it at (`oide-page-height { h, vh }`: the body's own
   height, so a frame can shrink again; again whenever the page or the frame changes size). The Canvas
   keeps only a measurement made while the frame was at its **device height** (`withPageHeight`): inside
