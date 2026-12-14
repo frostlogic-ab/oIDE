@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
-import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
+import { cleanup, deleted, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
  * Worktree cleanup never gets lost (docs/wiki/pages/git-worktrees.md, "How a worktree is deleted"), through the real
@@ -150,5 +150,36 @@ describe('worktree cleanup never gets lost (main services, fake-claude)', () => 
     expect(out.archived?.worktreeRemoved).toBe(true);
     await waitFor(() => !existsSync(wt), 'worktree gone');
     expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
+  }, 120_000);
+
+  // The `deleted` test helper (harness.ts), which the integration tests use after a remove or an archive: a folder
+  // still there when the call returns passes once it goes, and one that would stay for good fails.
+  type Remove = { remove: (projectPath: string, path: string) => Promise<void> };
+  const worktreesOf = (h: Harness) => (h.services.agents as unknown as { o: { worktrees: Remove } }).o.worktrees;
+
+  it('deleted(): a folder still there when remove returns passes once it goes a moment later', async () => {
+    const { h, id, wt } = await idleAgent('never');
+    // Windows letting go of the folder only after the delete returned.
+    vi.spyOn(worktreesOf(h), 'remove').mockImplementationOnce(async (_project, path) => void setTimeout(() => rmSync(path, { recursive: true, force: true }), 1_000));
+    await h.call('agents.remove', { agentId: id, deleteWorktree: true });
+    expect(existsSync(wt)).toBe(true);
+    await deleted(h, wt);
+  }, 120_000);
+
+  it('deleted(): a delete that failed and was queued passes once the retry clears it', async () => {
+    const { h, id, wt } = await idleAgent('never');
+    vi.spyOn(worktreesOf(h), 'remove').mockRejectedValueOnce(new Error('git worktree remove timed out after 60000 ms'));
+    await h.call('agents.remove', { agentId: id, deleteWorktree: true });
+    expect(h.services.cleanup.queue.find(wt)).toBeDefined();
+    await deleted(h, wt);
+    expect(h.services.cleanup.queue.find(wt)).toBeUndefined();
+  }, 120_000);
+
+  it('deleted(): a folder never deleted, and neither queued nor kept as an intent, fails', async () => {
+    const { h, id, wt } = await idleAgent('never');
+    vi.spyOn(worktreesOf(h), 'remove').mockResolvedValueOnce(undefined);
+    await h.call('agents.remove', { agentId: id, deleteWorktree: true });
+    await expect(deleted(h, wt, 3_000)).rejects.toThrow(/to be deleted/);
+    expect(existsSync(wt)).toBe(true);
   }, 120_000);
 });
