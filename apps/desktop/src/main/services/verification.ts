@@ -32,7 +32,8 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *    `checks-missing`: never Verified, whatever a reviewer would say;
  * 2. failed → a `check-failure` message to the agent (state `fixing`, round + 1). A check that failed
  *    is first run once more by ChecksService (`rerunFailedChecks`): passing then, it is `flaky` and counts
- *    as passed, so nothing is sent;
+ *    as passed, so nothing is sent. The agent's next submit (a fix round) reruns only the checks that failed
+ *    (`rerunOnlyFailed`, `onlyFailed`): the others are `carried` and count as passed;
  * 3. passed or skipped → an independent reviewer when Settings turns it on (`ReviewerService.start`);
  * 4. verdict fail → the findings go to the agent as review feedback (state `fixing`, round + 1);
  * 5. verdict pass, or reviewer off → `verified`, on the worktree fingerprint it was reached on;
@@ -263,8 +264,11 @@ export interface VerificationOptions {
      * but the project declares checks (then the gate never ends Verified).
      */
     planned(agentId: string): Promise<ChecksPlan>;
-    /** `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). */
-    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean }): Promise<void>;
+    /**
+     * `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). `onlyFailed`: a
+     * fix round after a check-failure send-back in round `round`: run only the checks that failed, when that is safe.
+     */
+    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean; onlyFailed?: { round: number } }): Promise<void>;
     idle(agentId: string): Promise<void>;
     cancel(agentId: string): boolean;
     output(agentId: string, checkId: string): Promise<{ text: string }>;
@@ -1212,8 +1216,12 @@ export class VerificationService {
       else delete g.passOn;
       g.checks = 'running';
       this.publish(g, 'checking');
+      // Fix rounds (verification.md): an answer to a check-failure send-back reruns only the checks that failed. A review
+      // send-back, a main fixer, or the setting off runs the whole list; ChecksService also does when the list, the setup
+      // or a lockfile changed, or main was merged in, since the failed run.
+      const onlyFailed = sentBackChecks && v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id) ? { onlyFailed: { round: g.round } } : {};
       try {
-        await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks });
+        await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed });
         if (token === g.token) this.startEarly(g);
         await this.o.checks.idle(id);
       } catch (err) {
