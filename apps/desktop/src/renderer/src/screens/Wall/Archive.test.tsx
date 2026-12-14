@@ -148,6 +148,26 @@ describe('Wall › Archived', () => {
     await waitFor(() => expect(screen.queryByRole('article', { name: /Webhook retries spike/ })).toBeNull());
   });
 
+  it('a right-click or the Menu key on a row opens the archived agent menu; Unarchive puts it back', async () => {
+    useWall.setState({ view: 'archived' });
+    render(<WallScreen />);
+    const row = await screen.findByRole('article', { name: /Finished task 0/ });
+    fireEvent.contextMenu(row);
+    const menu = screen.getByRole('menu', { name: 'Actions for Finished task 0' });
+    const labels = within(menu).getAllByRole('menuitem').map((b) => b.textContent);
+    expect(labels).toEqual(expect.arrayContaining(['Open', 'Unarchive', 'Run again', 'Delete permanently…']));
+    expect(labels).not.toContain('Stop');
+    expect(labels).not.toContain('Archive');
+    fireEvent.keyDown(within(menu).getAllByRole('menuitem')[0]!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    expect(row.tabIndex).toBe(0);
+    fireEvent.keyDown(row, { key: 'ContextMenu' });
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Finished task 0' })).getByRole('menuitem', { name: 'Unarchive' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.unarchive', { agentId: 'arc-0' }));
+    await waitFor(() => expect(screen.queryByRole('article', { name: /Finished task 0/ })).toBeNull());
+  });
+
   it('an archived list longer than a screen is virtualized', async () => {
     const many = Array.from({ length: 200 }, (_, i) => ({ ...archived[2]!, id: `m-${i}`, title: `Task ${i}`, archived: { ...archived[2]!.archived!, at: 2_000_000 - i } }));
     const saved = archived.splice(0, archived.length, ...many);
