@@ -114,7 +114,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
-| Slot | `no_slot` | `supervisor.runningCount() < maxRunning`, counted across every account and CLI (Max running is one limit for the whole computer, ADR 0024 amendment 2026-12-10), no agent queued for a slot on any account (artifact agents count for neither: ADR 0017 amendment 2026-12-07), and one start per account per minute (`AUTOPILOT_PACE_MS`) |
+| Slot | `no_slot` | `supervisor.runningCount() < maxRunning`, counted across every account and CLI (Max running is one limit for the whole computer, ADR 0024 amendment 2026-12-10), no agent queued for a slot on any account (artifact agents count for neither: ADR 0017 amendment 2026-12-07), and one start per account per minute (`AUTOPILOT_PACE_MS`), or 10 s after that account's last Autopilot agent reached `running` when that comes first (`AUTOPILOT_PACE_RUNNING_MS`, see [The pace](#the-pace)) |
 
 The account lines (rate limit, signed in, usage ceiling, slot and pace) apply to each member of the account pool
 below; the board is the queue: Autopilot never adds a second queue in the supervisor.
@@ -182,6 +182,21 @@ rate-limit change (`AccountsService` `onChange`, not token counts), a settings c
 plus a 60 second safety net (`AUTOPILOT_TICK_MS`) and a wake-up at the end of the pace or the margin.
 Events are coalesced (250 ms). A failed start counts toward the pace. A rate-limited agent is never
 resumed by oIDE.
+
+### The pace
+
+One start per account per minute (`AUTOPILOT_PACE_MS`), so a start that fails is never retried in a tight loop
+(hard rule 6). The minute ends early once the start is known to have worked: `AutopilotService` remembers, in
+memory, the agent of the last start per account (`lastAgent`), and each evaluation notes the first time it sees
+that agent `running` or past it (`needs-permission`, `has-question`, `ready-for-review`, `paused`, `rate-limited`,
+`done`; an agent's status change evaluates within 250 ms). The next start on that account may go at the earlier
+of the last start plus a minute and 10 s after that (`AUTOPILOT_PACE_RUNNING_MS`); the wake-up is set for it. So
+three free slots fill in about the time two setups take, not two minutes.
+
+The full minute stays while the last agent is still `queued` or `starting` (a long setup), after a spawn that
+threw (the agent is forgotten before the spawn), when the agent ended in `error` (before or after it ran), when it
+was `stopped` before it ran, and after a restart of oIDE (nothing remembered; `lastStart` itself is saved). One
+start per evaluation, the other governor lines, the daily cap, the review limit and Pause are unchanged.
 
 ## Fix rounds rerun only the failed checks
 

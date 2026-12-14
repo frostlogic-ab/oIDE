@@ -255,3 +255,12 @@ The governor's slot line no longer counts per account: `no_slot` holds every sta
 slot on every account and CLI reach Max running, or while any agent is queued for one. A pool of two accounts with
 Max running 5 therefore runs at most 5 agents, not 10, whatever the pick; a pool never walks past a full account onto
 the next for a slot. Rate limit, signed out, usage ceiling and the one-start-a-minute pace stay per pool member.
+
+**Amendment 2026-12-15: the pace ends once the last start is running.** The one-start-a-minute pace spaced good
+starts too: N free slots (a board switched on, a hold on main ending, Resume, a landing batch) took N − 1 minutes
+to fill. The next start on an account may now go at the earlier of the last start plus `AUTOPILOT_PACE_MS` (60 s)
+and `AUTOPILOT_PACE_RUNNING_MS` (10 s) after oIDE saw that start's agent reach `running` (its worktree, setup and
+CLI are up, so the start worked). Which agent the last start was is kept in memory only. The full minute stays
+after a spawn that failed, while that agent is `queued` or `starting`, when it ended in `error`, and after a
+restart. A failed start still counts toward the full pace, so hard rule 6 holds; one start per evaluation and every
+other governor line are unchanged. No new telemetry.

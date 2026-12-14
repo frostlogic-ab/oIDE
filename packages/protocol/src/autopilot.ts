@@ -7,7 +7,8 @@ import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
  * allows it. The governor's lines, each of which can hold a start back:
  *
  * - `no_slot`: this computer has no free running slot (Max running, one limit across every account and CLI),
- *   an agent is still queued for one, or the account started an agent less than a minute ago (pace);
+ *   an agent is still queued for one, or the account started an agent less than a minute ago (pace; 10 s after
+ *   that agent reached `running`, when that comes first);
  * - `rate_limited`: the account is rate-limited, or its reset was less than two minutes ago;
  * - `signed_out`: the account's CLI reported that it is not signed in (every start would fail);
  * - `usage_ceiling`: the account's tightest plan window is at or above Settings › Agents › Autopilot's ceiling;
@@ -26,8 +27,13 @@ export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
 /** Margin after an account's rate-limit reset before Autopilot starts on it again (ms). */
 export const AUTOPILOT_RATE_LIMIT_MARGIN_MS = 2 * 60_000;
-/** At most one Autopilot start per account per this many ms. */
+/** At most one Autopilot start per account per this many ms (the pace: a start that fails is never retried in a tight loop). */
 export const AUTOPILOT_PACE_MS = 60_000;
+/**
+ * The pace ends earlier once the account's last Autopilot agent reached `running` (its worktree, setup and CLI are
+ * up, so the start worked): this many ms after oIDE saw it running, if that comes before `AUTOPILOT_PACE_MS`.
+ */
+export const AUTOPILOT_PACE_RUNNING_MS = 10_000;
 /** The longest account label `nextAccount` carries (an account's own label is at most 40 too). */
 export const AUTOPILOT_ACCOUNT_LABEL_MAX = 40;
 

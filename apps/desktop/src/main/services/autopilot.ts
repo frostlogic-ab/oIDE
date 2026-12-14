@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   AUTOPILOT_PACE_MS,
+  AUTOPILOT_PACE_RUNNING_MS,
   AUTOPILOT_TICK_MS,
   buildableDesigns,
   cardContentHash,
@@ -57,7 +58,8 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  *
  * The governor (hard rule 6), every line required: a free running slot on this computer (Max running counts every
  * account and CLI together) and nobody queued for one; not rate-limited (plus a two minute margin after the reset); the tightest plan window under the
- * usage ceiling; at most one start per account per minute and `startsPerDay` per board per local day;
+ * usage ceiling; at most one start per account per minute (or 10 s after the account's last Autopilot agent reached
+ * `running`, when that comes first) and `startsPerDay` per board per local day;
  * fewer than `reviewWip` Autopilot agents waiting for the person; not paused. The account lines apply to each
  * member of the account pool (`agents.autopilot.pool`, ADR 0039 amendment 2026-12-09): a start goes to the member
  * the pick chooses among those that do not hold, and holds only when every member holds. Several boards take turns:
@@ -212,6 +214,11 @@ const RANK: Record<PermissionMode, number> = { plan: 0, default: 1, acceptEdits:
 /** Gate states that are still oIDE's work, not the person's (ADR 0036). */
 const GATE_BUSY = new Set(['checking', 'reviewing', 'fixing']);
 const WORKING = new Set(['queued', 'starting', 'running']);
+/**
+ * States an agent reaches only after it ran: its worktree, setup and CLI were up, so the start worked (the pace may
+ * end early). `stopped` is not one (a person may stop it during setup); `error` keeps the full minute.
+ */
+const RAN = new Set(['running', 'needs-permission', 'has-question', 'ready-for-review', 'paused', 'rate-limited', 'done']);
 /** Agents whose work no longer competes for files (merged, or stopped for good). */
 const ENDED = new Set(['done', 'stopped']);
 
@@ -299,6 +306,11 @@ export class AutopilotService {
   private disposed = false;
   private lastEmitted = '';
   private last: AutopilotStatus = { paused: false, boards: [] };
+  /**
+   * The agent of the last start per account, and when an evaluation first saw it past `starting` (`RAN`): the pace
+   * ends 10 s after that. In memory only, so after a restart (or a spawn that failed) the full minute holds.
+   */
+  private readonly lastAgent = new Map<string, { id: string; ranAt?: number }>();
   /** The hold reason last sent to telemetry, per board (a hold is sent once per change). */
   private trackedHold = new Map<string, AutopilotHoldReason | undefined>();
   private readonly timers: AutopilotTimers;
@@ -526,11 +538,12 @@ export class AutopilotService {
       if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
       if (v.hold) verdicts[key] = v;
       else {
-        // Autopilot's own: the pace (one start per account per minute).
+        // Autopilot's own: the pace (one start per account per minute, or 10 s after its last agent ran).
         const last = this.state.lastStart[account];
-        if (last !== undefined && now - last < AUTOPILOT_PACE_MS && now >= last) {
-          this.wakeAt(last + AUTOPILOT_PACE_MS);
-          verdicts[key] = { hold: 'no_slot', retryAt: last + AUTOPILOT_PACE_MS };
+        const end = last === undefined ? undefined : this.paceEnd(account, last);
+        if (last !== undefined && end !== undefined && now < end && now >= last) {
+          this.wakeAt(end);
+          verdicts[key] = { hold: 'no_slot', retryAt: end };
         }
       }
       if (pool.pick !== 'least_usage') continue;
@@ -544,6 +557,28 @@ export class AutopilotService {
     const c = chooseAccount({ members: pool.members, pick: pool.pick, verdicts, usage, tokensToday, lastPicked: this.state.lastPicked });
     if (c.member) return { pool, member: c.member };
     return { pool, hold: { reason: c.hold, ...(c.usage !== undefined ? { usage: c.usage } : {}) } };
+  }
+
+  /**
+   * Note when the last Autopilot agent of each account first ran (`RAN`), or forget it when it ended in `error`
+   * (the full minute holds then). Called on every evaluation, which an agent's status change triggers.
+   */
+  private notePace(): void {
+    if (this.lastAgent.size === 0) return;
+    const now = this.now;
+    const agents = this.d.agents();
+    for (const [account, la] of this.lastAgent) {
+      const a = agents.find((x) => x.id === la.id);
+      if (a?.status === 'error') this.lastAgent.delete(account);
+      else if (la.ranAt === undefined && a && RAN.has(a.status)) la.ranAt = now;
+    }
+  }
+
+  /** When the pace of an account ends: a minute after its last start, or 10 s after that agent ran when sooner. */
+  private paceEnd(account: string, last: number): number {
+    const ranAt = this.lastAgent.get(account)?.ranAt;
+    const full = last + AUTOPILOT_PACE_MS;
+    return ranAt === undefined ? full : Math.min(full, ranAt + AUTOPILOT_PACE_RUNNING_MS);
   }
 
   /** What `autopilot_start` says about the pool: the pick and its size bucket (never which members). */
@@ -680,6 +715,7 @@ export class AutopilotService {
     }
     const evals: BoardEval[] = [];
     for (const id of this.state.boards) evals.push(await this.evalBoard(metas.get(id)!, true));
+    this.notePace();
 
     // The global lines: Pause, the review limit, then the account's.
     const autopilotAgents = this.d.agents().filter((a) => this.d.spec(a.id)?.autopilot);
@@ -840,6 +876,8 @@ export class AutopilotService {
     const now = this.now;
     // Counted before the spawn, so a failing start still keeps the pace (no tight retry).
     this.state.lastStart[plan.account] = now;
+    // Until this start's agent is known and seen running, the full minute holds (a spawn that throws keeps it).
+    this.lastAgent.delete(plan.account);
     // Round robin's cursor moves with the start, before the spawn too (a failed start does not retry the same member at once).
     if (pool.pick !== 'spawn_default') this.state.lastPicked = poolMemberKey(member);
     // Its turn is taken (fixers too): the next start goes to a board served longer ago.
@@ -877,6 +915,7 @@ export class AutopilotService {
       if (isFix) this.d.mainFix!.startFailed(projectId);
       return false;
     }
+    this.lastAgent.set(plan.account, { id: agent.id });
     if (isFix) this.d.mainFix!.started(projectId, agent);
     this.d.track?.('autopilot_start', { outcome: 'started', reordered: !!choice?.reordered, ...this.poolProps(pool) });
     // Flow (Usage › Flow): the card it started on and when the person approved it (the approval is spent now).
