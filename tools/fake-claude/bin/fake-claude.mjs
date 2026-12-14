@@ -19,6 +19,7 @@
 //   "Acceptance criteria not met" when the reviewer left a criterion unmet, "The built screens do not match" for a
 //   design mismatch)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
+//   reviewer-two-findings (a reviewer: fails the work with two findings, one on a changed line and one on the change as a whole, until review-fixed.txt is there)
 //   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
 //   reviewer-design (a reviewer: counts the images and design renders on its first message; with renders, a design
 //   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
@@ -636,6 +637,29 @@ const SCENARIOS = {
           verdict: 'fail',
           summary: 'review-fixed.txt is missing.',
           findings: [{ ...(file ? { path: file.path, ...(file.line ? { line: file.line, side: 'new' } : {}) } : {}), severity: 'blocker', body: 'Add review-fixed.txt.' }],
+        });
+    const text = r.ok ? `Verdict submitted (${fixed ? 'pass' : 'fail'}).` : `Could not submit the verdict: ${r.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
+   * A reviewer for a follow-up review (ADR 0034 amendment 2026-12-14): like reviewer-until-fixed, but fails with two
+   * findings, a major one on the first changed line and a blocker on the change as a whole.
+   */
+  async 'reviewer-two-findings'() {
+    const d = await useTool('mcp__oide__review_diff', {});
+    const file = firstDiffFile(d.text);
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const r = fixed
+      ? await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Both findings are resolved.', findings: [] })
+      : await useTool('mcp__oide__submit_verdict', {
+          verdict: 'fail',
+          summary: 'Two problems.',
+          findings: [
+            { ...(file ? { path: file.path, ...(file.line ? { line: file.line, side: 'new' } : {}) } : {}), severity: 'major', body: 'The first line is wrong.' },
+            { severity: 'blocker', body: 'Add review-fixed.txt.' },
+          ],
         });
     const text = r.ok ? `Verdict submitted (${fixed ? 'pass' : 'fail'}).` : `Could not submit the verdict: ${r.text}`;
     await assistant([{ type: 'text', text }]);

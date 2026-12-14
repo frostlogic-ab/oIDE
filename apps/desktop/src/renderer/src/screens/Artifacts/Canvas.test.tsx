@@ -10,6 +10,9 @@ import { CANVAS_LAYOUT_KEY, MAX_RECHECKS, RECHECK_DELAY, useCanvasLayouts, type 
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { isPagePath } from './model';
+import { trackContextMenuOpened } from '../../lib/telemetry';
+
+vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackContextMenuOpened: vi.fn() }));
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command === 'artifacts.previewUrl') {
@@ -201,6 +204,32 @@ describe('design Canvas', () => {
 
     fireEvent.keyDown(screen.getByRole('separator', { name: 'Width of index.html · 1000 px' }), { key: 'ArrowRight', shiftKey: true });
     expect(labels()[0]).toBe('index.html · 1100 px');
+  });
+
+  it("right-clicking a frame's label opens Open in Preview and the same items as its ··· menu", async () => {
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'a', page: 'index.html', width: 1440, x: 0, y: 0 }], view: { zoom: 0.5, x: 0, y: 40 } });
+    const { onOpenInPreview } = renderCanvas();
+    vi.mocked(trackContextMenuOpened).mockClear();
+    fireEvent.contextMenu(screen.getByText('index.html · Desktop'));
+    const menu = screen.getByRole('menu', { name: 'Frame options for index.html · Desktop' });
+    const names = within(menu).getAllByRole('menuitem').map((i) => i.textContent);
+    expect(names[0]).toBe('Open in Preview');
+    // The rest is the ··· menu, in its order.
+    fireEvent.click(screen.getByRole('button', { name: 'Frame options for index.html · Desktop' }));
+    const dots = (await screen.findAllByRole('menuitem')).filter((i) => !menu.contains(i)).map((i) => i.textContent);
+    expect(names.slice(1)).toEqual(dots);
+    expect(dots).toEqual(expect.arrayContaining([expect.stringMatching(/^Custom width…/), 'Show full page height', 'Duplicate frame', 'Zoom to frame', 'Remove frame']));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(vi.mocked(trackContextMenuOpened)).toHaveBeenCalledWith('design_frame', 'pointer');
+
+    // A size from the right-click menu does what it does from ···.
+    fireEvent.contextMenu(screen.getByText('index.html · Desktop'));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Frame options for index.html · Desktop' })).getByRole('menuitem', { name: /Mobile 390/ }));
+    expect(labels()).toEqual(['index.html · Mobile']);
+    // Open in Preview opens that page at that size.
+    fireEvent.contextMenu(screen.getByText('index.html · Mobile'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Preview' }));
+    expect(onOpenInPreview).toHaveBeenCalledWith('index.html', 390);
   });
 
   it('Full height grows a frame to the height its page reports', async () => {
