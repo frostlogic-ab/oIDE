@@ -20,7 +20,7 @@ export function FolderBreadcrumb({ path, searching, onGo }: { path: ArtifactFold
   const steps: Array<{ id: string | undefined; name: string }> = [{ id: undefined, name: 'Artifacts' }, ...path.map((f) => ({ id: f.id, name: f.name }))];
   return (
     <nav aria-label="Folder" className="min-w-0">
-      <ol className="m-0 p-0 list-none flex items-center gap-1 flex-wrap text-[12.5px]">
+      <ol className="m-0 -ml-1.5 p-0 list-none flex items-center gap-1 flex-wrap text-[12.5px]">
         {steps.map((s, i) => {
           const last = i === steps.length - 1;
           return (
