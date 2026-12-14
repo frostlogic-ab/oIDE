@@ -31,7 +31,7 @@ import { loadWindowState, MIN_HEIGHT, MIN_WIDTH, trackWindowState } from './wind
 import { cascadePosition, NEW_WINDOW_ARG, WindowRegistry } from './windows.js';
 import { keepHiddenWindowsRendering, keepWindowHidden, windowsHidden } from './hidden-windows.js';
 import { APP_USER_MODEL_ID, DEV_APP_USER_MODEL_ID, appUserModelId, brandAppShortcuts, releaseForeignShortcuts, resolveAppIcon } from './app-icon.js';
-import { CrashReports, LogManager, openWithRecovery, parseLevel, readCrashReportsPref, Redactor, runShutdown, watchRenderer, writeCrashReportsPref, type ReliabilityContext } from './reliability/index.js';
+import { CrashReports, LogManager, openWithRecovery, parseLevel, readCrashReportsPref, Redactor, runShutdown, StartupTimer, watchRenderer, writeCrashReportsPref, type ReliabilityContext } from './reliability/index.js';
 import { electronTransport, fileSinkTransport, isOnline } from './telemetry/electron.js';
 import { TelemetryObservers } from './telemetry/observers.js';
 import { createScrubber } from './telemetry/scrub.js';
@@ -157,6 +157,8 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 async function start(): Promise<void> {
+  // How long each start-up phase takes, from the process's start (reliability.md › Startup phases).
+  const startup = new StartupTimer({ start: 0 });
   // Opened from the Dock or Finder, oIDE has launchd's PATH, not the shell's: `claude`, `gh`, `node`
   // and `pnpm` would look missing. Ask the login shell while Electron gets ready (shell-path.ts).
   const shellPath = new StartupShellPath({ wanted: shellPathWanted(process.platform, app.isPackaged), dir: app.getPath('userData') });
@@ -292,11 +294,13 @@ async function start(): Promise<void> {
   });
 
   await app.whenReady();
+  startup.mark('whenReady');
   if (appIcon.dock) app.dock?.setIcon(appIcon.dock);
   if (process.platform === 'win32' && !app.isPackaged && appIcon.window) brandDevShortcut(appIcon.window);
   if (process.platform === 'win32' && app.isPackaged) releaseDevShortcuts();
 
   await hardenApp({ isAppUrl, dev: Boolean(devServerUrl) });
+  startup.mark('hardenApp');
 
   const userDataDir = app.getPath('userData');
   roots.add(userDataDir, 'app-data');
@@ -320,6 +324,7 @@ async function start(): Promise<void> {
     openFolder: (dir) => void shell.openPath(dir),
     log,
   });
+  startup.mark('db.open');
   if (!store) {
     log.warn('quitting: the database could not be opened');
     logs.close();
@@ -331,6 +336,7 @@ async function start(): Promise<void> {
   // Waits for the shell's answer: at most 1.5 s from its start when a PATH was saved at an earlier
   // start (then that one is used), else at most 5 s (the first start).
   const startPath = await shellPath.apply();
+  startup.mark('shellPath.apply');
   const pathAtStart = process.env.PATH;
   reliability.shellPath = () => shellPath.current();
   log.info('shell PATH', { outcome: startPath.outcome, added: startPath.added, ms: startPath.ms, shell: startPath.shell, saved: startPath.saved === true });
@@ -349,6 +355,7 @@ async function start(): Promise<void> {
     log,
     onQuit: (fn, name) => quitHooks.push({ name: name ?? `hook ${quitHooks.length + 1}`, fn }),
     reliability,
+    startup,
   };
 
   const router = new IpcRouter({
@@ -358,6 +365,9 @@ async function start(): Promise<void> {
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
   const services = await createServices(ctx, { store });
+  // The rest of createServices after its startup block (protocol handlers, the updater).
+  startup.mark('services.finish');
+  const servicesMs = startup.between('shellPath.apply', 'services.finish') ?? 0;
   // Startup used the saved PATH: when the shell's late answer changed PATH (also while services
   // were starting), find the CLI again if it was not found with the saved one.
   if (startPath.saved) {
@@ -389,6 +399,18 @@ async function start(): Promise<void> {
     await telemetry.shutdown(2_000);
   }, 'telemetry');
   let startReported = false;
+  // Time from services ready to the first window's did-finish-load (set then).
+  let windowMs = 0;
+  let firstLoad = true;
+  const logStartup = (): void => {
+    if (!firstLoad) return;
+    firstLoad = false;
+    startup.mark('window');
+    windowMs = startup.between('services.finish', 'window') ?? 0;
+    const s = startup.summary();
+    // Phase names and whole ms only: never paths.
+    log.info('startup phases', { totalMs: Math.round(s.totalMs), createServicesMs: Math.round(servicesMs), windowMs: Math.round(windowMs), phases: startup.line() });
+  };
   const reportStart = async (): Promise<void> => {
     if (startReported) return;
     startReported = true;
@@ -401,6 +423,8 @@ async function start(): Promise<void> {
     telemetry.track('app_started', {
       app_version: appVersionValue(app.getVersion()),
       cold_start_ms: Math.min(coldStartMs, 86_400_000),
+      services_ms: Math.min(Math.round(servicesMs), 86_400_000),
+      window_ms: Math.min(Math.round(windowMs), 86_400_000),
       cli_found: !!cli?.found,
       cli_version: cli?.found ? cliVersionBucket(cli.version) : 'none',
       cli_path_set: Boolean(services.store.settings.get().claude.cliPath),
@@ -482,6 +506,7 @@ async function start(): Promise<void> {
       if (windows.size === 0) closeSnapshotWindows();
     });
     win.webContents.on('did-finish-load', () => {
+      logStartup();
       setTimeout(() => services.flushNotices(), 500);
       void reportStart();
     });
@@ -531,6 +556,8 @@ async function start(): Promise<void> {
   };
 
   const firstWindow = openWindow();
+  startup.mark('window.create');
+  // Resolves on the window's did-finish-load, where the `window` phase is marked and logged.
   await loadApp(firstWindow);
 
   openAnotherWindow = (trigger) => {

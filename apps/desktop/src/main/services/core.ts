@@ -2173,8 +2173,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
 
   // ---------------------------------------------------------------- startup
+  // Each await here holds up the first window: marked for the `startup phases` log line (reliability.md).
+  const startup = ctx.startup;
+  startup?.mark('services.build');
 
   const list = await projects.restore();
+  startup?.mark('projects.restore');
   // Ready worktrees from the last run: gone folders are dropped, what is over the limit is deleted (in the background).
   pool.restore();
   // Worktree folders a program kept us from deleting last time; then every 5 minutes (backoff per folder).
@@ -2182,6 +2186,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
     ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
   });
+  startup?.mark('cleanup.runPending');
   if (pending.removed.length) ctx.log.debug('finished removing worktree folders from last run', pending.removed.length);
   for (const p of pending.removed) if (!treeDeleter.isTrash(p)) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
   // Folders a quit left in the worktree trash (their worktrees were already removed): deleted in the background.
@@ -2199,6 +2204,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     const orphans = await worktrees.orphans(p.path, p.id, known).catch(() => []);
     if (orphans.length) notices.push({ level: 'info', message: `${p.name}: ${orphans.length} orphaned worktree${orphans.length === 1 ? '' : 's'} found. Clean them up in Settings › Projects › Agent branches and worktrees.` });
   }
+  startup?.mark('worktrees.prune/orphans');
   try {
     store.events.compactOlderThan(30);
     // Older samples are summed per day into usage_daily first (the Usage screen's year view).
@@ -2206,12 +2212,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   } catch (err) {
     ctx.log.warn('event compaction failed', err);
   }
+  startup?.mark('compact');
   await artifacts.rescan(list.map((p) => ({ id: p.id, path: p.path }))).catch((err) => ctx.log.warn('artifact rescan failed', err));
+  startup?.mark('artifacts.rescan');
   // The agent → card index, before agents are restored (their summaries are followed from here on).
   await boardFollow.start().catch((err) => ctx.log.warn('board follow index failed', err));
+  startup?.mark('boardFollow.start');
   late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
+  startup?.mark('extensions.start');
   await agents.restore();
+  startup?.mark('agents.restore');
   // Restored agents on a card: followed from where they are (agents from an older build are baselined).
   boardFollow.afterRestore();
   // Restored agents on a card: baselined (first seen) or compared with what they last received.
@@ -2224,11 +2235,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (resets.length) svc.noteRateLimit(Math.max(...resets));
   }
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
+  startup?.mark('agents.afterRestore');
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
+  startup?.mark('retrieval.recover');
   // Video export sessions live on their agents (`videoExport`): watched from here, stale staging dropped.
   await videoExport.recover().catch((err) => ctx.log.warn('video export recovery failed', err));
+  startup?.mark('videoExport.recover');
   // Reviewers left from the last run have no review any more: archived, worktrees deleted.
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
+  startup?.mark('reviewer.recover');
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
   // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
