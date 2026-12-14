@@ -178,7 +178,7 @@ describe('parser against real CLI 2.1.325 recordings', () => {
  * line parses and nothing is thrown on or turned into `unknown`.
  */
 describe('parser against real CLI 2.1.333 background-command recordings', () => {
-  const BACKGROUND = ['finish', 'kill', 'timeout', 'watcher', 'turn-end', 'stop-task', 'exit'];
+  const BACKGROUND = ['finish', 'kill', 'timeout', 'watcher', 'turn-end', 'stop-task', 'exit', 'subagent'];
   const counts = (ev: ReturnType<typeof parseTranscript>) => byType(ev, 'background-tasks').map((e) => e.count);
   const ends = (ev: ReturnType<typeof parseTranscript>) =>
     byType(ev, 'subagent-task')
