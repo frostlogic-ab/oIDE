@@ -5,9 +5,11 @@ import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harnes
 /**
  * Budget per card for unattended work (ADR 0039, autopilot.md › Budget per card) end to end in plain
  * Node: the real IPC router and services, tools/fake-claude as every agent (`review` scenario: it
- * writes a file, runs a command, submits for review). Tokens are added to `usage_samples` while the
- * agent waits on its first permission prompt, as a long turn would add them; the check runs when the
- * turn ends. The agent is paused after its turn, never in it, and waits under Needs you.
+ * writes a file, runs a command, submits for review). Tokens are added to `usage_samples` during the
+ * turn, as a long turn would add them: while a hand-started agent waits on its first permission prompt, and
+ * for an Autopilot agent (Auto, which runs `npm test` without asking, as recorded in
+ * real-auto-denied*.jsonl) as soon as its turn is running. The check runs when the turn ends. The agent is
+ * paused after its turn, never in it, and waits under Needs you.
  */
 
 const open: Harness[] = [];
@@ -20,9 +22,11 @@ afterEach(async () => {
 const BODY = 'Write the file. [fake-scenario:review]';
 const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
 
-async function setup() {
+async function setup(onEvent?: (h: Harness, event: string, payload: unknown) => void) {
   const clock = { now: Date.now() };
-  const h = await startHarness({ confirm: 'accept', autopilotNow: () => clock.now });
+  const self: { h?: Harness } = {};
+  const h = await startHarness({ confirm: 'accept', autopilotNow: () => clock.now, ...(onEvent ? { onEvent: (e, p) => self.h && onEvent(self.h, e, p) } : {}) });
+  self.h = h;
   open.push(h);
   dirs.push(h.userData);
   const repo = makeRepo();
@@ -62,13 +66,21 @@ function drive(h: Harness, id: string, ok: (s: AgentSummary) => boolean, what: s
 
 describe('budget per card (main services, fake-claude)', () => {
   it('an Autopilot agent past its token cap is paused after its turn, shows under Needs you with the reason, and continues only on the person\'s word', async () => {
-    const { h, project } = await setup();
+    // Mid-turn spend for the Autopilot agent: Auto asks nothing for this turn, so add it once the turn runs.
+    let spent = false;
+    const { h, project } = await setup((hh, event, payload) => {
+      const s = payload as AgentSummary;
+      if (spent || event !== 'agents.summary' || !s.autopilot || s.status !== 'running') return;
+      spent = true;
+      hh.services.store.usage.add({ agentId: s.id, ts: Date.now(), usage: { input: 150_000, output: 1_000 } });
+    });
     const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: project.id, location: 'app-data' });
     await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Runaway card', column: 'Approved', body: BODY }] });
     await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
     const started = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.autopilot), 'the Autopilot agent');
 
-    const paused = await drive(h, started.id, (s) => s.status === 'paused', 'paused over its budget', { tokens: 150_000 });
+    const paused = await drive(h, started.id, (s) => s.status === 'paused', 'paused over its budget');
+    expect(spent).toBe(true);
     // The turn finished first: it submitted its work before the pause.
     expect(paused.review?.summary).toBe('Added feature.txt.');
     expect(paused.budget).toMatchObject({ maxTokens: 100_000, budgets: 1, over: { kind: 'tokens' } });

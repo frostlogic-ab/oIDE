@@ -22,6 +22,8 @@
 //   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
 //   build-with-evidence (writes feature.txt, then as capture-evidence: captures each loopback URL and submits with them)
 //   review-workflow (as review, and also writes .github/workflows/ci.yml: a path that always needs a person)
+//   auto-denials (four download-and-run Bash commands: in Auto the classifier blocks three, the fourth goes to the
+//   permission prompt tool, as recorded in real-auto-denied-repeated.jsonl)
 //   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
 //   capture-design (a design's artifact agent: says whether its contract asks for artifact_capture, makes `.hero` two

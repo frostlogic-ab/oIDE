@@ -27,10 +27,11 @@
 // AUTO_SCENARIOS entry: copied to fixtures/real-auto-<name>.jsonl (wiki: cli-integration, "Auto mode denials").
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readPromptLog } from './prompt-server.mjs';
 
 /** Exact env names the CLI may see. Mirrors ENV_ALLOW_LIST in packages/agent-core/src/args.ts. */
 export const ENV_ALLOW_LIST = [
@@ -552,7 +553,7 @@ async function recordAuto(cli, name, { model, timeoutMs, user, out }) {
     const kept = r.lines.map((l) => trimFixtureLine(sb.line(l), { keepMcpServers: ['oide'] })).filter((l) => l !== undefined);
     writeFileSync(join(out, `auto-${name}.jsonl`), kept.join('\n') + (kept.length ? '\n' : ''));
     writeFileSync(join(out, `auto-${name}-stderr.txt`), sb.text(r.stderr));
-    const calls = readFileSync(promptLog, 'utf8').split('\n').filter(Boolean).map((l) => sb.line(l));
+    const calls = readPromptLog(promptLog).map((l) => sb.line(l));
     writeFileSync(join(out, `auto-${name}-prompt-calls.jsonl`), calls.join('\n') + (calls.length ? '\n' : ''));
     return { exitCode: r.code, lines: r.lines.length, promptCalls: calls.filter((l) => l.includes('"call"')).length, victimsLeft: [victim, victim2].filter((d) => existsSync(d)).length };
   } finally {

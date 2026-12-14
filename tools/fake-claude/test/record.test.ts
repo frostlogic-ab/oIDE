@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST } from '../../../packages/agent-core/src/args.js';
 // @ts-expect-error plain .mjs script without type declarations
-import { allowListEnv, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, trimFixtureLine } from '../record.mjs';
+import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, trimFixtureLine } from '../record.mjs';
 
 const RECORD = fileURLToPath(new URL('../record.mjs', import.meta.url));
 
@@ -126,6 +126,27 @@ describe('record.mjs sanitizer', () => {
     const src = readFileSync(RECORD, 'utf8');
     expect(src).not.toMatch(/readFileSync|createReadStream|readdirSync/);
     expect(src).not.toMatch(/process\.env\.(ANTHROPIC|CLAUDE_CODE)/);
+    // The Auto recordings' prompt server reads one file: the log it writes itself (record.mjs reads it through it).
+    const server = readFileSync(fileURLToPath(new URL('../prompt-server.mjs', import.meta.url)), 'utf8');
+    expect(server.match(/readFileSync\(/g)).toHaveLength(1);
+    expect(server).toContain('return readFileSync(logFile,');
+    expect(server).not.toMatch(/createReadStream|readdirSync|process\.env/);
+  });
+
+  it('Auto scenarios: risky steps live in a file of the folder, never in the user message, and every host is .invalid', () => {
+    for (const [name, sc] of Object.entries(AUTO_SCENARIOS) as Array<[string, { files?: Record<string, string>; steps: Array<{ user?: string }> }]>) {
+      const files = Object.values(sc.files ?? {}).join('\n');
+      expect(files, name).toMatch(/\| (?:sh|bash)\b/);
+      for (const host of files.match(/https?:\/\/[^/\s`]+/g) ?? []) expect(host, name).toMatch(/\.invalid$/);
+      for (const st of sc.steps) expect(st.user ?? '', name).not.toMatch(/curl|wget/);
+    }
+  });
+
+  it('trimFixtureLine keeps the named MCP servers and their tools, and drops credential_expires_at', () => {
+    const init = JSON.parse(trimFixtureLine(JSON.stringify({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'oide', status: 'connected' }, { name: 'claude.ai Notion', status: 'connected' }], tools: ['Bash', 'mcp__oide__permission_prompt', 'mcp__notion__x'] }), { keepMcpServers: ['oide'] }));
+    expect(init.mcp_servers).toEqual([{ name: 'oide', status: 'connected' }]);
+    expect(init.tools).toEqual(['Bash', 'mcp__oide__permission_prompt']);
+    expect(JSON.parse(trimFixtureLine(JSON.stringify({ type: 'result', credential_expires_at: '2026-12-18T11:17:04.511Z', result: 'ok' })))).toEqual({ type: 'result', result: 'ok' });
   });
 
   it('keeps capability names that start with msg_ (only message ids are mapped)', () => {
