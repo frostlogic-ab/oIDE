@@ -1795,3 +1795,192 @@ describe('Move to repository… / Move to Personal… (screen-artifacts.md › M
     expect(within(view).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(before);
   });
 });
+
+describe('Folders (screen-artifacts.md › Folders)', () => {
+  // Clients › Acme, and Sprint 2 at the top. The doc is in Acme, the whiteboard in Clients, the design at the root.
+  const folder = (id: string, name: string, parentId?: string) => ({ id, name, createdAt: now, ...(parentId ? { parentId } : {}) });
+  let folders: Array<ReturnType<typeof folder>>;
+  let placement: Record<string, string>;
+  const base = invoke.getMockImplementation()!;
+  beforeEach(() => {
+    // Other tests add boards to the library: this one starts from the three artifacts.
+    list.splice(3);
+    folders = [folder('f-clients', 'Clients'), folder('f-acme', 'Acme', 'f-clients'), folder('f-s2', 'Sprint 2')];
+    placement = { 'a-doc': 'f-acme', 'a-board': 'f-clients' };
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      switch (command) {
+        // A new array each time, as from main (the base answer is the one array other tests push to).
+        case 'artifacts.list':
+          return [...list];
+        case 'artifacts.folders':
+          return { folders: [...folders], placement: { ...placement } };
+        case 'artifacts.folderCreate': {
+          const i = input as { name: string; parentId?: string };
+          const taken = (n: string) => folders.some((f) => (f.parentId ?? undefined) === i.parentId && f.name.toLowerCase() === n.toLowerCase());
+          let name = i.name;
+          for (let k = 2; taken(name); k++) name = `${i.name} ${k}`;
+          const made = folder(`f-new-${folders.length}`, name, i.parentId);
+          folders.push(made);
+          return made;
+        }
+        case 'artifacts.folderRename': {
+          const { id, name } = input as { id: string; name: string };
+          const f = folders.find((x) => x.id === id)!;
+          if (folders.some((x) => x.id !== id && x.parentId === f.parentId && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`[conflict] There is already a folder named "${name}" here.`);
+          f.name = name;
+          return { ...f };
+        }
+        case 'artifacts.place': {
+          const { ids, folderId } = input as { ids: string[]; folderId: string | null };
+          for (const id of ids) if (folderId) placement[id] = folderId;
+          return { ok: true };
+        }
+        default:
+          return base(command, input);
+      }
+    });
+  });
+  afterEach(() => invoke.mockImplementation(base));
+
+  const router = () => useRouter.getState();
+  /** The grid's tiles and cards in order: a folder by its name, an artifact by its title. */
+  const tiles = () =>
+    within(grid())
+      .getAllByRole('button')
+      .map((b) => (b.dataset.folderId ? `folder:${b.querySelector('.font-semibold')?.textContent}` : b.querySelector('span')?.textContent));
+  const tile = (name: string) => screen.findByRole('button', { name: new RegExp(`^${name}, folder`) });
+  const crumbs = () => within(screen.getByRole('navigation', { name: 'Folder' })).getAllByRole('button');
+
+  it('shows the folder tiles before the artifacts, with counts that follow the project filter', async () => {
+    render(<ArtifactsScreen />);
+    await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+    expect(await tile('Clients')).toHaveProperty('textContent', 'Clients2 artifacts');
+    expect((await tile('Sprint 2')).textContent).toContain('0 artifacts');
+    // The root's breadcrumb is the root alone, and current.
+    expect(crumbs().map((b) => [b.textContent, b.getAttribute('aria-current')])).toEqual([['Artifacts', 'page']]);
+
+    // Another project scope: the folders stay, the counts change.
+    act(() => useScope.setState({ scope: 'billing-api' }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /^Clients, folder/ }) as HTMLElement).textContent).toContain('1 artifact'));
+    expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2']);
+  });
+
+  it('a double-click or Enter on a tile opens the folder; the breadcrumb goes back to a parent', async () => {
+    render(<ArtifactsScreen />);
+    fireEvent.doubleClick(await tile('Clients'));
+    await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+    expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } });
+
+    fireEvent.keyDown(await tile('Acme'), { key: 'Enter' });
+    await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+    expect(crumbs().map((b) => b.textContent)).toEqual(['Artifacts', 'Clients', 'Acme']);
+    expect(crumbs()[2]!.getAttribute('aria-current')).toBe('page');
+    expect(crumbs()[1]!.getAttribute('aria-current')).toBeNull();
+
+    fireEvent.click(crumbs()[1]!);
+    await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+    fireEvent.click(crumbs()[0]!);
+    await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+  });
+
+  it('Back returns to the previous folder and Forward steps in again; a folder that is gone is the root', async () => {
+    render(<ArtifactsScreen />);
+    fireEvent.doubleClick(await tile('Clients'));
+    fireEvent.doubleClick(await tile('Acme'));
+    await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+    act(() => router().goBack());
+    await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+    act(() => router().goForward());
+    await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+
+    // Acme deleted elsewhere: the route falls back to the root, without an error.
+    folders = folders.filter((f) => f.id !== 'f-acme');
+    delete placement['a-doc'];
+    emit('artifacts.changed', { change: 'folders' });
+    await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: {} }));
+    await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Webhook retry design']));
+    expect(useUi.getState().toasts).toEqual([]);
+  });
+
+  it('opening an artifact keeps its folder: closing it returns there', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    fireEvent.doubleClick(await cardOf(/Session lifecycle/));
+    expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-board', open: true, folderId: 'f-clients' } });
+    act(() => router().goBack());
+    await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+  });
+
+  it('a search looks through every folder and shows where each match is', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-s2' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    expect(await screen.findByText('This folder is empty.')).toBeTruthy();
+    expect(screen.getByText('Drag artifacts here or create one.')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Search artifacts'), { target: { value: 'e' } });
+    await waitFor(() => expect(tiles()).toEqual(['Main window v2', 'Webhook retry design', 'Session lifecycle']));
+    expect(screen.getByRole('navigation', { name: 'Folder' }).textContent).toBe('Results in all folders');
+    expect(within(await cardOf(/Webhook retry design/)).getByText('Clients › Acme')).toBeTruthy();
+    expect(within(await cardOf(/Session lifecycle/)).getByText('Clients')).toBeTruthy();
+    expect((await cardOf(/Main window v2/)).textContent).not.toContain('›');
+  });
+
+  it('New folder creates one in the current folder, in rename mode: Enter saves, Esc cancels, an empty name is refused', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    await tile('Acme');
+    fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+    const field = (await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement;
+    expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder', parentId: 'f-clients' });
+    expect(field.value).toBe('New folder');
+    expect(document.activeElement).toBe(field);
+
+    fireEvent.change(field, { target: { value: '  ' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.getByRole('alert').textContent).toBe('Give the folder a name.');
+    // A name taken by a sibling: main refuses it, and the field says why.
+    fireEvent.change(field, { target: { value: 'acme' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect((await screen.findByRole('alert')).textContent).toBe('There is already a folder named "acme" here.');
+    fireEvent.change(field, { target: { value: 'Contracts' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Folder name' })).toBeNull());
+    expect(invoke).toHaveBeenCalledWith('artifacts.folderRename', { id: 'f-new-3', name: 'Contracts' });
+    expect(tiles()).toEqual(['folder:Acme', 'folder:Contracts', 'Session lifecycle']);
+
+    // A second one is "New folder" again here (main numbers a taken name); Esc keeps the name it was made with.
+    invoke.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+    const second = (await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement;
+    fireEvent.change(second, { target: { value: 'Drafts' } });
+    fireEvent.keyDown(second, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Folder name' })).toBeNull());
+    expect(invoke.mock.calls.filter(([c]) => c === 'artifacts.folderRename')).toEqual([]);
+    expect(tiles()).toEqual(['folder:Acme', 'folder:Contracts', 'folder:New folder', 'Session lifecycle']);
+    expect(document.activeElement).toBe(await tile('New folder'));
+  });
+
+  it('numbers a taken name: a second New folder at the root is New folder 2', async () => {
+    folders.push(folder('f-nf', 'New folder'));
+    render(<ArtifactsScreen />);
+    await tile('Clients');
+    fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+    expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('New folder 2');
+    expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder' });
+  });
+
+  it('a new artifact made inside a folder lands in it', async () => {
+    useScope.setState({ scope: 'oide' });
+    useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-s2' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    await screen.findByText('This folder is empty.');
+    fireEvent.click(screen.getByRole('button', { name: '+ New artifact' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Title' }), { target: { value: 'Sprint notes' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.place', { ids: ['b-created'], folderId: 'f-s2' }));
+    emit('artifacts.changed', { id: 'b-created', change: 'created' });
+    await waitFor(() => expect(tiles()).toEqual(['Sprint notes']));
+    expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-created', folderId: 'f-s2' } });
+  });
+});

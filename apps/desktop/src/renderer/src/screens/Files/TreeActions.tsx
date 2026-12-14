@@ -16,7 +16,8 @@ import { isImeComposing } from '../../lib/ime';
 
 const mod = (key: string) => (isMac() ? `⌘${key}` : `Ctrl+${key}`);
 
-const revealLabel = () => (isMac() ? 'Reveal in Finder' : oide.platform === 'win32' ? 'Reveal in File Explorer' : 'Open containing folder');
+/** "Reveal in Finder" / "Reveal in File Explorer" / "Open containing folder" (also the Review file menu). */
+export const revealLabel = () => (isMac() ? 'Reveal in Finder' : oide.platform === 'win32' ? 'Reveal in File Explorer' : 'Open containing folder');
 export const trashName = () => (isMac() ? 'Trash' : oide.platform === 'win32' ? 'Recycle Bin' : 'trash');
 
 /** The folder a row's New / Paste goes into: the folder itself (its last compacted folder), or a file's folder. */
@@ -24,7 +25,8 @@ export const targetDir = (r?: TreeRow): string => (!r ? '' : r.kind === 'dir' ? 
 /** The entry a row's Rename / Delete / Copy acts on (a compacted folder chain: its last folder). */
 const entryOf = (r: TreeRow) => r.contentPath;
 
-async function copyText(text: string, what: string) {
+/** Copies text and says so in a toast (also the Review file menu). */
+export async function copyText(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text);
     toast(`Copied ${what}`, 'success', { duration: 2000 });

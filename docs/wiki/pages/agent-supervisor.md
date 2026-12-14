@@ -16,6 +16,7 @@ Permission prompts and review: [mcp-server](mcp-server.md). Tests: [testing](tes
 | `driver.ts` | `ClaudeCliDriver implements AgentDriver`; `AgentHandle` with `events`, `send`, `interrupt` (control request, SIGINT fallback), `setMode` (control request), `dispose` (end stdin, then `taskkill /T /F` or process-group kill). `rawJsonOf(event)` gives the stdout line. `LineSplitter` splits stdout/stderr into lines, searching only each new chunk. |
 | `reducer.ts` | `AgentReducer.apply(event) → { summary, changed, subagents }`, `createSummary`, `describeToolUse`. `changed` is a per-key compare of the shallow copy (content compare for replaced objects), not a stringify of the whole summary. |
 | `subagents.ts` | `SubagentTracker` (see [subagents](subagents.md)). |
+| `background.ts` | `BackgroundCommandTracker`: one `BackgroundCommandInfo` per command the agent left running (see [Background commands](#background-commands)). |
 | `ports.ts` | Interfaces other packages implement (below). |
 | `supervisor.ts` | `Supervisor`. |
 
@@ -250,6 +251,35 @@ minutes: its first request was 84.8k (42% against 200k; the CLI says 8% of 1M) a
 really 15%) and 184k (92%, really 18%) before any result arrived. Token counting itself was right. Todos come from `TodoWrite` input, plan text from `ExitPlanMode` input.
 
 **Plan approval.** Allowing `ExitPlanMode` approves the plan. The answer may carry `implementIn` (`acceptEdits` or `default`); `answerPermission` keeps it as `planApproval` and, when that tool call's `tool-result` arrives (the CLI has left plan mode on its own by then), switches the live CLI with a `set_permission_mode` control request (`implementPlanIn`; never the interrupt + resume fallback, which would cut the implementing turn). The spec follows the CLI's mode change as usual. `ExitPlanMode` never gets a suggested "Always" rule (`suggestRule` in `mcp-server/src/rules.ts`): each plan is approved on its own.
+
+## Background commands
+
+`BackgroundCommandTracker` (`background.ts`) sits next to `SubagentTracker` in the reducer and keeps
+`AgentSummary.backgroundCommands`: one `BackgroundCommandInfo` per command the agent (lead or subagent) left running,
+with its CLI id, the starting `toolUseId`, `subagentId` (the subagent's id, when a subagent started it), command,
+description, status (`running` → `done` / `failed` / `timed-out` / `stopped`), start and end, `timeoutMs`, `exitCode`,
+the last 4 KB of output seen (`outputTail`) and `stopRequested` (set by oIDE's stop,
+[ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md)). Shapes per CLI:
+[cli-integration](cli-integration.md#background-commands), [codex](codex.md#background-terminals),
+[antigravity](antigravity.md#background-commands).
+
+- **Claude Code.** Starts when a `Bash` call's task is known: `task_started {is_backgrounded: true}` for that call, or
+  its launch result (`tool-result.backgroundTaskId`, else the "running in background with ID" / "moved to the
+  background (ID: …)" text). `timeoutMs` is the call's `timeout` with `run_in_background`, or the 30 minute limit the
+  CLI names for a moved command, whose first output heads the result. The agent's `Read`s of the output file (path
+  from the launch result or `task_notification.output_file`) refresh the tail. `task_updated` / `task_notification`
+  end it (`completed` → done, `failed` → failed with the exit code from the summary text, `killed` / `stopped` →
+  stopped, or timed-out when the summary says "time limit"); the notification's word is final. The agent's
+  `TaskStop`, or the task leaving `background-tasks.tasks`, also end it as stopped when no notification came.
+- **Codex and agy.** No launch notice: a command call (`Bash` / `run_command`) still open at its turn's `result` is a
+  background command (id: Codex's `processId`, else the tool call id). Its later `tool-result` ends it with the
+  CLI's `exitCode`; output comes from that result (agy's "Command output:" part). agy's "terminated by signal or
+  canceled" (its `manage_task kill`) is stopped; a failure after oIDE asked for a stop is stopped too. A command
+  that ends within its own turn is not listed.
+- **Exit and restart.** The agent's process exiting stops every running entry. A new reducer (restore after a
+  restart, unarchive) takes the summary's running entries as stopped at the summary's `updatedAt`. Nothing new is
+  stored: the list lives in the summary, built from the events.
+- `backgroundTasks` (the CLI's count) stays for older readers.
 
 ## Protocol additions (additive)
 
