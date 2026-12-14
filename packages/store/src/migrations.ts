@@ -436,4 +436,34 @@ CREATE TABLE artifact_folder_items (
 CREATE INDEX artifact_folder_items_folder ON artifact_folder_items(folder_id);
 `,
   },
+  {
+    version: 16,
+    name: 'flow events: waits for a slot, reviews and answers',
+    // `slot_wait` (queued for a Max running slot), `review_done` (review asked → verdict) and `asked` (waiting for a
+    // person's answer), each with its milliseconds in `value`, for Usage › Flow. The table is rebuilt with its rows,
+    // columns and indexes, as in version 14.
+    up: `
+CREATE TABLE flow_events_v16 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch', 'slot_wait', 'review_done', 'asked')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT,
+  oide_version TEXT,
+  checks_list TEXT,
+  landing TEXT,
+  gate_batch TEXT
+);
+INSERT INTO flow_events_v16 (id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch)
+  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch FROM flow_events;
+DROP TABLE flow_events;
+ALTER TABLE flow_events_v16 RENAME TO flow_events;
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
 ];

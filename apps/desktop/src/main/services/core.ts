@@ -1715,6 +1715,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.reviewer = reviewer;
+  // Usage › Flow: how long each review took, asked → verdict, on its builder (`review_done`).
+  reviewer.onEnded((e) => agents.flowWaits.reviewEnded(e));
   const verification = new VerificationService({
     settings,
     agents: {

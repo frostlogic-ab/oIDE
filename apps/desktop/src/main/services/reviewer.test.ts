@@ -28,7 +28,7 @@ const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary =>
 const DIFF: FileDiff[] = [{ path: 'src/login.ts', status: 'modified', additions: 2, deletions: 1, binary: false, patch: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n' }];
 
 /** A fake agent service: agents are summaries whose status the test drives. */
-function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; /** Each spawn waits for this first. */ beforeSpawn?: (n: number) => Promise<void>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; designs?: ReviewerOptions['designs']; resolution?: ReviewerOptions['git']['resolution'] } = {}) {
+function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; /** Each spawn waits for this first. */ beforeSpawn?: (n: number) => Promise<void>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; designs?: ReviewerOptions['designs']; resolution?: ReviewerOptions['git']['resolution']; now?: () => number } = {}) {
   const agents = new Map<string, AgentSummary>();
   const specs = new Map<string, AgentSpec>();
   const spawned: AgentSpecInput[] = [];
@@ -113,6 +113,7 @@ function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spe
     notify: (_l, m) => void notes.push(m),
     track: (name, props) => void tracked.push({ name, ...props }),
     cleanupAfterMs: 60_000,
+    ...(opts.now ? { now: opts.now } : {}),
   });
   return {
     svc,
@@ -809,6 +810,50 @@ describe('Cross-vendor review: which CLI reviews', () => {
     await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
     // Forward slashes whatever the platform.
     expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', builderProvider: 'antigravity', fallbackReason: 'the branch contains .agents/mcp_config.json, which Antigravity would run on its own' });
+  });
+
+  it('onEnded carries how long the review took, start → verdict, or → its end without one (Usage › Flow review_done)', async () => {
+    let now = 1_000_000;
+    const h = harness({ now: () => now });
+    await h.svc.recover();
+    const ms: Array<[string, number]> = [];
+    h.svc.onEnded((e) => void ms.push([e.outcome, e.ms]));
+    const r = await h.svc.start('agt-b', 'gate');
+    now += 90_000; // queued, then working
+    h.setStatus(r.id, 'running');
+    now += 210_000;
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    now += 15_000; // ending its turn after the verdict is not review time
+    h.setStatus(r.id, 'ready-for-review');
+    await tick();
+    expect(ms).toEqual([['pass', 300_000]]);
+    // No verdict, even after the nudge: up to the end.
+    const r2 = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r2.id, 'running');
+    now += 30_000;
+    h.setStatus(r2.id, 'has-question');
+    h.setStatus(r2.id, 'running');
+    now += 10_000;
+    h.setStatus(r2.id, 'has-question');
+    await tick();
+    expect(ms[1]).toEqual(['no_verdict', 40_000]);
+  });
+
+  it('a fallback review is timed from the first start', async () => {
+    let now = 5_000_000;
+    const h = await started({ reviewerCli: 'other', now: () => now });
+    const ms: number[] = [];
+    h.svc.onEnded((e) => void ms.push(e.ms));
+    const first = await h.svc.start('agt-b', 'gate');
+    now += 20_000;
+    h.setStatus(first.id, 'error');
+    await waitUntil(() => h.spawned.length === 2);
+    const second = h.svc.reviewerOf('agt-b')!;
+    now += 100_000;
+    await h.svc.submitVerdict(second, { verdict: 'pass', summary: 'Good.', findings: [] });
+    h.setStatus(second, 'ready-for-review');
+    await waitUntil(() => ms.length === 1);
+    expect(ms).toEqual([120_000]);
   });
 
   it('the verification gate hears of a fallback review only once it ends: never of the reviewer that could not run', async () => {
