@@ -43,6 +43,7 @@
 // Flags --fake-record <file>, --fake-exit-code <n>, --fake-no-control mirror the env vars below.
 // Env: FAKE_CLAUDE_RECORD=<file> (append argv, env KEY NAMES and stdin lines), FAKE_CLAUDE_DELAY_MS,
 //      FAKE_CLAUDE_EXIT_CODE (crash), FAKE_CLAUDE_NO_CONTROL=1 (ignore control requests),
+//      (`stop_task` while replaying replays the recorded stop of that task, see replayStop),
 //      FAKE_CLAUDE_VERSION, FAKE_CLAUDE_HELP=<file>, FAKE_CLAUDE_WRITE_FILES=0 (do not touch cwd).
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -1159,8 +1160,10 @@ const SCENARIOS = {
 };
 
 const replayCursor = new Map();
+let replayPath;
 async function replay(file, userText) {
   const path = isAbsolute(file) ? file : join(FIXTURES, file);
+  replayPath = path;
   const lines = readFileSync(path, 'utf8').split(/\r?\n/).filter(Boolean);
   let i = replayCursor.get(path) ?? 0;
   let sawResult = false;
@@ -1173,6 +1176,28 @@ async function replay(file, userText) {
   }
   replayCursor.set(path, i);
   if (!sawResult) await result(`replay of ${file} ended (${userText.length} chars in)`);
+}
+
+/**
+ * `stop_task` while replaying a recording (real-background-stop-task.jsonl): the lines the real CLI printed for
+ * that stop (task_updated killed, task_notification stopped, the task list without it), when the recording's next
+ * out-of-turn lines are about this task id. Answers for earlier control requests before them are skipped. Nothing
+ * for any other id: the real CLI answers `success {}` and prints nothing.
+ */
+function replayStop(taskId) {
+  if (!replayPath) return;
+  const lines = readFileSync(replayPath, 'utf8').split(/\r?\n/).filter(Boolean);
+  let i = replayCursor.get(replayPath) ?? 0;
+  while (i < lines.length && safeJson(lines[i])?.type === 'control_response') i++;
+  const first = safeJson(lines[i] ?? '');
+  if (first?.type !== 'system' || first.task_id !== taskId) return;
+  for (; i < lines.length; i++) {
+    const obj = safeJson(lines[i]);
+    if (!obj || obj.type !== 'system' || obj.subtype === 'init') break;
+    out({ ...obj, ...(obj.session_id ? { session_id: sessionId } : {}) });
+  }
+  if (safeJson(lines[i] ?? '')?.type === 'control_response') i++;
+  replayCursor.set(replayPath, i);
 }
 
 async function slashCommand(cmd) {
@@ -1301,6 +1326,9 @@ function handleControl(msg) {
     mode = msg.request.mode;
     reply({ mode });
     out({ type: 'system', subtype: 'status', status: null, permissionMode: mode, session_id: sessionId, uuid: uuid() });
+  } else if (sub === 'stop_task') {
+    replayStop(String(msg.request.task_id ?? ''));
+    reply({});
   } else fail(`Unsupported control request: ${sub}`);
 }
 

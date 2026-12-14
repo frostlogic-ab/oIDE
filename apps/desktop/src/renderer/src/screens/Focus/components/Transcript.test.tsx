@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentEvent, type AgentEventDraft, type SubagentInfo } from '@oide/protocol';
 
@@ -103,6 +103,38 @@ describe('Transcript row context split', () => {
     screen.getByRole('button', { name: 'Open subagent Scout' }).click();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith('sa-1');
+  });
+});
+
+describe('a running command line shows its elapsed time', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('advances once a second on the running line only; finished lines do not re-render', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const ev = [
+      { type: 'tool-use', toolUseId: 'f1', name: 'Bash', input: { command: 'git status' } },
+      { type: 'tool-result', toolUseId: 'f1', isError: false, content: 'On branch main' },
+      { type: 'tool-use', toolUseId: 'f2', name: 'Bash', input: { command: 'node fail.js' } },
+      { type: 'tool-result', toolUseId: 'f2', isError: true, content: 'Exit code 2\nfailing\nbad input' },
+      { type: 'tool-use', toolUseId: 'r1', name: 'Bash', input: { command: 'node build.js', timeout: 300_000 } },
+    ].map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1_000_000 - 72_000 }));
+    render(<Transcript rows={buildRows(ev)} ctx={ctxOf()} resetKey="clock" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />);
+    expect(screen.getByText('running 1m 12s · times out in 3m 48s')).toBeTruthy();
+    expect(screen.getByText('exit 2').className).toContain('text-bad');
+    expect(screen.getByText('On branch main')).toBeTruthy();
+
+    const before = toolMetaCalls.n;
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    }
+    expect(screen.getByText('running 1m 15s · times out in 3m 45s')).toBeTruthy();
+    // Three ticks, each computing the running line's meta once: the finished lines did not re-render.
+    expect(toolMetaCalls.n - before).toBe(3);
   });
 });
 

@@ -331,6 +331,14 @@ export class BackgroundCommandTracker {
     return { ...entry.info };
   }
 
+  /** The stop did not take (the CLI refused, or the command still ran after the wait): it is no longer under way. */
+  clearStop(id: string): BackgroundCommandInfo | undefined {
+    const entry = this.entries.get(id);
+    if (!entry) return undefined;
+    delete entry.info.stopRequested;
+    return { ...entry.info };
+  }
+
   get(id: string): BackgroundCommandInfo | undefined {
     const e = this.entries.get(id);
     return e ? { ...e.info } : undefined;

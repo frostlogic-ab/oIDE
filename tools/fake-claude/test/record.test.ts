@@ -148,7 +148,7 @@ describe('record.mjs sanitizer', () => {
     const text = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'hi' } } });
     expect(trimFixtureLine(text)).toBe(text);
     expect(trimFixtureLine('not json')).toBe('not json');
-    expect(Object.keys(BACKGROUND_SCENARIOS).sort()).toEqual(['finish', 'kill', 'stop-task', 'timeout', 'turn-end', 'watcher']);
+    expect(Object.keys(BACKGROUND_SCENARIOS).sort()).toEqual(['exit', 'finish', 'kill', 'stop-task', 'timeout', 'turn-end', 'watcher']);
   });
 
   it('prints usage without running anything', () => {
