@@ -14,7 +14,8 @@ import { SETUP_FILES } from './default-setup.js';
  *   prepares a worktree: the project's `.oide/setup` (read from the main checkout, so not in the tree), whether it
  *   installs from the lockfile, and the lockfiles' blobs in that tree. A changed list, setup or lockfile never matches.
  * - Stored only when every check of the list ran and passed: no `flaky` (a pass on a second try), no `unknown` (a
- *   timeout, the machine, a missing tool), no stop at a first failure. Main fixers never read it (core wires that).
+ *   timeout, the machine, a missing tool), no stop at a first failure, no `carried` row (a fix round that reran only
+ *   the failed checks). Main fixers never read it (core wires that).
  * - In memory and in oIDE's local state (`checks:passed-trees`): the last 50 answers, each kept 24 h.
  * Nothing of the checks' output is kept: only check ids, names and durations.
  */
@@ -194,12 +195,12 @@ export class CheckedTrees {
   }
 }
 
-/** Every check of the list ran and passed on its first try. */
+/** Every check of the list ran and passed on its first try (a check carried from an earlier fix round did not run). */
 export function wholePass(checks: readonly ProjectCheck[], rows: readonly ChecksRunCheck[]): boolean {
   return (
     checks.length > 0 &&
     rows.length === checks.length &&
-    rows.every((r, i) => r.id === checks[i]!.id && r.status === 'passed' && !r.firstTry && !r.rerunFiles)
+    rows.every((r, i) => r.id === checks[i]!.id && r.status === 'passed' && !r.firstTry && !r.rerunFiles && !r.carried)
   );
 }
 

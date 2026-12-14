@@ -8,7 +8,8 @@ import { BACKGROUND_OUTPUT_TAIL, type AgentEvent, type AgentProvider, type Backg
  * Claude Code (CLI 2.1.333, tools/fake-claude/fixtures/real-background-*.jsonl; wiki cli-integration ›
  * Background commands):
  * - Launch: `Bash {command, description, run_in_background: true[, timeout]}` (lead or subagent), then
- *   `system/task_started {task_id, tool_use_id, is_backgrounded: true, task_type: "local_bash"}` and the result
+ *   `system/task_started {task_id, tool_use_id, is_backgrounded: true, task_type: "local_bash"}` (a subagent's: its own
+ *   Bash call's tool_use_id, plus `owned_by_subagent`, `parent_task_id`; real-background-subagent.jsonl) and the result
  *   "Command running in background with ID: <id>. Output is being written to: <file> …" with
  *   `tool_use_result.backgroundTaskId`. A foreground Bash past its `timeout` is moved there the same way ("…was
  *   moved to the background (ID: <id>)… If it is still running after 30m in the background, it will be stopped").
