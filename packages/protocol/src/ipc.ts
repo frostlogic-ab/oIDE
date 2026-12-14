@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, BackgroundCommandInfo, BackgroundStopResult, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
 import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
@@ -283,6 +283,13 @@ export const Commands = {
     z.array(AgentEvent),
   ),
   'agents.stopSubagent': cmd(z.object({ agentId: Id, subagentId: Id }), Ok),
+  /**
+   * Stop one command the agent left running in the background, not the agent (ADR 0054): Claude Code's `stop_task`,
+   * Codex's `thread/backgroundTerminals/terminate`, or (agy) that command's process tree under the agent's own CLI
+   * process. Refused (`not_found`) for an unknown or finished command. Resolves once the CLI confirms the end, or
+   * with `outcome: failed` (and `message`) when it refused or the command still runs after a few seconds.
+   */
+  'agents.stopBackgroundCommand': cmd(z.object({ agentId: Id, commandId: BackgroundCommandInfo.shape.id }), BackgroundStopResult),
   /**
    * One screenshot an agent made with capture_page or artifact_capture (ADR 0041), shown under the tool
    * call in its transcript: only from that agent's own evidence folder, checked as PNG.

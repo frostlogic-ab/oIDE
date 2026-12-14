@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
 // The real CLI 2.1.333 recording of an image Read, parsed with the app's own parser.
 import readImageRecording from '../../../../../../../../tools/fake-claude/fixtures/real-read-image.jsonl?raw';
+import exitRecording from '../../../../../../../../tools/fake-claude/fixtures/real-background-exit.jsonl?raw';
 import { parseTranscript } from '../../../../../../../../packages/agent-core/src/parser';
-import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, MCP_INPUT_MAX, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolCommand, toolDiff, toolInputDetail, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
+import { buildRows, captureShotId, clockText, eventsFor, isRunningCommand, groupByParent, lineDiff, MCP_INPUT_MAX, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolCommand, toolDiff, toolInputDetail, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);
@@ -196,6 +197,73 @@ describe('helpers', () => {
     // An agy tool oIDE does not know yet: its own summary, else its name.
     expect(toolLabel('search_web', { toolSummary: 'Search the docs' })).toBe('Search the docs');
     expect(toolLabel('search_web', {})).toBe('search_web');
+  });
+
+  describe('command lines: elapsed time, timeout, exit code, background', () => {
+    const call = (name: string, input: unknown, result?: { content: string; isError: boolean }) => ({ key: 'k', calls: [{ id: 'c', name, input, seq: 1, ts: 10_000, ...(result ? { result: { ...result, seq: 2 } } : {}) }] });
+
+    it('a running Bash with a timeout reads its elapsed time and the time it has left', () => {
+      const line = call('Bash', { command: 'node build.js', timeout: 300_000 });
+      expect(toolMeta(line, 10_000 + 72_000)).toEqual({ text: 'running 1m 12s · times out in 3m 48s', tone: 'running' });
+      expect(toolMeta(line, 10_000 + 72_900)).toEqual({ text: 'running 1m 12s · times out in 3m 48s', tone: 'running' });
+      expect(toolMeta(line, 10_000 + 301_000)).toEqual({ text: 'running 5m 1s · past its timeout', tone: 'running' });
+      // Without the clock (the line's label, aria text): the plain "running…".
+      expect(toolMeta(line)).toEqual({ text: 'running…', tone: 'running' });
+    });
+
+    it('a running command without a timeout reads only its elapsed time; other tools keep "running…"', () => {
+      expect(toolMeta(call('PowerShell', { command: 'Get-ChildItem' }), 10_000 + 5_400)).toEqual({ text: 'running 5s', tone: 'running' });
+      expect(toolMeta(call('run_command', { CommandLine: 'git status' }), 10_000 + 3_725_000)).toEqual({ text: 'running 1h 02m', tone: 'running' });
+      expect(toolMeta(call('Grep', { pattern: 'x' }), 99_000)).toEqual({ text: 'running…', tone: 'running' });
+      expect(isRunningCommand(call('Bash', { command: 'x' }))).toBe(true);
+      expect(isRunningCommand(call('Bash', { command: 'x' }, { content: 'ok', isError: false }))).toBe(false);
+      expect(isRunningCommand(call('Grep', { pattern: 'x' }))).toBe(false);
+    });
+
+    it('Claude Code’s failed command reads its exit code in the error tone (real-background-exit.jsonl)', () => {
+      const events = mk(parseTranscript(exitRecording));
+      const tools = buildRows(eventsFor(events)).find((r) => r.kind === 'tools') as Extract<TranscriptRow, { kind: 'tools' }>;
+      const line = tools.lines.find((l) => l.calls[0]!.name === 'Bash')!;
+      expect(line.calls[0]!.result).toMatchObject({ isError: true, content: 'Exit code 2\nfailing\nbad input' });
+      expect(toolMeta(line)).toEqual({ text: 'exit 2', tone: 'bad' });
+    });
+
+    it('a failed Codex command reads the exit code codex/translate.ts appends', () => {
+      // codex real-background.jsonl: the watcher's output, then "(exit 1)".
+      expect(toolMeta(call('Bash', { command: 'node tick.js' }, { content: 'tick 1\ntick 2\n(exit 1)', isError: true }))).toEqual({ text: 'exit 1', tone: 'bad' });
+      expect(toolMeta(call('Bash', { command: 'node tick.js' }, { content: '(exit -1)', isError: true }))).toEqual({ text: 'exit -1', tone: 'bad' });
+      // A successful Codex command has no exit line: its first output line, as before.
+      expect(toolMeta(call('Bash', { command: 'ls' }, { content: 'README.md\nsrc', isError: false }))).toEqual({ text: 'README.md', tone: 'dim' });
+      // Text that only looks like an exit line, in an error that is not a command's, stays as it is.
+      expect(toolMeta(call('Grep', { pattern: 'x' }, { content: 'Exit code 2', isError: true }))).toEqual({ text: 'Exit code 2', tone: 'bad' });
+    });
+
+    it('agy’s run_command keeps its exit code, even on an error result', () => {
+      const out = (code: number) => `Created At: 2026-11-30T23:10:01+01:00\nCompleted At: 2026-11-30T23:10:10+01:00\nCommand exited with code ${code}.\n\nCommand output:\nx`;
+      expect(toolMeta(call('run_command', { CommandLine: 'git status' }, { content: out(0), isError: false }))).toEqual({ text: 'exit 0', tone: 'dim' });
+      expect(toolMeta(call('run_command', { CommandLine: 'false' }, { content: out(1), isError: true }))).toEqual({ text: 'exit 1', tone: 'bad' });
+    });
+
+    it('a Bash call run in the background reads "in the background" once its launch result arrives (real-background-*.jsonl)', () => {
+      const input = { command: 'node finish.js', description: 'Run finish.js in background', run_in_background: true };
+      expect(toolMeta(call('Bash', input), 12_000)).toEqual({ text: 'running 2s', tone: 'running' });
+      const launched = call('Bash', input, {
+        content: 'Command running in background with ID: bqcm7mzjh. Output is being written to: /tmp/scratch You will be notified when it completes. To check interim output, use Read on that file path.',
+        isError: false,
+      });
+      expect(toolMeta(launched, 99_000)).toEqual({ text: 'in the background', tone: 'dim' });
+      expect(isRunningCommand(launched)).toBe(false);
+      // A foreground command past its timeout is moved to the background (real-background-timeout.jsonl).
+      const moved = call('Bash', { command: 'node sleep.js', timeout: 3000 }, {
+        content: 'sleeping\nCommand did not complete within its 3s timeout and was moved to the background (ID: bbwmn5hu2). Output is being written to: /tmp/scratch You will be notified when it completes.',
+        isError: false,
+      });
+      expect(toolMeta(moved)).toEqual({ text: 'in the background', tone: 'dim' });
+    });
+
+    it('clockText', () => {
+      expect([0, 999, 59_999, 60_000, 72_000, 3_599_000, 3_600_000, 3_725_000].map(clockText)).toEqual(['0s', '0s', '59s', '1m 0s', '1m 12s', '59m 59s', '1h 00m', '1h 02m']);
+    });
   });
 
   it('shows run_command’s exit code, inline diffs for edit_file / write_file, and merges read_file lines', () => {

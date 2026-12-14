@@ -427,6 +427,24 @@ export const BackgroundCommandInfo = z.object({
 });
 export type BackgroundCommandInfo = z.infer<typeof BackgroundCommandInfo>;
 
+/**
+ * What a Stop on one background command came to (ADR 0054): `stopped` (the CLI confirmed it), `failed` (the CLI
+ * refused, or it was still running after a few seconds: it stays `running`), `already_ended` (it ended by itself first).
+ */
+export const BackgroundStopOutcome = z.enum(['stopped', 'failed', 'already_ended']);
+export type BackgroundStopOutcome = z.infer<typeof BackgroundStopOutcome>;
+
+/** `agents.stopBackgroundCommand`'s answer: the outcome, the CLI and how long the command ran (for telemetry). */
+export const BackgroundStopResult = z.object({
+  ok: z.literal(true),
+  outcome: BackgroundStopOutcome,
+  cli: AgentProvider,
+  ranForMs: z.number().int().min(0),
+  /** Why it failed, for the error toast (the CLI's own answer, or oIDE's). */
+  message: z.string().max(2000).optional(),
+});
+export type BackgroundStopResult = z.infer<typeof BackgroundStopResult>;
+
 export const PermissionRequest = z.object({
   /** Unique id of this pending request; answers must quote it exactly. */
   requestId: Id,
