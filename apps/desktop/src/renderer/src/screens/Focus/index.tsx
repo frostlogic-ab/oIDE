@@ -23,6 +23,7 @@ import { useSetting } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { copyTranscript, renameAgent, runAgain, stopSubagent, worktreeAction } from './actions';
 import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote';
+import { WorktreeRecreatedNote, archivedResumeNote } from '../../components/WorktreeRecreatedNote';
 import { BudgetNote } from '../../components/BudgetNote';
 import { AgentList } from './components/AgentList';
 import { CompactDialog } from './components/CompactDialog';
@@ -193,6 +194,7 @@ interface BodyProps {
 
 function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, labels, onSelectAgent, onSelectSub, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
   useTranscriptHistory(agent.id);
+  const projectTrusted = useProjects((s) => s.list.find((p) => p.id === agent.projectId)?.trusted);
   const events = useFocusHistory((s) => s.events);
   const hasMore = useFocusHistory((s) => s.hasMore);
   const loading = useFocusHistory((s) => s.loading);
@@ -350,6 +352,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
                 </span>
               </div>
             )}
+            {!readOnly && !sub && <WorktreeRecreatedNote agent={agent} />}
             {!readOnly && !sub && <StoppedForNote agent={agent} />}
             {!readOnly && !sub && <BudgetNote agent={agent} compact />}
             {!readOnly && !sub && <CardChangeNote agent={agent} />}
@@ -358,7 +361,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
             {readOnly ? (
               <div role="note" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-line bg-card text-[12.5px] text-ink-3">
                 <span className="flex-1">
-                  This agent is archived; its transcript is read-only.{agent.resumeBlocked ? ' Its worktree was deleted, so it cannot be resumed.' : ' Unarchive it to put it back on the Wall and resume it.'}
+                  This agent is archived; its transcript is read-only. {archivedResumeNote(agent, projectTrusted)}
                 </span>
               </div>
             ) : (

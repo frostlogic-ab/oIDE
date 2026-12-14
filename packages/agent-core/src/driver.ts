@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { AgentEvent, type AgentEventDraft, type AgentSpec, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { AgentEvent, type AgentEventDraft, type AgentSpec, type BackgroundCommandInfo, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { LaunchPlan } from './args.js';
 import { resolveSpawn } from './cli.js';
 import { toStreamJson, type ArtifactResolver, type StreamJsonUserMessage } from './messages.js';
+import type { Killer, ListProcesses } from './process-tree.js';
 import { parseLine, type RawControlRequest, type RawControlResponse } from './parser.js';
 import { UsageLedger } from './usage-ledger.js';
 
@@ -26,6 +27,12 @@ export interface AgentHandle {
   hasHeld?(): boolean;
   /** ACP: send the held prompt now (Resume). */
   releaseHeld?(): void;
+  /**
+   * Stop one background command the agent left running, never the agent (ADR 0054). `sent`: the stop went out
+   * and the CLI's own report ends the command; `ended`: the CLI says it had already ended. Throws (ControlError)
+   * when the CLI refuses or cannot. Absent: this CLI has no way to stop one command.
+   */
+  stopBackgroundCommand?(cmd: BackgroundCommandInfo): Promise<'sent' | 'ended'>;
   dispose(): Promise<void>;
   /** Extras beyond the brief's interface. */
   readonly pid: number | undefined;
@@ -64,6 +71,8 @@ export interface DriverStartOptions {
   /** ACP: how long agy must be quiet before a turn it started itself counts as over (tests shorten it). */
   backgroundSettleMs?: number;
   platform?: NodeJS.Platform;
+  /** agy's Stop on a background command (ADR 0054): how processes are listed and ended (tests replace them). */
+  processTree?: { list?: ListProcesses; killer?: Killer; graceMs?: number };
 }
 
 export class ControlError extends Error {
@@ -353,6 +362,15 @@ class CliAgentHandle implements AgentHandle {
 
   async setMode(mode: PermissionMode): Promise<void> {
     await this.control('set_permission_mode', { mode });
+  }
+
+  /**
+   * Claude Code's `stop_task` control request (ADR 0054). The CLI answers `success` even for an id it does not
+   * know, so the answer proves nothing: the task's `task_notification` (or a task list without it) does.
+   */
+  async stopBackgroundCommand(cmd: BackgroundCommandInfo): Promise<'sent'> {
+    await this.control('stop_task', { task_id: cmd.id });
+    return 'sent';
   }
 
   async dispose(): Promise<void> {
