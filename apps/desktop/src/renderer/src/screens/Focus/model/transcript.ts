@@ -17,6 +17,8 @@ export interface ToolCall {
   name: string;
   input: unknown;
   seq: number;
+  /** When oIDE received the call (its event's `ts`): a running command's elapsed time counts from here. */
+  ts?: number;
   result?: { content: string; isError: boolean; seq: number };
 }
 
@@ -294,26 +296,77 @@ export function diffCounts(lines: readonly DiffLine[]): { additions: number; del
 
 const firstLine = (s: string): string => clip(s.split('\n').find((l) => l.trim()) ?? '', 60);
 
-/** Right-hand meta for a tool line: "+86 −4", "0 errors", "package.json, src/main/…". */
-export function toolMeta(line: ToolLine): { text: string; tone: 'dim' | 'ok' | 'bad' | 'running' | 'diff'; additions?: number; deletions?: number } {
+/** "12s", "1m 12s", "1h 05m": a running command's elapsed or remaining time. */
+export function clockText(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * The exit code a finished command's result reports, in the forms the CLIs were recorded writing:
+ * Claude Code's error result "Exit code 2" first line (real-background-exit.jsonl), the "(exit 1)"
+ * last line `codex/translate.ts` appends to a failed Codex command (codex real-background.jsonl), and
+ * agy's "Command exited with code N." line (agy 1.5.20 real-tools.jsonl). Undefined otherwise.
+ */
+export function commandExitCode(call: Pick<ToolCall, 'name' | 'result'>): number | undefined {
+  if (!COMMAND_TOOLS.has(call.name) || !call.result) return undefined;
+  const text = call.result.content;
+  const m =
+    call.name === 'run_command'
+      ? /^Command exited with code (-?\d+)\./m.exec(text)
+      : call.result.isError
+        ? (/^Exit code (-?\d+)\s*(?:\n|$)/.exec(text) ?? /(?:^|\n)\(exit (-?\d+)\)$/.exec(text.trimEnd()))
+        : null;
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * Claude Code's launch result of a background command: "Command running in background with ID: …"
+ * (`run_in_background: true`) or "… did not complete within its 3s timeout and was moved to the
+ * background (ID: …)" (both in real-background-*.jsonl, CLI 2.1.333).
+ */
+const BACKGROUND_LAUNCH = /^Command running in background with ID: |was moved to the background \(ID: /m;
+
+/** True for a command still running: its meta shows the elapsed time, so its line ticks every second. */
+export function isRunningCommand(line: ToolLine): boolean {
+  const c = line.calls[0]!;
+  return line.calls.length === 1 && COMMAND_TOOLS.has(c.name) && !c.result && c.ts !== undefined;
+}
+
+export type ToolMeta = { text: string; tone: 'dim' | 'ok' | 'bad' | 'running' | 'diff'; additions?: number; deletions?: number };
+
+/**
+ * Right-hand meta for a tool line: "+86 −4", "0 errors", "package.json, src/main/…", "exit 2",
+ * "in the background". With `now`, a running command reads "running 1m 12s", plus
+ * "· times out in 3m 48s" when its input set a `timeout` (ms); without it, "running…".
+ */
+export function toolMeta(line: ToolLine, now?: number): ToolMeta {
   const calls = line.calls;
   const first = calls[0]!;
   if (calls.length > 1) {
     const paths = calls.map((c) => toolPath(c.input)).filter((p): p is string => !!p);
     return { text: clip(paths.join(', '), 28), tone: 'dim' };
   }
+  const code = commandExitCode(first);
+  if (code !== undefined) return { text: `exit ${code}`, tone: code === 0 ? 'dim' : 'bad' };
   if (first.result?.isError) return { text: firstLine(first.result.content) || 'error', tone: 'bad' };
   const diff = toolDiff(first.name, first.input);
   if (diff) return { text: '', tone: 'diff', ...diffCounts(diff) };
-  if (!first.result) return { text: 'running…', tone: 'running' };
+  if (!first.result) {
+    if (now === undefined || first.ts === undefined || !COMMAND_TOOLS.has(first.name)) return { text: 'running…', tone: 'running' };
+    const elapsed = Math.max(0, Math.floor((now - first.ts) / 1000)) * 1000;
+    const timeout = field(first.input, 'timeout');
+    const left = typeof timeout === 'number' && timeout > 0 ? Math.floor(timeout / 1000) * 1000 - elapsed : undefined;
+    const tail = left === undefined ? '' : left > 0 ? ` · times out in ${clockText(left)}` : ' · past its timeout';
+    return { text: `running ${clockText(elapsed)}${tail}`, tone: 'running' };
+  }
   // A delivered take: its player under the line says it all (the JSON would show the folder's path).
   if (videoTakeOf(first) !== undefined) return { text: 'saved', tone: 'dim' };
   if (first.name === 'Read' || first.name === 'TodoWrite' || first.name === 'read_file' || first.name === 'update_steps') return { text: '', tone: 'dim' };
-  if (first.name === 'run_command') {
-    // agy's output starts "Created At: …", "Completed At: …", "Command exited with code N." (agy 1.5.20).
-    const code = /^Command exited with code (-?\d+)\./m.exec(first.result.content)?.[1];
-    if (code !== undefined) return { text: `exit ${code}`, tone: code === '0' ? 'dim' : 'bad' };
-  }
+  if (COMMAND_TOOLS.has(first.name) && BACKGROUND_LAUNCH.test(first.result.content)) return { text: 'in the background', tone: 'dim' };
   return { text: firstLine(first.result.content), tone: 'dim' };
 }
 
@@ -518,7 +571,7 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
         push(row);
         continue;
       }
-      const call: ToolCall = { id: e.toolUseId, name: e.name, input: e.input, seq: e.seq };
+      const call: ToolCall = { id: e.toolUseId, name: e.name, input: e.input, seq: e.seq, ts: e.ts };
       if (!open) {
         open = { kind: 'tools', key: `tools:${e.seq}`, seq: e.seq, v: e.seq, lines: [] };
         rows.push(open);
