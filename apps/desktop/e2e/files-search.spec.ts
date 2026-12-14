@@ -95,7 +95,7 @@ test('Ctrl+K finds a file by name and opens it in Files, revealed in the tree', 
   const option = bar.getByRole('option', { name: /webhookRetry\.ts/ });
   await expect(option).toBeVisible();
   // The result sits under the Files heading: the one group that holds it (never loose "Files" text).
-  await expect(bar.getByRole('group', { name: 'Files', exact: true }).filter({ has: option })).toBeVisible();
+  await expect(bar.getByRole('group', { name: 'Files', exact: true }).getByRole('option', { name: /webhookRetry\.ts/ })).toBeVisible();
   await expect(bar.getByRole('option').first()).toContainText('webhookRetry.ts');
   await page.screenshot({ path: join(shots, 'files-quick-open.png') });
   await page.keyboard.press('Enter');
