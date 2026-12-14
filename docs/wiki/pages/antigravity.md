@@ -254,6 +254,10 @@ other fixtures stay 1.5.20). How oIDE stops one: [ADR 0054](../../adr/0054-stopp
   as in [Session](#session)). Nothing tells the agent it was a stop.
 - ACP's client `terminal/*` methods are not used (oIDE sends `terminal: false`), and agy offers no ACP or `_`-method to
   list or stop a command.
+- In oIDE: the translator puts `rawOutput.exit_code` on the tool-result; a `run_command` still open when its turn ends
+  becomes an entry of the agent's `backgroundCommands` (id = the tool call id: agy's `TaskId` is not tied to the
+  call), ended by the late update ([agent-supervisor](agent-supervisor.md#background-commands)). One with
+  `NotificationTimeoutSeconds` that ends inside its turn is not listed.
 
 ## Feature parity
 

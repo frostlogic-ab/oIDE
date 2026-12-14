@@ -222,5 +222,5 @@ export const AgentMessageRefusal = z.enum(['not_available', 'empty', 'too_long',
 export type AgentMessageRefusal = z.infer<typeof AgentMessageRefusal>;
 
 /** Surfaces with a right-click menu (`useContextMenu` in @oide/ui). Add one per new right-click menu. */
-export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project'] as const;
+export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project', 'review_file'] as const;
 export type ContextMenuSurface = (typeof CONTEXT_MENU_SURFACES)[number];

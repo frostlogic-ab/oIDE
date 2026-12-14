@@ -5,6 +5,7 @@ import { trackContextMenuOpened } from '../lib/telemetry';
 import { setupMockApp } from './SourceControl/testing';
 import { useFiles } from './Files/filesStore';
 import FilesScreen from './Files/index';
+import ReviewScreen from './Review/index';
 import { ProjectSidebar } from './Wall/components/ProjectSidebar';
 
 // Each right-click menu reports its own surface (`useContextMenu`'s onOpen → context_menu_opened).
@@ -66,6 +67,20 @@ describe('right-click menu surfaces', () => {
       ['files_tree', 'pointer'],
       ['files_tree', 'key'],
       ['files_tree', 'pointer'],
+    ]);
+  });
+
+  it('Review file rows report review_file, by pointer and by key', async () => {
+    await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    render(<ReviewScreen />);
+    const row = await screen.findByTitle('src/webhooks/handler.ts');
+    fireEvent.contextMenu(row);
+    expect(menu().getAttribute('aria-label')).toBe('Actions for src/webhooks/handler.ts');
+    closeMenu();
+    fireEvent.keyDown(row, { key: 'ContextMenu' });
+    expect(tracked.mock.calls).toEqual([
+      ['review_file', 'pointer'],
+      ['review_file', 'key'],
     ]);
   });
 });

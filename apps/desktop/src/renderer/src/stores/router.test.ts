@@ -105,3 +105,33 @@ describe('closeArtifactViewer', () => {
     expect(r().back).toEqual([wall]);
   });
 });
+
+describe('folders (screen-artifacts.md › Folders)', () => {
+  it('each folder stepped into is a step: Back and Forward walk the folders', () => {
+    r().navigate('artifacts', {});
+    r().navigate('artifacts', { folderId: 'clients' });
+    r().navigate('artifacts', { folderId: 'acme' });
+    r().goBack();
+    expect(r().route).toEqual({ screen: 'artifacts', params: { folderId: 'clients' } });
+    r().goBack();
+    expect(r().route).toEqual(grid());
+    r().goForward();
+    expect(r().route).toEqual({ screen: 'artifacts', params: { folderId: 'clients' } });
+  });
+
+  it('an artifact opened in a folder keeps it: the step before and closing are that folder', () => {
+    r().navigate('artifacts', { folderId: 'acme' });
+    r().replace('artifacts', { artifactId: 'a', folderId: 'acme' });
+    r().navigate('artifacts', { artifactId: 'a', open: true, folderId: 'acme' });
+    expect(r().back).toEqual([wall, { screen: 'artifacts', params: { artifactId: 'a', folderId: 'acme' } }]);
+    closeArtifactViewer();
+    expect(r().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a', folderId: 'acme' } });
+    expect(r().forward).toEqual([{ screen: 'artifacts', params: { artifactId: 'a', open: true, folderId: 'acme' } }]);
+  });
+
+  it('the same artifact in another folder (a search result) puts that grid in between', () => {
+    expect(historyStepsFor({ screen: 'artifacts', params: { artifactId: 'a' } }, { screen: 'artifacts', params: { artifactId: 'a', open: true, folderId: 'acme' } })).toEqual([
+      { screen: 'artifacts', params: { artifactId: 'a', folderId: 'acme' } },
+    ]);
+  });
+});
