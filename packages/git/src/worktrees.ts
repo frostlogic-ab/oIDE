@@ -69,8 +69,18 @@ export class WorktreeInUseError extends Error {}
 /** `restore`: the branch is gone (merged and deleted, discarded), so there is nothing to put a worktree on. */
 export class BranchGoneError extends Error {}
 
-/** `restore` with `onlyPath`: the old folder is taken (a folder there, a worktree git lists, or `avoid` claims it). */
-export class WorktreePathTakenError extends Error {}
+/**
+ * `restore` with `onlyPath`: the old folder is taken. `leftover`: only a folder git knows nothing of is there and nobody
+ * claims it (files a cleanup could not delete, such as a held `node_modules`); `taken`: a worktree git lists, or
+ * `avoid` claims it (another agent's, the pool's), or there is no old path.
+ */
+export class WorktreePathTakenError extends Error {
+  readonly reason: 'leftover' | 'taken';
+  constructor(message: string, reason: 'leftover' | 'taken') {
+    super(message);
+    this.reason = reason;
+  }
+}
 
 export interface RestoreWorktreeOptions {
   projectPath: string;
@@ -383,7 +393,11 @@ export class WorktreeManager {
       const registered = entries.map((w) => pathKey(w.path));
       const free = (p: string) => !existsSync(p) && !registered.includes(pathKey(p)) && !opts.avoid?.(p) && !samePath(p, opts.projectPath);
       let path = opts.path && free(opts.path) ? opts.path : undefined;
-      if (!path && opts.onlyPath) throw new WorktreePathTakenError(opts.path ? `${opts.path} is taken.` : 'No earlier worktree path to use.');
+      if (!path && opts.onlyPath) {
+        const old = opts.path;
+        const leftover = !!old && existsSync(old) && !registered.includes(pathKey(old)) && !opts.avoid?.(old) && !samePath(old, opts.projectPath);
+        throw new WorktreePathTakenError(old ? `${old} is ${leftover ? 'not empty' : 'taken'}.` : 'No earlier worktree path to use.', leftover ? 'leftover' : 'taken');
+      }
       if (!path) {
         const root = this.root(opts.projectId, opts.projectPath, opts.location);
         const base = slugify(branch.slice(BRANCH_PREFIX.length));

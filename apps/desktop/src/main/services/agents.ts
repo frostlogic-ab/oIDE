@@ -38,6 +38,9 @@ const MCP_DOWN = "oIDE's MCP server is not running, so agents cannot ask for per
 const WORKTREE_BEING_DELETED = 'Its worktree is still being deleted after the merge. Try again in a moment.';
 /** Unarchive could not make the worktree again in its old folder (the only one where the CLI finds its session). */
 export const worktreeFolderTaken = (branch: string) => `Its worktree was deleted and its folder is in use now, so this session cannot be resumed. Its branch ${branch} is kept.`;
+/** The old folder only holds files the cleanup could not delete (something held them). */
+export const worktreeFolderLeftover = (branch: string) =>
+  `Its worktree was deleted, but files are still left in its old folder, so it cannot be made again there yet. Its branch ${branch} is kept: once that folder is gone, archive and unarchive it again.`;
 /** Statuses an agent can be archived from by hand: its process is not working on a turn. */
 const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
 /** How long after a stop the leftover-process check waits (taskkill /T finishing). */
@@ -1478,7 +1481,7 @@ export class AgentsService {
       this.git?.changed(p.id);
       return { made };
     } catch (err) {
-      if (err instanceof WorktreePathTakenError) return { blocked: worktreeFolderTaken(s.branch) };
+      if (err instanceof WorktreePathTakenError) return { blocked: err.reason === 'leftover' ? worktreeFolderLeftover(s.branch) : worktreeFolderTaken(s.branch) };
       if (!(err instanceof BranchGoneError)) this.o.ctx.log.warn('could not recreate an unarchived agent\'s worktree', { agentId, error: err instanceof Error ? err.message : 'error' });
       return undefined;
     }

@@ -195,7 +195,9 @@ Injected interfaces (`ports.ts`):
   oIDE never copies or moves the CLI's own session files. When the old folder is taken (something is there,
   git lists a worktree there, another agent's row records it, or the warm pool has it) nothing is made and
   Resume stays blocked with "Its worktree was deleted and its folder is in use now, so this session cannot be
-  resumed. Its branch oide/<slug> is kept." (`worktreeFolderTaken`). Never a recycled worktree: an agent whose
+  resumed. Its branch oide/<slug> is kept." (`worktreeFolderTaken`). When only files git knows nothing of are left
+  there (a cleanup that could not delete a held `node_modules`), the reason says so instead and asks to archive
+  and unarchive again once the folder is gone (`worktreeFolderLeftover`); those files are never touched. Never a recycled worktree: an agent whose
   folder the pool handed on has no `worktreePath` any more (the folder is in the other agent's row), so it
   keeps `WORKTREE_GONE`. The root is registered, the new `worktreePath` stored, `resumeBlocked` cleared and
   `summary.worktreeRecreated = { at, branch }` set. The supervisor owes such an agent its setup

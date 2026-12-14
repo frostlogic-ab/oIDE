@@ -211,7 +211,9 @@ describe('WorktreeManager', () => {
     await wm.remove(repo, again.path, { force: true, deleteBranch: false });
     mkdirSync(wt.path, { recursive: true });
     // onlyPath (Unarchive: the CLI finds its session only in the old folder): the taken path is refused, nothing made.
-    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path, onlyPath: true })).rejects.toBeInstanceOf(WorktreePathTakenError);
+    // Only files there that git knows nothing of (a cleanup that left a held folder): a leftover, not someone else's.
+    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path, onlyPath: true })).rejects.toMatchObject({ reason: 'leftover' });
+    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path, onlyPath: true, avoid: (p) => samePath(p, wt.path) })).rejects.toMatchObject({ reason: 'taken' });
     await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, onlyPath: true })).rejects.toBeInstanceOf(WorktreePathTakenError);
     expect((await wm.list(repo)).map((w) => w.branch)).toEqual(['main']);
     const third = await wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path });

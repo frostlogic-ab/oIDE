@@ -7,7 +7,7 @@ import { WORKTREE_GONE } from '@oide/agent-core';
 import { WorktreeManager, samePath } from '@oide/git';
 import type { AgentSummary, Project } from '@oide/protocol';
 import { defaultSettings, openStore } from '@oide/store';
-import { AgentsService, worktreeFolderTaken } from './agents.js';
+import { AgentsService, worktreeFolderLeftover, worktreeFolderTaken } from './agents.js';
 
 /**
  * Unarchive of an agent whose worktree was cleaned up (Settings › Agents › Clean up worktrees, Right away): a
@@ -170,6 +170,18 @@ describe('Unarchive recreates a cleaned-up worktree from its kept branch (real r
     expect((await t.worktrees.list(t.repo)).length).toBe(1);
     // The branch is still there with its commits.
     expect(sh(t.repo, 'rev-parse', 'oide/taken')).toBe(wt.tip);
+  });
+
+  it('files the cleanup could not delete are left in its old folder: Resume blocked with that reason, the files untouched', async () => {
+    const t = setup();
+    const wt = await t.archivedAgent('a1', 'leftover');
+    mkdirSync(join(wt.path, 'node_modules'), { recursive: true });
+    writeFileSync(join(wt.path, 'node_modules', 'held.dll'), '');
+
+    const back = await t.svc.unarchive('a1');
+    expect(back.resumeBlocked).toBe(worktreeFolderLeftover('oide/leftover'));
+    expect(existsSync(join(wt.path, 'node_modules', 'held.dll'))).toBe(true);
+    expect((await t.worktrees.list(t.repo)).length).toBe(1);
   });
 
   it('Delete permanently waits for an Unarchive that is making the worktree; a row deleted meanwhile takes the new folder with it', async () => {
