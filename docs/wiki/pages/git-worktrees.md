@@ -92,9 +92,10 @@ emptied, for the project's next builder: the setup then only updates what is the
 - **In** (`put`, from the agents' `WorktreeProvider.remove`): an agent archived as merged, or discarded with nothing
   uncommitted, while the project has fewer ready worktrees than its limit. It happens when the worktree would be
   deleted, so **Settings › Agents › Clean up worktrees** still decides when. Right away: at once. After 7 days (the
-  default): at the first start of oIDE seven days or more after the merge (`sweepMerged` runs at start only; Unarchive
+  default): at the first start of oIDE seven days or more after the merge (`sweepArchived` runs at start only; Unarchive
   can resume the agent until then), so the pool fills at most once per start and most new agents still install from
-  nothing. Never: not for merged agents. Under the agent's
+  nothing. Never: not for merged agents. Agents archived as done or by hand are
+  [cleaned up](#clean-up-worktrees-every-archived-agent) too, but never go to the pool: their folder is deleted. Under the agent's
   push queue (`GitService.afterPushes`): `WorktreeManager.recycle`. Anything else, and anything that fails, is deleted
   [as before](#how-a-worktree-is-deleted).
 - **Never in**: an agent whose setup failed or was cut short (`ui_state` `worktreeSetup:<agentId>`), a reviewer, an
@@ -159,11 +160,39 @@ make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopil
 Tests: `worktree-prewarm.test.ts` (the real pool, a fake Autopilot status and setup), `recycle.test.ts` (git),
 `test/integration/warm-worktrees.test.ts` (the real Autopilot).
 
+### Clean up worktrees: every archived agent
+
+**Settings › Agents › Clean up worktrees** (`agents.cleanup`: `right-away`, `after-7-days` (default), `never`) applies
+to every archived agent with a worktree of its own (not the project folder, not an artifact folder): merged in oIDE
+(Merge, local landing), a PR merged on the forge, done (auto-archived when the session ends as Done) and archived by
+hand. Discard keeps its own dialog's choice. All of it is `GitService` (`git.ts`):
+
+- **When.** Merge, landing and a merged PR stamp the key before the archive; `AgentsService.archiveAgent` calls
+  `GitService.noteArchived` right after an archive as `completed` or `archived-by-user`. The key is
+  `ui_state` `wtcleanup:<agentId>` → `{ at, reason }` (`merged`, `pr-merged`, `completed`, `archived-by-user`). Right
+  away: the delete runs in the background after the archive (or Merge) returns, never inside it, and the key stays
+  until it settles. After 7 days: the startup sweep `sweepArchived` deletes it once 7 days have passed since `at`; with
+  Right away it finishes deletes a quit or a failure interrupted. Never: nothing is stamped or swept. Keys an older
+  version wrote for merged agents (`merged:<agentId>` → the merge time) are moved to `wtcleanup:` as `merged` by the
+  sweep, so nothing pending is lost on upgrade.
+- **Never loses work** (`cleanUpNow`). A worktree with uncommitted or untracked (not ignored) files is kept and logged
+  (`kept_uncommitted`); a locked worktree, one another agent works in, or an agent back on the Wall is left alone. The
+  branch `oide/<slug>` is deleted only when all its commits are in the main checkout (`fullyMerged`); otherwise
+  `removeWorktreeOf(id, { deleteBranch: false })` deletes the folder and keeps the branch with its commits (it then
+  shows under [leftover agent branches](#leftover-agent-branches-and-worktrees)). The warm pool keeps its rules: only
+  merged or discarded builders go in; everything else goes through `deleteWorktreeFolder`, so the cleanup queue still
+  retries a held folder.
+- **After.** As before: the archived summary gets `worktreeRemoved: true` and `resumeBlocked: WORKTREE_GONE`
+  ("worktree deleted" in Archived; Resume is blocked) and `agents.archived` is emitted. A delete that throws keeps the
+  key for the next start. Each handled agent sends `worktree_cleanup` (`reason`, `when`, `outcome`;
+  [telemetry](telemetry.md)). Tests: `worktree-cleanup.test.ts` (real repositories).
+
 ### Leftover agent branches and worktrees
 
-Agents that are gone leave `oide/*` branches and worktree folders behind (merged-and-archived agents keep their
-folder for Unarchive; deletes that failed leave stray folders; Autopilot starts agents on its own). oIDE never
-cleans these up by itself: Settings › Projects › **Agent branches and worktrees** lists them and a person
+Agents that are gone leave `oide/*` branches and worktree folders behind (archived agents keep their folder for
+Unarchive until [Clean up worktrees](#clean-up-worktrees-every-archived-agent) deletes it, and their unmerged branch
+after that; deletes that failed leave stray folders; Autopilot starts agents on its own). oIDE never deletes
+unmerged branches by itself: Settings › Projects › **Agent branches and worktrees** lists them and a person
 deletes them ([screen-settings](screen-settings.md#agent-branches-and-worktrees)).
 
 `leftovers.ts` (package): `listAgentBranches(repo)` (`for-each-ref refs/heads/oide/`: name, tip, committer
