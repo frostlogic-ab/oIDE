@@ -3,7 +3,7 @@ import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
 // The real CLI 2.1.333 recording of an image Read, parsed with the app's own parser.
 import readImageRecording from '../../../../../../../../tools/fake-claude/fixtures/real-read-image.jsonl?raw';
 import { parseTranscript } from '../../../../../../../../packages/agent-core/src/parser';
-import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
+import { buildRows, captureShotId, eventsFor, groupByParent, lineDiff, MCP_INPUT_MAX, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolCommand, toolDiff, toolInputDetail, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);
@@ -345,5 +345,68 @@ describe('readImagePath', () => {
     expect(readImagePath(read('a.png', { isError: true }))).toBeUndefined();
     expect(readImagePath(read('a.png', { isError: false }, 'Write'))).toBeUndefined();
     expect(readImagePath(read('logo.svg', { isError: false }))).toBeUndefined();
+  });
+});
+
+describe('toolInputDetail: what a call asked for, unclipped', () => {
+  const long = `cd "C:/Users/someone/AppData/Roaming/oIDE/worktrees/agt-f45bb519-ad22-4886-939d-fdb9c0000000/ready-2" && ls -la --color=never apps/desktop/src/renderer`;
+
+  it('a Claude Code Bash call: the whole command, its description, timeout and background flag', () => {
+    expect(long.length).toBeGreaterThan(120);
+    const input = { command: long, description: 'List the renderer folder', timeout: 120_000, run_in_background: true };
+    expect(toolInputDetail('Bash', input)).toEqual({ kind: 'command', text: long, notes: ['List the renderer folder', 'timeout 2m', 'in the background'] });
+    expect(toolInputDetail('PowerShell', { command: 'Get-ChildItem', timeout: 90_000 })).toEqual({ kind: 'command', text: 'Get-ChildItem', notes: ['timeout 1m 30s'] });
+    expect(toolInputDetail('Bash', { command: 'pnpm test' })).toEqual({ kind: 'command', text: 'pnpm test', notes: [] });
+    // The label stays clipped; Infinity gives the whole label for the tooltip.
+    expect(toolLabel('Bash', input).length).toBe(120);
+    expect(toolLabel('Bash', input, Infinity)).toBe(`Bash ${long}`);
+  });
+
+  it('a Codex command (translated to Bash with its cwd, codex/translate.ts)', () => {
+    expect(toolInputDetail('Bash', { command: 'git status --short', cwd: '/w/repo' })).toEqual({ kind: 'command', text: 'git status --short', notes: ['in /w/repo'] });
+  });
+
+  it('agy run_command: its CommandLine (agy 1.5.20 input), and Cwd when present', () => {
+    expect(toolInputDetail('run_command', { CommandLine: 'git log --oneline -1', WaitMsBeforeAsync: 5000, toolSummary: 'Run git log command' })).toEqual({ kind: 'command', text: 'git log --oneline -1', notes: [] });
+    expect(toolInputDetail('run_command', { CommandLine: 'ls', Cwd: 'C:\\wt' })?.notes).toEqual(['in C:\\wt']);
+    expect(toolCommand('run_command', { toolSummary: 'List files' })).toBeUndefined();
+  });
+
+  it('Grep and Glob: the pattern, with path, glob / type and flags', () => {
+    expect(toolInputDetail('Grep', { pattern: 'toolLabel\\(', path: 'apps/desktop', glob: '*.ts', type: 'ts', '-i': true, '-n': true, '-C': 2, multiline: true, output_mode: 'content', head_limit: 20 })).toEqual({
+      kind: 'input',
+      text: 'toolLabel\\(',
+      notes: ['in apps/desktop', 'glob *.ts', 'type ts', '-i', '-n', '-C 2', 'multiline', 'output content', 'first 20'],
+    });
+    expect(toolInputDetail('Glob', { pattern: '**/*.tsx', path: 'src' })).toEqual({ kind: 'input', text: '**/*.tsx', notes: ['in src'] });
+  });
+
+  it('WebFetch and WebSearch: the URL and prompt, the query', () => {
+    expect(toolInputDetail('WebFetch', { url: 'https://example.com/a', prompt: 'Summarize it' })).toEqual({ kind: 'input', text: 'https://example.com/a', notes: ['Summarize it'] });
+    expect(toolInputDetail('WebSearch', { query: 'vitest clipboard mock' })).toEqual({ kind: 'input', text: 'vitest clipboard mock', notes: [] });
+  });
+
+  it('an MCP tool: its arguments as pretty JSON, capped with "… N more characters"', () => {
+    expect(toolInputDetail('mcp__github__create_pr', { title: 'Fix', draft: true })).toEqual({ kind: 'input', text: '{\n  "title": "Fix",\n  "draft": true\n}', notes: [] });
+    const body = 'x'.repeat(5000);
+    const json = JSON.stringify({ body }, null, 2);
+    const d = toolInputDetail('mcp_github_create_pr', { body });
+    expect(d?.text).toBe(`${json.slice(0, MCP_INPUT_MAX)}\n… ${json.length - MCP_INPUT_MAX} more characters`);
+    expect(toolInputDetail('mcp__github__list_prs', {})).toBeUndefined();
+  });
+
+  it('nothing extra for calls already shown in full: Read, Edit, Write, captures, takes', () => {
+    expect(toolInputDetail('Read', { file_path: 'src/a.ts' })).toBeUndefined();
+    expect(toolInputDetail('Edit', { file_path: 'a.ts', old_string: 'a', new_string: 'b' })).toBeUndefined();
+    expect(toolInputDetail('Write', { file_path: 'a.ts', content: 'x' })).toBeUndefined();
+    expect(toolInputDetail('read_file', { Path: 'a.ts' })).toBeUndefined();
+    expect(toolInputDetail('mcp__oide__capture_page', { url: 'http://localhost:5173/' })).toBeUndefined();
+    expect(toolInputDetail('mcp__oide__video_export_finish', { id: 'art-1', ok: true })).toBeUndefined();
+  });
+
+  it('subagent steps keep the whole label for their tooltip', () => {
+    const steps = subagentSteps(mk([{ type: 'tool-use', toolUseId: 'x1', name: 'Bash', input: { command: long } }]));
+    expect(steps[0]!.text.length).toBe(120);
+    expect(steps[0]!.full).toBe(`Bash ${long}`);
   });
 });

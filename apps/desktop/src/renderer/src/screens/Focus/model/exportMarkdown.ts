@@ -5,7 +5,7 @@
  * own events are exported (a subagent shows as one line, its report is not repeated).
  */
 import type { AgentEvent } from '@oide/protocol';
-import { buildRows, clip, eventsFor, toolLineLabel, type TranscriptRow } from './transcript';
+import { buildRows, clip, eventsFor, toolCommand, toolLineLabel, type ToolLine, type TranscriptRow } from './transcript';
 
 export interface ExportMeta {
   title: string;
@@ -32,6 +32,22 @@ const quote = (text: string): string =>
     .map((l) => (l ? `> ${l}` : '>'))
     .join('\n');
 
+/**
+ * One tool line as a list item of the tools block quote. A command (Bash, PowerShell, agy's
+ * run_command) is written in full in a fence under the item, not as the 120-character label.
+ */
+function toolLineToMarkdown(l: ToolLine): string {
+  const failed = l.calls.some((c) => c.result?.isError) ? ' (failed)' : '';
+  const call = l.calls.length === 1 ? l.calls[0]! : undefined;
+  const command = call ? toolCommand(call.name, call.input) : undefined;
+  if (!call || command === undefined) return `> - Tool: ${toolLineLabel(l)}${failed}`;
+  const lines = command.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  // Longer than any backtick run in the command, so the command cannot close its own fence.
+  const fence = '`'.repeat(Math.max(3, ...(command.match(/`+/g) ?? []).map((run) => run.length + 1)));
+  const lang = call.name === 'PowerShell' ? 'powershell' : 'sh';
+  return [`> - Tool: ${call.name === 'run_command' ? 'Run' : call.name}${failed}`, '>', `>   ${fence}${lang}`, ...lines.map((x) => `>   ${x}`.trimEnd()), `>   ${fence}`].join('\n');
+}
+
 function rowToMarkdown(row: TranscriptRow): string | null {
   switch (row.kind) {
     case 'user': {
@@ -44,7 +60,7 @@ function rowToMarkdown(row: TranscriptRow): string | null {
       return row.text.trim();
     case 'tools':
       // A list, so consecutive tool lines stay separate lines instead of folding into one paragraph.
-      return row.lines.map((l) => `> - Tool: ${toolLineLabel(l)}${l.calls.some((c) => c.result?.isError) ? ' (failed)' : ''}`).join('\n');
+      return row.lines.map(toolLineToMarkdown).join('\n');
     case 'subagent':
       return `> Subagent: ${clip(row.description, 160)}${row.subagentType ? ` (${row.subagentType})` : ''}`;
     case 'result': {

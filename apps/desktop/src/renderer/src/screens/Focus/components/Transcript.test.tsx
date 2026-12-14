@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentEvent, type AgentEventDraft, type SubagentInfo } from '@oide/protocol';
 
@@ -103,5 +103,67 @@ describe('Transcript row context split', () => {
     screen.getByRole('button', { name: 'Open subagent Scout' }).click();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith('sa-1');
+  });
+});
+
+describe('a tool line shows the full command it ran', () => {
+  const long = 'cd "C:/Users/someone/AppData/Roaming/oIDE/worktrees/agt-f45bb519-ad22-4886-939d-fdb9c0000000/ready-2" && ls -la --color=never apps/desktop/src/renderer';
+  const cmdEvents = mk([
+    { type: 'tool-use', toolUseId: 'c1', name: 'Bash', input: { command: long, description: 'List the renderer', timeout: 120_000 } },
+    { type: 'tool-result', toolUseId: 'c1', isError: false, content: 'total 51172\ndrwxr-xr-x src' },
+    { type: 'tool-use', toolUseId: 'c2', name: 'Bash', input: { command: 'pnpm --filter @oide/desktop exec vitest run src/renderer', run_in_background: true } },
+  ]);
+  const cmdView = () => <Transcript rows={buildRows(cmdEvents)} ctx={ctxOf()} resetKey="cmd" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />;
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+  it('expanding a finished Bash line shows its whole command above its output', () => {
+    expect(long.length).toBeGreaterThan(120);
+    render(cmdView());
+    const line = screen.getByRole('button', { name: /^Bash cd .*, total 51172$/ });
+    expect(screen.queryByRole('group', { name: 'Command' })).toBeNull();
+    fireEvent.click(line);
+    expect(line.getAttribute('aria-expanded')).toBe('true');
+    const block = screen.getByRole('group', { name: 'Command' });
+    expect(within(block).getByText(long)).toBeTruthy();
+    expect(within(block).getByText('List the renderer')).toBeTruthy();
+    expect(within(block).getByText('timeout 2m')).toBeTruthy();
+    const output = screen.getAllByText(/total 51172/).find((el) => el.tagName === 'PRE')!;
+    expect(output.textContent).toContain('drwxr-xr-x src');
+    // The command block comes before the output.
+    expect(block.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a running Bash line with no output can be expanded and shows its command', () => {
+    render(cmdView());
+    const line = screen.getByRole('button', { name: /^Bash pnpm --filter.*, running$/ });
+    expect(line.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(line);
+    const blocks = screen.getAllByRole('group', { name: 'Command' });
+    const block = blocks.find((b) => within(b).queryByText('pnpm --filter @oide/desktop exec vitest run src/renderer'));
+    expect(block).toBeTruthy();
+    expect(within(block!).getByText('in the background')).toBeTruthy();
+  });
+
+  it('Copy copies the exact command text', async () => {
+    writeText.mockClear();
+    render(cmdView());
+    const block = screen.getAllByRole('group', { name: 'Command' }).find((b) => within(b).queryByText(long))!;
+    fireEvent.click(within(block).getByRole('button', { name: 'Copy command' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(long));
+    await waitFor(() => expect(within(block).getByText('Copied')).toBeTruthy());
+  });
+
+  it('hovering a truncated tool line shows its full label', () => {
+    render(cmdView());
+    const label = screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent?.startsWith('Bash cd ') === true && el.classList.contains('truncate'));
+    expect(label.textContent!.length).toBe(120);
+    expect(label.getAttribute('title')).toBe(`Bash ${long}`);
+  });
+
+  it('a Read line, which has no input detail and no output yet, is not expandable', () => {
+    const ev = mk([{ type: 'tool-use', toolUseId: 'r1', name: 'Read', input: { file_path: 'src/a.ts' } }]);
+    render(<Transcript rows={buildRows(ev)} ctx={ctxOf()} resetKey="read" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />);
+    expect(screen.getByRole('button', { name: /^Read src\/a.ts/ }).getAttribute('aria-expanded')).toBeNull();
   });
 });
