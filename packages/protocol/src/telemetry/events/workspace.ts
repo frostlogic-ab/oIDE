@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TIP_IDS, TipId } from '../../settings.js';
 import { CountBucket } from '../buckets.js';
-import { BUILTIN_COMMAND_IDS } from '../values.js';
+import { BUILTIN_COMMAND_IDS, CONTEXT_MENU_SURFACES } from '../values.js';
 import { def } from '../define.js';
 
 /** The workspace: projects, the Wall, Focus, notifications, shortcuts, tips and the command palette. */
@@ -64,6 +64,11 @@ export const WORKSPACE_EVENTS = {
     from: 'renderer',
     question: 'Do people open the keyboard shortcuts overlay, and with the ? key or the command bar?',
     props: z.object({ via: z.enum(['key', 'command']) }),
+  }),
+  context_menu_opened: def({
+    from: 'renderer',
+    question: 'Do people use right-click menus, on which surfaces, and do they open them with the pointer or the keyboard (Menu key, Shift+F10)?',
+    props: z.object({ surface: z.enum(CONTEXT_MENU_SURFACES), via: z.enum(['pointer', 'key']) }),
   }),
   spawn_dock_used: def({
     from: 'renderer',

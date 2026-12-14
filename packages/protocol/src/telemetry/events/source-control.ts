@@ -294,6 +294,16 @@ export const SOURCE_CONTROL_EVENTS = {
       'How often can a worktree folder not be deleted, and what kind of program holds it (Docker Desktop, an editor, a terminal, a Node process)?',
     props: z.object({ holder: z.enum(HOLDER_CATEGORIES) }),
   }),
+  worktree_cleanup: def({
+    from: 'main',
+    question:
+      'Settings › Agents › Clean up worktrees: how often does it delete an archived agent’s worktree, for which kind of archive (merged, done, archived by hand, a merged PR), right away or after 7 days, and how often is one kept for uncommitted work, handed to the warm pool, or does the delete fail?',
+    props: z.object({
+      reason: z.enum(['merged', 'completed', 'archived_by_user', 'pr_merged']),
+      when: z.enum(['right_away', 'after_7_days']),
+      outcome: z.enum(['removed', 'kept_uncommitted', 'recycled', 'failed']),
+    }),
+  }),
   worktree_delete_retried_ok: def({
     from: 'main',
     question: 'Does the background retry finish removing worktree folders, and after how many tries?',

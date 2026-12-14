@@ -172,7 +172,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Kbd` | Ctrl K, J, K, N, Esc | tones `default`, `on-fill`, `warn` |
 | `Dialog` | Compact this session?, Spawn | `role="dialog"` + `aria-modal`, focus trap, Esc, focus restore; `position` `center` / `top`; `icon`, `footer`; both variants cap the height at the window and scroll the body, so the header and footer actions stay on screen in a short window |
 | `Menu` | dropdowns | menu button, `role="menu"`, arrow keys, Esc; `checked` makes pick-one items `menuitemradio` with a tick; `portal` renders the list in `document.body` for triggers inside clipping boxes (closes on window resize or when a box holding the trigger scrolls); pick-one menus open on the checked item; `triggerTitle` is a native hover hint; the item under the pointer or keyboard focus gets `bg-selected`; the list is as wide as its longest item (at least 180px, at most `min(28rem, 90vw)`, hints never wrap) and a label that still wraps grows its row instead of overlapping the next |
-| `ContextMenu` | right-click menus (Files tree) | `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur; the item under the pointer or keyboard focus gets `bg-selected` |
+| `ContextMenu`, `useContextMenu` | right-click menus (Files tabs and tree, Wall project rows) | open it through `useContextMenu` ([Right-click menus](#right-click-menus)), not by hand. `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur; the item under the pointer or keyboard focus gets `bg-selected` |
 | `Tooltip` | `.tip` bubbles | light bubble, hover and keyboard focus, sets `aria-describedby`; `portal` renders it fixed in `document.body` for triggers inside scroll boxes (kept 8px inside the window, measured again while open; a press closes it and the focus a click gives does not reopen it; Escape closes it wherever focus is, and still reaches other Escape handlers); `disabled` drops the bubble and `aria-describedby` but keeps the trigger mounted |
 | `TeachingTip` | one-time tips (coach marks) | dark card with an accent border and an arrow pointing at `anchorRef`; `placement` top / bottom / left / right, kept inside the window (the arrow still points at the anchor); title, body, × and "Got it"; Esc closes while focus is inside; non-modal (`role="dialog"`, `aria-modal="false"`), never takes focus; follows its anchor on resize, scroll and layout shifts; `z-40`, under modal dialogs. Presentational: use the app's `OnceTip` to show it once |
 | `EmptyState`, `Spinner` | empty lists, loading | `EmptyState size="compact"`: a left-aligned card block for side panels (Review); empty and disabled states say why in one sentence and offer the one action that fixes it. A disabled control that has a reason uses `aria-disabled` (stays focusable) inside a `Tooltip`. |
@@ -181,6 +181,23 @@ The app frame (header, rail, status bar, command bar, toasts) lives in the deskt
 the kit; see [desktop-shell](desktop-shell.md).
 Toasts are dark raised cards (status icon and border per level, kit buttons), not the canvas's light pill:
 [ADR 0022](../../adr/0022-dark-toasts.md). Only tooltips use the light `--color-toast` bubble.
+
+### Right-click menus
+
+Every right-click menu goes through `useContextMenu` (`packages/ui/src/useContextMenu.ts`), so they all
+behave alike. It returns `{ open, target, bind, close, menu }`: spread `bind(target)` on the row (a list
+uses one hook and passes the row; `target` says which row's menu is open), show `bg-selected` on the row
+while `open`, and render `menu(items, label)` (nothing while closed). `onOpen(via, target)` reports
+`context_menu_opened` with the surface ([telemetry](telemetry.md#workspace-eventsworkspacets)); a new surface
+adds its id to `CONTEXT_MENU_SURFACES`. The convention:
+
+- **Keyboard too.** The Menu key or Shift+F10 on the focused row opens the same menu under it (12px in by
+  default, `keyOffset` up to 24px); Esc closes it and gives focus back to the row.
+- **The row shows it.** The row keeps `bg-selected` while its menu is open.
+- **Same items as `···`.** When the row also has a visible `···` menu, both list the same actions in the
+  same order (build both from one item list).
+- **No native menu on top.** A right click on a bound row always calls `preventDefault`, so the native
+  edit menu does not open as well.
 
 ## Teaching tips
 

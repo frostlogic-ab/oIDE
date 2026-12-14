@@ -79,6 +79,14 @@ export {
 export { Dialog, type DialogProps } from './Dialog.js';
 export { Menu, type MenuProps, type MenuItem } from './Menu.js';
 export { ContextMenu, type ContextMenuProps, type ContextMenuEntry } from './ContextMenu.js';
+export {
+  useContextMenu,
+  isContextMenuKey,
+  type UseContextMenu,
+  type UseContextMenuOptions,
+  type ContextMenuBinding,
+  type ContextMenuVia,
+} from './useContextMenu.js';
 export { Tooltip, type TooltipProps, type TooltipPlacement } from './Tooltip.js';
 export {
   TeachingTip,
