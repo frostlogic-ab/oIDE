@@ -1526,3 +1526,40 @@ export type PreviewNetMessage = z.infer<typeof PreviewNetMessage>;
 /** How long a preview's grant to a host lasts: this view of the artifact, or every artifact from now on. */
 export const ArtifactHostScope = z.enum(['once', 'always']);
 export type ArtifactHostScope = z.infer<typeof ArtifactHostScope>;
+
+/* ------------------------------------------------------------ folders (ADR 0053) */
+
+/** Artifact folders: the person's own organisation of the library, in oIDE's database (never in `artifact.json`). */
+export const ARTIFACT_FOLDER_LIMITS = {
+  /** Characters of a folder name, after trimming. */
+  name: 100,
+  /** A top-level folder is depth 1. */
+  depth: 8,
+  /** Folders in the whole library. */
+  folders: 500,
+  /** Artifacts filed by one `artifacts.place`. */
+  place: 500,
+} as const;
+
+/** A folder's name: trimmed, 1–100 characters (unique among its siblings without case; the store checks that). */
+export const ArtifactFolderName = z.string().trim().min(1).max(ARTIFACT_FOLDER_LIMITS.name);
+
+/** A folder of the artifact library (ADR 0053). No `parentId`: a top-level folder. */
+export const ArtifactFolder = z.object({
+  id: Id,
+  name: z.string(),
+  parentId: Id.optional(),
+  createdAt: z.number(),
+});
+export type ArtifactFolder = z.infer<typeof ArtifactFolder>;
+
+/** Every folder, and the folder each filed artifact sits in (an artifact missing from `placement` is at the root). */
+export const ArtifactFolders = z.object({
+  folders: z.array(ArtifactFolder).max(ARTIFACT_FOLDER_LIMITS.folders),
+  placement: z.record(z.string(), Id),
+});
+export type ArtifactFolders = z.infer<typeof ArtifactFolders>;
+
+/** How artifacts were filed (telemetry only): dropped on a folder, or through a menu. */
+export const ArtifactFiledVia = z.enum(['drag', 'menu']);
+export type ArtifactFiledVia = z.infer<typeof ArtifactFiledVia>;

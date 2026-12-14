@@ -51,6 +51,17 @@ apps/desktop/
 - **Hardening** (`security/hardening.ts`, applied to every webContents): navigation away from the app
   and `window.open` are refused; allow-listed `https` URLs (`security/external.ts`, extend with
   `allowExternalHost(host)`) open in the system browser; `<webview>` refused; permissions denied except `clipboard-sanitized-write` (every frame) and `clipboard-read` for the app's own top-level page only (`security/permissions.ts`; the editor's right-click Paste reads through `navigator.clipboard`; artifact previews and extension panels are iframes and are refused).
+- **Edit menu** (`edit-context-menu.ts`, attached in `index.ts` `openWindow`): Electron shows no context
+  menu by default, so main builds one from the `context-menu` event's `ContextMenuParams`
+  (`editMenuTemplate`, pure and unit-tested): spelling suggestions and Add to dictionary for a
+  misspelled word (only if spellcheck is on; windows start with `spellcheck: false`), Cut / Copy / Paste /
+  Select all (Electron `role`s, enabled from `editFlags`; Cut and Copy off with no selection) in an editable
+  field, Copy for selected read-only text (transcript), and Open link / Copy link address on a link. Open
+  link follows `shell.openLink`'s rule (`security/open-link.ts`; see [security](security.md)); a link to the
+  app's own URL (a relative href) is dropped. No items, no menu. Only the app's own top-level page gets it:
+  never a subframe (artifact and extension iframes) or a non-app page. Surfaces with their own menu
+  (Monaco, terminals, the Files tree, the Wall project row) call `preventDefault`, so Chromium sends main
+  no event and they keep only their own menu. No telemetry event (bare edit actions answer no product question).
 - **CSP** (`security/csp.ts`): `script-src 'self'` (no inline, no eval), styles allow inline (Monaco,
   xterm), fonts/images allow `data:`/`blob:`, workers allow `blob:`, `frame-src` = `APP_FRAME_SRC`
   (`oide-artifact:`, the sandboxed artifact previews; see [security](security.md)). Injected as a

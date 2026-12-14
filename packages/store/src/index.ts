@@ -13,6 +13,7 @@ export * from './oide-files-written.js';
 export * from './secrets.js';
 export * from './artifacts.js';
 export * from './artifact-pins.js';
+export * from './artifact-folders.js';
 export * from './board-approvals.js';
 export { pathKey } from './util.js';
 export * from './schemas.js';
