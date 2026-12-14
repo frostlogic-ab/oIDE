@@ -75,7 +75,7 @@ describe.skipIf(process.platform !== 'win32')('deleting a worktree a program hol
     expect(existsSync(wt)).toBe(false);
     expect(await h.call('app.pendingCleanups', undefined)).toEqual([]);
     expect(h.eventsOf('notify').some((n) => n.message === `Finished removing ${basename(wt)}`)).toBe(true);
-    expect(tracked).toContainEqual(['worktree_delete_retried_ok', { attempts: '1' }]);
+    expect(tracked).toContainEqual(['worktree_delete_retried_ok', { attempts: '1', source: 'queue' }]);
     expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
   }, 120_000);
 });

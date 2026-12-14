@@ -18,6 +18,8 @@ import {
   type AgentStatus,
   type AgentSummary,
   type ArchiveReason,
+  type BackgroundCommandInfo,
+  type BackgroundStopOutcome,
   type Effort,
   type MessageAttachment,
   type ModelSlot,
@@ -84,6 +86,17 @@ export const WORKTREE_GONE = 'Its worktree was deleted, so this session cannot b
 
 /** Statuses that hold a "running" slot. Idle agents (has-question, ready-for-review) do not. */
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+/** How long a Stop on a background command waits for the CLI to report it ended (ADR 0054). */
+const BACKGROUND_STOP_WAIT_MS = 5000;
+
+/** What `stopBackgroundCommand` came to: see `BackgroundStopResult` in @oide/protocol. */
+export interface BackgroundStopReport {
+  outcome: BackgroundStopOutcome;
+  provider: AgentProvider;
+  ranForMs: number;
+  message?: string;
+}
+
 /** Peer notes held for one idle agent (sendOrHold); the oldest goes first when more arrive. */
 const RIDERS_MAX = 10;
 const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
@@ -177,6 +190,13 @@ interface AgentRecord {
   relaunch?: boolean;
   /** An idle live process got a message and is checking for a free running slot (see wake()). */
   waking?: boolean;
+  /** Background commands a Stop waits on (ADR 0054): resolved once the command is no longer running. */
+  commandWaits?: Map<string, Array<(c: BackgroundCommandInfo) => void>>;
+  /**
+   * Codex / agy: lines for the agent's next text message saying the person stopped a background command (ADR
+   * 0054); those CLIs do not tell the agent themselves. In memory only.
+   */
+  stopNotes?: string[];
 }
 
 export interface RestoreEntry {
@@ -420,6 +440,8 @@ export class Supervisor {
       started,
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
+      // Unarchive made its worktree again (unarchive, or restored after a restart before it ran): setup comes first.
+      ...(summary.worktreeRecreated && summary.worktreePath ? { setupPending: true } : {}),
       held: [],
       riders: [],
       pendingPermissions: new Map(),
@@ -584,6 +606,11 @@ export class Supervisor {
         }
         // Done once it succeeded, even if this launch was cancelled meanwhile.
         rec.setupPending = false;
+        // A worktree Unarchive made again from its branch is ready now: the note on it goes.
+        if (rec.reducer.summary.worktreeRecreated) {
+          delete rec.reducer.summary.worktreeRecreated;
+          this.publishSummary(rec);
+        }
       }
       if (this.launchAbandoned(rec, token)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
@@ -809,6 +836,7 @@ export class Supervisor {
     this.fire('event', e);
     for (const sub of res.subagents) this.emitDraft(rec, { type: 'subagent', subagent: sub });
     if (res.changed) this.publishSummary(rec);
+    if (rec.commandWaits?.size) this.settleCommandWaits(rec);
     const status = rec.reducer.summary.status;
     // A prompt was answered and the turn runs on: peer notes held meanwhile go out now (sendOrHold).
     if (prevStatus === 'needs-permission' && status === 'running' && rec.riders.length && !rec.pendingPermissions.size) this.deliverRiders(rec);
@@ -1116,6 +1144,8 @@ export class Supervisor {
 
   /** `ride`: the agent's held peer notes go out right after this message (flushHeld sends them after the last one). */
   private deliver(rec: AgentRecord, msg: UserMessage, ride = true): void {
+    // Codex / agy are not told a background command was stopped: oIDE's line rides on the next text message (ADR 0054).
+    if (msg.kind === 'text' && rec.stopNotes?.length) msg = { ...msg, text: `${msg.text}\n\n${rec.stopNotes.splice(0).join('\n')}` };
     const isCompact = msg.kind === 'command' && msg.command.trim() === '/compact';
     rec.handle!.send(msg);
     // The transcript shows oIDE's tool names as this agent's CLI got them (agy: `mcp_oide_submit_for_review`).
@@ -1580,6 +1610,92 @@ export class Supervisor {
     return true;
   }
 
+  /**
+   * Stop one command the agent left running in the background, never the agent (ADR 0054): through its CLI
+   * (Claude Code `stop_task`, Codex `thread/backgroundTerminals/terminate`) or, for agy, by ending that command's
+   * process tree under the agent's own CLI process. Undefined (not found) for an unknown or finished command, or an
+   * agent with no live process. The entry is marked `stopRequested` at once and becomes `stopped` when the CLI
+   * reports the end; if it has not ended within `waitMs` (default 5 s) the outcome is `failed` and it stays running.
+   */
+  async stopBackgroundCommand(agentId: string, commandId: string, opts: { waitMs?: number } = {}): Promise<BackgroundStopReport | undefined> {
+    const rec = this.require(agentId);
+    const tracker = rec.reducer.background;
+    const cmd = tracker.get(commandId);
+    const handle = rec.handle;
+    if (!cmd || cmd.status !== 'running' || !handle?.alive) return undefined;
+    const provider = providerOf(rec.spec);
+    const report = (outcome: BackgroundStopOutcome, c: BackgroundCommandInfo, message?: string): BackgroundStopReport => ({
+      outcome,
+      provider,
+      ranForMs: Math.max(0, Math.round((c.endedAt ?? Date.now()) - c.startedAt)),
+      ...(message ? { message } : {}),
+    });
+    if (!handle.stopBackgroundCommand) return report('failed', cmd, `${provider === 'claude' ? 'The Claude Code CLI' : CLI_NAMES[provider]} cannot stop one background command. Stop the agent instead.`);
+    const fail = (message: string): BackgroundStopReport => {
+      const c = tracker.clearStop(commandId) ?? cmd;
+      this.syncCommands(rec);
+      return report('failed', c, message);
+    };
+    tracker.requestStop(commandId);
+    this.syncCommands(rec);
+    this.recordNotice(agentId, `You stopped ${cmd.command.length > 120 ? `${cmd.command.slice(0, 119)}…` : cmd.command}`, `You stopped the background command: ${cmd.command}`);
+    const ended = this.waitForCommandEnd(rec, commandId, opts.waitMs ?? BACKGROUND_STOP_WAIT_MS);
+    let sent: 'sent' | 'ended';
+    try {
+      sent = await handle.stopBackgroundCommand(cmd);
+    } catch (err) {
+      ended.cancel();
+      return fail((err as Error).message || 'The CLI did not stop the command.');
+    }
+    const after = await ended.promise;
+    if (!after) {
+      if (sent === 'ended') return report('already_ended', tracker.get(commandId) ?? cmd);
+      return fail(`The command was still running ${Math.round((opts.waitMs ?? BACKGROUND_STOP_WAIT_MS) / 1000)} seconds after the stop.`);
+    }
+    if (after.status !== 'stopped' || sent === 'ended') return report('already_ended', after);
+    // Claude Code tells the agent itself at its next turn ("stopped by the user or by the app connected to this session").
+    if (provider !== 'claude') {
+      rec.stopNotes ??= [];
+      if (rec.stopNotes.length < RIDERS_MAX) rec.stopNotes.push(`[Sent by oIDE] The user stopped the background command ${cmd.command}. Do not start it again unless asked.`);
+    }
+    return report('stopped', after);
+  }
+
+  /** The summary's list of background commands, after the tracker changed outside an event. */
+  private syncCommands(rec: AgentRecord): void {
+    rec.reducer.summary.backgroundCommands = rec.reducer.background.list();
+    rec.reducer.summary.updatedAt = Date.now();
+    this.publishSummary(rec);
+  }
+
+  /** Resolves with the command once it is no longer running, or undefined after `ms`. */
+  private waitForCommandEnd(rec: AgentRecord, id: string, ms: number): { promise: Promise<BackgroundCommandInfo | undefined>; cancel: () => void } {
+    let done!: (c: BackgroundCommandInfo | undefined) => void;
+    const promise = new Promise<BackgroundCommandInfo | undefined>((r) => (done = r));
+    const waits = (rec.commandWaits ??= new Map());
+    const list = waits.get(id) ?? [];
+    waits.set(id, list);
+    const settle = (c: BackgroundCommandInfo | undefined): void => {
+      clearTimeout(timer);
+      const i = list.indexOf(onEnd);
+      if (i >= 0) list.splice(i, 1);
+      if (!list.length && waits.get(id) === list) waits.delete(id);
+      done(c);
+    };
+    const onEnd = (c: BackgroundCommandInfo): void => settle(c);
+    list.push(onEnd);
+    const timer = setTimeout(() => settle(undefined), ms);
+    return { promise, cancel: () => settle(undefined) };
+  }
+
+  private settleCommandWaits(rec: AgentRecord): void {
+    for (const [id, list] of [...rec.commandWaits!]) {
+      const c = rec.reducer.background.get(id);
+      if (!c || c.status === 'running') continue;
+      for (const f of [...list]) f(c);
+    }
+  }
+
   async remove(agentId: string, opts: { deleteWorktree?: boolean } = {}): Promise<void> {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
@@ -1627,7 +1743,8 @@ export class Supervisor {
         // The folder is the next agent's now: nothing may read or delete it through this one.
         if (r === 'recycled') delete rec.reducer.summary.worktreePath;
       } catch (err) {
-        // Archive anyway: the folder stays (it is not an orphan) and the user can delete it later.
+        // Archive anyway, with `worktreeRemoved: false`: the folder stays (it is not an orphan). The app stamped the
+        // delete before this started (its cleanup key), so its background sweep tries again.
         this.deps.log?.('worktree removal failed while archiving', err);
       }
     }

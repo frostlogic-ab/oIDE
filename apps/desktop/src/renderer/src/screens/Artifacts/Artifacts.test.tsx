@@ -1807,8 +1807,10 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
   const folder = (id: string, name: string, parentId?: string) => ({ id, name, createdAt: now, ...(parentId ? { parentId } : {}) });
   let folders: Array<ReturnType<typeof folder>>;
   let placement: Record<string, string>;
+  let placeFails = false;
   const base = invoke.getMockImplementation()!;
   beforeEach(() => {
+    placeFails = false;
     // Other tests add boards to the library: this one starts from the three artifacts.
     list.splice(3);
     folders = [folder('f-clients', 'Clients'), folder('f-acme', 'Acme', 'f-clients'), folder('f-s2', 'Sprint 2')];
@@ -1838,8 +1840,18 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
         }
         case 'artifacts.place': {
           const { ids, folderId } = input as { ids: string[]; folderId: string | null };
-          for (const id of ids) if (folderId) placement[id] = folderId;
+          if (placeFails) throw new Error('[internal] the database is locked');
+          for (const id of ids) {
+            if (folderId) placement[id] = folderId;
+            else delete placement[id];
+          }
           return { ok: true };
+        }
+        case 'artifacts.folderMove': {
+          const { id, parentId } = input as { id: string; parentId: string | null };
+          const i = folders.findIndex((f) => f.id === id);
+          folders[i] = folder(id, folders[i]!.name, parentId ?? undefined);
+          return { ...folders[i] };
         }
         default:
           return base(command, input);
@@ -2084,5 +2096,200 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     emit('artifacts.changed', { id: 'b-created', change: 'created' });
     await waitFor(() => expect(tiles()).toEqual(['Sprint notes']));
     expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-created', folderId: 'f-s2' } });
+  });
+
+  describe('drag and drop (screen-artifacts.md › Folders › Drag and drop)', () => {
+    const MIME = 'application/x-oide-artifacts';
+    /** A DataTransfer as far as the grid uses one (jsdom has none). */
+    const transfer = () => {
+      const data: Record<string, string> = {};
+      return {
+        data,
+        get types() {
+          return Object.keys(data);
+        },
+        setData: (t: string, v: string) => void (data[t] = v),
+        getData: (t: string) => data[t] ?? '',
+        setDragImage: vi.fn(),
+        dropEffect: 'none',
+        effectAllowed: 'all',
+        files: [],
+      };
+    };
+    type Transfer = ReturnType<typeof transfer>;
+    const hover = (el: HTMLElement, dt: Transfer) => {
+      fireEvent.dragEnter(el, { dataTransfer: dt });
+      fireEvent.dragOver(el, { dataTransfer: dt });
+    };
+    const dragTo = (from: HTMLElement, to: HTMLElement) => {
+      const dt = transfer();
+      fireEvent.dragStart(from, { dataTransfer: dt });
+      hover(to, dt);
+      fireEvent.drop(to, { dataTransfer: dt });
+      fireEvent.dragEnd(from, { dataTransfer: dt });
+      return dt;
+    };
+    const crumb = (name: string) => crumbs().find((b) => b.textContent === name)!;
+    const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input);
+    const toasts = () => useUi.getState().toasts;
+
+    it('dropping an artifact on a folder tile files it there (artifacts.place), with Undo putting it back', async () => {
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Main window v2/);
+      const target = await tile('Sprint 2');
+      const dt = transfer();
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      // The drag carries the internal type with the ids, and a drag image with the title.
+      expect(JSON.parse(dt.data[MIME]!)).toEqual({ artifacts: ['a-design'], folders: [] });
+      expect(dt.setDragImage).toHaveBeenCalledTimes(1);
+      expect((dt.setDragImage.mock.calls[0]![0] as HTMLElement).textContent).toBe('Main window v2');
+      hover(target, dt);
+      expect(target.dataset.dropOver).toBe('true');
+      expect(dt.dropEffect).toBe('move');
+      fireEvent.drop(target, { dataTransfer: dt });
+      fireEvent.dragEnd(card, { dataTransfer: dt });
+
+      await waitFor(() => expect(calls('artifacts.place')).toEqual([{ ids: ['a-design'], folderId: 'f-s2', via: 'drag' }]));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2']));
+      expect((await tile('Sprint 2')).textContent).toContain('1 artifact');
+      const moved = toasts().find((t) => t.message === 'Moved Main window v2 to Sprint 2')!;
+      expect(moved.level).toBe('success');
+      expect(moved.action?.label).toBe('Undo');
+
+      act(() => moved.action!.run());
+      await waitFor(() => expect(calls('artifacts.place')).toHaveLength(2));
+      expect(calls('artifacts.place')[1]).toEqual({ ids: ['a-design'], folderId: null });
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+    });
+
+    it('dropping on a breadcrumb segment moves it up; Undo restores the folder it was in', async () => {
+      useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-acme' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Webhook retry design/);
+      // The current folder is no target: only its parents are.
+      const dt = transfer();
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      hover(crumb('Acme'), dt);
+      expect(crumb('Acme').dataset.dropOver).toBeUndefined();
+      // While dragging inside a folder, "Up to <parent>" shows above the grid.
+      expect(screen.getByText('Up to Clients')).toBeTruthy();
+      fireEvent.dragEnd(card, { dataTransfer: dt });
+      await waitFor(() => expect(screen.queryByText('Up to Clients')).toBeNull());
+
+      dragTo(card, crumb('Clients'));
+      await waitFor(() => expect(calls('artifacts.place')).toEqual([{ ids: ['a-doc'], folderId: 'f-clients', via: 'drag' }]));
+      await waitFor(() => expect(screen.getByText('This folder is empty.')).toBeTruthy());
+      const moved = toasts().find((t) => t.message === 'Moved Webhook retry design to Clients')!;
+      act(() => moved.action!.run());
+      await waitFor(() => expect(calls('artifacts.place')[1]).toEqual({ ids: ['a-doc'], folderId: 'f-acme' }));
+      await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+
+      // The root's segment takes it all the way out.
+      dragTo(await cardOf(/Webhook retry design/), crumb('Artifacts'));
+      await waitFor(() => expect(calls('artifacts.place')[2]).toEqual({ ids: ['a-doc'], folderId: null, via: 'drag' }));
+      expect(toasts().map((t) => t.message)).toContain('Moved Webhook retry design to Artifacts');
+    });
+
+    it('"Up to <parent>" takes a drop to the parent folder', async () => {
+      useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Session lifecycle/);
+      const dt = transfer();
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      const up = screen.getByText('Up to Artifacts');
+      hover(up, dt);
+      expect(up.dataset.dropOver).toBe('true');
+      fireEvent.drop(up, { dataTransfer: dt });
+      await waitFor(() => expect(calls('artifacts.place')).toEqual([{ ids: ['a-board'], folderId: null, via: 'drag' }]));
+      expect(screen.queryByText('Up to Artifacts')).toBeNull();
+    });
+
+    it('a folder dropped on a folder moves it (artifacts.folderMove); Undo moves it back', async () => {
+      render(<ArtifactsScreen />);
+      dragTo(await tile('Sprint 2'), await tile('Clients'));
+      await waitFor(() => expect(calls('artifacts.folderMove')).toEqual([{ id: 'f-s2', parentId: 'f-clients', via: 'drag' }]));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'Main window v2']));
+      const moved = toasts().find((t) => t.message === 'Moved Sprint 2 to Clients')!;
+      act(() => moved.action!.run());
+      await waitFor(() => expect(calls('artifacts.folderMove')[1]).toEqual({ id: 'f-s2', parentId: null }));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+    });
+
+    it('a folder dropped on itself or its own descendant is refused: no outline, not-allowed, no IPC call', async () => {
+      render(<ArtifactsScreen />);
+      const clients = await tile('Clients');
+      const dt = transfer();
+      fireEvent.dragStart(clients, { dataTransfer: dt });
+      hover(clients, dt);
+      expect(clients.dataset.dropOver).toBeUndefined();
+      expect(dt.dropEffect).toBe('none');
+      fireEvent.drop(clients, { dataTransfer: dt });
+
+      // The drag reaches Clients' own subfolder (Back and Forward still work while dragging).
+      fireEvent.dragStart(clients, { dataTransfer: dt });
+      act(() => router().navigate('artifacts', { folderId: 'f-clients' }));
+      const acme = await tile('Acme');
+      dt.dropEffect = 'move';
+      hover(acme, dt);
+      expect(acme.dataset.dropOver).toBeUndefined();
+      expect(dt.dropEffect).toBe('none');
+      fireEvent.drop(acme, { dataTransfer: dt });
+      // Nor the folder shown (Clients itself).
+      hover(grid(), dt);
+      expect(dt.dropEffect).toBe('none');
+      expect(calls('artifacts.folderMove')).toEqual([]);
+      expect(calls('artifacts.place')).toEqual([]);
+      expect(toasts()).toEqual([]);
+    });
+
+    it('anything dropped on the folder it is already in is refused', async () => {
+      useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Session lifecycle/);
+      const dt = transfer();
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      const main = screen.getByRole('main');
+      hover(main, dt);
+      expect(main.dataset.dropOver).toBeUndefined();
+      expect(dt.dropEffect).toBe('none');
+      fireEvent.drop(main, { dataTransfer: dt });
+      expect(calls('artifacts.place')).toEqual([]);
+    });
+
+    it('an internal drag never shows the file-drop overlay, even if it says Files', async () => {
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Main window v2/);
+      const dt = transfer();
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      dt.data['Files'] = '';
+      const main = screen.getByRole('main');
+      hover(main, dt);
+      hover(await tile('Clients'), dt);
+      expect(screen.queryByText(/Drop files to make an artifact/)).toBeNull();
+      fireEvent.drop(main, { dataTransfer: dt });
+      expect(screen.queryByRole('dialog', { name: 'New artifact' })).toBeNull();
+    });
+
+    it('hovering a folder tile for a moment while dragging opens it', async () => {
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Main window v2/);
+      const dt = transfer();
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      hover(await tile('Clients'), dt);
+      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } }), { timeout: 2000 });
+      // Then on into Acme, and the drop lands there.
+      const acme = await tile('Acme');
+      hover(acme, dt);
+      fireEvent.drop(acme, { dataTransfer: dt });
+      await waitFor(() => expect(calls('artifacts.place')).toEqual([{ ids: ['a-design'], folderId: 'f-acme', via: 'drag' }]));
+    });
+
+    it('a refused move shows an error toast and puts the grid back', async () => {
+      placeFails = true;
+      render(<ArtifactsScreen />);
+      dragTo(await cardOf(/Main window v2/), await tile('Sprint 2'));
+      await waitFor(() => expect(toasts().find((t) => t.level === 'error')?.message).toBe("Couldn't move Main window v2 to Sprint 2: the database is locked"));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+    });
   });
 });
