@@ -166,4 +166,11 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     if (!a.supervisor.stopSubagent(agentId, subagentId)) throw new IpcError(`Unknown or finished subagent ${subagentId}`, 'not_found');
     return OK;
   });
+  // One command the agent left running, not the agent (ADR 0054). A stop that did not take answers `outcome: failed`.
+  router.register('agents.stopBackgroundCommand', async ({ agentId, commandId }) => {
+    a.require(agentId);
+    const r = await a.supervisor.stopBackgroundCommand(agentId, commandId);
+    if (!r) throw new IpcError(`Unknown or finished background command ${commandId}`, 'not_found');
+    return { ok: true as const, outcome: r.outcome, cli: r.provider, ranForMs: r.ranForMs, ...(r.message ? { message: r.message.slice(0, 2000) } : {}) };
+  });
 }

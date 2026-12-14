@@ -17,6 +17,7 @@ Permission prompts and review: [mcp-server](mcp-server.md). Tests: [testing](tes
 | `reducer.ts` | `AgentReducer.apply(event) → { summary, changed, subagents }`, `createSummary`, `describeToolUse`. `changed` is a per-key compare of the shallow copy (content compare for replaced objects), not a stringify of the whole summary. |
 | `subagents.ts` | `SubagentTracker` (see [subagents](subagents.md)). |
 | `background.ts` | `BackgroundCommandTracker`: one `BackgroundCommandInfo` per command the agent left running (see [Background commands](#background-commands)). |
+| `process-tree.ts` | agy's Stop on one background command: `findCommandRoot` (walks **down** from the agent's own CLI pid to the top-most process whose command line contains the command), `endProcessTree` (refuses any pid that is not a strict descendant with the same start time; `taskkill /T /F` on Windows, TERM then KILL on POSIX), `systemProcessLister` (one CIM query / `ps`, by absolute path). |
 | `ports.ts` | Interfaces other packages implement (below). |
 | `supervisor.ts` | `Supervisor`. |
 
@@ -78,6 +79,7 @@ await sup.setMode(agentId, mode) // control request, fallback interrupt + --resu
 await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
 await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove(agentId, { deleteWorktree })
 sup.stopSubagent(agentId, subagentId)
+await sup.stopBackgroundCommand(agentId, commandId, { waitMs? })  // one background command, not the agent (ADR 0054); undefined = not found
 sup.setVerification(agentId, verification | undefined)  // the verification gate's state on AgentSummary (main only; publishes on a change)
 sup.restore([{ spec, summary, lastSeq }])    // after an app restart
 sup.limitsChanged()              // Max running changed in Settings: pump the queue now (main calls it on settings change)
@@ -257,6 +259,31 @@ the last 4 KB of output seen (`outputTail`) and `stopRequested` (set by oIDE's s
   restart, unarchive) takes the summary's running entries as stopped at the summary's `updatedAt`. Nothing new is
   stored: the list lives in the summary, built from the events.
 - `backgroundTasks` (the CLI's count) stays for older readers.
+
+### Stopping one background command
+
+`sup.stopBackgroundCommand(agentId, commandId)` (IPC `agents.stopBackgroundCommand`) stops one command, never the
+agent ([ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md)). It refuses (undefined → `not_found`) an
+unknown or finished command, or an agent without a live process. Otherwise it marks the entry `stopRequested`, adds the
+oIDE notice row "You stopped `<command>`" to the transcript, and calls the handle's `stopBackgroundCommand`:
+
+- **Claude Code**: the `stop_task {task_id}` control request. The CLI's `success` proves nothing (it answers that for
+  any id); the task's `task_notification` / a task list without it does. The CLI itself tells the agent at its next
+  turn ("stopped by the user or by the app connected to this session").
+- **Codex**: `thread/backgroundTerminals/terminate {threadId, processId}` (the driver initializes with
+  `experimentalApi: true`). `{terminated: false}` means it had already ended; `Method not found` turns Stop off for
+  that agent.
+- **agy**: `process-tree.ts` ends the command's shell and everything under it, found under the agent's own `agy acp`
+  process only. No single match (none, or two runs of the same command that start time cannot tell apart) stops
+  nothing and says so.
+
+It then waits up to 5 s for the entry to leave `running`: `stopped` → outcome `stopped`; another end, or the CLI
+saying it had ended → `already_ended`; no end, or the CLI refused → `failed` with a message (the entry stays
+`running` and `stopRequested` is cleared, so the window shows an error toast). After a Codex or agy stop the line
+`[Sent by oIDE] The user stopped the background command <command>. Do not start it again unless asked.` rides on the
+agent's next text message (`stopNotes`); an idle agent is not woken. Telemetry: `background_command_stopped`.
+Tests: `supervisor.test.ts` (fake-claude replays `real-background-stop-task.jsonl`; its `stop_task` replays the
+recorded stop), `supervisor-background.test.ts` (Codex replay), `codex/driver.test.ts`, `process-tree.test.ts`.
 
 ## Protocol additions (additive)
 
