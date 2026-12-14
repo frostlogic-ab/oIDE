@@ -10,6 +10,7 @@ import {
   normalizeVerdict,
   providerOf,
   reviewerCandidates,
+  unmetCriteria,
   type AgentProvider,
   type AgentSpec,
   type AgentSpecInput,
@@ -102,7 +103,14 @@ export interface ReviewerOptions {
      * conflicted hunks. Undefined for anything else.
      */
     resolution?(agentId: string, reviewed: string, current: string): Promise<BaseMergeResolution | undefined>;
+    /**
+     * The committed change from `commit` to the builder's branch tip, as one unified diff (`diffSince`): undefined when
+     * `commit` is no longer an ancestor of the branch or is unknown (a follow-up review then becomes a full one).
+     */
+    since?(agentId: string, commit: string): Promise<string | undefined>;
   };
+  /** The builder's review comments (the earlier reviewer's findings, `author: 'reviewer'`, quoted to a follow-up review). */
+  comments?: (builderId: string) => ReviewComment[];
   /** Store a reviewer's findings as review comments on the builder. */
   addComments(builderId: string, findings: Array<{ path: string; line?: number; side?: 'old' | 'new'; body: string; severity: FindingSeverity }>): ReviewComment[];
   onCommentsChanged?: (builderId: string) => void;
@@ -182,6 +190,12 @@ interface Review {
    * answers of the review the feature passed, carried over (the reviewer answers none).
    */
   resolution?: { files: string[]; featureReviewedAt: string; criteria?: ReviewVerdict['criteria'] };
+  /** The commit the review judges (the branch tip its worktree was made from), when the fingerprint names one. */
+  commit?: string;
+  /** The gate asked for a follow-up review (kept for a fallback review). */
+  followUpAsked?: true;
+  /** A follow-up review: the commit the earlier failed review judged, and the earlier findings it was shown. */
+  followUp?: { of: string; findings: number };
   nudged: boolean;
   ending: boolean;
   /** While `ending`: settles once the reviewer is archived and its worktree is gone. */
@@ -293,8 +307,10 @@ export function reviewerGoal(input: {
   designs?: ReadonlyArray<Pick<ReviewerDesignRender, 'title' | 'page' | 'screenshots'>>;
   /** It starts before oIDE's checks on this work finished: said instead of quoting `checksRun`. */
   checksRunning?: boolean;
+  /** A follow-up review after a send-back: the earlier review and the diff since (ADR 0034 amendment 2026-12-14). */
+  followUp?: FollowUpInput;
 }): string {
-  const { builder, spec, card } = input;
+  const { builder, spec, card, followUp } = input;
   const criteria = input.criteria ?? [];
   const evidence = input.evidence ?? [];
   const designs = evidence.length ? (input.designs ?? []) : [];
@@ -339,6 +355,7 @@ export function reviewerGoal(input: {
       dataBlock('Acceptance criteria', criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')),
     );
   }
+  if (followUp) parts.push('', ...followUpParts(followUp, criteria.length));
   const designStep = designs.length ? ' Answer design too: { result (matches; minor: small differences; mismatch: the build does not follow the design, which fails the verdict), findings (each difference, in a sentence) }.' : '';
   parts.push(
     '',
@@ -353,7 +370,7 @@ export function reviewerGoal(input: {
     ...(designs.length ? ['- Do the screenshots match the design? List each concrete difference ("The primary button is outlined in the design, filled in the build").'] : []),
     'No style remarks.',
     '',
-    '1. Read the change with mcp__oide__review_diff {}.',
+    followUp ? FOLLOW_UP_STEP : '1. Read the change with mcp__oide__review_diff {}.',
     '2. Read the files around it with Read, Grep and Glob as you need.',
     criteria.length
       ? `3. Call mcp__oide__submit_verdict exactly once with your verdict, a short summary, your findings and criteria: one { index, met, note } for each of criteria 1 to ${criteria.length} (note: why, in a sentence). Any unmet criterion makes the verdict fail.${designStep} Then end your turn.`
@@ -366,6 +383,72 @@ export function reviewerGoal(input: {
 
 /** The longest resolution (all hunks, both sides and the result) quoted to a reviewer; a larger one gets a full review. */
 export const RESOLUTION_MAX_CHARS = 60_000;
+
+/** The longest diff since an earlier review quoted to a follow-up reviewer; a longer one is left out (the message says so). */
+export const FOLLOW_UP_DIFF_MAX_CHARS = RESOLUTION_MAX_CHARS;
+
+/** What a follow-up review (ADR 0034 amendment 2026-12-14) is shown of the earlier, failed review of the same work. */
+export interface FollowUpInput {
+  /** The commit the earlier review judged. */
+  commit: string;
+  /** The earlier review as the reviewer reads it (`earlierReview`): its summary, findings and unmet criteria. */
+  earlier: string;
+  /** The earlier findings quoted. */
+  findings: number;
+  /** The committed change since `commit`; absent when it is longer than FOLLOW_UP_DIFF_MAX_CHARS. */
+  diff?: string;
+  /** The length of that change, in characters. */
+  diffChars: number;
+}
+
+/** The brief of a follow-up review. */
+export const FOLLOW_UP_BRIEF = 'First check that each earlier finding is resolved, then read what changed since for new problems.';
+
+/** Step 1 of a follow-up review (`review_diff` still returns the whole change). */
+const FOLLOW_UP_STEP =
+  '1. Check each earlier finding against the code as it is now, then read the change since the earlier review for new problems. mcp__oide__review_diff {} shows the whole change when you need it.';
+
+/** Where a verdict's summary lists the findings that were not on a changed file (`submitVerdict`). */
+const NOT_ON_FILE = '\n\nFindings not on a changed file:\n';
+
+/** A finding's text on one bullet: later lines indented under it. */
+const bullet = (head: string, body: string) => `- ${head} ${body.trim().replace(/\r?\n/g, '\n  ')}`;
+
+/**
+ * The earlier review as a follow-up reviewer reads it: the verdict's summary, its findings (the review comments its
+ * reviewer placed, `author: 'reviewer'` from the verdict on, then those not on a changed file) and its unmet criteria
+ * with their notes. Untrusted: the caller quotes it as data.
+ */
+export function earlierReview(verdict: ReviewVerdict, comments: readonly ReviewComment[]): { text: string; findings: number } {
+  const cut = verdict.summary.indexOf(NOT_ON_FILE);
+  const summary = (cut < 0 ? verdict.summary : verdict.summary.slice(0, cut)).trim();
+  const elsewhere = cut < 0 ? '' : verdict.summary.slice(cut + NOT_ON_FILE.length).trim();
+  const placed = comments
+    .filter((c) => c.author === 'reviewer' && c.createdAt >= verdict.at)
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((c) => bullet(`[${c.severity ?? 'minor'}] ${c.path}${c.line !== undefined ? `:${c.line}${c.side === 'old' ? ' (a removed line)' : ''}` : ''}:`, c.body));
+  const findings = placed.length + (elsewhere.match(/^- \[(?:blocker|major|minor)\]/gm)?.length ?? 0);
+  const unmet = unmetCriteria(verdict).map((c) => `${c.index}. ${c.text}${c.note ? ` (the reviewer's note: ${c.note})` : ''}`);
+  const parts = [`Summary: ${summary || '(none)'}`, '', findings ? `Findings (${findings}):` : 'Findings: none.', ...placed, ...(elsewhere ? [elsewhere] : [])];
+  if (unmet.length) parts.push('', 'Unmet acceptance criteria:', ...unmet);
+  return { text: parts.join('\n'), findings };
+}
+
+/** The follow-up part of a reviewer's first message: the earlier review, the change since, and the brief. */
+function followUpParts(f: FollowUpInput, criteria: number): string[] {
+  const at = f.commit.slice(0, 12);
+  const out = [
+    `This work was reviewed before, at commit ${at}. That review failed, oIDE sent its findings back to the agent, and the agent has worked on them since. Below are that review and the change since it.`,
+    dataBlock(`The earlier review (commit ${at})`, f.earlier),
+    '',
+  ];
+  if (f.diff === undefined) out.push(`The change since the earlier review is ${f.diffChars} characters long, too long to quote here: read it with mcp__oide__review_diff {} and the files the earlier findings name.`);
+  else if (!f.diff.trim()) out.push('No commit since the earlier review changed the work.');
+  // Never cut: a change over FOLLOW_UP_DIFF_MAX_CHARS is left out whole instead.
+  else out.push(dataBlock(`The change since the earlier review (commit ${at} to the branch now)`, f.diff, Number.POSITIVE_INFINITY));
+  out.push('', `${FOLLOW_UP_BRIEF} ${criteria ? 'The rubric below and one answer per acceptance criterion still apply' : 'The rubric below still applies'}: an earlier finding that is not resolved is a finding again.`);
+  return out;
+}
 
 /** The characters of the resolution as the reviewer is shown it (every hunk with its labels). */
 function resolutionChars(m: BaseMergeResolution): number {
@@ -571,7 +654,7 @@ export class ReviewerService {
    * agent) in a worktree of the builder's branch. Refused with the reason when it cannot start. `parallel`: the
    * gate's checks on this work have not finished yet. `forced`: a fallback review.
    */
-  async start(builderId: string, trigger: ReviewTrigger, opts: { parallel?: boolean; forced?: { provider: AgentProvider; fallbackReason: string; askedAt?: number } } = {}): Promise<AgentSummary> {
+  async start(builderId: string, trigger: ReviewTrigger, opts: { parallel?: boolean; forced?: { provider: AgentProvider; fallbackReason: string; askedAt?: number }; followUp?: boolean } = {}): Promise<AgentSummary> {
     const { forced } = opts;
     const askedAt = forced?.askedAt ?? this.now;
     let parallel = opts.parallel === true;
@@ -584,6 +667,7 @@ export class ReviewerService {
       if (pending.cancelled) throw new IpcError(CANCELLED_AT_START, 'conflict');
     };
     let choice: { provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string } | undefined;
+    let followUp: FollowUpInput | undefined;
     try {
       await this.o.git.commitForReview(builderId);
       const builder = this.o.agents.get(builderId);
@@ -593,6 +677,10 @@ export class ReviewerService {
       if (builder.checksRun?.state === 'done') parallel = false;
       const fingerprint = (await this.o.git.fingerprint(builderId).catch(() => undefined)) ?? `unknown-${this.now}`;
       const resolution = trigger === 'gate' ? await this.resolutionOf(builder, fingerprint) : undefined;
+      // A gate review after the gate sent a failed review back starts from that review (ADR 0034 amendment 2026-12-14).
+      followUp = trigger === 'gate' && opts.followUp && !resolution ? await this.followUpOf(builder) : undefined;
+      // The commit the reviewer's worktree is made from: the branch tip, after the pending files were committed.
+      const commit = /^([0-9a-f]{40,64})(?:\+|$)/.exec(fingerprint)?.[1];
       const card = await this.o.card?.(builder).catch(() => undefined);
       const sent = this.o.sentCard?.(builderId);
       // A resolution review answers no criteria: the feature's review answered them.
@@ -618,7 +706,7 @@ export class ReviewerService {
         goal: forReviewerCli(
           resolution
             ? resolutionGoal({ builder, ...(spec ? { spec } : {}), resolution: resolution.merge, featureReviewedAt: resolution.featureReviewedAt, checksRunning: parallel })
-            : reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length, designs: design?.renders ?? [], checksRunning: parallel }),
+            : reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length, designs: design?.renders ?? [], checksRunning: parallel, ...(followUp ? { followUp } : {}) }),
           cli.provider,
         ),
         ...(shots.length && !resolution ? { attachments: [...shots.map((s) => s.image), ...(design?.renders ?? []).map((r) => r.image)] } : {}),
@@ -650,6 +738,9 @@ export class ReviewerService {
         startedAt: this.now,
         askedAt,
         fingerprint,
+        ...(commit ? { commit } : {}),
+        ...(opts.followUp ? { followUpAsked: true as const } : {}),
+        ...(followUp ? { followUp: { of: followUp.commit, findings: followUp.findings } } : {}),
         builderStatus: builder.status,
         criteria,
         criteriaChanged: changed,
@@ -680,7 +771,7 @@ export class ReviewerService {
         reviewer: choice && choice.provider !== choice.builderProvider ? 'cross' : 'same',
         fallback: (choice?.fallbackReason ?? forced?.fallbackReason) !== undefined,
         ...(choice ? { provider: choice.provider } : {}),
-        scope: 'full',
+        scope: followUp ? 'follow_up' : 'full',
         parallel,
       });
       throw err;
@@ -722,6 +813,29 @@ export class ReviewerService {
     if (!merge?.files.length || resolutionChars(merge) > RESOLUTION_MAX_CHARS) return undefined;
     // A chain of merges: the feature was reviewed where the last full review saw it.
     return { merge, featureReviewedAt: prior.resolution?.featureReviewedAt ?? merge.reviewedCommit };
+  }
+
+  /**
+   * A follow-up review (ADR 0034 amendment 2026-12-14): the builder's last verdict came from the gate, failed and was sent
+   * back, and the commit it judged is still an ancestor of the branch. Then its findings and the diff since that commit.
+   * Undefined means a full review: no such verdict, no commit recorded, or a commit git cannot find on the branch.
+   */
+  private async followUpOf(builder: AgentSummary): Promise<FollowUpInput | undefined> {
+    const prior = builder.reviewVerdict;
+    if (!this.o.git.since || prior?.trigger !== 'gate' || prior.result !== 'fail' || !prior.commit) return undefined;
+    const diff = await this.o.git.since(builder.id, prior.commit).catch((err: unknown) => {
+      this.o.log?.warn('could not read the change since the earlier review', err);
+      return undefined;
+    });
+    if (diff === undefined) return undefined;
+    let comments: ReviewComment[] = [];
+    try {
+      comments = this.o.comments?.(builder.id) ?? [];
+    } catch (err) {
+      this.o.log?.warn('could not read the earlier review comments', err);
+    }
+    const earlier = earlierReview(prior, comments);
+    return { commit: prior.commit, earlier: earlier.text, findings: earlier.findings, ...(diff.length <= FOLLOW_UP_DIFF_MAX_CHARS ? { diff } : {}), diffChars: diff.length };
   }
 
   /**
@@ -812,7 +926,7 @@ export class ReviewerService {
     const placed = placeFindings(input.findings, diff);
     const severities = { blocker: 0, major: 0, minor: 0 };
     for (const f of input.findings) severities[f.severity]++;
-    const summary = placed.inSummary.length ? `${input.summary}\n\nFindings not on a changed file:\n${placed.inSummary.join('\n')}` : input.summary;
+    const summary = placed.inSummary.length ? `${input.summary}${NOT_ON_FILE}${placed.inSummary.join('\n')}` : input.summary;
     const verdict: ReviewVerdict = {
       result,
       summary: summary.slice(0, 20_000),
@@ -823,10 +937,12 @@ export class ReviewerService {
       builderProvider: review.builderProvider,
       ...(review.fallbackReason ? { fallbackReason: review.fallbackReason } : {}),
       fingerprint: review.fingerprint,
+      ...(review.commit ? { commit: review.commit } : {}),
       trigger: review.trigger,
       at: this.now,
       ...(criteria.length ? { criteria, ...(review.criteriaChanged ? { criteriaChanged: true } : {}) } : review.resolution?.criteria ? { criteria: review.resolution.criteria } : {}),
       ...(review.resolution ? { resolution: { files: review.resolution.files.slice(0, 500), featureReviewedAt: review.resolution.featureReviewedAt } } : {}),
+      ...(review.followUp ? { followUp: review.followUp } : {}),
       ...(design ? { design } : {}),
     };
     review.verdict = verdict;
@@ -952,7 +1068,7 @@ export class ReviewerService {
         return;
       }
       try {
-        await this.start(review.builderId, review.trigger, { parallel: review.parallel, forced: { provider: target, fallbackReason: reasonText(reasons), askedAt: review.askedAt } });
+        await this.start(review.builderId, review.trigger, { parallel: review.parallel, forced: { provider: target, fallbackReason: reasonText(reasons), askedAt: review.askedAt }, ...(review.followUpAsked ? { followUp: true } : {}) });
       } catch (err) {
         if ((err as Error).message === CANCELLED_AT_START) {
           this.emitEnded(review, 'cancelled');
@@ -998,7 +1114,7 @@ export class ReviewerService {
       fallback: review.fallbackReason !== undefined,
       provider: review.provider,
       evidence: countBucket(review.evidence),
-      scope: review.resolution ? 'resolution' : 'full',
+      scope: review.resolution ? 'resolution' : review.followUp ? 'follow_up' : 'full',
       parallel: review.parallel,
     });
     const builder = this.o.agents.get(review.builderId);

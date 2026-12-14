@@ -1,4 +1,4 @@
-import type { AutopilotStatus } from '@oide/protocol';
+import type { AutopilotBoardStatus, AutopilotStatus } from '@oide/protocol';
 import { CPU_THRESHOLD, MACHINE_POLL_MS } from './check-run.js';
 import type { PrepareStop, WorktreePool } from './worktree-pool.js';
 
@@ -6,9 +6,11 @@ import type { PrepareStop, WorktreePool } from './worktree-pool.js';
  * Pre-warming (wiki git-worktrees.md › Pre-warming): when the pool (worktree-pool.ts) prepares a worktree ahead of time,
  * so an agent Autopilot starts finds its dependencies installed.
  *
- * - **A new one** while a trusted project has fewer ready worktrees than the least of: its eligible Autopilot cards
- *   (`AutopilotService.status()`, over its boards; none while Autopilot is paused), the free Max running slots, and
- *   Settings › Projects › Keep up to N ready worktrees.
+ * - **A new one** while a trusted project has fewer ready worktrees than the least of: the cards Autopilot will start
+ *   next (`wanted`), and Settings › Projects › Keep up to N ready worktrees. Those cards are the eligible ones
+ *   (`AutopilotService.status()`, over its boards with Autopilot on; none while Autopilot is paused): all of them on a
+ *   board that holds on nothing or only on `no_slot`, as they start the moment a slot frees, whether or not one is free
+ *   now; on a board held by anything else, only as many as there are free Max running slots.
  * - **A refresh** of one whose dependencies are not those of main's tip (`setupKey`), whatever the cards say.
  * - One at a time per project, each started only while the CPU is under the checks' threshold. The machine getting busy,
  *   the project leaving oIDE or its trust, and the pool turned off stop it at once (`recheck`, and a look at the CPU
@@ -129,8 +131,7 @@ export class WorktreePrewarmer {
     if (!projects.length) return;
     const autopilot = await this.o.autopilot();
     for (const p of projects) {
-      const eligible = autopilot.paused ? 0 : autopilot.boards.reduce((n, b) => n + (b.enabled && b.projectId === p.id ? b.eligible : 0), 0);
-      const want = Math.min(eligible, Math.max(0, this.o.freeSlots()));
+      const want = autopilot.paused ? 0 : wanted(autopilot.boards, p.id, this.o.freeSlots());
       if (!(want > 0 && this.o.pool.wants(p.id)) && !this.o.pool.holds(p.id)) continue;
       let key: string | undefined;
       try {
@@ -208,6 +209,22 @@ export class WorktreePrewarmer {
   private now(): number {
     return (this.o.now ?? Date.now)();
   }
+}
+
+/**
+ * How many of a project's cards Autopilot will start next: every eligible card of a board that holds on nothing or only
+ * on `no_slot` (it starts as soon as a slot frees, so a slot taken now is no reason to wait), and on boards held by
+ * anything else, as many as there are free slots. A board held by `paused` counts for nothing.
+ */
+export function wanted(boards: ReadonlyArray<Pick<AutopilotBoardStatus, 'projectId' | 'enabled' | 'eligible' | 'holding'>>, projectId: string, freeSlots: number): number {
+  let next = 0;
+  let held = 0;
+  for (const b of boards) {
+    if (!b.enabled || b.projectId !== projectId || b.holding === 'paused') continue;
+    if (!b.holding || b.holding === 'no_slot') next += b.eligible;
+    else held += b.eligible;
+  }
+  return next + Math.min(held, Math.max(0, freeSlots));
 }
 
 function stop(ctrl: AbortController, why: PrepareStop): void {

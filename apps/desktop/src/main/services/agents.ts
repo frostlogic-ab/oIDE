@@ -227,8 +227,8 @@ export class AgentsService {
   private readonly unarchiving = new Map<string, Promise<AgentSummary>>();
   /** Agents being archived as merged or discarded: their worktree may go to the pool instead of being deleted. */
   private readonly mayKeep = new Map<string, 'merged' | 'discarded'>();
-  /** Agents that started in a recycled worktree (their setup updates what is there). */
-  private readonly reused = new Set<string>();
+  /** Agents that started in a ready worktree (their setup updates what is there): a finished agent's, or one prepared ahead. */
+  private readonly reused = new Map<string, 'reused' | 'prewarmed'>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
@@ -379,7 +379,7 @@ export class AgentsService {
         // A builder of a trusted project starts in a finished one's worktree when one is ready (warm worktrees).
         if (isBuilder(spec)) o.pool?.noteSetup(agentId, 'running');
         const warm = p.trusted && isBuilder(spec) && !o.pool?.isThrowaway(agentId) ? await o.pool?.take(want) : undefined;
-        if (warm) this.reused.add(agentId);
+        if (warm) this.reused.set(agentId, warm.prewarmed ? 'prewarmed' : 'reused');
         const wt = warm ?? (await o.worktrees.create(want));
         o.ctx.roots.add(wt.path, 'worktree');
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
@@ -395,8 +395,9 @@ export class AgentsService {
         // How it ended decides whether this worktree may be kept for another agent: never a failed or half-done one.
         const note = isBuilder(spec) ? o.pool : undefined;
         note?.noteSetup(agentId, 'running');
-        const reused = this.reused.has(agentId);
-        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(reused ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}), ...(signal ? { signal } : {}) }).catch((err: unknown) => {
+        const how = this.reused.get(agentId);
+        const reused = !!how;
+        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(how ? { how } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}), ...(signal ? { signal } : {}) }).catch((err: unknown) => {
           // A fresh worktree may still do (the folder was not fit to run in).
           if (!reused) throw err;
           return { ok: false, output: err instanceof Error ? err.message : String(err) };
