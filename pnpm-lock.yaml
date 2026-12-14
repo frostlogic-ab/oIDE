@@ -299,6 +299,10 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+    devDependencies:
+      '@oide/store':
+        specifier: workspace:*
+        version: link:../store
 
   packages/protocol:
     dependencies:

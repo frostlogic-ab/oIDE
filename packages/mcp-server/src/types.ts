@@ -50,8 +50,17 @@ export interface RetrievalResult {
  * Implemented in main over packages/store's artifacts store (visibility, `fromFile` resolution against
  * the calling agent's own folder, the retrieval service). Every call is logged as an ArtifactUse.
  */
+/**
+ * Where an agent's new artifact is filed (ADR 0053, amendment 2026-12-14): a path of folder names from the top
+ * (made where missing; `[]` is the root), or the folder another artifact sits in (the agent's parent artifact).
+ */
+export type AgentArtifactFolder = { path: string[] } | { sameAs: string };
+
+/** An artifact as `artifacts_list` gets it: `folder`, the names of its folder from the top (none: the root). Never in `artifact.json`. */
+export type ListedArtifact = ArtifactMeta & { folder?: string[] };
+
 export interface ArtifactsBackend {
-  list(ctx: ArtifactContext, filter: { kind?: ArtifactKind; query?: string }): Promise<ArtifactMeta[]>;
+  list(ctx: ArtifactContext, filter: { kind?: ArtifactKind; query?: string }): Promise<ListedArtifact[]>;
   read(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; content: string }>;
   /**
    * `baseVersion`: the version the agent last saw (read, or wrote itself). The backend refuses with
@@ -59,10 +68,20 @@ export interface ArtifactsBackend {
    * it checks under the artifact's lock, so the check and the write cannot race another save.
    */
   write(ctx: ArtifactContext, id: string, content: string, note?: string, opts?: { baseVersion?: number }): Promise<ArtifactMeta>;
+  /**
+   * `folder` files the new artifact (ADR 0053, amendment 2026-12-14): the folders are made and checked before
+   * the artifact is, so a refused path creates nothing. The folder never goes into `artifact.json`. The result's
+   * `folder` is where it landed (none: the root).
+   */
   create(
     ctx: ArtifactContext,
-    input: { title: string; kind: ArtifactKind; content?: string; location?: 'repo' | 'app-data'; files?: AgentArtifactFileInput[]; entry?: string },
-  ): Promise<ArtifactMeta>;
+    input: { title: string; kind: ArtifactKind; content?: string; location?: 'repo' | 'app-data'; files?: AgentArtifactFileInput[]; entry?: string; folder?: AgentArtifactFolder },
+  ): Promise<ListedArtifact>;
+  /**
+   * The artifact this agent works on, whose folder its new artifacts go to when it names none: an artifact
+   * agent's own artifact, or the board of the card it was started for. Undefined: the root.
+   */
+  parentArtifactOf?(ctx: ArtifactContext): string | undefined;
   /** Files of the current version (multi-file artifacts). */
   files?(ctx: ArtifactContext, id: string): Promise<ArtifactFile[]>;
   /** One file of the current version: UTF-8 text or base64. */

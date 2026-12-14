@@ -7,7 +7,7 @@ import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCom
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
-import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
+import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
@@ -234,6 +234,15 @@ export interface McpArtifactsExtras {
   proposalCardOf?: (agentId: string) => { boardId: string; cardId: string; by: ProposedBy } | undefined;
   /** An agent filed a problem found on the way (telemetry: who, and card or comment). */
   onCardProposed?: (by: ProposedBy, outcome: 'card' | 'comment' | 'existing') => void;
+  /**
+   * Artifact folders (ADR 0053, amendment 2026-12-14): `artifacts_list` shows each artifact's folder path and
+   * `artifacts_create` files into one. Agents never move, rename or delete folders.
+   */
+  folders?: ArtifactFoldersRepo;
+  /** The artifact an agent works on (its own artifact, or its card's board): its new artifacts go to that folder. */
+  parentArtifactOf?: (agentId: string) => string | undefined;
+  /** An agent's new artifact was filed into a folder (the screen refreshes; telemetry: how, and whether folders were made). */
+  onAgentFiled?: (how: 'named' | 'inherited', createdFolders: number) => void;
 }
 
 export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) => boolean, extras: McpArtifactsExtras = {}): McpArtifactsBackend {
@@ -338,7 +347,8 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
     list: async (ctx, f) => {
       const all = await store.list({ ...(f.kind ? { kind: f.kind } : {}) }, ctx.agentId);
       const q = f.query?.toLowerCase();
-      return all.filter((m) => visible(ctx, m) && (!q || m.title.toLowerCase().includes(q)));
+      const paths = extras.folders?.artifactPaths() ?? {};
+      return all.filter((m) => visible(ctx, m) && (!q || m.title.toLowerCase().includes(q))).map((m) => (paths[m.id] ? { ...m, folder: paths[m.id] } : m));
     },
     read: async (ctx, id) => {
       const r = await store.read(id);
@@ -441,7 +451,23 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const own = extras.artifactOf?.(ctx.agentId);
       if (own !== undefined) throw new Error(`You are the artifact agent of ${own}: you change only that artifact and cannot create others. Add files to it with artifacts_write instead.`);
       const content = ownNewBoard(ctx.agentId, input);
-      return store.createForAgent(
+      // The folder first: a refused path (too deep, too many folders) creates nothing. Never in artifact.json.
+      const folders = extras.folders;
+      let folderId: string | undefined;
+      let created = 0;
+      if (folders && input.folder) {
+        if ('path' in input.folder) {
+          if (input.folder.path.length) {
+            try {
+              ({ id: folderId, created } = folders.ensurePath(input.folder.path));
+            } catch (e) {
+              if (e instanceof ArtifactFolderError) throw new Error(`${e.message} Nothing was created.`, { cause: e });
+              throw e;
+            }
+          }
+        } else folderId = folders.folderOf(input.folder.sameAs);
+      }
+      const meta = await store.createForAgent(
         {
           title: input.title,
           kind: input.kind,
@@ -452,7 +478,12 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
         },
         ctx.agentId,
       );
+      if (!folders || folderId === undefined) return meta;
+      folders.place([meta.id], folderId);
+      extras.onAgentFiled?.(input.folder && 'path' in input.folder ? 'named' : 'inherited', created);
+      return { ...meta, folder: folders.pathOf(folderId) };
     },
+    parentArtifactOf: (ctx) => extras.parentArtifactOf?.(ctx.agentId),
   };
 }
 
@@ -542,6 +573,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return card ? { ...card, by: reviewOf !== undefined ? 'reviewer' : 'builder' } : undefined;
     },
     onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
+    folders: store.artifactFolders,
+    // An artifact agent's own artifact (it creates none today, ADR 0017), else the board of the card it was started for.
+    parentArtifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId ?? late.boardFollow?.cardsOf(agentId).at(-1)?.boardId,
+    onAgentFiled: (how, createdFolders) => {
+      ctx.emit('artifacts.changed', { change: 'folders' });
+      ctx.telemetry?.service.track('agent_artifact_filed', { how, made_folders: createdFolders > 0 });
+    },
   });
   // A design's artifact agent captures pages of its own design (artifact_capture, ADR 0041 amendment
   // 2026-12-08): the artifact is the one in the agent's spec, never one the agent names.
