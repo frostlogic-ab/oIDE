@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { WorktreeManager, defaultBranch, isLockError, parseWorktreeList, pushState, removeTree, slugify } from '../src/worktrees.js';
+import { BranchGoneError, WorktreeManager, defaultBranch, isLockError, parseWorktreeList, pushState, removeTree, slugify } from '../src/worktrees.js';
 import { detectOverlaps, intersectChangedFiles } from '../src/overlaps.js';
 import { isInside, samePath } from '../src/paths.js';
 import { parsePrView, GhCli } from '../src/gh.js';
@@ -183,6 +183,48 @@ describe('WorktreeManager', () => {
     const url = 'https://github.com/acme/demo/actions/runs/1 fails';
     const wt = await wm.create({ projectPath: repo, projectId: 'p1', agentSlug: url, base: 'main', avoidBranches: ['oide/https-github-com-acme-demo-actions-runs-1-fails', 'oide/https-github-com-acme-demo-actions-runs-1-fails-2'] });
     expect(wt.branch).toBe('oide/https-github-com-acme-demo-actions-runs-1-fails-3');
+  });
+
+  it('restores a worktree on a kept oide/* branch at its tip: the old path when free, else a fresh name; never a taken path', async () => {
+    const repo = makeRepo({ 'a.txt': 'a\n' });
+    const appData = tempDir('oide-appdata-');
+    const wm = new WorktreeManager({ appDataDir: appData, sleep: async () => {} });
+    const wt = await wm.create({ projectPath: repo, projectId: 'p1', agentSlug: 'Retry loop', base: 'main' });
+    write(wt.path, 'work.txt', 'agent work\n');
+    const tip = commitAll(wt.path, 'agent work');
+    // Clean up worktrees: the folder goes, the branch stays with its commits.
+    await wm.remove(repo, wt.path, { force: true, deleteBranch: false });
+    expect(existsSync(wt.path)).toBe(false);
+
+    const back = await wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path });
+    expect(back.branch).toBe('oide/retry-loop');
+    expect(samePath(back.path, wt.path)).toBe(true);
+    expect(sh(back.path, 'rev-parse', 'HEAD').trim()).toBe(tip);
+    expect(sh(back.path, 'branch', '--show-current').trim()).toBe('oide/retry-loop');
+    expect(existsSync(join(back.path, 'work.txt'))).toBe(true);
+
+    // The old path is someone else's now (a folder there, or claimed by `avoid`): a fresh name in the worktree folder.
+    await wm.remove(repo, back.path, { force: true, deleteBranch: false });
+    const again = await wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path, avoid: (p) => samePath(p, wt.path) });
+    expect(samePath(again.path, join(appData, 'worktrees', 'p1', 'retry-loop-2'))).toBe(true);
+    expect(sh(again.path, 'rev-parse', 'HEAD').trim()).toBe(tip);
+    await wm.remove(repo, again.path, { force: true, deleteBranch: false });
+    mkdirSync(wt.path, { recursive: true });
+    const third = await wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch, path: wt.path });
+    expect(samePath(third.path, wt.path)).toBe(false);
+  });
+
+  it('restore refuses a branch that is checked out elsewhere, one that does not exist, and a branch that is not an agent branch', async () => {
+    const repo = makeRepo({ 'a.txt': 'a\n' });
+    const wm = new WorktreeManager({ appDataDir: tempDir('oide-appdata-'), sleep: async () => {} });
+    const wt = await wm.create({ projectPath: repo, projectId: 'p1', agentSlug: 'busy', base: 'main' });
+    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: wt.branch })).rejects.toThrow(/checked out/);
+    // Merged and deleted, or discarded: nothing to restore.
+    const gone = wm.restore({ projectPath: repo, projectId: 'p1', branch: 'oide/merged-and-deleted' });
+    await expect(gone).rejects.toBeInstanceOf(BranchGoneError);
+    await expect(wm.restore({ projectPath: repo, projectId: 'p1', branch: 'main' })).rejects.toThrow(/Not an agent branch/);
+    // Nothing was made for the refused ones.
+    expect((await wm.list(repo)).map((w) => w.branch)).toEqual(['main', 'oide/busy']);
   });
 
   it('runs a setup command with streamed output', async () => {
