@@ -45,6 +45,24 @@ badge): an "Antigravity" badge for agents on Antigravity's `agy` ([antigravity](
 agent's mode differs from its CLI's Settings default mode (Bypass always, as a red warning badge), and the merge-conflict badge. Badges never share the title's row, so they can't squeeze it. Pressing a button of an unfocused tile does not focus the tile (its Y / D key hints would shift the prompt buttons under the pointer), and a click that began on a control never opens Focus.
 Tone (card colours) from `agentStatusMeta(status).tone`.
 
+**Right-click a tile** (or press the Menu key / Shift+F10 on the focused tile) for the agent's actions: a menu
+labelled "Actions for *title*", built by `agentMenuItems(agent, { surface: 'wall_tile' })` in
+`lib/agentMenu.ts`, the one list of agent actions the sidebar rows, the Focus agent list and the Archived list
+will reuse. Every item calls the action the Focus header calls, so a pick does what the header button does:
+Open in Focus; Review (ready for review); Rename… (opens Focus with the title as an input, through
+`useRenameRequest`, which the header takes once as it mounts); Resume (paused, stopped, error, rate-limited;
+disabled with the reason when `resumeBlocked`) or Pause (running, starting, needs permission; disabled while
+queued); Stop; Compact… (asks first, like the context ring); Open pull request (ready for review with no PR, as
+the footer's Open PR, hidden once `git.prAvailable` said no); Run again (error, stopped); then Copy transcript as
+Markdown, Copy branch name, Copy worktree path, Reveal worktree folder, Open worktree in Files; then Archive
+(`canArchive`, with the Undo toast; a video export session asks first through `useArchiveAgent`). The status sets
+(`RESUMABLE`, `PAUSABLE`, `STOPPABLE`, `RERUNNABLE`) live next to the builder and the Focus header imports them.
+An archived agent's menu is Open, Unarchive, Run again, Rename…, the copy and worktree items, then Delete
+permanently… (main asks natively). A right-click on a control inside the tile (button, link, input) keeps the
+default behaviour; the tile keeps a soft accent ring while its menu is open. The menu and the archive dialog render
+outside the tile, so nothing in them reaches the tile's click and key handlers. Opening it reports
+`context_menu_opened` with surface `wall_tile`.
+
 The 92px body depends on `tileBodyKind(agent)`:
 
 | Kind | Body | Footer |
@@ -172,7 +190,7 @@ Max running and stream activity.
 `screens/Wall/logic.test.ts` (summaries, activity parsing, permission view, filters, body kinds) and
 `screens/Wall/Wall.test.tsx` (jsdom: tile statuses, rate-limit/error tiles, live store updates,
 filters, Allow / Always / Deny and Y / D send the exact request id, reply, compact confirm, J / K / N /
-Enter / Esc; artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
+Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays).
 
 ## Archived agents
