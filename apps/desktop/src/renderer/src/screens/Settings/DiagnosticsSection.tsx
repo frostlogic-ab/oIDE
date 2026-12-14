@@ -72,7 +72,7 @@ function PendingCleanups() {
     <>
       <Sec>Folders waiting to be removed</Sec>
       <Rd className="block mt-2">
-        Worktree folders a program still held open when their agent was removed. oIDE tries again every 5 minutes and when it starts; quit the program holding a folder and it goes.
+        Worktree folders a program still held open when their agent was removed. oIDE tries again every 5 minutes and when it starts; quit the program holding a folder and it goes. A folder oIDE stopped trying stays listed until Retry now removes it.
       </Rd>
       {items.map((e) => {
         const h = holders[e.path];
@@ -85,7 +85,8 @@ function PendingCleanups() {
                 <span className="font-mono text-[11.5px] break-all">{e.path}</span>
                 <span className="block mt-1">
                   {e.attempts} {e.attempts === 1 ? 'try' : 'tries'}
-                  {e.lastError === 'denied' ? ' · access denied' : ''}
+                  {e.lastError === 'denied' ? ' · access denied' : e.lastError === 'other' ? ' · could not be deleted' : ''}
+                  {e.gaveUp ? ' · oIDE stopped trying: Retry now, or delete it yourself' : ''}
                   {!h && e.holders.length ? ` · last held by ${e.holders.join(', ')}` : ''}
                 </span>
                 {h && (
