@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -36,6 +36,7 @@ function setup() {
   const previewDrafts = new PreviewDrafts();
   const videoStarts: unknown[][] = [];
   const s = {
+    store: db,
     artifacts,
     previewDrafts,
     platform: {},
@@ -57,12 +58,13 @@ function setup() {
     },
   } as unknown as Services;
   const roots = new AllowedRoots();
-  const ctx = { roots, log: { debug() {}, warn() {}, error() {} }, emit() {} } as unknown as MainContext;
+  const sent: Array<{ event: string; payload: unknown }> = [];
+  const ctx = { roots, log: { debug() {}, warn() {}, error() {} }, emit: (event: string, payload: unknown) => void sent.push({ event, payload }) } as unknown as MainContext;
   const failures: Array<{ command: string } & CommandFailure> = [];
   const router = new IpcRouter({ observeFailure: (command, f) => failures.push({ command, ...f }) });
   registerArtifactHandlers(router, s, ctx);
   const call = (command: string, input: unknown) => router.dispatch({ command, input }, invokeMeta);
-  return { db, repo, appData, project, artifacts, agents, previewDrafts, forgotten, roots, emitted, failures, call, videoStarts, repoRoot: join(repo, '.oide', 'artifacts') };
+  return { db, repo, appData, project, artifacts, agents, previewDrafts, forgotten, roots, emitted, sent, failures, call, videoStarts, repoRoot: join(repo, '.oide', 'artifacts') };
 }
 
 const agent = (over: Partial<AgentSummary>): AgentSummary => ({ id: 'agt-1', title: 'Design helper', status: 'ready-for-review', ...over }) as AgentSummary;
@@ -164,5 +166,102 @@ describe('artifacts.exportVideo', () => {
     const { call, videoStarts } = setup();
     expect(await call('artifacts.exportVideo', { id: 'art-1', options, path: '/tmp/out' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(videoStarts).toEqual([]);
+  });
+});
+
+describe('artifact folders (ADR 0053)', () => {
+  const folderEvents = (sent: Array<{ event: string; payload: unknown }>) => sent.filter((e) => e.event === 'artifacts.changed' && (e.payload as { change?: string }).change === 'folders');
+
+  it('creates, nests, renames, moves and lists folders, sending artifacts.changed { change: folders } for each change', async () => {
+    const { call, sent } = setup();
+    const specs = await call('artifacts.folderCreate', { name: ' Specs ' });
+    expect(specs).toMatchObject({ ok: true, value: { name: 'Specs' } });
+    const specsId = (specs as { value: { id: string } }).value.id;
+    const ui = await call('artifacts.folderCreate', { name: 'UI', parentId: specsId });
+    expect(ui).toMatchObject({ ok: true, value: { name: 'UI', parentId: specsId } });
+    const uiId = (ui as { value: { id: string } }).value.id;
+    expect(await call('artifacts.folderCreate', { name: 'specs' })).toMatchObject({ ok: true, value: { name: 'specs 2' } });
+    expect(await call('artifacts.folderRename', { id: uiId, name: 'Screens' })).toMatchObject({ ok: true, value: { id: uiId, name: 'Screens' } });
+    expect(await call('artifacts.folderMove', { id: uiId, parentId: null })).toMatchObject({ ok: true, value: { id: uiId } });
+    const list = await call('artifacts.folders', {});
+    expect(list).toMatchObject({ ok: true, value: { placement: {} } });
+    expect((list as { value: { folders: Array<{ name: string; parentId?: string }> } }).value.folders.map((f) => [f.name, f.parentId])).toEqual([
+      ['Screens', undefined],
+      ['Specs', undefined],
+      ['specs 2', undefined],
+    ]);
+    expect(folderEvents(sent)).toHaveLength(5);
+    expect(folderEvents(sent)[0]).toEqual({ event: 'artifacts.changed', payload: { change: 'folders' } });
+  });
+
+  it('refuses bad input in the schema, a taken name, a cycle and an unknown folder, sending no change', async () => {
+    const { call, sent, failures } = setup();
+    expect(await call('artifacts.folderCreate', { name: '   ' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.folderCreate', { name: 'x'.repeat(101) })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.folderCreate', { name: 'A', path: '/etc' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.folderCreate', { name: 'A', parentId: 'nope' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    const before = folderEvents(sent).length;
+    expect(before).toBe(0);
+    const a = (await call('artifacts.folderCreate', { name: 'A' })) as { value: { id: string } };
+    const b = (await call('artifacts.folderCreate', { name: 'B', parentId: a.value.id })) as { value: { id: string } };
+    await call('artifacts.folderCreate', { name: 'C' });
+    expect(await call('artifacts.folderRename', { id: b.value.id, name: 'b' })).toMatchObject({ ok: true });
+    expect(await call('artifacts.folderRename', { id: a.value.id, name: 'c' })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(failures.at(-1)).toMatchObject({ command: 'artifacts.folderRename', reason: 'name_taken' });
+    expect(await call('artifacts.folderMove', { id: a.value.id, parentId: b.value.id })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(failures.at(-1)).toMatchObject({ reason: 'cycle' });
+    expect(await call('artifacts.folderMove', { id: a.value.id })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.folderRename', { id: 'nope', name: 'x' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await call('artifacts.folderDelete', { id: 'nope' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    // Three creates and one rename went through; nothing refused sent a change.
+    expect(folderEvents(sent)).toHaveLength(4);
+  });
+
+  it('files artifacts and back to the root; unknown artifact ids are refused with invalid_input and nothing is filed', async () => {
+    const { artifacts, call, sent } = setup();
+    const one = await artifacts.create({ title: 'One', kind: 'doc', content: '# One' });
+    const two = await artifacts.create({ title: 'Two', kind: 'design', content: '<p>2</p>' });
+    const folder = (await call('artifacts.folderCreate', { name: 'Specs' })) as { value: { id: string } };
+    expect(await call('artifacts.place', { ids: [one.id, two.id], folderId: folder.value.id, via: 'drag' })).toEqual({ ok: true, value: { ok: true } });
+    expect(await call('artifacts.folders', {})).toMatchObject({ ok: true, value: { placement: { [one.id]: folder.value.id, [two.id]: folder.value.id } } });
+    expect(await call('artifacts.place', { ids: [one.id], folderId: null, via: 'menu' })).toMatchObject({ ok: true });
+    expect(await call('artifacts.folders', {})).toMatchObject({ ok: true, value: { placement: { [two.id]: folder.value.id } } });
+    const events = folderEvents(sent).length;
+    expect(await call('artifacts.place', { ids: [one.id, 'art-ghost'], folderId: folder.value.id })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.place', { ids: [], folderId: folder.value.id })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.place', { ids: Array.from({ length: 501 }, (_, i) => `a${i}`), folderId: null })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.place', { ids: [one.id], folderId: folder.value.id, via: 'keyboard' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call('artifacts.place', { ids: [one.id], folderId: 'nope' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(folderEvents(sent)).toHaveLength(events);
+    expect(await call('artifacts.folders', {})).toMatchObject({ ok: true, value: { placement: { [two.id]: folder.value.id } } });
+  });
+
+  it('deletes a folder, moving its artifacts and subfolders up, and counting them', async () => {
+    const { artifacts, call } = setup();
+    const art = await artifacts.create({ title: 'One', kind: 'doc', content: '# One' });
+    const top = (await call('artifacts.folderCreate', { name: 'Top' })) as { value: { id: string } };
+    const mid = (await call('artifacts.folderCreate', { name: 'Mid', parentId: top.value.id })) as { value: { id: string } };
+    const low = (await call('artifacts.folderCreate', { name: 'Low', parentId: mid.value.id })) as { value: { id: string } };
+    await call('artifacts.place', { ids: [art.id], folderId: mid.value.id });
+    expect(await call('artifacts.folderDelete', { id: mid.value.id })).toEqual({ ok: true, value: { ok: true, artifacts: 1, folders: 1 } });
+    const list = (await call('artifacts.folders', {})) as { value: { folders: Array<{ id: string; parentId?: string }>; placement: Record<string, string> } };
+    expect(list.value.placement).toEqual({ [art.id]: top.value.id });
+    expect(list.value.folders.find((f) => f.id === low.value.id)?.parentId).toBe(top.value.id);
+    expect(artifacts.metaOf(art.id).id).toBe(art.id);
+  });
+
+  it('a filed artifact moved to the repository keeps its folder, and artifact.json holds no folder field', async () => {
+    const { artifacts, project, call, repoRoot } = setup();
+    const art = await artifacts.create({ title: 'Spec', kind: 'doc', content: '# Spec' });
+    const folder = (await call('artifacts.folderCreate', { name: 'Specs' })) as { value: { id: string } };
+    await call('artifacts.place', { ids: [art.id], folderId: folder.value.id, via: 'menu' });
+    expect(await call('artifacts.rename', { id: art.id, title: 'Spec v2' })).toMatchObject({ ok: true });
+    const moved = await call('artifacts.move', { id: art.id, location: 'repo', projectId: project.id });
+    expect(moved).toMatchObject({ ok: true, value: { location: 'repo' } });
+    const slug = (moved as { value: { slug: string } }).value.slug;
+    const json = readFileSync(join(repoRoot, slug, 'artifact.json'), 'utf8');
+    expect(Object.keys(JSON.parse(json) as object)).not.toContain('folder');
+    expect(json).not.toMatch(/folder/i);
+    expect(await call('artifacts.folders', {})).toMatchObject({ ok: true, value: { placement: { [art.id]: folder.value.id } } });
   });
 });

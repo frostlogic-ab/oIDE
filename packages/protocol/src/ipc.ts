@@ -7,6 +7,8 @@ import { ArtifactPins } from './artifacts.js';
 import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceInfo, DESIGN_ASSET_LIMITS, DESIGN_EDIT_LIMITS } from './artifacts.js';
 // New artifact › Import from a Figma link: the connector check (ADR 0047). Its own line too.
 import { FigmaConnectorStatus } from './artifacts.js';
+// Artifact folders (ADR 0053). Its own line too.
+import { ARTIFACT_FOLDER_LIMITS, ArtifactFiledVia, ArtifactFolder, ArtifactFolderName, ArtifactFolders } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
@@ -887,6 +889,25 @@ export const Commands = {
   /** Replace an artifact's pins (at most 100, text limits as `ArtifactPin`). No pins: the key is removed. */
   'artifacts.setPins': cmd(z.object({ id: Id, pins: ArtifactPins }), Ok),
   /** Uses log for several artifacts at once (the grid's "Read by 2 agents" lines), keyed by artifact id. */
+  /**
+   * Artifact folders (ADR 0053): the person's own organisation of the library, in oIDE's database, never in
+   * `artifact.json`. Library-wide (every project scope shows every folder). Each change below sends
+   * `artifacts.changed` with `change: 'folders'`.
+   */
+  'artifacts.folders': cmd(z.object({}).strict(), ArtifactFolders),
+  /** A new folder (in `parentId`, else at the top). A name taken among its siblings gets ` 2`, ` 3`, …; at most 8 deep and 500 folders. */
+  'artifacts.folderCreate': cmd(z.object({ name: ArtifactFolderName, parentId: Id.optional() }).strict(), ArtifactFolder),
+  /** Rename a folder; a name taken among its siblings (without case) is refused with `conflict`. */
+  'artifacts.folderRename': cmd(z.object({ id: Id, name: ArtifactFolderName }).strict(), ArtifactFolder),
+  /** Move a folder into `parentId` (`null`: the top). Refused for a cycle, past 8 deep, or onto a taken name. */
+  'artifacts.folderMove': cmd(z.object({ id: Id, parentId: Id.nullable() }).strict(), ArtifactFolder),
+  /** Delete a folder. Never its artifacts: they and its subfolders move to its parent, in one transaction. */
+  'artifacts.folderDelete': cmd(z.object({ id: Id }).strict(), z.object({ ok: z.literal(true), artifacts: z.number().int().nonnegative(), folders: z.number().int().nonnegative() })),
+  /**
+   * File artifacts into a folder (`null`: back to the root). Unknown artifact ids are refused with `invalid_input`.
+   * `via`: how, for telemetry only (`artifacts_filed`).
+   */
+  'artifacts.place': cmd(z.object({ ids: z.array(Id).min(1).max(ARTIFACT_FOLDER_LIMITS.place), folderId: Id.nullable(), via: ArtifactFiledVia.optional() }).strict(), Ok),
   'artifacts.uses': cmd(z.object({ ids: z.array(Id).max(500) }), z.record(z.string(), z.array(ArtifactUse))),
   /** Content of one numbered snapshot (History › view version). */
   'artifacts.readVersion': cmd(z.object({ id: Id, version: z.number().int().positive() }), z.object({ content: z.string() })),
@@ -1464,7 +1485,7 @@ export const Events = {
    * An artifact (or the list) changed. `change` says what happened; for `saved`, `version` and
    * `author` (`user` or `agent:<id>`) let an open editor say "updated by <agent>" without a refetch.
    */
-  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'moved', 'deleted', 'used', 'retrieval', 'approval', 'settings']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
+  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'moved', 'deleted', 'used', 'retrieval', 'approval', 'settings', 'folders']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
   'notify': z.object({
     level: z.enum(['info', 'warning', 'error']),
     message: z.string(),

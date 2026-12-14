@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { pathKey } from '@oide/git';
 import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
+import { ArtifactFolderError } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { designPageUrl } from '../services/artifact-capture.js';
@@ -217,6 +218,31 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     s.store.artifactPins.set(id, pins);
     return OK;
   });
+  // Folders (ADR 0053): the person's own organisation of the library, in oIDE's database (never in artifact.json).
+  const folders = s.store.artifactFolders;
+  const folderChange = <T>(fn: () => T): T => {
+    let out: T;
+    try {
+      out = fn();
+    } catch (err) {
+      if (err instanceof ArtifactFolderError) throw new IpcError(err.message, err.code, err.reason);
+      throw err;
+    }
+    ctx.emit('artifacts.changed', { change: 'folders' });
+    return out;
+  };
+  router.register('artifacts.folders', () => folders.list());
+  router.register('artifacts.folderCreate', ({ name, parentId }) => folderChange(() => folders.create(name, parentId)));
+  router.register('artifacts.folderRename', ({ id, name }) => folderChange(() => folders.rename(id, name)));
+  router.register('artifacts.folderMove', ({ id, parentId }) => folderChange(() => folders.move(id, parentId)));
+  router.register('artifacts.folderDelete', ({ id }) => folderChange(() => ({ ok: true as const, ...folders.delete(id) })));
+  // Unknown artifact ids refuse the lot with `invalid_input`; `via` is for telemetry only.
+  router.register('artifacts.place', ({ ids, folderId }) =>
+    folderChange(() => {
+      folders.place(ids, folderId);
+      return OK;
+    }),
+  );
   router.register('artifacts.uses', ({ ids }) => {
     const out: Record<string, ReturnType<typeof a.uses>> = {};
     for (const id of ids) out[id] = a.uses(id);

@@ -1,3 +1,4 @@
+import { ArtifactFoldersRepo } from './artifact-folders.js';
 import { ArtifactPinsRepo } from './artifact-pins.js';
 import { BoardApprovals } from './board-approvals.js';
 import { openDatabase, type Database, type OpenDatabaseOptions } from './db.js';
@@ -26,6 +27,8 @@ export interface Store {
   boardApprovals: BoardApprovals;
   /** Each artifact's comment pins (Point and comment), in `ui_state`. */
   artifactPins: ArtifactPinsRepo;
+  /** The person's own artifact folders (ADR 0053), never in artifact.json. */
+  artifactFolders: ArtifactFoldersRepo;
   extensions: ExtensionsRepo;
   customServers: CustomServersRepo;
   /** Saved Spawns with a time rule (ADR 0039, Schedules): local to this machine. */
@@ -51,6 +54,7 @@ export function createStore(database: Database): Store {
     ui,
     boardApprovals: new BoardApprovals(ui.kv),
     artifactPins: new ArtifactPinsRepo(ui.kv),
+    artifactFolders: new ArtifactFoldersRepo(database),
     extensions: new ExtensionsRepo(database),
     customServers: new CustomServersRepo(database),
     schedules: new SchedulesRepo(database),
