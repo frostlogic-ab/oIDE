@@ -1248,7 +1248,7 @@ describe('LocalLandingService holds explain themselves', () => {
     await s.landing.evaluate();
     expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 2, merge: 0 });
     expect(s.tracked).toEqual(['retried']);
-    expect(s.status()?.current).toEqual({ agentId: 'a1', step: 'checking' });
+    expect(s.status()?.current).toEqual({ agentId: 'a1', step: 'checking', since: expect.any(Number) });
     // Never merged into main on a tree the gate has not seen.
     expect(s.calls.merge).toBe(0);
   });
