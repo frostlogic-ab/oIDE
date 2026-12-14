@@ -899,8 +899,11 @@ export const Commands = {
   'artifacts.folderCreate': cmd(z.object({ name: ArtifactFolderName, parentId: Id.optional() }).strict(), ArtifactFolder),
   /** Rename a folder; a name taken among its siblings (without case) is refused with `conflict`. */
   'artifacts.folderRename': cmd(z.object({ id: Id, name: ArtifactFolderName }).strict(), ArtifactFolder),
-  /** Move a folder into `parentId` (`null`: the top). Refused for a cycle, past 8 deep, or onto a taken name. */
-  'artifacts.folderMove': cmd(z.object({ id: Id, parentId: Id.nullable() }).strict(), ArtifactFolder),
+  /**
+   * Move a folder into `parentId` (`null`: the top). Refused for a cycle, past 8 deep, or onto a taken name.
+   * `via`: how, for telemetry only (`artifact_folder_moved`).
+   */
+  'artifacts.folderMove': cmd(z.object({ id: Id, parentId: Id.nullable(), via: ArtifactFiledVia.optional() }).strict(), ArtifactFolder),
   /** Delete a folder. Never its artifacts: they and its subfolders move to its parent, in one transaction. */
   'artifacts.folderDelete': cmd(z.object({ id: Id }).strict(), z.object({ ok: z.literal(true), artifacts: z.number().int().nonnegative(), folders: z.number().int().nonnegative() })),
   /**

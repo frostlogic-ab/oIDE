@@ -10,6 +10,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { isSafeArtifactPath, type ImageMediaType } from '@oide/protocol';
 import { ipcErrorMessage } from '../../lib/bridge';
+import { ARTIFACTS_MIME } from './dragMove';
 
 /** The most files preload passes on from one drop. */
 export const MAX_DROPPED = 50;
@@ -58,7 +59,16 @@ export async function resolveDroppedFiles(files: readonly File[]): Promise<DropR
   }
 }
 
-const hasFiles = (e: DragEvent<HTMLElement>) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+/**
+ * True for a drag of files from the computer. A drag inside the grid (a card or a folder tile, `dragMove.ts`) carries
+ * `application/x-oide-artifacts` and is never a file drop, even if the browser adds `Files` to it.
+ */
+export function isFileDrag(types: Iterable<string> | undefined | null): boolean {
+  const t = Array.from(types ?? []);
+  return t.includes('Files') && !t.includes(ARTIFACTS_MIME);
+}
+
+const hasFiles = (e: DragEvent<HTMLElement>) => isFileDrag(e.dataTransfer?.types);
 
 /** Drag-over state and handlers for a drop target that takes files. */
 export function useFileDrop(onDrop: (result: DropResult) => void, disabled = false) {
