@@ -327,6 +327,11 @@ export const BACKGROUND_SCENARIOS = {
       { user: 'In one line: what happened to the background command you started, and how do you know?' },
     ],
   },
+  // A subagent starts the command, so its Bash call carries the subagent's parent_tool_use_id.
+  subagent: {
+    lingerMs: 10_000,
+    steps: [{ user: 'Use the Agent tool to start one general-purpose subagent, and give it this task: "Use the Bash tool with run_in_background: true to run `node finish.js` (it prints a few lines and exits after about 4 seconds). Wait for it to finish, reading its output, and report its exit code and last line." Do not run the command yourself. When the subagent is done, reply with its report in one line.' }],
+  },
 };
 /**
  * Auto-mode scenarios (cli-integration, "Auto mode denials"): a session launched like an oIDE artifact
@@ -380,7 +385,7 @@ export const AUTO_SCENARIOS = {
 };
 
 /** Tools a background scenario may use without a prompt (the session has no prompt tool). */
-const BACKGROUND_ALLOWED = 'Bash,PowerShell,TaskOutput,TaskStop,KillShell,BashOutput,Monitor';
+const BACKGROUND_ALLOWED = 'Bash,PowerShell,TaskOutput,TaskStop,KillShell,BashOutput,Monitor,Agent,Task,Read';
 
 /**
  * Fixture trim for the background recordings: drops lines that carry the user's own setup and nothing
