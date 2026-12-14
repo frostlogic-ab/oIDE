@@ -1867,6 +1867,50 @@ describe('VerificationService: re-verify on its own when Verified work changes',
   });
 });
 
+describe('VerificationService: fix rounds rerun only the checks that failed', () => {
+  const FAILED: ChecksRunCheck[] = [
+    { id: 'lint', name: 'pnpm lint', status: 'passed', exitCode: 0 },
+    { id: 'test', name: 'pnpm test', status: 'failed', exitCode: 1 },
+  ];
+
+  it('the submit after a check-failure send-back asks for the failed checks only, with the round they went back in', async () => {
+    const h = harness({ checks: FAILED });
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'checks', round: 1 });
+    h.work();
+    h.setFingerprint('fp-2');
+    h.setChecks(PASSED);
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true, onlyFailed: { round: 1 } });
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+  });
+
+  it('the whole list after a review send-back', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    await h.submit();
+    h.endReview('fail', verdict('fail'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'review' });
+    h.work();
+    h.setFingerprint('fp-2');
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+  });
+
+  it('the whole list with the setting off, and for a main fixer', async () => {
+    for (const h of [harness({ checks: FAILED, verification: { rerunOnlyFailed: false } }), harness({ checks: FAILED, fixesMain: true })]) {
+      await h.submit();
+      expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'checks' });
+      h.work();
+      h.setFingerprint('fp-2');
+      h.setChecks(PASSED);
+      await h.submit();
+      expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+    }
+  });
+});
+
 describe('VerificationService: flaky checks', () => {
   const FLAKY: ChecksRunCheck[] = [
     { id: 'types', name: 'pnpm typecheck', status: 'passed', exitCode: 0 },
