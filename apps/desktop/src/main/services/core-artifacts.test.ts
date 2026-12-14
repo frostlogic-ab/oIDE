@@ -54,3 +54,46 @@ describe('mcpArtifacts: board_update links designs (kanban-boards.md › Designs
     expect(changes).toEqual([['link_artifact']]);
   });
 });
+
+describe('mcpArtifacts: folders for agents (ADR 0053, amendment 2026-12-14)', () => {
+  function folderSetup(parentOf: Record<string, string> = {}, ownOf: Record<string, string> = {}) {
+    const s = openStore(':memory:');
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-fold-')), projectPath: (id) => s.projects.pathOf(id) });
+    const filed: Array<[string, number]> = [];
+    const backend = mcpArtifacts(store, () => true, {
+      folders: s.artifactFolders,
+      parentArtifactOf: (id) => parentOf[id],
+      artifactOf: (id) => ownOf[id],
+      onAgentFiled: (how, made) => void filed.push([how, made]),
+    });
+    return { store, folders: s.artifactFolders, backend, filed };
+  }
+
+  it('lists folder paths, files a new artifact into a path (made where missing) or its parent artifact\'s folder', async () => {
+    const parentOf: Record<string, string> = {};
+    const { store, folders, backend, filed } = folderSetup(parentOf);
+    const board = await store.create({ title: 'Backlog', kind: 'board' });
+    const acme = folders.ensurePath(['Clients', 'Acme']).id;
+    folders.place([board.id], acme);
+    expect((await backend.list({ agentId: 'a' }, {})).find((m) => m.id === board.id)?.folder).toEqual(['Clients', 'Acme']);
+    const named = await backend.create({ agentId: 'a' }, { title: 'Spec', kind: 'doc', content: '# Spec', folder: { path: ['clients', 'Beta'] } });
+    expect(named.folder).toEqual(['Clients', 'Beta']);
+    parentOf.b = board.id;
+    const inherited = await backend.create({ agentId: 'b' }, { title: 'Notes', kind: 'doc', content: '# Notes', folder: { sameAs: board.id } });
+    expect(folders.folderOf(inherited.id)).toBe(acme);
+    expect(backend.parentArtifactOf!({ agentId: 'b' })).toBe(board.id);
+    const root = await backend.create({ agentId: 'a' }, { title: 'Top', kind: 'doc', content: '# Top', folder: { path: [] } });
+    expect(root.folder).toBeUndefined();
+    expect(folders.folderOf(root.id)).toBeUndefined();
+    expect(filed).toEqual([['named', 1], ['inherited', 0]]);
+  });
+
+  it('a folder the store refuses creates nothing, and an artifact agent still creates none (ADR 0017)', async () => {
+    const { store, folders, backend } = folderSetup({}, { art: 'own' });
+    for (let i = 0; i < 500; i++) folders.create(`F${i}`);
+    const before = (await store.list({})).length;
+    await expect(backend.create({ agentId: 'a' }, { title: 'Spec', kind: 'doc', content: '# Spec', folder: { path: ['New'] } })).rejects.toThrow(/Nothing was created/);
+    await expect(backend.create({ agentId: 'art' }, { title: 'Spec', kind: 'doc', content: '# Spec' })).rejects.toThrow(/cannot create others/);
+    expect((await store.list({})).length).toBe(before);
+  });
+});
