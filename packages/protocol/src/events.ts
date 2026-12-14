@@ -66,6 +66,10 @@ export const AgentEvent = z.discriminatedUnion('type', [
     toolUseId: z.string(),
     isError: z.boolean().default(false),
     content: z.string(),
+    /** The command's exit code, when the CLI reports one with the result (Codex `exitCode`, agy `rawOutput.exit_code`). */
+    exitCode: z.number().int().optional(),
+    /** Claude Code: the call went on in the background under this task id (`tool_use_result.backgroundTaskId`). */
+    backgroundTaskId: z.string().min(1).max(200).optional(),
   }),
   z.object({
     ...base,
@@ -137,9 +141,26 @@ export const AgentEvent = z.discriminatedUnion('type', [
     summary: z.string().optional(),
     lastToolName: z.string().optional(),
     totalTokens: z.number().optional(),
+    /** `local_bash` for a shell command, `local_agent` for a subagent (CLI 2.1.333). */
+    taskType: z.string().max(64).optional(),
+    /** `task_started.is_backgrounded`: the command runs on in the background. */
+    backgrounded: z.boolean().optional(),
+    /** `task_notification.output_file`: where the CLI writes the command's output. */
+    outputFile: z.string().max(4096).optional(),
   }),
-  /** Number of background tasks (async subagents) still running. */
-  z.object({ ...base, type: z.literal('background-tasks'), count: z.number().int().nonnegative() }),
+  /**
+   * The CLI's live background tasks (`system/background_tasks_changed`): `count`, and since 2.1.333 the list itself
+   * (REPLACE semantics: a task missing from it is gone). Events stored before carry only the count.
+   */
+  z.object({
+    ...base,
+    type: z.literal('background-tasks'),
+    count: z.number().int().nonnegative(),
+    tasks: z
+      .array(z.object({ taskId: z.string().min(1).max(200), taskType: z.string().max(64).optional(), description: z.string().max(2000).optional() }))
+      .max(500)
+      .optional(),
+  }),
   /** Plan usage from `rate_limit_event` with status allowed / allowed_warning (not a limit hit). */
   z.object({
     ...base,

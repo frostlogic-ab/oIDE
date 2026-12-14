@@ -50,6 +50,7 @@ import {
   type ArtifactFileContent,
   type ArtifactKind,
   type ArtifactPin,
+  type ArtifactFolder,
   type ArtifactRepoState,
   type ArtifactRetrieval,
   type Commands,
@@ -744,6 +745,14 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const boardApprovals = new Map<string, Record<string, { columnId: string; content: string; at: number }>>();
   /** Comment pins by artifact id (main keeps them in its database's `ui_state`). */
   const artifactPins = new Map<string, ArtifactPin[]>();
+  /** Artifact folders (ADR 0053), as main keeps them: Clients › Acme and Research, a doc and a design filed. */
+  const folderAt = (id: string, name: string, parentId?: string): ArtifactFolder => ({ id, name, createdAt: 0, ...(parentId ? { parentId } : {}) });
+  const artifactFolders: ArtifactFolder[] = [folderAt('fold-clients', 'Clients'), folderAt('fold-acme', 'Acme', 'fold-clients'), folderAt('fold-research', 'Research')];
+  const folderPlacement: Record<string, string> = { 'art-webhook': 'fold-acme', 'art-invoice': 'fold-clients', 'art-manifest-rfc': 'fold-research' };
+  const getFolder = (id: string) => artifactFolders.find((f) => f.id === id) ?? fail('not_found', `Unknown folder ${id}`);
+  const siblingTaken = (parentId: string | undefined, name: string, except?: string) =>
+    artifactFolders.some((f) => f.id !== except && f.parentId === parentId && f.name.toLowerCase() === name.toLowerCase());
+  const foldersChanged = () => ctx.emit('artifacts.changed', { change: 'folders' });
   const getArt = (id: string) => artifacts.get(id) ?? fail('not_found', `No artifact ${id}`);
 
   /** A new version holding `set` (every file), with `entry` as its entry. */
@@ -1284,6 +1293,33 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       boardApprovals.set(id, recs);
       ctx.emit('artifacts.changed', { id, change: 'saved', version: next, author: 'user' });
       return { meta: a.meta, board: out!.board, results: out!.results, ...(approved.length ? { approved } : {}) };
+    },
+    'artifacts.folders': () => ({ folders: artifactFolders.map((f) => ({ ...f })), placement: { ...folderPlacement } }),
+    'artifacts.folderCreate': ({ name, parentId }) => {
+      if (parentId) getFolder(parentId);
+      let unique = name;
+      for (let n = 2; siblingTaken(parentId, unique); n++) unique = `${name} ${n}`;
+      const made = folderAt(`fold-${Date.now().toString(36)}`, unique, parentId);
+      artifactFolders.push(made);
+      foldersChanged();
+      return made;
+    },
+    'artifacts.folderRename': ({ id, name }) => {
+      const f = getFolder(id);
+      if (siblingTaken(f.parentId, name, id)) fail('conflict', `There is already a folder named "${name}" here.`);
+      f.name = name;
+      foldersChanged();
+      return { ...f };
+    },
+    'artifacts.place': ({ ids, folderId }) => {
+      if (folderId) getFolder(folderId);
+      for (const id of ids) {
+        getArt(id);
+        if (folderId) folderPlacement[id] = folderId;
+        else delete folderPlacement[id];
+      }
+      foldersChanged();
+      return { ok: true as const };
     },
     'artifacts.pins': ({ id }) => {
       getArt(id);

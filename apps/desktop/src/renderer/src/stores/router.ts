@@ -22,8 +22,11 @@ export interface ScreenParams {
    * `open`: the artifact's Viewer is open (not only its card selected). It stays in the route while the
    * Viewer is open, so Back and Forward return to it; `navigate` puts the artifact's grid before it
    * (`historyStepsFor`). `cardId`: with `open`, the board opens on that card (a design's "On cards" link).
+   * `folderId`: the folder the grid shows (ADR 0053); each folder stepped into is a `navigate`, so Back and Forward
+   * step through folders, and an open artifact keeps it so closing returns there. Absent: the selected artifact's
+   * folder, else the root (screen-artifacts.md › Folders).
    */
-  artifacts: { artifactId?: string; open?: boolean; cardId?: string };
+  artifacts: { artifactId?: string; open?: boolean; cardId?: string; folderId?: string };
   marketplace: { extension?: string };
   /**
    * `anchor`: a block of the section to scroll to and focus (`settingsAnchorId`), with `projectId` for a
@@ -70,9 +73,9 @@ function sameRoute(a: Route, b: Route): boolean {
   return a.screen === b.screen && JSON.stringify(a.params) === JSON.stringify(b.params);
 }
 
-/** The Artifacts grid with this artifact's card selected (what an open Viewer closes to). */
-export function artifactGrid(artifactId: string | undefined): { screen: 'artifacts'; params: ScreenParams['artifacts'] } {
-  return { screen: 'artifacts', params: artifactId ? { artifactId } : {} };
+/** The Artifacts grid (in `folderId`, if given) with this artifact's card selected (what an open Viewer closes to). */
+export function artifactGrid(artifactId: string | undefined, folderId?: string): { screen: 'artifacts'; params: ScreenParams['artifacts'] } {
+  return { screen: 'artifacts', params: { ...(artifactId ? { artifactId } : {}), ...(folderId ? { folderId } : {}) } };
 }
 
 /** An Artifacts route with an artifact's Viewer open. */
@@ -88,9 +91,9 @@ export function isOpenArtifact(r: Route): r is { screen: 'artifacts'; params: Sc
  */
 export function historyStepsFor(from: Route, to: Route): Route[] {
   if (!isOpenArtifact(to)) return [from];
-  const grid = artifactGrid(to.params.artifactId);
+  const grid = artifactGrid(to.params.artifactId, to.params.folderId);
   if (from.screen !== 'artifacts') return [from, grid];
-  if (from.params.artifactId === to.params.artifactId) return [from];
+  if (from.params.artifactId === to.params.artifactId && from.params.folderId === to.params.folderId) return [from];
   return from.params.open ? [from, grid] : [grid];
 }
 
@@ -132,7 +135,7 @@ export const navigate: RouterState['navigate'] = (...args) => useRouter.getState
 export function closeArtifactViewer(): void {
   const { route, back, goBack, replace } = useRouter.getState();
   if (route.screen !== 'artifacts' || !route.params.open) return;
-  const grid = artifactGrid(route.params.artifactId);
+  const grid = artifactGrid(route.params.artifactId, route.params.folderId);
   const prev = back[back.length - 1];
   if (prev && sameRoute(prev, grid)) goBack();
   else replace('artifacts', grid.params);
