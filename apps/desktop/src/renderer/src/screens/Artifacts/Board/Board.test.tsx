@@ -16,6 +16,7 @@ import { useCodex } from '../../../stores/codex';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
+import { BoardView } from './BoardView';
 import { useArtifactFeedback } from '../feedbackStore';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
@@ -630,6 +631,65 @@ describe('BoardViewer (ADR 0022)', () => {
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Move to Shipped' }));
     await waitFor(() => expect(column(/^Shipped, 1 card, collapsed/)).toBeTruthy());
     expect(calls[1]).toEqual([{ op: 'move_card', cardId: dark.id, column: board.columns[4]!.id }]);
+  });
+
+  it('right-clicking a card opens its actions menu (the `···` items); Move to moves it and says so', async () => {
+    render(<Harness />);
+    const dark = board.cards.find((c) => c.title === 'Dark mode')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Dark mode' }));
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    const tile = screen.getByRole('button', { name: 'Dark mode' }).closest<HTMLElement>('[draggable]')!;
+    fireEvent.contextMenu(tile, { clientX: 40, clientY: 60 });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Dark mode' });
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(items);
+    expect(items).toContain('Move to Shipped');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Move to Shipped' }));
+    await waitFor(() => expect(within(column(/^Shipped, 1 card/)).getByRole('button', { name: 'Dark mode' })).toBeTruthy());
+    expect(calls).toEqual([[{ op: 'move_card', cardId: dark.id, column: board.columns[4]!.id }]]);
+    expect(screen.getByRole('status').textContent).toBe('Moved Dark mode to Shipped.');
+    // The pick did not also open the card.
+    expect(screen.queryByRole('button', { name: 'Delete Dark mode' })).toBeNull();
+  });
+
+  it('the Menu key or Shift+F10 on a focused card opens its actions menu', async () => {
+    render(<Harness />);
+    const card = screen.getByRole('button', { name: 'Fix login' });
+    card.focus();
+    fireEvent.keyDown(card, { key: 'ContextMenu' });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Fix login' });
+    expect(within(menu).getByRole('menuitem', { name: 'Move to In progress' })).toBeTruthy();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.keyDown(card, { key: 'F10', shiftKey: true });
+    expect(await screen.findByRole('menu', { name: 'Actions for Fix login' })).toBeTruthy();
+    expect(calls).toEqual([]);
+  });
+
+  it('a card being saved (pending) opens no right-click menu, from the pointer or the keyboard', () => {
+    const fix = board.cards.find((c) => c.title === 'Fix login')!;
+    render(
+      <BoardView boardId="art-b" board={board} cards={board.cards} searching={false} pendingIds={new Set([fix.id])} selectedCardId={null} agents={{}} onOpenCard={() => undefined} apply={async () => null} announce={() => undefined} />,
+    );
+    const card = screen.getByRole('button', { name: 'Fix login' });
+    fireEvent.contextMenu(card.closest<HTMLElement>('li')!.firstElementChild!);
+    fireEvent.contextMenu(card);
+    fireEvent.keyDown(card, { key: 'ContextMenu' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    // The other card still has one.
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Dark mode' }));
+    expect(screen.getByRole('menu', { name: 'Actions for Dark mode' })).toBeTruthy();
+  });
+
+  it('right-clicking a column header opens the column actions', async () => {
+    render(<Harness />);
+    fireEvent.contextMenu(within(column(/^Approved/)).getByRole('heading', { name: /Approved/ }));
+    const menu = await screen.findByRole('menu', { name: 'Column Approved actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Collapse' }));
+    expect(column(/^Approved, 2 cards, collapsed/)).toBeTruthy();
   });
 
   it('in the queue column, cards without a valid approval show "Not approved"; blocked cards show "Blocked"', async () => {

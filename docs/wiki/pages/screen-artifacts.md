@@ -1293,7 +1293,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   Headers drag to reorder; an accent bar shows where the column lands. **Add column** at the end. A
   collapsed column is a 40px strip in its colour: **Expand** (chevron), the card count, while searching
   the number of its cards that match (accent), the name written vertically, and the column menu (Expand
-  instead of Collapse, no Rename); see [kanban-boards](kanban-boards.md#collapsing-columns).
+  instead of Collapse, no Rename); see [kanban-boards](kanban-boards.md#collapsing-columns). A **right
+  click** anywhere on the header (or the strip), or the Menu key / Shift+F10 on one of its buttons, opens
+  the same column menu at the pointer ("Column <name> actions"); not while renaming.
 - **Cards**: the column's tint over the card surface, the title as a `<button>` (opens the card), the
   chips of the properties shown on cards (option colours; text, numbers and dates plain), the
   comment count and up to two linked agents with their status dot. Above the property chips, a
@@ -1309,7 +1311,10 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   **+ New card** at the bottom of each column takes titles one after another (Enter adds, Esc ends).
   A card added here and not yet saved by main shows dimmed (`aria-busy`) and can't be opened, dragged
   or moved until main answers (its id is a stand-in until then). While searching, the card menu has
-  no Move up / down (the place counts cards the search hides).
+  no Move up / down (the place counts cards the search hides). A **right click** on a card, or the Menu key /
+  Shift+F10 on its focused title, opens "Actions for <title>" with exactly the items of its hover menu
+  (`useContextMenu`, [design-system › Right-click menus](design-system.md#right-click-menus)); Move to
+  <column> there moves and announces the card the same way. A card that is not saved yet opens no menu.
 - **Card panel**: the title (saved on blur or Enter; an agent's new title shows unless you are
   typing), **Column** select, one row per property (select: a select with Empty; multi-select:
   toggle chips with `aria-pressed` and "Add an option…"; checkbox; text, number, date and link
