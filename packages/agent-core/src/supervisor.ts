@@ -440,6 +440,8 @@ export class Supervisor {
       started,
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
+      // Unarchive made its worktree again (unarchive, or restored after a restart before it ran): setup comes first.
+      ...(summary.worktreeRecreated && summary.worktreePath ? { setupPending: true } : {}),
       held: [],
       riders: [],
       pendingPermissions: new Map(),
@@ -604,6 +606,11 @@ export class Supervisor {
         }
         // Done once it succeeded, even if this launch was cancelled meanwhile.
         rec.setupPending = false;
+        // A worktree Unarchive made again from its branch is ready now: the note on it goes.
+        if (rec.reducer.summary.worktreeRecreated) {
+          delete rec.reducer.summary.worktreeRecreated;
+          this.publishSummary(rec);
+        }
       }
       if (this.launchAbandoned(rec, token)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
