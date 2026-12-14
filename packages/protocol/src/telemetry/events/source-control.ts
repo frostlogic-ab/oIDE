@@ -310,6 +310,12 @@ export const SOURCE_CONTROL_EVENTS = {
       'Does the background retry finish removing worktree folders, and after how many tries? Which retry did it: the cleanup queue of folders a program held, or the archived-agent sweep (at start and every 5 minutes)?',
     props: z.object({ attempts: CountBucket, source: z.enum(['queue', 'sweep']).optional() }),
   }),
+  worktree_orphans_swept: def({
+    from: 'main',
+    question:
+      'Does the automatic orphan sweep (ADR 0055) find worktree folders no agent owns any more, and how many per pass: folders git no longer lists, registered worktrees with nothing in them, and deletes that failed? Sent only for a pass that removed or failed to remove something.',
+    props: z.object({ removed: CountBucket, unregistered: CountBucket, failed: CountBucket }),
+  }),
   worktree_pool: def({
     from: 'main',
     question:
