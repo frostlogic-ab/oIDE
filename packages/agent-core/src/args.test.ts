@@ -622,8 +622,8 @@ describe('gate checks (the verification gate runs them after the submit)', () =>
       expect(p).toContain('A check the task or the project asks for that is not in these lists is not covered: run that one yourself.');
       expect(p).toContain('list under `checks` only what you actually ran');
       // Each check is listed once, in its own list.
-      expect(p.match(/- Typecheck: /g)).toHaveLength(1);
-      expect(p.match(/- Test: /g)).toHaveLength(1);
+      expect(p?.match(/- Typecheck: /g)).toHaveLength(1);
+      expect(p?.match(/- Test: /g)).toHaveLength(1);
       expect(p).not.toContain('After you submit, oIDE runs these checks');
     });
 
