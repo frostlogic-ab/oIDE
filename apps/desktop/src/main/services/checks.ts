@@ -72,6 +72,10 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   prepares a check changed since (`carryOf`, checks-carry.ts: setup, checks.json and lockfiles; no merge commit; the
  *   same history). The others keep their pass as `carried` rows (their output files stay). It runs alone (`alone:
  *   'fix-round'`), never in a gate batch, and never as a kept whole-list answer. Without `carry` (tests) it never carries.
+ *   A delta round (`delta`: a resubmit after a review send-back or a conflict round, `deltaOf`) whose last gate run passed
+ *   with this list runs only what the files changed since affect (`deltaSince`): prose only, the checks that read prose
+ *   (the others `carried` with `unaffected`); code, every check, a slow one with `relatedFiles` on those files only
+ *   (`related`). A lockfile, `.oide/setup`, the list or a config file: the whole list. It runs alone too (`'delta-round'`).
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is

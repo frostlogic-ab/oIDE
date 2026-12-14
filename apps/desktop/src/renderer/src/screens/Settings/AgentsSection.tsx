@@ -391,7 +391,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <Row
         title="After a fix, rerun only the checks that failed"
-        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed. The others keep their pass and show as not run again. The whole list runs when the checks list, the setup or a lockfile changed, the agent merged main, or the last round was a review. The full list always runs before work lands."
+        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed; the whole list runs if it merged main. After a review or a conflict round, oIDE runs only what the change since the checks last passed affects: a docs-only change runs only the checks that read docs, and a check that declares related files runs on the changed files only. The others keep their pass. The whole list runs when the checks list, the setup or a lockfile changed (after a review or conflicts, a config file too). The full list always runs before work lands."
       >
         {({ titleId, descId }) => (
           <Toggle

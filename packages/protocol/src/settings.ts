@@ -435,7 +435,10 @@ export const Settings = z.object({
      * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
      * `rerunOnlyFailed` (on by default): when the builder submits again after a check-failure send-back, the gate runs
      * only the checks that failed; those that passed are carried (`ChecksRunCheck.carried`). The whole list runs when
-     * the list, the setup or a lockfile changed, the builder merged its base, or the round was not a check failure.
+     * the list, the setup or a lockfile changed, or the builder merged its base. After a review send-back or a conflict
+     * round it runs only what the change since the checks last passed affects (a delta round: prose only runs the checks
+     * that read prose, the others carried; code runs every check, one with `relatedFiles` on the changed files only); a
+     * config file changed runs the whole list.
      * `gateBatch`, per project id (ADR 0050, `gateBatchOf`): how many submissions the gate may check together on one
      * stacked tree. `auto` (every project not listed) lets oIDE pick up to `GATE_BATCH_AUTO_CAP` from the recent
      * failure rate; a number 1..10 is the most it takes, still shrunk by that rate; 1 turns batching off.
