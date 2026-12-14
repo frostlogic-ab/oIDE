@@ -48,3 +48,22 @@ folders the teammate never made.
 - The store enforces the limits, so a renderer bug cannot grow the tree without bound.
 - The Artifacts screen (folder tiles, breadcrumb, drag and drop, context menus) and the agents' view of folders
   (`artifacts_list`, `artifacts_create`) build on this contract in later changes.
+
+## Amendment (2026-12-14): agents see folders and file what they create
+
+Agents make many artifacts (designs, docs, planning boards). Without folders, everything they make lands at the root
+and the person files it by hand.
+
+- `artifacts_list` gives each artifact `folder`: the path of names from the top (`"Clients/Acme"`, `""` at the root).
+  Main reads it from the folders repo; it is never in `artifact.json`.
+- `artifacts_create` takes an optional `folder` path. Existing folders are matched by name without case; missing ones
+  are made with the store's name rules and limits (`ArtifactFoldersRepo.ensurePath`, all or nothing, before the
+  artifact is created). The MCP server refuses an invalid path (an empty name, a backslash, a control character, a
+  name over 100 characters, deeper than 8) with the reason, and creates nothing. `""` is the root.
+- Without `folder`, the new artifact goes into the folder of the artifact the agent works on (its spec's `artifactId`,
+  else the board of the card it was started for), else the root.
+- Agents never move, rename or delete folders, or move artifacts between them: filing after creation stays the
+  person's job.
+- Artifact agents still create no artifacts (ADR 0017): the inheritance is in place for them, but `create` still
+  refuses them today. Whether a design or doc conversation may create artifacts is a separate decision.
+- Telemetry: `agent_artifact_filed { how: named | inherited, made_folders }`. Never a path, a name or an id.
