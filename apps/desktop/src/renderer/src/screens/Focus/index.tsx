@@ -28,6 +28,8 @@ import { AgentList } from './components/AgentList';
 import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
+import { BackgroundCommandView, StopCommandDialog, type CommandStopState } from './components/BackgroundCommand';
+import { commandLabel, commandsByToolUse } from './model/background';
 import { PermissionPrompt } from './components/PermissionPrompt';
 import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';
@@ -56,6 +58,7 @@ export default function FocusScreen() {
   const route = useRouter((s) => s.route);
   const agentId = route.screen === 'focus' ? route.params.agentId : undefined;
   const subagentId = route.screen === 'focus' ? route.params.subagentId : undefined;
+  const commandId = route.screen === 'focus' ? route.params.commandId : undefined;
   const live = useAgent(agentId);
   // Not on the Wall: maybe archived (opens read-only, transcript from the database).
   const archived = useArchive((s) => (agentId && !live ? s.byId[agentId] : undefined));
@@ -74,6 +77,7 @@ export default function FocusScreen() {
   const agent = live ?? archived;
   // A subagent id the agent does not have (stale link, mistyped id) falls back to the lead view.
   const unknownSub = !!agent && !!subagentId && !agent.subagents.some((s) => s.id === subagentId);
+  const unknownCommand = !!agent && !!commandId && !agent.backgroundCommands.some((c) => c.id === commandId);
   const scope = useScope((s) => s.scope);
   const inScope = useAgentsInScope(scope);
   const list = useMemo(() => {
@@ -95,8 +99,8 @@ export default function FocusScreen() {
   const { replace, navigate } = useRouter.getState();
 
   useEffect(() => {
-    if (unknownSub && agentId) replace('focus', { agentId });
-  }, [unknownSub, agentId, replace]);
+    if ((unknownSub || unknownCommand) && agentId) replace('focus', { agentId });
+  }, [unknownSub, unknownCommand, agentId, replace]);
 
   const labels = {
     next: useShortcutLabel('agent.next'),
@@ -108,6 +112,7 @@ export default function FocusScreen() {
 
   const go = useCallback((a: AgentSummary | undefined) => a && replace('focus', { agentId: a.id }), [replace]);
   const selectSub = useCallback((id: string | undefined) => agentId && replace('focus', id ? { agentId, subagentId: id } : { agentId }), [agentId, replace]);
+  const selectCommand = useCallback((id: string) => agentId && replace('focus', { agentId, commandId: id }), [agentId, replace]);
 
   const autoOk = hasAuto !== false;
   const modes = useMemo(() => modeChoices({ allowBypass, hasAuto: autoOk, cliLabel }), [allowBypass, autoOk, cliLabel]);
@@ -159,7 +164,8 @@ export default function FocusScreen() {
     <FocusBody
       key={agent.id}
       agent={agent}
-      subagentId={unknownSub ? undefined : subagentId}
+      subagentId={unknownSub || commandId ? undefined : subagentId}
+      commandId={unknownCommand ? undefined : commandId}
       list={list}
       projectName={projectName}
       warnAt={warnAt}
@@ -167,6 +173,7 @@ export default function FocusScreen() {
       labels={labels}
       onSelectAgent={(id) => replace('focus', { agentId: id })}
       onSelectSub={selectSub}
+      onSelectCommand={selectCommand}
       onBack={() => navigate('wall')}
       onCycleMode={cycleMode}
       modes={modes}
@@ -178,6 +185,7 @@ export default function FocusScreen() {
 interface BodyProps {
   agent: AgentSummary;
   subagentId?: string;
+  commandId?: string;
   list: AgentSummary[];
   projectName(id: string): string;
   warnAt?: number;
@@ -185,23 +193,33 @@ interface BodyProps {
   labels: { next: string; prev: string; needs: string; back: string; mode: string };
   onSelectAgent(id: string): void;
   onSelectSub(id: string | undefined): void;
+  onSelectCommand(id: string): void;
   onBack(): void;
   onCycleMode(): void;
   modes: readonly ModeChoice[];
   onSetMode(mode: PermissionMode): void;
 }
 
-function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, labels, onSelectAgent, onSelectSub, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
+function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, dangerAt, labels, onSelectAgent, onSelectSub, onSelectCommand, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
   useTranscriptHistory(agent.id);
   const events = useFocusHistory((s) => s.events);
   const hasMore = useFocusHistory((s) => s.hasMore);
   const loading = useFocusHistory((s) => s.loading);
   const now = useNow();
-  const [tab, setTab] = useState<InspectorTab>(agent.subagents.length ? 'subs' : 'plan');
+  const [tab, setTab] = useState<InspectorTab>(agent.subagents.length || agent.backgroundCommands.some((c) => c.status === 'running') ? 'subs' : 'plan');
   const [compactOpen, setCompactOpen] = useState(false);
   // A video export session asks before it closes and says where its takes stay (ADR 0052).
   const { archive: archiveVideoOrAgent, dialog: archiveDialog } = useArchiveAgent(agent);
   const [stopRequested, setStopRequested] = useState<ReadonlySet<string>>(new Set());
+  // Background commands (ADR 0054): the one waiting on "Stop this command?", and each Stop's state.
+  const [confirmStop, setConfirmStop] = useState<string | null>(null);
+  const [commandStops, setCommandStops] = useState<Readonly<Record<string, CommandStopState>>>({});
+  const command = commandId ? agent.backgroundCommands.find((c) => c.id === commandId) : undefined;
+  const commandStarter = command?.subagentId ? agent.subagents.find((s) => s.id === command.subagentId) : undefined;
+  // Only the launch ids matter to the transcript rows: a new output tail must not re-render them.
+  const commandKey = agent.backgroundCommands.map((c) => `${c.toolUseId}=${c.id}`).join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the launch ids only (commandKey)
+  const commandByToolUse = useMemo(() => commandsByToolUse(agent.backgroundCommands), [commandKey]);
 
   const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
   const sub = subagentId ? subs[subagentId] : undefined;
@@ -231,8 +249,10 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
       now,
       onOpenSubagent: (id) => onSelectSub(id),
       onOpenReview: () => useRouter.getState().navigate('review', { agentId: agent.id }),
+      commandByToolUse,
+      onOpenCommand: onSelectCommand,
     }),
-    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, now, onSelectSub],
+    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, now, onSelectSub, commandByToolUse, onSelectCommand],
   );
 
   // Polite announcement of new assistant text (not history loaded on open).
@@ -270,6 +290,32 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
     );
   };
 
+  const doStopCommand = () => {
+    const id = confirmStop;
+    setConfirmStop(null);
+    if (!id) return;
+    const name = commandLabel(agent.backgroundCommands.find((c) => c.id === id) ?? { command: 'the command' });
+    const done = (state: CommandStopState) => setCommandStops((s) => ({ ...s, [id]: state }));
+    done({ pending: true });
+    oide.invoke('agents.stopBackgroundCommand', { agentId: agent.id, commandId: id }).then(
+      (r) => {
+        if (r.outcome === 'failed') {
+          const error = r.message ?? 'The CLI did not stop it; it is still running.';
+          done({ error });
+          toast(`Could not stop ${name}: ${error}`, 'error');
+        } else {
+          done({});
+          toast(r.outcome === 'already_ended' ? `${name} had already ended.` : `Stopped ${name}. The agent keeps running.`, 'info');
+        }
+      },
+      (err: unknown) => {
+        const error = ipcErrorMessage(err);
+        done({ error });
+        toast(`Could not stop ${name}: ${error}`, 'error');
+      },
+    );
+  };
+
   const readOnly = Boolean(agent.archived);
   const pendingSub = pending?.subagentId ? subs[pending.subagentId] : undefined;
   const queued = agent.status === 'queued';
@@ -282,17 +328,21 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
         agents={list}
         currentId={agent.id}
         subagentId={sub ? sub.id : undefined}
+        commandId={command?.id}
         projectName={projectName}
         warnAt={warnAt}
         dangerAt={dangerAt}
         onBack={onBack}
         onSelect={onSelectAgent}
         onSelectSubagent={onSelectSub}
+        onSelectCommand={onSelectCommand}
         labels={labels}
       />
       {/* A size container: the header and the permission prompt adapt to the session width. */}
-      <main className="@container flex-1 min-w-[360px] min-h-0 flex flex-col" aria-label={sub ? `Subagent ${sub.name}` : agent.title}>
-        {sub ? (
+      <main className="@container flex-1 min-w-[360px] min-h-0 flex flex-col" aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}>
+        {command ? (
+          <BackgroundCommandView agent={agent} command={command} startedBy={commandStarter} stop={commandStops[command.id]} onLead={() => onSelectSub(undefined)} onStop={() => setConfirmStop(command.id)} />
+        ) : sub ? (
           <SubagentHeader agent={agent} sub={sub} now={now} onLead={() => onSelectSub(undefined)} onStop={() => stopSub(sub.id)} stopRequested={stopRequested.has(sub.id)} />
         ) : (
           <LeadHeader
@@ -318,16 +368,18 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
             onWorktreeAction={(action) => void worktreeAction(agent, action)}
           />
         )}
-        <Transcript
-          rows={rows}
-          ctx={ctx}
-          resetKey={`${agent.id}:${subagentId ?? ''}`}
-          hasMore={!subagentId && hasMore}
-          loading={!subagentId && loading}
-          onLoadOlder={() => void loadOlder()}
-          footer={<Streaming agentId={agent.id} parent={subagentId} />}
-          label={sub ? `Transcript of subagent ${sub.name}` : 'Transcript'}
-        />
+        {!command && (
+          <Transcript
+            rows={rows}
+            ctx={ctx}
+            resetKey={`${agent.id}:${subagentId ?? ''}`}
+            hasMore={!subagentId && hasMore}
+            loading={!subagentId && loading}
+            onLoadOlder={() => void loadOlder()}
+            footer={<Streaming agentId={agent.id} parent={subagentId} />}
+            label={sub ? `Transcript of subagent ${sub.name}` : 'Transcript'}
+          />
+        )}
         <div aria-live="polite" className="sr-only">
           {announce}
         </div>
@@ -388,7 +440,11 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
         stopRequested={stopRequested}
         onOpenSubagent={(id) => onSelectSub(id)}
         onStopSubagent={stopSub}
+        commandStops={commandStops}
+        onOpenCommand={onSelectCommand}
+        onStopCommand={(id) => setConfirmStop(id)}
       />
+      <StopCommandDialog command={confirmStop ? agent.backgroundCommands.find((c) => c.id === confirmStop) : undefined} onCancel={() => setConfirmStop(null)} onConfirm={doStopCommand} />
       {archiveDialog}
       <CompactDialog open={compactOpen} agentName={agent.title} used={used} warnAt={warnAt} dangerAt={dangerAt} onCancel={() => setCompactOpen(false)} onConfirm={doCompact} />
     </>

@@ -109,6 +109,8 @@ const bridgeDrafts: Draft[] = [
   { type: 'tool-result', toolUseId: 'tu-edit', isError: false, content: 'The file src/main/cli/SessionHost.ts has been updated.', at: ago(16.9) },
   { type: 'tool-use', toolUseId: 'tu-tc', name: 'Bash', input: { command: 'npm run typecheck', description: 'Typecheck' }, at: ago(16.5) },
   { type: 'tool-result', toolUseId: 'tu-tc', isError: false, content: '0 errors\n\n> tsc --noEmit', at: ago(16) },
+  { type: 'tool-use', toolUseId: 'tu-dev', name: 'Bash', input: { command: 'npm run dev -- --port 5173', description: 'Start the dev server', run_in_background: true }, at: ago(15.9) },
+  { type: 'tool-result', toolUseId: 'tu-dev', isError: false, content: 'Command running in background with ID: bg-dev', at: ago(15.9) },
   { type: 'assistant-text', messageId: 'm2', text: "I've split the remaining work into three subagents so they can run side by side.", at: ago(15.8) },
   usageOf(96_000, 1_400, 'm2'),
   {
