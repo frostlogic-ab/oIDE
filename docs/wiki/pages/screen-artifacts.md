@@ -1496,6 +1496,15 @@ it shows the Agent panel (`useArtifactFeedback.setPanelOpen(true)`) and navigate
 Review never shows one (it does not submit for review): a review route with an artifact agent's id says the agent
 is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot) are worktree agents on the Wall.
 
+A conversation's tab in the Agent panel carries an amber "!" (`conversation-needs-you`; ", needs you" in its name and
+tooltip) while it waits and another tab is selected. In the panel's width the prompt's buttons wrap (Allow once,
+Always in <project>, Deny on their own lines), so a long project name never pushes Deny out of sight. The whole path
+for a person on the Wall is tested: `test/integration/artifact-agent.test.ts` (the `notify` event, the desktop
+notification whose click sends `artifacts.openRequested`, the badge and taskbar flash, the exact request id resuming
+the turn) and `e2e/artifacts.spec.ts` (the toast's Open, the rail mark, the prompt in the panel, the tab mark, Allow
+finishing the turn), both on fake-claude's `mcp-permission-call` (the real CLI's recorded prompt-tool call). No
+recording shows Auto mode leaving an action to the person yet, so that case is not covered.
+
 ## Protocol additions (this screen)
 
 `artifacts.uses({ ids })`, `artifacts.readVersion({ id, version })`, `dialog.pickFile`, optional
