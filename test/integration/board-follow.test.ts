@@ -132,12 +132,15 @@ describe('cards follow their agents (main services, fake-claude)', () => {
     const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Gated', goal: 'Add feature.txt [fake-scenario:review]', mode: 'acceptEdits', strategy });
     await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId, agentId: a!.id }] });
 
-    // While the gate works, the card is In progress every time it is looked at.
+    // While the gate works, the card is In progress every time it is looked at. The card is linked after
+    // the agent started, so its prompt (before `npm test`) is answered only once the card has caught up:
+    // otherwise a fast agent submits, and the gate publishes `checking`, before the card moved.
     const seen = new Map<string, string | undefined>();
     const done = await waitFor(
       async () => {
         const s = await agent(h, a!.id);
         if (s?.status === 'needs-permission' && s.pendingPermission) {
+          if (columnOf(await boardOf(h, board.id), cardId) !== 'In progress') return false;
           await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: s.pendingPermission.requestId, behavior: 'allow' } }).catch(() => undefined);
           return false;
         }
