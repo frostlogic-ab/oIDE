@@ -42,9 +42,10 @@ export interface WorktreeProvider {
   /**
    * `git worktree remove` + branch delete, used by `remove(agentId, { deleteWorktree: true })` and
    * `archive`. Resolves `false` when it left the folder alone (the project folder itself), and `'recycled'`
-   * when the folder stays for another agent (warm worktrees): this agent must forget its path.
+   * when the folder stays for another agent (warm worktrees): this agent must forget its path. `deleteBranch: false`
+   * deletes the folder and keeps the branch with its commits (worktree cleanup of unmerged work); default true.
    */
-  remove?(input: { agentId: string; path: string; branch?: string; projectId: string }): Promise<void | boolean | 'recycled'>;
+  remove?(input: { agentId: string; path: string; branch?: string; projectId: string; deleteBranch?: boolean }): Promise<void | boolean | 'recycled'>;
 }
 
 export interface EventSink {

@@ -413,7 +413,7 @@ export class AgentsService {
         }
         return r;
       },
-      remove: async ({ agentId, path, projectId, branch }) => {
+      remove: async ({ agentId, path, projectId, branch, deleteBranch }) => {
         if (isInside(this.artifactAgentsRoot, path) && !samePath(path, this.artifactAgentsRoot)) {
           await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
           o.ctx.roots.remove(path);
@@ -430,7 +430,7 @@ export class AgentsService {
         const spec = this.supervisor.spec(agentId) ?? o.store.agents.get(agentId)?.spec;
         const kept = !!o.pool && !!why && !!spec && isBuilder(spec) && (await o.pool.put({ agentId, projectId, path, ...(branch ? { branch } : {}), discarded: why === 'discarded' }));
         if (!kept) {
-          await this.deleteWorktreeFolder(p.path, path, true);
+          await this.deleteWorktreeFolder(p.path, path, deleteBranch ?? true);
           o.pool?.forgetAgent(agentId);
         }
         o.ctx.roots.remove(path);
@@ -1251,6 +1251,9 @@ export class AgentsService {
     const out = await this.supervisor.archive(agentId, opts).finally(() => this.mayKeep.delete(agentId));
     if (a.worktreePath && out.archived?.worktreeRemoved) this.dropRoot(a.worktreePath);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
+    // Done or archived by hand: its worktree follows Settings › Agents › Clean up worktrees, deleted in the background
+    // after this returns (merged agents are GitService's own; Discard keeps its dialog's choice).
+    if ((opts.reason === 'completed' || opts.reason === 'archived-by-user') && !out.archived?.worktreeRemoved) this.git?.noteArchived(out, opts.reason);
     return this.contractSafe(out) ?? out;
   }
 
@@ -1400,10 +1403,12 @@ export class AgentsService {
   }
 
   /**
-   * Settings › Agents › Clean up: delete the worktree of a merged agent (archived by now, or still on
-   * the Wall; `archivedOnly` leaves a Wall agent alone). Returns true when a folder was removed.
+   * Delete an agent's worktree (archived by now, or still on the Wall; `archivedOnly` leaves a Wall agent alone):
+   * Settings › Agents › Clean up worktrees (GitService decides when, and whether the branch goes), reviewers and
+   * retrievals. `deleteBranch: false` keeps its branch with the commits. True when the folder was removed,
+   * `'recycled'` when it went to the warm pool.
    */
-  async removeWorktreeOf(agentId: string, opts: { archivedOnly?: boolean } = {}): Promise<boolean> {
+  async removeWorktreeOf(agentId: string, opts: { archivedOnly?: boolean; deleteBranch?: boolean } = {}): Promise<boolean | 'recycled'> {
     const live = this.supervisor.get(agentId);
     if (live) {
       if (opts.archivedOnly) return false;
@@ -1421,7 +1426,7 @@ export class AgentsService {
     if (s.archived.reason === 'merged' || s.archived.reason === 'discarded') this.mayKeep.set(agentId, s.archived.reason);
     let removed: Awaited<ReturnType<NonNullable<WorktreeProvider['remove']>>>;
     try {
-      removed = await this.worktreeProvider().remove!({ agentId, path: s.worktreePath, projectId: r.projectId, ...(s.branch ? { branch: s.branch } : {}) });
+      removed = await this.worktreeProvider().remove!({ agentId, path: s.worktreePath, projectId: r.projectId, ...(s.branch ? { branch: s.branch } : {}), ...(opts.deleteBranch === false ? { deleteBranch: false } : {}) });
     } finally {
       this.removing.delete(agentId);
       this.mayKeep.delete(agentId);
@@ -1430,14 +1435,14 @@ export class AgentsService {
     this.dropRoot(s.worktreePath);
     // The row as it is now (renamed, or deleted for good, while the folder went), never the copy read before.
     const now = this.o.store.agents.get(agentId)?.summary;
-    if (!now?.archived || this.supervisor.get(agentId)) return true;
+    if (!now?.archived || this.supervisor.get(agentId)) return removed === 'recycled' ? 'recycled' : true;
     const next: AgentSummary = { ...now, archived: { ...now.archived, worktreeRemoved: true }, resumeBlocked: WORKTREE_GONE, updatedAt: Date.now() };
     // The folder is the next agent's now: nothing may read or delete it through this one.
     if (removed === 'recycled') delete next.worktreePath;
     this.o.store.agents.saveSummary(next);
     const safe = this.contractSafe(next);
     if (safe) this.o.ctx.emit('agents.archived', safe);
-    return true;
+    return removed === 'recycled' ? 'recycled' : true;
   }
 
   // ---------------------------------------------------------------- flow (Usage › Flow)

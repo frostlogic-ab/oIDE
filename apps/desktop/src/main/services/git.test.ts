@@ -1363,7 +1363,7 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
       },
     };
     const kv = new Map<string, unknown>();
-    const removeWorktreeOf = vi.fn(async (_id: string) => false);
+    const removeWorktreeOf = vi.fn(async (_id: string, _o?: { archivedOnly?: boolean; deleteBranch?: boolean }): Promise<boolean | 'recycled'> => false);
     const archiveMerged = vi.fn(async (_id: string, _o: { mergeCommit?: string; deleteWorktree: boolean }) => {});
     const warnings: unknown[][] = [];
     const project = { id: 'p1', name: 'P', path: main, trusted: true };
@@ -1371,10 +1371,11 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
       ctx: { log: { debug: () => {}, warn: (...a: unknown[]) => void warnings.push(a), error: () => {} }, emit: () => true } as never,
       store: {
         ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] } },
-        agents: { archivedWorktrees: () => [] },
+        // The agent as archived (Clean up worktrees reads its row).
+        agents: { archivedWorktrees: () => [], get: (id: string) => (id === 'a1' ? { projectId: 'p1', summary: { ...agent, archived: { at: 1, reason: 'merged', worktreeRemoved: false } } } : undefined) },
       } as never,
       settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: opts.cleanup ?? 'after-7-days', autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
-      worktrees: {} as never,
+      worktrees: { list: async () => [] } as never,
       projects: { get: () => project, require: () => project } as never,
       agents: {
         list: () => [agent],
@@ -1585,16 +1586,16 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     await t.svc.dispose();
   });
 
-  it('Clean up "After 7 days" keeps a merged agent on the list when removing its worktree fails, and retries', async () => {
+  it('Clean up "After 7 days" keeps a merged agent on the list when removing its worktree fails, and retries (an older version’s merged: key)', async () => {
     const t = setup();
     const now = Date.now();
     t.kv.set('merged:a1', now - 8 * 24 * 60 * 60_000);
     t.removeWorktreeOf.mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }));
-    expect(await t.svc.sweepMerged(now)).toEqual([]);
-    expect(t.kv.has('merged:a1')).toBe(true);
+    expect(await t.svc.sweepArchived(now)).toEqual([]);
+    expect(t.kv.get('wtcleanup:a1')).toEqual({ at: now - 8 * 24 * 60 * 60_000, reason: 'merged' });
     t.removeWorktreeOf.mockResolvedValueOnce(true);
-    expect(await t.svc.sweepMerged(now)).toEqual(['a1']);
-    expect(t.kv.has('merged:a1')).toBe(false);
+    expect(await t.svc.sweepArchived(now)).toEqual(['a1']);
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
     await t.svc.dispose();
   });
 
@@ -1608,11 +1609,12 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     expect(r.ok).toBe(true);
     expect(run(t.main, 'show', 'HEAD:work.txt')).toBe('agent work\n');
     expect(t.archiveMerged).toHaveBeenCalledWith('a1', { mergeCommit: r.sha, deleteWorktree: false });
-    expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1', { archivedOnly: true });
+    // Fully merged: the branch goes with the folder.
+    await vi.waitFor(() => expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1', { archivedOnly: true, deleteBranch: true }));
     // Until the folder is gone, the next start's sweep would finish the delete.
-    expect(t.kv.has('merged:a1')).toBe(true);
+    expect(t.kv.get('wtcleanup:a1')).toEqual({ at: expect.any(Number), reason: 'merged' });
     finishDelete(true);
-    await vi.waitFor(() => expect(t.kv.has('merged:a1')).toBe(false));
+    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false));
     await t.svc.dispose();
   });
 
@@ -1622,10 +1624,10 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     t.removeWorktreeOf.mockRejectedValueOnce(new Error('disk gone'));
     expect((await t.svc.mergeLocal('a1')).ok).toBe(true);
     await vi.waitFor(() => expect(t.warnings).toHaveLength(1));
-    expect(t.kv.has('merged:a1')).toBe(true);
+    expect(t.kv.has('wtcleanup:a1')).toBe(true);
     t.removeWorktreeOf.mockResolvedValueOnce(true);
-    expect(await t.svc.sweepMerged()).toEqual(['a1']);
-    expect(t.kv.has('merged:a1')).toBe(false);
+    expect(await t.svc.sweepArchived()).toEqual(['a1']);
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
     await t.svc.dispose();
   });
 });
