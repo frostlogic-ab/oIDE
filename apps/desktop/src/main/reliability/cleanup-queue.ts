@@ -13,9 +13,11 @@ const { rm } = plainFsPromises;
  * can't be deleted on Windows"). `WorktreeManager.remove` already deleted what it could with
  * `fs.rm` and its retries; what is left is a folder some program still holds open (an editor, a
  * terminal, a dev server, Docker Desktop keeping it as its current directory) or one Windows denied
- * for now. The path is written to `<userData>/pending-cleanup.json`; `CleanupScheduler` retries it
- * at every start and every 5 minutes while oIDE runs, with backoff, and gives up after
- * MAX_ATTEMPTS tries.
+ * for now, or any other error that left the folder on disk (a git timeout, `worktree prune` failing).
+ * The path is written to `<userData>/pending-cleanup.json`; `CleanupScheduler` retries it at every
+ * start and every 5 minutes while oIDE runs, with backoff. After MAX_ATTEMPTS tries (OTHER_ERROR_TRIES
+ * for an error that is no lock or denial) it stops trying on its own: the entry is kept, marked
+ * `gaveUp`, and stays listed in Settings › Diagnostics, where Retry now still tries it.
  */
 
 export interface PendingCleanup {
@@ -26,15 +28,19 @@ export interface PendingCleanup {
   attempts: number;
   /** Earliest next background try (start-up tries ignore it). */
   nextAttemptAt?: number;
-  /** Why the last try failed. */
-  lastError?: 'locked' | 'denied';
+  /** Why the last try failed: a held file, a denial, or any other error (`other`). */
+  lastError?: 'locked' | 'denied' | 'other';
+  /** oIDE stopped trying on its own (kept for Settings › Diagnostics, where Retry now still tries it). */
+  gaveUp?: boolean;
   /** Friendly names of the programs last seen holding it (`Docker Desktop`), never paths. */
   holders?: string[];
 }
 
 const FILE = 'pending-cleanup.json';
-/** Give up on an entry after this many tries (it is then reported once and dropped). */
+/** Stop trying on its own after this many tries (the entry is then reported once and kept, marked `gaveUp`). */
 export const MAX_ATTEMPTS = 20;
+/** The same, for an error that is no lock or denial (`lastError: 'other'`): it rarely clears up by waiting. */
+export const OTHER_ERROR_TRIES = 3;
 /** Background retry tick. */
 export const CLEANUP_INTERVAL_MS = 5 * 60_000;
 /** Backoff cap between background tries of one folder. */
@@ -133,7 +139,10 @@ export class CleanupQueue {
 
   schedule(path: string, projectPath?: string, info: { lastError?: PendingCleanup['lastError'] } = {}): void {
     const list = this.list();
-    if (list.some((e) => samePathLoose(e.path, path))) return;
+    const had = list.find((e) => samePathLoose(e.path, path));
+    if (had && !had.gaveUp) return;
+    // A folder oIDE had stopped trying is to be deleted again: tried afresh.
+    if (had) list.splice(list.indexOf(had), 1);
     list.push({ path, ...(projectPath ? { projectPath } : {}), addedAt: this.now(), attempts: 0, nextAttemptAt: this.now() + CLEANUP_INTERVAL_MS, ...(info.lastError ? { lastError: info.lastError } : {}) });
     this.save(list);
   }
@@ -149,10 +158,12 @@ export class CleanupQueue {
 
   /**
    * Retry pending folders: all of them (`dueOnly` false, at start or "Retry now"), only those
-   * whose backoff has passed (`dueOnly`), or only `only`. Returns what was removed, what is still
-   * held, and what was given up on. `afterRemove` runs per removed folder (`git worktree prune`).
+   * whose backoff has passed (`dueOnly`), or only `only`. Folders oIDE gave up on are tried only when
+   * named (`only`) or with `withGaveUp` (Retry now); one whose folder is gone (deleted by hand) is dropped from the
+   * list by any run, with no notice. Returns what was removed, what is still held, and
+   * what was given up on in this run. `afterRemove` runs per removed folder (`git worktree prune`).
    */
-  async runPending(afterRemove?: (e: PendingCleanup) => Promise<void>, opts: { dueOnly?: boolean; only?: string } = {}): Promise<RunResult> {
+  async runPending(afterRemove?: (e: PendingCleanup) => Promise<void>, opts: { dueOnly?: boolean; only?: string; withGaveUp?: boolean } = {}): Promise<RunResult> {
     const removed: string[] = [];
     const stillLocked: string[] = [];
     const gaveUp: string[] = [];
@@ -162,7 +173,13 @@ export class CleanupQueue {
     const now = this.now();
     const outcome = new Map<string, PendingCleanup | null>();
     for (const e of this.list()) {
-      if (opts.only !== undefined && !samePathLoose(e.path, opts.only)) continue;
+      const named = opts.only !== undefined && samePathLoose(e.path, opts.only);
+      if (e.gaveUp && !named && !opts.withGaveUp) {
+        // The person deleted it themselves (as the give-up notice asks): nothing left to list. Any run drops it.
+        if (!existsSync(e.path)) outcome.set(e.path, null);
+        continue;
+      }
+      if (opts.only !== undefined && !named) continue;
       if (opts.dueOnly && (e.nextAttemptAt ?? 0) > now) continue;
       try {
         if (existsSync(e.path)) await del(e.path);
@@ -171,12 +188,18 @@ export class CleanupQueue {
         await afterRemove?.({ ...e, attempts: e.attempts + 1 }).catch(() => undefined);
       } catch (err) {
         const attempts = e.attempts + 1;
-        if (attempts >= MAX_ATTEMPTS || !isRetryableDeleteError(err)) {
-          gaveUp.push(e.path);
-          outcome.set(e.path, null);
+        const retryable = isRetryableDeleteError(err);
+        const lastError: PendingCleanup['lastError'] = isLockedFileError(err) ? 'locked' : retryable ? 'denied' : 'other';
+        if (e.gaveUp || attempts >= (retryable ? MAX_ATTEMPTS : OTHER_ERROR_TRIES)) {
+          // Kept, never dropped: the folder is still on disk, and Settings › Diagnostics lists it with Retry now.
+          const kept: PendingCleanup = { ...e, attempts, lastError, gaveUp: true };
+          delete kept.nextAttemptAt;
+          if (e.gaveUp) stillLocked.push(e.path);
+          else gaveUp.push(e.path);
+          outcome.set(e.path, kept);
         } else {
           stillLocked.push(e.path);
-          outcome.set(e.path, { ...e, attempts, nextAttemptAt: this.now() + cleanupBackoffMs(attempts), lastError: isLockedFileError(err) ? 'locked' : 'denied' });
+          outcome.set(e.path, { ...e, attempts, nextAttemptAt: this.now() + cleanupBackoffMs(attempts), lastError });
         }
       }
     }
@@ -199,18 +222,26 @@ export interface CleanupSchedulerOptions {
   /** A folder was removed by a retry (`attempts` includes this try). */
   onRemoved?: (e: PendingCleanup) => void;
   onGaveUp?: (path: string) => void;
+  /**
+   * More background cleanup on every tick, after the queue (core: the archived-agent worktree sweep and the worktree
+   * trash). One run at a time: a tick while one is running waits for it instead of starting another.
+   */
+  sweep?: () => Promise<unknown>;
   intervalMs?: number;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
 }
 
 /**
  * Retries the queue every `intervalMs` (5 min) while oIDE runs; each folder waits out its own
- * backoff (`cleanupBackoffMs`). `retryNow` (Settings › Diagnostics › Retry now) ignores the backoff.
- * One run at a time.
+ * backoff (`cleanupBackoffMs`), and folders oIDE gave up on wait for Retry now. Then `sweep` runs
+ * (archived agents' worktrees, the worktree trash), so a delete never waits for a restart.
+ * `retryNow` (Settings › Diagnostics › Retry now) ignores the backoff. One run at a time.
  */
 export class CleanupScheduler {
   private timer: ReturnType<typeof setInterval> | undefined;
   private running: Promise<RunResult> | undefined;
+  private sweeping: Promise<void> | undefined;
+  private stopped = false;
 
   constructor(private readonly o: CleanupSchedulerOptions) {}
 
@@ -225,21 +256,40 @@ export class CleanupScheduler {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }
 
-  /** One background round: only folders whose backoff has passed. */
-  tick(): Promise<RunResult> {
-    return this.run({ dueOnly: true });
+  /** One background round: only folders whose backoff has passed, then `sweep`. */
+  async tick(): Promise<RunResult> {
+    const r = await this.run({ dueOnly: true });
+    await this.sweepOnce();
+    return r;
   }
 
-  /** Every queued folder now (or just `path`). */
+  private sweepOnce(): Promise<void> {
+    if (!this.o.sweep || this.stopped) return Promise.resolve();
+    if (this.sweeping) return this.sweeping;
+    const p = this.o
+      .sweep()
+      .then(
+        () => undefined,
+        (err: unknown) => this.o.log?.warn('background worktree sweep failed', err instanceof Error ? err.message : err),
+      )
+      .finally(() => {
+        if (this.sweeping === p) this.sweeping = undefined;
+      });
+    this.sweeping = p;
+    return p;
+  }
+
+  /** Every queued folder now, those oIDE gave up on included (or just `path`). */
   retryNow(path?: string): Promise<RunResult> {
-    return this.run(path !== undefined ? { only: path } : {});
+    return this.run(path !== undefined ? { only: path } : { withGaveUp: true });
   }
 
-  private async run(opts: { dueOnly?: boolean; only?: string }): Promise<RunResult> {
+  private async run(opts: { dueOnly?: boolean; only?: string; withGaveUp?: boolean }): Promise<RunResult> {
     if (this.running) await this.running.catch(() => undefined);
     if (!this.o.queue.list().length) return { removed: [], stillLocked: [], gaveUp: [] };
     const removedEntries: PendingCleanup[] = [];

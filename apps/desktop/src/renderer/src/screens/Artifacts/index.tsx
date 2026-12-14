@@ -9,8 +9,10 @@
  * editor for the kind (Viewer.tsx). Folders (ADR 0053): a breadcrumb, folder tiles before the cards and New folder
  * (FolderTiles.tsx, folders.ts); the route's `folderId` is the folder shown, so Back and Forward step through them.
  * Sort (Last edited, Name, Kind, Created) and the folder shown last are remembered on this computer (viewStore.ts).
+ * Cards and folder tiles drag onto a folder tile, a breadcrumb segment, "Up to <parent>" or the folder shown
+ * (useGridDrag.ts, dragMove.ts), with Undo on the toast.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import type { AgentSummary, ArtifactFolders, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
@@ -34,8 +36,10 @@ import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from 
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
 import { DesignCardsSection } from './DesignCards';
-import { FolderBreadcrumb, FolderTile } from './FolderTiles';
+import { DROP_OVER, FolderBreadcrumb, FolderTile } from './FolderTiles';
 import { artifactsIn, childrenOf, countIn, folderLabel, pathOf } from './folders';
+import { applyMove, applyOrigin, dragLabel, movesOnto, originOf, placeGroups, type DragItems, type MoveOrigin } from './dragMove';
+import { useGridDrag } from './useGridDrag';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
 import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
@@ -120,7 +124,7 @@ function useLibrary() {
     return oide.on('artifacts.changed', (e) => void (e.change === 'folders' ? loadFolders() : load()));
   }, [load, loadFolders]);
 
-  return { list, loaded, uses, error, reload: load, folders, foldersLoaded, setFolders };
+  return { list, loaded, uses, error, reload: load, folders, foldersLoaded, setFolders, reloadFolders: loadFolders };
 }
 
 function useDetail(id: string | undefined) {
@@ -167,7 +171,7 @@ export default function ArtifactsScreen() {
   const agents = useAgents((s) => s.byId);
   // Artifact agents are not on the Wall: the card says when one works or needs you (ADR 0017, amendment 2026-12-07).
   const marks = useMemo(() => artifactAgentMarks(Object.values(agents)), [agents]);
-  const { list, loaded, uses, error: listError, reload: reloadList, folders: lib, foldersLoaded, setFolders } = useLibrary();
+  const { list, loaded, uses, error: listError, reload: reloadList, folders: lib, foldersLoaded, setFolders, reloadFolders } = useLibrary();
   const [kind, setKind] = useState<KindTab>('all');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<'new' | 'rename' | 'move' | 'delete' | null>(null);
@@ -396,6 +400,40 @@ export default function ArtifactsScreen() {
     }
   };
 
+  /**
+   * A drop (useGridDrag.ts): shown at once, then `artifacts.place` for the artifacts and `artifacts.folderMove` for each
+   * folder. The toast's Undo puts everything back where it was; a refusal says why and reads the folders again.
+   */
+  const moveTo = async (items: DragItems, target: string | undefined) => {
+    const moves = movesOnto(items, target, lib);
+    if (!moves) return;
+    const origin = originOf(moves, lib);
+    const first = moves.artifacts.length ? list?.find((a) => a.id === moves.artifacts[0])?.title : folders.find((f) => f.id === moves.folders[0])?.name;
+    const what = dragLabel(moves.artifacts.length + moves.folders.length, first);
+    const where = target === undefined ? 'Artifacts' : (folders.find((f) => f.id === target)?.name ?? 'the folder');
+    setFolders((f) => applyMove(f, moves, target));
+    try {
+      if (moves.artifacts.length) await oide.invoke('artifacts.place', { ids: moves.artifacts, folderId: target ?? null, via: 'drag' });
+      for (const id of moves.folders) await oide.invoke('artifacts.folderMove', { id, parentId: target ?? null, via: 'drag' });
+    } catch (err) {
+      toast(`Couldn't move ${what} to ${where}: ${ipcErrorMessage(err)}`, 'error');
+      void reloadFolders();
+      return;
+    }
+    toast(`Moved ${what} to ${where}`, 'success', { action: { label: 'Undo', run: () => void undoMove(origin, what) } });
+  };
+  const undoMove = async (origin: MoveOrigin, what: string) => {
+    setFolders((f) => applyOrigin(f, origin));
+    try {
+      for (const g of placeGroups(origin)) await oide.invoke('artifacts.place', g);
+      for (const f of origin.folders) await oide.invoke('artifacts.folderMove', { id: f.id, parentId: f.parentId ?? null });
+    } catch (err) {
+      toast(`Couldn't put ${what} back: ${ipcErrorMessage(err)}`, 'error');
+      void reloadFolders();
+    }
+  };
+  const drag = useGridDrag({ lib, onMove: (items, target) => void moveTo(items, target), onOpen: goToFolder });
+
   const created = (meta: ArtifactMeta) => {
     setDialog(null);
     setKind('all');
@@ -422,6 +460,30 @@ export default function ArtifactsScreen() {
     setDropped(r);
     setDialog('new');
   }, dialog !== null);
+  // The folder shown takes a drop too (a drag that opened it by hovering lands here); not while searching.
+  const here = searching ? null : drag.target('here', folderId);
+  const mainDrop = {
+    onDragEnter: (e: DragEvent<HTMLElement>) => {
+      here?.props.onDragEnter(e);
+      dropProps.onDragEnter(e);
+    },
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      here?.props.onDragOver(e);
+      dropProps.onDragOver(e);
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => {
+      here?.props.onDragLeave(e);
+      dropProps.onDragLeave();
+    },
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      here?.props.onDrop(e);
+      dropProps.onDrop(e);
+    },
+  };
+  const path = pathOf(folders, folderId);
+  /** "Up to <parent>": only while dragging inside a folder. */
+  const parent = folderId && drag.dragging && !searching ? (path.length > 1 ? path[path.length - 2]! : null) : undefined;
+  const up = parent === undefined ? null : drag.target('up', parent?.id);
 
   if (opened && shown && shown.meta.kind === 'board' && shown.meta.version > 0) {
     return (
@@ -477,7 +539,11 @@ export default function ArtifactsScreen() {
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search artifacts" className="w-[180px] bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3" />
           </label>
       </HeaderSlot>
-      <main {...dropProps} className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4')}>
+      <main
+        {...mainDrop}
+        data-drop-over={here?.over ? 'true' : undefined}
+        className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4', here?.over && 'outline-2 outline-accent -outline-offset-4')}
+      >
         {dragging && (
           <div aria-hidden="true" className="absolute inset-4 z-10 rounded-xl bg-ground/80 flex items-center justify-center text-[13px] text-ink pointer-events-none">
             Drop files to make an artifact of them, or screenshots to start a design
@@ -525,7 +591,19 @@ export default function ArtifactsScreen() {
             + New artifact
           </Button>
         </div>
-        {(folderId || searching || folders.length > 0) && <FolderBreadcrumb path={pathOf(folders, folderId)} searching={searching} onGo={goToFolder} />}
+        {(folderId || searching || folders.length > 0) && (
+          <FolderBreadcrumb path={path} searching={searching} onGo={goToFolder} dropFor={(id) => drag.target(`crumb:${id ?? ''}`, id, true)} />
+        )}
+        {up && (
+          <div
+            {...up.props}
+            data-drop="up"
+            className={cn('flex items-center gap-2 h-10 px-3 rounded-xl border border-dashed text-[12.5px] box-border', up.over ? cn(DROP_OVER, 'border-accent text-ink bg-selected') : 'border-line-3 text-ink-2')}
+          >
+            <Icon name="arrow-up" size={14} />
+            Up to {parent ? parent.name : 'Artifacts'}
+          </div>
+        )}
 
         {list === null ? (
           <div className="flex-1 flex items-center justify-center">
@@ -571,6 +649,8 @@ export default function ArtifactsScreen() {
                     onOpen={() => goToFolder(f.id)}
                     onRename={(name) => renameFolder(f.id, name)}
                     onCancelRename={() => setRenamingFolder(null)}
+                    drag={drag.source({ artifacts: [], folders: [f.id] }, f.name)}
+                    drop={drag.target(`folder:${f.id}`, f.id, true)}
                   />
                 ))}
               </div>
@@ -592,6 +672,7 @@ export default function ArtifactsScreen() {
                         select(a.id);
                         openViewer(a.id);
                       }}
+                      {...(searching ? {} : drag.source({ artifacts: [a.id], folders: [] }, a.title))}
                       className={cn('flex flex-col p-0 rounded-xl border bg-card overflow-hidden text-left text-ink', sel ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
                     >
                       <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />

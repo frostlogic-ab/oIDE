@@ -311,8 +311,9 @@ export const SOURCE_CONTROL_EVENTS = {
   }),
   worktree_delete_retried_ok: def({
     from: 'main',
-    question: 'Does the background retry finish removing worktree folders, and after how many tries?',
-    props: z.object({ attempts: CountBucket }),
+    question:
+      'Does the background retry finish removing worktree folders, and after how many tries? Which retry did it: the cleanup queue of folders a program held, or the archived-agent sweep (at start and every 5 minutes)?',
+    props: z.object({ attempts: CountBucket, source: z.enum(['queue', 'sweep']).optional() }),
   }),
   worktree_pool: def({
     from: 'main',

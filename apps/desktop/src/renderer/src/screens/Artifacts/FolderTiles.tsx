@@ -1,14 +1,30 @@
 /**
  * Artifacts grid › folders (ADR 0053, screen-artifacts.md › Folders): the breadcrumb above the grid and the
- * folder tiles before the artifacts, with a tile's inline rename (New folder opens in it).
+ * folder tiles before the artifacts, with a tile's inline rename (New folder opens in it). Tiles drag, and tiles and
+ * breadcrumb segments take drops (useGridDrag.ts).
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ARTIFACT_FOLDER_LIMITS, type ArtifactFolder } from '@oide/protocol';
 import { Icon, cn } from '@oide/ui';
 import { artifactCount } from './folders';
+import type { DragSourceProps, DropTarget } from './useGridDrag';
+
+/** The accent outline of a drop target a drag hovers. */
+export const DROP_OVER = 'outline-2 outline-accent -outline-offset-2';
 
 /** `Artifacts › Clients › Acme`: every segment a button, the current folder last with `aria-current`. */
-export function FolderBreadcrumb({ path, searching, onGo }: { path: ArtifactFolder[]; searching: boolean; onGo: (folderId: string | undefined) => void }) {
+export function FolderBreadcrumb({
+  path,
+  searching,
+  onGo,
+  dropFor,
+}: {
+  path: ArtifactFolder[];
+  searching: boolean;
+  onGo: (folderId: string | undefined) => void;
+  /** A segment as a drop target (every one but the current folder): how things move up. */
+  dropFor?: (folderId: string | undefined) => DropTarget;
+}) {
   if (searching) {
     return (
       <nav aria-label="Folder" className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
@@ -23,6 +39,7 @@ export function FolderBreadcrumb({ path, searching, onGo }: { path: ArtifactFold
       <ol className="m-0 -ml-1.5 p-0 list-none flex items-center gap-1 flex-wrap text-[12.5px]">
         {steps.map((s, i) => {
           const last = i === steps.length - 1;
+          const drop = last ? undefined : dropFor?.(s.id);
           return (
             <li key={s.id ?? 'root'} className="flex items-center gap-1 min-w-0">
               {i > 0 && (
@@ -34,7 +51,8 @@ export function FolderBreadcrumb({ path, searching, onGo }: { path: ArtifactFold
                 type="button"
                 aria-current={last ? 'page' : undefined}
                 onClick={() => !last && onGo(s.id)}
-                className={cn('max-w-[220px] truncate h-6 px-1.5 rounded-md border-0 bg-transparent', last ? 'text-ink font-medium' : 'text-ink-3 hover:text-ink hover:bg-raised')}
+                {...drop?.props}
+                className={cn('max-w-[220px] truncate h-6 px-1.5 rounded-md border-0 bg-transparent', last ? 'text-ink font-medium' : 'text-ink-3 hover:text-ink hover:bg-raised', drop?.over && cn(DROP_OVER, 'text-ink bg-raised'))}
               >
                 {s.name}
               </button>
@@ -57,12 +75,16 @@ interface FolderTileProps {
   /** Save a new name: resolves to why it was refused, or null once saved (or unchanged). */
   onRename: (name: string) => Promise<string | null>;
   onCancelRename: () => void;
+  /** Dragging the tile (a folder moves into another one, or up). */
+  drag?: DragSourceProps;
+  /** The tile as a drop target. */
+  drop?: DropTarget;
 }
 
 const TILE = 'flex items-center gap-3 h-[60px] px-3 rounded-xl border bg-card text-left text-ink box-border';
 
 /** A folder: double-click or Enter opens it; a click selects it. */
-export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename }: FolderTileProps) {
+export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename, drag, drop }: FolderTileProps) {
   const ref = useRef<HTMLButtonElement>(null);
   // Back on the tile once a rename ends, so the keyboard stays where it was.
   const wasRenaming = useRef(renaming);
@@ -105,7 +127,9 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
         e.preventDefault();
         onOpen();
       }}
-      className={cn(TILE, selected ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
+      {...drag}
+      {...drop?.props}
+      className={cn(TILE, selected ? 'border-accent' : 'border-line-2 hover:border-line-hover', drop?.over && DROP_OVER)}
     >
       {label}
     </button>
