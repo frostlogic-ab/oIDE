@@ -207,4 +207,32 @@ describe('ArtifactFoldersRepo (ADR 0053)', () => {
     expect(json).not.toMatch(/folder/i);
     expect(json).not.toContain(a.id);
   });
+  it('ensurePath uses existing folders (without case), makes the missing ones, and names each path', async () => {
+    const { f, store } = setup();
+    const clients = f.create('Clients');
+    expect(f.ensurePath(['clients', ' Acme '])).toMatchObject({ created: 1 });
+    const acme = f.ensurePath(['CLIENTS', 'acme']);
+    expect(acme.created).toBe(0);
+    expect(f.get(acme.id)).toMatchObject({ name: 'Acme', parentId: clients.id });
+    expect(f.pathOf(acme.id)).toEqual(['Clients', 'Acme']);
+    expect(f.pathOf('nope')).toEqual([]);
+    const art = await store.create({ title: 'Spec', kind: 'doc', content: '# Spec' });
+    const top = await store.create({ title: 'Top', kind: 'doc', content: '# Top' });
+    f.place([art.id], acme.id);
+    expect(f.artifactPaths()).toEqual({ [art.id]: ['Clients', 'Acme'] });
+    expect(f.artifactPaths()[top.id]).toBeUndefined();
+  });
+
+  it('ensurePath refuses a bad name, a path past the depth limit and the folder limit, making nothing', () => {
+    const { f } = setup();
+    refused(() => f.ensurePath([]), 'bad_name', 'invalid_input');
+    refused(() => f.ensurePath(['A', '  ']), 'bad_name');
+    refused(() => f.ensurePath(['A', 'x'.repeat(ARTIFACT_FOLDER_LIMITS.name + 1)]), 'bad_name');
+    refused(() => f.ensurePath(Array.from({ length: ARTIFACT_FOLDER_LIMITS.depth + 1 }, (_, i) => `L${i}`)), 'too_deep');
+    expect(f.list().folders).toEqual([]);
+    expect(f.ensurePath(Array.from({ length: ARTIFACT_FOLDER_LIMITS.depth }, (_, i) => `L${i}`)).created).toBe(ARTIFACT_FOLDER_LIMITS.depth);
+    for (let i = f.list().folders.length; i < ARTIFACT_FOLDER_LIMITS.folders - 1; i++) f.create(`F${i}`);
+    refused(() => f.ensurePath(['New', 'Inner']), 'too_many');
+    expect(f.list().folders).toHaveLength(ARTIFACT_FOLDER_LIMITS.folders - 1);
+  });
 });

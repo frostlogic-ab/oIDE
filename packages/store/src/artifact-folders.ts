@@ -155,6 +155,55 @@ export class ArtifactFoldersRepo {
     return r ? String(r.folder_id) : undefined;
   }
 
+  /**
+   * The folder at a path of names from the top (`["Clients", "Acme"]`), made where missing (an agent's
+   * `artifacts_create` with `folder`). Each name follows the store's rules and matches an existing sibling
+   * without case; the limits (depth, count) hold. All or nothing, in one transaction. `created`: folders made.
+   */
+  ensurePath(names: readonly string[]): { id: string; created: number } {
+    if (!names.length) throw new ArtifactFolderError('Give at least one folder name.', 'invalid_input', 'bad_name');
+    if (names.length > ARTIFACT_FOLDER_LIMITS.depth) throw new ArtifactFolderError(`Folders nest at most ${ARTIFACT_FOLDER_LIMITS.depth} deep.`, 'invalid_input', 'too_deep');
+    const clean = names.map(checkName);
+    return this.d.transaction(() => {
+      const rows = this.rows();
+      let parent: string | null = null;
+      let created = 0;
+      for (const name of clean) {
+        const found = [...rows.values()].find((r) => r.parentId === parent && key(r.name) === key(name));
+        if (found) {
+          parent = found.id;
+          continue;
+        }
+        if (rows.size >= ARTIFACT_FOLDER_LIMITS.folders) {
+          throw new ArtifactFolderError(`The library has ${ARTIFACT_FOLDER_LIMITS.folders} folders, the most it can hold.`, 'invalid_input', 'too_many');
+        }
+        const at = this.now();
+        const row: FolderRow = { id: newId(), name, parentId: parent, createdAt: at };
+        this.d.db.prepare('INSERT INTO artifact_folders (id, name, parent_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(row.id, row.name, row.parentId, at, at);
+        rows.set(row.id, row);
+        parent = row.id;
+        created++;
+      }
+      return { id: parent!, created };
+    });
+  }
+
+  /** Names from the top down to `folderId` (`[]` for an unknown folder). */
+  pathOf(folderId: string): string[] {
+    return pathIn(this.rows(), folderId);
+  }
+
+  /** The path of names of every filed artifact's folder (artifacts at the root are left out). */
+  artifactPaths(): Record<string, string[]> {
+    const rows = this.rows();
+    const out: Record<string, string[]> = {};
+    for (const r of this.d.db.prepare('SELECT artifact_id, folder_id FROM artifact_folder_items').all() as Row[]) {
+      const path = pathIn(rows, String(r.folder_id));
+      if (path.length) out[String(r.artifact_id)] = path;
+    }
+    return out;
+  }
+
   private rows(): Map<string, FolderRow> {
     const out = new Map<string, FolderRow>();
     for (const r of this.d.db.prepare('SELECT id, name, parent_id, created_at FROM artifact_folders').all() as Row[]) {
@@ -212,6 +261,13 @@ function ancestorsOf(rows: Map<string, FolderRow>, id: string): string[] {
     cur = rows.get(cur)?.parentId ?? null;
   }
   return out;
+}
+
+/** Names from the top down to `id` (`[]` when unknown). */
+function pathIn(rows: Map<string, FolderRow>, id: string): string[] {
+  const row = rows.get(id);
+  if (!row) return [];
+  return [...ancestorsOf(rows, id).reverse().map((a) => rows.get(a)?.name ?? ''), row.name];
 }
 
 /** Depth of a folder: 1 at the top. */

@@ -6,13 +6,13 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
-import type { AcpMcpServer, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -135,9 +135,37 @@ export function applyTextEdits(path: string, text: string, edits: ReadonlyArray<
   return out;
 }
 const CreateInput = z
-  .object({ title: z.string().min(1), kind: ArtifactKind, content: z.string().optional(), files: FileInputs.optional(), entry: ArtifactPath.optional(), shared: z.boolean().optional() })
+  .object({
+    title: z.string().min(1),
+    kind: ArtifactKind,
+    content: z.string().optional(),
+    files: FileInputs.optional(),
+    entry: ArtifactPath.optional(),
+    shared: z.boolean().optional(),
+    // Checked by parseFolderPath (a reason the agent can act on); bounded here.
+    folder: z.string().max(ARTIFACT_FOLDER_LIMITS.depth * (ARTIFACT_FOLDER_LIMITS.name + 1) + 2).optional(),
+  })
   // A board without content starts from the default backlog (ADR 0022).
   .refine((c) => c.content !== undefined || !!c.files?.length || c.kind === 'board', 'Give content or files');
+/**
+ * An agent's folder path (`artifacts_create` `folder`, ADR 0053 amendment 2026-12-14): names from the top separated
+ * by "/", each trimmed and 1 to `ARTIFACT_FOLDER_LIMITS.name` characters (the store's name rule), at most
+ * `ARTIFACT_FOLDER_LIMITS.depth` deep. A leading or trailing "/" is dropped; "" (or "/") is the root. Refused, with a
+ * reason: an empty name ("a//b"), a backslash, a control character, a name too long, a path too deep.
+ */
+export function parseFolderPath(raw: string): { ok: true; path: string[] } | { ok: false; message: string } {
+  const bad = (why: string) => ({ ok: false as const, message: `${JSON.stringify(raw.slice(0, 200))} is not a folder path: ${why}. Give folder names separated by "/", such as "Clients/Acme", or "" for the root.` });
+  const trimmed = raw.trim().replace(/^\/|\/$/g, '');
+  if (!trimmed.trim()) return { ok: true, path: [] };
+  if (trimmed.includes('\\')) return bad('use "/" between folder names, not "\\"');
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return bad('it holds a control character');
+  const path = trimmed.split('/').map((n) => n.trim());
+  if (path.some((n) => !n)) return bad('a folder name is empty');
+  if (path.some((n) => n.length > ARTIFACT_FOLDER_LIMITS.name)) return bad(`a folder name has at most ${ARTIFACT_FOLDER_LIMITS.name} characters`);
+  if (path.length > ARTIFACT_FOLDER_LIMITS.depth) return bad(`folders nest at most ${ARTIFACT_FOLDER_LIMITS.depth} deep`);
+  return { ok: true, path };
+}
 const BoardReadInput = z.object({ id: z.string().min(1), cardId: z.string().min(1).max(64).optional(), column: z.string().min(1).max(200).optional() });
 const BoardUpdateInput = z.object({ id: z.string().min(1), ops: BoardOps });
 /** `agents_start` (ADR 0027). `custom:` model slots are Settings-only: an agent names a Claude model. */
@@ -282,7 +310,8 @@ const TOOLS = {
   },
   artifacts_list: {
     name: 'artifacts_list',
-    description: 'List oIDE artifacts (designs, docs, whiteboards, kanban boards) available to this project.',
+    description:
+      'List oIDE artifacts (designs, docs, whiteboards, kanban boards) available to this project. Each has `folder`, the path of the folder the person filed it in ("Clients/Acme"; empty: the root).',
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['design', 'doc', 'whiteboard', 'board'] }, query: { type: 'string' } } },
     annotations: { readOnlyHint: true },
   },
@@ -327,7 +356,8 @@ const TOOLS = {
   artifacts_create: {
     name: 'artifacts_create',
     description:
-      'Create a new oIDE artifact. kind: design (HTML, or React component source with export default), doc (Markdown), whiteboard (Excalidraw JSON) or board (a kanban board: leave content out to start from the default backlog columns and properties, then add cards and change columns with board_update). Give `content` for one file, or `files` (and `entry`, the file it opens on) for several. shared=true stores it in the repo.',
+      'Create a new oIDE artifact. kind: design (HTML, or React component source with export default), doc (Markdown), whiteboard (Excalidraw JSON) or board (a kanban board: leave content out to start from the default backlog columns and properties, then add cards and change columns with board_update). Give `content` for one file, or `files` (and `entry`, the file it opens on) for several. shared=true stores it in the repo. ' +
+      '`folder` files it in a folder path such as "Clients/Acme" (missing folders are made; "" is the root); without it, it goes where the artifact you work on is filed, else the root. You cannot move or delete folders.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -337,6 +367,7 @@ const TOOLS = {
         files: { type: 'array', items: FILE_SCHEMA },
         entry: { type: 'string' },
         shared: { type: 'boolean' },
+        folder: { type: 'string', description: 'Folder path from the top, names separated by "/" (e.g. "Clients/Acme"); "" for the root.' },
       },
       required: ['title', 'kind'],
     },
@@ -1132,6 +1163,7 @@ export class OideMcpServer {
               kind: a.kind,
               version: a.version,
               location: a.location,
+              folder: (a.folder ?? []).join('/'),
               ...(a.importedFrom ? { importedFrom: a.importedFrom } : {}),
               ...(a.brokenImport ? { brokenImport: true } : {}),
             })),
@@ -1216,10 +1248,20 @@ export class OideMcpServer {
         const r = CreateInput.safeParse(args);
         if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
         const { title, kind, content, files, entry, shared } = r.data;
-        const meta = await backend.create(ctx, { title, kind, ...(content !== undefined ? { content } : {}), ...(files?.length ? { files } : {}), ...(entry ? { entry } : {}), location: shared ? 'repo' : 'app-data' });
+        // A named folder (made where missing by main), else the folder of the artifact the agent works on, else the root.
+        let folder: AgentArtifactFolder | undefined;
+        if (r.data.folder !== undefined) {
+          const p = parseFolderPath(r.data.folder);
+          if (!p.ok) return text(p.message, true);
+          folder = { path: p.path };
+        } else {
+          const parent = backend.parentArtifactOf?.(ctx);
+          if (parent) folder = { sameAs: parent };
+        }
+        const meta = await backend.create(ctx, { title, kind, ...(content !== undefined ? { content } : {}), ...(files?.length ? { files } : {}), ...(entry ? { entry } : {}), location: shared ? 'repo' : 'app-data', ...(folder ? { folder } : {}) });
         this.logUse(agent, meta.id, 'create');
         this.saw(agent, meta.id, meta.version);
-        return text(JSON.stringify({ ok: true, id: meta.id, version: meta.version, entry: meta.entry }));
+        return text(JSON.stringify({ ok: true, id: meta.id, version: meta.version, entry: meta.entry, folder: (meta.folder ?? []).join('/') }));
       }
     }
   }
