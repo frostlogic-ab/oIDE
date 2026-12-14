@@ -545,6 +545,40 @@ describe('FocusScreen', () => {
     await waitFor(() => expect(calls('agents.stopSubagent')).toEqual([{ agentId: 'a-bridge', subagentId: 'sa-parser' }]));
   });
 
+  it("a subagent row in the agent list has a right-click menu: Stop subagent only while it works, and the header's button follows", async () => {
+    render(<FocusScreen />);
+    const tree = screen.getByRole('group', { name: 'Lead agent and its subagents' });
+    const row = (name: string) => within(tree).getByRole('button', { name: new RegExp(`^${name}`) });
+    const items = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((b) => b.textContent);
+    // A finished subagent has nothing to stop.
+    act(() =>
+      useAgents.setState((s) => {
+        const a = s.byId['a-bridge']!;
+        return { byId: { ...s.byId, [a.id]: { ...a, subagents: a.subagents.map((x) => (x.id === 'sa-deps' ? { ...x, status: 'done' as const } : x)) } } };
+      }),
+    );
+    fireEvent.contextMenu(row('Dependency setup'));
+    expect(screen.getByRole('menu').getAttribute('aria-label')).toBe('Actions for subagent Dependency setup');
+    expect(items()).toEqual(['Open subagent', 'Copy name']);
+    fireEvent.keyDown(within(screen.getByRole('menu')).getAllByRole('menuitem')[0]!, { key: 'Escape' });
+
+    fireEvent.contextMenu(row('Parser tests'));
+    expect(items()).toEqual(['Open subagent', 'Stop subagent', 'Copy name']);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Stop subagent' }));
+    });
+    await waitFor(() => expect(calls('agents.stopSubagent')).toEqual([{ agentId: 'a-bridge', subagentId: 'sa-parser' }]));
+
+    fireEvent.contextMenu(row('Parser tests'));
+    const stopping = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Stopping at next tool call…' }) as HTMLButtonElement;
+    expect(stopping.disabled || stopping.getAttribute('aria-disabled') === 'true').toBe(true);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Open subagent' }));
+    });
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-bridge', subagentId: 'sa-parser' } });
+    expect((await screen.findByRole('button', { name: 'Stopping at next tool call…' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('falls back to the lead view when the subagent id is unknown', async () => {
     act(() => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-bridge', subagentId: 'no-such-subagent' } }, back: [], forward: [] }));
     render(<FocusScreen />);

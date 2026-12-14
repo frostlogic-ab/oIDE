@@ -36,7 +36,7 @@ vi.mock('../../components/SketchDialog', () => ({
 }));
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
-  if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume' || command === 'agents.stop') return { ok: true };
+  if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume' || command === 'agents.stop' || command === 'agents.stopSubagent') return { ok: true };
   if (command === 'agents.archive') {
     const { agentId } = _input as { agentId: string };
     return { ...useAgents.getState().byId[agentId]!, archived: { at: Date.now(), reason: 'archived-by-user', worktreeRemoved: false } };
@@ -1171,5 +1171,68 @@ describe('Wall tile: right-click menu', () => {
     await pick('Copy branch name');
     expect(writeText).toHaveBeenCalledWith('oide/shell-layout');
     expect(useUi.getState().toasts.at(-1)?.message).toBe('Branch name copied');
+  });
+});
+
+describe('Wall subagent chip: right-click menu', () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  beforeEach(() => {
+    writeText.mockClear();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    useUi.setState({ toasts: [] });
+  });
+  const chip = (name: string) => within(tile('a-shell')).getByRole('button', { name: new RegExp(`^Subagent ${name} · `) });
+  const items = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((b) => b.textContent);
+  const pick = async (label: string) => {
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: label }));
+    });
+  };
+
+  it("a running subagent's chip offers Open and Stop subagent; only its menu opens, not the tile's", () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(chip('Grid tests'));
+    expect(screen.getAllByRole('menu')).toHaveLength(1);
+    expect(screen.getByRole('menu').getAttribute('aria-label')).toBe('Actions for subagent Grid tests');
+    expect(items()).toEqual(['Open subagent', 'Stop subagent', 'Copy name']);
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Stop subagent' }).getAttribute('title')).toMatch(/next tool call/);
+    expect(screen.queryByRole('menu', { name: 'Actions for Build the window shell layout' })).toBeNull();
+  });
+
+  it('a finished subagent shows no Stop item', () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(chip('Explore layout'));
+    expect(items()).toEqual(['Open subagent', 'Copy name']);
+  });
+
+  it('opens from the keyboard on the chip, without the tile menu', () => {
+    render(<WallScreen />);
+    chip('Grid tests').focus();
+    fireEvent.keyDown(chip('Grid tests'), { key: 'F10', shiftKey: true });
+    expect(screen.getAllByRole('menu').map((m) => m.getAttribute('aria-label'))).toEqual(['Actions for subagent Grid tests']);
+  });
+
+  it('Stop subagent sends agents.stopSubagent with the agent and subagent ids, and says when it takes effect', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(chip('Grid tests'));
+    await pick('Stop subagent');
+    expect(invoke).toHaveBeenCalledWith('agents.stopSubagent', { agentId: 'a-shell', subagentId: 'sa-grid' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    await waitFor(() => expect(useUi.getState().toasts.at(-1)?.message).toBe('Grid tests stops at its next tool call and reports back to the lead agent.'));
+  });
+
+  it('Open subagent opens it in Focus', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(chip('Grid tests'));
+    await pick('Open subagent');
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-shell', subagentId: 'sa-grid' } });
+  });
+
+  it('Copy name copies its name', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(chip('Explore layout'));
+    await pick('Copy name');
+    expect(writeText).toHaveBeenCalledWith('Explore layout');
+    expect(useUi.getState().toasts.at(-1)?.message).toBe('Subagent name copied');
   });
 });

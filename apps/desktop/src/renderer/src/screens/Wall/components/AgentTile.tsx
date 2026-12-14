@@ -1,6 +1,6 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { AGENT_PROVIDER_LABELS, baseConflictHeldLine, needsPersonPathsText, providerOf, type AgentSummary } from '@oide/protocol';
-import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip, useContextMenu } from '@oide/ui';
+import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip, useContextMenu, type UseContextMenu } from '@oide/ui';
 import { isGateFailed, needsAPerson, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
@@ -14,6 +14,7 @@ import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerT
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
+import { subagentMenuItems, subagentMenuLabel } from '../../../lib/subagentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { useArchiveAgent } from './VideoTakes';
 
@@ -25,7 +26,8 @@ const INTERACTIVE = 'button, a, input, textarea, select, label, summary, [role="
  * One agent on the Wall (Main.dc.html "Tile 1…6"). Subscribes to its own agent only, so an event
  * on one agent re-renders one tile. Click (outside its controls) or Enter opens Focus. A right-click on the
  * tile, or the Menu key / Shift+F10 on the focused tile, opens the agent's menu (`agentMenuItems`); a
- * right-click on one of its controls keeps the default behaviour.
+ * right-click on one of its controls keeps the default behaviour. A right-click on a subagent chip opens that
+ * subagent's menu (`subagentMenuItems`) instead.
  */
 export const AgentTile = memo(function AgentTile({ agentId, projectName }: { agentId: string; projectName: string }) {
   const agent = useAgent(agentId);
@@ -75,6 +77,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const open = () => navigate('focus', { agentId: agent.id });
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('wall_tile', via) });
   const menuBinding = menu.bind();
+  // One menu for every subagent chip; its target is the subagent's id.
+  const subMenu = useContextMenu<string>({ onOpen: (via) => trackContextMenuOpened('subagent', via) });
+  const subMenuFor = subMenu.target ? agent.subagents.find((s) => s.id === subMenu.target) : undefined;
   // Archive from the menu asks first for a video export session, like the footer's Archive button.
   const { archive, dialog: archiveDialog } = useArchiveAgent(agent);
   const onContextMenu = (e: MouseEvent<HTMLElement>) => {
@@ -269,11 +274,14 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {STARTED_BY_AUTOPILOT_TIP.body}
         </OnceTip>
         <TileBody agent={agent} />
-        <SubagentChips agent={agent} now={now} />
+        <SubagentChips agent={agent} now={now} menu={subMenu} />
         <TileFooter agent={agent} projectName={projectName} focused={focused} />
       </Card>
       {/* Outside the tile: a pick, a click or a key in the menu or the dialog must not reach the tile's own handlers. */}
       {menu.open && menu.menu(agentMenuItems(agent, { surface: 'wall_tile', archive: () => void archive() }), agentMenuLabel(agent))}
+      {subMenu.open &&
+        subMenuFor &&
+        subMenu.menu(subagentMenuItems(agent.id, subMenuFor, { open: () => navigate('focus', { agentId: agent.id, subagentId: subMenuFor.id }) }), subagentMenuLabel(subMenuFor))}
       {archiveDialog}
     </>
   );
@@ -315,7 +323,7 @@ export function verdictLabel(v: NonNullable<AgentSummary['reviewVerdict']>): str
   return v.result === 'pass' ? 'Review: pass' : `Review: fail${n > 0 ? ` · ${n} ${n === 1 ? 'finding' : 'findings'}` : ''}`;
 }
 
-function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {
+function SubagentChips({ agent, now, menu }: { agent: AgentSummary; now: number; menu: UseContextMenu<string> }) {
   const chipsRef = useRef<HTMLDivElement>(null);
   if (!agent.subagents.length) return <div className="px-3 pt-2 text-[11px] text-ink-3">No subagents</div>;
   const summary = subagentSummary(agent.subagents);
@@ -327,21 +335,35 @@ function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {
         <div ref={chipsRef} role="group" aria-label={`Subagents: ${summary}`} className="flex items-center gap-[5px] flex-wrap p-[3px]">
           <Icon name="subagents" size={13} className="text-ink-3" />
           <span className="text-[11px] text-ink-3 mr-0.5">{summary}</span>
-          {agent.subagents.map((s) => (
-            <ModelLetterChip
-              key={s.id}
-              name={s.name}
-              model={s.model}
-              status={s.status}
-              detailText={subagentDetail(s, agent.pendingPermission, now)}
-              onClick={() => navigate('focus', { agentId: agent.id, subagentId: s.id })}
-            />
-          ))}
+          {agent.subagents.map((s) => {
+            const bind = menu.bind(s.id);
+            return (
+              <ModelLetterChip
+                key={s.id}
+                name={s.name}
+                model={s.model}
+                status={s.status}
+                detailText={subagentDetail(s, agent.pendingPermission, now)}
+                aria-haspopup="menu"
+                className={cn(menu.open && menu.target === s.id && 'border-accent! text-ink!')}
+                onClick={() => navigate('focus', { agentId: agent.id, subagentId: s.id })}
+                // The chip's own menu only: the tile's agent menu must not open too.
+                onContextMenu={(e) => {
+                  e.stopPropagation();
+                  bind.onContextMenu(e);
+                }}
+                onKeyDown={(e) => {
+                  bind.onKeyDown(e);
+                  if (e.defaultPrevented) e.stopPropagation();
+                }}
+              />
+            );
+          })}
         </div>
       </div>
       <OnceTip id="wall.subagents" anchorRef={chipsRef} placement="bottom" title="Its helpers">
         The agent handed parts of its work to subagents. Each chip is one; its letter is the model it runs (O Opus, S
-        Sonnet, H Haiku) and its dot shows how it is doing. Click one to follow it in its own view.
+        Sonnet, H Haiku) and its dot shows how it is doing. Click one to follow it in its own view; right-click it to stop it.
       </OnceTip>
     </>
   );
