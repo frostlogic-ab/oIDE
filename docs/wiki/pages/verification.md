@@ -411,6 +411,20 @@ security; missing tests; changes outside the task; weakened tests, checks or lin
 remarks. Each block from an agent, a card or the repo is a `<data label="…">` block (closing tags
 neutralised, 20 000 characters at most) and the message says it is data.
 
+**Follow-up review after a send-back** (ADR 0034, amendment 2026-12-14). Every verdict records the commit it judged
+(`ReviewVerdict.commit`: the branch tip the reviewer's worktree was made from). When the gate starts a review after it
+sent a failed review back (`ReviewerService.start(id, 'gate', { followUp: true })`), the builder's last verdict came
+from the gate and failed, and that commit is still an ancestor of the branch (`diffSince` in `@oide/git`), the first
+message adds, before the rubric: a `<data>` block "The earlier review" (its summary, its findings: the review comments
+with `author: 'reviewer'` it placed and its "Findings not on a changed file", each with severity, file and line; its
+unmet criteria with their notes), a `<data>` block with the diff from that commit to the branch now (over 60 000
+characters, `FOLLOW_UP_DIFF_MAX_CHARS`, it is left out and the message says so), and the brief `FOLLOW_UP_BRIEF`: first
+check that each earlier finding is resolved, then read what changed since for new problems. Step 1 says the same, with
+`review_diff` (still the whole change) for more. The rubric and one answer per criterion still apply, and
+`normalizeVerdict` is unchanged. The verdict records `followUp: { of, findings }`. A first review, Request a review, a
+resolution review and an earlier commit git cannot find on the branch (rewritten history) get the full message, word for
+word.
+
 ### The reviewer's tools
 
 `buildLaunch` with `reviewOf` set: `reviewerContract` as the whole system prompt, `--tools
@@ -589,7 +603,7 @@ verdict records `criteriaChanged` (the card changed since the builder received i
   Send feedback prefixes them "Reviewer (<severity>): ".
 - Stored on the builder as `AgentSummary.reviewVerdict` (`ReviewVerdict`: result, summary, findings,
   `severities`, `reviewerId`, `provider` (the reviewer's CLI), `builderProvider`, `fallbackReason?`,
-  `fingerprint`, `trigger`, `at`, and with criteria
+  `fingerprint`, `commit` (the commit it judged), `trigger`, `at`, `followUp?` (a [follow-up review](#starting-a-review)), and with criteria
   `criteria[{text, met, note?}]`, `criteriaChanged`, `criteriaSent`) through
   `Supervisor.setReviewVerdict`. `fingerprint` is `GitService.workFingerprint` (branch tip plus a hash of
   uncommitted changes); `review.reviewerState.changedSinceReview` compares it with now, for "Changed
@@ -629,7 +643,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 - Review ([screen-review](screen-review.md#request-a-review)): Request a review (disabled with the
   reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, findings by
   severity, "Reviewed by Antigravity" or why the same CLI reviewed, "3 of 4 criteria met" with each note,
-  summary), "Changed since this review", and under it the design check ("Design: does not match" with each
+  summary), "Follow-up review: 3 earlier findings checked" on a follow-up review, "Changed since this review", and under it the design check ("Design: does not match" with each
   difference, [above](#the-design-check)).
 - Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer · Antigravity" (or "· Claude Code")
   badge naming the builder on the reviewer's tile; "Review: pass", "Review: fail · N findings" or "Review: fail · 1 of 4 criteria
@@ -639,7 +653,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution, parallel }`
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution | follow_up, parallel }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 `reviewer_design_verdict { result: matches | minor | mismatch | not_checked }` when the card links a design
 ([the design check](#the-design-check)); never the design, a screenshot or a finding.
@@ -698,7 +712,9 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 4. **Verdict fail** → the findings go to the agent as review feedback by the same code as Review ›
    Send feedback (`sendReviewFeedback`; the comments are marked sent). Only the reviewer's comments
    go: comments a person is still drafting in Review stay unsent and theirs. A note quotes the
-   reviewer's summary as data. State `fixing` (`fixing: review`), round + 1. A reviewer that ends
+   reviewer's summary as data. State `fixing` (`fixing: review`), round + 1. The next review of this gate is a
+   [follow-up review](#starting-a-review): it is shown the earlier findings and the diff since the commit they were
+   given on, and checks each finding first. A reviewer that ends
    with no verdict, or errors, fails the gate with that reason.
 5. **Verdict pass, or reviewer off** → `verified`, with the worktree fingerprint, unless the submission
    touches [paths that always need a person](human-paths.md) (`HumanPathsService.verdictFor`, a check

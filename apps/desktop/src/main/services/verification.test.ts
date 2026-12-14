@@ -819,6 +819,9 @@ describe('VerificationService: the reviewer step', () => {
     h.work();
     await h.submit();
     expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    // The first review is a full one; the one after the send-back starts from its findings (ADR 0034 amendment 2026-12-14).
+    expect(h.reviewer.start.mock.calls[0]).toEqual(['a1', 'gate']);
+    expect(h.reviewer.start.mock.calls[1]).toEqual(['a1', 'gate', { followUp: true }]);
     expect(h.ver()).toMatchObject({ state: 'reviewing', round: 1, reviewer: 'running' });
     h.endReview('pass', verdict('pass'));
     await flush();
