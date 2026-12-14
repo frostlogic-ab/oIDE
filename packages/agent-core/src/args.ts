@@ -594,7 +594,7 @@ export function gateChecksContract(checks: readonly GateCheck[] | undefined): st
   const { quick, rest } = splitGateChecks(checks);
   if (!quick.length) {
     return [
-      `- After you submit, oIDE runs these checks on your work and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n${gateChecksList(checks)}\n  Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed, a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. A check the task or the project asks for that is not in this list is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`,
+      `- After you submit, oIDE runs these checks on your work and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n${gateChecksList(checks)}\n  Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed (pass its path, e.g. \`e2e/login.spec.ts\`, not a bare name like \`login\`: test runners match a name against each file's full path, and this worktree's folder is named after your task, so a bare name can match every test file and run the whole suite), a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. A check the task or the project asks for that is not in this list is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`,
     ];
   }
   const tail = `A check the task or the project asks for that is not in these lists is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`;
@@ -602,7 +602,7 @@ export function gateChecksContract(checks: readonly GateCheck[] | undefined): st
   if (!rest.length) return [`${quickLine}\n  Do not run the whole test suite. ${tail}`];
   return [
     quickLine,
-    `- After you submit, oIDE also runs these checks on your work and sends back any failure with its output:\n${gateChecksList(rest)}\n  Leave these to oIDE: do not run them yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed, a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. ${tail}`,
+    `- After you submit, oIDE also runs these checks on your work and sends back any failure with its output:\n${gateChecksList(rest)}\n  Leave these to oIDE: do not run them yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed (pass its path, e.g. \`e2e/login.spec.ts\`, not a bare name like \`login\`: test runners match a name against each file's full path, and this worktree's folder is named after your task, so a bare name can match every test file and run the whole suite), a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. ${tail}`,
   ];
 }
 
