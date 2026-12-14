@@ -12,7 +12,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 ## Layout (as designed)
 
 - **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Whiteboards (28px pills,
-  `role="tab"`, arrow keys), Project select, and one accent **+ New artifact** (the design's
+  `role="tab"`, arrow keys, each with its count of matches here: "Designs 4"), Project select, Sort select (see
+  [Sort and the last folder](#sort-and-the-last-folder)), and one accent **+ New artifact** (the design's
   "Import from claude.ai" button is gone: importing is a secondary path inside New artifact), with
   **New folder** (folder-plus icon) just before it (see [Folders](#folders)).
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
@@ -1357,8 +1358,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 [ADR 0053](../../adr/0053-artifact-folders.md). Folders are the person's own organisation of the library, kept in
 oIDE's database only: never in `artifact.json`, never under `.oide/artifacts/` (a repo artifact travels by git, its
-folder does not; the same reasoning as comment pins). The grid browses them (below) and right-click menus manage
-them ([Context menus](#context-menus)); drag and drop comes in a later change on top of this contract.
+folder does not; the same reasoning as comment pins). The grid browses them, files things by drag and drop and
+manages them from right-click menus (below).
 
 - **Layout** (`FolderTiles.tsx`, pure model in `folders.ts`):
   - **Breadcrumb** above the grid (`<nav aria-label="Folder">`): `Artifacts › Clients › Acme`, every segment a real
@@ -1390,6 +1391,42 @@ them ([Context menus](#context-menus)); drag and drop comes in a later change on
   A folder that no longer exists (Back to one deleted since) is replaced by the root, without an error.
 - **Loading**: `useLibrary` reads `artifacts.folders` with the list and again on `artifacts.changed` (only the folders
   on `change: 'folders'`). A failed read keeps the last folders; the grid still lists every artifact.
+
+### Drag and drop
+
+Filing by dragging (`useGridDrag.ts`, pure rules in `dragMove.ts`):
+
+- **Sources**: artifact cards (not while searching) and folder tiles are `draggable`. A drag carries the custom type
+  `application/x-oide-artifacts` with `{ artifacts: id[], folders: id[] }`, `effectAllowed: move`, and a drag image: a
+  small card chip (card `#15181D`, accent border, radius 8) with the title, or "N items".
+- **Targets**: a folder tile; every breadcrumb segment but the current folder (how things move up to a parent or to
+  `Artifacts`, the root); an **Up to <parent>** zone (dashed, arrow-up icon) shown above the grid only while dragging
+  inside a folder; and the grid of the folder shown, so a drag that opened a folder by hovering can land in it (not
+  while searching).
+- **Highlight**: a target a drag hovers and accepts shows a 2px accent outline (`data-drop-over`). **Refused** drops never
+  highlight and set `dropEffect: none` (the `not-allowed` cursor): a folder onto itself or one of its descendants
+  (`isDescendant`), or anything onto the folder it is already in (`movesOnto`; of several things, only those not
+  already there move). A target never lets an internal drag through to the grid behind it.
+- **Auto-open**: hovering a folder tile or a breadcrumb segment that would take the drop for 700 ms (`AUTO_OPEN_MS`)
+  opens it (a `navigate`), so a drag reaches a nested folder. The drag survives its card leaving the page (the
+  `dragend` listener is on the node itself).
+- **On drop**: shown at once (`applyMove`), then `artifacts.place { ids, folderId | null, via: 'drag' }` for the
+  artifacts and `artifacts.folderMove { id, parentId | null, via: 'drag' }` for each folder. A success toast says
+  "Moved <title> to <folder>" (the root is "Artifacts") with **Undo**, which puts everything back where it was
+  (`originOf` / `applyOrigin`; one `place` per former folder, a `folderMove` per folder, no `via`). A refusal is an
+  error toast ("Couldn't move … to …: <reason>") and the folders are read again.
+- **Files from the computer stay separate**: `useFileDrop` (`drop.ts`, `isFileDrag`) ignores any drag carrying the
+  internal type, even one that also lists `Files`, so "Drop files to make an artifact…" never shows for an internal
+  drag; a drop of files still opens New artifact › Files.
+- **Telemetry**: `artifacts_filed { via: drag }` (existing) and `artifact_folder_moved { via, to }` for a folder
+  move carrying `via` ([telemetry.md](telemetry.md)); Undo sends neither.
+- **Tests**: `dragMove.test.ts` (payload, refusals, apply and undo), `drop.test.ts` (an internal drag is ignored, files
+  still show the overlay), `Artifacts.test.tsx` › "drag and drop" (a card onto a tile calls `artifacts.place` with the
+  drag image and outline, a breadcrumb segment moves it up and the root's takes it out, Up to <parent>, a folder onto a
+  folder calls `artifacts.folderMove`, Undo for both, a folder onto itself or its descendant and anything onto its own
+  folder refused with no call, no file-drop overlay for an internal drag, auto-open after a hover, a refusal's error
+  toast) and `e2e/artifact-folders.spec.ts` (two folders made with New folder, an artifact dragged into one, that
+  folder into the other, the artifact back to the root by the breadcrumb, all of it after a restart).
 
 ### Context menus
 
@@ -1463,6 +1500,27 @@ the Menu key and Shift+F10, and gives focus back to its card or tile on Esc.
 - **Agents** (ADR 0053 amendment 2026-12-14): `artifacts_list` shows each artifact's folder path and `artifacts_create`
   takes `folder` (made where missing with `ArtifactFoldersRepo.ensurePath`); agents never move, rename or delete
   folders. See [mcp-server.md](mcp-server.md) and [artifacts.md › MCP tools and agents](artifacts.md#mcp-tools-and-agents).
+
+### Sort and the last folder
+
+- **Sort** (`<select>` labelled "Sort", right of Project): Last edited (default, newest first), Name (A to Z, without
+  case, "Sprint 2" before "Sprint 10"), Kind (the tabs' order, then by name), Created (newest first). Ties go by id, so
+  the order never depends on how main listed them. `sortArtifacts` in `model.ts`. It orders the current folder's cards
+  and search results alike; folder tiles always come first, by name (`childrenOf`).
+- **Kind tab counts**: each tab shows how many artifacts it would show here: the project and search applied, in the
+  current folder (every folder while searching). `kindCounts` in `model.ts`. Folder tiles' counts follow the filters
+  as before.
+- **Remembered view** (`viewStore.ts`, localStorage `oide.artifacts.view`, like `previewSizeStore.ts`): `{ sort,
+  folderId }`. The folder is written once folders have loaded, whenever the folder shown changes. Coming back from the
+  rail or Ctrl+K (an Artifacts route naming no folder and no artifact, and not a Back or Forward step) replaces the
+  route with the remembered folder; one deleted since falls back to the root (the gone-folder rule above). A route
+  naming an artifact opens that artifact's folder instead, and that becomes the remembered one. Back to a root step
+  stays at the root.
+- **Telemetry**: none. The order is a view preference on this computer; no product question needs it yet.
+- **Tests**: `model.test.ts` › "sortArtifacts" (each order, tie by id, input order and the input left unchanged) and
+  "counts each kind tab"; `Artifacts.test.tsx` › "Sort and the folder shown last" (sorting with folders first and in
+  search results, remount from the rail and after a restart restoring folder and sort, Back to the root staying
+  there, a deleted remembered folder, a route naming an artifact, tab counts in a folder).
 
 ## Data flow
 
@@ -1671,8 +1729,10 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 ## Tests
 
 Folders: `folders.test.ts`, `Artifacts.test.tsx` › "Folders" and `stores/router.test.ts` › "folders" (what
-each covers: [Folders](#folders) › Tests). Right-click menus: `Artifacts.test.tsx` › "Folders" › "Right-click menus"
-and `Dialogs.test.tsx` › "MoveToFolderDialog" (what each covers: [Context menus](#context-menus) › Tests).
+each covers: [Folders](#folders) › Tests). Drag and drop: `dragMove.test.ts`, `drop.test.ts`, `Artifacts.test.tsx` ›
+"drag and drop" and `e2e/artifact-folders.spec.ts` (what each covers: [Drag and drop](#drag-and-drop) › Tests).
+Right-click menus: `Artifacts.test.tsx` › "Folders" › "Right-click menus" and `Dialogs.test.tsx` ›
+"MoveToFolderDialog" (what each covers: [Context menus](#context-menus) › Tests).
 
 Move: `Dialogs.test.tsx` › "MoveArtifactDialog" (both directions' text and command, the project picker
 before Move is enabled, a refusal inline with the dialog kept open) and `Artifacts.test.tsx` › "Move to

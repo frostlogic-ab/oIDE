@@ -50,6 +50,20 @@ describe('agents', () => {
     expect(JSON.stringify(events)).not.toMatch(/flash-low/);
   });
 
+  it('background_command_stopped: the CLI, the outcome and a run-time bucket, never the command or its id', () => {
+    const { o, events } = make();
+    o.command('agents.stopBackgroundCommand', { agentId: 'a1', commandId: 'bpg1ken5h' }, { ok: true, outcome: 'stopped', cli: 'claude', ranForMs: 4 * 60_000 });
+    o.command('agents.stopBackgroundCommand', { agentId: 'a1', commandId: '29384' }, { ok: true, outcome: 'failed', cli: 'codex', ranForMs: 800, message: 'node secret-watch.js still running' });
+    o.command('agents.stopBackgroundCommand', { agentId: 'a1', commandId: 'call_1' }, { ok: true, outcome: 'already_ended', cli: 'antigravity', ranForMs: 0 });
+    expect(events.map((e) => e.name)).toEqual(['background_command_stopped', 'background_command_stopped', 'background_command_stopped']);
+    expect(events.map((e) => e.props)).toEqual([
+      { cli: 'claude', outcome: 'stopped', ran_for: expect.any(String) },
+      { cli: 'codex', outcome: 'failed', ran_for: expect.any(String) },
+      { cli: 'antigravity', outcome: 'already_ended', ran_for: expect.any(String) },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/bpg1ken5h|29384|call_1|secret|node/);
+  });
+
   it('slash commands: built-in names only', () => {
     const { o, events } = make();
     o.command(
@@ -143,6 +157,7 @@ describe('agents', () => {
     );
     o.command('agents.unarchive', { agentId: 'a1' }, summary({}));
     o.command('agents.unarchive', { agentId: 'a2' }, summary({ artifactId: 'art-1' }));
+    o.command('agents.unarchive', { agentId: 'a3' }, summary({ worktreeRecreated: { at: 1, branch: 'oide/secret-branch' } }));
     o.emitted(
       'agents.archived',
       summary({ archived: { at: 3, reason: 'archived-by-user', worktreeRemoved: false } }),
@@ -151,12 +166,13 @@ describe('agents', () => {
     o.command('agents.deletePermanently', { agentId: 'a1' }, { deleted: true });
     expect(events).toEqual([
       { name: 'agent_archived', props: { reason: 'completed' } },
-      { name: 'agent_unarchived', props: { artifact: false } },
-      { name: 'agent_unarchived', props: { artifact: true } },
+      { name: 'agent_unarchived', props: { artifact: false, worktree_recreated: false } },
+      { name: 'agent_unarchived', props: { artifact: true, worktree_recreated: false } },
+      { name: 'agent_unarchived', props: { artifact: false, worktree_recreated: true } },
       { name: 'agent_archived', props: { reason: 'archived-by-user' } },
       { name: 'agent_deleted', props: {} },
     ]);
-    expect(JSON.stringify(events)).not.toMatch(/ACME|Secret/);
+    expect(JSON.stringify(events)).not.toMatch(/ACME|Secret|secret-branch/);
   });
 
   it('agent_mode_changed: from and to modes only, right even when the summary changed before setMode returned', () => {

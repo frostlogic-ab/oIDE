@@ -66,6 +66,44 @@ export const AGENT_LOCAL_PATHS = ['.claude', '.codex', '.gemini', '.agents', '.o
 /** A recycled worktree that is not as `recycle` left it: a person or a program checked a branch out in it. */
 export class WorktreeInUseError extends Error {}
 
+/** `restore`: the branch is gone (merged and deleted, discarded), so there is nothing to put a worktree on. */
+export class BranchGoneError extends Error {}
+
+/**
+ * `restore` with `onlyPath`: the old folder is taken. `leftover`: only a folder git knows nothing of is there and nobody
+ * claims it (files a cleanup could not delete, such as a held `node_modules`); `taken`: a worktree git lists, or
+ * `avoid` claims it (another agent's, the pool's), or there is no old path.
+ */
+export class WorktreePathTakenError extends Error {
+  readonly reason: 'leftover' | 'taken';
+  constructor(message: string, reason: 'leftover' | 'taken') {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+export interface RestoreWorktreeOptions {
+  projectPath: string;
+  projectId: string;
+  /** The kept agent branch (`oide/<slug>`) to check out again. */
+  branch: string;
+  location?: 'app-data' | 'sibling';
+  /** Where it was before (the agent's old worktree): used again when nothing is there and `avoid` does not claim it. */
+  path?: string;
+  /** Paths that are someone else's even when no folder is there now (another agent's recorded worktree, the pool's). */
+  avoid?: (path: string) => boolean;
+  /**
+   * Only `path`, never a fresh name: `WorktreePathTakenError` when it is taken. Unarchive asks this, because an agent
+   * CLI keeps its sessions per folder (Claude Code: per working directory), so `--resume` finds one only there.
+   */
+  onlyPath?: boolean;
+}
+
+export interface RestoredWorktree {
+  path: string;
+  branch: string;
+}
+
 export interface CreatedWorktree {
   path: string;
   /** `oide/<slug>` */
@@ -327,6 +365,51 @@ export class WorktreeManager {
       // Last, so a failure before it leaves no branch behind.
       await wt.run(['switch', '--quiet', '-c', branch, baseRef], { timeoutMs: 10 * 60_000 });
       return { path: entry.path, branch, slug, baseRef, baseSha };
+    });
+  }
+
+  /**
+   * A worktree again for an archived agent whose folder was deleted while its branch was kept (Unarchive): `git
+   * worktree add <path> <branch>`, at the branch's tip. The old `path` when nothing is there, else the project's
+   * worktree folder with the branch's slug and the same unique-name rules as `create` (`-2`, `-3`, …); never a folder
+   * that exists, one git still lists, or one `avoid` claims (with `onlyPath`, `WorktreePathTakenError` instead of a fresh
+   * name). Throws `BranchGoneError` when the branch no longer exists,
+   * and an Error when it is not an agent branch or is checked out in another worktree (git refuses that too).
+   */
+  restore(opts: RestoreWorktreeOptions): Promise<RestoredWorktree> {
+    return this.lockedCreate(opts.projectPath, async () => {
+      const { branch } = opts;
+      if (!branch.startsWith(BRANCH_PREFIX) || !isSafeRef(branch)) throw new Error(`Not an agent branch: ${branch}`);
+      const git = this.git(opts.projectPath);
+      if (!(await git.branchExists(branch))) throw new BranchGoneError(`The branch ${branch} no longer exists.`);
+      // A folder deleted without git knowing still holds the branch in git's list: let go of such entries first.
+      let entries = await this.list(opts.projectPath);
+      if (entries.some((w) => w.branch === branch && w.prunable)) {
+        await git.run(['worktree', 'prune']);
+        entries = await this.list(opts.projectPath);
+      }
+      const holder = entries.find((w) => w.branch === branch);
+      if (holder) throw new Error(`The branch ${branch} is checked out in ${holder.path}.`);
+      const registered = entries.map((w) => pathKey(w.path));
+      const free = (p: string) => !existsSync(p) && !registered.includes(pathKey(p)) && !opts.avoid?.(p) && !samePath(p, opts.projectPath);
+      let path = opts.path && free(opts.path) ? opts.path : undefined;
+      if (!path && opts.onlyPath) {
+        const old = opts.path;
+        const leftover = !!old && existsSync(old) && !registered.includes(pathKey(old)) && !opts.avoid?.(old) && !samePath(old, opts.projectPath);
+        throw new WorktreePathTakenError(old ? `${old} is ${leftover ? 'not empty' : 'taken'}.` : 'No earlier worktree path to use.', leftover ? 'leftover' : 'taken');
+      }
+      if (!path) {
+        const root = this.root(opts.projectId, opts.projectPath, opts.location);
+        const base = slugify(branch.slice(BRANCH_PREFIX.length));
+        path = join(root, base);
+        for (let n = 2; !free(path); n++) {
+          if (n > 999) throw new Error('Could not find a free worktree name.');
+          path = join(root, `${base}-${n}`);
+        }
+      }
+      await mkdir(dirname(path), { recursive: true });
+      await git.run(['worktree', 'add', '--', path, branch], { timeoutMs: 10 * 60_000 });
+      return { path, branch };
     });
   }
 

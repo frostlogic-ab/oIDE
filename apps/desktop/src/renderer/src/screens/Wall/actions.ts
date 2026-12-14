@@ -46,6 +46,14 @@ export function resumeAgent(agentId: string): Promise<boolean> {
   return run(() => oide.invoke('agents.resume', { agentId }), 'Could not resume');
 }
 
+export function pauseAgent(agentId: string): Promise<boolean> {
+  return run(() => oide.invoke('agents.pause', { agentId }), 'Could not pause');
+}
+
+export function stopAgent(agentId: string): Promise<boolean> {
+  return run(() => oide.invoke('agents.stop', { agentId }), 'Could not stop');
+}
+
 /**
  * Idempotent in main: a branch that already has a PR gets that PR back (`existing`), never an error.
  * Main writes the title and body (the agent's draft, else the project's PR template and title rules).

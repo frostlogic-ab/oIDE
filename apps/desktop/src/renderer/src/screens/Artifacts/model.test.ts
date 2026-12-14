@@ -76,6 +76,9 @@ import {
   fileTree,
   filterArtifacts,
   imageDataUrl,
+  isArtifactSort,
+  kindCounts,
+  sortArtifacts,
   openLinkOf,
   importLinkError,
   isClaudeLink,
@@ -108,6 +111,38 @@ describe('artifacts model', () => {
     expect(filterArtifacts(list, { kind: 'all', project: 'p1', query: '' }).map((a) => a.id)).toEqual(['one', 'three']);
     expect(filterArtifacts(list, { kind: 'all', project: 'all', query: 'T TWO' }).map((a) => a.id)).toEqual(['two']);
     expect(filterArtifacts(list, { kind: 'all', project: 'all', query: 'p2' }, (id) => id ?? '').map((a) => a.id)).toEqual(['two']);
+  });
+
+  describe('sortArtifacts', () => {
+    const at = (id: string, kind: ArtifactMeta['kind'], title: string, updatedAt: number, createdAt: number) => meta(id, kind, undefined, { title, updatedAt, createdAt });
+    // `b2` and `b1` tie on every key but their id; `c` and `a` tie on the name without case.
+    const list = [
+      at('c', 'board', 'Alpha', now - 3, now - 1),
+      at('b2', 'doc', 'Sprint 10', now - 1, now - 2),
+      at('a', 'design', 'alpha', now - 2, now - 3),
+      at('b1', 'doc', 'Sprint 10', now - 1, now - 2),
+      at('d', 'whiteboard', 'Sprint 2', now, now - 4),
+    ];
+    const ids = (sort: Parameters<typeof sortArtifacts>[1]) => sortArtifacts(list, sort).map((a) => a.id);
+
+    it('Last edited: newest first, ties by id', () => expect(ids('edited')).toEqual(['d', 'b1', 'b2', 'a', 'c']));
+    it('Name: A to Z without case, numbers in order, ties by id', () => expect(ids('name')).toEqual(['a', 'c', 'd', 'b1', 'b2']));
+    it("Kind: the tabs' order, then by name, ties by id", () => expect(ids('kind')).toEqual(['a', 'b1', 'b2', 'd', 'c']));
+    it('Created: newest first, ties by id', () => expect(ids('created')).toEqual(['c', 'b1', 'b2', 'a', 'd']));
+    it('leaves the list it was given as it was, and gives the same order whatever order it came in', () => {
+      const before = list.map((a) => a.id);
+      expect(sortArtifacts([...list].reverse(), 'edited').map((a) => a.id)).toEqual(ids('edited'));
+      expect(list.map((a) => a.id)).toEqual(before);
+    });
+    it('knows its orders', () => {
+      expect(['edited', 'name', 'kind', 'created'].every(isArtifactSort)).toBe(true);
+      expect(isArtifactSort('size')).toBe(false);
+      expect(isArtifactSort(null)).toBe(false);
+    });
+  });
+
+  it('counts each kind tab', () => {
+    expect(kindCounts([meta('one', 'design'), meta('two', 'doc'), meta('three', 'doc')])).toEqual({ all: 3, design: 1, doc: 2, whiteboard: 0, board: 0 });
   });
 
   it('summarises agent use like the design', () => {
