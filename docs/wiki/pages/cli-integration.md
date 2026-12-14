@@ -186,8 +186,10 @@ user tool_result: "Command running in background with ID: bdpwxn9z2. Output is b
   itself is only in the `tool_use` input (and in TaskStop's result). `tasks[]` holds every live background task
   (REPLACE semantics: swap the whole set), the same list that carries subagents (`local_agent`).
 - Shell tasks use the same `system/task_*` lines as subagents, told apart by `task_type: "local_bash"`. The parser
-  turns them into `subagent-task` events; `SubagentTracker` ignores ids that are no Agent/Task tool call, so they
-  show nowhere yet. `background_tasks_changed` stays a count (`background-tasks`).
+  turns them into `subagent-task` events (with `taskType`, `backgrounded`, `outputFile`); `SubagentTracker` ignores
+  ids that are no Agent/Task tool call, and `BackgroundCommandTracker` builds the summary's `backgroundCommands` from
+  them ([agent-supervisor](agent-supervisor.md#background-commands)). `background-tasks` carries the count and the
+  list (`tasks`); the launch result's `tool_use_result.backgroundTaskId` becomes `tool-result.backgroundTaskId`.
 
 **Output.** There is no output tool in 2.1.333: the model reads the output file with `Read` (`real-background-watcher`:
 three Reads two seconds apart, each longer). The file ends with a marker once the command is over:

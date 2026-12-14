@@ -179,6 +179,9 @@ Codex does report commands left running (unified exec, feature `unified_exec` on
   the agent: asked next turn, it said the watcher was still running. With `experimentalApi` Codex also sends
   `turn/moderationMetadata`, `thread/readState/changed` and `account/updated` (ignored by the translator).
 - The driver still initializes with `experimentalApi: false`; ADR 0054 turns it on when Stop is built.
+- In oIDE: the translator puts the item's `processId` in the Bash tool-use input and its `exitCode` on the
+  tool-result; a command still open at `turn/completed` becomes an entry of the agent's `backgroundCommands` (id =
+  `processId`), ended by its late result ([agent-supervisor](agent-supervisor.md#background-commands)).
 
 ## Feature parity
 

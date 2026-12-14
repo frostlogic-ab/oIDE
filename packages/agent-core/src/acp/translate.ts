@@ -266,7 +266,15 @@ export class AcpTranslator {
     if (!known.done && (t.status === 'completed' || t.status === 'failed')) {
       known.done = true;
       this.openTools.delete(t.toolCallId);
-      out.push({ type: 'tool-result', toolUseId: t.toolCallId, isError: t.status === 'failed', content: acpToolResultText(t) });
+      // run_command's `rawOutput.exit_code` (agy 1.5.30; -1 when the command was terminated).
+      const exitCode = (t.rawOutput as { exit_code?: unknown } | null | undefined)?.exit_code;
+      out.push({
+        type: 'tool-result',
+        toolUseId: t.toolCallId,
+        isError: t.status === 'failed',
+        content: acpToolResultText(t),
+        ...(typeof exitCode === 'number' && Number.isInteger(exitCode) ? { exitCode } : {}),
+      });
     }
     return out;
   }
