@@ -294,6 +294,8 @@ describe('archived agents (main services, fake-claude)', () => {
     prs.set(idle.branch!, { state: 'merged', number: 7, url: 'https://github.com/o/r/pull/7', mergeCommit: 'deadbeef' });
     await h.services.git.prs.poll('manual');
     expect(await agent(h, a!.id)).toBeUndefined();
+    // Clean up "Right away": the worktree goes in the background, after the archive (never inside it).
+    await waitFor(async () => (await h.call('agents.getArchived', { agentId: a!.id })).archived?.worktreeRemoved === true, 'worktree removed');
     const arch = await h.call('agents.getArchived', { agentId: a!.id });
     expect(arch).toMatchObject({ archived: { reason: 'merged', mergeCommit: 'deadbeef', worktreeRemoved: true }, pr: { number: 7, state: 'merged' } });
     expect(existsSync(idle.worktreePath!)).toBe(false);
