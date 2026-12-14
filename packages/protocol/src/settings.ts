@@ -761,6 +761,21 @@ export const ProjectCheckRerunFiles = z.object({
 });
 export type ProjectCheckRerunFiles = z.infer<typeof ProjectCheckRerunFiles>;
 
+/**
+ * How the verification gate runs a check on only the tests related to what changed (wiki verification.md › Local
+ * landing): oIDE runs `command` once, with `{files}` replaced by the changed files (space-separated, relative to the
+ * worktree), instead of the whole check, where the gate allows it (a recheck after main was merged in cleanly).
+ */
+export const ProjectCheckRelatedFiles = z.object({
+  command: z
+    .string()
+    .min(1)
+    .max(PROJECT_CHECK_LIMITS.maxCommand)
+    .refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty')
+    .refine((c) => c.includes(RERUN_FILES_PLACEHOLDER), `must contain ${RERUN_FILES_PLACEHOLDER}`),
+});
+export type ProjectCheckRelatedFiles = z.infer<typeof ProjectCheckRelatedFiles>;
+
 /** One check command a project declares: run by oIDE in an agent's worktree (wiki verification.md). */
 export const ProjectCheck = z.object({
   /** A plain word: letters, digits, `-` and `_` (also the output file name). */
@@ -771,6 +786,8 @@ export const ProjectCheck = z.object({
   timeoutSec: z.number().int().min(1).max(PROJECT_CHECK_LIMITS.maxTimeoutSec).default(PROJECT_CHECK_LIMITS.defaultTimeoutSec),
   /** Optional: a gate rerun runs only the failing test files, one at a time, instead of the whole check. */
   rerunFiles: ProjectCheckRerunFiles.optional(),
+  /** Optional: a gate recheck after main was merged in cleanly runs only the tests related to what either side changed. */
+  relatedFiles: ProjectCheckRelatedFiles.optional(),
 });
 export type ProjectCheck =z.infer<typeof ProjectCheck>;
 

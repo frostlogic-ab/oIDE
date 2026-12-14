@@ -18,17 +18,43 @@ const ENV = { GIT_OPTIONAL_LOCKS: '0' };
  * the caller runs the whole gate.
  */
 export async function onlyBaseMergedIn(repo: Repo, opts: { fromTree: string; currentTree: string; base: string }): Promise<boolean> {
-  if (!SHA.test(opts.fromTree) || !SHA.test(opts.currentTree)) return false;
-  const git = toGit(repo);
+  return (await cleanBaseMerge(toGit(repo), opts)) !== undefined;
+}
+
+/** `onlyBaseMergedIn`'s merge: HEAD, its parents (the work as it was, the base merged in) and the old merge base. */
+async function cleanBaseMerge(git: Git, opts: { fromTree: string; currentTree: string; base: string }): Promise<{ head: string; ours: string; theirs: string; oldBase: string } | undefined> {
+  if (!SHA.test(opts.fromTree) || !SHA.test(opts.currentTree)) return undefined;
   const m = await baseMerge(git, { reviewed: opts.fromTree, base: opts.base });
-  if (!m || m.headTree !== opts.currentTree) return false;
+  if (!m || m.headTree !== opts.currentTree) return undefined;
   const merged = await git.run(['merge-tree', '--write-tree', '--no-messages', '--end-of-options', m.ours, m.theirs], { env: ENV, okExitCodes: [0, 1] });
-  if (merged.exitCode !== 0 || merged.stdout.split('\n')[0]!.trim() !== m.headTree) return false;
+  if (merged.exitCode !== 0 || merged.stdout.split('\n')[0]!.trim() !== m.headTree) return undefined;
   const oldBase = (await git.out(['merge-base', '--end-of-options', m.ours, m.theirs], { env: ENV })).trim();
-  if (!SHA.test(oldBase)) return false;
+  if (!SHA.test(oldBase)) return undefined;
   const diff = (from: string, to: string) => git.out(['diff', '--no-ext-diff', '--no-color', '--no-renames', '--binary', '--end-of-options', from, to], { env: ENV });
   const [before, after] = await Promise.all([diff(oldBase, m.ours), diff(m.theirs, m.head)]);
-  return branchDiffKey(before) === branchDiffKey(after);
+  return branchDiffKey(before) === branchDiffKey(after) ? { head: m.head, ours: m.ours, theirs: m.theirs, oldBase } : undefined;
+}
+
+/** What each side of a clean merge of the base changed (`baseMergedInFiles`), repository-relative paths. */
+export interface BaseMergedInFiles {
+  /** The branch's own changes against the merge base. */
+  branch: string[];
+  /** What the base changed between the merge base the work was on and the commit merged in. */
+  base: string[];
+}
+
+/**
+ * When `onlyBaseMergedIn` holds: the files the branch changed against the merge base, and the files the base changed
+ * since the merge base the work was on (wiki verification.md › Local landing: a recheck runs only the tests related to
+ * them). Deleted files included. Undefined whenever `onlyBaseMergedIn` is false or git cannot say.
+ */
+export async function baseMergedInFiles(repo: Repo, opts: { fromTree: string; currentTree: string; base: string }): Promise<BaseMergedInFiles | undefined> {
+  const git = toGit(repo);
+  const m = await cleanBaseMerge(git, opts);
+  if (!m) return undefined;
+  const names = async (from: string, to: string) => (await git.out(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', '--end-of-options', from, to], { env: ENV })).split('\0').filter(Boolean);
+  const [branch, base] = await Promise.all([names(m.oldBase, m.ours), names(m.oldBase, m.theirs)]);
+  return { branch, base };
 }
 
 /** What `mergedInOnly` found: main merged in, conflicts resolved, the branch's own changes untouched. */

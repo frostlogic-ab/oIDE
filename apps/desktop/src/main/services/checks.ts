@@ -354,8 +354,8 @@ export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'>;
 
 /** The identity of a list a person accepts: every field that changes what runs, in order. */
 export function checksHash(checks: readonly ProjectCheck[]): string {
-  // `rerunFiles` only when set, so a list without it keeps the hash a person accepted before it existed.
-  const canonical = JSON.stringify(checks.map((c) => [c.id, c.name, c.command, c.timeoutSec, ...(c.rerunFiles ? [c.rerunFiles.command, c.rerunFiles.report] : [])]));
+  // `rerunFiles` and `relatedFiles` only when set, so a list without them keeps the hash a person accepted before they existed.
+  const canonical = JSON.stringify(checks.map((c) => [c.id, c.name, c.command, c.timeoutSec, ...(c.rerunFiles ? [c.rerunFiles.command, c.rerunFiles.report] : []), ...(c.relatedFiles ? ['related', c.relatedFiles.command] : [])]));
   return createHash('sha256').update(canonical).digest('hex');
 }
 

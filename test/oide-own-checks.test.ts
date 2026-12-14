@@ -41,6 +41,13 @@ describe("oIDE's own checks", () => {
     for (const c of value.checks) if (c.id !== 'test') expect(c.rerunFiles).toBeUndefined();
   });
 
+  it('a recheck after main merged in cleanly runs only the tests related to the changed files (Test only)', () => {
+    const { value } = parseOideFile('checks', read('.oide/checks.json'));
+    const test = value.checks.find((c) => c.id === 'test')!;
+    expect(test.relatedFiles).toEqual({ command: 'pnpm vitest related --run --passWithNoTests {files}' });
+    for (const c of value.checks) if (c.id !== 'test') expect(c.relatedFiles).toBeUndefined();
+  });
+
   it('sets explicit timeouts, the test suite the longest', () => {
     const { value } = parseOideFile('checks', read('.oide/checks.json'));
     const t = Object.fromEntries(value.checks.map((c) => [c.id, c.timeoutSec]));

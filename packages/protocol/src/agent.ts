@@ -1147,6 +1147,12 @@ export const ChecksRunCheck = z.object({
    * `durationMs` that run's. Never in a whole-list answer (CheckedTrees); landing runs the full list again.
    */
   carried: z.object({ round: z.number().int().min(1).max(99), at: z.number() }).optional(),
+  /**
+   * Not run as a whole: only the tests related to `files` changed files ran (the check's `relatedFiles`, wiki
+   * verification.md › Local landing). `merged-in`: a recheck after main was merged in cleanly, the files either side
+   * changed. Never in a whole-list answer (CheckedTrees).
+   */
+  related: z.object({ files: z.number().int().min(0).max(1000), why: z.enum(['merged-in', 'delta']) }).optional(),
 });
 export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
 
