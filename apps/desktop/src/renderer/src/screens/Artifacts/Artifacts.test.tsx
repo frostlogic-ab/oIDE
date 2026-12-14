@@ -549,7 +549,8 @@ describe('Plan the build… (screen-artifacts.md › Plan the build)', () => {
     designPlanned = { version: 9, boardId: 'b-new', at: now - hour };
     const { dialog, since, goalOf } = await openPlan();
     await waitFor(() => expect(since.value).toBe('9'));
-    expect(within(dialog).getByText('No changes since v9')).toBeTruthy();
+    // The line under the select is set by an effect one render after the value: wait for it.
+    expect(await within(dialog).findByText('No changes since v9')).toBeTruthy();
     expect(goalOf()).toBe(goal);
     expect((within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith('artifacts.designChanges', expect.anything());
