@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider, type WorktreeResult } from '@oide/agent-core';
-import { Git, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
+import { BranchGoneError, Git, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
 import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
@@ -215,6 +215,8 @@ export class AgentsService {
    * the background after Merge answers). Unarchive refuses them until the folder is gone.
    */
   private readonly removing = new Set<string>();
+  /** Unarchives in progress (a worktree may be being made again): a second call gets the same answer. */
+  private readonly unarchiving = new Map<string, Promise<AgentSummary>>();
   /** Agents being archived as merged or discarded: their worktree may go to the pool instead of being deleted. */
   private readonly mayKeep = new Map<string, 'merged' | 'discarded'>();
   /** Agents that started in a recycled worktree (their setup updates what is there). */
@@ -1368,23 +1370,49 @@ export class AgentsService {
     return s;
   }
 
-  /** Back to the Wall. Resumable when its session and worktree still exist; otherwise Resume is blocked. */
-  async unarchive(agentId: string): Promise<AgentSummary> {
+  /**
+   * Back to the Wall. Resumable when its session and worktree still exist. A worktree cleaned up while its branch was
+   * kept is made again from that branch first (`recreateWorktree`); otherwise Resume is blocked.
+   */
+  unarchive(agentId: string): Promise<AgentSummary> {
+    // Two clicks (or the Archived list and Focus) while the worktree is being made: one worktree, one answer.
+    const running = this.unarchiving.get(agentId);
+    if (running) return running;
+    const p = this.unarchiveNow(agentId).finally(() => this.unarchiving.delete(agentId));
+    this.unarchiving.set(agentId, p);
+    return p;
+  }
+
+  private async unarchiveNow(agentId: string): Promise<AgentSummary> {
     if (this.supervisor.get(agentId)) return this.require(agentId);
     // Back on the Wall as resumable while its folder is being deleted, it would lose its worktree under it.
     if (this.removing.has(agentId)) throw new IpcError(WORKTREE_BEING_DELETED, 'conflict');
     const r = this.archivedRecord(agentId);
     const p = this.o.projects.get(r.projectId);
     if (!p) throw new IpcError('Its project is not open in oIDE. Open the project first.', 'conflict');
-    const summary = r.summary!;
+    let summary = r.summary!;
     // An artifact conversation comes back alongside the artifact's live ones, up to the cap (ADR 0017).
     // A video export session is a Wall session, not one of them (ADR 0052).
     if (summary.artifactId && isArtifactConversation(summary)) assertArtifactConversationRoom(liveArtifactAgents(this.list(), summary.artifactId));
-    const wt = summary.worktreePath;
-    const gone = Boolean(summary.archived?.worktreeRemoved) || (wt !== undefined && !existsSync(wt));
-    const noSession = !summary.sessionId;
+    let wt = summary.worktreePath;
+    let gone = Boolean(summary.archived?.worktreeRemoved) || (wt !== undefined && !existsSync(wt));
     // An artifact agent's folder is app data, never a worktree root (terminals, files, scripts): onSummary skips it too.
     const artifactFolder = r.spec.workIn === 'artifact-folder' || summary.workIn === 'artifact-folder';
+    if (gone) {
+      const made = await this.recreateWorktree(agentId, p, r.spec, summary);
+      if (made) {
+        summary = { ...summary, worktreePath: made.path, worktreeRecreated: { at: Date.now(), branch: made.branch } };
+        wt = made.path;
+        gone = false;
+      } else {
+        // An earlier recreated folder whose setup never ran is gone as well: nothing to set up, no line about it.
+        const { worktreeRecreated: _, ...rest } = summary;
+        summary = rest;
+      }
+    }
+    // Asked after any await: archived for good, or put back by another path, meanwhile.
+    if (this.supervisor.get(agentId)) return this.require(agentId);
+    const noSession = !summary.sessionId;
     if (wt && !gone && !artifactFolder && !samePath(p.path, wt)) this.o.ctx.roots.add(wt, 'worktree');
     this.rows.add(agentId);
     const back = this.supervisor.unarchive({
@@ -1398,8 +1426,42 @@ export class AgentsService {
     try {
       this.o.store.flow.deleteAgent(agentId, ['discarded', 'archived']);
     } catch {}
-    this.o.ctx.reliability?.logs.agent(agentId).info('unarchived', { resumable: !back.resumeBlocked });
+    this.o.ctx.reliability?.logs.agent(agentId).info('unarchived', { resumable: !back.resumeBlocked, worktreeRecreated: Boolean(back.worktreeRecreated) });
     return this.contractSafe(back) ?? back;
+  }
+
+  /**
+   * Unarchive of an agent whose worktree folder was cleaned up while its branch was kept: a worktree on that branch
+   * again (`WorktreeManager.restore`), at its old path when nothing is there and no other agent or the warm pool has
+   * it, else a fresh one. Only for an agent that worked in a worktree of an open, trusted project. Its setup runs before
+   * its next turn (`worktreeRecreated` makes the supervisor owe it). Undefined when the branch is gone (merged and
+   * deleted, or discarded) or git refused: Resume stays blocked, as before.
+   */
+  private async recreateWorktree(agentId: string, p: Project, spec: AgentSpec, s: AgentSummary): Promise<{ path: string; branch: string } | undefined> {
+    const workIn = spec.workIn ?? s.workIn;
+    if (!s.branch || !p.trusted || (workIn !== undefined && workIn !== 'worktree-from-main' && workIn !== 'worktree-from-current')) return undefined;
+    // The folder the pool handed to another agent (this one's `worktreePath` was cleared then), or any other agent's
+    // recorded worktree, is someone else's even while nothing is there.
+    const others = this.o.store.agents
+      .list({ projectId: p.id })
+      .flatMap((a) => (a.id !== agentId && a.worktreePath ? [a.worktreePath] : []))
+      .concat(this.supervisor.list().flatMap((a) => (a.id !== agentId && a.worktreePath ? [a.worktreePath] : [])));
+    const avoid = (path: string) => samePath(path, p.path) || !!this.o.pool?.has(path) || others.some((o) => samePath(o, path));
+    try {
+      const made = await this.o.worktrees.restore({
+        projectPath: p.path,
+        projectId: p.id,
+        branch: s.branch,
+        location: this.o.settings.get().agents.worktreeLocation,
+        ...(s.worktreePath ? { path: s.worktreePath } : {}),
+        avoid,
+      });
+      this.git?.changed(p.id);
+      return made;
+    } catch (err) {
+      if (!(err instanceof BranchGoneError)) this.o.ctx.log.warn('could not recreate an unarchived agent\'s worktree', { agentId, error: err instanceof Error ? err.message : 'error' });
+      return undefined;
+    }
   }
 
   /**

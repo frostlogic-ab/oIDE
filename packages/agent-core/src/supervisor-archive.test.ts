@@ -15,7 +15,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(extraFlags: string, maxRunning = 3) {
+async function harness(extraFlags: string, maxRunning = 3, runSetup?: WorktreeProvider['runSetup']) {
   const settings = testSettings({ extraFlags, maxRunning });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
@@ -29,6 +29,7 @@ async function harness(extraFlags: string, maxRunning = 3) {
       return { path, branch: `oide/${slug}`, baseRef: 'main' };
     },
     remove: async ({ path }) => void removedWorktrees.push(path),
+    ...(runSetup ? { runSetup } : {}),
   };
   const sink: EventSink = { append: (e) => void events.push(e), saveSummary: (s) => void saved.set(s.id, structuredClone(s)) };
   const provider: SettingsProvider = { get: () => settings, cli: () => fakeCli, project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [] } }) };
@@ -108,6 +109,40 @@ describe('Supervisor.archive / unarchive', () => {
     expect(blocked.resumeBlocked).toBe(WORKTREE_GONE);
     await expect(h.sup.resume(a!.id)).rejects.toThrow(/cannot be resumed/);
     expect(() => h.sup.send(a!.id, { kind: 'text', text: 'hi' })).toThrow(/cannot be resumed/);
+  }, 30_000);
+
+  it('a worktree Unarchive made again from its branch runs the setup before the next turn, also after a restart', async () => {
+    const setups: string[] = [];
+    const h = await harness('--fake-scenario basic', 3, async ({ path }) => {
+      setups.push(path);
+      return { ok: true };
+    });
+    const [a] = await h.sup.spawn(spec());
+    const first = await h.status(a!.id, 'has-question');
+    expect(setups).toEqual([first.worktreePath]);
+    const gone = await h.sup.archive(a!.id, { reason: 'archived-by-user', deleteWorktree: true });
+    // As AgentsService.unarchive after WorktreeManager.restore: the new folder, and the note that it was recreated.
+    const fresh = tempDir('oide-wt-recreated-');
+    const recreated = { ...gone, worktreePath: fresh, worktreeRecreated: { at: 1, branch: gone.branch! } };
+    const back = h.sup.unarchive({ spec: spec(), summary: recreated });
+    expect(back.resumeBlocked).toBeUndefined();
+    expect(back.worktreeRecreated).toEqual({ at: 1, branch: 'oide/fix-tests' });
+    expect(h.saved.get(a!.id)?.worktreeRecreated).toBeDefined();
+
+    // A restart before the next turn: the restored agent still owes its setup.
+    const sup2 = new Supervisor({ worktrees: { create: async () => ({ path: fresh }), runSetup: async ({ path }) => (setups.push(`restart:${path}`), { ok: true }) }, sink: { append: () => {} }, settings: { get: () => testSettings({ extraFlags: '--fake-scenario basic' }), cli: () => fakeCli, project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [] } }) }, broker: h.mcp });
+    cleanups.push(() => sup2.shutdown());
+    sup2.restore([{ spec: spec(), summary: { ...h.saved.get(a!.id)!, id: 'other' } }]);
+
+    h.sup.send(a!.id, { kind: 'text', text: 'carry on' });
+    await waitFor(() => h.get(a!.id).lastMessage === `Resumed session ${first.sessionId}.`, 10_000, 'resumed in the recreated worktree');
+    expect(setups).toEqual([first.worktreePath, fresh]);
+    expect(h.get(a!.id).worktreePath).toBe(fresh);
+    expect(h.get(a!.id).worktreeRecreated).toBeUndefined();
+    expect(h.saved.get(a!.id)?.worktreeRecreated).toBeUndefined();
+
+    sup2.send('other', { kind: 'text', text: 'carry on' });
+    await waitFor(() => setups.includes(`restart:${fresh}`), 10_000, 'setup after a restart');
   }, 30_000);
 });
 
