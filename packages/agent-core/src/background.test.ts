@@ -126,12 +126,15 @@ describe('BackgroundCommandTracker: Claude Code 2.1.333 (real recordings)', () =
     expect(r.statuses.get('bpg1ken5h')).toEqual(['running', 'stopped']);
   });
 
-  it('a command started by a subagent is attributed to that subagent', () => {
-    // No recording has a subagent start one yet: the finish recording, its calls tagged as a subagent's (as the CLI
-    // tags every message of a subagent with the lead's Agent tool_use id).
-    const events = fixtureEvents('real-background-finish.jsonl').map((e) => (e.type === 'tool-use' || e.type === 'tool-result' ? { ...e, parentToolUseId: 'toolu_agent' } : e));
-    const c = only(replay(events));
-    expect(c).toMatchObject({ toolUseId: 'toolu_0001', subagentId: 'toolu_agent', status: 'failed', exitCode: 3, outputTail: 'step 1\nstep 2\nstep 3\nfinish done\n' });
+  it('subagent: a command a subagent starts is attributed to that subagent', () => {
+    // The lead's Agent call is toolu_0001; the subagent's Bash call (toolu_0002) carries it as parent_tool_use_id.
+    // task_started / task_notification name the subagent's Bash call and add owned_by_subagent + parent_task_id.
+    const r = claude('subagent');
+    const c = only(r);
+    expect(c).toMatchObject({ id: 'bnqosszf6', toolUseId: 'toolu_0002', subagentId: 'toolu_0001', command: 'node finish.js', status: 'failed', exitCode: 3 });
+    // The subagent's own Reads of the output file refresh the tail ("[exited with code 3]" is the CLI's own line).
+    expect(c.outputTail).toBe('step 1\nstep 2\nstep 3\nfinish done\n\n[exited with code 3]\n');
+    expect(r.statuses.get('bnqosszf6')).toEqual(['running', 'failed']);
   });
 
   it('the CLI exiting stops every command still running', () => {
@@ -208,6 +211,14 @@ describe('background commands in the summary', () => {
     expect(reducer.summary.backgroundCommands).toEqual([]);
     for (const e of fixtureEvents('real-background-finish.jsonl')) reducer.apply(e);
     expect(reducer.summary.backgroundCommands).toEqual([expect.objectContaining({ id: 'bqcm7mzjh', status: 'failed', exitCode: 3 })]);
+    expect(reducer.summary.backgroundTasks).toBe(0);
+  });
+
+  it("a subagent's command is listed once, under that subagent; the bash task is not a second subagent", () => {
+    const reducer = new AgentReducer(createSummary({ id: 'agent-1', projectId: 'p1', title: 'T', mode: 'default', model: 'sonnet', now: 1 }));
+    for (const e of fixtureEvents('real-background-subagent.jsonl')) reducer.apply(e);
+    expect(reducer.summary.subagents.map((s) => s.id)).toEqual(['toolu_0001']);
+    expect(reducer.summary.backgroundCommands).toEqual([expect.objectContaining({ id: 'bnqosszf6', subagentId: 'toolu_0001', status: 'failed', exitCode: 3 })]);
     expect(reducer.summary.backgroundTasks).toBe(0);
   });
 
