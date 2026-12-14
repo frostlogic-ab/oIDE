@@ -1,6 +1,5 @@
 ## [2026-12-14] build | Integration tests wait for a removed worktree to go instead of asserting it at once
 
-TODO: what changed and why. Link the pages it touched as ../pages/<page>.md.
 Card "Flaky: warm-worktrees test expects a removed agent's worktree to be gone at once (Windows)". CI run
 49095562319 failed `warm-worktrees.test.ts` on windows-latest because the folder was still on disk right after
 `agents.remove(…, true)` returned, which the durable cleanup queue now allows. New `deleted(h, path)` in
