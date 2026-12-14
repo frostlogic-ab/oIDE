@@ -1568,6 +1568,12 @@ export const AgentSummary = z.object({
   interruptedPermission: z.object({ toolName: z.string(), summary: z.string().optional(), at: z.number() }).optional(),
   /** How many background tasks (subagents and commands) the CLI lists as live (`system/background_tasks_changed`). Kept for older readers; see `backgroundCommands`. */
   backgroundTasks: z.number().int().nonnegative().default(0),
+  /**
+   * Of `backgroundTasks`, the ones that are the agent still working (async subagents, any type other than a shell
+   * command, `local_bash`). A turn that ends while one of these is live stays running; a dev server or watcher left
+   * running does not. Every task when the CLI's list could not be read. Absent on summaries stored before.
+   */
+  workingBackgroundTasks: z.number().int().nonnegative().optional(),
   /** Commands the agent left running in the background, and how they ended (oldest first). */
   backgroundCommands: z.array(BackgroundCommandInfo).default([]),
   /** Archived agents only (Archived view); never set on the Wall. */

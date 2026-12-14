@@ -206,6 +206,73 @@ describe('AgentReducer', () => {
     expect(s.subagents[0]!.status).toBe('done');
   });
 
+  it('an async subagent (local_agent) is the agent working: running after the lead result', () => {
+    const events = [ev({ type: 'status', status: 'running' }), ...fixtureEvents('real-subagent.jsonl')];
+    const firstResult = events.findIndex((e) => e.type === 'result');
+    const { s } = run(events.slice(0, firstResult + 1));
+    expect(s.workingBackgroundTasks).toBe(1);
+    expect(s.status).toBe('running');
+  });
+
+  // The turn ends while the shell command still runs; the CLI wakes the lead again once it ends.
+  const backgroundCommandFixtures = ['real-background-turn-end.jsonl', 'real-background-stop-task.jsonl'];
+
+  it.each(backgroundCommandFixtures)('a shell command left running (%s) does not keep the agent running after its result', (fixture) => {
+    const events = [ev({ type: 'status', status: 'running' }), ...fixtureEvents(fixture)];
+    const firstResult = events.findIndex((e) => e.type === 'result');
+    const { s } = run(events.slice(0, firstResult + 1));
+    expect(s.backgroundTasks).toBe(1);
+    expect(s.workingBackgroundTasks).toBe(0);
+    expect(s.status).toBe('has-question');
+    // Woken by the command's end, the lead works again, then settles.
+    const all = run(events);
+    expect(all.statuses).toEqual(['running', 'has-question', 'running', 'has-question']);
+  });
+
+  it.each(backgroundCommandFixtures)('an artifact agent with a shell command left running (%s) is ready for review after its result', (fixture) => {
+    const r = new AgentReducer({ ...fresh(), artifactId: 'art-1', workIn: 'artifact-folder' });
+    const events = [ev({ type: 'status', status: 'running' }), ...fixtureEvents(fixture)];
+    for (const e of events.slice(0, events.findIndex((x) => x.type === 'result') + 1)) r.apply(e);
+    expect(r.summary.status).toBe('ready-for-review');
+    expect(r.reviewStands).toBe(true);
+  });
+
+  it('a command that ends inside the turn (real-background-finish) leaves the turn to settle as usual', () => {
+    const { s, statuses } = run([ev({ type: 'status', status: 'running' }), ...fixtureEvents('real-background-finish.jsonl')]);
+    expect(statuses).toEqual(['running', 'has-question']);
+    expect(s.workingBackgroundTasks).toBe(0);
+  });
+
+  it('a background-tasks event without its list counts every task as working (old rule)', () => {
+    const { s, statuses } = run([
+      ev({ type: 'status', status: 'running' }),
+      ev({ type: 'background-tasks', count: 1 }),
+      ev({ type: 'result', subtype: 'success', isError: false, text: 'Started it.' }),
+    ]);
+    expect(s.workingBackgroundTasks).toBe(1);
+    expect(statuses).toEqual(['running']);
+    // With the list, a shell command alone does not; another task type does.
+    const shell = run([
+      ev({ type: 'status', status: 'running' }),
+      ev({ type: 'background-tasks', count: 1, tasks: [{ taskId: 'b1', taskType: 'local_bash' }] }),
+      ev({ type: 'result', subtype: 'success', isError: false, text: 'Started it.' }),
+    ]);
+    expect(shell.s.status).toBe('has-question');
+    const other = run([
+      ev({ type: 'status', status: 'running' }),
+      ev({ type: 'background-tasks', count: 2, tasks: [{ taskId: 'b1', taskType: 'local_bash' }, { taskId: 'a1' }] }),
+      ev({ type: 'result', subtype: 'success', isError: false, text: 'Started it.' }),
+    ]);
+    expect(other.s.workingBackgroundTasks).toBe(1);
+    expect(other.s.status).toBe('running');
+  });
+
+  it('a summary stored before workingBackgroundTasks falls back to backgroundTasks', () => {
+    const r = new AgentReducer({ ...fresh(), status: 'running', backgroundTasks: 1 });
+    r.apply(ev({ type: 'result', subtype: 'success', isError: false, text: 'Started it.' }));
+    expect(r.summary.status).toBe('running');
+  });
+
   it('a turn the CLI starts on its own (a subagent report woke the lead) is running, not has-question', () => {
     const { s, statuses } = run([
       ev({ type: 'status', status: 'running' }),
