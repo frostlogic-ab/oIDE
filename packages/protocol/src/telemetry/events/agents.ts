@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from '../../agent.js';
+import { AgentProvider, ArchiveReason, BackgroundStopOutcome, Effort, PermissionMode, WorkIn } from '../../agent.js';
 import { AgentSetupHow } from '../../settings.js';
 import { CountBucket, SketchSurface, DurationBucket, TokenBucket } from '../buckets.js';
 import { ModelFamilyValue, ToolCategory, BUILTIN_SLASH_COMMANDS } from '../values.js';
@@ -192,5 +192,16 @@ export const AGENT_EVENTS = {
     from: 'renderer',
     question: 'Do people start an agent again with the same goal, and from which state (archived, error, stopped)?',
     props: z.object({ from: z.enum(['archived', 'error', 'stopped', 'other']) }),
+  }),
+  background_command_stopped: def({
+    from: 'main',
+    question:
+      'Do people stop a command an agent left running (a watcher, a dev server) without stopping the agent, on which CLI, does the stop take, and how long had the command run? (Never the command or its output.)',
+    props: z.object({
+      cli: AgentProvider,
+      /** `failed`: the CLI refused, or the command still ran a few seconds later; `already_ended`: it ended by itself first. */
+      outcome: BackgroundStopOutcome,
+      ran_for: DurationBucket,
+    }),
   }),
 } as const;

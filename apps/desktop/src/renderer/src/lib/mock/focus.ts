@@ -372,8 +372,8 @@ const MOCK_SCRIPTS: ProjectScript[] = ['build', 'dev', 'dev:watch', 'test', 'lin
 }));
 
 /**
- * Focus commands: a pretend shell for the Terminal tab (echoes lines; `ls`, `pwd`, `git status`)
- * and Stop subagent.
+ * Focus commands: a pretend shell for the Terminal tab (echoes lines; `ls`, `pwd`, `git status`),
+ * Stop subagent and Stop background command.
  */
 export function focusHandlers(emit: <K extends EventName>(e: K, p: EventPayload<K>) => void): Handlers {
   const terms = new Map<string, { cwd: string; line: string }>();
@@ -431,6 +431,8 @@ export function focusHandlers(emit: <K extends EventName>(e: K, p: EventPayload<
       return { ok: true as const };
     },
     'agents.stopSubagent': () => ({ ok: true as const }),
+    // Stop one background command (ADR 0054): the mock CLI always confirms.
+    'agents.stopBackgroundCommand': () => ({ ok: true as const, outcome: 'stopped' as const, cli: 'claude' as const, ranForMs: 4 * 60_000 }),
   };
 }
 

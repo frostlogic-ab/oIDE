@@ -50,6 +50,20 @@ describe('agents', () => {
     expect(JSON.stringify(events)).not.toMatch(/flash-low/);
   });
 
+  it('background_command_stopped: the CLI, the outcome and a run-time bucket, never the command or its id', () => {
+    const { o, events } = make();
+    o.command('agents.stopBackgroundCommand', { agentId: 'a1', commandId: 'bpg1ken5h' }, { ok: true, outcome: 'stopped', cli: 'claude', ranForMs: 4 * 60_000 });
+    o.command('agents.stopBackgroundCommand', { agentId: 'a1', commandId: '29384' }, { ok: true, outcome: 'failed', cli: 'codex', ranForMs: 800, message: 'node secret-watch.js still running' });
+    o.command('agents.stopBackgroundCommand', { agentId: 'a1', commandId: 'call_1' }, { ok: true, outcome: 'already_ended', cli: 'antigravity', ranForMs: 0 });
+    expect(events.map((e) => e.name)).toEqual(['background_command_stopped', 'background_command_stopped', 'background_command_stopped']);
+    expect(events.map((e) => e.props)).toEqual([
+      { cli: 'claude', outcome: 'stopped', ran_for: expect.any(String) },
+      { cli: 'codex', outcome: 'failed', ran_for: expect.any(String) },
+      { cli: 'antigravity', outcome: 'already_ended', ran_for: expect.any(String) },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/bpg1ken5h|29384|call_1|secret|node/);
+  });
+
   it('slash commands: built-in names only', () => {
     const { o, events } = make();
     o.command(
