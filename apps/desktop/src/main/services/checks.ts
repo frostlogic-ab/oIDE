@@ -6,7 +6,7 @@ import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint
 import { countBucket, gateBatchResult, worktreePoolOf, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
-import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
+import { addSample, classifyFailure, failingTestFiles, fastCheckIds, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
@@ -329,8 +329,8 @@ interface Entry {
   resolveDone: () => void;
 }
 
-/** One check the verification gate will run after a submit (what the agent's prompt lists). */
-export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'>;
+/** One check the verification gate will run after a submit (what the agent's prompt lists); `fast`: typically at most 60 s here (`fastCheckIds`), so the builder runs it itself before it submits. */
+export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'> & { fast?: boolean };
 
 /** The identity of a list a person accepts: every field that changes what runs, in order. */
 export function checksHash(checks: readonly ProjectCheck[]): string {
@@ -349,7 +349,7 @@ function pendingChecks(checks: readonly ProjectCheck[]): ChecksRunCheck[] {
 /** A builder whose launch still reads the list (`gateChecksAtLaunch`). */
 const LAUNCHING = 'launching';
 
-/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it. */
+/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it, nor a check drifting across 60 s (`fast`). */
 function promptKey(checks: readonly GateCheck[]): string {
   return JSON.stringify(checks.map((c) => [c.name, c.command]));
 }
@@ -1222,7 +1222,9 @@ export class ChecksService {
     const p = this.o.projects.get(agent.projectId);
     if (!p?.trusted || samePath(p.path, agent.cwd) || !existsSync(agent.cwd)) return [];
     if (!list.checks.length || !list.accepted) return [];
-    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command }));
+    // Quick checks (typically at most 60 s here; none without a typical duration yet): the builder runs them before it submits.
+    const fast = new Set(fastCheckIds(list.checks.map((c) => c.id), this.o.kv.get<unknown>(TYPICAL_KEY(agent.projectId))));
+    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command, ...(fast.has(c.id) ? { fast: true } : {}) }));
   }
 
   /** `gateChecksFor` at a launch: what the builder's prompt will say, remembered so a later change is told (`tellBuilders`). */

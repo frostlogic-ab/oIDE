@@ -604,6 +604,70 @@ describe('gate checks (the verification gate runs them after the submit)', () =>
     const p = sys(launch({}, { gateChecks: [{ id: 'x', name: 'Odd\nname', command: 'echo `date`\nrm -rf /' }] }));
     expect(p).toContain('  - Odd name: ``echo `date` rm -rf /``');
   });
+
+  describe('quick checks (typically at most 60 s): the builder runs them right before it submits', () => {
+    // Typecheck 3 s, Lint 31 s, Test 270 s: main marks the first two fast.
+    const SPLIT = [
+      { id: 'typecheck', name: 'Typecheck', command: 'pnpm typecheck', fast: true },
+      { id: 'lint', name: 'Lint', command: 'pnpm lint', fast: true },
+      { id: 'test', name: 'Test', command: 'pnpm test:check' },
+    ];
+
+    it('names the quick ones to run before the submit, and leaves the rest to oIDE', () => {
+      const p = sys(launch({}, { gateChecks: SPLIT }));
+      expect(p).toContain(
+        "- These checks are quick: run them yourself right before you submit and fix what they report; oIDE runs them again after the submit and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n  - Typecheck: `pnpm typecheck`\n  - Lint: `pnpm lint`\n",
+      );
+      expect(p).toContain('- After you submit, oIDE also runs these checks on your work and sends back any failure with its output:\n  - Test: `pnpm test:check`\n  Leave these to oIDE: do not run them yourself as a final pass before submitting, and do not run the whole test suite.');
+      expect(p).toContain('A check the task or the project asks for that is not in these lists is not covered: run that one yourself.');
+      expect(p).toContain('list under `checks` only what you actually ran');
+      // Each check is listed once, in its own list.
+      expect(p.match(/- Typecheck: /g)).toHaveLength(1);
+      expect(p.match(/- Test: /g)).toHaveLength(1);
+      expect(p).not.toContain('After you submit, oIDE runs these checks');
+    });
+
+    it('every check quick: one list, still never the whole test suite', () => {
+      const p = sys(launch({}, { gateChecks: SPLIT.slice(0, 2) }));
+      expect(p).toContain('  - Lint: `pnpm lint`\n  Do not run the whole test suite. A check the task or the project asks for');
+      expect(p).not.toContain('oIDE also runs these');
+    });
+
+    it('no quick check: the text is today’s, word for word', () => {
+      const today = sys(launch({}, { gateChecks: GATE }));
+      expect(sys(launch({}, { gateChecks: GATE.map((c) => ({ ...c, fast: false })) }))).toBe(today);
+      expect(today).not.toContain('quick');
+    });
+
+    it("'Quality gates must pass' (shipped text) gets the same split", () => {
+      const p = first(launch({}, { gateChecks: SPLIT }));
+      expect(p).not.toContain(GATES_TECHNIQUE_TEXT);
+      expect(p).toContain('Run these quick ones yourself right before you submit and fix what they report; oIDE runs them again after the submit:\n  - Typecheck: `pnpm typecheck`\n  - Lint: `pnpm lint`\noIDE also runs these after you submit and sends back any failure:\n  - Test: `pnpm test:check`\nLeave those to oIDE\'s run: do not run them yourself as a final pass.');
+      expect(p).toContain('Run any other quality gate this project or the task asks for yourself');
+      const allQuick = first(launch({}, { gateChecks: SPLIT.slice(0, 2) }));
+      expect(allQuick).toContain('  - Lint: `pnpm lint`\nRun any other quality gate');
+      expect(allQuick).not.toContain('oIDE also runs these');
+    });
+
+    it("an edited 'Quality gates' text keeps the person's words, with the same split", () => {
+      const edited = Technique.parse({ ...gates, text: 'Run pnpm e2e before you finish.' });
+      const p = first(launch({}, { gateChecks: SPLIT, techniques: [edited] }));
+      expect(p).toContain('Run pnpm e2e before you finish.\n\nRun these quick ones yourself right before you submit');
+      expect(p).toContain('oIDE also runs these after you submit and sends back any failure; they are met by its run, so do not run them yourself as a final pass:\n  - Test: `pnpm test:check`');
+    });
+
+    it('a reviewer, a planner and an artifact agent get none of it', () => {
+      const r = launch({ reviewOf: 'agt-builder', mode: 'default' }, { gateChecks: SPLIT });
+      expect(sys(r)).not.toContain('These checks are quick');
+      const a = launch({ workIn: 'artifact-folder', artifactId: 'art-1' }, { gateChecks: SPLIT, branch: undefined });
+      expect(sys(a)).not.toContain('These checks are quick');
+      expect(first(a)).not.toContain('Run these quick ones');
+      expect(first(a)).toContain(GATES_TECHNIQUE_TEXT);
+      const planner = launch({ workIn: 'artifact-folder', artifactId: 'board-1', boardPlan: true, mode: 'default' }, { gateChecks: SPLIT, branch: undefined, resolveArtifact: (id) => ({ id, title: 'Backlog', kind: 'board' }) });
+      expect(sys(planner)).not.toContain('These checks are quick');
+      expect(sys(planner)).not.toContain('Run these quick ones');
+    });
+  });
 });
 
 describe('pull request contract', () => {
