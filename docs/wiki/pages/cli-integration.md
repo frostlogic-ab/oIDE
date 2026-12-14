@@ -163,10 +163,14 @@ Details worth knowing:
 ## Background commands
 
 Recorded 2026-12-14 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, Bash allowed with
-`--allowedTools`) by `node tools/fake-claude/record.mjs --out <dir> --background`, which runs six scripted sessions
+`--allowedTools`) by `node tools/fake-claude/record.mjs --out <dir> --background`, which runs seven scripted sessions
 in a scratch folder holding small Node scripts (`finish.js` prints three lines and exits 3 after 4 s, `tick.js`
-prints a line a second forever, `sleep.js` waits 120 s, `later.js` ends after 15 s). Fixtures:
-`tools/fake-claude/fixtures/real-background-{finish,kill,timeout,watcher,turn-end,stop-task}.jsonl`. They are
+prints a line a second forever, `sleep.js` waits 120 s, `later.js` ends after 15 s, `fail.js` exits 2). Fixtures:
+`tools/fake-claude/fixtures/real-background-{finish,kill,timeout,watcher,turn-end,stop-task}.jsonl`, plus
+`real-background-exit.jsonl` (a foreground `node fail.js` that exits 2: the tool_result is `is_error: true` with
+content `"Exit code 2
+failing
+bad input"`, the exit code on the first line, then stdout and stderr). They are
 sanitized like the others and also trimmed (`trimFixtureLine`): no hook lines, no `commands_changed`, no streamed
 tool-input chunks (`input_json_delta` splits paths mid-word, past the sanitizer), and `init` without the user's
 skills, plugins, connectors or local paths. Every output-file path reads `/tmp/scratch` after sanitizing; on disk it

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { AgentEvent, type AgentEventDraft, type AgentSpec, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { AgentEvent, type AgentEventDraft, type AgentSpec, type BackgroundCommandInfo, type PermissionMode, type UserMessage } from '@oide/protocol';
 import { editStaysInside, requestTargetsProtectedPath } from '../args.js';
 import { resolveSpawn } from '../cli.js';
 import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
@@ -56,6 +56,8 @@ class CodexAgentHandle implements AgentHandle {
   private thread?: string;
   private initInfo?: { model: string; mode: PermissionMode; cliVersion?: string; planName?: string };
   private readonly prompts: Queued[] = [];
+  /** Why Stop on a background command is off for this agent (Codex answered `Method not found`). */
+  private noBackgroundStop?: string;
   /** A turn is running (from turn/start, or one Codex began itself) until its turn/completed. */
   private turnRunning = false;
   /** Codex's id of the running turn (turn/start's response or turn/started), for turn/interrupt. */
@@ -296,10 +298,13 @@ class CodexAgentHandle implements AgentHandle {
     };
   }
 
-  /** initialize → thread/start (or thread/resume) → init event → queued prompts. */
+  /**
+   * initialize → thread/start (or thread/resume) → init event → queued prompts. `experimentalApi` is on for
+   * `thread/backgroundTerminals/terminate` (ADR 0054); the extra notifications it brings are ignored.
+   */
   async boot(): Promise<void> {
     try {
-      await this.peer.request('initialize', { clientInfo: { name: 'oide', title: 'oIDE', version: '1' }, capabilities: { experimentalApi: false, requestAttestation: false } }, INIT_TIMEOUT_MS);
+      await this.peer.request('initialize', { clientInfo: { name: 'oide', title: 'oIDE', version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } }, INIT_TIMEOUT_MS);
       this.peer.notify('initialized', undefined);
       const thread = await this.openThread();
       this.thread = thread.thread.id;
@@ -584,6 +589,28 @@ class CodexAgentHandle implements AgentHandle {
     this.oideMode = mode;
     if (this.initInfo) this.initInfo.mode = mode;
     this.emit({ type: 'mode-changed', mode });
+  }
+
+  /**
+   * `thread/backgroundTerminals/terminate` by the command's `processId` (ADR 0054): `{terminated: true}` → `sent`
+   * (its commandExecution item then completes `failed`, exit -1); `{terminated: false}` → it had already ended.
+   * `Method not found` (a Codex that dropped the experimental method) turns Stop off for this agent.
+   */
+  async stopBackgroundCommand(cmd: BackgroundCommandInfo): Promise<'sent' | 'ended'> {
+    if (this.noBackgroundStop) throw new ControlError(this.noBackgroundStop);
+    await this.whenBooted();
+    if (!this.thread) throw new ControlError('The Codex session has not started yet');
+    let r: unknown;
+    try {
+      r = await this.peer.request('thread/backgroundTerminals/terminate', { threadId: this.thread, processId: cmd.id }, CONTROL_TIMEOUT_MS);
+    } catch (err) {
+      if (err instanceof JsonRpcRequestError && err.code === -32601) {
+        this.noBackgroundStop = 'This version of the Codex CLI cannot stop one background command. Stop the agent instead.';
+        throw new ControlError(this.noBackgroundStop);
+      }
+      throw new ControlError(err instanceof Error ? err.message : String(err));
+    }
+    return (r as { terminated?: unknown } | null)?.terminated === true ? 'sent' : 'ended';
   }
 
   hasHeld(): boolean {

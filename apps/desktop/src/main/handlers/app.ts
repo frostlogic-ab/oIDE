@@ -73,6 +73,7 @@ export function registerAppHandlers(router: IpcRouter, services: Services, ctx: 
       attempts: e.attempts,
       ...(e.nextAttemptAt !== undefined ? { nextAttemptAt: e.nextAttemptAt } : {}),
       ...(e.lastError ? { lastError: e.lastError } : {}),
+      ...(e.gaveUp ? { gaveUp: true } : {}),
       holders: e.holders ?? [],
     })),
   );
