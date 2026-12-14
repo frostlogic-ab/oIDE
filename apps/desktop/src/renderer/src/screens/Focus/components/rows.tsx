@@ -8,7 +8,7 @@
  * per-batch subagent event map and the clock) is a React context read only by `SubagentCard`, so a
  * 16 ms event batch or a clock tick re-renders subagent cards but not the other rows.
  */
-import { createContext, memo, useContext, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { AgentEvent, MessageAttachment, SubagentInfo } from '@oide/protocol';
 import { Button, Icon, subagentStatusMeta } from '@oide/ui';
 import { MessageAttachments } from '../../../components/Attachments';
@@ -20,10 +20,12 @@ import {
   subagentFiles,
   subagentSteps,
   toolDiff,
+  toolInputDetail,
   toolLineLabel,
   toolMeta,
   type DiffLine,
   type StepState,
+  type ToolInputDetail,
   type ToolLine,
   type TranscriptRow,
   videoTakeOf,
@@ -235,8 +237,11 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
     .map((c) => (c.result ? (line.calls.length > 1 ? `${toolLineLabel({ key: c.id, calls: [c] })}\n${c.result.content}` : c.result.content) : ''))
     .filter(Boolean)
     .join('\n\n');
-  const canExpand = output.trim() !== '';
+  // What the call asked for, unclipped (the full command): expandable even while it runs.
+  const detail = line.calls.length === 1 ? toolInputDetail(call.name, call.input) : undefined;
+  const canExpand = output.trim() !== '' || detail !== undefined;
   const label = toolLineLabel(line);
+  const fullLabel = toolLineLabel(line, Infinity);
   return (
     <>
       <button
@@ -249,7 +254,9 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
         <span aria-hidden="true" style={{ color: DOT[state].color }}>
           {DOT[state].glyph}
         </span>
-        <span className="flex-1 min-w-0 truncate">{label}</span>
+        <span className="flex-1 min-w-0 truncate" title={fullLabel}>
+          {label}
+        </span>
         {meta.tone === 'diff' ? (
           <span className="shrink-0">
             {meta.additions ? <span className="text-ok">+{meta.additions}</span> : null}
@@ -266,12 +273,52 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
       {take !== undefined && <TakePlayer agentId={ctx.agentId} n={take} />}
       {images.length > 0 && <ReadImages agentId={ctx.agentId} images={images} />}
       {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' || call.name === 'write_file' ? 6 : DIFF_PREVIEW} />}
-      {open && canExpand && (
+      {open && detail && <InputBlock detail={detail} />}
+      {open && output.trim() !== '' && (
         <pre className="m-0 max-h-[240px] overflow-auto px-3 py-2 border-t border-line bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-3 whitespace-pre-wrap break-words">
           {output.length > 20_000 ? `${output.slice(0, 20_000)}\n… ${output.length - 20_000} more characters` : output}
         </pre>
       )}
     </>
+  );
+}
+
+/** The expanded line's "Command" / "Input" block: what the call asked for, in full, with a Copy button. */
+function InputBlock({ detail }: { detail: ToolInputDetail }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const what = detail.kind === 'command' ? 'command' : 'input';
+  const copy = () => {
+    void navigator.clipboard.writeText(detail.text).then(
+      () => setCopied(true),
+      () => {},
+    );
+  };
+  return (
+    <div className="border-t border-line bg-chrome px-3 py-2 flex flex-col gap-1" aria-label={detail.kind === 'command' ? 'Command' : 'Input'} role="group">
+      <div className="flex items-center gap-2 font-sans text-[11px] text-ink-3">
+        <span className="flex-1">{detail.kind === 'command' ? 'Command' : 'Input'}</span>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`Copy ${what}`}
+          className="flex items-center gap-1 border-0 bg-transparent p-0 text-[11px] text-ink-3 hover:text-ink-2 cursor-pointer"
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={12} />
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="m-0 max-h-[240px] overflow-auto font-mono text-[11.5px] leading-[1.6] text-ink-code whitespace-pre-wrap break-words">{detail.text}</pre>
+      {detail.notes.map((n, i) => (
+        <span key={i} className="font-mono text-[11px] text-ink-3 whitespace-pre-wrap break-words">
+          {n}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -340,7 +387,9 @@ function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subag
         </Button>
       </div>
       {!open ? (
-        <div className="font-mono pl-[34px] pr-3 pb-[9px] text-[11.5px] text-ink-3 truncate">{latest}</div>
+        <div className="font-mono pl-[34px] pr-3 pb-[9px] text-[11.5px] text-ink-3 truncate" title={steps[steps.length - 1]?.full ?? latest}>
+          {latest}
+        </div>
       ) : (
         <div className="flex flex-col border-t border-line bg-panel">
           {steps.length === 0 && <div className="font-mono py-1.5 pl-[34px] pr-3 text-[11.5px] text-ink-3">{status === 'queued' ? 'Waiting to start' : 'No tool calls yet'}</div>}
@@ -349,7 +398,9 @@ function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subag
               <span aria-hidden="true" style={{ color: DOT[st.state].color }}>
                 {DOT[st.state].glyph}
               </span>
-              <span className="flex-1 min-w-0 truncate">{st.text}</span>
+              <span className="flex-1 min-w-0 truncate" title={st.full}>
+                {st.text}
+              </span>
               {st.meta && <span className={`shrink-0 text-[11px] ${st.state === 'need' ? 'text-warn' : st.state === 'error' ? 'text-bad' : 'text-ink-3'}`}>{st.meta}</span>}
             </div>
           ))}
