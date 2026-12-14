@@ -555,7 +555,11 @@ describe('With an agent', () => {
   it("Attach artifact does not offer the conversation's own artifact, and sends the others picked in one message", async () => {
     withAgent();
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Attach artifact' }));
+    // The panel's composer is compact: the tools sit on their own row beneath the text, Send last.
+    const tools = within(panel()).getByRole('group', { name: 'Message tools' });
+    expect(within(tools).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Attach file', 'Sketch', 'Attach artifact', 'Send']);
+    expect(tools.contains(within(panel()).getByLabelText('Message this agent'))).toBe(false);
+    fireEvent.click(within(tools).getByRole('button', { name: 'Attach artifact' }));
     const picker = await screen.findByRole('dialog', { name: 'Attach artifacts' });
     await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(0));
     const titles = within(picker).getAllByRole('option').map((o) => o.textContent ?? '');
@@ -564,7 +568,7 @@ describe('With an agent', () => {
     fireEvent.click(within(picker).getByRole('option', { name: /Retry design/ }));
     fireEvent.click(within(picker).getByRole('option', { name: /Loose notes/ }));
     fireEvent.click(within(picker).getByRole('button', { name: 'Attach 2' }));
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Send' }));
+    fireEvent.click(within(tools).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(calls('agents.send')).toEqual([{ agentId: 'ag-art', message: { kind: 'artifact', artifactIds: ['a-doc', 'a-loose'] } }]));
   });
 });
