@@ -49,6 +49,15 @@ describe('Settings › Diagnostics › Folders waiting to be removed', () => {
     expect(invoke.mock.calls.filter(([c]) => c === 'app.retryCleanup').map(([, i]) => i)).toEqual([{ path: PATH }]);
   });
 
+  it('lists a folder oIDE stopped trying, and Retry now still removes it', async () => {
+    pending = [{ path: PATH, name: 'runs-docker', addedAt: 1, attempts: 3, lastError: 'other', gaveUp: true, holders: [] }];
+    render(<DiagnosticsSection />);
+    expect(await screen.findByText(/3 tries · could not be deleted · oIDE stopped trying: Retry now, or delete it yourself/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry removing runs-docker' }));
+    await waitFor(() => expect(screen.queryByText('Folders waiting to be removed')).toBeNull());
+    expect(invoke.mock.calls.filter(([c]) => c === 'app.retryCleanup').map(([, i]) => i)).toEqual([{ path: PATH }]);
+  });
+
   it('shows nothing when no folder is waiting', async () => {
     pending = [];
     render(<DiagnosticsSection />);

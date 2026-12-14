@@ -232,7 +232,7 @@ export const SOURCE_CONTROL_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, and how often the fast checks run alone before a gate batch stop bad work from joining it?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, how many checks a fix round did not run again (carried), and how often the fast checks run alone before a gate batch stop bad work from joining it?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       /** `environment`: it failed, but like the machine, not the code (timeouts, far slower than usual, load errors only). */
@@ -244,6 +244,11 @@ export const SOURCE_CONTROL_EVENTS = {
       flaky: CountBucket,
       /** Checks the gate reran by their failing test files only (`rerunFiles`), not as a whole. */
       file_reruns: CountBucket,
+      /**
+       * Checks not run again because a fix round after a check failure reruns only the failed ones (Settings › Agents ›
+       * After a fix, rerun only the checks that failed): they keep their earlier pass. Unset when every check ran.
+       */
+      carried: CountBucket.optional(),
       /**
        * Gate batches › Fast checks first: `ended` the run ended in its fast checks alone (one failed, or it was cancelled
        * there); `passed` its fast checks passed alone first, then the whole list ran (in a batch or alone). Unset otherwise.
@@ -306,8 +311,9 @@ export const SOURCE_CONTROL_EVENTS = {
   }),
   worktree_delete_retried_ok: def({
     from: 'main',
-    question: 'Does the background retry finish removing worktree folders, and after how many tries?',
-    props: z.object({ attempts: CountBucket }),
+    question:
+      'Does the background retry finish removing worktree folders, and after how many tries? Which retry did it: the cleanup queue of folders a program held, or the archived-agent sweep (at start and every 5 minutes)?',
+    props: z.object({ attempts: CountBucket, source: z.enum(['queue', 'sweep']).optional() }),
   }),
   worktree_pool: def({
     from: 'main',

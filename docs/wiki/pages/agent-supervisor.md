@@ -17,6 +17,7 @@ Permission prompts and review: [mcp-server](mcp-server.md). Tests: [testing](tes
 | `reducer.ts` | `AgentReducer.apply(event) → { summary, changed, subagents }`, `createSummary`, `describeToolUse`. `changed` is a per-key compare of the shallow copy (content compare for replaced objects), not a stringify of the whole summary. |
 | `subagents.ts` | `SubagentTracker` (see [subagents](subagents.md)). |
 | `background.ts` | `BackgroundCommandTracker`: one `BackgroundCommandInfo` per command the agent left running (see [Background commands](#background-commands)). |
+| `process-tree.ts` | agy's Stop on one background command: `findCommandRoot` (walks **down** from the agent's own CLI pid to the top-most process whose command line contains the command), `endProcessTree` (refuses any pid that is not a strict descendant with the same start time; `taskkill /T /F` on Windows, TERM then KILL on POSIX), `systemProcessLister` (one CIM query / `ps`, by absolute path). |
 | `ports.ts` | Interfaces other packages implement (below). |
 | `supervisor.ts` | `Supervisor`. |
 
@@ -78,6 +79,7 @@ await sup.setMode(agentId, mode) // control request, fallback interrupt + --resu
 await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
 await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove(agentId, { deleteWorktree })
 sup.stopSubagent(agentId, subagentId)
+await sup.stopBackgroundCommand(agentId, commandId, { waitMs? })  // one background command, not the agent (ADR 0054); undefined = not found
 sup.setVerification(agentId, verification | undefined)  // the verification gate's state on AgentSummary (main only; publishes on a change)
 sup.restore([{ spec, summary, lastSeq }])    // after an app restart
 sup.limitsChanged()              // Max running changed in Settings: pump the queue now (main calls it on settings change)
@@ -186,6 +188,31 @@ Injected interfaces (`ports.ts`):
   agent (event `archived`). `unarchive({ spec, summary, lastSeq, resumeBlocked? })` brings it back
   stopped. `resume`/`send` throw `LaunchError` while `summary.resumeBlocked` is set (worktree gone).
   See [screen-wall](screen-wall.md#archived-agents).
+- Unarchive of a cleaned-up worktree (main, `AgentsService.unarchive`): when the archived summary says
+  `worktreeRemoved` (or the folder is gone), the agent worked in a worktree (`worktree-from-main` /
+  `-current`), its `oide/*` branch still exists and the project is open and trusted, main makes the worktree
+  again with `WorktreeManager.restore({ …, onlyPath: true })` ([git-worktrees](git-worktrees.md)) at its old
+  path, and only there: the Claude Code CLI keeps its sessions per working directory
+  (`~/.claude/projects/<encoded cwd>`), so `--resume` finds the session in that folder and nowhere else, and
+  oIDE never copies or moves the CLI's own session files. When the old folder is taken (something is there,
+  git lists a worktree there, another agent's row records it, or the warm pool has it) nothing is made and
+  Resume stays blocked with "Its worktree was deleted and its folder is in use now, so this session cannot be
+  resumed. Its branch oide/<slug> is kept." (`worktreeFolderTaken`). When only files git knows nothing of are left
+  there (a cleanup that could not delete a held `node_modules`), the reason says so instead and asks to archive
+  and unarchive again once the folder is gone (`worktreeFolderLeftover`); those files are never touched. Never a recycled worktree: an agent whose
+  folder the pool handed on has no `worktreePath` any more (the folder is in the other agent's row), so it
+  keeps `WORKTREE_GONE`. The root is registered, the new `worktreePath` stored, `resumeBlocked` cleared and
+  `summary.worktreeRecreated = { at, branch }` set. The supervisor owes such an agent its setup
+  (`setupPending` from `worktreeRecreated` in `newRecord`, so also after a restart): `.oide/setup` or the
+  lockfile install runs before its next turn, as for a new worktree, and `worktreeRecreated` is cleared once
+  it succeeded. Always a fresh worktree, never one from the pool. A deleted branch (merged and deleted,
+  discarded), an untrusted project, or git refusing (the branch checked out elsewhere) keeps
+  `resumeBlocked: WORKTREE_GONE`. Two Unarchive calls at once share one answer; Delete permanently is refused
+  (`conflict`) while one runs, and a row that is deleted (or an agent put back on the Wall another way) while
+  `git worktree add` runs makes Unarchive remove the new folder again (branch kept) and bring nothing back. Focus shows "Worktree
+  recreated from oide/<slug>; setup runs before the next turn" while `worktreeRecreated` is set; telemetry
+  `agent_unarchived.worktree_recreated`. Tests: `unarchive-worktree.test.ts` (main, real repository),
+  `supervisor-archive.test.ts` (setup before the next turn, also after a restart).
 - `setPr(agentId, pr)` (main's gh lookups) and `summary.costUsd` (the CLI's per-process cumulative
   `total_cost_usd`, summed across processes by the reducer).
 
@@ -194,7 +221,7 @@ Injected interfaces (`ports.ts`):
 | Status | Rule |
 | --- | --- |
 | queued / starting / paused / stopped | Set by the supervisor (`status` events). |
-| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `backgroundTasks > 0` (async subagents); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
+| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `workingBackgroundTasks > 0` (live background tasks other than shell commands: async subagents, `local_agent`; a dev server or watcher left running, `local_bash`, does not count, so the turn still ends as has-question / ready-for-review; every task counts when the CLI's list could not be read, and a summary stored before falls back to `backgroundTasks`); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
 | needs-permission | A `permission-request` is pending; back to running on `permission-resolved` for that id. |
 | has-question | `result` and no `submit_for_review` since the last user message, unless the next row applies. |
 | ready-for-review | `review-submitted` since the last user message (kept through `/compact`); or a `result` after a review from an earlier turn whose final message asks nothing (`asksUser`: no `?` outside code and links, no "let me know"), [ADR 0016](../../adr/0016-follow-up-turns-return-to-ready-for-review.md). |
@@ -257,6 +284,33 @@ the last 4 KB of output seen (`outputTail`) and `stopRequested` (set by oIDE's s
   restart, unarchive) takes the summary's running entries as stopped at the summary's `updatedAt`. Nothing new is
   stored: the list lives in the summary, built from the events.
 - `backgroundTasks` (the CLI's count) stays for older readers.
+- `workingBackgroundTasks` is that count without `local_bash` entries; only it decides whether a turn's end keeps
+  the agent running (a command left running is not the agent working: it is shown in this list instead).
+
+### Stopping one background command
+
+`sup.stopBackgroundCommand(agentId, commandId)` (IPC `agents.stopBackgroundCommand`) stops one command, never the
+agent ([ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md)). It refuses (undefined → `not_found`) an
+unknown or finished command, or an agent without a live process. Otherwise it marks the entry `stopRequested`, adds the
+oIDE notice row "You stopped `<command>`" to the transcript, and calls the handle's `stopBackgroundCommand`:
+
+- **Claude Code**: the `stop_task {task_id}` control request. The CLI's `success` proves nothing (it answers that for
+  any id); the task's `task_notification` / a task list without it does. The CLI itself tells the agent at its next
+  turn ("stopped by the user or by the app connected to this session").
+- **Codex**: `thread/backgroundTerminals/terminate {threadId, processId}` (the driver initializes with
+  `experimentalApi: true`). `{terminated: false}` means it had already ended; `Method not found` turns Stop off for
+  that agent.
+- **agy**: `process-tree.ts` ends the command's shell and everything under it, found under the agent's own `agy acp`
+  process only. No single match (none, or two runs of the same command that start time cannot tell apart) stops
+  nothing and says so.
+
+It then waits up to 5 s for the entry to leave `running`: `stopped` → outcome `stopped`; another end, or the CLI
+saying it had ended → `already_ended`; no end, or the CLI refused → `failed` with a message (the entry stays
+`running` and `stopRequested` is cleared, so the window shows an error toast). After a Codex or agy stop the line
+`[Sent by oIDE] The user stopped the background command <command>. Do not start it again unless asked.` rides on the
+agent's next text message (`stopNotes`); an idle agent is not woken. Telemetry: `background_command_stopped`.
+Tests: `supervisor.test.ts` (fake-claude replays `real-background-stop-task.jsonl`; its `stop_task` replays the
+recorded stop), `supervisor-background.test.ts` (Codex replay), `codex/driver.test.ts`, `process-tree.test.ts`.
 
 ## Protocol additions (additive)
 

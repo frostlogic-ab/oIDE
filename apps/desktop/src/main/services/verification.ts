@@ -32,7 +32,8 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *    `checks-missing`: never Verified, whatever a reviewer would say;
  * 2. failed → a `check-failure` message to the agent (state `fixing`, round + 1). A check that failed
  *    is first run once more by ChecksService (`rerunFailedChecks`): passing then, it is `flaky` and counts
- *    as passed, so nothing is sent;
+ *    as passed, so nothing is sent. The agent's next submit (a fix round) reruns only the checks that failed
+ *    (`rerunOnlyFailed`, `onlyFailed`): the others are `carried` and count as passed;
  * 3. passed or skipped → an independent reviewer when Settings turns it on (`ReviewerService.start`);
  * 4. verdict fail → the findings go to the agent as review feedback (state `fixing`, round + 1);
  * 5. verdict pass, or reviewer off → `verified`, on the worktree fingerprint it was reached on;
@@ -187,6 +188,8 @@ interface Gate {
   checkRounds?: number;
   changedRounds?: number;
   reviewRounds?: number;
+  /** This gate sent a failed review back (kept across a restart while `fixing: review`): its next review is a follow-up. */
+  reviewSentBack?: true;
   /** The worktree fingerprint this pass's checks ran on, and the one a check-failure send-back went out on. */
   passOn?: string;
   failedOn?: string;
@@ -262,8 +265,11 @@ export interface VerificationOptions {
      * but the project declares checks (then the gate never ends Verified).
      */
     planned(agentId: string): Promise<ChecksPlan>;
-    /** `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). */
-    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean }): Promise<void>;
+    /**
+     * `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). `onlyFailed`: a
+     * fix round after a check-failure send-back in round `round`: run only the checks that failed, when that is safe.
+     */
+    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean; onlyFailed?: { round: number } }): Promise<void>;
     idle(agentId: string): Promise<void>;
     cancel(agentId: string): boolean;
     output(agentId: string, checkId: string): Promise<{ text: string }>;
@@ -289,7 +295,11 @@ export interface VerificationOptions {
   reviewer: {
     whyNot(builderId: string): string | undefined;
     /** `parallel`: it starts before the checks finish, so its first message says they are still running. */
-    start(builderId: string, trigger: 'gate', opts?: { parallel?: boolean }): Promise<unknown>;
+    /**
+     * `followUp`: this gate sent a failed review back before, so the reviewer starts from that review's findings and the
+     * diff since (ADR 0034 amendment 2026-12-14) when the reviewer service can show them; otherwise a full review.
+     */
+    start(builderId: string, trigger: 'gate', opts?: { parallel?: boolean; followUp?: boolean }): Promise<unknown>;
     cancel(builderId: string): Promise<void>;
     /** The work a verdict judged (`ReviewVerdict.fingerprint`, a commit) as a worktree fingerprint (`fingerprint`, the commit's tree). */
     reviewedWork?(builderId: string, verdictFingerprint: string): Promise<string | undefined>;
@@ -663,6 +673,7 @@ export class VerificationService {
       const round = prev?.state === 'fixing' ? prev.round : 0;
       const since = this.verifiedSince(agentId, prev);
       g = { agentId, phase: 'submitted', round, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(since ? { since } : {}) };
+      if (prev?.state === 'fixing' && prev.fixing === 'review') g.reviewSentBack = true;
       if (prev?.state === 'fixing' && prev.fixing === 'checks' && prev.sent) {
         g.fixing = 'checks';
         g.lastSend = { fingerprint: prev.sent.fingerprint, failed: prev.sent.checks.map((c) => ({ id: c.id, name: c.name, status: 'failed' })) };
@@ -1211,8 +1222,12 @@ export class VerificationService {
       else delete g.passOn;
       g.checks = 'running';
       this.publish(g, 'checking');
+      // Fix rounds (verification.md): an answer to a check-failure send-back reruns only the checks that failed. A review
+      // send-back, a main fixer, or the setting off runs the whole list; ChecksService also does when the list, the setup
+      // or a lockfile changed, or main was merged in, since the failed run.
+      const onlyFailed = sentBackChecks && v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id) ? { onlyFailed: { round: g.round } } : {};
       try {
-        await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks });
+        await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed });
         if (token === g.token) this.startEarly(g);
         await this.o.checks.idle(id);
       } catch (err) {
@@ -1300,7 +1315,7 @@ export class VerificationService {
     g.reviewer = 'running';
     this.publish(g, 'reviewing');
     try {
-      await this.o.reviewer.start(id, 'gate');
+      await (g.reviewSentBack ? this.o.reviewer.start(id, 'gate', { followUp: true }) : this.o.reviewer.start(id, 'gate'));
     } catch (err) {
       if (token !== g.token) return;
       g.reviewer = 'skipped';
@@ -1326,7 +1341,7 @@ export class VerificationService {
     g.early = early;
     g.earlyTried = true;
     g.reviewer = 'running';
-    early.started = this.o.reviewer.start(id, 'gate', { parallel: true }).then(
+    early.started = this.o.reviewer.start(id, 'gate', { parallel: true, ...(g.reviewSentBack ? { followUp: true } : {}) }).then(
       () => undefined,
       (err: unknown) => {
         early.failed = true;
@@ -1983,6 +1998,7 @@ export class VerificationService {
     g.sentBack = true;
     g.round = round;
     g.reviewRounds = (g.reviewRounds ?? 0) + 1;
+    g.reviewSentBack = true;
     g.sawWorking = false;
     this.publish(g, 'fixing');
     try {

@@ -21,8 +21,8 @@ const { mkdir, readdir, rename } = plainFsPromises;
  * right away; the trash folder is then deleted in the background. When the rename fails (another
  * drive, a program holding the folder) the folder is deleted in place, in the helper, and its error
  * (errno `code` kept: `isLockError`) reaches the caller, which queues it (cleanup-queue.ts). A trash
- * folder that cannot be deleted goes to `onTrashFailed` (the cleanup queue); one a quit left behind
- * is deleted by `sweepTrash` at the next start.
+ * folder that cannot be deleted goes to `onTrashFailed` (the cleanup queue); one a quit or a helper
+ * exit left behind is deleted by `sweepTrash`, at start and on every cleanup tick (5 minutes).
  *
  * Without `fork` (plain-Node tests, web mode) everything runs in this process, as before.
  */
@@ -109,6 +109,8 @@ export class TreeDeleter {
   private readonly pending = new Map<number, Pending>();
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly background = new Set<Promise<void>>();
+  /** Trash folders being deleted right now (a sweep must not start a second delete of one). */
+  private readonly deleting = new Set<string>();
   private disposed = false;
 
   constructor(private readonly o: TreeDeleterOptions) {}
@@ -139,17 +141,23 @@ export class TreeDeleter {
     return this.inHelper(path, opts);
   }
 
-  /** Start: delete what a quit left in the trash folder (in the background). `skip`: already queued. */
+  /**
+   * At start and on every cleanup tick: delete what a quit or a helper exit left in the trash folder (in the
+   * background). Skips folders being deleted already and `skip` ones (queued in the cleanup queue). Returns how many
+   * deletes it started.
+   */
   async sweepTrash(skip?: (path: string) => boolean): Promise<number> {
+    if (this.disposed) return 0;
     const names = await readdir(this.o.trashDir).catch(() => [] as string[]);
     let n = 0;
     for (const name of names) {
       const p = join(this.o.trashDir, name);
-      if (skip?.(p)) continue;
+      if (this.disposed) break;
+      if (this.deleting.has(p) || skip?.(p)) continue;
       this.deleteTrashed(p, {});
       n++;
     }
-    if (n) this.o.log?.debug('deleting folders a quit left in the worktree trash', { count: n });
+    if (n) this.o.log?.debug('deleting folders left in the worktree trash', { count: n });
     return n;
   }
 
@@ -190,11 +198,14 @@ export class TreeDeleter {
   }
 
   private deleteTrashed(trashPath: string, opts: DeleteOpts): void {
-    const p = this.deleteInPlace(trashPath, opts).catch((err: unknown) => {
-      if (this.disposed) return;
-      this.o.log?.warn('a folder in the worktree trash could not be deleted yet', { code: (err as NodeJS.ErrnoException).code });
-      this.o.onTrashFailed?.(trashPath, err);
-    });
+    this.deleting.add(trashPath);
+    const p = this.deleteInPlace(trashPath, opts)
+      .catch((err: unknown) => {
+        if (this.disposed) return;
+        this.o.log?.warn('a folder in the worktree trash could not be deleted yet', { code: (err as NodeJS.ErrnoException).code });
+        this.o.onTrashFailed?.(trashPath, err);
+      })
+      .finally(() => this.deleting.delete(trashPath));
     this.background.add(p);
     void p.finally(() => this.background.delete(p));
   }

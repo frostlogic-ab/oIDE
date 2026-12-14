@@ -819,6 +819,9 @@ describe('VerificationService: the reviewer step', () => {
     h.work();
     await h.submit();
     expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    // The first review is a full one; the one after the send-back starts from its findings (ADR 0034 amendment 2026-12-14).
+    expect(h.reviewer.start.mock.calls[0]).toEqual(['a1', 'gate']);
+    expect(h.reviewer.start.mock.calls[1]).toEqual(['a1', 'gate', { followUp: true }]);
     expect(h.ver()).toMatchObject({ state: 'reviewing', round: 1, reviewer: 'running' });
     h.endReview('pass', verdict('pass'));
     await flush();
@@ -1861,6 +1864,50 @@ describe('VerificationService: re-verify on its own when Verified work changes',
     await flush();
     expect(h.ver()).toBeUndefined();
     expect(h.svc.active('a1')).toBe(false);
+  });
+});
+
+describe('VerificationService: fix rounds rerun only the checks that failed', () => {
+  const FAILED: ChecksRunCheck[] = [
+    { id: 'lint', name: 'pnpm lint', status: 'passed', exitCode: 0 },
+    { id: 'test', name: 'pnpm test', status: 'failed', exitCode: 1 },
+  ];
+
+  it('the submit after a check-failure send-back asks for the failed checks only, with the round they went back in', async () => {
+    const h = harness({ checks: FAILED });
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'checks', round: 1 });
+    h.work();
+    h.setFingerprint('fp-2');
+    h.setChecks(PASSED);
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true, onlyFailed: { round: 1 } });
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+  });
+
+  it('the whole list after a review send-back', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    await h.submit();
+    h.endReview('fail', verdict('fail'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'review' });
+    h.work();
+    h.setFingerprint('fp-2');
+    await h.submit();
+    expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+  });
+
+  it('the whole list with the setting off, and for a main fixer', async () => {
+    for (const h of [harness({ checks: FAILED, verification: { rerunOnlyFailed: false } }), harness({ checks: FAILED, fixesMain: true })]) {
+      await h.submit();
+      expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'checks' });
+      h.work();
+      h.setFingerprint('fp-2');
+      h.setChecks(PASSED);
+      await h.submit();
+      expect(h.checks.run).toHaveBeenLastCalledWith('a1', 'submit', { rerunFailed: true });
+    }
   });
 });
 

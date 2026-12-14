@@ -40,6 +40,7 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 | `remove(projectPath, path, { force, deleteBranch, retries=5, delayMs=300 })` | Without `force`, the checks `git worktree remove` makes first: a locked worktree, or one with modified or untracked files (`git status --porcelain --ignore-submodules=none`; ignored files such as `node_modules` do not count), is refused with a `GitError` and left untouched. Then oIDE deletes the folder itself with the injected `deleteTree`, else `removeTree` (`fs.rm`, never following junctions; the whole tree retried `retries` times, linear `delayMs`, on `EBUSY`/`EPERM`/`ENOTEMPTY`; a walk-and-unlink fallback when `fs.rm` silently left a non-ASCII path), unlocks a locked worktree when forced, and runs `git worktree prune`. Not `git worktree remove`: see below. Refuses the main checkout. `isLockError(err)` tells a held file (`EBUSY`, "being used by another process") from the rest. |
 | `recycle(projectPath, path, { branch? })` | Empties a finished agent's worktree for the next one: `git checkout --detach --force <default branch>`, `git clean -ffd`, the ignored files of `AGENT_LOCAL_PATHS` deleted, then its branch (also when a step after the checkout fails). Refuses the main checkout, a locked worktree, one mid-rebase, `am` or bisect, one with `skip-worktree` / `assume-unchanged` files, and one `git status` still calls changed afterwards (a submodule at another commit: neither step puts one back). See [Warm worktrees](#warm-worktrees) |
 | `adopt({ …create's options, path })` | Puts a new agent's branch in a recycled worktree, with `create`'s base and unique-slug rules: `checkout --detach --force <base sha>`, `clean -ffd`, the same `git status` check, then `git switch -c oide/<slug> <base>`. `WorktreeInUseError` when a branch is checked out there |
+| `restore({ projectPath, projectId, branch, location?, path?, avoid? })` | Unarchive of an agent whose folder was cleaned up while its branch was kept: `git worktree add <path> oide/<slug>`, at the branch's tip (not detached). `path` (the old one) when nothing is there, git lists no worktree there and `avoid(path)` (another agent's recorded worktree, the warm pool's) says no; else `root/<slug>` with `create`'s unique-name rules (`-2`, `-3`). Prunes a stale entry that still holds the branch first. With `onlyPath` (Unarchive: the agent CLI finds its session only in the old folder) a taken `path` throws `WorktreePathTakenError` instead of a fresh name, with `reason: 'leftover'` when only a folder git knows nothing of and nobody claims is there (files a cleanup could not delete), else `'taken'`. Throws `BranchGoneError` when the branch no longer exists, and refuses a non-`oide/` branch and one checked out in another worktree. Returns `{ path, branch }`. See [agent-supervisor](agent-supervisor.md) (archive and unarchive) |
 | `prune(projectPath)` | `git worktree prune -v` (startup sweep) |
 | `orphans(projectPath, projectId, knownPaths)` | Worktrees under our two roots that no known agent owns, plus leftover folders git no longer lists (`registered: false`) |
 | `runSetup(path, command, opts)` | Streams the setup command's output. The agents service passes `.oide/setup`, or without one the lockfile install line ([agent-supervisor › Setup](agent-supervisor.md)) |
@@ -76,8 +77,26 @@ under 11 ms with the delete in a helper process.
 4. **Failures.** A trash folder that cannot be deleted is queued in `pending-cleanup.json` (no
    "Finished removing" notice when it goes: its worktree was already gone). If the helper exits
    mid-delete (a crash, a kill), the delete rejects with code `EOIDEHELPEREXIT` instead of hanging,
-   and the cleanup queue retries the folder. A trash folder left by a quit is deleted at the next start
-   (`sweepTrash`, skipping queued ones).
+   and the cleanup queue retries the folder (any error queues it: a lock or denial as `locked` / `denied`,
+   anything else as `other`). A trash folder left by a quit or a helper exit is deleted by `sweepTrash`, at start
+   and on every cleanup tick (every 5 minutes), skipping queued ones and ones being deleted already.
+5. **Never lost.** Every path that decides to delete a worktree stamps the agent's cleanup key
+   (`wtcleanup:<agentId>`, [below](#clean-up-worktrees-every-archived-agent)) *before* the delete starts and clears
+   it only once the folder is gone: Merge, landing, a merged PR, Clean up worktrees, and the deletes the archive
+   decides itself (`decided: true`: reviewer and retrieval agents, an artifact agent whose artifact went, Discard
+   with its folder; `AgentsService.archiveAgent` and `GitService.deleteDecided`). When `Supervisor.archive` cannot
+   remove the folder the agent is archived anyway with `worktreeRemoved: false` and the key stays, so the
+   archived-agent sweep tries again. A sweep that finds a key whose agent is still live and not yet archived (its
+   archive is still killing the process or deleting the folder) leaves the key alone for that archive; Unarchive
+   drops the key of an agent put back on the Wall, and a failed archive (the agent stays) drops its decided key. A
+   decided key never outlives the choice it stood for: an archive that keeps the folder (Discard with "Keep the
+   folder", Archive by hand) drops one an earlier archive left (`dropDecided`), and the start-up sweep first drops the
+   key of every agent restored on the Wall, not archived (an archive a quit or a crash cut short), before it awaits
+   anything, so it can never touch a key of an archive started after it.
+   `AgentsService.deleteWorktreeFolder` queues the folder in
+   `pending-cleanup.json` for *any* error that leaves it on disk inside the project's worktree roots (`lastError:
+   'other'` for one that is no lock or denial: a git timeout, `worktree prune` failing), instead of throwing; the
+   holder report stays for lock errors. A folder outside the roots still throws.
 
 Without a helper (plain-Node tests, web mode) the delete runs in-process, in place, as before. Debug
 log lines: `tree delete (helper process)` / `(main process)` with the time it took, and `slow artifact
@@ -133,9 +152,15 @@ worktrees, which never enter the pool.
 Recycling helps only once an agent has finished. `WorktreePrewarmer` (`services/worktree-prewarm.ts`) also has the pool
 make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopilot starts finds its dependencies there.
 
-- **A new one**, while a trusted project has fewer ready worktrees than the least of: the eligible cards of its boards
-  with Autopilot on (`AutopilotService.status()`, `eligible`; none while Autopilot is paused), the free Max running
-  slots (less the agents queued for one), and the project's Keep up to N. `WorktreeManager.prepare`: detached on the
+- **A new one**, while a trusted project has fewer ready worktrees than the least of: the cards Autopilot will start
+  next (`wanted`), and the project's Keep up to N. Those are the eligible cards of its boards with Autopilot on
+  (`AutopilotService.status()`, `eligible`; none while Autopilot is paused, or on a board held by `paused`). A board
+  that holds on nothing or only on `no_slot` counts all of them, whether or not a running slot is free now: its next
+  card starts the moment a builder ends its turn, too soon for a worktree to be made then, so they are made while
+  every slot is busy. A board held by anything else (`main_failing`, `review_wip`, `daily_cap`, `usage_ceiling`,
+  `rate_limited`, `signed_out`, `untrusted`) counts only as many as there are free Max running slots (less the agents
+  queued for one). An agent that starts in one has its setup noted as `prewarmed` (`take` says so; a finished agent's
+  worktree is `reused`). `WorktreeManager.prepare`: detached on the
   default branch, in the project's worktree folder (`ready`, `ready-2`, ...). Then the project's setup, the same
   command, time limit and trust rule as an agent's (`runAgentSetup`).
 - **A refresh** of a ready one whose setup key is not that of main's tip, whatever the cards say:
@@ -169,10 +194,16 @@ hand. Discard keeps its own dialog's choice. All of it is `GitService` (`git.ts`
 
 - **When.** Merge, landing and a merged PR stamp the key before the archive; `AgentsService.archiveAgent` calls
   `GitService.noteArchived` right after an archive as `completed` or `archived-by-user`. The key is
-  `ui_state` `wtcleanup:<agentId>` → `{ at, reason }` (`merged`, `pr-merged`, `completed`, `archived-by-user`). Right
-  away: the delete runs in the background after the archive (or Merge) returns, never inside it, and the key stays
-  until it settles. After 7 days: the startup sweep `sweepArchived` deletes it once 7 days have passed since `at`; with
-  Right away it finishes deletes a quit or a failure interrupted. Never: nothing is stamped or swept. Keys an older
+  `ui_state` `wtcleanup:<agentId>` → `{ at, reason }` (`merged`, `pr-merged`, `completed`, `archived-by-user`), plus
+  `decided: true` for a delete the archive decided itself (it goes whatever this setting says, without the
+  uncommitted-work check: those worktrees are throwaway), and `tries` / `nextAt` after a failed delete. Right away: the
+  delete runs in the background after the archive (or Merge) returns, never inside it, and the key stays until it
+  settles. The sweep `sweepArchived` runs at start and on every `CleanupScheduler` tick (every 5 minutes, through
+  `GitService.track` so dispose waits for it, one run at a time; one agent's delete never runs twice at once): After 7
+  days deletes the worktree once 7 days have passed since `at`, **without a restart**; with Right away it finishes
+  deletes a quit or a failure interrupted. A failed delete waits out a backoff on the tick (5, 10, 20 … minutes, at
+  most 2 h, as the cleanup queue); the start-up sweep tries it at once. Never: nothing is stamped or swept (decided
+  deletes still are). Keys an older
   version wrote for merged agents (`merged:<agentId>` → the merge time) are moved to `wtcleanup:` as `merged` by the
   sweep, so nothing pending is lost on upgrade.
 - **Never loses work** (`cleanUpNow`). A worktree with uncommitted or untracked (not ignored) files is kept and logged
@@ -184,8 +215,11 @@ hand. Discard keeps its own dialog's choice. All of it is `GitService` (`git.ts`
   retries a held folder.
 - **After.** As before: the archived summary gets `worktreeRemoved: true` and `resumeBlocked: WORKTREE_GONE`
   ("worktree deleted" in Archived; Resume is blocked) and `agents.archived` is emitted. A delete that throws keeps the
-  key for the next start. Each handled agent sends `worktree_cleanup` (`reason`, `when`, `outcome`;
-  [telemetry](telemetry.md)). Tests: `worktree-cleanup.test.ts` (real repositories).
+  key for the background sweep. Each agent Clean up worktrees handled sends `worktree_cleanup` (`reason`, `when`,
+  `outcome`; `failed` once, at the first failure); a delete the sweep finishes after a failure sends
+  `worktree_delete_retried_ok` with `source: 'sweep'` ([telemetry](telemetry.md)). Tests: `worktree-cleanup.test.ts`
+  (real repositories), `git.test.ts` (a merged PR whose delete fails once), and
+  `test/integration/worktree-cleanup-durable.test.ts`.
 
 ### Leftover agent branches and worktrees
 
@@ -233,10 +267,12 @@ because a program is using a file in it", and the folder (68,687 entries from a 
 | **Daemons that keep the folder as their current directory** | An agent ran `docker`; Docker Desktop (`com.docker.backend.exe`, `com.docker.build.exe`, `docker-sandbox.exe`, `wsl.exe`, `wslhost.exe`) started from the worktree and daemonized, so `taskkill /T` on the agent never reached it, and it held the worktree root open (`EBUSY` on `rmdir`). Restart Manager sees files, not folders, so it found nothing. | On a failed delete, `reliability/folder-holders.ts` lists the user's own processes with a handle on the folder (Windows: the system handle table through a fixed PowerShell script, folder passed in an env var, C# helper compiled through CodeDom rather than `Add-Type` so no module is autoloaded; macOS/Linux: `lsof +d`; 25 s timeout, of which the Windows handle scan itself takes at most 8 s) and the notice names them: "Docker Desktop (com.docker.backend.exe) still has this folder open. Quit it, and oIDE will finish removing the folder." oIDE never ends programs it did not start. After an agent stops or is archived, the same scan (Windows, best effort) warns in the agent's log when something still holds its worktree. |
 | **oIDE itself, through Electron's asar support** (2026-11-27, the most common cause in the logs) | Electron patches `node:fs` in the main process so that any `*.asar` file looks like a folder, and it opens every archive it touches and keeps the handle in a process-wide cache that is never closed. Every worktree with `node_modules` has one (`electron/dist/resources/default_app.asar`). `fs.rm(worktree)` walked into it and failed with `EBUSY: rmdir '…\default_app.asar'`; from then on oIDE held the file open, so neither its background retries nor Explorer could delete the folder until oIDE quit. The holder scan never showed it because it leaves oIDE's own process out. | Every delete and every read of user folders in main goes through `plainFs` / `plainFsPromises` (`@oide/git`, `plain-fs.ts`): Electron's unpatched `original-fs`, plain `node:fs` outside Electron. Used by `removeTree`, the cleanup queue, `diff.ts` (untracked files), Files (tree, read, write) and Files › Search. `plain-fs.test.ts` runs the real Electron binary on a folder holding `default_app.asar`: `node:fs` gets `EBUSY`, `plainFs` deletes it. New code in main that touches files in a project or worktree should use `plainFs` too. |
 
-The folder then waits in `<userData>/pending-cleanup.json` and is retried every 5 minutes while
-oIDE runs (backoff per folder: 5, 10, 20 … minutes, at most 2 h) and at every start; "Finished
-removing <name>" when it goes, and Settings › Diagnostics lists the folders with Retry now and Show
-holders ([reliability](reliability.md#windows)).
+The folder then waits in `<userData>/pending-cleanup.json` (so does one any other error left on disk, as `other`) and
+is retried every 5 minutes while oIDE runs (backoff per folder: 5, 10, 20 … minutes, at most 2 h) and at every start;
+"Finished removing <name>" when it goes, and Settings › Diagnostics lists the folders with Retry now and Show
+holders ([reliability](reliability.md#windows)). After 20 tries (3 for an `other` error) oIDE stops trying on its own
+but keeps the entry, marked `gaveUp`: it stays listed, and Retry now still works. The archived-agent sweep and the
+trash sweep run on the same 5-minute tick, so no delete waits for a restart.
 
 ## Status, diffs, log (`status.ts`, `diff.ts`, `patch.ts`, `log.ts`)
 

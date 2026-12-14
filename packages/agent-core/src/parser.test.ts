@@ -178,7 +178,7 @@ describe('parser against real CLI 2.1.325 recordings', () => {
  * line parses and nothing is thrown on or turned into `unknown`.
  */
 describe('parser against real CLI 2.1.333 background-command recordings', () => {
-  const BACKGROUND = ['finish', 'kill', 'timeout', 'watcher', 'turn-end', 'stop-task'];
+  const BACKGROUND = ['finish', 'kill', 'timeout', 'watcher', 'turn-end', 'stop-task', 'exit', 'subagent'];
   const counts = (ev: ReturnType<typeof parseTranscript>) => byType(ev, 'background-tasks').map((e) => e.count);
   const ends = (ev: ReturnType<typeof parseTranscript>) =>
     byType(ev, 'subagent-task')
@@ -241,6 +241,15 @@ describe('parser against real CLI 2.1.333 background-command recordings', () => 
     expect(done).toBeGreaterThan(firstResult);
     expect(ends(ev)).toEqual(['completed']);
     expect(byType(ev, 'user-text')).toEqual([]);
+  });
+
+  it('exit: a foreground command that fails comes back as an error result whose first line is "Exit code 2"', () => {
+    const ev = parseTranscript(fixture('real-background-exit.jsonl'));
+    const bash = byType(ev, 'tool-use').find((t) => t.name === 'Bash')!;
+    expect(bash.input).toMatchObject({ command: 'node fail.js' });
+    const result = byType(ev, 'tool-result').find((r) => r.toolUseId === bash.toolUseId)!;
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe('Exit code 2\nfailing\nbad input');
   });
 
   it('stop-task: get_task_output and stop_task control requests answer success; the stop ends the task', () => {

@@ -280,6 +280,7 @@ export const BACKGROUND_FILES = {
   'finish.js': "for (let i = 1; i <= 3; i++) setTimeout(() => console.log('step ' + i), i * 1000);\nsetTimeout(() => { console.log('finish done'); process.exit(3); }, 4000);\n",
   'tick.js': "let n = 0;\nsetInterval(() => console.log('tick ' + ++n), 1000);\n",
   'sleep.js': "console.log('sleeping');\nsetTimeout(() => console.log('woke'), 120000);\n",
+  'fail.js': "console.log('failing');\nconsole.error('bad input');\nprocess.exit(2);\n",
   'later.js': "console.log('later started');\nsetTimeout(() => { console.log('later done'); process.exit(0); }, 15000);\n",
 };
 const firstTaskId = (st) => st.tasks.find((t) => t.task_type === 'local_bash')?.task_id ?? st.tasks[0]?.task_id ?? 'none';
@@ -303,6 +304,11 @@ export const BACKGROUND_SCENARIOS = {
     lingerMs: 10_000,
     steps: [{ user: 'Use the Bash tool with run_in_background: true to run `node tick.js` (a watcher that prints a line every second). Read its output three times with your tool for background output, running Bash `sleep 2` between reads. Then stop it with your tool for stopping background tasks and reply with the last line you saw.' }],
   },
+  // A foreground command that fails: Claude Code's error result ("Exit code 2" first line), read by Focus.
+  exit: {
+    lingerMs: 3000,
+    steps: [{ user: 'Use the Bash tool (not in the background) to run `node fail.js` (it exits with code 2). Then reply with its exit code only.' }],
+  },
   'turn-end': {
     lingerMs: 25_000,
     steps: [{ user: 'Use the Bash tool with run_in_background: true to run `node later.js` (it ends by itself after about 15 seconds). Do not wait for it and do not read its output: end your turn right away with the single word: started.' }],
@@ -317,9 +323,14 @@ export const BACKGROUND_SCENARIOS = {
       { user: 'In one line: what happened to the background command you started, and how do you know?' },
     ],
   },
+  // A subagent starts the command, so its Bash call carries the subagent's parent_tool_use_id.
+  subagent: {
+    lingerMs: 10_000,
+    steps: [{ user: 'Use the Agent tool to start one general-purpose subagent, and give it this task: "Use the Bash tool with run_in_background: true to run `node finish.js` (it prints a few lines and exits after about 4 seconds). Wait for it to finish, reading its output, and report its exit code and last line." Do not run the command yourself. When the subagent is done, reply with its report in one line.' }],
+  },
 };
 /** Tools a background scenario may use without a prompt (the session has no prompt tool). */
-const BACKGROUND_ALLOWED = 'Bash,PowerShell,TaskOutput,TaskStop,KillShell,BashOutput,Monitor';
+const BACKGROUND_ALLOWED = 'Bash,PowerShell,TaskOutput,TaskStop,KillShell,BashOutput,Monitor,Agent,Task,Read';
 
 /**
  * Fixture trim for the background recordings: drops lines that carry the user's own setup and nothing

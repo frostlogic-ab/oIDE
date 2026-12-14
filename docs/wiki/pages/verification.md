@@ -179,6 +179,42 @@ ended `failed` or `timed-out` **once more**, right away, before the run ends:
 Why: one timeout under load used to cost a whole fix round (an agent turn that learns "not caused by
 this branch") and could end the work as "Gate failed".
 
+### Fix rounds: rerun only the checks that failed
+
+When the builder submits again after a `check-failure` send-back (`fixing: checks`), the gate runs **only the checks
+that failed** in that round (`ChecksService.run(id, 'submit', { rerunFailed, onlyFailed: { round } })`), with the usual
+flaky rerun and `rerunFiles`. Lint and typecheck that passed a minute ago are not run again under load to confirm a
+one-file fix; the full list still runs before anything lands ([local landing](#local-landing-a-merge-queue-for-verified-work)
+runs the project's checks on the merged tree, and a PR's CI runs everything).
+
+- **Carried.** A check that passed on its first try in the agent's last gate run keeps that result: its row is
+  `passed` with `ChecksRunCheck.carried = { round, at }` (the gate round it passed in, 1 = the first submit's checks;
+  when it finished) and that run's duration, and its output file stays. A check carried before keeps its first round.
+  A `flaky` check (failed, then passed) is not carried: it runs again. Review shows "Passed in round N, not run again"
+  beside the duration.
+- **The whole list instead** when any of these holds: the setting is off; the last round was not a check failure (a
+  review send-back, conflicts with main, a fresh submit); the agent fixes a failing main (`fixesMain`); or, decided by
+  `ChecksService.carryOf` with `checks-carry.ts`: the agent's last run was not a finished gate run of its own work alone
+  (a gate batch, a run that looked like the machine, a manual run, nothing since a restart), it ran another checks list
+  (`checksHash` differs), or since the failed run `.oide/setup`, `.oide/checks.json` or a lockfile (any folder) changed
+  in the worktree (`git diff-tree` between the two worktree fingerprints, which are tree ids), a merge commit landed on
+  the branch (the agent merged its base), or the failed run's commit is no longer in the branch (a reset or a rebase).
+  Git that cannot tell runs the whole list. A list that changes while the run waits drops the carry too.
+- **Verified** still needs every check of the list to be passed, flaky or carried. A run with carried rows is never a
+  whole-list answer: `CheckedTrees` stores none (`wholePass` refuses a `carried` row, and fix rounds run alone), so
+  landing runs the full list on the merged tree before merging.
+- **Gate batches.** A fix round that runs only some checks is never stacked into a whole-list gate batch: it runs alone
+  (`alone: 'fix-round'`, no fast-checks-first step). One whose carry was dropped (the list changed) may be batched again.
+- **Builder prompt.** `checkFailureText` tells the builder to rerun only what failed: oIDE reruns the failed checks after
+  the submit, and the full list runs when the work lands.
+- **Setting.** Settings › Agents › Verify work before review › "After a fix, rerun only the checks that failed"
+  (`agents.verification.rerunOnlyFailed`, default on; disabled while checks are off). Off: every fix round runs the
+  whole list, as before.
+- **Telemetry.** `checks_run.carried` (count bucket): the checks a fix round did not run again; unset when every check ran.
+- Code: `apps/desktop/src/main/services/checks-carry.ts` (`wholeListWhy`, `headOf`; the commit HEAD was on is kept per
+  agent in memory when a gate run starts), `checks.ts` (`carryOf`, `rowsOf`), `verification.ts` (`runPass`). Tests:
+  `checks-fix-round.test.ts` (real git, the real runner and gate), `verification.test.ts` › fix rounds.
+
 ### Rerun only the failing test files (`rerunFiles`)
 
 Rerunning a whole test suite costs as long as the first try (about 6 minutes for oIDE) under the same
@@ -375,6 +411,20 @@ security; missing tests; changes outside the task; weakened tests, checks or lin
 remarks. Each block from an agent, a card or the repo is a `<data label="…">` block (closing tags
 neutralised, 20 000 characters at most) and the message says it is data.
 
+**Follow-up review after a send-back** (ADR 0034, amendment 2026-12-14). Every verdict records the commit it judged
+(`ReviewVerdict.commit`: the branch tip the reviewer's worktree was made from). When the gate starts a review after it
+sent a failed review back (`ReviewerService.start(id, 'gate', { followUp: true })`), the builder's last verdict came
+from the gate and failed, and that commit is still an ancestor of the branch (`diffSince` in `@oide/git`), the first
+message adds, before the rubric: a `<data>` block "The earlier review" (its summary, its findings: the review comments
+with `author: 'reviewer'` it placed and its "Findings not on a changed file", each with severity, file and line; its
+unmet criteria with their notes), a `<data>` block with the diff from that commit to the branch now (over 60 000
+characters, `FOLLOW_UP_DIFF_MAX_CHARS`, it is left out and the message says so), and the brief `FOLLOW_UP_BRIEF`: first
+check that each earlier finding is resolved, then read what changed since for new problems. Step 1 says the same, with
+`review_diff` (still the whole change) for more. The rubric and one answer per criterion still apply, and
+`normalizeVerdict` is unchanged. The verdict records `followUp: { of, findings }`. A first review, Request a review, a
+resolution review and an earlier commit git cannot find on the branch (rewritten history) get the full message, word for
+word.
+
 ### The reviewer's tools
 
 `buildLaunch` with `reviewOf` set: `reviewerContract` as the whole system prompt, `--tools
@@ -553,7 +603,7 @@ verdict records `criteriaChanged` (the card changed since the builder received i
   Send feedback prefixes them "Reviewer (<severity>): ".
 - Stored on the builder as `AgentSummary.reviewVerdict` (`ReviewVerdict`: result, summary, findings,
   `severities`, `reviewerId`, `provider` (the reviewer's CLI), `builderProvider`, `fallbackReason?`,
-  `fingerprint`, `trigger`, `at`, and with criteria
+  `fingerprint`, `commit` (the commit it judged), `trigger`, `at`, `followUp?` (a [follow-up review](#starting-a-review)), and with criteria
   `criteria[{text, met, note?}]`, `criteriaChanged`, `criteriaSent`) through
   `Supervisor.setReviewVerdict`. `fingerprint` is `GitService.workFingerprint` (branch tip plus a hash of
   uncommitted changes); `review.reviewerState.changedSinceReview` compares it with now, for "Changed
@@ -585,7 +635,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 - Review ([screen-review](screen-review.md#request-a-review)): Request a review (disabled with the
   reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, findings by
   severity, "Reviewed by Antigravity" or why the same CLI reviewed, "3 of 4 criteria met" with each note,
-  summary), "Changed since this review", and under it the design check ("Design: does not match" with each
+  summary), "Follow-up review: 3 earlier findings checked" on a follow-up review, "Changed since this review", and under it the design check ("Design: does not match" with each
   difference, [above](#the-design-check)).
 - Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer · Antigravity" (or "· Claude Code")
   badge naming the builder on the reviewer's tile; "Review: pass", "Review: fail · N findings" or "Review: fail · 1 of 4 criteria
@@ -595,7 +645,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution, parallel }`
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution | follow_up, parallel }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 `reviewer_design_verdict { result: matches | minor | mismatch | not_checked }` when the card links a design
 ([the design check](#the-design-check)); never the design, a screenshot or a finding.
@@ -629,6 +679,8 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    declares checks and none ran, the gate ends at once in **`checks-missing`** (below), never Verified.
    A check that failed or timed out runs once more first
    ([flaky checks](#flaky-checks-one-rerun-before-a-send-back)); one that passes then is `flaky` and counts as passed.
+   The submit that answers a check-failure send-back runs only the checks that failed; the others are carried
+   ([fix rounds](#fix-rounds-rerun-only-the-checks-that-failed)).
    The run waits for the machine first; a run cancelled under the gate, or a failure that looks like the
    machine (`environment`), runs again later without a round, and two agents failing the same test files
    raise one line alarm instead of a send-back
@@ -640,8 +692,9 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    says: fix the cause; never skip, disable or delete a test or check, never loosen a lint or type
    rule; if the failure is not caused by this branch change nothing and say so; commit; call
    `submit_for_review` again. It asks the agent to rerun **only what failed** (the failing check, or a
-   test check's failing test files, as the gate's own rerun does) and to leave the full list to the gate,
-   which runs it again after the submit; it names that list as it is now (`gateChecks`: the accepted
+   test check's failing test files, as the gate's own rerun does) and to leave the rest to the gate: it
+   reruns the failed checks after the submit ([fix rounds](#fix-rounds-rerun-only-the-checks-that-failed)), and the
+   full list runs when the work lands; it names that list as it is now (`gateChecks`: the accepted
    list from `ChecksService.gateChecks`, names and commands JSON-quoted as data). State `fixing` (`fixing: checks`), round + 1. Before anything is sent, the
    failed checks run on the branch's base ([Not caused by this branch](#not-caused-by-this-branch-the-base-comparison)):
    only the checks that pass there go back, and the message names the others as main's (`mainFails`).
@@ -651,7 +704,9 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 4. **Verdict fail** → the findings go to the agent as review feedback by the same code as Review ›
    Send feedback (`sendReviewFeedback`; the comments are marked sent). Only the reviewer's comments
    go: comments a person is still drafting in Review stay unsent and theirs. A note quotes the
-   reviewer's summary as data. State `fixing` (`fixing: review`), round + 1. A reviewer that ends
+   reviewer's summary as data. State `fixing` (`fixing: review`), round + 1. The next review of this gate is a
+   [follow-up review](#starting-a-review): it is shown the earlier findings and the diff since the commit they were
+   given on, and checks each finding first. A reviewer that ends
    with no verdict, or errors, fails the gate with that reason.
 5. **Verdict pass, or reviewer off** → `verified`, with the worktree fingerprint, unless the submission
    touches [paths that always need a person](human-paths.md) (`HumanPathsService.verdictFor`, a check
@@ -735,7 +790,9 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
   oIDE runs these after you submit and sends back any failure; do not run them yourself as a final pass,
   and do not run the whole test suite; while you work, run what you need to make progress (a test file
-  you wrote or changed, a typecheck of one package); acceptance criteria that name these commands are
+  you wrote or changed, passed by its path such as `e2e/login.spec.ts` and never a bare name, because runners
+  match a name against the full path and the worktree folder is named after the task, so `login` can match
+  every file and run the whole suite; a typecheck of one package); acceptance criteria that name these commands are
   met by oIDE's run; a check not in the list is not covered (run it yourself if the task or the project
   asks); list under `checks` in `submit_for_review` only what you actually ran. The merge-before-submit
   rule (`syncContract`) no longer asks to "re-run the project's checks" either: the gate checks the merged branch.
@@ -1121,8 +1178,9 @@ submission, the gate may check several waiting submissions together on one tree:
 what they land on (as a [local landing batch](#local-landing-a-merge-queue-for-verified-work) does). For each member, "checks passed" then means they
 passed on a tree that holds its pinned commit, main and the other members; a failure goes to a builder only once it is
 pinned on that member alone; landing still checks the final tree. Never batched: fixers of a failing main, diffs that
-touch [paths that always need a person](human-paths.md) or that the package.json rule flags, and members that conflict
-when stacked.
+touch [paths that always need a person](human-paths.md) or that the package.json rule flags, members that conflict
+when stacked, and [fix rounds](#fix-rounds-rerun-only-the-checks-that-failed) that rerun only the failed checks (they
+run alone: a batch runs the whole list).
 
 - **Setting:** `agents.verification.gateBatch[projectId]` (`gateBatchOf`, `gateBatchCap` in
   `packages/protocol/src/settings.ts`): `auto` (cap 6) for every project not listed, or 1..10; 1 turns batching off.
@@ -1405,6 +1463,7 @@ agents, or both Settings switches off (`applies()`). Those behave exactly as bef
 Settings › Agents › "Verify work before review": `agents.verification = { checks (default true),
 reviewer (default false: it uses the plan), maxRounds (1 to 5, default 3), reviewerModel?,
 rerunFailedChecks (default true: "Rerun a failed check once", disabled while checks are off),
+rerunOnlyFailed (default true: "After a fix, rerun only the checks that failed", disabled while checks are off),
 reviewWhileChecking (default false: "Review while the checks wait", disabled while checks or the reviewer are off) }`. Local
 settings only: nothing in a repository (`.oide/config.json`, `.oide/checks.json`) can switch the gate
 off or change its bound. The screen notes beside the reviewer switch that the "Adversarial review"
@@ -1581,10 +1640,10 @@ before a person looks, and the verdict carries a `design` section.
 reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept, base_failing }` once per
 gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept; `base_failing`: a failed check failed on main too), and the setting keys
-`agents.verification.reviewer`, `agents.verification.maxRounds`, `agents.verification.rerunFailedChecks` and
-`agents.verification.reviewWhileChecking` ([telemetry](telemetry.md)). `review_agent_run.parallel`: the review started
+`agents.verification.reviewer`, `agents.verification.maxRounds`, `agents.verification.rerunFailedChecks`,
+`agents.verification.rerunOnlyFailed` and `agents.verification.reviewWhileChecking` ([telemetry](telemetry.md)). `review_agent_run.parallel`: the review started
 while the checks still waited. `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
-rerun by their failing test files only. Never
+rerun by their failing test files only; `checks_run.carried` the checks a fix round did not run again. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 `review_design_compare_opened { mode }` when a person compares a screenshot with the linked design.

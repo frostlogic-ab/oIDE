@@ -4,7 +4,9 @@ import {
   modelFamilyOf,
   slashCommandOf,
   type AgentSpec,
+  type AgentSummary,
   type ArchiveReason,
+  type BackgroundStopResult,
   type MessageAttachment,
   type PermissionAnswer,
   type PermissionMode,
@@ -86,10 +88,17 @@ const commands: CommandHandlers = {
   'agents.unarchive': (ctx, { input, output }) => {
     ctx.state.archived.delete((input as { agentId: string }).agentId);
     // `artifact`: an artifact's earlier conversation continued from its Agent panel's History.
-    ctx.emit('agent_unarchived', { artifact: Boolean((output as { artifactId?: string } | undefined)?.artifactId) });
+    // `worktree_recreated`: its cleaned-up worktree was made again from its kept branch (setup still to run).
+    const out = output as Pick<AgentSummary, 'artifactId' | 'worktreeRecreated'> | undefined;
+    ctx.emit('agent_unarchived', { artifact: Boolean(out?.artifactId), worktree_recreated: Boolean(out?.worktreeRecreated) });
   },
   'agents.deletePermanently': (ctx, { output }) => {
     if ((output as { deleted?: boolean }).deleted) ctx.emit('agent_deleted', {});
+  },
+  // One background command stopped from oIDE (ADR 0054): the CLI, the outcome and how long it ran; never the command.
+  'agents.stopBackgroundCommand': (ctx, { output }) => {
+    const o = output as BackgroundStopResult;
+    ctx.emit('background_command_stopped', { cli: o.cli, outcome: o.outcome, ran_for: durationBucket(o.ranForMs) });
   },
   'shell.openLink': (ctx, { output }) => {
     // A link in the chat. Never the URL: only whether it opened and whether main had to ask first.

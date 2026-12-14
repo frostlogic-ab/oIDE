@@ -163,10 +163,14 @@ Details worth knowing:
 ## Background commands
 
 Recorded 2026-12-14 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, Bash allowed with
-`--allowedTools`) by `node tools/fake-claude/record.mjs --out <dir> --background`, which runs six scripted sessions
+`--allowedTools`) by `node tools/fake-claude/record.mjs --out <dir> --background`, which runs eight scripted sessions
 in a scratch folder holding small Node scripts (`finish.js` prints three lines and exits 3 after 4 s, `tick.js`
-prints a line a second forever, `sleep.js` waits 120 s, `later.js` ends after 15 s). Fixtures:
-`tools/fake-claude/fixtures/real-background-{finish,kill,timeout,watcher,turn-end,stop-task}.jsonl`. They are
+prints a line a second forever, `sleep.js` waits 120 s, `later.js` ends after 15 s, `fail.js` exits 2). Fixtures:
+`tools/fake-claude/fixtures/real-background-{finish,kill,timeout,watcher,turn-end,stop-task,subagent}.jsonl`, plus
+`real-background-exit.jsonl` (a foreground `node fail.js` that exits 2: the tool_result is `is_error: true` with
+content `"Exit code 2
+failing
+bad input"`, the exit code on the first line, then stdout and stderr). They are
 sanitized like the others and also trimmed (`trimFixtureLine`): no hook lines, no `commands_changed`, no streamed
 tool-input chunks (`input_json_delta` splits paths mid-word, past the sanitizer), and `init` without the user's
 skills, plugins, connectors or local paths. Every output-file path reads `/tmp/scratch` after sanitizing; on disk it
@@ -236,6 +240,19 @@ not woken; asked at its next turn, it said the task-notification reported it "st
 connected to this session". The schema also lists `background_tasks {tool_use_id?}` (move foreground commands to
 the background, Ctrl+B) and `send_task_message`; neither was recorded. No node process of the recordings was left
 running afterwards (checked with `Get-CimInstance Win32_Process`).
+
+**Started by a subagent** (`subagent`, `real-background-subagent.jsonl`, same CLI 2.1.333, with `Agent` and `Read` also in `--allowedTools`; the lead's `Agent` call
+starts a `general-purpose` subagent that runs `node finish.js` in the background and Reads its output until it ends):
+the subagent's `Bash` call carries `parent_tool_use_id` = the lead's Agent call (`toolu_0001`), like every message of a
+subagent. The `system` lines carry no `parent_tool_use_id`; instead the command's `task_started` and
+`task_notification` name the **subagent's** Bash call in `tool_use_id` and add `owned_by_subagent: true` and
+`parent_task_id` (the subagent's own `local_agent` task id); `background_tasks_changed.tasks[]` lists it with that
+`parent_task_id` too, and without the subagent's own task. The end shape is the lead's (`task_updated {status:"failed"}`,
+`task_notification` "…failed with exit code 3"), and it arrived while the subagent was still running. So
+`BackgroundCommandTracker` matches the task to the subagent's Bash call by `tool_use_id` and takes `subagentId` from
+that call's `parent_tool_use_id`. It needs neither new field. The subagent's Reads of the output file refresh the tail
+as the lead's do. The launch result warns that a subagent's command "is terminated when you give your final response
+and no notification can follow that". That end was not recorded, because this command finished first.
 
 ## Permission prompt tool contract
 

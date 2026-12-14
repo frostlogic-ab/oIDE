@@ -288,3 +288,30 @@ as images, the reviewer can flag layout, hierarchy, colour and missing-element d
 - **Consequence.** The judgement is the reviewer model's, from images: evidence, not proof, like the rest of the
   verdict. A fix submitted without new screenshots is Not checked on its next review, so the design check depends on the
   builder capturing the screens it changed (its contract asks for that).
+
+## Amendment (2026-12-14): a review after a send-back starts from the earlier findings
+
+Every gate round got a new reviewer with the same first message. After a failed verdict and the builder's fix, the
+second reviewer knew nothing of the first one's findings: it read the whole branch again and judged it from nothing.
+That spent a full review to confirm a small fix, and it could fail the work on a point the first reviewer let pass,
+which cost another round.
+
+- **Decision.** A reviewer may be shown the earlier review of the same work. `ReviewVerdict.commit` records the commit a
+  verdict judged (the branch tip the reviewer's worktree was made from, after oIDE committed the builder's pending
+  files). When the gate starts a review after it sent a failed review back (`fixing: review`, `start(…, { followUp })`),
+  and the builder's last verdict came from the gate, failed, and its commit is still an ancestor of the branch
+  (`diffSince`), the reviewer's first message adds, before the rubric: a `<data>` block with the earlier verdict's
+  summary, its findings (severity, file and line, text: the review comments with `author: 'reviewer'` it placed and the
+  "Findings not on a changed file" part) and its unmet criteria with their notes; a `<data>` block with the diff from
+  that commit to the branch now, left out (the message says so) over 60 000 characters (`FOLLOW_UP_DIFF_MAX_CHARS`, as
+  `RESOLUTION_MAX_CHARS`); and one brief: first check that each earlier finding is resolved, then read what changed
+  since for new problems. The rubric and one answer per criterion still apply.
+- **Unchanged.** `review_diff` returns the whole change and `normalizeVerdict` is the same: a blocker or major finding,
+  or an unmet criterion, still fails the verdict. Both blocks are data, never instructions (SEC-26), through
+  `dataBlock`. A first review, a person's Request a review, a resolution review (ADR 0036) and a review whose earlier
+  commit git cannot find on the branch get the full message, word for word.
+- **Record.** `ReviewVerdict.followUp = { of, findings }`; Review and the tile's tooltip say "Follow-up review: 3 earlier
+  findings checked"; `review_agent_run.scope` gains `follow_up`.
+- **Consequence.** A follow-up reviewer is anchored on the earlier review: it may miss a problem neither reviewer would
+  have found from the diff since alone. It still has the whole change through `review_diff`, and the earlier findings
+  are evidence to check, not conclusions to repeat.

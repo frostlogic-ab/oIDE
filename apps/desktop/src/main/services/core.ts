@@ -3,7 +3,7 @@ import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
@@ -36,6 +36,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { CheckedTrees } from './checked-trees.js';
+import { headOf, wholeListWhy } from './checks-carry.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
@@ -514,9 +515,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(platform.forkTreeDelete ? { fork: platform.forkTreeDelete } : {}),
     trashDir: join(ctx.userDataDir, 'worktree-trash'),
     log: ctx.log,
-    // A trashed folder still held open: retried by the cleanup queue (every 5 minutes and at the next start).
+    // A trashed folder that could not be deleted: retried by the cleanup queue (every 5 minutes and at the next start).
     onTrashFailed: (p, err) => {
-      if (isRetryableDeleteError(err)) cleanup.schedule(p, undefined, { lastError: isLockedFileError(err) ? 'locked' : 'denied' });
+      cleanup.schedule(p, undefined, { lastError: isLockedFileError(err) ? 'locked' : isRetryableDeleteError(err) ? 'denied' : 'other' });
     },
   });
   // Worktree folders a program kept us from deleting: retried in the folder-delete helper too.
@@ -797,9 +798,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onRemoved: (e) => {
       // A trashed folder's worktree was already gone for the person: no second "Finished removing".
       if (!treeDeleter.isTrash(e.path)) ctx.emit('notify', { level: 'info', message: `Finished removing ${folderName(e.path)}` });
-      ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts) });
+      ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
     },
-    onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE gave up deleting ${p}. Delete the folder yourself when no program is using it.` }),
+    // Every tick, after the queue: archived agents' worktrees (After 7 days comes without a restart; a failed or
+    // interrupted delete is finished), then what a helper exit left in the worktree trash (queued folders skipped).
+    sweep: async () => {
+      await git.sweepArchived(Date.now(), { dueOnly: true });
+      await treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined);
+    },
+    onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` }),
     log: ctx.log,
   });
   const git = new GitService({
@@ -956,6 +963,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     batches: gateBatches,
     // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
+    // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).
+    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now) },
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1591,9 +1600,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       excludeFromFlow: (id) => agents.excludeFromFlow(id),
       get: (id) => agents.supervisor.get(id),
       stop: (id) => agents.supervisor.stop(id),
+      // A decided delete either way: stamped before it starts, retried by the background sweep when it fails.
       cleanup: async (id) => {
         if (agents.supervisor.get(id)) await agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });
-        else await agents.removeWorktreeOf(id);
+        else await git.deleteDecided(id);
       },
       onSummary: (fn) => agents.supervisor.on('summary', fn),
       onGone: (fn) => {
@@ -1647,9 +1657,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       spec: (id) => agents.supervisor.spec(id),
       list: () => agents.supervisor.list(),
       send: (id, text) => void agents.send(id, { kind: 'text', text }),
+      // A decided delete either way: stamped before it starts, retried by the background sweep when it fails.
       cleanup: async (id) => {
         if (agents.supervisor.get(id)) await agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });
-        else await agents.removeWorktreeOf(id);
+        else await git.deleteDecided(id);
       },
       setVerdict: (id, v) => agents.supervisor.setReviewVerdict(id, v),
       onSummary: (fn) => agents.supervisor.on('summary', fn),
@@ -1674,8 +1685,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
         return resolvedBaseMerge(s.worktreePath, { reviewed, current, base: s.baseRef.replace(/^origin\//, '') });
       },
+      // Follow-up review (ADR 0034 amendment 2026-12-14): the change since the commit an earlier failed review judged.
+      since: async (id, commit) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+        return gitDiffSince(s.worktreePath, commit);
+      },
     },
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
+    comments: (builderId) => store.review.comments(builderId),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
     // The board card that links the builder (the user started it from that card), in its own project.
     // The criteria the builder last received through Send the changes, if it was sent any.
@@ -2172,14 +2190,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Worktree folders a program kept us from deleting last time; then every 5 minutes (backoff per folder).
   const pending = await cleanup.runPending(async (e) => {
     if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
-    ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts) });
+    ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
   });
   if (pending.removed.length) ctx.log.debug('finished removing worktree folders from last run', pending.removed.length);
   for (const p of pending.removed) if (!treeDeleter.isTrash(p)) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
   // Folders a quit left in the worktree trash (their worktrees were already removed): deleted in the background.
   void treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined).catch((err: unknown) => ctx.log.warn('sweeping the worktree trash failed', (err as Error).message));
   for (const p of pending.stillLocked) notices.push({ level: 'warning', message: `Still could not delete ${p}: a program is using a file in it. Close programs using this folder; oIDE keeps trying in the background (Settings › Diagnostics shows which programs).` });
-  for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE gave up deleting ${p}. Delete the folder yourself when no program is using it.` });
+  for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` });
   if (platform.background) cleanupScheduler.start();
   for (const p of list) {
     if (!existsSync(p.path)) {
@@ -2224,7 +2242,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
   // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
-  void git.sweepArchived().catch((err) => ctx.log.warn('archived worktree sweep failed', err));
+  // `start`: keys of agents restored on the Wall (an archive a quit cut short) are dropped first.
+  void git.sweepArchived(Date.now(), { start: true }).catch((err) => ctx.log.warn('archived worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   prewarmer.start();

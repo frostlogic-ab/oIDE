@@ -60,6 +60,52 @@ export function filterArtifacts(list: ArtifactMeta[], f: ArtifactFilter, project
   });
 }
 
+/** The grid's order (Sort select): Last edited first by default. Folders always come first, by name (folders.ts). */
+export type ArtifactSort = 'edited' | 'name' | 'kind' | 'created';
+
+export const ARTIFACT_SORTS: ReadonlyArray<{ id: ArtifactSort; label: string }> = [
+  { id: 'edited', label: 'Last edited' },
+  { id: 'name', label: 'Name' },
+  { id: 'kind', label: 'Kind' },
+  { id: 'created', label: 'Created' },
+];
+
+export function isArtifactSort(v: unknown): v is ArtifactSort {
+  return ARTIFACT_SORTS.some((s) => s.id === v);
+}
+
+/** Titles in the person's order: without case, and "Sprint 2" before "Sprint 10". */
+const byTitle = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+/** Kind in the tabs' order (Designs, Docs, Whiteboards, Boards). */
+const kindRank = (k: ArtifactKind) => KIND_TABS.findIndex((t) => t.id === k);
+
+/**
+ * A sorted copy of `list`: Last edited and Created newest first, Name A to Z, Kind in the tabs' order (then by name).
+ * Ties go by id, so the order never depends on the order main listed them in.
+ */
+export function sortArtifacts(list: readonly ArtifactMeta[], sort: ArtifactSort): ArtifactMeta[] {
+  const cmp = (a: ArtifactMeta, b: ArtifactMeta): number => {
+    switch (sort) {
+      case 'edited':
+        return b.updatedAt - a.updatedAt;
+      case 'created':
+        return b.createdAt - a.createdAt;
+      case 'name':
+        return byTitle.compare(a.title, b.title);
+      case 'kind':
+        return kindRank(a.kind) - kindRank(b.kind) || byTitle.compare(a.title, b.title);
+    }
+  };
+  return [...list].sort((a, b) => cmp(a, b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** How many of `list` each kind tab would show ("Designs 4"); `all` is every one. */
+export function kindCounts(list: readonly ArtifactMeta[]): Record<KindTab, number> {
+  const out: Record<KindTab, number> = { all: list.length, design: 0, doc: 0, whiteboard: 0, board: 0 };
+  for (const a of list) out[a.kind]++;
+  return out;
+}
+
 /** A write by a running agent within this window counts as "being written". */
 export const LIVE_WINDOW_MS = 10 * 60_000;
 
