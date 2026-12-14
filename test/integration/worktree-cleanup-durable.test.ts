@@ -79,6 +79,40 @@ describe('worktree cleanup never gets lost (main services, fake-claude)', () => 
     expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
   }, 120_000);
 
+  it('a cleanup tick during a slow archive whose delete then fails leaves the key alone; the next tick finishes the delete', async () => {
+    const { h, id, wt } = await idleAgent('after-7-days');
+    // Windows retrying a held file for several seconds, then giving up.
+    let fail: (err: Error) => void = () => {};
+    const del = vi.spyOn(h.services.agents, 'deleteWorktreeFolder').mockImplementationOnce(() => new Promise<void>((_r, reject) => (fail = reject)));
+    const archiving = h.services.agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });
+    await waitFor(() => del.mock.calls.length === 1, 'delete started');
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toMatchObject({ decided: true });
+
+    // The 5-minute tick lands while the archive is still deleting: the agent is not archived yet, and its key stays.
+    await h.services.cleanup.tick();
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toMatchObject({ decided: true });
+    expect(existsSync(wt)).toBe(true);
+
+    fail(new Error('EBUSY: resource busy or locked'));
+    expect((await archiving).archived?.worktreeRemoved).toBe(false);
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toMatchObject({ decided: true });
+    await h.services.cleanup.tick();
+    expect(existsSync(wt)).toBe(false);
+    expect((await h.call('agents.getArchived', { agentId: id })).archived?.worktreeRemoved).toBe(true);
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
+  }, 120_000);
+
+  it('Unarchive drops the key of an agent whose decided delete failed: back on the Wall, no sweep deletes its worktree', async () => {
+    const { h, id, wt } = await idleAgent('right-away');
+    vi.spyOn(h.services.agents, 'deleteWorktreeFolder').mockRejectedValueOnce(new Error('disk gone'));
+    expect((await h.services.agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true })).archived?.worktreeRemoved).toBe(false);
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toMatchObject({ decided: true });
+    await h.call('agents.unarchive', { agentId: id });
+    expect(h.services.store.ui.kv.get(`wtcleanup:${id}`)).toBeUndefined();
+    await h.services.cleanup.tick();
+    expect(existsSync(wt)).toBe(true);
+  }, 120_000);
+
   it('a reviewer-style archive whose delete goes through leaves no key behind', async () => {
     const { h, id, wt } = await idleAgent('after-7-days');
     const out = await h.services.agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });

@@ -85,7 +85,10 @@ under 11 ms with the delete in a helper process.
    decides itself (`decided: true`: reviewer and retrieval agents, an artifact agent whose artifact went, Discard
    with its folder; `AgentsService.archiveAgent` and `GitService.deleteDecided`). When `Supervisor.archive` cannot
    remove the folder the agent is archived anyway with `worktreeRemoved: false` and the key stays, so the
-   archived-agent sweep tries again. `AgentsService.deleteWorktreeFolder` queues the folder in
+   archived-agent sweep tries again. A sweep that finds a key whose agent is still live and not yet archived (its
+   archive is still killing the process or deleting the folder) leaves the key alone for that archive; Unarchive
+   drops the key of an agent put back on the Wall, and a failed archive (the agent stays) drops its decided key.
+   `AgentsService.deleteWorktreeFolder` queues the folder in
    `pending-cleanup.json` for *any* error that leaves it on disk inside the project's worktree roots (`lastError:
    'other'` for one that is no lock or denial: a git timeout, `worktree prune` failing), instead of throwing; the
    holder report stays for lock errors. A folder outside the roots still throws.

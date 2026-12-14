@@ -14,5 +14,9 @@ dispose. `deleteWorktreeFolder` queues any error that leaves the folder on disk 
 listed in Settings › Diagnostics, skipped by the tick, and still removed by Retry now. Telemetry:
 `worktree_delete_retried_ok` gained `source` (`queue`, `sweep`); `worktree_cleanup` counts `failed` once per agent.
 
+Review round 1: a tick that lands while an archive is still deleting the folder no longer drops that agent's key (the
+agent is live and not yet archived, so the sweep skips it; Unarchive drops the key itself), and a gave-up queue entry
+whose folder the person deleted is dropped at the next start or tick.
+
 Pages: [git-worktrees](../pages/git-worktrees.md#how-a-worktree-is-deleted),
 [reliability](../pages/reliability.md#windows), [telemetry](../pages/telemetry.md).

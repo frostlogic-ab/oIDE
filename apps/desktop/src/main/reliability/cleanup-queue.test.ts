@@ -71,6 +71,34 @@ describe('CleanupQueue: folders oIDE gave up on', () => {
     expect(removed).toEqual([expect.objectContaining({ path: folder, attempts: MAX_ATTEMPTS + 2 })]);
   });
 
+  it('a gave-up folder the person deleted themselves is dropped from the list at the next start or tick, with no notice', async () => {
+    const userData = tmp();
+    const a = join(userData, 'a');
+    const b = join(userData, 'b');
+    mkdirSync(a);
+    mkdirSync(b);
+    let tries = 0;
+    const q = new CleanupQueue(userData, { rm: async () => { tries++; throw new Error('weird'); } });
+    q.schedule(a);
+    q.schedule(b);
+    for (let i = 0; i < 3; i++) await q.runPending();
+    expect(q.list().map((e) => e.gaveUp)).toEqual([true, true]);
+    tries = 0;
+    // Deleted in Explorer, then oIDE restarts: the start-up run drops it without trying anything.
+    removeSync(a);
+    expect(await q.runPending()).toEqual({ removed: [], stillLocked: [], gaveUp: [] });
+    expect(q.list().map((e) => e.path)).toEqual([b]);
+    // The same on a background tick.
+    removeSync(b);
+    const removed: string[] = [];
+    const s = new CleanupScheduler({ queue: q, onRemoved: (e) => removed.push(e.path) });
+    await s.tick();
+    expect(q.list()).toEqual([]);
+    expect(existsSync(join(userData, 'pending-cleanup.json'))).toBe(false);
+    expect(removed).toEqual([]);
+    expect(tries).toBe(0);
+  });
+
   it('a folder scheduled again after oIDE gave up on it is tried afresh', async () => {
     const userData = tmp();
     const folder = join(userData, 'wt');

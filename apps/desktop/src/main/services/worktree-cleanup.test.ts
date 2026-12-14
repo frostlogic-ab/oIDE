@@ -62,6 +62,7 @@ function setup(opts: { cleanup: Cleanup; reason?: 'completed' | 'archived-by-use
   const worktrees = new WorktreeManager({ appDataDir: join(root, 'appdata') });
   const tracked: Array<{ name: string; props: unknown }> = [];
   const warnings: unknown[][] = [];
+  const live = { on: false };
   // As AgentsService.removeWorktreeOf: archived agents only; the folder goes, the branch only with `deleteBranch`.
   const removeWorktreeOf = vi.fn(async (_id: string, o: { archivedOnly?: boolean; deleteBranch?: boolean } = {}): Promise<boolean | 'recycled'> => {
     if (!row.summary.archived || row.summary.archived.worktreeRemoved) return false;
@@ -82,11 +83,12 @@ function setup(opts: { cleanup: Cleanup; reason?: 'completed' | 'archived-by-use
     settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: settings.cleanup, autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
     worktrees,
     projects: { get: () => project, require: () => project } as never,
-    agents: { list: () => [], get: () => undefined, setDiff: () => {} },
+    // The supervisor's live agents: `live.on` while an archive of a1 is still running.
+    agents: { list: () => [], get: (id: string) => (live.on && id === 'a1' ? row.summary : undefined), setDiff: () => {} },
     archiveMerged: async () => {},
     removeWorktreeOf,
   });
-  return { svc, main, wt, work, row, kv, settings, removeWorktreeOf, tracked, warnings };
+  return { svc, main, wt, work, row, kv, settings, removeWorktreeOf, tracked, warnings, live };
 }
 
 describe('Clean up worktrees: every archived agent (real repositories)', { timeout: 60_000 }, () => {
@@ -306,6 +308,25 @@ describe('Worktree cleanup never gets lost: the sweep on every cleanup tick, no 
     // A start ignores the backoff.
     expect(await t.svc.sweepArchived(now + 7 * 60_000)).toEqual(['a1']);
     expect(existsSync(t.wt)).toBe(false);
+    await t.svc.dispose();
+  });
+
+  it('a sweep while the agent is still live (its archive deleting the folder) keeps the key for that archive', async () => {
+    const t = setup({ cleanup: 'right-away', reason: 'completed' });
+    // Stamped by archiveAgent; the supervisor has not stamped `archived` yet.
+    t.kv.set('wtcleanup:a1', { at: 1, reason: 'completed', decided: true });
+    const archived = t.row.summary.archived!;
+    delete (t.row.summary as { archived?: unknown }).archived;
+    t.live.on = true;
+    expect(await t.svc.sweepArchived(Date.now(), { dueOnly: true })).toEqual([]);
+    expect(t.kv.get('wtcleanup:a1')).toEqual({ at: 1, reason: 'completed', decided: true });
+    expect(t.removeWorktreeOf).not.toHaveBeenCalled();
+    // The archive ends without removing the folder: the next sweep does it.
+    t.row.summary = { ...t.row.summary, archived };
+    t.live.on = false;
+    expect(await t.svc.sweepArchived(Date.now(), { dueOnly: true })).toEqual(['a1']);
+    expect(existsSync(t.wt)).toBe(false);
+    expect(t.kv.has('wtcleanup:a1')).toBe(false);
     await t.svc.dispose();
   });
 

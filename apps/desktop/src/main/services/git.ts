@@ -1822,6 +1822,9 @@ export class GitService {
     const s = row?.summary;
     const p = row ? this.o.projects.get(row.projectId) : undefined;
     const wt = s?.worktreePath;
+    // Stamped before the archive, and the archive is still running (killing the process, deleting the folder): the key
+    // is that archive's, kept for it whatever it ends with. Unarchive drops the key of an agent put back on the Wall.
+    if (!s?.archived && this.o.agents.get(agentId)) return undefined;
     // A decided delete may be an artifact agent's scratch folder; never the project folder itself.
     const ours = !!row && !!s && !!wt && (decided ? !(p && samePath(wt, p.path)) : !!p && this.ownsWorktree({ ...s, projectId: row.projectId }));
     if (!row || !s?.archived || s.archived.worktreeRemoved || !wt || !ours) {

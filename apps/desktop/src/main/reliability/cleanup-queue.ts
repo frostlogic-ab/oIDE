@@ -159,7 +159,8 @@ export class CleanupQueue {
   /**
    * Retry pending folders: all of them (`dueOnly` false, at start or "Retry now"), only those
    * whose backoff has passed (`dueOnly`), or only `only`. Folders oIDE gave up on are tried only when
-   * named (`only`) or with `withGaveUp` (Retry now). Returns what was removed, what is still held, and
+   * named (`only`) or with `withGaveUp` (Retry now); one whose folder is gone (deleted by hand) is dropped from the
+   * list by any run, with no notice. Returns what was removed, what is still held, and
    * what was given up on in this run. `afterRemove` runs per removed folder (`git worktree prune`).
    */
   async runPending(afterRemove?: (e: PendingCleanup) => Promise<void>, opts: { dueOnly?: boolean; only?: string; withGaveUp?: boolean } = {}): Promise<RunResult> {
@@ -172,8 +173,13 @@ export class CleanupQueue {
     const now = this.now();
     const outcome = new Map<string, PendingCleanup | null>();
     for (const e of this.list()) {
-      if (opts.only !== undefined && !samePathLoose(e.path, opts.only)) continue;
-      if (e.gaveUp && opts.only === undefined && !opts.withGaveUp) continue;
+      const named = opts.only !== undefined && samePathLoose(e.path, opts.only);
+      if (e.gaveUp && !named && !opts.withGaveUp) {
+        // The person deleted it themselves (as the give-up notice asks): nothing left to list. Any run drops it.
+        if (!existsSync(e.path)) outcome.set(e.path, null);
+        continue;
+      }
+      if (opts.only !== undefined && !named) continue;
       if (opts.dueOnly && (e.nextAttemptAt ?? 0) > now) continue;
       try {
         if (existsSync(e.path)) await del(e.path);

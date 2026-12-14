@@ -1272,7 +1272,14 @@ export class AgentsService {
     // starts and cleared once the folder is gone: one that fails is retried by the background sweep, never dropped.
     const decided = !!opts.deleteWorktree && !!a.worktreePath;
     if (decided) this.git?.markDecided(agentId, DECIDED_REASON[opts.reason]);
-    const out = await this.supervisor.archive(agentId, opts).finally(() => this.mayKeep.delete(agentId));
+    const out = await this.supervisor
+      .archive(agentId, opts)
+      .catch((err: unknown) => {
+        // Not archived after all (the agent stays on the Wall): nothing was decided.
+        if (decided && this.supervisor.get(agentId)) this.git?.clearCleanup(agentId);
+        throw err;
+      })
+      .finally(() => this.mayKeep.delete(agentId));
     if (a.worktreePath && out.archived?.worktreeRemoved) this.dropRoot(a.worktreePath);
     if (decided && (out.archived?.worktreeRemoved || !existsSync(a.worktreePath!))) this.git?.clearCleanup(agentId);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
@@ -1419,6 +1426,8 @@ export class AgentsService {
       ...(gone ? { resumeBlocked: WORKTREE_GONE } : noSession ? { resumeBlocked: 'This agent never started a session, so there is nothing to resume.' } : {}),
     });
     this.lastStatus.set(agentId, back.status);
+    // Back on the Wall, its worktree is in use again: no sweep may delete it (the sweep leaves a live agent's key alone).
+    this.git?.clearCleanup(agentId);
     // Flow: back on the Wall, it is open again (a merge stays: the first merge counts).
     try {
       this.o.store.flow.deleteAgent(agentId, ['discarded', 'archived']);

@@ -123,7 +123,8 @@ anything; there is no crash server. When on:
   worktree roots is queued too (`lastError: 'other'`: a git timeout, `worktree prune` failing). After 20 tries (3 for
   an `other` error) oIDE stops trying on its own and says so, but the entry is **kept**, marked `gaveUp`: the
   background tick and the start-up run skip it, Settings › Diagnostics still lists it ("oIDE stopped trying"), and
-  Retry now still tries it (scheduling the same folder again starts it afresh). The same 5-minute tick then runs the
+  Retry now still tries it (scheduling the same folder again starts it afresh). A gave-up folder the person deleted
+  themselves is dropped from the list by the next start or tick, with no notice. The same 5-minute tick then runs the
   archived-agent worktree sweep and the worktree-trash sweep (`CleanupScheduler` `sweep`, one run at a time), so
   Clean up "After 7 days" and a failed or interrupted delete never wait for a restart
   ([git-worktrees](git-worktrees.md#how-a-worktree-is-deleted)).
