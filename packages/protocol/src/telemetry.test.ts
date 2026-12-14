@@ -313,6 +313,9 @@ describe('telemetry helpers', () => {
     expect(validateTelemetryEvent('checks_run', env)).toEqual({ name: 'checks_run', props: env });
     expect(validateTelemetryEvent('checks_run', { ...ok, waited_ms: -1 })).toBeNull();
     expect(validateTelemetryEvent('checks_run', { ...ok, waited_ms: 1.5 })).toBeNull();
+    // A fix round that reran only the failed checks: how many it carried.
+    expect(validateTelemetryEvent('checks_run', { ...ok, carried: '2-5' })).toEqual({ name: 'checks_run', props: { ...ok, carried: '2-5' } });
+    expect(validateTelemetryEvent('checks_run', { ...ok, carried: 2 })).toBeNull();
   });
 
   it('builds synthetic screen paths only', () => {
