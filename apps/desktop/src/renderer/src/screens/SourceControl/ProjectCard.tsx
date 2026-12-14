@@ -1,9 +1,11 @@
-import { useRef, useState } from 'react';
-import { Button, Dialog, Icon, LinkButton, Menu, Spinner, buttonClass, cn, type MenuItem } from '@oide/ui';
+import { useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Button, Dialog, Icon, LinkButton, Menu, Spinner, buttonClass, cn, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
 import type { AgentSummary, OverlapWarning, Project, WorktreeInfo } from '@oide/protocol';
 import { openPrPage } from '../../components/PrLink';
 import { OnceTip } from '../../components/OnceTip';
+import { trackContextMenuOpened } from '../../lib/telemetry';
 import { navigate } from '../../stores/router';
+import { toast } from '../../stores/ui';
 import { BranchDialog } from './BranchDialog';
 import { CommitDialog } from './CommitDialog';
 import { openDiverged } from './DivergedDialog';
@@ -244,8 +246,20 @@ function WorktreeRow({
   const otherId = overlap?.agentIds.find((id) => id !== w.agentId);
   const actionsRef = useRef<HTMLDivElement>(null);
 
-  const items: MenuItem[] = [
+  const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('source_control_worktree', via) });
+
+  // One list for the right-click menu and the ··· menu, so both offer the same actions in the same order.
+  const agentEntries: ContextMenuEntry[] = [];
+  if (w.agentId) agentEntries.push({ id: 'review', label: 'Review', icon: 'eye', onSelect: () => navigate('review', { agentId: w.agentId! }) });
+  if (agent) agentEntries.push({ id: 'focus', label: 'Open in Focus', icon: 'agents', onSelect: () => navigate('focus', { agentId: agent.id }) });
+  if (agentEntries.length) agentEntries.push({ id: 'sep-agent', separator: true });
+  const entries: ContextMenuEntry[] = [
+    ...agentEntries,
+    { id: 'copy-branch', label: 'Copy branch name', icon: 'copy', onSelect: () => copyText(w.branch, 'branch name') },
+    { id: 'copy-path', label: 'Copy worktree path', icon: 'copy', onSelect: () => copyText(w.path, 'worktree path') },
+    { id: 'files', label: 'Open in Files', icon: 'file', disabled: w.orphaned, onSelect: () => navigate('files', { root: w.path }) },
     { id: 'open', label: 'Open folder', icon: 'folder', onSelect: () => void revealFolder(w.path), disabled: w.orphaned },
+    { id: 'sep-git', separator: true },
     {
       id: 'reconcile',
       label: overlap ? `Reconcile with ${(otherId && agents[otherId]?.title) ?? 'the other worktree'}` : 'Reconcile (no overlap)',
@@ -255,12 +269,24 @@ function WorktreeRow({
     },
     { id: 'remove', label: 'Remove worktree…', icon: 'trash', danger: true, onSelect: () => setConfirm(true) },
   ];
+  // The ··· dropdown has no separators.
+  const items = entries.filter((e): e is MenuItem => !('separator' in e));
+  // React events bubble out of portals: a right click or Shift+F10 inside the ··· list, this menu or
+  // the confirm dialog must not (re)open the row menu, so only events from the row itself count.
+  const bound = menu.bind();
+  const onRow = (e: MouseEvent | KeyboardEvent) => e.currentTarget.contains(e.target as Node);
+  const rowMenu = {
+    onContextMenu: (e: MouseEvent) => onRow(e) && bound.onContextMenu(e),
+    onKeyDown: (e: KeyboardEvent) => onRow(e) && bound.onKeyDown(e),
+  };
 
   return (
     // A fixed grid (one row at any width): the name column takes what is left and truncates;
     // the status, diff and PR columns narrow below 1280px instead of pushing Review onto a new line.
     <li
+      {...rowMenu}
       className={cn(
+        menu.open && 'bg-selected',
         'grid items-center gap-x-3 max-[1279px]:gap-x-2.5 px-3.5 py-[9px] border-t border-[#1A1E24]',
         showPr
           ? 'grid-cols-[8px_minmax(0,1fr)_120px_130px_110px_auto] max-[1279px]:grid-cols-[8px_minmax(0,1fr)_100px_118px_84px_auto]'
@@ -342,9 +368,10 @@ function WorktreeRow({
         <Menu label={`More actions for ${name}`} trigger={<span aria-hidden="true">···</span>} items={items} align="end" portal />
       </div>
       <OnceTip id="source-control.worktrees" anchorRef={actionsRef} when={!!w.agentId && !w.orphaned} placement="left" title="One worktree per agent">
-        Each row is an agent's own branch in its own folder. Review shows what it changed; the ··· menu opens the folder
-        or removes the worktree once you no longer need it.
+        Each row is an agent's own branch in its own folder. Review shows what it changed; right-click or ··· to copy its
+        branch or path, open the folder, or remove the worktree once you no longer need it.
       </OnceTip>
+      {menu.menu(entries, `Actions for ${name}`)}
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}
@@ -374,5 +401,12 @@ function WorktreeRow({
         }
       />
     </li>
+  );
+}
+
+function copyText(value: string, what: string): void {
+  void (navigator.clipboard?.writeText(value) ?? Promise.reject(new Error('no clipboard'))).then(
+    () => toast(`Copied ${what}`, 'success', { key: 'scm-worktree-copy' }),
+    () => toast(`Could not copy the ${what}`, 'error', { key: 'scm-worktree-copy' }),
   );
 }
