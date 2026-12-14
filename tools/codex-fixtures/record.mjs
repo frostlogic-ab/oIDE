@@ -277,8 +277,8 @@ function session(cwd, log, extraArgs = []) {
   return s;
 }
 
-async function handshake(s) {
-  await s.request('initialize', { clientInfo: { name: 'oide', title: 'oIDE', version: '0.0.0' }, capabilities: { experimentalApi: false, requestAttestation: false } });
+async function handshake(s, experimentalApi = false) {
+  await s.request('initialize', { clientInfo: { name: 'oide', title: 'oIDE', version: '0.0.0' }, capabilities: { experimentalApi, requestAttestation: false } });
   s.send({ method: 'initialized' });
 }
 
@@ -301,6 +301,12 @@ function threadParams(cwd, mcpUrl, mode = 'default', review = false) {
   };
 }
 
+/** Scripts the `background` scenario runs (the same as tools/fake-claude record.mjs BACKGROUND_FILES). */
+const BACKGROUND_FILES = {
+  'tick.js': "let n = 0;\nsetInterval(() => console.log('tick ' + ++n), 1000);\n",
+  'later.js': "console.log('later started');\nsetTimeout(() => { console.log('later done'); process.exit(0); }, 15000);\n",
+};
+
 const elicit = (action) => ({ action, content: action === 'accept' ? {} : null, _meta: null });
 
 /** The builder's commit for the `review` scenario, and the diff as oIDE's formatReviewDiff writes it. */
@@ -321,13 +327,14 @@ async function record(scenario) {
   const review = scenario === 'review' ? { diff: reviewCommit(cwd) } : undefined;
   const mcp = await mcpStub(log, review);
   const s = session(cwd, log, review ? REVIEW_DISABLE.flatMap((f) => ['--disable', f]) : []);
-  await handshake(s);
+  // `background-terminate` uses the experimental thread/backgroundTerminals/* requests, offered only with experimentalApi.
+  await handshake(s, scenario === 'background-terminate');
   // A reviewer: the MCP servers Codex would load besides oIDE's are listed first, to be switched off (none here).
   if (review) {
     const listed = await s.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly' });
     if ((listed.result?.data ?? []).length) throw new Error('Codex lists MCP servers of your own config: record the review scenario without them');
   }
-  const mode = scenario === 'bypass' ? 'bypass' : scenario === 'auto' ? 'auto' : scenario === 'plan' || review ? 'plan' : 'default';
+  const mode = scenario === 'bypass' || scenario.startsWith('background') ? 'bypass' : scenario === 'auto' ? 'auto' : scenario === 'plan' || review ? 'plan' : 'default';
   const started = await s.request('thread/start', threadParams(cwd, mcp.url, mode, Boolean(review)));
   if (review && (started.result?.instructionSources ?? []).length) throw new Error("Codex loaded the branch's AGENTS.md into a reviewer's instructions");
   const tid = started.result?.thread?.id;
@@ -415,6 +422,34 @@ async function record(scenario) {
       if (!log.some((e) => e.dir === 'mcp-http' && e.msg.body?.params?.name === 'submit_verdict')) await s.turn(tid, REVIEW_NUDGE);
       break;
     }
+    case 'background': {
+      // Background terminals (unified exec): a watcher left running across turns, read and stopped by the agent, and a
+      // command that ends after its turn. Pauses after each turn keep what the app-server prints between turns.
+      for (const [f, text] of Object.entries(BACKGROUND_FILES)) writeFileSync(join(cwd, f), text);
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      await s.turn(tid, 'Start `node tick.js` (a watcher that prints a line every second and never ends) with your shell tool so that it keeps running in the background: use a short yield time and do not wait for it to end. Reply with just: started');
+      await pause(5000);
+      await s.turn(tid, 'Read the latest output of that running watcher once, without starting a new one. Then stop it (send it Ctrl-C through its session, or end it another way) and reply with the last line you saw.');
+      await s.turn(tid, 'Start `node later.js` (it ends by itself after about 15 seconds) with your shell tool so that it keeps running in the background: use a short yield time, do not wait for it and do not read its output again. Reply with just: started');
+      await pause(25_000);
+      break;
+    }
+    case 'background-terminate': {
+      // The client stops a background terminal: thread/backgroundTerminals/list, /terminate (twice: the second
+      // finds nothing), list again, then a turn that asks the agent what happened to it.
+      for (const [f, text] of Object.entries(BACKGROUND_FILES)) writeFileSync(join(cwd, f), text);
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      await s.turn(tid, 'Start `node tick.js` (a watcher that prints a line every second and never ends) with your shell tool so that it keeps running in the background: use a short yield time and do not wait for it to end. Reply with just: started');
+      await pause(3000);
+      const listed = await s.request('thread/backgroundTerminals/list', { threadId: tid });
+      const processId = listed.result?.data?.[0]?.processId ?? 'none';
+      await s.request('thread/backgroundTerminals/terminate', { threadId: tid, processId });
+      await pause(3000);
+      await s.request('thread/backgroundTerminals/terminate', { threadId: tid, processId });
+      await s.request('thread/backgroundTerminals/list', { threadId: tid });
+      await s.turn(tid, 'In one line: what happened to the watcher you started, and how do you know? Do not start it again.');
+      break;
+    }
     case 'resume': {
       await s.turn(tid, 'Remember the word "pelican". Reply with just: OK');
       await s.close();
@@ -435,7 +470,7 @@ async function record(scenario) {
   return { log, cwd, mcpUrl: mcp.url };
 }
 
-const SCENARIOS = ['basic', 'models', 'tools', 'deny', 'bypass', 'auto', 'plan', 'modes', 'mcp', 'cancel', 'badmodel', 'image', 'compact', 'resume', 'review'];
+const SCENARIOS = ['basic', 'models', 'tools', 'deny', 'bypass', 'auto', 'plan', 'modes', 'mcp', 'cancel', 'badmodel', 'image', 'compact', 'resume', 'review', 'background', 'background-terminate'];
 
 /**
  * real-resume.jsonl holds two app-server processes (a thread started, then resumed in a second process, as after an

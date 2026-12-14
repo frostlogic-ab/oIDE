@@ -162,3 +162,50 @@ describe('modes and errors', () => {
     expect(classifyCodexError({ message: 'x', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 500 } } })).toBe('other');
   });
 });
+
+/**
+ * Background terminals (unified exec), recorded with codex 0.172.0 (`record.mjs background`, `background-terminate`;
+ * wiki: codex, "Background terminals"). A command left running keeps its `commandExecution` item open across turns:
+ * its tool-result comes in a later turn, under the same tool id. The agent's polls and Ctrl-C
+ * (`item/commandExecution/terminalInteraction`) and a stop from `thread/backgroundTerminals/terminate` add no rows.
+ */
+describe('background terminals (real recordings)', () => {
+  const uses = (ev: AgentEventDraft[]) => ev.filter((e): e is Extract<AgentEventDraft, { type: 'tool-use' }> => e.type === 'tool-use');
+  const resultOf = (ev: AgentEventDraft[], id: string) => ev.filter((e): e is Extract<AgentEventDraft, { type: 'tool-result' }> => e.type === 'tool-result' && e.toolUseId === id);
+
+  it('replays both recordings without throwing and without unknown events', () => {
+    for (const name of ['background', 'background-terminate']) {
+      const ev = translate(name);
+      expect(ev.filter((e) => e.type === 'unknown'), name).toEqual([]);
+    }
+  });
+
+  it('a watcher stays open past its turn; the agent stops it with Ctrl-C and its result lands in the next turn', () => {
+    const ev = translate('background');
+    const tick = uses(ev).find((u) => (u.input as { command?: string }).command === 'node tick.js')!;
+    const firstResult = ev.findIndex((e) => e.type === 'result');
+    const done = resultOf(ev, tick.toolUseId);
+    expect(done).toHaveLength(1);
+    expect(ev.indexOf(done[0]!)).toBeGreaterThan(firstResult);
+    // Ctrl-C ends the session with exit code 1, so the row is an error holding the whole output.
+    expect(done[0]).toMatchObject({ isError: true, content: expect.stringMatching(/^tick 1\ntick 2\n/) });
+    const started = fixture('background').find((e) => e.msg.method === 'item/started' && (e.msg.params!.item as { type: string }).type === 'commandExecution')!;
+    expect(started.msg.params!.item).toMatchObject({ source: 'unifiedExecStartup', status: 'inProgress', processId: expect.any(String) });
+    const stdin = fixture('background').filter((e) => e.msg.method === 'item/commandExecution/terminalInteraction').map((e) => (e.msg.params as { stdin: string }).stdin);
+    expect(stdin).toEqual(['', '\u0003']);
+  });
+
+  it('thread/backgroundTerminals/terminate ends the item (failed, exit -1); a second terminate finds nothing', () => {
+    const entries = fixture('background-terminate');
+    const answers = (method: string) => entries.filter((e) => e.dir === 'out' && e.msg.method === method).map((o) => entries.find((e) => e.dir === 'in' && e.msg.id === o.msg.id && !e.msg.method)!.msg.result);
+    expect(answers('thread/backgroundTerminals/terminate')).toEqual([{ terminated: true }, { terminated: false }]);
+    const lists = answers('thread/backgroundTerminals/list') as Array<{ data: Array<{ processId: string; command: string; osPid: number | null }> }>;
+    expect(lists[0]!.data).toEqual([expect.objectContaining({ command: 'node tick.js', processId: expect.any(String), osPid: null })]);
+    expect(lists[1]!.data).toEqual([]);
+    const ended = entries.find((e) => e.msg.method === 'item/completed' && (e.msg.params!.item as { type: string }).type === 'commandExecution')!;
+    expect(ended.msg.params!.item).toMatchObject({ status: 'failed', exitCode: -1 });
+    const ev = translate('background-terminate');
+    const tick = uses(ev).find((u) => (u.input as { command?: string }).command === 'node tick.js')!;
+    expect(resultOf(ev, tick.toolUseId)).toEqual([expect.objectContaining({ isError: true })]);
+  });
+});

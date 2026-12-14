@@ -151,6 +151,35 @@ holds a Codex start at Settings › Agents › Autopilot's usage ceiling: the hi
 Codex reported that have not reset (`codexUtilization`, from `account/rateLimits/updated`), and while Codex is known
 to be signed out (`signed_out`).
 
+## Background terminals
+
+Codex does report commands left running (unified exec, feature `unified_exec` on by default). Recorded with codex
+0.172.0 on 2026-12-14, Windows 11, Bypass (`record.mjs background` and `background-terminate`; fixtures
+`real-background.jsonl`, `real-background-terminate.jsonl`). How oIDE stops one:
+[ADR 0054](../../adr/0054-stopping-an-agent-s-background-commands.md).
+
+- **Launch.** The model's shell call becomes `item/started {item: {type: "commandExecution", command: "\"…pwsh.exe\"
+  -Command 'node tick.js'", processId: "14125", source: "unifiedExecStartup", status: "inProgress"}}`. `processId` is
+  Codex's own session number, not an OS pid. When the command outlives its yield time, the item simply stays
+  `inProgress`: there is no separate "moved to background" notice, and `turn/completed` comes with it still open.
+- **Output.** `item/commandExecution/outputDelta` keeps arriving after `turn/completed` and during later turns, still
+  under the **turn id that started it**. The model reads or writes to the session with its stdin tool, seen as
+  `item/commandExecution/terminalInteraction {itemId, processId, stdin}`: `""` for a poll, `"\u0003"` for Ctrl-C.
+  These add no row in oIDE.
+- **End.** `item/completed` with `status` `completed` / `failed`, `exitCode` and the whole `aggregatedOutput`, possibly
+  turns later (the translator then adds the Bash row's result in that later turn, by the same tool id). Ctrl-C from
+  the agent: `failed`, exit code 1. A command that ended inside the turn it was started in (`later.js`, 15 s) completed
+  there, before the turn's last message.
+- **Stop from the client** (experimental, only with `initialize {capabilities: {experimentalApi: true}}`; not in the
+  stable schema of `codex app-server generate-ts`, listed with `--experimental`):
+  `thread/backgroundTerminals/list {threadId}` → `{data: [{itemId, processId, command: "node tick.js", cwd, osPid: null,
+  cpuPercent: null, rssKb: null}], nextCursor}`; `thread/backgroundTerminals/terminate {threadId, processId}` →
+  `{terminated: true}`, then `item/completed {status: "failed", exitCode: -1}`; again → `{terminated: false}`; list →
+  `{data: []}`. `thread/backgroundTerminals/clean {threadId}` (all of them) exists too, unrecorded. Codex does not tell
+  the agent: asked next turn, it said the watcher was still running. With `experimentalApi` Codex also sends
+  `turn/moderationMetadata`, `thread/readState/changed` and `account/updated` (ignored by the translator).
+- The driver still initializes with `experimentalApi: false`; ADR 0054 turns it on when Stop is built.
+
 ## Feature parity
 
 | oIDE feature | Codex |
@@ -189,5 +218,7 @@ to be signed out (`signed_out`).
 - `turn/plan/updated`: Codex wrote its plan as text in every recording.
 - Install folders on macOS and Linux; Codex installed by npm on Windows (on PATH, so found there).
 - Which `.codex/` files Codex reads in a worktree it does not trust: the whole folder is refused to be safe.
+- Background terminals on macOS and Linux (`osPid` there), `thread/backgroundTerminals/clean`, and what
+  `turn/interrupt` does to a terminal left running.
 
 Re-record with `node tools/codex-fixtures/record.mjs` when Codex changes.
