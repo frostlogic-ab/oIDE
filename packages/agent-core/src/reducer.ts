@@ -3,6 +3,7 @@ import {
   PermissionMode,
   TodoItem,
   providerOf,
+  summarizeTool,
   type AgentProvider,
   type AgentPurpose,
   baseModelId,
@@ -11,6 +12,7 @@ import {
   type AgentStatus,
   type AgentSummary,
   type AutopilotMark,
+  type AutoBlocked,
   type Effort,
   type SubagentInfo,
   type TokenUsage,
@@ -250,6 +252,14 @@ export class AgentReducer {
   private leadUsage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
   /** The CLI's `total_cost_usd` is cumulative per process; this is the last value of the current one. */
   private processCost = 0;
+  /**
+   * Auto-mode blocks of the current turn the agent has not since done after all, by call (tool + summary). A later
+   * call of the same tool and summary that runs takes its block off; what is left when the turn ends is `autoBlocked`.
+   * Claude Code only: only its parser emits `auto-denied`.
+   */
+  private readonly turnBlocks = new Map<string, AutoBlocked['last']>();
+  /** Calls made since a block that repeat a blocked call (tool_use id → its block's key), until their result. */
+  private readonly retries = new Map<string, string>();
 
   constructor(initial: AgentSummary, opts: ReducerOptions = {}) {
     this.summary = { ...initial };
@@ -358,6 +368,8 @@ export class AgentReducer {
       case 'mode-changed': {
         const m = toPermissionMode(e.mode);
         if (m) s.mode = m;
+        // A mode change (agents.setMode, or the CLI's own after a plan) is the person deciding what Auto may do.
+        if (m) delete s.autoBlocked;
         break;
       }
       case 'model-changed':
@@ -384,6 +396,10 @@ export class AgentReducer {
         break;
       case 'tool-use':
         leadWorking();
+        if (this.turnBlocks.size) {
+          const key = blockKey(e.name, summarizeTool(e.name, e.input));
+          if (this.turnBlocks.has(key)) this.retries.set(e.toolUseId, key);
+        }
         if (lead) {
           pushActivity(describeToolUse(e.name, e.input, s.worktreePath));
           if (e.name === 'TodoWrite') {
@@ -439,6 +455,12 @@ export class AgentReducer {
           s.costUsd = Math.round(((s.costUsd ?? 0) + delta) * 1e6) / 1e6;
         }
         dropEphemeral();
+        if (this.turnBlocks.size) {
+          const blocks = [...this.turnBlocks.values()];
+          s.autoBlocked = { count: (s.autoBlocked?.count ?? 0) + blocks.length, last: blocks.reduce((a, b) => (b.at >= a.at ? b : a)) };
+          this.turnBlocks.clear();
+          this.retries.clear();
+        }
         s.status = this.statusAfterResult(s, e);
         this.artifactTurnDone = Boolean(s.artifactId) && s.status === 'ready-for-review';
         if (s.status === 'error' && e.isError && e.text) s.error = e.text;
@@ -534,10 +556,33 @@ export class AgentReducer {
         // The user answered the agent after a prompt was cut off by quitting: the note has done its job.
         // An oIDE heads-up (`notice`) is neither: the agent carries on with what it was doing.
         if (lead && !e.notice) delete s.interruptedPermission;
+        // So is what Auto mode blocked: the person has answered it.
+        if (lead && !e.notice) {
+          delete s.autoBlocked;
+          this.turnBlocks.clear();
+          this.retries.clear();
+        }
         if (lead && e.origin === 'oide' && !e.notice) pushActivity('Resolving merge conflicts');
         break;
+      case 'auto-denied':
+        // Subagents' blocks count too: the lead often ends its turn on a subagent's report of one.
+        this.retries.delete(e.toolUseId);
+        {
+          const key = blockKey(e.tool, e.summary);
+          this.turnBlocks.delete(key);
+          this.turnBlocks.set(key, { toolUseId: e.toolUseId, tool: e.tool, summary: e.summary, at: e.ts });
+        }
+        break;
+      case 'tool-result': {
+        const key = this.retries.get(e.toolUseId);
+        if (key !== undefined) {
+          this.retries.delete(e.toolUseId);
+          // The blocked call ran after all (a retry the classifier allowed, or the person allowed at the prompt).
+          if (!e.isError) this.turnBlocks.delete(key);
+        }
+        break;
+      }
       case 'subagent':
-      case 'tool-result':
       case 'subagent-task':
       case 'unknown':
         break;
@@ -594,6 +639,11 @@ function summaryChanged(before: AgentSummary, after: AgentSummary): boolean {
     if (JSON.stringify(x) !== JSON.stringify(y)) return true;
   }
   return false;
+}
+
+/** One blocked call, for matching a later call that does the same thing. */
+function blockKey(tool: string, summary: string): string {
+  return `${tool}\u0000${summary}`;
 }
 
 function dedupeById(xs: SubagentInfo[]): SubagentInfo[] {

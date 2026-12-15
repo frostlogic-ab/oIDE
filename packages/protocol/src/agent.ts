@@ -1551,6 +1551,13 @@ export function budgetSpendText(b: Pick<AgentBudget, 'tokens' | 'workingMs' | 'm
 }
 
 /** Compact per-agent state the Wall renders. Reduced from the event stream in main. */
+/** `AgentSummary.autoBlocked`: what Claude Code's Auto mode blocked and the agent left undone. */
+export const AutoBlocked = z.object({
+  count: z.number().int().positive(),
+  last: z.object({ toolUseId: z.string(), tool: z.string().max(200), summary: z.string().max(500), at: z.number() }),
+});
+export type AutoBlocked = z.infer<typeof AutoBlocked>;
+
 export const AgentSummary = z.object({
   id: Id,
   projectId: Id,
@@ -1611,6 +1618,13 @@ export const AgentSummary = z.object({
    * the user sends the agent a message. Tile and Focus say "send a message to continue".
    */
   interruptedPermission: z.object({ toolName: z.string(), summary: z.string().optional(), at: z.number() }).optional(),
+  /**
+   * Claude Code's Auto mode blocked actions in a turn that ended without the agent doing them after all (a retry of
+   * the same call that ran). `count`: such blocks since the person last wrote; `last`: the latest one, `summary` the
+   * text a permission prompt would show. Cleared when the person sends a message or changes the mode. Never set for
+   * Codex or Antigravity agents (no Auto mode classifier).
+   */
+  autoBlocked: AutoBlocked.optional(),
   /** How many background tasks (subagents and commands) the CLI lists as live (`system/background_tasks_changed`). Kept for older readers; see `backgroundCommands`. */
   backgroundTasks: z.number().int().nonnegative().default(0),
   /**

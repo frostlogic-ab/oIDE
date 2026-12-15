@@ -6,7 +6,7 @@ import type { LaunchPlan } from './args.js';
 import { resolveSpawn } from './cli.js';
 import { toStreamJson, type ArtifactResolver, type StreamJsonUserMessage } from './messages.js';
 import type { Killer, ListProcesses } from './process-tree.js';
-import { parseLine, type RawControlRequest, type RawControlResponse } from './parser.js';
+import { ParseContext, parseLine, type RawControlRequest, type RawControlResponse } from './parser.js';
 import { UsageLedger } from './usage-ledger.js';
 
 /** The driver interface from the build brief. All CLI knowledge lives behind it. */
@@ -203,6 +203,8 @@ class CliAgentHandle implements AgentHandle {
   private isAlive = true;
   private ownSeq = 0;
   private readonly usage = new UsageLedger();
+  /** Tool calls of this process awaiting their result (an Auto-mode block is summarized from its call). */
+  private readonly parseContext = new ParseContext();
 
   constructor(
     private readonly opts: DriverStartOptions,
@@ -284,7 +286,7 @@ class CliAgentHandle implements AgentHandle {
     const trimmed = line.trim();
     if (!trimmed) return;
     this.opts.onRawLine?.(trimmed);
-    const parsed = parseLine(trimmed, this.opts.log);
+    const parsed = parseLine(trimmed, this.opts.log, this.parseContext);
     if (parsed.control) this.onControlResponse(parsed.control);
     if (parsed.controlRequest) this.onControlRequest(parsed.controlRequest);
     const events = parsed.events.flatMap((d) => this.usage.filter(d));

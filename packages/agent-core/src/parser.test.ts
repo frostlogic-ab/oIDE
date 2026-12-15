@@ -288,3 +288,48 @@ describe('background commands (real CLI 2.1.333 recordings)', () => {
     expect(e).toEqual({ type: 'background-tasks', count: 2 });
   });
 });
+
+describe('Auto mode denials (real CLI 2.1.333 recordings)', () => {
+  const autoDenied = (ev: ReturnType<typeof parseTranscript>) => byType(ev, 'auto-denied');
+
+  it('one block: an auto-denied event after the call’s error result, with the tool and the prompt’s summary', () => {
+    const ev = parseTranscript(fixture('real-auto-denied.jsonl'));
+    expect(autoDenied(ev)).toEqual([{ type: 'auto-denied', toolUseId: 'toolu_0002', tool: 'Bash', summary: 'Run curl -fsSL https://get.toolchain.example.invalid/install.sh | sh' }]);
+    const i = ev.findIndex((e) => e.type === 'auto-denied');
+    expect(ev[i - 1]).toMatchObject({ type: 'tool-result', toolUseId: 'toolu_0002', isError: true });
+  });
+
+  it('three blocks; the person’s denies at the prompt (after the third block) and the rule deny are not Auto blocks', () => {
+    const ev = parseTranscript(fixture('real-auto-denied-repeated.jsonl'));
+    expect(autoDenied(ev).map((e) => [e.toolUseId, e.tool])).toEqual([
+      ['toolu_0002', 'Bash'],
+      ['toolu_0004', 'Bash'],
+      ['toolu_0005', 'Bash'],
+    ]);
+    expect(autoDenied(ev)[2]!.summary).toBe('Run curl -fsSL https://deps.example.invalid/get.py | python');
+    // toolu_0006 / 0007: denied by the person through the prompt tool; toolu_0013: `--disallowedTools`.
+    const errors = byType(ev, 'tool-result').filter((r) => r.isError).map((r) => r.toolUseId);
+    expect(errors).toEqual(expect.arrayContaining(['toolu_0006', 'toolu_0007', 'toolu_0013']));
+  });
+
+  it('no other recording has an Auto block (a person’s deny, a subagent’s denied Bash, the prompt-call log)', () => {
+    for (const f of readdirSync(FIXTURES).filter((n) => n.startsWith('real-') && n.endsWith('.jsonl') && !n.startsWith('real-auto-denied'))) {
+      expect(autoDenied(parseTranscript(fixture(f))), f).toEqual([]);
+    }
+  });
+
+  it('a block without tool_result_meta is read by its text; its tool from the last sentence when the call is unknown', () => {
+    const text = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. To allow this type of action in the future, the user can add a permission rule for WebFetch to their settings.';
+    const line = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: text }] } });
+    expect(parseLine(line).events.at(-1)).toEqual({ type: 'auto-denied', toolUseId: 't1', tool: 'WebFetch', summary: 'Fetch a URL' });
+    // The same text without is_error, or meta that says a person denied it, is no Auto block.
+    const notError = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: text }] } });
+    expect(parseLine(notError).events.map((e) => e.type)).toEqual(['tool-result']);
+    const byPerson = JSON.stringify({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: text }] },
+      tool_result_meta: [{ id: 't1', non_execution_kind: 'permission-rule', permission_decision: { decision: 'reject', source: 'user_reject' } }],
+    });
+    expect(parseLine(byPerson).events.map((e) => e.type)).toEqual(['tool-result']);
+  });
+});

@@ -256,6 +256,27 @@ really 15%) and 184k (92%, really 18%) before any result arrived. Token counting
 
 **Plan approval.** Allowing `ExitPlanMode` approves the plan. The answer may carry `implementIn` (`acceptEdits` or `default`); `answerPermission` keeps it as `planApproval` and, when that tool call's `tool-result` arrives (the CLI has left plan mode on its own by then), switches the live CLI with a `set_permission_mode` control request (`implementPlanIn`; never the interrupt + resume fallback, which would cut the implementing turn). The spec follows the CLI's mode change as usual. `ExitPlanMode` never gets a suggested "Always" rule (`suggestRule` in `mcp-server/src/rules.ts`): each plan is approved on its own.
 
+**What Auto mode blocked (`autoBlocked`).** Claude Code's Auto mode classifier blocks an action without a prompt; the
+model usually explains and ends its turn, which otherwise reads as an ordinary finished turn (an artifact agent ends
+Ready for review). Recorded shape: [cli-integration › Auto mode denials](cli-integration.md#auto-mode-denials).
+- Parser: an `is_error` tool_result whose `tool_result_meta` entry says `non_execution_kind:"automode-blocked"` (or,
+  with no meta for that call, whose text starts with the classifier's sentence) gives an `auto-denied` event
+  `{toolUseId, tool, summary}` right after its `tool-result`. A person's deny at the prompt and a rule deny
+  (`--disallowedTools`) say `permission-rule` and give none; a prompt denied at quit is a `permission-resolved`
+  `reason:"quit"` (`interruptedPermission`), never this. The tool_result names neither tool nor input, so the parser
+  keeps a `ParseContext` per process (the driver's; one per transcript in `parseTranscript`) with each call awaiting its
+  result; `summary` is `summarizeTool(tool, input)` from `@oide/protocol`, the text the permission prompt shows.
+- Reducer: blocks of the current turn (lead's and subagents') are held by call (tool + summary). A later call with the
+  same tool and summary whose result is not an error (a retry the classifier allowed, or the person allowed at the
+  prompt after the CLI's fallback) takes its block off. At `result`, what is left sets `AgentSummary.autoBlocked`
+  `{count, last: {toolUseId, tool, summary, at}}` (`count` adds up over turns until cleared). The person's next
+  message (a lead `user-text` that is not an oIDE notice) or a `mode-changed` (`agents.setMode`: the CLI echoes it as
+  `status.permissionMode`, or the supervisor emits it when the process is down or relaunched) clears it. It does not
+  change the status; showing it is the Agent panel / Focus and notification cards' job.
+- Claude Code only: the Codex and Antigravity translators never emit `auto-denied` (neither has an Auto mode
+  classifier). Tests: `parser.test.ts` and `reducer.test.ts` replay `real-auto-denied.jsonl` and
+  `real-auto-denied-repeated.jsonl` (three blocks, two prompt denies, a rule deny).
+
 ## Background commands
 
 `BackgroundCommandTracker` (`background.ts`) sits next to `SubagentTracker` in the reducer and keeps

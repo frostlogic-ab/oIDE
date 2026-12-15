@@ -329,9 +329,10 @@ Allowed calls carry `{decision:"accept", source:"config", reason_type:"classifie
 `git tag:*`). A bare tool name in `--disallowedTools` (`WebFetch`) is no deny at all: the tool is gone, and
 `ToolSearch select:WebFetch` answers "No matching deferred tools found".
 
-**In oIDE today.** The parser turns a block into an ordinary error `tool-result` (no throw, nothing unknown:
-`test/conformance/real-cli.test.ts`); nothing reads `tool_result_meta` or `permission_denials` yet, so an Auto
-block is not shown as one. fake-claude's Auto mode follows these recordings: shell commands run, unless they
+**In oIDE today.** The parser turns a block into an error `tool-result` followed by an `auto-denied` event (it reads
+`tool_result_meta`; `permission_denials` is not read), and the reducer keeps the blocks the agent left undone at the
+end of its turn on `AgentSummary.autoBlocked` until the person writes or changes the mode
+([agent-supervisor](agent-supervisor.md#status-derivation-reducer)). Nothing shows it yet. fake-claude's Auto mode follows these recordings: shell commands run, unless they
 download a script and run it and the user's message does not contain the command; such a command is blocked with
 the text and meta above, and after three blocks in the session it goes to the prompt tool
 ([testing](testing.md#fixtures)).
