@@ -428,6 +428,7 @@ exercised end to end.
 | `commit-work` | Write `committed.txt`, Bash `git commit` (prompted; really commits with `Oide-Agent: <name>` from the system prompt), Write `pending.txt` (left uncommitted), Bash `npm test`, submit_for_review |
 | `address-feedback` | Edit `pending.txt` with the first review comment, submit_for_review again |
 | `commit-all` | Bash `git add -A && git commit` (prompted, real), then a question |
+| `auto-denials` | Four download-and-run Bash commands (`curl … \| sh` and kin), one call each, then a line per step (ran / blocked by the auto mode classifier / denied). In Auto the first three are blocked and the fourth goes to the prompt tool, as recorded (`test/integration/auto-mode-denials.test.ts`) |
 | `mcp-tool` | `ToolSearch select:<tool>` then the tool from `[fake-tool:mcp__srv__tool]` with `[fake-args:{…}]` (default: first tool of the first stdio server); "No MCP tool is available." without one |
 | `artifacts` | `mcp__oide__artifacts_read` of the `{"id":"…"}` in the message (else the first design from `artifacts_list`), then `artifacts_create` of a doc "Notes on <title>" listing its headings |
 | `artifact-update` | `mcp__oide__artifacts_read` of the `{"id":"…"}` in the message, then `artifacts_write` of a new version (a design gets an `<h2>`, a doc a list item): an agent-written update of an artifact the user may have open |
@@ -459,7 +460,11 @@ fallbacks); `FAKE_CLAUDE_DELAY_MS`, `FAKE_CLAUDE_VERSION`, `FAKE_CLAUDE_HELP`, `
 `real-basic-multiturn` (partials, Read, set_permission_mode, interrupt, `/compact`), `real-permission-review`
 (Write and MCP tools through the prompt tool, submit_for_review), `real-subagent` (routed `simple-task`,
 async run, denied Bash), `real-resume`, `real-model-error`, `real-mcp-permission-calls` (what the prompt tool
-received and answered), `real-stdin-messages` (what was sent). To refresh: rerun a handful of small
+received and answered), `real-stdin-messages` (what was sent), `real-auto-denied` and `real-auto-denied-repeated`
+(+ `-prompt-calls`: Auto-mode classifier blocks and the fallback to the prompt tool, `record.mjs --auto`; see
+[cli-integration](cli-integration.md#auto-mode-denials)). The fake's Auto mode follows those two: shell commands run
+unless they download a script and run it (blocked with the CLI's text; after three blocks, to the prompt tool);
+other tools still go to the prompt tool, since no recording shows them in Auto. To refresh: rerun a handful of small
 `--model haiku` sessions in a throwaway repo, strip hook output, connector lists, plugins, user paths and
 `credential_expires_at`, and diff against the parser tests.
 
