@@ -226,8 +226,10 @@ hand. Discard keeps its own dialog's choice. All of it is `GitService` (`git.ts`
 Agents that are gone leave `oide/*` branches and worktree folders behind (archived agents keep their folder for
 Unarchive until [Clean up worktrees](#clean-up-worktrees-every-archived-agent) deletes it, and their unmerged branch
 after that; deletes that failed leave stray folders; Autopilot starts agents on its own). oIDE never deletes
-unmerged branches by itself: Settings › Projects › **Agent branches and worktrees** lists them and a person
-deletes them ([screen-settings](screen-settings.md#agent-branches-and-worktrees)).
+a branch by itself: Settings › Projects › **Agent branches and worktrees** lists them and a person
+deletes them ([screen-settings](screen-settings.md#agent-branches-and-worktrees)). The one exception is for
+folders only: [the automatic orphan sweep](#the-automatic-orphan-sweep) removes worktree folders no agent owns
+any more ([ADR 0055](../../adr/0055-sweep-orphaned-worktree-folders-automatically.md)).
 
 `leftovers.ts` (package): `listAgentBranches(repo)` (`for-each-ref refs/heads/oide/`: name, tip, committer
 date), `mergeBases(repo, default)` (the local default branch and `origin/<default>`, when they exist),
@@ -248,7 +250,33 @@ the tip: squash merges), unmerged commits, uncommitted files, the open PR, and a
 at a time per project, re-reads the list, refuses blocked rows, an unmerged branch without the exact
 `confirmSha`, and uncommitted files without `discardUncommitted`; then removes the folder with
 `WorktreeManager.remove(force)` (only inside the roots) and/or `git branch -D -- oide/<slug>`, prunes and
-emits `git.changed`. The startup notice about orphaned worktrees points here.
+emits `git.changed`. The startup notice about orphaned worktrees points here. `exclusive(projectId, fn)` is
+that per-project lock, shared with the orphan sweep.
+
+#### The automatic orphan sweep
+
+`OrphanSweep` (`apps/desktop/src/main/services/orphan-sweep.ts`, [ADR 0055](../../adr/0055-sweep-orphaned-worktree-folders-automatically.md))
+runs on the cleanup tick (`CleanupScheduler.sweep`, after the archived-agent sweep and the trash sweep), per open
+project, at most once an hour per project (`ORPHAN_SWEEP_INTERVAL_MS`), and not at all while Settings › Agents ›
+Clean up worktrees is Never. Untrusted projects too: deleting a folder runs no project code. A project whose roots
+hold no folder costs one `readdir`; otherwise, under `LeftoversService.exclusive`, it reads `list` and
+`orphanRefusal(row, roots, archivedKeeps)` decides each row. It deletes:
+
+- a folder in the roots git does not list (`registered: false`) that no agent and no ready worktree owns;
+- a registered worktree in the roots with no `blocked` reason (`live-agent`, `open-pr`, `pr-unknown`,
+  `checked-out`, `locked`), `uncommitted === 0`, no agent on the Wall, and no archived agent that still keeps it
+  (`archivedKeeps`: its summary is archived, its `worktreePath` is this folder and `worktreeRemoved` is false; an
+  agent waiting for its After 7 days time, or kept by Discard, keeps it).
+
+Never: a folder changed in the last hour (`ORPHAN_MIN_AGE_MS`: a worktree being created looks orphaned for a
+moment), an unregistered folder with a `.git` folder of its own (a clone), a folder in the cleanup queue, one that a
+live agent or the pool uses when checked again right before the delete, the roots themselves, the main checkout, ready
+worktrees, the landing, gate-batch and base-check worktrees (`<userData>/landing-checks`, `gate-batches`,
+`base-checks`) and anything outside the roots. **Folder only**: it never deletes a branch, so unmerged commits stay
+on their `oide/*` branch for a person. Deletes go through `AgentsService.deleteWorktreeFolder(projectPath, path,
+false)` (`WorktreeManager.remove(force)`, the cleanup queue when it fails), then `git worktree prune`. A pass that
+removed or failed to remove something sends `worktree_orphans_swept` ([telemetry](telemetry.md)). Tested on real
+temp repositories in `orphan-sweep.test.ts`.
 
 Path comparisons go through `pathKey()` / `samePath()` / `isInside()` (`paths.ts`), which case-fold
 on Windows and macOS. git prints `C:/x` on Windows; entries are normalised to native paths.

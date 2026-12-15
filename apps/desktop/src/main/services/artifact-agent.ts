@@ -71,8 +71,8 @@ export interface ArtifactAgentDeps {
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
   /** Projects that exist (the artifact's own project may have been removed). */
   hasProject(projectId: string): boolean;
-  /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
-  defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
+  /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy; `accountId`: Claude Code's "Default for new agents" account; none for the default account, another CLI or a custom lead. */
+  defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy; accountId?: string }>;
   /**
    * A trusted project: a repo artifact of an untrusted one is not handed to an agent (SEC-26, the same
    * rule as `mcpArtifacts` `visible`). Absent: no project is trusted.
@@ -197,6 +197,11 @@ export function assertArtifactConversationRoom(live: readonly AgentSummary[]): v
   throw new IpcError(artifactConversationCapMessage(end?.title), 'busy');
 }
 
+/** The default account for a new Claude Code start, unless the model picked for it is a custom one ("Your models"). */
+function accountOf(accountId: string | undefined, strategy: ModelStrategy): { accountId?: string } {
+  return accountId && !strategy.lead.model.startsWith('custom:') ? { accountId } : {};
+}
+
 export class ArtifactAgentService {
   constructor(private readonly d: ArtifactAgentDeps) {}
 
@@ -216,8 +221,10 @@ export class ArtifactAgentService {
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
+    const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
     const [agent] = await this.d.spawn({
-      ...(input.provider && input.provider !== 'claude' ? { provider: input.provider } : {}),
+      ...(other ? { provider: other } : {}),
+      ...(other ? {} : accountOf(defaults.accountId, strategy)),
       projectId,
       title: artifactAgentTitle(meta, input.text),
       goal: input.text,
@@ -331,6 +338,7 @@ export class ArtifactAgentService {
         covered,
         ...(changes.length ? { designChanges: changes } : {}),
       }),
+      ...accountOf(defaults.accountId, strategy),
       workIn: 'artifact-folder',
       artifactId: meta.id,
       boardPlan: true,
