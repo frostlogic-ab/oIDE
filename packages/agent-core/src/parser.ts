@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CLI_IMAGE_NOTE, type AgentEventDraft, type TokenUsage } from '@oide/protocol';
+import { CLI_IMAGE_NOTE, summarizeTool, type AgentEventDraft, type TokenUsage } from '@oide/protocol';
 
 /**
  * stream-json line parser. Raw shapes were verified against Claude Code CLI 2.1.325
@@ -72,7 +72,18 @@ const RawUser = z.looseObject({
   message: z.looseObject({ content: z.union([z.string(), z.array(z.unknown())]) }),
   /** The tool's structured result next to the tool_result block; only its background task id is read. */
   tool_use_result: z.unknown().optional(),
+  /** How each tool_result came about (CLI 2.1.333); only an Auto-mode block is read. Malformed: ignored. */
+  tool_result_meta: z.array(z.unknown()).optional().catch(undefined),
 });
+
+/** One `tool_result_meta` entry: `{id, non_execution_kind?, permission_decision?}`. */
+const RawToolResultMeta = z.looseObject({ id: z.string(), non_execution_kind: z.string().optional() });
+/** `non_execution_kind` of a call Auto mode's classifier blocked (wiki cli-integration › Auto mode denials). */
+const AUTO_BLOCKED_KIND = 'automode-blocked';
+/** The CLI's text for that block; read only when a result has no `tool_result_meta` for the call. */
+const AUTO_BLOCKED_TEXT = 'Permission for this action was denied by the Claude Code auto mode classifier.';
+/** Its last sentence names the tool: "…the user can add a permission rule for Bash to their settings." */
+const AUTO_BLOCKED_TOOL = /add a permission rule for ([A-Za-z0-9_.:-]{1,200}) to their settings/;
 
 /** Bash's structured result (CLI 2.1.333): `backgroundTaskId` once the command runs on in the background. */
 const RawBashResult = z.looseObject({ backgroundTaskId: z.string().min(1).max(200) });
@@ -207,6 +218,50 @@ export interface ParsedLine {
 
 export type ParserLogger = (message: string, detail?: unknown) => void;
 
+/** At most this many calls are remembered while they wait for their result. */
+const MAX_OPEN_CALLS = 500;
+
+/**
+ * What the parser keeps across lines of one CLI process: the tool calls still waiting for their result, so an
+ * Auto-mode block (whose tool_result names neither the tool nor its input) is summarized like a permission prompt.
+ * One per process (the driver's) or per transcript (`parseTranscript`); without one a block still parses, with the
+ * tool from the block's text and no input.
+ */
+export class ParseContext {
+  private readonly open = new Map<string, { name: string; input: unknown }>();
+
+  remember(id: string, name: string, input: unknown): void {
+    this.open.delete(id);
+    this.open.set(id, { name, input });
+    if (this.open.size > MAX_OPEN_CALLS) this.open.delete(this.open.keys().next().value!);
+  }
+
+  take(id: string): { name: string; input: unknown } | undefined {
+    const call = this.open.get(id);
+    this.open.delete(id);
+    return call;
+  }
+}
+
+/**
+ * The `auto-denied` event for a tool_result, when Auto mode's classifier blocked the call: `tool_result_meta` says
+ * `automode-blocked` (a person's deny and a rule deny say `permission-rule`); a result without meta is read by its
+ * text. Claude Code only: Codex and agy have no Auto mode classifier (their translators never emit this).
+ */
+function autoDenial(
+  block: z.infer<typeof ToolResultBlock>,
+  text: string,
+  meta: unknown[] | undefined,
+  call: { name: string; input: unknown } | undefined,
+): AgentEventDraft | undefined {
+  if (!block.is_error) return undefined;
+  const own = meta?.map((m) => RawToolResultMeta.safeParse(m)).find((m) => m.success && m.data.id === block.tool_use_id);
+  const blocked = own?.success ? own.data.non_execution_kind === AUTO_BLOCKED_KIND : text.startsWith(AUTO_BLOCKED_TEXT);
+  if (!blocked) return undefined;
+  const tool = call?.name ?? AUTO_BLOCKED_TOOL.exec(text)?.[1] ?? 'unknown';
+  return { type: 'auto-denied', toolUseId: block.tool_use_id, tool: tool.slice(0, 200), summary: summarizeTool(tool, call?.input).slice(0, 500) };
+}
+
 export function toTokenUsage(u: z.infer<typeof RawUsage> | null | undefined): TokenUsage {
   return {
     input: u?.input_tokens ?? 0,
@@ -243,7 +298,7 @@ function ptu(v: string | null | undefined): { parentToolUseId?: string } {
 }
 
 /** Parse one stdout line from `claude -p --output-format stream-json`. Never throws. */
-export function parseLine(line: string, log?: ParserLogger): ParsedLine {
+export function parseLine(line: string, log?: ParserLogger, ctx?: ParseContext): ParsedLine {
   const trimmed = line.trim();
   if (!trimmed) return { json: null, events: [] };
   let json: unknown;
@@ -254,7 +309,7 @@ export function parseLine(line: string, log?: ParserLogger): ParsedLine {
     return { json: null, events: [{ type: 'stderr', text: trimmed }] };
   }
   try {
-    return { json, ...parseObject(json, log) };
+    return { json, ...parseObject(json, log, ctx) };
   } catch (err) {
     log?.('parser failure', err);
     return { json, events: [{ type: 'unknown', rawType: rawTypeOf(json) }] };
@@ -276,7 +331,7 @@ function slashCommandsOf(list: unknown[] | undefined): { slashCommands?: string[
   return names.length ? { slashCommands: names } : {};
 }
 
-function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'> {
+function parseObject(json: unknown, log?: ParserLogger, ctx?: ParseContext): Omit<ParsedLine, 'json'> {
   const type = json && typeof json === 'object' ? (json as { type?: unknown }).type : undefined;
   const subtype = json && typeof json === 'object' ? (json as { subtype?: unknown }).subtype : undefined;
   const unknown = (why?: string): Omit<ParsedLine, 'json'> => {
@@ -414,6 +469,7 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
         const tu = ToolUseBlock.safeParse(block);
         if (tu.success) {
           events.push({ type: 'tool-use', toolUseId: tu.data.id, name: tu.data.name, input: tu.data.input ?? {}, ...base });
+          ctx?.remember(tu.data.id, tu.data.name, tu.data.input);
           continue;
         }
         log?.('unknown assistant content block', block);
@@ -469,7 +525,10 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
       for (const block of content) {
         const tr = ToolResultBlock.safeParse(block);
         if (tr.success) {
-          events.push({ type: 'tool-result', toolUseId: tr.data.tool_use_id, isError: tr.data.is_error ?? false, content: toolResultText(tr.data.content), ...backgroundTaskId, ...base });
+          const text = toolResultText(tr.data.content);
+          events.push({ type: 'tool-result', toolUseId: tr.data.tool_use_id, isError: tr.data.is_error ?? false, content: text, ...backgroundTaskId, ...base });
+          const denied = autoDenial(tr.data, text, m.tool_result_meta, ctx?.take(tr.data.tool_use_id));
+          if (denied) events.push({ ...denied, ...base });
           continue;
         }
         const t = TextBlock.safeParse(block);
@@ -576,6 +635,7 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
 /** Parse a whole recorded transcript (one JSON object per line). */
 export function parseTranscript(text: string, log?: ParserLogger): AgentEventDraft[] {
   const out: AgentEventDraft[] = [];
-  for (const line of text.split(/\r?\n/)) out.push(...parseLine(line, log).events);
+  const ctx = new ParseContext();
+  for (const line of text.split(/\r?\n/)) out.push(...parseLine(line, log, ctx).events);
   return out;
 }

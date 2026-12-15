@@ -71,6 +71,20 @@ export const AgentEvent = z.discriminatedUnion('type', [
     /** Claude Code: the call went on in the background under this task id (`tool_use_result.backgroundTaskId`). */
     backgroundTaskId: z.string().min(1).max(200).optional(),
   }),
+  /**
+   * Claude Code's Auto mode classifier blocked a tool call (CLI 2.1.333: an `is_error` tool_result with
+   * `tool_result_meta` `non_execution_kind:"automode-blocked"`, wiki cli-integration › Auto mode denials). Follows the
+   * call's `tool-result`. Never a person's deny, a rule deny or a prompt denied at quit. Claude Code only: Codex and
+   * Antigravity have no Auto mode classifier, and their translators never emit it.
+   */
+  z.object({
+    ...base,
+    type: z.literal('auto-denied'),
+    toolUseId: z.string(),
+    tool: z.string().max(200),
+    /** The same short text a permission prompt shows (`summarizeTool`), e.g. "Run curl … | sh". */
+    summary: z.string().max(500),
+  }),
   z.object({
     ...base,
     type: z.literal('usage'),
