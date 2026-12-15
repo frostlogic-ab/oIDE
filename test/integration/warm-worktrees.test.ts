@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary, Project } from '../../packages/protocol/src/index.js';
 import { samePath } from '../../packages/git/src/index.js';
 import { SETUP_TYPICAL_KEY } from '../../apps/desktop/src/main/services/setup-times.js';
-import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
+import { cleanup, deleted, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
  * Warm worktrees (docs/wiki/pages/git-worktrees.md › Warm worktrees) end to end: real repositories, the real services
@@ -117,7 +117,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     const [clean, dirty] = [await start(h, p, 'Clean'), await start(h, p, 'Dirty')];
     write(dirty.worktreePath!, 'half-done.txt', 'x');
     await h.call('agents.remove', { agentId: dirty.id, deleteWorktree: true });
-    expect(existsSync(dirty.worktreePath!)).toBe(false);
+    await deleted(h, dirty.worktreePath!);
     await h.call('agents.remove', { agentId: clean.id, deleteWorktree: true });
     expect(h.services.pool.paths(p.id).map((x) => samePath(x, clean.worktreePath!))).toEqual([true]);
   });
@@ -140,7 +140,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(git(c.worktreePath!, 'branch', '--show-current')).toBe('oide/c');
     expect(setupLabels(h, c.id)).toEqual(['Setup: running .oide/setup']);
     await h.services.pool.idle();
-    expect(existsSync(b.worktreePath!)).toBe(false);
+    await deleted(h, b.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
     expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
   });
@@ -162,7 +162,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(runs(b.worktreePath!)).toBe(1);
     expect(h.services.store.events.list(b.id, { limit: 500 }).some((e) => e.type === 'stderr' && /Starting again in a fresh one/.test(e.text))).toBe(true);
     await h.services.pool.idle();
-    expect(existsSync(a.worktreePath!)).toBe(false);
+    await deleted(h, a.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
     // B's only: the branch made in the reused folder went with it.
     expect(git(repo, 'branch', '--list', 'oide/*', '--format=%(refname:short)')).toBe(b.branch);
@@ -229,7 +229,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [p.id]: 0 } } } } });
     const a = await start(h, p, 'A');
     const archived = await mergeAndArchive(h, a);
-    expect(existsSync(a.worktreePath!)).toBe(false);
+    await deleted(h, a.worktreePath!);
     expect(same(archived.worktreePath, a.worktreePath)).toBe(true);
     const b = await start(h, p, 'B');
     expect(same(b.worktreePath, a.worktreePath)).toBe(false);
@@ -243,7 +243,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     for (const a of agents) await mergeAndArchive(h, a);
     // Two by default: the third had no room.
     const kept = agents.slice(0, 2).map((a) => a.worktreePath!);
-    expect(existsSync(agents[2]!.worktreePath!)).toBe(false);
+    await deleted(h, agents[2]!.worktreePath!);
     const { userData } = h;
     await open.pop()!.close();
 
@@ -260,11 +260,12 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     // Lowered: the oldest goes.
     await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [p.id]: 1 } } } } });
     await h.services.pool.idle();
-    expect(kept.map((k) => existsSync(k))).toEqual([false, true]);
+    await deleted(h, kept[0]!);
+    expect(existsSync(kept[1]!)).toBe(true);
     expect((await h.call('git.leftovers', { projectId: p.id })).ready).toBe(1);
 
     await h.call('projects.remove', { projectId: p.id });
-    expect(existsSync(kept[1]!)).toBe(false);
+    await deleted(h, kept[1]!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
   });
 
@@ -277,7 +278,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
       return s?.status === 'error' && s;
     }, 'setup failed');
     await h.call('agents.remove', { agentId: a!.id, deleteWorktree: true });
-    expect(existsSync(failed.worktreePath!)).toBe(false);
+    await deleted(h, failed.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
   });
 
@@ -304,17 +305,17 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(ready().some((x) => samePath(x, retrieval.worktreePath!))).toBe(false);
     for (const x of [reviewer, retrieval]) {
       await h.services.agents.archiveAgent(x.id, { reason: 'completed', deleteWorktree: true });
-      expect(existsSync(x.worktreePath!)).toBe(false);
+      await deleted(h, x.worktreePath!);
     }
     // Discarded with a clean tree, neither is a builder's.
     const [t2] = await h.services.agents.spawn({ ...builder, title: 'Retrieve Y' }, { throwaway: true });
     const retrieval2 = await waitFor(() => h.services.agents.supervisor.get(t2!.id)?.worktreePath && h.services.agents.supervisor.get(t2!.id), 'retrieval worktree');
     await h.services.agents.remove(t2!.id, true);
-    expect(existsSync(retrieval2.worktreePath!)).toBe(false);
+    await deleted(h, retrieval2.worktreePath!);
     const [r2] = await h.services.agents.spawn({ ...builder, reviewOf: a.id, baseRef: 'main' }, { reviewer: true });
     const second = await waitFor(() => h.services.agents.supervisor.get(r2!.id)?.worktreePath && h.services.agents.supervisor.get(r2!.id), 'reviewer worktree');
     await h.services.agents.remove(r2!.id, true);
-    expect(existsSync(second.worktreePath!)).toBe(false);
+    await deleted(h, second.worktreePath!);
     expect(ready()).toHaveLength(1);
   });
 
@@ -337,7 +338,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(same(b.worktreePath, a.worktreePath)).toBe(false);
     expect(existsSync(join(b.worktreePath!, 'node_modules'))).toBe(false);
     await h.services.pool.idle();
-    expect(existsSync(a.worktreePath!)).toBe(false);
+    await deleted(h, a.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
   });
 
@@ -432,7 +433,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     h = await harness({ userData, autopilotNow: () => clock.now });
     expect(ready().some((e) => samePath(e.path, half))).toBe(false);
     await h.services.pool.idle();
-    expect(existsSync(half)).toBe(false);
+    await deleted(h, half);
     expect(h.services.pool.paths(p.id).some((x) => samePath(x, half))).toBe(false);
     expect(h.emitErrors).toEqual([]);
   });

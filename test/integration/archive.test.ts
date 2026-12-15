@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
 import { setConfirmOverride } from '../../apps/desktop/src/main/security/confirm.js';
-import { cleanup, git, makeRepo, startHarness, tempDir, waitFor, type Harness } from './harness.js';
+import { cleanup, deleted, git, makeRepo, startHarness, tempDir, waitFor, type Harness } from './harness.js';
 
 /**
  * Archived agents and restart recovery, through the real IPC router (Zod-validated both ways)
@@ -149,7 +149,7 @@ describe('archived agents (main services, fake-claude)', () => {
       const s = await h.call('agents.getArchived', { agentId: a!.id });
       return s.archived?.worktreeRemoved === true && s;
     }, 'worktree removed');
-    expect(existsSync(ready.worktreePath!)).toBe(false);
+    await deleted(h, ready.worktreePath!);
     // The row written after the delete is the current one, not the copy read before it.
     expect(done.title).toBe('Renamed while deleting');
     expect(done.resumeBlocked).toMatch(/cannot be resumed/);
@@ -194,7 +194,7 @@ describe('archived agents (main services, fake-claude)', () => {
     await status(h, a!.id, 'has-question');
     await h.call('agents.remove', { agentId: a!.id, deleteWorktree: true });
     expect((await h.call('agents.getArchived', { agentId: a!.id })).archived).toMatchObject({ reason: 'discarded', worktreeRemoved: true });
-    expect(existsSync(idle.worktreePath!)).toBe(false);
+    await deleted(h, idle.worktreePath!);
 
     // Cancel in the native confirmation keeps everything.
     setConfirmOverride(() => false);
@@ -298,7 +298,7 @@ describe('archived agents (main services, fake-claude)', () => {
     await waitFor(async () => (await h.call('agents.getArchived', { agentId: a!.id })).archived?.worktreeRemoved === true, 'worktree removed');
     const arch = await h.call('agents.getArchived', { agentId: a!.id });
     expect(arch).toMatchObject({ archived: { reason: 'merged', mergeCommit: 'deadbeef', worktreeRemoved: true }, pr: { number: 7, state: 'merged' } });
-    expect(existsSync(idle.worktreePath!)).toBe(false);
+    await deleted(h, idle.worktreePath!);
     expect(h.eventsOf('notify').some((n) => n.message === 'PR #7 merged · Ship it archived')).toBe(true);
     // Closed without merging: stays on the Wall with its badge; the user archives it if they want.
     expect((await agent(h, b!.id))?.pr?.state).toBe('closed');
