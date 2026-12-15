@@ -1,6 +1,7 @@
 /**
  * New artifact (one dialog; it ends with the new artifact selected), the Rename and Delete confirms and
- * Move to repository… / Move to Personal… (MoveArtifactDialog).
+ * Move to repository… / Move to Personal… (MoveArtifactDialog); Move to folder… (MoveToFolderDialog, for an artifact or
+ * a folder) and Delete folder… (FolderDeleteDialog), from the grid's right-click menus (screen-artifacts.md › Folders).
  *
  * Artifacts are mostly made in oIDE, so the dialog opens on creating one (`artifacts.create`): a
  * title, a kind, where it lives. Importing is the secondary path, behind "Import it from" at the
@@ -29,8 +30,8 @@
  * before any agent starts ("Retrieve anyway" skips it; a check that cannot answer never blocks).
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { classifyDesignLink, type AgentSummary, type ArtifactKind, type ArtifactMeta, type FigmaConnectorStatus, type MessageAttachment, type Project } from '@oide/protocol';
-import { Button, Dialog, IconButton, SegmentedControl, Select, Spinner, TextArea, TextField } from '@oide/ui';
+import { classifyDesignLink, ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactKind, type ArtifactMeta, type FigmaConnectorStatus, type MessageAttachment, type Project } from '@oide/protocol';
+import { Button, Dialog, Icon, IconButton, cn, SegmentedControl, Select, Spinner, TextArea, TextField } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments, type AttachmentsState } from '../../components/Attachments';
 import { isImageType } from '../../lib/attachments';
 import { ipcErrorMessage, modEnterLabel, oide } from '../../lib/bridge';
@@ -39,6 +40,7 @@ import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } fr
 import { KIND_LABEL, baseName, derivedDesignTitle, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
 import { startDesign } from './startDesign';
 import { moveTarget, type MoveTarget } from './move';
+import { folderDeleteSummary, folderTree, subtreeOf } from './folders';
 
 type Location = 'repo' | 'app-data';
 /** 'blank' is creating a new artifact in oIDE (the default); 'link' and 'files' are the imports. */
@@ -1112,6 +1114,310 @@ export function MoveArtifactDialog({ open, meta, projects, onClose, onMoved }: M
         )}
         {error && <ErrorLine>{error}</ErrorLine>}
       </div>
+    </Dialog>
+  );
+}
+
+/** Move to folder…'s id for "Artifacts (root)" (no folder has an empty id). */
+const ROOT = '';
+
+export interface MoveToFolderDialogProps {
+  open: boolean;
+  /** What moves, for the title ("Move Checkout to a folder"). */
+  name: string;
+  folders: readonly ArtifactFolder[];
+  /** The folder it sits in now (undefined: the root): disabled, it is already there. */
+  current: string | undefined;
+  /** A folder being moved: it and every folder below it are disabled. */
+  moving?: string;
+  onClose: () => void;
+  /** Move it there (`null`: the root). A rejection is shown in the dialog, which stays open. */
+  onMove: (folderId: string | null) => Promise<void>;
+  /** New folder: made in `parentId` (the root when undefined); the dialog then picks it. */
+  onCreateFolder: (name: string, parentId: string | undefined) => Promise<ArtifactFolder>;
+}
+
+/**
+ * Move to folder… (an artifact's or a folder's right-click menu): a searchable tree of every folder under
+ * "Artifacts (root)", with New folder. Where it is now is disabled, and so are a moving folder and its descendants.
+ * Arrow keys pick, Enter moves, Esc closes.
+ */
+export function MoveToFolderDialog({ open, name, folders, current, moving, onClose, onMove, onCreateFolder }: MoveToFolderDialogProps) {
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<string | undefined>(undefined);
+  /** Folders made here that the screen has not handed back yet. */
+  const [made, setMade] = useState<ArtifactFolder[]>([]);
+  const [naming, setNaming] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const reasonId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setPicked(undefined);
+    setMade([]);
+    setNaming(null);
+    setError(null);
+  }, [open]);
+
+  const all = useMemo(() => [...folders, ...made.filter((m) => !folders.some((f) => f.id === m.id))], [folders, made]);
+  const blocked = useMemo(() => {
+    const out = moving ? subtreeOf(all, moving) : new Set<string>();
+    out.add(current ?? ROOT);
+    return out;
+  }, [all, moving, current]);
+  const rows = useMemo(() => [{ id: ROOT, name: 'Artifacts (root)', depth: 0 }, ...folderTree(all, query).map((r) => ({ id: r.folder.id, name: r.folder.name, depth: r.depth + 1 }))], [all, query]);
+  const enabled = rows.filter((r) => !blocked.has(r.id));
+  const target = picked !== undefined && enabled.some((r) => r.id === picked) ? picked : undefined;
+
+  // Esc, the scrim and Cancel wait for a move in flight, so its error is not lost.
+  const close = () => {
+    if (!busy) onClose();
+  };
+
+  const filter = (q: string) => {
+    setQuery(q);
+    // A search picks its first match, so Enter moves there.
+    const first = q.trim() ? folderTree(all, q).find((r) => !blocked.has(r.folder.id) && r.folder.name.toLowerCase().includes(q.trim().toLowerCase())) : undefined;
+    setPicked(first?.folder.id);
+  };
+
+  const step = (dir: 1 | -1) => {
+    if (!enabled.length) return;
+    const i = enabled.findIndex((r) => r.id === target);
+    const n = i < 0 ? (dir === 1 ? 0 : enabled.length - 1) : (i + dir + enabled.length) % enabled.length;
+    setPicked(enabled[n]!.id);
+  };
+
+  const move = async (to = target) => {
+    if (busy || to === undefined) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onMove(to === ROOT ? null : to);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startNaming = () => {
+    setNaming('New folder');
+    setError(null);
+    setTimeout(() => nameRef.current?.select(), 0);
+  };
+  const create = async () => {
+    const n = (naming ?? '').trim();
+    if (!n || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const f = await onCreateFolder(n, target && target !== ROOT ? target : undefined);
+      setMade((m) => [...m, f]);
+      setNaming(null);
+      setQuery('');
+      setPicked(f.id);
+      searchRef.current?.focus();
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      step(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      void move();
+    }
+  };
+
+  const reason = target === undefined ? 'Pick a folder.' : undefined;
+  const parentName = target && target !== ROOT ? all.find((f) => f.id === target)?.name : undefined;
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      dismissOnScrim={!busy}
+      title={`Move ${name} to a folder`}
+      initialFocus={searchRef}
+      footer={
+        <>
+          {reason && (
+            <span id={reasonId} className="mr-auto self-center text-[12px] text-ink-3">
+              {reason}
+            </span>
+          )}
+          <Button size={32} onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size={32} variant="primary" onClick={() => void move()} disabled={busy || Boolean(reason)} aria-describedby={reason ? reasonId : undefined}>
+            {busy ? 'Moving…' : 'Move'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center gap-2">
+          <label className="flex-1 flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-ground text-ink-3 focus-within:border-accent">
+            <Icon name="search" size={14} />
+            <span className="sr-only">Search folders</span>
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => filter(e.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder="Search folders"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={listId}
+              aria-activedescendant={target !== undefined ? `${listId}-${target || 'root'}` : undefined}
+              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
+            />
+          </label>
+          <Button size={32} icon="folder-plus" onClick={startNaming} disabled={busy || naming !== null}>
+            New folder
+          </Button>
+        </div>
+        {naming !== null && (
+          <div className="flex items-center gap-2">
+            <input
+              ref={nameRef}
+              aria-label={parentName ? `New folder name, in ${parentName}` : 'New folder name'}
+              value={naming}
+              maxLength={ARTIFACT_FOLDER_LIMITS.name}
+              onChange={(e) => setNaming(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void create();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setNaming(null);
+                  searchRef.current?.focus();
+                }
+              }}
+              className="flex-1 h-8 px-2.5 rounded-md border border-line-3 bg-ground text-ink text-[12.5px] outline-none focus:border-accent"
+            />
+            <Button size={32} onClick={() => void create()} disabled={busy || !naming.trim()}>
+              Create
+            </Button>
+          </div>
+        )}
+        <ul
+          id={listId}
+          role="listbox"
+          aria-label="Folders"
+          tabIndex={-1}
+          onKeyDown={onKeyDown}
+          className="m-0 p-1 list-none max-h-[280px] overflow-auto rounded-md border border-line-2 bg-ground"
+        >
+          {rows.map((r) => {
+            const off = blocked.has(r.id);
+            const on = r.id === target;
+            return (
+              <li
+                key={r.id || 'root'}
+                id={`${listId}-${r.id || 'root'}`}
+                role="option"
+                aria-selected={on}
+                aria-disabled={off || undefined}
+                title={off ? (r.id === (current ?? ROOT) ? 'It is already here.' : "A folder can't go inside itself.") : undefined}
+                onClick={() => !off && setPicked(r.id)}
+                onDoubleClick={() => {
+                  if (off) return;
+                  setPicked(r.id);
+                  void move(r.id);
+                }}
+                style={{ paddingLeft: 8 + r.depth * 16 }}
+                className={cn(
+                  'flex items-center gap-2 h-7 pr-2 rounded-md text-[12.5px]',
+                  off ? 'text-ink-4 cursor-default' : 'text-ink cursor-pointer hover:bg-raised',
+                  on && 'bg-selected',
+                )}
+              >
+                <Icon name="folder" size={14} className="text-ink-3 shrink-0" />
+                <span className="truncate">{r.name}</span>
+              </li>
+            );
+          })}
+          {rows.length === 1 && query.trim() && <li className="px-2 py-1.5 text-[12px] text-ink-3">No folder matches.</li>}
+        </ul>
+        {error && <ErrorLine>{error}</ErrorLine>}
+      </div>
+    </Dialog>
+  );
+}
+
+export interface FolderDeleteDialogProps {
+  open: boolean;
+  folder: ArtifactFolder;
+  /** Artifacts placed directly in it, and folders directly in it: what moves to its parent. */
+  artifacts: number;
+  subfolders: number;
+  /** Where they go: the parent folder's name, or "Artifacts" at the top. */
+  parentName: string;
+  onClose: () => void;
+  onDeleted: (moved: { artifacts: number; folders: number }) => void;
+}
+
+/** Delete folder…: never its artifacts. Main moves its artifacts and subfolders to its parent (`artifacts.folderDelete`). */
+export function FolderDeleteDialog({ open, folder, artifacts, subfolders, parentName, onClose, onDeleted }: FolderDeleteDialogProps) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
+
+  const close = () => {
+    if (!busy) onClose();
+  };
+
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await oide.invoke('artifacts.folderDelete', { id: folder.id });
+      onDeleted({ artifacts: r.artifacts, folders: r.folders });
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      dismissOnScrim={!busy}
+      title={`Delete the folder ${folder.name}?`}
+      description={folderDeleteSummary(artifacts, subfolders, parentName)}
+      footer={
+        <>
+          <Button size={32} onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy}>
+            {busy ? 'Deleting…' : 'Delete folder'}
+          </Button>
+        </>
+      }
+    >
+      {error && <ErrorLine>{error}</ErrorLine>}
     </Dialog>
   );
 }
