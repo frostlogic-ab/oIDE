@@ -85,8 +85,8 @@ card under it. The stages, in bar order (a stage nobody was in is left out):
 - **Working**: what is left of the lead time: the agent at work, and any time no event accounts for;
 - **Checks**: each submit → its gate checks done (`submitted` → `checks_done`); **Review**: its reviews (`review_done`);
 - **Waiting for you**: its waits for a person's answer (`asked`), and each gate end that needed a person
-  (`gate_needs_person`, `gate_failed`) → the feedback or merge that answered it (a new submit or Verified before that
-  ends it uncounted);
+  (`gate_needs_person`, `gate_failed`) → the feedback or merge that answered it, whatever came between (a person who
+  answers in the terminal and has the agent submit again is still counted until then; a later Verified's part is Landing);
 - **Landing**: the first `gate_verified` → `merged` (the queue's own split is in Verified to merged below).
 
 Each stage is a set of spans, cut to approval (or start) → merge; where two overlap, an instant counts once, for

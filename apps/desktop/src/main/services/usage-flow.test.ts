@@ -627,16 +627,19 @@ describe('where a merged card’s time went, stage by stage', () => {
     expect(flow(events, '1y')!.projects.find((p) => p.name === 'alpha')!.stages!.n).toBe(1);
   });
 
-  it('a gate end that needed a person waits until the feedback or the merge; a new submit or Verified ends it unanswered', () => {
+  it('a gate end that needed a person waits until the feedback or the merge, whatever came between', () => {
     const events = trail('a1', 'p1', now - DAY, [
       ['started', 0],
       ['gate_failed', 1, 3], // handed over: waits for you 1 → 2
       ['feedback_sent', 2],
-      ['gate_needs_person', 3, 0],
-      ['submitted', 4], // the person talked to the agent directly: not counted
-      ['gate_needs_person', 5, 0], // 5 → 6
+      ['gate_needs_person', 3, 0], // waits for you 3 → 6
+      ['submitted', 4], // the person answered in the terminal: still their wait until the merge
+      ['gate_needs_person', 5, 0], // already waiting: not a second wait
       ['merged', 6],
     ]);
-    expect(flow(events)!.projects[0]!.stages!.meanMs).toEqual({ working: 4 * H, waiting_for_you: 2 * H });
+    expect(flow(events)!.projects[0]!.stages!.meanMs).toEqual({ working: 2 * H, waiting_for_you: 4 * H });
+    // A Verified after it: the landing holds its own part, the rest is the person's.
+    const verified = trail('a2', 'p1', now - DAY, [['started', 0], ['gate_needs_person', 1, 0], ['submitted', 2], ['gate_verified', 3, 0], ['merged', 4]]);
+    expect(flow(verified)!.projects[0]!.stages!.meanMs).toEqual({ working: 1 * H, waiting_for_you: 2 * H, landing: 1 * H });
   });
 });

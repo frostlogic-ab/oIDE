@@ -67,7 +67,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
     let readyAt: number | undefined;
     /** The last submit no gate checks run answered yet. */
     let submitAt: number | undefined;
-    /** The last gate end that needed a person, not answered yet. */
+    /** The first gate end that needed a person, not answered yet by feedback or a merge. */
     let personAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
@@ -84,14 +84,14 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'submitted':
           readyAt = e.at;
           submitAt = e.at;
-          personAt = undefined;
           if (t.mergedAt === undefined) t.lastSubmitAt = e.at;
           break;
         case 'gate_verified':
         case 'gate_needs_person':
         case 'gate_failed':
           readyAt = e.at;
-          personAt = e.kind === 'gate_verified' ? undefined : e.at;
+          // Waits for a person from the first gate end that needed one until the feedback or the merge, whatever came between.
+          if (e.kind !== 'gate_verified') personAt ??= e.at;
           t.gateEnds.push({ at: e.at, verified: e.kind === 'gate_verified', rounds: e.value ?? 0, ...(e.oideVersion ? { version: e.oideVersion } : {}), ...(e.checksList ? { list: e.checksList } : {}) });
           break;
         case 'feedback_sent':
