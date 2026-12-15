@@ -264,8 +264,10 @@ an agent turn (the reviewer, or the builder's fix), and by then every slot was h
 full queue that happened at every gate step of every card.
 
 Autopilot gains its own line, like the pace (`AccountGovernor` and Schedules do not change): `gate_reserve`. It counts
-the live builders that take a running slot, are idle, and whose gate is `checking`, leaving out a gate that waits for a
-machine retry or for a person to accept the checks list. Only while the reviewer is on and with Max running 3 or more,
+the live builders that take a running slot, are idle, and whose gate needs a turn that is not live yet: `checking` with
+no reviewer of it on the Wall, `reviewing` while the reviewer is still being prepared (the gate publishes `reviewing`
+before ReviewerService spawns it, so the slot must stay kept until it is on the Wall), or `fixing` until the builder's fix
+turn resumes. A gate that waits for a machine retry or for a person to accept the checks list counts for nothing. Only while the reviewer is on and with Max running 3 or more,
 `reserve = min(agents.autopilot.gateReserve, count)` (setting 0 to 4, default 1, local settings only), and a card
 starts only while `maxRunning - runningCount() > reserve`. The fixer of a failing main starts past it; Pause and the
 account lines still hold it. The batch planner does not count cards held by it as about to start; pre-warming counts

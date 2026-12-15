@@ -793,13 +793,22 @@ describe('Autopilot keeps a running slot free for work being verified (ADR 0039 
     await ready(h, 'First');
     expect(h.spawned).toEqual([]);
     expect(await h.status()).toMatchObject({ holding: 'gate_reserve', next: h.cardOf('First') });
-    // The slot is free: the gate's reviewer (queued under Max running) gets it at once.
     expect(h.deps.runningCount()).toBe(2);
-    b3.verification = { state: 'reviewing', round: 0 } as never;
-    builder('rev', { reviewOf: 'b3' });
+    // The checks passed and the gate asked for the reviewer, which ReviewerService still prepares (a commit, the
+    // evidence, design renders) before it spawns: the slot stays kept, whatever evaluation comes in between.
+    b3.verification = { state: 'reviewing', round: 0, reviewer: 'running' } as never;
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned).toEqual([]);
+    expect((await h.status()).holding).toBe('gate_reserve');
+    // The reviewer spawns: the slot is still free, so it takes it at once (and then it is held: no_slot).
+    expect(h.deps.runningCount()).toBe(2);
+    const rev = builder('rev', { reviewOf: 'b3', status: 'starting' });
+    expect(h.deps.runningCount()).toBe(3);
     await h.svc.evaluate();
     expect(h.spawned).toEqual([]);
     expect((await h.status()).holding).toBe('no_slot');
+    rev.status = 'running';
     // The reviewer is done and the gate ends Verified: the next evaluation starts the card.
     h.live.splice(h.live.findIndex((a) => a.id === 'rev'), 1);
     b3.verification = { state: 'verified', round: 0 } as never;
@@ -835,6 +844,35 @@ describe('Autopilot keeps a running slot free for work being verified (ADR 0039 
     checking('b1');
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(1);
+  });
+
+  it('a reviewer started while the checks wait (Review while the checks wait) has its slot: the gate keeps no second one', async () => {
+    const { h, builder, checking } = gate();
+    builder('b1');
+    checking('b2', { verification: { state: 'checking', round: 0, reviewer: 'running' } as never });
+    builder('rev', { reviewOf: 'b2' });
+    // Max running 3, two running: one free slot, and the gate's turn is already live.
+    expect(h.deps.runningCount()).toBe(2);
+    await ready(h, 'First');
+    expect(h.spawned.map((s) => s.title)).toEqual(['First']);
+  });
+
+  it("a review sent back keeps the slot until the builder's fix turn resumes", async () => {
+    const { h, builder, checking } = gate();
+    builder('b1');
+    builder('b2');
+    const b3 = checking('b3', { verification: { state: 'fixing', round: 1, fixing: 'review' } as never });
+    // A reviewer that gave its verdict and waits to be archived is no reason to release it either: it is the builder's turn.
+    builder('rev', { reviewOf: 'b3', status: 'ready-for-review' });
+    await ready(h, 'First');
+    expect(h.spawned).toEqual([]);
+    expect((await h.status()).holding).toBe('gate_reserve');
+    // The fix turn resumes in the kept slot.
+    b3.status = 'running';
+    h.live.splice(h.live.findIndex((a) => a.id === 'rev'), 1);
+    await h.svc.evaluate();
+    expect(h.spawned).toEqual([]);
+    expect((await h.status()).holding).toBe('no_slot');
   });
 
   it('a gate waiting for a machine retry, or for a person to accept the checks list, reserves nothing', async () => {

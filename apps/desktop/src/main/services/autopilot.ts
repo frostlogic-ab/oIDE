@@ -226,15 +226,35 @@ const IN_TURN = new Set(['queued', 'starting', 'running', 'needs-permission']);
 export const GATE_RESERVE_MIN_RUNNING = 3;
 
 /**
- * A builder whose gate will need an agent turn soon: it takes a running slot, its turn ended, and its checks run (or wait
- * for a slot to run). A gate waiting for a machine retry or for a person to accept the checks list needs no turn soon.
+ * A builder whose gate needs an agent turn that is not live yet: it takes a running slot, its own turn ended, and
+ * - `checking`: its checks run (or wait for a slot to run), and no reviewer of it is on the Wall yet (with Review while
+ *   the checks wait, the reviewer starts early and already has its slot or waits for one);
+ * - `reviewing`: the gate asked for the reviewer, and ReviewerService is still preparing it (a commit, the evidence,
+ *   design renders, the CLI) before it spawns: the slot stays kept until the reviewer is on the Wall;
+ * - `fixing`: the gate sent the failures back and the builder's fix turn has not resumed yet (still `ready-for-review`).
+ * A gate waiting for a machine retry or for a person to accept the checks list needs no turn soon. `reviewed`: the
+ * builders that have a reviewer on the Wall that has not ended (`reviewOf`), queued or running.
  */
-export function awaitsGateTurn(a: AgentSummary, spec: AgentSpec | undefined): boolean {
+export function awaitsGateTurn(a: AgentSummary, spec: AgentSpec | undefined, reviewed: ReadonlySet<string>): boolean {
   if (a.reviewOf || a.archived || ENDED.has(a.status) || IN_TURN.has(a.status)) return false;
   if (!takesRunningSlot(spec ?? a)) return false;
   const v = a.verification;
-  if (v?.state !== 'checking' || v.retry) return false;
-  return !(a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept');
+  if (!v || v.retry) return false;
+  switch (v.state) {
+    case 'checking':
+      return !reviewed.has(a.id) && !(a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept');
+    case 'reviewing':
+      return !reviewed.has(a.id);
+    case 'fixing':
+      return a.status === 'ready-for-review';
+    default:
+      return false;
+  }
+}
+
+/** The builders with a reviewer on the Wall that has not ended: its gate's turn has its slot, or waits for one. */
+export function reviewedBuilders(agents: readonly AgentSummary[]): Set<string> {
+  return new Set(agents.flatMap((r) => (r.reviewOf && !r.archived && !ENDED.has(r.status) ? [r.reviewOf] : [])));
 }
 
 /**
@@ -581,8 +601,10 @@ export class AutopilotService {
     const s = this.d.settings();
     const want = s.agents.autopilot.gateReserve ?? 1;
     if (want <= 0 || s.agents.verification?.reviewer !== true || s.agents.maxRunning < GATE_RESERVE_MIN_RUNNING) return 0;
+    const live = this.d.agents();
+    const reviewed = reviewedBuilders(live);
     let n = 0;
-    for (const a of this.d.agents()) if (awaitsGateTurn(a, this.d.spec(a.id))) n++;
+    for (const a of live) if (awaitsGateTurn(a, this.d.spec(a.id), reviewed)) n++;
     return Math.min(want, n);
   }
 
