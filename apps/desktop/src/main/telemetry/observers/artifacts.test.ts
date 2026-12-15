@@ -24,7 +24,7 @@ describe('artifacts', () => {
     expect(JSON.stringify(events)).not.toMatch(/secret-plan|doc-1|d1|p1|a1/);
   });
 
-  it('artifact folders: nested or not, moved, what moved up and how many were filed, never names or ids (ADR 0053)', () => {
+  it('artifact folders: nested or not, moved, what a delete took with it and how many were filed, never names or ids (ADR 0053)', () => {
     const { o, events } = make();
     o.command('artifacts.folderCreate', { name: 'Secret folder' }, { id: 'fold-secret', name: 'Secret folder', createdAt: 1 });
     o.command('artifacts.folderCreate', { name: 'Secret child', parentId: 'fold-secret' }, { id: 'fold-child', name: 'Secret child', parentId: 'fold-secret', createdAt: 2 });
@@ -34,7 +34,9 @@ describe('artifacts', () => {
     // A folder dropped on another, and one dropped on the root's breadcrumb.
     o.command('artifacts.folderMove', { id: 'fold-child', parentId: 'fold-secret', via: 'drag' }, { id: 'fold-child', name: 'Secret renamed', parentId: 'fold-secret', createdAt: 2 });
     o.command('artifacts.folderMove', { id: 'fold-child', parentId: null, via: 'drag' }, { id: 'fold-child', name: 'Secret renamed', createdAt: 2 });
-    o.command('artifacts.folderDelete', { id: 'fold-secret' }, { ok: true, artifacts: 3, folders: 1 });
+    o.command('artifacts.folderDelete', { id: 'fold-secret' }, { deletedArtifacts: 3, deletedFolders: 2, failed: [] });
+    // One artifact failed: the folder stayed, so every deleted folder was a subfolder. Never its title or reason.
+    o.command('artifacts.folderDelete', { id: 'fold-secret' }, { deletedArtifacts: 1, deletedFolders: 1, failed: [{ id: 'art-secret-3', title: 'Secret title', reason: 'Secret reason' }] });
     o.command('artifacts.place', { ids: ['art-secret-1', 'art-secret-2', 'art-secret-1'], folderId: 'fold-child', via: 'drag' }, { ok: true });
     o.command('artifacts.place', { ids: ['art-secret-1'], folderId: null, via: 'menu' }, { ok: true });
     // Without `via` nothing says how: nothing is sent.
@@ -44,7 +46,8 @@ describe('artifacts', () => {
       { name: 'artifact_folder_created', props: { nested: true } },
       { name: 'artifact_folder_moved', props: { via: 'drag', to: 'folder' } },
       { name: 'artifact_folder_moved', props: { via: 'drag', to: 'root' } },
-      { name: 'artifact_folder_deleted', props: { artifacts: '2-5', subfolders: '1' } },
+      { name: 'artifact_folder_deleted', props: { artifacts: '2-5', subfolders: '1', failed: false } },
+      { name: 'artifact_folder_deleted', props: { artifacts: '1', subfolders: '1', failed: true } },
       { name: 'artifacts_filed', props: { count: '2-5', via: 'drag', to: 'folder' } },
       { name: 'artifacts_filed', props: { count: '1', via: 'menu', to: 'root' } },
     ]);

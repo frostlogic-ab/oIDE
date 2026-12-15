@@ -199,8 +199,9 @@ export const ARTIFACT_EVENTS = {
   }),
   artifact_folder_deleted: def({
     from: 'main',
-    question: 'When people delete an artifact folder, how much moves up to its parent: how many artifacts and how many subfolders?',
-    props: z.object({ artifacts: CountBucket, subfolders: CountBucket }),
+    question:
+      'When people delete an artifact folder (which deletes what is in it, ADR 0053 amendment 2026-12-15), how many artifacts and subfolders go with it, and does any artifact fail to delete?',
+    props: z.object({ artifacts: CountBucket, subfolders: CountBucket, failed: z.boolean() }),
   }),
   artifacts_filed: def({
     from: 'main',

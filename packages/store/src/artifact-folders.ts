@@ -104,28 +104,40 @@ export class ArtifactFoldersRepo {
   }
 
   /**
-   * Delete a folder, never its artifacts: in one transaction its artifacts and subfolders move to its parent (the
-   * root for a top-level folder). A subfolder whose name is taken there gets ` 2`, ` 3`, …. What moved, counted.
+   * A folder and every folder under it, deepest first (the folder itself last), and the artifacts placed in any of
+   * them, in every project (ADR 0053, amendment 2026-12-15: deleting a folder deletes what is in it).
    */
-  delete(id: string): { artifacts: number; folders: number } {
+  subtree(id: string): { folders: string[]; artifacts: string[] } {
+    const rows = this.rows();
+    this.require(rows, id);
+    const folders = subtreeOf(rows, id);
+    const inTree = new Set(folders);
+    const artifacts: string[] = [];
+    for (const r of this.d.db.prepare('SELECT artifact_id, folder_id FROM artifact_folder_items').all() as Row[]) {
+      if (inTree.has(String(r.folder_id))) artifacts.push(String(r.artifact_id));
+    }
+    return { folders, artifacts };
+  }
+
+  /**
+   * Delete a folder's subtree once its artifacts are gone (main deletes them first, `ArtifactStore.delete`): deepest
+   * first, in one transaction, keeping every folder that still holds an artifact or a kept folder (an artifact that
+   * could not be deleted keeps its folder and the folders above it). The number of folders deleted.
+   */
+  deleteEmpty(id: string): number {
     return this.d.transaction(() => {
       const rows = this.rows();
-      const row = this.require(rows, id);
-      const parent = row.parentId;
-      const names = siblingKeys(rows, parent, id);
-      const children = [...rows.values()].filter((r) => r.parentId === id).sort((a, b) => a.createdAt - b.createdAt);
-      const at = this.now();
-      const moveUp = this.d.db.prepare('UPDATE artifact_folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?');
-      for (const c of children) {
-        const name = freeName(names, c.name);
-        names.add(key(name));
-        moveUp.run(parent, name, at, c.id);
+      this.require(rows, id);
+      const holds = this.d.db.prepare('SELECT 1 FROM artifact_folder_items WHERE folder_id = ? LIMIT 1');
+      const hasChild = this.d.db.prepare('SELECT 1 FROM artifact_folders WHERE parent_id = ? LIMIT 1');
+      const remove = this.d.db.prepare('DELETE FROM artifact_folders WHERE id = ?');
+      let deleted = 0;
+      for (const f of subtreeOf(rows, id)) {
+        if (holds.get(f) || hasChild.get(f)) continue;
+        remove.run(f);
+        deleted++;
       }
-      const items = parent
-        ? this.d.db.prepare('UPDATE artifact_folder_items SET folder_id = ? WHERE folder_id = ?').run(parent, id)
-        : this.d.db.prepare('DELETE FROM artifact_folder_items WHERE folder_id = ?').run(id);
-      this.d.db.prepare('DELETE FROM artifact_folders WHERE id = ?').run(id);
-      return { artifacts: Number(items.changes), folders: children.length };
+      return deleted;
     });
   }
 
@@ -268,6 +280,20 @@ function pathIn(rows: Map<string, FolderRow>, id: string): string[] {
   const row = rows.get(id);
   if (!row) return [];
   return [...ancestorsOf(rows, id).reverse().map((a) => rows.get(a)?.name ?? ''), row.name];
+}
+
+/** `id` and every folder under it, deepest first (children before their parent, `id` last; bounded against a damaged table). */
+function subtreeOf(rows: Map<string, FolderRow>, id: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const walk = (f: string) => {
+    if (seen.has(f)) return;
+    seen.add(f);
+    for (const r of rows.values()) if (r.parentId === f) walk(r.id);
+    out.push(f);
+  };
+  walk(id);
+  return out;
 }
 
 /** Depth of a folder: 1 at the top. */
