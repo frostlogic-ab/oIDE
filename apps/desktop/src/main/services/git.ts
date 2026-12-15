@@ -497,6 +497,8 @@ export class GitService {
   private keepAgain = false;
   /** Agents whose branch got main merged in (or its conflicts sent): pushed to their open PR once Verified again. */
   private readonly keptCurrent = new Set<string>();
+  /** Keep branches current left a clean merge to the merge queue: the commit of main it was left on, per agent (counted once). */
+  private readonly leftForLanding = new Map<string, string>();
   /**
    * The agent's work is being checked, or landed, together with others (set by core to the local merge queue): keep
    * branches current, PR auto-fix and conflict rounds leave it alone until that is over.
@@ -1292,6 +1294,10 @@ export class GitService {
    * Work that lands on its own (`landsOnItsOwn`, ADR 0038 amendment 2026-12-09) is probed the same way with the
    * setting off: a conflict sets "Conflicts with main" and goes to the agent (`sendBaseConflict`); a clean merge
    * is left for landing (`behind`), except where both sides only added lines (kept both, as with it on).
+   *
+   * In a project whose How work lands is Merge into main (no open PR) the setting does the same: the merge queue
+   * merges main in and checks the merged tree when the branch's turn comes (`mergeMainIntoBranch`), so a merge
+   * here would only start a check run that landing throws away (`landingMergesIn`). Conflicts still go at once.
    */
   async keepBranchCurrent(agentId: string): Promise<KeepCurrentOutcome> {
     if (this.closed) return 'skipped';
@@ -1303,18 +1309,36 @@ export class GitService {
     // which merges and checks together: merged here while the retry waits (a plan limit), the head would be
     // in the branch and never checked.
     if (this.gateRetry && comesBackOnMain(sub.a.verification)) return 'skipped';
-    return this.mergeLandsOn(sub, {
+    const outcome = await this.mergeLandsOn(sub, {
       still: () => {
         const now = this.o.agents.get(agentId);
         return !!now && (this.keepCurrentOn() || this.landsOnItsOwn(now)) && !(this.gateRetry && comesBackOnMain(now.verification));
       },
-      // With the setting off this round is a probe: a clean merge is landing's to make.
-      merge: () => this.keepCurrentOn(),
+      // With the setting off, or where the merge queue merges main in and checks it (Merge into main), this round
+      // is a probe: a clean merge is landing's to make.
+      merge: () => this.keepCurrentOn() && !this.landingMergesIn(this.o.agents.get(agentId) ?? sub.a),
       onConflicts: async (a, isPr) => {
         await this.sendBaseConflict(a.id, { isPr });
       },
       onMerged: (isPr) => this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'merged', pr: isPr, gated: false }),
     });
+    if (outcome !== 'behind') this.leftForLanding.delete(agentId);
+    else if (this.keepCurrentOn() && this.leftForLanding.get(agentId) !== sub.target.sha) {
+      // Counted once per commit of main: the round runs on every fetch.
+      this.leftForLanding.set(agentId, sub.target.sha);
+      this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'left_for_landing', pr: false, gated: false });
+    }
+    return outcome;
+  }
+
+  /**
+   * The merge queue lands the agent's work (How work lands is Merge into main, and no pull request is open for it):
+   * it merges main into the branch and checks the merged tree when its turn comes, so keeping it current would only
+   * start a check run that landing throws away.
+   */
+  private landingMergesIn(a: AgentSummary): boolean {
+    const prOpen = !!a.pr && (a.pr.state === 'open' || a.pr.state === 'draft');
+    return !prOpen && landingModeOf(this.o.settings.get(), a.projectId) === 'merge_main';
   }
 
   /**

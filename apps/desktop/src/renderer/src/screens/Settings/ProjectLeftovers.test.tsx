@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AgentLeftover } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useProjects } from '../../stores/projects';
-import { ProjectLeftovers } from './ProjectLeftovers';
+import { AUTO_SWEEP_LINE, ProjectLeftovers } from './ProjectLeftovers';
 import { branchItem, mergedBulk, needsConfirm, orphanBulk } from './leftoversModel';
 
 afterEach(cleanup);
@@ -34,6 +34,12 @@ describe('Settings › Projects › Agent branches and worktrees', () => {
     expect(within(rowOf('oide/docs-wiki-lint')).getByText('Archived')).toBeTruthy();
     expect(within(rowOf('stray-notes')).getByText('Folder git no longer knows')).toBeTruthy();
     await waitFor(() => expect(within(rowOf('oide/fix-flaky-test')).getByText(/MB$/)).toBeTruthy());
+  });
+
+  it('says what oIDE removes on its own: orphaned folders, never a branch', async () => {
+    await open();
+    expect(screen.getByText(AUTO_SWEEP_LINE)).toBeTruthy();
+    expect(AUTO_SWEEP_LINE).toMatch(/Their branches stay/);
   });
 
   it('offers no delete for a live agent or an open PR', async () => {

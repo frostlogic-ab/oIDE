@@ -9,6 +9,7 @@
  */
 import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, readyWorktreesText, resolveRoles, reviewerCandidates, spawnDefaultMember, type AgentProvider, type CommandOutput, type KanbanBoard, type ReadyWorktrees, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural, setupDuration } from '../../../lib/format';
+import { slowCheckHint } from '../../Review/checks';
 import { PICK_LABELS, candidateName, describeMembers, listing, pct, poolCandidates, poolFound, type PoolCandidate, type PoolInfo } from '../../../lib/autopilotPool';
 
 export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits';
@@ -41,7 +42,7 @@ export interface Station {
   text: string;
   /** A second, quieter line (the reviewer under the gate). */
   detail?: string;
-  /** A hint under it (warm worktrees under a slow setup). */
+  /** A hint under it (warm worktrees under a slow setup; a slow check without a rerun of failing test files). */
   hint?: string;
   action?: { label: string; do: ReadinessAction };
 }
@@ -296,6 +297,18 @@ function setupTime(checks: ChecksInfo): { line: string; hint?: string } | undefi
 }
 
 /**
+ * The accepted checks that typically take over a minute and have no `rerunFiles` (`checks.forProject` › `typicalMs`):
+ * "Tests: A flaky test reruns this whole check (about 6 min)." (Settings › Projects › Checks sets it.)
+ */
+function rerunHint(checks: ChecksInfo): string | undefined {
+  const lines = checks.checks.flatMap((c) => {
+    const h = slowCheckHint(c, checks.typicalMs?.[c.id]);
+    return h ? [`${c.name}: ${h}.`] : [];
+  });
+  return lines.length ? lines.join(' ') : undefined;
+}
+
+/**
  * Checks declared and accepted: how a fresh worktree gets its dependencies (`checks.forProject` › `setup`) is
  * the line, with how long it typically takes, the accepted checks the second. Without a setup or a lockfile the checks run where nothing is
  * installed, and a failure on main says nothing about main (it holds Autopilot all the same): missing.
@@ -305,9 +318,11 @@ function acceptedChecksStation(checks: ChecksInfo): Station {
   const base = { id: 'checks', name: 'Checks' } as const;
   const accepted = `${plural(checks.checks.length, 'check')} accepted: ${checks.checks.map((c) => c.name).join(', ')}`;
   const setup = checks.setup;
-  if (!setup) return { ...base, state: 'ready', text: accepted };
+  const rerun = rerunHint(checks);
+  if (!setup) return { ...base, state: 'ready', text: accepted, ...(rerun ? { hint: rerun } : {}) };
   const time = setupTime(checks);
-  const timed = (text: string): Station => ({ ...base, state: 'ready', text: time ? `${text}. ${time.line}` : text, detail: accepted, ...(time?.hint ? { hint: time.hint } : {}) });
+  const hint = [rerun, time?.hint].filter(Boolean).join(' ');
+  const timed = (text: string): Station => ({ ...base, state: 'ready', text: time ? `${text}. ${time.line}` : text, detail: accepted, ...(hint ? { hint } : {}) });
   if (setup.kind === 'declared') {
     const cmd = setup.command.length > SETUP_SHOWN ? `${setup.command.slice(0, SETUP_SHOWN - 1)}…` : setup.command;
     return timed(`Setup: \`${cmd}\``);

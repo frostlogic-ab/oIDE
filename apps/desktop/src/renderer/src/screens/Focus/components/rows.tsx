@@ -9,12 +9,17 @@
  * 16 ms event batch or a clock tick re-renders subagent cards but not the other rows. A running
  * command's elapsed time has its own once-a-second clock (`RunningMeta`), mounted only on that line.
  */
-import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { AgentEvent, MessageAttachment, SubagentInfo } from '@oide/protocol';
-import { Button, Icon, subagentStatusMeta } from '@oide/ui';
+import { Button, Icon, subagentStatusMeta, useContextMenu, type ContextMenuBinding, type ContextMenuEntry } from '@oide/ui';
 import { MessageAttachments } from '../../../components/Attachments';
 import { formatDuration, formatResetTime, formatTokens } from '../../../lib/format';
-import { modelEffort, routeLabel, subagentStatusText, tokenCount } from '../model/focus';
+import { trackContextMenuOpened } from '../../../lib/telemetry';
+import { useAgents } from '../../../stores/agents';
+import { useRouter } from '../../../stores/router';
+import { getDraft, setDraft } from '../composerDrafts';
+import { rowToMarkdown } from '../model/exportMarkdown';
+import { modelEffort, routeLabel, subagentStatusText, tokenCount, toolCallTarget, worktreeRelativePath } from '../model/focus';
 import {
   captureShotId,
   isRunningCommand,
@@ -70,9 +75,19 @@ export const RowView = memo(
   function RowView({ row, ctx }: { row: ViewRow; ctx: StableRowContext }) {
     switch (row.kind) {
       case 'user':
-        return row.origin === 'oide' ? <OideMessage text={row.text} /> : <UserBubble text={row.text} attachments={row.attachments} />;
+        return row.origin === 'oide' ? (
+          <OideMessage text={row.text} />
+        ) : (
+          <MessageMenu agentId={ctx.agentId} text={row.text} markdown={rowToMarkdown(row) ?? row.text} toComposer>
+            <UserBubble text={row.text} attachments={row.attachments} />
+          </MessageMenu>
+        );
       case 'assistant':
-        return <Markdown text={row.text} />;
+        return (
+          <MessageMenu agentId={ctx.agentId} text={row.text} markdown={row.text.trim()} rendered>
+            <Markdown text={row.text} />
+          </MessageMenu>
+        );
       case 'thinking':
         return <Thinking rowKey={row.key} text={row.text} />;
       case 'tools':
@@ -106,9 +121,11 @@ export const RowView = memo(
         return row.done && row.report ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] text-ink-3">Report to the lead agent</span>
-            <div className="px-3.5 py-2.5 rounded-[10px] border border-line-2 bg-card text-[12.5px]">
-              <Markdown text={row.report} />
-            </div>
+            <MessageMenu agentId={ctx.agentId} text={row.report} markdown={row.report.trim()} rendered>
+              <div className="px-3.5 py-2.5 rounded-[10px] border border-line-2 bg-card text-[12.5px]">
+                <Markdown text={row.report} />
+              </div>
+            </MessageMenu>
           </div>
         ) : (
           <span className="text-[12px] text-ink-3">When it finishes, its report appears in the lead agent's transcript.</span>
@@ -117,6 +134,65 @@ export const RowView = memo(
   },
   (a, b) => a.row.key === b.row.key && a.row.v === b.row.v && a.ctx === b.ctx,
 );
+
+/**
+ * A right-click on a row whose text the user has selected, or on a link, is left to the native edit
+ * menu (Copy, Open link: main/edit-context-menu.ts): not calling `preventDefault` lets Chromium send it.
+ */
+function wantsNativeMenu(e: MouseEvent<Element>): boolean {
+  if (e.target instanceof Element && e.target.closest('a[href]')) return true;
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || sel.toString() === '') return false;
+  for (let i = 0; i < sel.rangeCount; i++) if (sel.getRangeAt(i).intersectsNode(e.currentTarget)) return true;
+  return false;
+}
+
+/** `bind`, except that a right-click over selected text or a link keeps the native menu. */
+function rowBinding(b: ContextMenuBinding): ContextMenuBinding {
+  return {
+    onContextMenu: (e) => {
+      if (!wantsNativeMenu(e)) b.onContextMenu(e);
+    },
+    onKeyDown: b.onKeyDown,
+  };
+}
+
+const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => {});
+
+/**
+ * A message row's right-click menu: Copy text, Copy as Markdown and, on the user's own message, Put
+ * in composer (fills the Composer draft, never sends). `rendered`: Copy text copies the text as shown
+ * (the rendered Markdown), else the message text as is.
+ */
+function MessageMenu({ agentId, text, markdown, rendered, toComposer, children }: { agentId: string; text: string; markdown: string; rendered?: boolean; toComposer?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cm = useContextMenu({ onOpen: (via) => trackContextMenuOpened('focus_message', via) });
+  const plain = () => (rendered ? ref.current?.innerText?.trim() || text : text);
+  const items: ContextMenuEntry[] = [
+    { id: 'copy', label: 'Copy text', icon: 'copy', onSelect: () => copy(plain()) },
+    { id: 'copy-md', label: 'Copy as Markdown', onSelect: () => copy(markdown) },
+    ...(toComposer
+      ? [
+          { id: 'sep', separator: true as const },
+          {
+            id: 'compose',
+            label: 'Put in composer',
+            onSelect: () => {
+              const draft = getDraft(agentId);
+              // Added after what is already typed, never over it.
+              setDraft(agentId, draft.trim() ? `${draft.replace(/\s+$/, '')}\n\n${text}` : text, true);
+            },
+          },
+        ]
+      : []),
+  ];
+  return (
+    <div ref={ref} {...rowBinding(cm.bind())} className={cm.open ? 'rounded-[10px] bg-selected' : undefined}>
+      {children}
+      {cm.menu(items, toComposer ? 'Actions for your message' : 'Actions for this message')}
+    </div>
+  );
+}
 
 function UserBubble({ text, attachments }: { text: string; attachments?: readonly MessageAttachment[] }) {
   return (
@@ -250,14 +326,16 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const fullLabel = toolLineLabel(line, Infinity);
   // The Bash line that launched a background command opens that command's view (ADR 0054).
   const commandId = ctx.onOpenCommand ? line.calls.map((c) => ctx.commandByToolUse?.[c.id]).find(Boolean) : undefined;
+  const lineMenu = useToolLineMenu({ line, agentId: ctx.agentId, output, canExpand, open, toggle });
   return (
     <>
       <button
+        {...lineMenu.binding}
         type="button"
         aria-expanded={canExpand ? open : undefined}
         onClick={canExpand ? toggle : undefined}
         aria-label={`${label}${meta.text ? `, ${meta.text}` : ''}${state === 'need' ? ', waiting for your permission' : state === 'run' ? ', running' : ''}`}
-        className={`w-full flex items-center gap-2 px-3 py-[7px] border-0 bg-transparent font-mono text-[12px] text-ink-code text-left ${first ? '' : 'border-t border-solid border-line'} ${canExpand ? 'hover:bg-raised cursor-pointer' : 'cursor-default'}`}
+        className={`w-full flex items-center gap-2 px-3 py-[7px] border-0 bg-transparent font-mono text-[12px] text-ink-code text-left ${first ? '' : 'border-t border-solid border-line'} ${canExpand ? 'hover:bg-raised cursor-pointer' : 'cursor-default'}${lineMenu.open ? ' !bg-selected' : ''}`}
       >
         <span aria-hidden="true" style={{ color: DOT[state].color }}>
           {DOT[state].glyph}
@@ -280,6 +358,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
         ) : null}
       </button>
       {commandId && <OpenCommandLink label={label} onOpen={() => ctx.onOpenCommand?.(commandId)} />}
+      {lineMenu.menu}
       {shotId && <CaptureShot agentId={ctx.agentId} id={shotId} name={label} />}
       {take !== undefined && <TakePlayer agentId={ctx.agentId} n={take} />}
       {images.length > 0 && <ReadImages agentId={ctx.agentId} images={images} />}
@@ -305,6 +384,47 @@ function OpenCommandLink({ label, onOpen }: { label: string; onOpen(): void }) {
       </button>
     </div>
   );
+}
+
+/**
+ * A tool line's right-click menu: Copy command (Bash, PowerShell, run_command), Copy path and Open in
+ * Files (Read / Edit / Write and agy's read_file / edit_file / write_file; the file in the agent's
+ * worktree), Copy output, Expand / Collapse. The command and path come from `toolCallTarget`.
+ */
+function useToolLineMenu({ line, agentId, output, canExpand, open, toggle }: { line: ToolLine; agentId: string; output: string; canExpand: boolean; open: boolean; toggle: () => void }) {
+  const cm = useContextMenu({ onOpen: (via) => trackContextMenuOpened('focus_tool_line', via) });
+  const items = (): ContextMenuEntry[] => {
+    const call = line.calls.length === 1 ? line.calls[0]! : undefined;
+    const target = call ? toolCallTarget(call.name, call.input) : {};
+    const root = useAgents.getState().byId[agentId]?.worktreePath;
+    const rel = target.path && root ? worktreeRelativePath(target.path, root) : undefined;
+    const out: ContextMenuEntry[] = [];
+    if (target.command !== undefined) out.push({ id: 'copy-command', label: 'Copy command', icon: 'copy', onSelect: () => copy(target.command!) });
+    if (target.path !== undefined) {
+      out.push({ id: 'copy-path', label: 'Copy path', icon: 'copy', onSelect: () => copy(target.path!) });
+      out.push({
+        id: 'open-files',
+        label: 'Open in Files',
+        disabled: !rel,
+        title: rel ? undefined : "The file is not in the agent's worktree",
+        onSelect: () => {
+          if (root && rel) useRouter.getState().navigate('files', { root, path: rel });
+        },
+      });
+    }
+    if (output.trim() !== '') out.push({ id: 'copy-output', label: 'Copy output', icon: 'copy', onSelect: () => copy(output) });
+    if (canExpand) {
+      if (out.length) out.push({ id: 'sep', separator: true });
+      out.push({ id: 'expand', label: open ? 'Collapse' : 'Expand', onSelect: toggle });
+    }
+    return out;
+  };
+  const shown = cm.open ? items() : [];
+  return {
+    open: cm.open,
+    binding: rowBinding(cm.bind()),
+    menu: shown.length ? cm.menu(shown, `Actions for ${toolLineLabel(line)}`) : null,
+  };
 }
 
 function MetaText({ meta }: { meta: ToolMeta }) {

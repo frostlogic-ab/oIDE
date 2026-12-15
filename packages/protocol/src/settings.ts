@@ -738,6 +738,12 @@ export const PROJECT_CHECK_LIMITS = {
   maxRerunFile: 300,
 } as const;
 
+/**
+ * Gate batches › Fast checks first (wiki verification.md): a check whose typical duration is at most this is *fast*.
+ * A slower one with no `rerunFiles` gets a hint (Settings › Projects › Checks, the readiness panel): a flaky test reruns it whole.
+ */
+export const FAST_CHECK_MS = 60_000;
+
 /** The placeholder a `rerunFiles.command` carries: oIDE puts one failing file's path there. */
 export const RERUN_FILES_PLACEHOLDER = '{files}';
 

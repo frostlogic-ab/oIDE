@@ -6,7 +6,7 @@ import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint
 import { countBucket, gateBatchResult, worktreePoolOf, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
-import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
+import { addSample, classifyFailure, failingTestFiles, fastCheckIds, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
@@ -190,6 +190,8 @@ export interface ProjectChecksInfo {
   setup?: ProjectSetupInfo;
   /** How long an agent's setup typically takes in this project (setup-times.ts; trusted projects with one recorded). */
   setupTypical?: SetupTypical;
+  /** Each listed check's typical passing duration in ms, by id (`checks:typical:<projectId>`; only those known). */
+  typicalMs?: Record<string, number>;
 }
 
 /**
@@ -358,8 +360,8 @@ interface Entry {
   resolveDone: () => void;
 }
 
-/** One check the verification gate will run after a submit (what the agent's prompt lists). */
-export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'>;
+/** One check the verification gate will run after a submit (what the agent's prompt lists); `fast`: typically at most 60 s here (`fastCheckIds`), so the builder runs it itself before it submits. */
+export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'> & { fast?: boolean };
 
 /** The identity of a list a person accepts: every field that changes what runs, in order. */
 export function checksHash(checks: readonly ProjectCheck[]): string {
@@ -383,7 +385,7 @@ function rowsOf(checks: readonly ProjectCheck[], carry: Entry['carry']): ChecksR
 /** A builder whose launch still reads the list (`gateChecksAtLaunch`). */
 const LAUNCHING = 'launching';
 
-/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it. */
+/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it, nor a check drifting across 60 s (`fast`). */
 function promptKey(checks: readonly GateCheck[]): string {
   return JSON.stringify(checks.map((c) => [c.name, c.command]));
 }
@@ -505,6 +507,8 @@ export class ChecksService {
     // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
     const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
     const setupTypical = typical ? { ...typical, warm: worktreePoolOf(this.o.settings.get(), p.id) > 0 } : undefined;
+    // How long each check typically takes: Settings and the readiness panel flag a slow one without `rerunFiles`.
+    const checkTimes = p.trusted ? this.typicalByCheck(p.id, checks) : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -516,7 +520,27 @@ export class ChecksService {
       declared: checks.length > 0 || errors.length > 0,
       ...(setup ? { setup } : {}),
       ...(setupTypical ? { setupTypical } : {}),
+      ...(checkTimes ? { typicalMs: checkTimes } : {}),
     };
+  }
+
+  /** The typical passing duration of each of `checks` with enough samples (`check-failures.ts` › typicalMs); undefined when none. */
+  private typicalByCheck(projectId: string, checks: readonly ProjectCheck[]): Record<string, number> | undefined {
+    let stored: unknown;
+    try {
+      stored = this.o.kv.get<unknown>(TYPICAL_KEY(projectId));
+    } catch {
+      return undefined;
+    }
+    if (!stored || typeof stored !== 'object') return undefined;
+    const out: Record<string, number> = {};
+    for (const c of checks) {
+      const samples = Object.hasOwn(stored, c.id) ? (stored as Record<string, unknown>)[c.id] : undefined;
+      if (!Array.isArray(samples) || !samples.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) continue;
+      const t = typicalMs(samples as number[]);
+      if (t !== undefined) out[c.id] = Math.round(t);
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   /**
@@ -1346,7 +1370,9 @@ export class ChecksService {
     const p = this.o.projects.get(agent.projectId);
     if (!p?.trusted || samePath(p.path, agent.cwd) || !existsSync(agent.cwd)) return [];
     if (!list.checks.length || !list.accepted) return [];
-    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command }));
+    // Quick checks (typically at most 60 s here; none without a typical duration yet): the builder runs them before it submits.
+    const fast = new Set(fastCheckIds(list.checks.map((c) => c.id), this.o.kv.get<unknown>(TYPICAL_KEY(agent.projectId))));
+    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command, ...(fast.has(c.id) ? { fast: true } : {}) }));
   }
 
   /** `gateChecksFor` at a launch: what the builder's prompt will say, remembered so a later change is told (`tellBuilders`). */
