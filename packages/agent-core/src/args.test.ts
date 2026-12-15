@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, artifactContract, askRuleCovers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, artifactContract, askRuleCovers, prContract, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -547,7 +547,8 @@ describe('gate checks (the verification gate runs them after the submit)', () =>
     expect(p).toContain('  - Typecheck: `pnpm typecheck`');
     expect(p).toContain('  - Test: `pnpm test:check`');
     expect(p).toContain('Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite.');
-    expect(p).toContain('a single test file you wrote or changed, a typecheck of one package');
+    expect(p).toContain('a single test file you wrote or changed (pass its path, e.g. `e2e/login.spec.ts`, not a bare name like `login`');
+    expect(p).toContain("this worktree's folder is named after your task, so a bare name can match every test file and run the whole suite), a typecheck of one package");
     expect(p).toContain("Acceptance criteria that name these commands are met by oIDE's run.");
     expect(p).toContain('list under `checks` only what you actually ran');
     // The merge before the submit no longer asks for the full checks: the gate runs them on the merged branch.
@@ -619,6 +620,32 @@ describe('pull request contract', () => {
 
   it('adds nothing for an agent without a branch', () => {
     expect(prompt({ branch: undefined })).not.toContain('pull request');
+  });
+
+  it('prDraft false (How work lands is Merge into main) leaves out exactly the two pull request lines', () => {
+    const lines = prContract({ branch: 'oide/fix-login' });
+    expect(lines).toHaveLength(2);
+    const asked = prompt({ baseRef: 'main' })!;
+    expect(prompt({ baseRef: 'main', prDraft: true })).toBe(asked);
+    for (const l of lines) expect(asked).toContain(l);
+    const merged = prompt({ baseRef: 'main', prDraft: false })!;
+    expect(merged).not.toContain('pull request');
+    expect(merged).not.toContain('`pr`');
+    expect(merged).toBe(asked.replace(`\n${lines.join('\n')}`, ''));
+    expect(merged).toContain('mcp__oide__submit_for_review');
+  });
+
+  it('leaves reviewers, planners and artifact agents unchanged', () => {
+    const resolveArtifact: LaunchContext['resolveArtifact'] = (id) => ({ id, title: 'Backlog', kind: 'board' });
+    const cases: [Partial<AgentSpec>, Partial<LaunchContext>][] = [
+      [{ reviewOf: 'agt-builder', mode: 'default' }, {}],
+      [{ workIn: 'artifact-folder', artifactId: 'board-1', boardPlan: true, mode: 'default' }, { branch: undefined, baseRef: undefined, resolveArtifact }],
+      [{ workIn: 'artifact-folder', artifactId: 'art-1' }, { branch: undefined, baseRef: undefined }],
+    ];
+    for (const [s, c] of cases) {
+      const sys = (prDraft?: boolean) => flagValue(buildLaunch(spec(s), ctx({ ...c, ...(prDraft === undefined ? {} : { prDraft }) })).args, '--append-system-prompt');
+      expect(sys(false), JSON.stringify(s)).toBe(sys());
+    }
   });
 });
 

@@ -29,7 +29,10 @@ export interface ComposerProps {
   onCycleMode?(): void;
   /** Called after a message went out (the Artifacts agent panel counts them for telemetry). */
   onSent?(message: UserMessage): void;
-  /** A narrow host (the Artifacts agent panel): Attach artifact shows its icon only. */
+  /**
+   * A narrow host (the Artifacts agent panel): the text gets the full width and Attach file, Sketch,
+   * Attach artifact (icon only) and Send sit on a row beneath it.
+   */
   compact?: boolean;
 }
 
@@ -213,7 +216,9 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
             ))}
           </ul>
         )}
-        <div className="flex items-center gap-2">
+        {/* Focus: one row, the text then the controls. Compact (a narrow panel): the text takes the
+            whole width and the controls sit on a row beneath it, Send at its right end. */}
+        <div className={compact ? 'flex flex-col gap-1' : 'flex items-center gap-2'}>
           <label htmlFor={inputId} className="sr-only">
             {subagentName ? `Message the lead agent about ${subagentName}` : 'Message this agent'}
           </label>
@@ -229,35 +234,37 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={atts.onPaste}
-            className="flex-1 min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none"
+            className={`${compact ? 'w-full' : 'flex-1'} min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
           />
-          <AttachFileButton state={atts} disabled={disabled} />
-          <SketchButton state={atts} surface="focus" disabled={disabled} />
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={pickerOpen}
-            aria-controls={pickerOpen ? pickerId : undefined}
-            disabled={disabled}
-            onClick={() => setPickerOpen((o) => !o)}
-            aria-label={compact ? 'Attach artifact' : undefined}
-            title={compact ? 'Attach artifact' : undefined}
-            className={`h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 text-[12px] flex items-center gap-[5px] hover:bg-raised disabled:opacity-50 ${compact ? 'w-[30px] justify-center' : 'px-2.5'}`}
-          >
-            <Icon name="artifacts" size={14} />
-            {!compact && 'Attach artifact'}
-          </button>
-          <button
-            type="button"
-            aria-label={sending ? 'Sending' : 'Send'}
-            title={`Send (Enter or ${modEnterLabel()})`}
-            disabled={!canSend}
-            onClick={() => void send()}
-            className="w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50"
-          >
-            <Icon name="arrow-up" size={18} />
-          </button>
+          <div role={compact ? 'group' : undefined} aria-label={compact ? 'Message tools' : undefined} className={compact ? 'flex items-center gap-2' : 'contents'}>
+            <AttachFileButton state={atts} disabled={disabled} />
+            <SketchButton state={atts} surface="focus" disabled={disabled} />
+            <button
+              ref={triggerRef}
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={pickerOpen}
+              aria-controls={pickerOpen ? pickerId : undefined}
+              disabled={disabled}
+              onClick={() => setPickerOpen((o) => !o)}
+              aria-label={compact ? 'Attach artifact' : undefined}
+              title={compact ? 'Attach artifact' : undefined}
+              className={`h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 text-[12px] flex items-center gap-[5px] hover:bg-raised disabled:opacity-50 ${compact ? 'w-[30px] justify-center' : 'px-2.5'}`}
+            >
+              <Icon name="artifacts" size={14} />
+              {!compact && 'Attach artifact'}
+            </button>
+            <button
+              type="button"
+              aria-label={sending ? 'Sending' : 'Send'}
+              title={`Send (Enter or ${modEnterLabel()})`}
+              disabled={!canSend}
+              onClick={() => void send()}
+              className={`${compact ? 'ml-auto ' : ''}w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50`}
+            >
+              <Icon name="arrow-up" size={18} />
+            </button>
+          </div>
         </div>
       </div>
     </div>

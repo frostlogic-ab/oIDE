@@ -89,7 +89,7 @@ export function retryIn(at: number, now: number): string {
 
 /**
  * The two steps of a pass with their outcome: Checks (passed…) and Review (pass, off…). With the agent's
- * check run: "changed, accept them" while the project's changed list waits for a person, "waiting for the machine" while the run waits for room, "retry in 2 min" after a failure
+ * check run: "changed, accept them" while the project's changed list waits for a person, "waiting for the machine" while the run waits for room, "retry when the machine is quiet, within 2 min" after a failure
  * that looked like the machine (wiki verification.md › Overloaded machine). In a gate batch (ADR 0050): "together with
  * 3 others", "waiting up to 2 min for more submissions", "finding which change failed".
  */
@@ -106,7 +106,7 @@ export function verificationSteps(
       : v.checks === 'running' && run?.state === 'queued' && run.waiting === 'machine'
       ? { text: 'waiting for the machine', tone: 'muted' as const }
       : v.checks === 'pending' && v.retry
-        ? { text: `retry ${retryIn(v.retry.at, now)}`, tone: 'muted' as const }
+        ? { text: v.retry.at > now ? `retry when the machine is quiet, within ${retryIn(v.retry.at, now).slice(3)}` : 'retry soon', tone: 'muted' as const }
         : CHECKS_STEP[v.checks];
   return [
     { name: 'Checks', ...checks },

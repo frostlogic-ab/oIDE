@@ -233,6 +233,22 @@ describe('ChecksService: lists and acceptance', () => {
     expect((await untrusted.svc.forProject('p1')).setupTypical).toBeUndefined();
   });
 
+  it("answers each listed check's typical duration once it has enough samples, never for an untrusted project", async () => {
+    const list = [
+      { id: 'lint', command: 'pnpm lint' },
+      { id: 'test', command: 'pnpm test' },
+      { id: 'build', command: 'pnpm build' },
+    ];
+    const s = setup({ checks: list });
+    expect((await s.svc.forProject('p1')).typicalMs).toBeUndefined();
+    // build has too few samples; gone is no longer listed; junk is ignored.
+    s.kv.set('checks:typical:p1', { lint: [9_000, 12_000, 10_000], test: [300_000, 310_000, 290_000, 305_000], build: [80_000], gone: [1, 1, 1], junk: 'x' });
+    expect((await s.svc.forProject('p1')).typicalMs).toEqual({ lint: 10_000, test: 305_000 });
+    const untrusted = setup({ trusted: false, checks: list });
+    untrusted.kv.set('checks:typical:p1', { test: [300_000, 300_000, 300_000] });
+    expect((await untrusted.svc.forProject('p1')).typicalMs).toBeUndefined();
+  });
+
   it('an untrusted project has no checks and never runs one', async () => {
     const s = setup({ trusted: false, checks: [{ id: 'x', command: node("require('fs').writeFileSync('ran','x')") }] });
     const info = await s.svc.forProject('p1');

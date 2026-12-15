@@ -364,7 +364,10 @@ async function start(): Promise<void> {
     observe: (c, i, o, ms) => observers?.command(c, i, o, ms),
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
-  const services = await createServices(ctx, { store });
+  // Settles on the first window's did-finish-load: the first automatic update check waits 15 s from then.
+  let markWindowLoaded!: () => void;
+  const windowLoaded = new Promise<void>((resolve) => (markWindowLoaded = resolve));
+  const services = await createServices(ctx, { store, windowLoaded });
   // The rest of createServices after its startup block (protocol handlers, the updater).
   startup.mark('services.finish');
   const servicesMs = startup.between('shellPath.apply', 'services.finish') ?? 0;
@@ -507,6 +510,7 @@ async function start(): Promise<void> {
     });
     win.webContents.on('did-finish-load', () => {
       logStartup();
+      markWindowLoaded();
       setTimeout(() => services.flushNotices(), 500);
       void reportStart();
     });

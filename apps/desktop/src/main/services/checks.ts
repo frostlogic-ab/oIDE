@@ -184,6 +184,8 @@ export interface ProjectChecksInfo {
   setup?: ProjectSetupInfo;
   /** How long an agent's setup typically takes in this project (setup-times.ts; trusted projects with one recorded). */
   setupTypical?: SetupTypical;
+  /** Each listed check's typical passing duration in ms, by id (`checks:typical:<projectId>`; only those known). */
+  typicalMs?: Record<string, number>;
 }
 
 /**
@@ -496,6 +498,8 @@ export class ChecksService {
     // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
     const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
     const setupTypical = typical ? { ...typical, warm: worktreePoolOf(this.o.settings.get(), p.id) > 0 } : undefined;
+    // How long each check typically takes: Settings and the readiness panel flag a slow one without `rerunFiles`.
+    const checkTimes = p.trusted ? this.typicalByCheck(p.id, checks) : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -507,7 +511,27 @@ export class ChecksService {
       declared: checks.length > 0 || errors.length > 0,
       ...(setup ? { setup } : {}),
       ...(setupTypical ? { setupTypical } : {}),
+      ...(checkTimes ? { typicalMs: checkTimes } : {}),
     };
+  }
+
+  /** The typical passing duration of each of `checks` with enough samples (`check-failures.ts` › typicalMs); undefined when none. */
+  private typicalByCheck(projectId: string, checks: readonly ProjectCheck[]): Record<string, number> | undefined {
+    let stored: unknown;
+    try {
+      stored = this.o.kv.get<unknown>(TYPICAL_KEY(projectId));
+    } catch {
+      return undefined;
+    }
+    if (!stored || typeof stored !== 'object') return undefined;
+    const out: Record<string, number> = {};
+    for (const c of checks) {
+      const samples = Object.hasOwn(stored, c.id) ? (stored as Record<string, unknown>)[c.id] : undefined;
+      if (!Array.isArray(samples) || !samples.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) continue;
+      const t = typicalMs(samples as number[]);
+      if (t !== undefined) out[c.id] = Math.round(t);
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   /**
