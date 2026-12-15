@@ -3,7 +3,7 @@ import { PROJECT_CHECK_LIMITS, type Project, type ProjectCheck, type ProjectScri
 import { Icon, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
-import { checkIdFromName, suggestChecks } from '../Review/checks';
+import { checkIdFromName, rerunFilesErrors, slowCheckHint, suggestChecks } from '../Review/checks';
 import { ChecksAcceptBanner, type useProjectChecks } from '../Review/ProjectChecks';
 import { GroupHeading, Rd, inpSm, inpInvalid, outlineBtn } from './ui';
 
@@ -18,21 +18,39 @@ interface Draft {
   name: string;
   command: string;
   timeout: string;
-  /** Kept as on disk: the editor has no field for it (wiki verification.md). */
-  rerunFiles?: ProjectCheck['rerunFiles'];
+  /** `rerunFiles` (wiki verification.md › Rerun only the failing test files): both empty means none. */
+  rerunCommand: string;
+  rerunReport: string;
 }
 
 const L = PROJECT_CHECK_LIMITS;
 let nextKey = 1;
-const toDraft = (c: ProjectCheck): Draft => ({ key: nextKey++, id: c.id, name: c.name, command: c.command, timeout: String(c.timeoutSec), ...(c.rerunFiles ? { rerunFiles: c.rerunFiles } : {}) });
+const toDraft = (c: ProjectCheck): Draft => ({
+  key: nextKey++,
+  id: c.id,
+  name: c.name,
+  command: c.command,
+  timeout: String(c.timeoutSec),
+  rerunCommand: c.rerunFiles?.command ?? '',
+  rerunReport: c.rerunFiles?.report ?? '',
+});
+
+/** The draft's rerun of failing test files, or none when both fields are empty. */
+const hasRerun = (d: Draft) => !!(d.rerunCommand.trim() || d.rerunReport.trim());
+
+/** What keeps a row's rerun part open across a reload: its check id, or its key while it has none. */
+const openKey = (d: Draft) => d.id ?? `new-${d.key}`;
 
 /** Why a row cannot be saved, per field (undefined when fine). */
-function rowErrors(d: Draft): { name?: string; command?: string; timeout?: string } {
+function rowErrors(d: Draft): { name?: string; command?: string; timeout?: string; rerunCommand?: string; rerunReport?: string } {
   const t = Number(d.timeout);
+  const rerun = rerunFilesErrors(d.rerunCommand, d.rerunReport);
   return {
     name: !d.name.trim() ? 'Enter a name' : d.name.trim().length > L.maxName ? `At most ${L.maxName} characters` : undefined,
     command: !d.command.trim() ? 'Enter a command' : d.command.length > L.maxCommand ? `At most ${L.maxCommand} characters` : /[\r\n\0]/.test(d.command) ? 'One line only' : undefined,
     timeout: d.timeout.trim() === '' || !Number.isInteger(t) || t < 1 || t > L.maxTimeoutSec ? `1 to ${L.maxTimeoutSec} seconds` : undefined,
+    rerunCommand: rerun.command,
+    rerunReport: rerun.report,
   };
 }
 
@@ -45,12 +63,16 @@ function toChecks(drafts: Draft[]): ProjectCheck[] {
       id = checkIdFromName(d.name, taken);
       taken.add(id);
     }
-    return { id, name: d.name.trim(), command: d.command, timeoutSec: Number(d.timeout), ...(d.rerunFiles ? { rerunFiles: d.rerunFiles } : {}) };
+    return { id, name: d.name.trim(), command: d.command, timeoutSec: Number(d.timeout), ...(hasRerun(d) ? { rerunFiles: { command: d.rerunCommand, report: d.rerunReport } } : {}) };
   });
 }
 
 const same = (a: Draft[], b: Draft[]) =>
-  a.length === b.length && a.every((d, i) => d.id === b[i]!.id && d.name === b[i]!.name && d.command === b[i]!.command && d.timeout === b[i]!.timeout);
+  a.length === b.length &&
+  a.every((d, i) => {
+    const o = b[i]!;
+    return d.id === o.id && d.name === o.name && d.command === o.command && d.timeout === o.timeout && d.rerunCommand === o.rerunCommand && d.rerunReport === o.rerunReport;
+  });
 
 /**
  * Settings › Projects › Checks (ADR 0033): the commands oIDE runs on an agent's worktree, kept in the
@@ -67,6 +89,8 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
   const [suggestions, setSuggestions] = useState<Array<{ name: string; command: string }> | null>(null);
   const [loadingScripts, setLoadingScripts] = useState(false);
   const headingId = useId();
+  /** Rows whose "Rerun only the failing test files" part is open (collapsed by default), by check id (a new row: its key), so a reload keeps it. */
+  const [rerunOpen, setRerunOpen] = useState<ReadonlySet<string>>(() => new Set());
 
   // A new list from disk replaces the drafts unless the person has unsaved edits.
   const hash = info?.hash;
@@ -87,7 +111,13 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
   if (!info) return null;
 
   const errors = drafts.map(rowErrors);
-  const invalid = errors.some((e) => e.name || e.command || e.timeout);
+  const invalid = errors.some((e) => e.name || e.command || e.timeout || e.rerunCommand || e.rerunReport);
+  const toggleRerun = (key: string) =>
+    setRerunOpen((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const full = drafts.length >= L.maxChecks;
   const update = (key: number, patch: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...patch } : d)));
   const move = (i: number, by: -1 | 1) =>
@@ -99,7 +129,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
       return next;
     });
   const add = (c: { name: string; command: string } = { name: '', command: '' }) =>
-    setDrafts((ds) => (ds.length >= L.maxChecks ? ds : [...ds, { key: nextKey++, name: c.name, command: c.command, timeout: String(L.defaultTimeoutSec) }]));
+    setDrafts((ds) => (ds.length >= L.maxChecks ? ds : [...ds, { key: nextKey++, name: c.name, command: c.command, timeout: String(L.defaultTimeoutSec), rerunCommand: '', rerunReport: '' }]));
 
   const save = async () => {
     setBusy(true);
@@ -169,6 +199,12 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
           {drafts.map((d, i) => {
             const e = errors[i]!;
             const label = d.name.trim() || `check ${i + 1}`;
+            const open = rerunOpen.has(openKey(d));
+            const rerunId = `${headingId}-rerun-${d.key}`;
+            const rerunErrorId = `${rerunId}-error`;
+            const rerunError = dirty && (e.rerunCommand || e.rerunReport) ? [e.rerunCommand && `Rerun command: ${e.rerunCommand}`, e.rerunReport && `Report file: ${e.rerunReport}`].filter(Boolean).join(' · ') : undefined;
+            // Only a check whose typical duration is known (a saved one, by id) and whose rerun is not set.
+            const slow = slowCheckHint(hasRerun(d) ? { rerunFiles: { command: d.rerunCommand, report: d.rerunReport } } : {}, d.id ? info.typicalMs?.[d.id] : undefined);
             return (
               <li key={d.key} className="flex flex-col gap-1 p-2.5 rounded-md border border-line-3 bg-panel">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -212,6 +248,62 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                   </span>
                 </div>
                 {dirty && (e.name || e.command || e.timeout) && <span className="text-[12px] text-bad">{[e.name, e.command, e.timeout && `Timeout: ${e.timeout}`].filter(Boolean).join(' · ')}</span>}
+                {slow && <span className="text-[12px] text-warn">{slow}.</span>}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-controls={rerunId}
+                    aria-label={`Rerun only the failing test files of ${label}`}
+                    onClick={() => toggleRerun(openKey(d))}
+                    className="inline-flex items-center gap-1 h-[24px] px-1 -ml-1 rounded-[6px] bg-transparent border-0 text-[12px] text-ink-2 hover:text-ink hover:bg-raised"
+                  >
+                    <Icon name="chevron-right" size={12} className={cn('transition-transform', open && 'rotate-90')} />
+                    Rerun only the failing test files
+                  </button>
+                  {!open && <span className="font-mono text-[11.5px] text-ink-4 truncate">{hasRerun(d) ? d.rerunCommand : 'not set'}</span>}
+                </div>
+                {!open && rerunError && <span className="text-[12px] text-bad">{rerunError}</span>}
+                {open && (
+                  <div id={rerunId} className="flex flex-col gap-1.5 pl-4">
+                    <Rd>
+                      When a test fails, oIDE reruns only the failing test files, one at a time, with this command instead of the whole check. The check's own command writes the report (Vitest JSON
+                      or JUnit XML). Clear both to remove it.
+                    </Rd>
+                    <label className="flex items-center gap-2 text-[12px] text-ink-3">
+                      <span className="w-[96px] shrink-0">Rerun command</span>
+                      <input
+                        aria-label={`Rerun command of ${label}`}
+                        aria-invalid={e.rerunCommand ? true : undefined}
+                        aria-describedby={rerunError ? rerunErrorId : undefined}
+                        placeholder="pnpm vitest run {files}"
+                        spellCheck={false}
+                        maxLength={L.maxCommand}
+                        className={cn(inpSm, 'flex-1 min-w-[200px] font-mono', e.rerunCommand && dirty && inpInvalid)}
+                        value={d.rerunCommand}
+                        onChange={(ev) => update(d.key, { rerunCommand: ev.target.value.replace(/[\r\n]+/g, ' ') })}
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-[12px] text-ink-3">
+                      <span className="w-[96px] shrink-0">Report file</span>
+                      <input
+                        aria-label={`Report file of ${label}`}
+                        aria-invalid={e.rerunReport ? true : undefined}
+                        aria-describedby={rerunError ? rerunErrorId : undefined}
+                        placeholder="test-report.json"
+                        spellCheck={false}
+                        className={cn(inpSm, 'flex-1 min-w-[200px] font-mono', e.rerunReport && dirty && inpInvalid)}
+                        value={d.rerunReport}
+                        onChange={(ev) => update(d.key, { rerunReport: ev.target.value.replace(/[\r\n]+/g, '') })}
+                      />
+                    </label>
+                    {rerunError && (
+                      <span id={rerunErrorId} className="text-[12px] text-bad">
+                        {rerunError}
+                      </span>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}
