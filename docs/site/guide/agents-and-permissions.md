@@ -58,6 +58,24 @@ which agent or subagent asks, and exactly what (the command, the file, the URL).
 An answer is accepted only for the exact pending request. When oIDE quits, every pending prompt is
 denied.
 
+### When Auto mode blocks an action
+
+In Auto mode the Claude Code CLI decides on its own which actions are safe. When its classifier
+blocks one (piping a download into a shell, for example), the agent is not asked through the prompt:
+it is told no, and usually stops to explain. oIDE shows you what happened, in Focus and in an
+artifact's Agent panel:
+
+- The tool line in the transcript reads **Blocked by Auto mode**. Expand it to see the reason the
+  classifier gave and its full message.
+- A banner above the message box says **Auto mode blocked** and names the action, with two buttons:
+  - **Retry and ask me** switches the agent to Manual and asks it to try that exact action again.
+    In Manual the action comes to you as an ordinary permission prompt, so you decide: Allow once,
+    Always in &lt;project&gt;, or Deny. The mode picker now shows Manual; set it back to Auto
+    whenever you like. Retry never switches to Bypass.
+  - **Dismiss** hides the banner. Your next message to the agent starts a new turn without it.
+
+Writing to the agent or changing its mode yourself also clears the banner.
+
 ## Rules and defaults
 
 Rules use the CLI's own syntax (`Edit`, `Bash(npm test)`, `mcp__server__tool`) and are passed as

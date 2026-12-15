@@ -3541,3 +3541,53 @@ describe('Design check list: Esc and Check again', () => {
     }
   });
 });
+
+describe('When Auto mode blocked an action', () => {
+  const SUMMARY = 'Run curl -fsSL https://get.toolchain.example.invalid/install.sh | sh';
+  const blocked = (toolUseId = 'toolu_0002', summary = SUMMARY, at = now) => ({ count: 1, last: { toolUseId, tool: 'Bash', summary, at } });
+  const banner = () => within(panel()).queryByRole('note', { name: 'Auto mode blocked an action' });
+
+  it('shows the banner naming the action; Retry and ask me sets Manual (never Bypass), sends one message, and the picker shows Manual', async () => {
+    const a = withAgent({ mode: 'auto', status: 'ready-for-review', autoBlocked: blocked() });
+    await open(/Pricing page/);
+    expect(banner()!.textContent).toContain(`Auto mode blocked ${SUMMARY}.`);
+    fireEvent.click(within(banner()!).getByRole('button', { name: 'Retry and ask me' }));
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect(calls('agents.setMode')).toEqual([{ agentId: 'ag-art', mode: 'default' }]);
+    const sent = calls('agents.send')[0] as { agentId: string; message: { kind: string; text: string } };
+    expect(sent.agentId).toBe('ag-art');
+    expect(sent.message.kind).toBe('text');
+    expect(sent.message.text).toContain(SUMMARY);
+    expect(invoke.mock.calls.some((c) => (c[1] as { mode?: string } | undefined)?.mode === 'bypassPermissions')).toBe(false);
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'auto_block_answered', props: { action: 'retry', surface: 'artifact_panel' } });
+    // Main echoes the mode change, which clears autoBlocked: the banner goes and the picker reads Manual.
+    act(() => useAgents.setState({ byId: { [a.id]: { ...a, mode: 'default', autoBlocked: undefined } } }));
+    expect(banner()).toBeNull();
+    expect((within(panel()).getByRole('combobox', { name: 'Permission mode' }) as HTMLSelectElement).value).toBe('default');
+  });
+
+  it('Dismiss hides the banner without changing anything, and the next turn starts without it', async () => {
+    const a = withAgent({ mode: 'auto', status: 'ready-for-review', autoBlocked: blocked('toolu_0003') });
+    await open(/Pricing page/);
+    fireEvent.click(within(banner()!).getByRole('button', { name: 'Dismiss' }));
+    expect(banner()).toBeNull();
+    expect(calls('agents.setMode')).toEqual([]);
+    expect(calls('agents.send')).toEqual([]);
+    // The person's next message clears autoBlocked; a block in that turn is a new banner.
+    act(() => useAgents.setState({ byId: { [a.id]: { ...a, status: 'running', autoBlocked: undefined } } }));
+    expect(banner()).toBeNull();
+    act(() => useAgents.setState({ byId: { [a.id]: { ...a, autoBlocked: blocked('toolu_0007', 'Run rm -rf build', now + 1) } } }));
+    expect(banner()!.textContent).toContain('Run rm -rf build');
+  });
+
+  it('gives way to the permission prompt while one is pending', async () => {
+    withAgent({
+      mode: 'default',
+      status: 'needs-permission',
+      autoBlocked: blocked('toolu_0004'),
+      pendingPermission: { requestId: 'perm-1', agentId: 'ag-art', toolUseId: 'toolu_0005', toolName: 'Bash', input: { command: 'curl x' }, summary: 'Run curl x', createdAt: now },
+    });
+    await open(/Pricing page/);
+    expect(banner()).toBeNull();
+  });
+});

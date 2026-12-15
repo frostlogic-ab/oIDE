@@ -36,6 +36,8 @@ import {
   type ToolLine,
   type ToolMeta,
   type TranscriptRow,
+  AUTO_BLOCKED_META,
+  autoBlockReason,
   videoTakeOf,
 } from '../model/transcript';
 import { useExpanded } from '../model/ui';
@@ -49,6 +51,8 @@ export interface RowContext {
   subEvents: ReadonlyMap<string, AgentEvent[]>;
   /** Tool use id of the pending permission prompt, when the CLI reported it. */
   pendingToolUseId?: string;
+  /** Tool use id of the call Auto mode blocked last (`AgentSummary.autoBlocked`): its line reads "Blocked by Auto mode". */
+  autoBlockedToolUseId?: string;
   now: number;
   onOpenSubagent(id: string): void;
   onOpenReview(): void;
@@ -303,8 +307,12 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const call = line.calls[0]!;
   const [open, toggle] = useExpanded(`out:${line.key}`);
   const [allDiff, toggleDiff] = useExpanded(`diff:${line.key}`);
-  const meta = toolMeta(line);
+  // Auto mode's classifier blocked it: from the parser's event, or the summary's last block.
+  const blockedCall = line.calls.find((c) => c.autoBlocked || (ctx.autoBlockedToolUseId !== undefined && c.id === ctx.autoBlockedToolUseId));
+  const meta: ToolMeta = blockedCall ? { text: AUTO_BLOCKED_META, tone: 'blocked' } : toolMeta(line);
+  const blockReason = blockedCall ? (blockedCall.autoBlocked?.reason ?? autoBlockReason(blockedCall.result?.content)) : undefined;
   const state = lineState(line, ctx);
+  const dot = blockedCall && state === 'error' ? DOT.need : DOT[state];
   const diff = line.calls.length === 1 ? toolDiff(call.name, call.input) : null;
   // capture_page / artifact_capture: the image the agent looked at (ADR 0041).
   const shotId = line.calls.length === 1 ? captureShotId(call) : undefined;
@@ -334,11 +342,11 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
         type="button"
         aria-expanded={canExpand ? open : undefined}
         onClick={canExpand ? toggle : undefined}
-        aria-label={`${label}${meta.text ? `, ${meta.text}` : ''}${state === 'need' ? ', waiting for your permission' : state === 'run' ? ', running' : ''}`}
+        aria-label={`${label}${meta.text ? `, ${meta.text}` : ''}${blockReason ? `: ${blockReason}` : ''}${state === 'need' ? ', waiting for your permission' : state === 'run' ? ', running' : ''}`}
         className={`w-full flex items-center gap-2 px-3 py-[7px] border-0 bg-transparent font-mono text-[12px] text-ink-code text-left ${first ? '' : 'border-t border-solid border-line'} ${canExpand ? 'hover:bg-raised cursor-pointer' : 'cursor-default'}${lineMenu.open ? ' !bg-selected' : ''}`}
       >
-        <span aria-hidden="true" style={{ color: DOT[state].color }}>
-          {DOT[state].glyph}
+        <span aria-hidden="true" style={{ color: dot.color }}>
+          {dot.glyph}
         </span>
         <span className="flex-1 min-w-0 truncate" title={fullLabel}>
           {label}
@@ -363,6 +371,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
       {take !== undefined && <TakePlayer agentId={ctx.agentId} n={take} />}
       {images.length > 0 && <ReadImages agentId={ctx.agentId} images={images} />}
       {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' || call.name === 'write_file' ? 6 : DIFF_PREVIEW} />}
+      {open && blockedCall && <AutoBlockedReason reason={blockReason} />}
       {open && detail && <InputBlock detail={detail} />}
       {open && output.trim() !== '' && (
         <pre className="m-0 max-h-[240px] overflow-auto px-3 py-2 border-t border-line bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-3 whitespace-pre-wrap break-words">
@@ -428,7 +437,25 @@ function useToolLineMenu({ line, agentId, output, canExpand, open, toggle }: { l
 }
 
 function MetaText({ meta }: { meta: ToolMeta }) {
-  return <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : 'text-ink-3'}`}>{meta.text}</span>;
+  return <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : meta.tone === 'blocked' ? 'text-warn' : 'text-ink-3'}`}>{meta.text}</span>;
+}
+
+/** Under an expanded line Auto mode blocked: the classifier's reason, and how to let the action through. */
+function AutoBlockedReason({ reason }: { reason?: string }) {
+  return (
+    <div className="flex items-start gap-2 px-3 py-2 border-t border-line bg-chrome text-[12px] leading-normal text-ink-2">
+      <Icon name="warning" size={13} className="shrink-0 mt-[2px] text-warn" />
+      <span>
+        Auto mode blocked this action{reason ? ' ' : '.'}
+        {reason ? (
+          <>
+            (reason: <span className="text-ink">{reason}</span>).
+          </>
+        ) : null}{' '}
+        To let it through, switch the agent to Manual and ask it to try again (Retry and ask me does both): you then decide at the permission prompt.
+      </span>
+    </div>
+  );
 }
 
 /** The clock, floored to the second, ticking once a second while mounted (only running command lines mount it). */

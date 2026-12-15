@@ -399,8 +399,13 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     apply from the next message." as their description and tooltip, and a toast after the change;
     an agent on a custom model shows its model name instead), **Permission mode** (Focus's
     `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
-    (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
-    pinned above the composer, and `Composer` (its `compact` prop gives the text the full width and puts Attach file, Sketch, Attach
+    (`useTranscriptHistory` / `useFocusHistory`, `buildRows`; a call Auto mode blocked reads **Blocked by Auto mode**,
+    its reason when expanded), `Streaming`, `PermissionPrompt`
+    pinned above the composer, Focus's `AutoBlockedBanner` there while `summary.autoBlocked` is set and no prompt
+    waits ("Auto mode blocked &lt;action&gt;.", **Retry and ask me**: Manual through `agents.setMode` `default`, never
+    Bypass, then one message asking for that exact action, which the permission prompt then asks about; the
+    **Permission mode** select shows Manual; **Dismiss** hides it for that block; see
+    [screen-focus](screen-focus.md#files)), and `Composer` (its `compact` prop gives the text the full width and puts Attach file, Sketch, Attach
     artifact (an icon) and Send on a "Message tools" row beneath it, Send at the right end; Focus keeps one row;
     its picker ticks several artifacts for one message and never lists the conversation's own
     artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;

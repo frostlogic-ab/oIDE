@@ -26,6 +26,7 @@ import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote'
 import { WorktreeRecreatedNote, archivedResumeNote } from '../../components/WorktreeRecreatedNote';
 import { BudgetNote } from '../../components/BudgetNote';
 import { AgentList } from './components/AgentList';
+import { AutoBlockedBanner } from './components/AutoBlockedBanner';
 import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
@@ -248,13 +249,14 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
       subagents: agent.subagents.length ? subs : EMPTY_SUBS,
       subEvents,
       pendingToolUseId: pending?.toolUseId,
+      autoBlockedToolUseId: agent.autoBlocked?.last.toolUseId,
       now,
       onOpenSubagent: (id) => onSelectSub(id),
       onOpenReview: () => useRouter.getState().navigate('review', { agentId: agent.id }),
       commandByToolUse,
       onOpenCommand: onSelectCommand,
     }),
-    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, now, onSelectSub, commandByToolUse, onSelectCommand],
+    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, agent.autoBlocked?.last.toolUseId, now, onSelectSub, commandByToolUse, onSelectCommand],
   );
 
   // Polite announcement of new assistant text (not history loaded on open).
@@ -404,6 +406,7 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
                 </span>
               </div>
             )}
+            {!readOnly && !pending && <AutoBlockedBanner agent={agent} surface="focus" />}
             {!readOnly && !sub && <WorktreeRecreatedNote agent={agent} />}
             {!readOnly && !sub && <StoppedForNote agent={agent} />}
             {!readOnly && !sub && <BudgetNote agent={agent} compact />}
