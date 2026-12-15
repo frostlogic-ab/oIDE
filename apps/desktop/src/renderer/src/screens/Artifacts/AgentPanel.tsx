@@ -94,6 +94,7 @@ import { toast } from '../../stores/ui';
 import { CompactDialog } from '../Focus/components/CompactDialog';
 import { Composer } from '../Focus/components/Composer';
 import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
+import { AutoBlockedBanner } from '../Focus/components/AutoBlockedBanner';
 import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
@@ -955,17 +956,19 @@ function useConversationRows(agent: AgentSummary) {
   const leadEvents = useMemo(() => eventsFor(events), [events]);
   const rows = useMemo(() => buildRows(leadEvents), [leadEvents]);
   const pendingToolUseId = agent.archived ? undefined : agent.pendingPermission?.toolUseId;
+  const autoBlockedToolUseId = agent.autoBlocked?.last.toolUseId;
   const ctx = useMemo<RowContext>(
     () => ({
       agentId: agent.id,
       subagents: agent.subagents.length ? subs : EMPTY_SUBS,
       subEvents,
       pendingToolUseId,
+      autoBlockedToolUseId,
       now,
       onOpenSubagent: (id) => navigate('focus', { agentId: agent.id, subagentId: id }),
       onOpenReview: () => navigate('review', { agentId: agent.id }),
     }),
-    [agent.id, agent.subagents.length, subs, subEvents, pendingToolUseId, now],
+    [agent.id, agent.subagents.length, subs, subEvents, pendingToolUseId, autoBlockedToolUseId, now],
   );
   return { rows, ctx, hasMore, loading, leadEvents };
 }
@@ -1099,6 +1102,7 @@ function AgentSession({
       />
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         {pending && <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />}
+        {!pending && <AutoBlockedBanner agent={agent} surface="artifact_panel" />}
         <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
         <div ref={composerBox} className="contents">

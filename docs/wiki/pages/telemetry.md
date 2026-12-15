@@ -166,6 +166,7 @@ Session data (`identify`, once per run): `app_version`, `channel`, `os`, `os_ver
 | `agent_renamed` | main | `archived`, `was_auto_title` | Do people rename agents after Spawn (or after the agent named itself), and archived ones? Never the old or new title. |
 | `agent_goal_edited` | main | `title_remade` | Do people correct the goal of a queued agent before it starts (Focus › Edit goal), and was its title still a stand-in from the goal? Never the goal or title. |
 | `agent_run_again` | renderer | `from` [archived, error, stopped, other] | Do people start an agent again with the same goal (Focus › Run again), and from which state? Never the goal. |
+| `auto_block_answered` | renderer | `action` [retry, dismiss], `surface` [focus, artifact_panel] | When Claude Code's Auto mode blocks an action, do people let the agent try it again under a permission prompt (**Retry and ask me**, [screen-focus](screen-focus.md#files)) or dismiss the banner, and where? Never the action, the tool or its input. |
 | `background_command_stopped` | main | `cli` [claude, antigravity, codex], `outcome` [stopped, failed, already_ended], `ran_for` | Do people stop a command an agent left running (a watcher, a dev server) without stopping the agent, on which CLI, does the stop take, and how long had it run (ADR 0054)? Never the command, its id or its output. |
 
 ### Source control (`events/source-control.ts`)

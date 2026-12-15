@@ -193,6 +193,12 @@ export const AGENT_EVENTS = {
     question: 'Do people start an agent again with the same goal, and from which state (archived, error, stopped)?',
     props: z.object({ from: z.enum(['archived', 'error', 'stopped', 'other']) }),
   }),
+  auto_block_answered: def({
+    from: 'renderer',
+    question:
+      'When Claude Code’s Auto mode blocks an action, do people let the agent try it again under a permission prompt (Retry and ask me) or dismiss the banner, and where (Focus or an artifact’s Agent panel)? Never the action, the tool or its input.',
+    props: z.object({ action: z.enum(['retry', 'dismiss']), surface: z.enum(['focus', 'artifact_panel']) }),
+  }),
   background_command_stopped: def({
     from: 'main',
     question:
