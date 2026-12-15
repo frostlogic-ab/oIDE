@@ -197,7 +197,8 @@ runs the project's checks on the merged tree, and a PR's CI runs everything).
   A `flaky` check (failed, then passed) is not carried: it runs again. Review shows "Passed in round N, not run again"
   beside the duration.
 - **The whole list instead** when any of these holds: the setting is off; the last round was not a check failure (a
-  review send-back, conflicts with main, a fresh submit); the agent fixes a failing main (`fixesMain`); or, decided by
+  fresh submit; a review send-back or conflicts with main are [delta rounds](#delta-rounds-after-a-review-send-back-or-a-conflict-round)
+  instead); the agent fixes a failing main (`fixesMain`); or, decided by
   `ChecksService.carryOf` with `checks-carry.ts`: the agent's last run was not a finished gate run of its own work alone
   (a gate batch, a run that looked like the machine, a manual run, nothing since a restart), it ran another checks list
   (`checksHash` differs), or since the failed run `.oide/setup`, `.oide/checks.json` or a lockfile (any folder) changed
@@ -218,6 +219,49 @@ runs the project's checks on the merged tree, and a PR's CI runs everything).
 - Code: `apps/desktop/src/main/services/checks-carry.ts` (`wholeListWhy`, `headOf`; the commit HEAD was on is kept per
   agent in memory when a gate run starts), `checks.ts` (`carryOf`, `rowsOf`), `verification.ts` (`runPass`). Tests:
   `checks-fix-round.test.ts` (real git, the real runner and gate), `verification.test.ts` › fix rounds.
+
+#### Delta rounds: after a review send-back or a conflict round
+
+A resubmit after a **review send-back** (`fixing: review`) or a **conflict round** (`fixing: conflicts`, from pre-flight
+or Keep branches current) used to run the whole list again, about 7 minutes of Test each time, though the checks had
+passed on the work just before. oIDE's own numbers (952 submits): 4% of submits after a conflict round and 3% after a
+review send-back had a check failure sent back, against 12% for first submits, and most of those were stale
+`node_modules` or known flaky tests. So the gate now asks for a delta round (`ChecksService.run(id, 'submit',
+{ rerunFailed, delta: { round } })`) and `ChecksService.deltaOf` decides what runs:
+
+- **When.** The agent's last gate run ended `done` with every check of this same list (`checksHash`) passed or flaky,
+  alone or in a gate batch, and oIDE knows the commit HEAD was on then (kept in memory per agent when a gate run starts,
+  when a batch passes and when a kept answer is reused, while the worktree is still on that tree; none after a restart).
+  Never for a main fixer (`fixesMain`), a first submit, a check-failure round (that is a fix round, above), or with the
+  setting off. A person's message clears the gate's round, so the next submit is a first submit again.
+- **The delta** (`checks-carry.ts` › `deltaSince`, read-only git): the files changed since the checks passed, as far as
+  this branch's own work goes: files its own commits touched since (first parent only), what was not committed then or
+  is not now, and for each merge commit (main merged in, a conflict resolved) the files **both sides** changed since the
+  merge base plus those whose merge result differs from every parent (`diff-tree -c`). Main's own changes that merged
+  in cleanly are not part of it: main's checks ran on them, and landing runs the whole list on the merged tree.
+- **Prose only** (Markdown anywhere, anything under `docs/`, `.oide/artifacts/`; `isDocFile`), or nothing changed: only
+  the checks that read prose run (`readsDocs`: a wiki, docs, Markdown or spelling check, by its id, name and command;
+  for oIDE, Wiki lint). The others keep their pass: `carried = { round, at, unaffected: true, on }` (`on` the short
+  commit they passed on), and Review says "Passed on 1a2b3c4, not affected by this change". A flaky one runs again.
+- **Code changed**: every check runs. One that declares `relatedFiles` (`{ "command": "… {files}" }` in
+  `.oide/checks.json`, shared with the [landing recheck](#local-landing-a-merge-queue-for-verified-work)) and is not
+  fast (typical duration over 60 s, or none yet) runs `relatedFiles.command` once with the changed code files (existing,
+  plain paths, at most 200, the line at most 6000 characters; else in full). Its row has `related = { files, why:
+  'delta' }`, Review says "Ran only on the N files changed since the checks last passed", and its output starts with the
+  files. The others run in full (Typecheck, Lint, Build are cached and cheap).
+- **The whole list** when `.oide/setup`, `.oide/checks.json`, a lockfile or a config file (`touchesConfig`:
+  `package.json`, `tsconfig*.json`, `*.config.*`, workspace and tool rc files, any folder) differs anywhere between the
+  two trees (main's changes included: a stale `node_modules` is the commonest false failure), the passing run's commit
+  is no longer in the branch, an octopus merge, more than 200 commits or 1000 files, or git cannot tell.
+- Like a fix round: it runs alone (`alone: 'delta-round'`), a list that changes while it waits drops it, a related or
+  carried row is never a whole-list answer (`wholePass`), a related run's duration is not a typical-duration sample, and
+  Verified still needs every row passed, flaky or carried.
+- **Telemetry.** `checks_run.delta` (`prose` / `code`) and `checks_run.related_files` (count bucket).
+- Code: `checks-carry.ts` (`deltaSince`, `touchesConfig`, `isDocFile`, `readsDocs`), `check-report.ts`
+  (`relatedFilesOf`), `check-run.ts` (`runRelatedFiles`), `checks.ts` (`deltaOf`, `noteHead`), `verification.ts`
+  (`runPass`). Tests: `checks-delta-round.test.ts` (real git, the real runner and gate: one `.ts` file runs Test on it
+  only, a wiki-only fix runs Wiki lint only, a lockfile or config change runs everything, a conflict round runs Test on
+  the conflicted file and what came after), `verification.test.ts` › fix rounds.
 
 ### Rerun only the failing test files (`rerunFiles`)
 

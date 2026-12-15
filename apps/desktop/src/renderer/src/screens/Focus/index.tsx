@@ -21,7 +21,7 @@ import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSetting } from '../../stores/settings';
 import { toast } from '../../stores/ui';
-import { copyTranscript, renameAgent, runAgain, worktreeAction } from './actions';
+import { copyTranscript, renameAgent, runAgain, stopSubagent, worktreeAction } from './actions';
 import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote';
 import { WorktreeRecreatedNote, archivedResumeNote } from '../../components/WorktreeRecreatedNote';
 import { BudgetNote } from '../../components/BudgetNote';
@@ -283,13 +283,9 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
   const act = (cmd: 'agents.pause' | 'agents.resume' | 'agents.stop') => oide.invoke(cmd, { agentId: agent.id }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
   const stopSub = (id: string) => {
     setStopRequested((s) => new Set([...s, id]));
-    oide.invoke('agents.stopSubagent', { agentId: agent.id, subagentId: id }).then(
-      () => toast(`${subs[id]?.name ?? 'The subagent'} stops at its next tool call and reports back to the lead agent.`, 'info'),
-      (err: unknown) => {
-        setStopRequested((s) => new Set([...s].filter((x) => x !== id)));
-        toast(ipcErrorMessage(err), 'error');
-      },
-    );
+    void stopSubagent(agent.id, { id, name: subs[id]?.name }).then((ok) => {
+      if (!ok) setStopRequested((s) => new Set([...s].filter((x) => x !== id)));
+    });
   };
 
   const doStopCommand = () => {
@@ -337,6 +333,8 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
         onBack={onBack}
         onSelect={onSelectAgent}
         onSelectSubagent={onSelectSub}
+        onStopSubagent={stopSub}
+        stopRequested={stopRequested}
         onSelectCommand={onSelectCommand}
         labels={labels}
       />

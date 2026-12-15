@@ -58,6 +58,19 @@
               "command",
               "report"
             ]
+          },
+          "relatedFiles": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "command"
+            ]
           }
         },
         "required": [

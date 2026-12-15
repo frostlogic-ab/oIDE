@@ -249,6 +249,8 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
 
     h = await harness({ userData });
     expect(h.services.pool.ready(p.id).map((e) => kept.some((k) => samePath(k, e.path)))).toEqual([true, true]);
+    // The orphan scan runs in the background after start: its notices are known once it is done.
+    await h.services.startupCleanup;
     expect(h.services.notices.filter((n) => /orphaned/.test(n.message))).toEqual([]);
     expect((await h.call('git.worktrees', { projectId: p.id })).filter((w) => w.orphaned)).toEqual([]);
     expect(await h.call('git.leftovers', { projectId: p.id })).toMatchObject({ rows: [], ready: 2 });

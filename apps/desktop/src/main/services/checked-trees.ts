@@ -200,7 +200,7 @@ export function wholePass(checks: readonly ProjectCheck[], rows: readonly Checks
   return (
     checks.length > 0 &&
     rows.length === checks.length &&
-    rows.every((r, i) => r.id === checks[i]!.id && r.status === 'passed' && !r.firstTry && !r.rerunFiles && !r.carried)
+    rows.every((r, i) => r.id === checks[i]!.id && r.status === 'passed' && !r.firstTry && !r.rerunFiles && !r.carried && !r.related)
   );
 }
 

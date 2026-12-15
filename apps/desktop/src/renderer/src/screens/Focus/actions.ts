@@ -116,13 +116,31 @@ export async function copyTranscript(agentId: string): Promise<void> {
 
 // ---------- worktree ----------
 
-async function copyText(text: string, done: string): Promise<boolean> {
+/** Copy a text and say so (a toast either way). */
+export async function copyText(text: string, done: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     toast(done, 'success');
     return true;
   } catch (err) {
     toast(`Could not copy: ${ipcErrorMessage(err)}`, 'error');
+    return false;
+  }
+}
+
+// ---------- subagents ----------
+
+/**
+ * Stop subagent, from its Focus header or its right-click menu (Wall chip, Focus agent list): takes effect at its next
+ * tool call, which oIDE denies with a stop message so it reports back early. Toasts the outcome; true when sent.
+ */
+export async function stopSubagent(agentId: string, sub: { id: string; name?: string }): Promise<boolean> {
+  try {
+    await oide.invoke('agents.stopSubagent', { agentId, subagentId: sub.id });
+    toast(`${sub.name ?? 'The subagent'} stops at its next tool call and reports back to the lead agent.`, 'info');
+    return true;
+  } catch (err) {
+    toast(ipcErrorMessage(err), 'error');
     return false;
   }
 }

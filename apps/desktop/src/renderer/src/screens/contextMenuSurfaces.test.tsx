@@ -51,6 +51,21 @@ describe('right-click menu surfaces', () => {
     ]);
   });
 
+  it('a subagent chip on a Wall tile reports subagent only, by pointer and by key', async () => {
+    await setupMockApp();
+    render(<WallScreen />);
+    const tile = await screen.findByRole('article', { name: 'Build the window shell layout' });
+    const chip = within(tile).getByRole('button', { name: /^Subagent Grid tests · / });
+    fireEvent.contextMenu(chip);
+    expect(menu().getAttribute('aria-label')).toBe('Actions for subagent Grid tests');
+    closeMenu();
+    fireEvent.keyDown(chip, { key: 'ContextMenu' });
+    expect(tracked.mock.calls).toEqual([
+      ['subagent', 'pointer'],
+      ['subagent', 'key'],
+    ]);
+  });
+
   it('Files tabs report files_tab, and the tree rows and project headers files_tree', async () => {
     await setupMockApp({ screen: 'files', params: {} });
     useFiles.getState().openFile('oide', '/Users/you/code/oide', 'README.md');
