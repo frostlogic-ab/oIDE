@@ -36,7 +36,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { CheckedTrees } from './checked-trees.js';
-import { headOf, wholeListWhy } from './checks-carry.js';
+import { deltaSince, headOf, wholeListWhy } from './checks-carry.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
@@ -1002,7 +1002,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
     // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).
-    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now) },
+    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now), deltaSince: (cwd, from, now) => deltaSince(cwd, from, now) },
     // Before a queued gate run takes a slot: the gate's pre-flight looks again when main moved since its pass looked.
     beforeStart: (id) => late.verification?.beforeChecksStart(id),
     log: ctx.log,
