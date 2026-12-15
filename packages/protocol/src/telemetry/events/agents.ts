@@ -90,6 +90,18 @@ export const AGENT_EVENTS = {
       implement_in: z.enum(['acceptEdits', 'default']).optional(),
     }),
   }),
+  agent_auto_blocked: def({
+    from: 'main',
+    question:
+      'How often does an agent end its turn because Auto mode blocked an action (so it needs the person), for artifact agents and worktree agents, on which CLI, and how many actions it left undone? Never the tool, its input or the summary.',
+    props: z.object({
+      /** An artifact agent (its Agent panel), not a worktree or folder agent. */
+      artifact: z.boolean(),
+      /** Blocks left undone since the person last wrote (`autoBlocked.count`). */
+      count: CountBucket,
+      cli: AgentProvider,
+    }),
+  }),
   needs_person_flagged: def({
     from: 'main',
     question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts, package.json dependencies)? Never a path, a pattern or a name.',
@@ -192,6 +204,12 @@ export const AGENT_EVENTS = {
     from: 'renderer',
     question: 'Do people start an agent again with the same goal, and from which state (archived, error, stopped)?',
     props: z.object({ from: z.enum(['archived', 'error', 'stopped', 'other']) }),
+  }),
+  auto_block_answered: def({
+    from: 'renderer',
+    question:
+      'When Claude Code’s Auto mode blocks an action, do people let the agent try it again under a permission prompt (Retry and ask me) or dismiss the banner, and where (Focus or an artifact’s Agent panel)? Never the action, the tool or its input.',
+    props: z.object({ action: z.enum(['retry', 'dismiss']), surface: z.enum(['focus', 'artifact_panel']) }),
   }),
   background_command_stopped: def({
     from: 'main',

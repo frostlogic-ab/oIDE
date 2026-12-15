@@ -2,7 +2,9 @@ import {
   countBucket,
   durationBucket,
   modelFamilyOf,
+  providerOf,
   slashCommandOf,
+  waitsAfterAutoBlock,
   type AgentSpec,
   type AgentSummary,
   type ArchiveReason,
@@ -107,8 +109,25 @@ const commands: CommandHandlers = {
   },
 };
 
-/** Mode per agent from its summaries (for `agent_mode_changed`), and each archive once with its reason. */
+/**
+ * A turn Auto mode stopped (`agent_auto_blocked`): reported once per block, when its turn ends on it. The first
+ * summary seen of an agent (oIDE started) only records its block: that turn ended before this run.
+ */
+function noteAutoBlocked(ctx: Parameters<EmittedHandler>[0], s: Partial<AgentSummary>): void {
+  if (!s.id || !s.status) return;
+  const { autoBlocked } = ctx.state;
+  const b = s.autoBlocked;
+  const id = b && waitsAfterAutoBlock({ status: s.status, autoBlocked: b }) ? b.last.toolUseId : undefined;
+  const seen = autoBlocked.get(s.id);
+  if (seen !== undefined && (!id || id === seen)) return;
+  autoBlocked.set(s.id, id ?? '');
+  capOldest(autoBlocked, 5000);
+  if (seen !== undefined && b) ctx.emit('agent_auto_blocked', { artifact: Boolean(s.artifactId), count: countBucket(b.count), cli: providerOf(s) });
+}
+
+/** Mode per agent from its summaries (for `agent_mode_changed`), each archive once with its reason, and Auto-mode stops. */
 const onSummary: EmittedHandler = (ctx, payload, event) => {
+  if (event === 'agents.summary') noteAutoBlocked(ctx, payload as Partial<AgentSummary>);
   const s = payload as { id?: string; mode?: PermissionMode; archived?: { reason: ArchiveReason } };
   const { modes, archived } = ctx.state;
   if (s.id && s.mode) {

@@ -22,6 +22,7 @@
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
+ * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
@@ -393,6 +394,12 @@ export function trackPromoClicked(promo: PromoId): void {
 export function trackRunAgain(from: 'archived' | 'error' | 'stopped' | 'other'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'agent_run_again', props: { from } });
+}
+
+/** The Auto-mode block banner answered: Retry and ask me, or Dismiss, and where. Never the action or tool. */
+export function trackAutoBlockAnswered(action: 'retry' | 'dismiss', surface: 'focus' | 'artifact_panel'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'auto_block_answered', props: { action, surface } });
 }
 
 /** Focus › Copy transcript as Markdown: how many events (bucketed), never the text. */

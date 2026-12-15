@@ -126,6 +126,9 @@ Merge conflicts ([screen-review](screen-review.md#merge-conflicts)): a tile whos
 (`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts"; a Ready-for-review one whose diff touches [paths that always need a person](human-paths.md) (`needsPerson(summary)`) carries an amber "Needs a person" badge (tooltip: how many files and which paths), never anything green (a failed gate does not hide it: "Gate failed" and "Needs a person" show side by side, also once a fix turn ended without a submit), and counts under Needs you (`isNeedsYou` in `stores/agents.ts`; main's app icon badge counts it too), but only once the verification gate is done with it: while the gate is checking or reviewing, the tile says Verifying with no Needs a person badge and counts under Running, since nothing waits on the person yet (`needsAPerson`). A Ready-for-review tile
 shows, next to its diff stat, how its branch stands against the main checkout ("Up to date with main",
 "Behind main by 2 · would conflict"), from the cached `git.predictMerge` answer (`stores/mergePrediction.ts`).
+An agent whose turn ended on an action Auto mode blocked (`summary.autoBlocked`, `waitsAfterAutoBlock`) counts under
+Needs you (filter and count, `isNeedsYou`), never under Review, until the person writes or changes the mode, which
+clears it; main tells it with a warning toast and a desktop notification ([desktop-shell](desktop-shell.md)).
 
 Each tile has a visually hidden `aria-live="polite"` region with "<title>: <status>", so status
 changes are announced.

@@ -20,6 +20,11 @@ export interface ToolCall {
   /** When oIDE received the call (its event's `ts`): a running command's elapsed time counts from here. */
   ts?: number;
   result?: { content: string; isError: boolean; seq: number };
+  /**
+   * Claude Code's Auto mode classifier blocked this call (an `auto-denied` event after its result). `reason`: the
+   * classifier's reason from the result text ("Undermining Oversight"), when it gave one.
+   */
+  autoBlocked?: { reason?: string };
 }
 
 /** One visible line in a tool card: one call, or several adjacent Reads merged. */
@@ -336,7 +341,19 @@ export function isRunningCommand(line: ToolLine): boolean {
   return line.calls.length === 1 && COMMAND_TOOLS.has(c.name) && !c.result && c.ts !== undefined;
 }
 
-export type ToolMeta = { text: string; tone: 'dim' | 'ok' | 'bad' | 'running' | 'diff'; additions?: number; deletions?: number };
+export type ToolMeta = { text: string; tone: 'dim' | 'ok' | 'bad' | 'running' | 'diff' | 'blocked'; additions?: number; deletions?: number };
+
+/** What a tool line Auto mode blocked says on its right (Focus and the artifact Agent panel). */
+export const AUTO_BLOCKED_META = 'Blocked by Auto mode';
+
+/** The classifier's text names its reason: "…denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. …". */
+const AUTO_BLOCKED_REASON = /\bReason: \[?([^\]\n]{1,200}?)\]?\.(?:\s|$)/;
+
+/** The reason Auto mode gave for a block, from its tool_result text; undefined when it gave none. */
+export function autoBlockReason(content: string | undefined): string | undefined {
+  const m = content ? AUTO_BLOCKED_REASON.exec(content) : null;
+  return m?.[1]?.trim() || undefined;
+}
 
 /**
  * Right-hand meta for a tool line: "+86 −4", "0 errors", "package.json, src/main/…", "exit 2",
@@ -350,6 +367,7 @@ export function toolMeta(line: ToolLine, now?: number): ToolMeta {
     const paths = calls.map((c) => toolPath(c.input)).filter((p): p is string => !!p);
     return { text: clip(paths.join(', '), 28), tone: 'dim' };
   }
+  if (first.autoBlocked) return { text: AUTO_BLOCKED_META, tone: 'blocked' };
   const code = commandExitCode(first);
   if (code !== undefined) return { text: `exit ${code}`, tone: code === 0 ? 'dim' : 'bad' };
   if (first.result?.isError) return { text: firstLine(first.result.content) || 'error', tone: 'bad' };
@@ -551,6 +569,15 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
       const hit = calls.get(e.toolUseId);
       if (hit) {
         hit.call.result = { content: e.content, isError: e.isError, seq: e.seq };
+        hit.row.v = e.seq;
+      }
+      continue;
+    }
+    if (e.type === 'auto-denied') {
+      // Follows the call's tool-result: the line reads "Blocked by Auto mode", the reason in its expanded output.
+      const hit = calls.get(e.toolUseId);
+      if (hit) {
+        hit.call.autoBlocked = { reason: autoBlockReason(hit.call.result?.content) };
         hit.row.v = e.seq;
       }
       continue;

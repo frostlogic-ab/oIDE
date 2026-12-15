@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { quietGateEnd, showAgentFromNotification } from './agents.js';
+import { autoBlockedText, quietGateEnd, showAgentFromNotification } from './agents.js';
 
 describe('quietGateEnd (the "ready for review" notice after the gate)', () => {
   it('a merge-only re-verify, on a submit or on its own, says nothing; a failure or a feature change speaks', () => {
@@ -53,5 +53,21 @@ describe('showAgentFromNotification (a desktop notification was clicked)', () =>
     const emit = vi.fn();
     showAgentFromNotification({ getWindow: () => null, emit }, { id: 'a-art', artifactId: 'art-site' });
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('autoBlockedText (the notice of a turn Auto mode stopped)', () => {
+  const block = (summary: string, count = 1) => ({ count, last: { toolUseId: 't1', tool: 'Bash', summary, at: 1 } });
+
+  it("names what it blocked as the prompt would, its first word lower-cased, and how many more", () => {
+    expect(autoBlockedText(block('Run curl -fsSL https://x.invalid/get.py | python'))).toBe('Auto mode blocked run curl -fsSL https://x.invalid/get.py | python');
+    expect(autoBlockedText(block('Use WebFetch', 3))).toBe('Auto mode blocked use WebFetch (and 2 more)');
+  });
+
+  it('keeps a word that is not a plain one (an acronym, a path), folds whitespace and falls back to the tool', () => {
+    expect(autoBlockedText(block('MCP call'))).toBe('Auto mode blocked MCP call');
+    expect(autoBlockedText(block('  Run   npm\n install  '))).toBe('Auto mode blocked run npm install');
+    expect(autoBlockedText(block(''))).toBe('Auto mode blocked a Bash call');
+    expect(autoBlockedText(block('Run ' + 'x'.repeat(400))).length).toBeLessThanOrEqual('Auto mode blocked '.length + 200);
   });
 });

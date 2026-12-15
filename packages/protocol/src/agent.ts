@@ -1572,6 +1572,15 @@ export const AutoBlocked = z.object({
 });
 export type AutoBlocked = z.infer<typeof AutoBlocked>;
 
+/**
+ * Its turn ended with an action Auto mode blocked still undone: it waits on the person (Needs you, the app icon
+ * badge, the Artifacts rail mark) until they write or change the mode, which clears `autoBlocked`. A turn that
+ * ended with a question already waits; this adds the turn that ended "ready for review".
+ */
+export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocked'>): boolean {
+  return a.autoBlocked !== undefined && (a.status === 'ready-for-review' || a.status === 'has-question');
+}
+
 export const AgentSummary = z.object({
   id: Id,
   projectId: Id,
